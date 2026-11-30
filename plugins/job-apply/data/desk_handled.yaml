@@ -2,7 +2,7 @@
 # account there and the common questions answered) to the application's review page, or to its last button.
 # The desk's "Only where the desk goes all the way" switch shows these employers' openings alone.
 # Refresh it from each full nightly before a release: `uv run python scripts/nightly_summary.py --handled`.
-as_of: "2026-11-24: full run of Nov 24 (main d1e09c9, 0.4.11): added Capital One, Edward Jones, Mayo Clinic; left out as the run and its history give them: Axcelis Technologies, BDO, Brooks Automation, Caesars Entertainment, Grand Canyon Education, Grant Thornton, KPMG, Mission Support and Test Services (NNSS), NV Energy, Texas Instruments (the Oracle Recruiting Cloud sites among them have answered the live check's first step with its try-again-later message since Nov 21)"
+as_of: "2026-11-30: full run of Nov 30 (main 68dcf29, 0.4.12): added Axcelis Technologies, Baker Tilly, Las Vegas Sands, Maricopa County, U.S. Bank; Edwards Vacuum kept (one run at its account form, Nov 30)"
 employers:
   - "Air Liquide"
   - "Air Products"
@@ -16,7 +16,9 @@ employers:
   - "ASM (ASM America)"
   - "ASML"
   - "Avnet"
+  - "Axcelis Technologies"
   - "Axon"
+  - "Baker Tilly"
   - "Bank of America"
   - "Banner Health"
   - "Blue Cross Blue Shield of Arizona"
@@ -43,9 +45,11 @@ employers:
   - "KLA"
   - "Knight-Swift Transportation"
   - "Lam Research"
+  - "Las Vegas Sands"
   - "Leidos"
   - "Light & Wonder"
   - "Linde"
+  - "Maricopa County"
   - "Marketech International"
   - "Matheson"
   - "Mayo Clinic"
@@ -69,6 +73,7 @@ employers:
   - "Thermo Fisher Scientific"
   - "Tokyo Electron (TEL)"
   - "U-Haul"
+  - "U.S. Bank"
   - "Ultra Clean Holdings (UCT)"
   - "UNLV"
   - "USAA"
