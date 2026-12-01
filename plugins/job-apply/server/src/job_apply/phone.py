@@ -10,8 +10,9 @@ them something with its page closed.
   check"), never an employer, a job's title, a name or anything from the profile; settings.phone_alert_details adds the
   employer and the job.
 - When: a job newly needing the person (the page's own desktop alerts' rule: a need of theirs, or ready for their
-  Submit), at most once a job a stop, those that come close together in one message, no more than one message a
-  BATCH_GAP; cover letters stopping; and a summary of the day at settings.phone_summary_at, while the desk runs.
+  Submit; not an emailed code the desk is reading itself, for its first 3 minutes), at most once a job a stop,
+  those that come close together in one message, no more than one message a BATCH_GAP; cover letters stopping;
+  and a summary of the day at settings.phone_summary_at, while the desk runs.
 - A failure (no network, ntfy down, a refusal) never disturbs the desk: it's said once on the desk's page, and what
   waits is tried again with the next alert, or by itself after RETRY_FIRST (doubling to RETRY_MOST); a summary that
   failed is tried again so up to SUMMARY_RETRY after its time.
@@ -142,29 +143,26 @@ class PhoneAlerts:
         self.summary_day: str | None = None  # the day (YYYY-MM-DD) the daily summary last went
 
     # ------------------------------------------------------------- what's due
-    def _desk_reads_code(self, run: Any) -> bool:
-        """Is the desk (or Claude) reading this job's emailed code itself? Then it isn't the person's to type yet."""
-        a = self.applier
-        before = getattr(a, "mail_problem", None)
+    def _reading(self, run: Any) -> bool:
+        """Is the desk (or Claude) reading this job's emailed code itself, in its first MAIL_READ_QUIET? Then it isn't
+        the person's to type yet (the page shows it under Working on: Applier.mail_wait)."""
         try:
-            return bool(a._desk_reads_code(run))
+            return bool(self.applier.mail_wait(run)[0] == "reading")
         except Exception:
             return False
-        finally:
-            a.mail_problem = before
 
     def due(self) -> dict[str, dict[str, Any]]:
         """Each job that needs the person now, or is ready for their Submit, by "job:status:need" (the page's alerts'
         key: a job that goes on and stops again is a new stop): {"ready", "kind", "company", "title"}. Not a job the
         desk tries again by itself after a site's error, nor one waiting on Claude (a tailored resume), nor an emailed
-        code the desk is reading itself."""
+        code the desk is reading itself, for its first 3 minutes."""
         out: dict[str, dict[str, Any]] = {}
         for run in list(self.applier.runs.values()):
             if run.status == "ready":
                 ready = True
             elif run.status == "needs_you" and not run.retry_at and run.need not in NOT_THEIRS:
                 ready = run.need in READY_NEEDS
-                if run.need == "email_code" and self._desk_reads_code(run):
+                if run.need == "email_code" and self._reading(run):
                     continue
             else:
                 continue

@@ -2061,6 +2061,7 @@ class Desk:
         settings = prof.settings
         runs = {jid: r.public() for jid, r in self.applier.runs.items()}
         for waiting, shown in runs.items():  # (a job whose emailed code Claude is looking for in the person's Gmail)
+            shown["mail_wait"], shown["mail_said"] = self.applier.mail_wait(self.applier.runs[waiting])
             shown["gmail"] = self.applier.gmail_looking(waiting)
             shown["gmail_note"] = self.applier.gmail_note(waiting)  # (and why Claude no longer does, when it doesn't)
         rows, seen = [], set()

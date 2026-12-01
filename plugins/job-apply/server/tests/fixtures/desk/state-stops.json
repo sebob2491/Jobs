@@ -1001,6 +1001,122 @@
    "saved_at": null,
    "new": false,
    "not_interested": null
+  },
+  {
+   "url": "https://careers.example.com/code/16",
+   "title": "Equipment Technician",
+   "company": "Example Late Code",
+   "location": "Phoenix, AZ",
+   "posted": "2026-10-10",
+   "posted_days": 8,
+   "pay": null,
+   "ats": "workday",
+   "system": {"key": "workday", "name": "Workday"},
+   "fit": {
+    "score": 72,
+    "reasons": [
+     "title matches"
+    ],
+    "concerns": [],
+    "blocked": false,
+    "recommended": true,
+    "parts": [
+     {
+      "why": "start",
+      "points": 50
+     },
+     {
+      "why": "title matches",
+      "points": 22
+     }
+    ]
+   },
+   "notes": [],
+   "job_id": 16,
+   "status": "saved",
+   "run": {
+    "job_id": 16,
+    "title": "Equipment Technician",
+    "company": "Example Late Code",
+    "status": "needs_you",
+    "need": "email_code",
+    "reason": "The site emailed a code: type it in the desk's browser window, then press Carry on.",
+    "code": "email_code",
+    "gmail": null,
+    "mail_wait": "late",
+    "mail_said": "The code hasn't come in 3 minutes. Look for it in your email (its spam folder too) and enter it in the desk's browser window. The desk keeps looking meanwhile.",
+    "blocking": false,
+    "paused_at": 1002.0,
+    "captcha": false,
+    "left_at_restart": false,
+    "questions": [],
+    "log": [],
+    "log_at": [],
+    "went_in": null
+   },
+   "handled": false,
+   "also_on": [],
+   "saved_at": null,
+   "new": false,
+   "not_interested": null
+  },
+  {
+   "url": "https://careers.example.com/code/17",
+   "title": "Equipment Technician",
+   "company": "Example Reading Code",
+   "location": "Phoenix, AZ",
+   "posted": "2026-10-10",
+   "posted_days": 8,
+   "pay": null,
+   "ats": "workday",
+   "system": {"key": "workday", "name": "Workday"},
+   "fit": {
+    "score": 72,
+    "reasons": [
+     "title matches"
+    ],
+    "concerns": [],
+    "blocked": false,
+    "recommended": true,
+    "parts": [
+     {
+      "why": "start",
+      "points": 50
+     },
+     {
+      "why": "title matches",
+      "points": 22
+     }
+    ]
+   },
+   "notes": [],
+   "job_id": 17,
+   "status": "saved",
+   "run": {
+    "job_id": 17,
+    "title": "Equipment Technician",
+    "company": "Example Reading Code",
+    "status": "needs_you",
+    "need": "email_code",
+    "reason": "The site emailed a code: type it in the desk's browser window, then press Carry on.",
+    "code": "email_code",
+    "gmail": null,
+    "mail_wait": "reading",
+    "mail_said": "Reading the emailed code from your inbox",
+    "blocking": false,
+    "paused_at": 1002.0,
+    "captcha": false,
+    "left_at_restart": false,
+    "questions": [],
+    "log": [],
+    "log_at": [],
+    "went_in": null
+   },
+   "handled": false,
+   "also_on": [],
+   "saved_at": null,
+   "new": false,
+   "not_interested": null
   }
  ],
  "others": [],
