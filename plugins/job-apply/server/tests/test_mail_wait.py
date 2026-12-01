@@ -1,0 +1,98 @@
+"""B1: a job waiting on an emailed code the desk reads itself is Working on for its first minutes, then the person's
+(Applier.mail_wait). No browser; made-up names only."""
+
+import time
+
+from job_apply import mailbox, pipeline
+from job_apply.pipeline import MAIL_READ_QUIET, Applier, Run
+from job_apply.pipeline_mail import MailAsk
+
+CODE_LATE = ("The code hasn't come in 3 minutes. Look for it in your email (its spam folder too) and enter it in the "
+             "desk's browser window.")
+KEEPS = " The desk keeps looking meanwhile."
+PROBLEM = ("The desk couldn't read your email: refused. Save a new email app password in Settings, under Email "
+           "codes, to try again.")
+
+
+def _waiting(srv, monkeypatch, login=True, code="email_code", resetting=False):
+    a = Applier(srv)
+    monkeypatch.setattr(Applier, "mail_login",
+                        lambda self: ("someone@example.com", "an-app-password") if login else None)
+    r = Run(1, "Field Service Engineer", "Example Fab")
+    r.resetting = resetting
+    a.runs[1] = r
+    a._pause(r, "email_code", "The site emailed you a code.", code=code)
+    return a, r
+
+
+def test_a_code_the_desk_reads_is_working_for_three_minutes_then_the_persons(srv, job_apply_home, monkeypatch):
+    a, r = _waiting(srv, monkeypatch)
+    assert a.mail_wait(r) == ("reading", "Reading the emailed code from your inbox")
+    r.paused_at -= MAIL_READ_QUIET + 1
+    assert a.mail_wait(r) == ("late", CODE_LATE + KEEPS)
+    r.paused_at = time.time()
+    assert a.mail_wait(r)[0] == "late"  # (told once, it stays)
+    a._pause(r, "email_code", "The site emailed you a code.", code="email_code")
+    assert a.mail_wait(r)[0] == "reading"
+
+
+def test_a_link_and_a_reset_say_what_the_desk_reads(srv, job_apply_home, monkeypatch):
+    a, r = _waiting(srv, monkeypatch, code="verify_pending")
+    assert a.mail_wait(r) == ("reading", "Reading the emailed link from your inbox")
+    r.paused_at -= MAIL_READ_QUIET + 1
+    assert a.mail_wait(r)[1].startswith("The link hasn't come in 3 minutes. Look for it in your email")
+    a, r = _waiting(srv, monkeypatch, code="reset_pending", resetting=True)
+    assert a.mail_wait(r) == ("reading", "Reading the password reset email from your inbox")
+    r.paused_at -= MAIL_READ_QUIET + 1
+    assert a.mail_wait(r)[1].startswith("The password reset email hasn't come in 3 minutes.")
+
+
+def test_claudes_gmail_counts_as_reading_until_its_looks_are_spent(srv, job_apply_home, monkeypatch):
+    a, r = _waiting(srv, monkeypatch, login=False)
+    monkeypatch.setattr(Applier, "_email_codes_on", staticmethod(lambda: True))
+    a.mail_watched_at = time.time()
+    a._pause(r, "email_code", "The site emailed you a code.", code="email_code")
+    assert a.mail_wait(r) == ("reading", "Reading the emailed code from your inbox")
+    a.mail_asks[1] = MailAsk(1, paused_at=r.paused_at, looks=pipeline.GMAIL_LOOKS_MOST)
+    assert a.mail_wait(r) == ("late", a.gmail_note(1))
+    b, rr = _waiting(srv, monkeypatch, login=False, code="reset_pending", resetting=True)
+    b.mail_watched_at = time.time()
+    assert b.mail_wait(rr) == ("", "")  # (a reset's email is never read through Claude)
+
+
+def test_an_inbox_the_desk_cant_read_is_the_persons_at_once(srv, job_apply_home, monkeypatch):
+    a, r = _waiting(srv, monkeypatch)
+    a.mail_problem = PROBLEM
+    r.mail_looked, r.mail_looks = time.time(), 0
+    assert a.mail_wait(r) == ("unread", PROBLEM)
+    a, r = _waiting(srv, monkeypatch)
+    a.mail_problem = PROBLEM
+    r.mail_looked = 0.0  # (a problem from before this wait: no look of this job's failed yet)
+    assert a.mail_wait(r)[0] == "reading"
+
+
+def test_no_inbox_set_up_is_the_persons_as_before(srv, job_apply_home, monkeypatch):
+    a, r = _waiting(srv, monkeypatch, login=False)
+    monkeypatch.setattr(Applier, "_email_codes_on", staticmethod(lambda: False))
+    assert a.mail_wait(r) == ("", "")
+    a2, r2 = _waiting(srv, monkeypatch)
+    for need in ("sign_in", "questions"):
+        r2.need = need
+        assert a2.mail_wait(r2) == ("", "")
+
+
+def test_mail_wait_never_reads_mail_nor_changes_the_problem(srv, job_apply_home, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError("mail_wait read the inbox")
+
+    monkeypatch.setattr(mailbox, "search", refuse)
+    monkeypatch.setattr(mailbox, "pick", refuse)
+    for login, problem, looked in ((True, None, 0.0), (True, PROBLEM, time.time()), (True, PROBLEM, 0.0),
+                                   (False, PROBLEM, 0.0)):
+        a, r = _waiting(srv, monkeypatch, login=login)
+        a.mail_problem, r.mail_looked = problem, looked
+        a.mail_wait(r)
+        assert a.mail_problem == problem
+        r.paused_at -= MAIL_READ_QUIET + 1
+        a.mail_wait(r)
+        assert a.mail_problem == problem

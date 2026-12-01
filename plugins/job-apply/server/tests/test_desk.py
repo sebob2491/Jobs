@@ -383,6 +383,84 @@ def test_a_job_the_desk_tries_again_after_the_sites_error_alerts_no_one_until_it
     assert shown == [{"title": "Example Fab needs you",
                       "body": "Field Service Engineer: 502 Bad Gateway. I had already tried this job again."}], shown
 
+def test_a_code_the_desk_reads_is_under_working_on_and_alerts_no_one_until_its_late(srv, job_apply_home,
+                                                                                    monkeypatch):
+    """B1: an emailed code the desk is reading itself is under Working on (no banner, no count, no alert); once it has
+    gone 3 minutes without it, the card is under Needs you, the title counts it, and it alerts once."""
+    from job_apply.pipeline import Run
+
+    desk = Desk(srv)
+    desk.applier.start = lambda: None
+    desk.search.update(status="done", at=time.time())
+    job = srv.add_job(url=fixture_url("site/posting.html"), title="Field Service Engineer",
+                      company="Example Fab")["job"]
+    late_words = ("The code hasn't come in 3 minutes. Look for it in your email (its spam folder too) and enter it "
+                  "in the desk's browser window. The desk keeps looking meanwhile.")
+    how = {"now": ("reading", "Reading the emailed code from your inbox")}
+    monkeypatch.setattr(desk.applier, "mail_wait", lambda run: how["now"])
+    fake = """
+      window.__shown = [];
+      class FakeNotification {
+        constructor(title, opts) { window.__shown.push({title, body: (opts || {}).body}); }
+        close() {}
+      }
+      FakeNotification.permission = "granted";
+      FakeNotification.requestPermission = async () => "granted";
+      window.Notification = FakeNotification;
+    """
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await page.add_init_script(fake)
+                await open_desk(page, desk, "settings/phone")
+                await page.wait_for_selector("#alerts:text('Alerts on')")
+                desk.applier.runs[job["id"]] = Run(job["id"], "Field Service Engineer", "Example Fab",
+                                                   status="needs_you", need="email_code", code="email_code",
+                                                   blocking=True, reason="The site emailed you a code. Type it in.",
+                                                   paused_at=time.time())
+                await press_menu(page, "home")
+                await page.locator("#work [data-reading]").wait_for()
+                await asyncio.sleep(2)  # (a refresh or two)
+                before = {"work": await page.locator("#work [data-reading]").inner_text(),
+                          "idle": await page.locator("#needs #idle-card").count(),
+                          "title": await page.title(),
+                          "banner": await page.locator(".waiting:text('Waiting for you in the desk')").count(),
+                          "shown": await page.evaluate("window.__shown")}
+                how["now"] = ("late", late_words)
+                await page.locator("#needs [data-mail-wait=late]").wait_for(timeout=10000)
+                await page.wait_for_function("window.__shown.length > 0", timeout=10000)
+                after = {"late": await page.locator("#needs [data-mail-wait=late]").inner_text(),
+                         "title": await page.title(), "shown": await page.evaluate("window.__shown")}
+                await browser.close()
+                return before, after
+        finally:
+            await desk.stop()
+
+    before, after = run(go())
+    assert before == {"work": "Reading the emailed code from your inbox", "idle": 1, "title": "Job Desk",
+                      "banner": 0, "shown": []}, before
+    assert after["late"] == late_words and after["title"] == "(1) Needs you · Job Desk", after
+    assert after["shown"] == [{"title": "Example Fab needs you", "body": after["shown"][0]["body"]}], after
+
+
+def test_the_state_says_how_a_code_wait_is_shown(srv, job_apply_home, monkeypatch):
+    from job_apply.pipeline import Applier
+
+    monkeypatch.setattr(Applier, "mail_login", lambda self: ("someone@example.com", "an-app-password"))
+    desk, _ = _stopped_desk(srv, {"Example Code": dict(status="needs_you", need="email_code", code="email_code"),
+                                  "Example Questions": dict(status="needs_you", need="questions", code="questions")})
+    for r in desk.applier.runs.values():
+        r.paused_at = time.time()
+    rows = {r["company"]: r["run"] for r in desk.state()["listings"]}
+    assert (rows["Example Code"]["mail_wait"], rows["Example Code"]["mail_said"]) == (
+        "reading", "Reading the emailed code from your inbox")
+    assert (rows["Example Questions"]["mail_wait"], rows["Example Questions"]["mail_said"]) == ("", "")
+    assert "mail_told" not in rows["Example Code"]
+
+
 def test_a_job_the_desk_tried_again_says_to_check_it_didnt_go_in_where_it_is_sent(srv, job_apply_home):
     """The retry review's round 3 (LOW): a job the desk tried again by itself after the site's error waits for the
     person's Submit, with "check it didn't go in meanwhile" at the end of its reason. The review round's banner said

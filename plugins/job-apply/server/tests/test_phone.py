@@ -55,7 +55,7 @@ class Phone:
 
 def _applier(*runs: Run) -> SimpleNamespace:
     return SimpleNamespace(runs={r.job_id: r for r in runs}, letters=False, letters_problem=None, mail_problem=None,
-                           _desk_reads_code=lambda run: False)
+                           mail_wait=lambda run: ("", ""))
 
 
 def _alerts(applier, tracker=None) -> tuple[phone.PhoneAlerts, Phone]:
@@ -142,7 +142,7 @@ def test_what_isnt_the_persons_to_do_sends_nothing(loop):
     config.save_site_password(config.NTFY_TOPIC_NAME, TOPIC)
     reading = {"on": True}
     applier = _applier()
-    applier._desk_reads_code = lambda r: reading["on"]
+    applier.mail_wait = lambda r: ("reading", "x") if reading["on"] else ("late", "y")
     alerts, fake = _alerts(applier)
     t0 = 3_000_000.0
     _tick(alerts, _settings(), t0)

@@ -23,7 +23,7 @@ Tick an opening and press Apply. Nothing is sent until you press Submit.
 
 ## needs-h
 Needs you
-11
+12
 Go through them
 Equipment Technician · Example Sign In Sign in
 12 min
@@ -75,6 +75,15 @@ Process Technician · Example Code Emailed code
 Show me
 The site emailed a code: type it in the desk's browser window, then press Carry on.
 Claude can't tell this job's code from another job's in your Gmail (one sender emails both, and the other began its own email step after this one paused), so it's yours to enter in the desk's browser window.
+Carry on
+Skip job
+I submitted it myself
+Report a problem
+Equipment Technician · Example Late Code Emailed code
+12 min
+Show me
+The site emailed a code: type it in the desk's browser window, then press Carry on.
+The code hasn't come in 3 minutes. Look for it in your email (its spam folder too) and enter it in the desk's browser window. The desk keeps looking meanwhile.
 Carry on
 Skip job
 I submitted it myself
@@ -179,8 +188,15 @@ Report a problem
 
 ## work-h
 Working on
-Nothing is being filled. Tick openings and press Apply.
-Go to Openings
+Equipment Technician
+Example Reading Code
+Opened
+Account
+Form
+Review
+Reading the emailed code from your inbox
+Show me
+Report a problem
 
 ## thisweek-h
 This week
@@ -202,9 +218,9 @@ interviews
 ## list-h
 Openings
 Recommended
-15
+17
 All
-15
+17
 Select recommended
 Add job links
 Add
@@ -236,9 +252,10 @@ On-site
 A job that doesn't say where it is done always stays.
 More filters
 Status
-Any 15
+Any 17
+Working 1
 Bot checks 1
-Questions and sign-ins 8
+Questions and sign-ins 9
 Stuck 3
 Ready 3
 Type
@@ -368,6 +385,20 @@ Not listed
 YYYY-MM-DD
 Workday
 Cover letter to check
+72
+Equipment Technician
+Example Late Code · Phoenix, AZ
+Not listed
+YYYY-MM-DD
+Workday
+Emailed code
+72
+Equipment Technician
+Example Reading Code · Phoenix, AZ
+Not listed
+YYYY-MM-DD
+Workday
+Emailed code
 
 ## apps-h
 (hidden)

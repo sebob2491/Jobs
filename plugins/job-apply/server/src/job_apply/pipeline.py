@@ -129,6 +129,25 @@ STILL_SECONDS = 60
 # looked at this often, for this long after it began waiting
 MAIL_POLL_SECONDS = 20
 MAIL_WINDOW = 15 * 60
+# A job waiting on an email the desk reads itself shows under Working on for this long (of _mail_waited), then the
+# person is told (Needs you, the alerts): about 3 minutes, as a code most often comes in one
+MAIL_READ_QUIET = 3 * 60
+READING_SAYS = {"code": "Reading the emailed code from your inbox",
+                "link": "Reading the emailed link from your inbox",
+                "reset": "Reading the password reset email from your inbox"}
+
+
+def _late_says(want: str, still: bool) -> str:
+    """What a card says once the desk has read the inbox for MAIL_READ_QUIET without the email coming in."""
+    minutes = MAIL_READ_QUIET // 60
+    spam = "Look for it in your email (its spam folder too)"
+    if want == "link":
+        said = f"The link hasn't come in {minutes} minutes. {spam} and open it."
+    elif want == "reset":
+        said = f"The password reset email hasn't come in {minutes} minutes. {spam}."
+    else:
+        said = f"The code hasn't come in {minutes} minutes. {spam} and enter it in the desk's browser window."
+    return said + (" The desk keeps looking meanwhile." if still else "")
 # Without one, with settings.email_codes on, Claude reads it through the Gmail connector (pipeline_mail.MailAsk): it
 # counts as watching while its watch (Desk's /api/mail/wait) is open, and this long after its last wait or call ends
 CLAUDE_WATCH_GRACE = 180
@@ -1284,6 +1303,7 @@ class Run:
     asked_once: dict[str, str] = field(default_factory=dict)
     mail_checked: float = 0.0  # when the inbox was last looked at for its emailed code or link
     mail_done: bool = False  # the code or link from the inbox went in: no more looking
+    mail_told: bool = False  # this wait was put to the person (Needs you): it stays theirs until the next pause
     # An Oracle application, which the site fills with the answers it kept from the person's earlier applications once
     # its emailed code signs them in (NV Energy's, runs 176 and 177: "No" to being over 18 among them): looked at for
     # them on the first of its pages with a list or choices (kept_looked); those answers checked as a saved draft's
@@ -1403,7 +1423,7 @@ class Run:
                                 "letter_text", "letter_wait", "asked_once", "skipped_on", "site_retries",
                                 "fresh_retry", "retry_stop", "retry_mark", "no_retry", "retry_tabs", "email_step",
                                 "seen_sent", "review_retyped", "hand_stop", "hand_press", "hand_heard",
-                                "hand_listening", "hand_bound", "learned_tried", "similar")},
+                                "hand_listening", "hand_bound", "learned_tried", "similar", "mail_told")},
                 # (its try by itself after the site's error, on its card alone: Try now; and a try called off where its
                 # tab said it went in: I submitted it myself first)
                 "retry_at": self.retry_at if self.status == "needs_you" else 0.0,
@@ -3416,6 +3436,35 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         settling = run.mail_done and time.time() - run.desk_at <= DESK_SETTLE
         return run.need == "email_code" and (looking or settling) and self._reads_mail(run)
 
+    def mail_wait(self, run: Run) -> tuple[str, str]:
+        """How a job waiting on an email is shown (the desk's page, phone alerts): ("reading", words) while the desk
+        reads the inbox for it itself (_desk_reads_code) and less than MAIL_READ_QUIET of its wait has gone, never once
+        put to the person; ("late", words) once it has been put to them for this wait; ("unread", words) when every
+        look the desk made in the inbox for this wait failed (mail_problem says why); ("", "") for any other job, or
+        one whose inbox the desk can't read at all (not set up: its card says to enter the code, as before). Reads only
+        what the applier knows: it never looks in the inbox, and leaves mail_problem as it was."""
+        if run.status != "needs_you" or run.need != "email_code":
+            return "", ""
+        problem = self.mail_problem
+        try:
+            want = "reset" if run.code == "reset_pending" or run.resetting else (
+                "link" if run.code == "verify_pending" else "code")
+            if not self._reads_mail(run) and not run.mail_told:
+                return "", ""
+            if problem and run.mail_looked >= run.paused_at and run.mail_looks == 0:
+                run.mail_told = True
+                return "unread", problem
+            if self.mail_login() is None and (note := self.gmail_note(run.job_id)):
+                run.mail_told = True
+                return "late", note
+            reads = self._desk_reads_code(run)
+            if reads and not run.mail_told and _mail_waited(run) <= MAIL_READ_QUIET:
+                return "reading", READING_SAYS[want]
+            run.mail_told = True
+            return "late", _late_says(want, still=reads)
+        finally:
+            self.mail_problem = problem
+
     def _hands_on(self, run: Run) -> Run | None:
         """Another job holding the queue for the person's sign-in or emailed code (an email step of theirs, in its
         tab), if any."""
@@ -3778,6 +3827,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         run.tab_mark, run.moved_since, run.desk_at = 0, 0.0, 0.0
         run.left = need == "bot_check" or lets_go
         run.mail_checked, run.mail_done, run.verifying = 0.0, False, False
+        run.mail_told = False
         run.mail_looked, run.mail_held, run.mail_held_at = 0.0, 0.0, 0.0
         run.paused_host = host_of(run.url)
         run.hold_host = ""
