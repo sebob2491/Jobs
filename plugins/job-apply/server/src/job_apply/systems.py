@@ -114,4 +114,5 @@ def own_host(key: str, host: str) -> bool:
     host = (host or "").lower().rstrip(".")
     if system is None or not host:
         return False
-    return host in system.company_hosts or any(host == d or host.endswith("." + d) for d in system.domains)
+    bare = host[4:] if host.startswith("www.") else host  # (as ats.detect_ats reads an employer's own host)
+    return bare in system.company_hosts or any(host == d or host.endswith("." + d) for d in system.domains)

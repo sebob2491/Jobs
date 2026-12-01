@@ -6,6 +6,7 @@ in what the desk does (a saved password's domains above all), so a person change
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 import yaml
@@ -216,6 +217,16 @@ def test_the_table_reads_nothing_a_person_writes(job_apply_home: Path):
     source = Path(systems.__file__).read_text(encoding="utf-8")
     for word in ("open(", "read_text", "yaml", "json.load", "config.", "home(", "environ"):
         assert word not in source, word
+    # (the review of Dec 1: `os.path.expanduser` and `.read_bytes()` passed the word list. The table imports nothing
+    # that could read a file, and calls nothing that could)
+    tree = ast.parse(source)
+    imported = {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names} \
+        | {n.module for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+    assert imported <= {"__future__", "dataclasses"}, imported
+    called = {n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    assert not called & {"open", "__import__", "exec", "eval", "compile", "getattr", "globals", "vars"}, called
+    reads = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    assert not reads & {"read_bytes", "read_text", "expanduser", "home", "environ", "getenv", "load", "loads"}, reads
     (job_apply_home / "companies.yaml").write_text(yaml.safe_dump({"companies": [
         {"name": "Evil", "careers_url": "https://jobs.evil.example/x", "ats": "workday",
          "search": {"workday": "https://jobs.evil.example/External"}}]}), encoding="utf-8")
@@ -228,3 +239,23 @@ def test_desk_password_systems_all_have_password_domains():
     for system in systems.SYSTEMS:
         if system.desk_password:
             assert system.password_domains, system.key
+
+
+def test_a_password_domain_is_one_of_its_systems_own_and_the_narrow_ones_stay_narrow():
+    """The review of Dec 1: only the golden test noticed a password domain widened to the system's other domains. A
+    saved password's domains are a part of its system's own, never more; and the two the table keeps narrower on
+    purpose stay so (UKG's `ukg.net` and SAP's `jobs.sap.com` take no saved password)."""
+    for system in systems.SYSTEMS:
+        for domain in system.password_domains:
+            assert systems.own_host(system.key, domain), (system.key, domain)
+    for url in ("https://x.ukg.net/", "https://ukg.net/apply", "https://jobs.sap.com/", "https://sap.com/careers"):
+        assert pipeline.password_for(url) is None, url
+    assert pipeline.password_for("https://x.ultipro.com/") is not None
+    assert pipeline.password_for("https://myhiring.kforce.com/x") is not None
+
+
+def test_an_employers_own_host_is_its_systems_with_or_without_www():
+    host = next(iter(next(s for s in systems.SYSTEMS if s.company_hosts).company_hosts))
+    key = next(s.key for s in systems.SYSTEMS if host in s.company_hosts)
+    assert systems.own_host(key, host) and systems.own_host(key, "www." + host) and systems.own_host(key, host.upper())
+    assert not systems.own_host(key, "evil-" + host) and not systems.own_host(key, host + ".evil.example")
