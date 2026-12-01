@@ -1734,15 +1734,19 @@ function dismissed() {
   try { return new Set(JSON.parse(localStorage.getItem(DISMISSED_KEY) || "[]")); } catch (e) { return new Set(); }
 }
 function dismiss(key) {
-  // (a tip that comes back each week, closed: its earlier weeks' keys go, as they'd never be shown again)
-  const weekly = WEEKLY_TIPS.find((w) => String(key).startsWith(w));
-  const kept = [...dismissed()].filter((k) => !weekly || !String(k).startsWith(weekly) || k === key);
-  try { localStorage.setItem(DISMISSED_KEY, JSON.stringify([...kept, key].slice(-50))); } catch (e) {}
+  if (key === NOTES_NUDGE) return nudgeClosed();
+  try { localStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissed(), key].slice(-50))); } catch (e) {}
 }
-// The notice that notes are waiting (renderHeader): its key changes each week, so closed, it comes back a week later
-const NOTES_NUDGE = "notes-nudge:";
-const WEEKLY_TIPS = [NOTES_NUDGE];
-const notesNudge = () => NOTES_NUDGE + Math.floor(Date.now() / 6048e5);
+// The notice that notes are waiting (renderHeader): closed, it comes back 7 days after (the time it was closed is kept)
+const NOTES_NUDGE = "notes-nudge", NUDGE_KEY = "desk-notes-nudge", NUDGE_AGAIN = 7 * 864e5;
+function nudgeClosed() {
+  try { localStorage.setItem(NUDGE_KEY, String(Date.now())); } catch (e) {}
+}
+function nudgeAway() {
+  let at = 0;
+  try { at = Number(localStorage.getItem(NUDGE_KEY)) || 0; } catch (e) {}
+  return Date.now() - at < NUDGE_AGAIN;
+}
 
 // (first saved since the visit before this one, and not taken up since: the desk works it out)
 const isNew = (r) => !!r.new && !r.run && !DONE.has(r.status);
@@ -3786,8 +3790,8 @@ function renderHeader() {
     <span>In your chat with Claude, say \u201ctailor my resumes\u201d. Each job carries on as soon as its resume is ready.</span>`});
   if (p.missing && p.missing.length) notes.push({cls: "notice bad", html: `Problem: your profile still needs: ${esc(inWords(p.missing.map(profileField)))}. <button class="link" data-act="setup">Finish your profile</button>`});
   // notes waiting to be sent (3 or more): their count alone, and the button that opens them (Help's Notes)
-  if ((state.notes || 0) >= 3) notes.push({cls: "notice info", tip: notesNudge(), html: `${state.notes} notes about stops
-    that looked like the desk's fault are waiting. <button class="link" data-act="notes">Send them</button>`});
+  if ((state.notes || 0) >= 3 && !nudgeAway()) notes.push({cls: "notice info", tip: NOTES_NUDGE, html: `${state.notes}
+    notes about stops that looked like the desk's fault are waiting to be filed. <button class="link" data-act="notes">File them</button>`});
   if (p.gaps && p.gaps.length) notes.push({cls: "notice info", tip: "gaps:" + p.gaps.join(","), html: `Fewer stops: your profile could also hold ${esc(inWords(p.gaps.map(profileField)))}.`});
   // on by default since 0.3.67: said until the profile says either way
   if (s.manage_accounts && !s.manage_accounts_chosen) notes.push({cls: "notice info", tip: "accounts", html: `The desk now handles your job-site
@@ -5129,14 +5133,18 @@ document.addEventListener("click", (e) => {
   if (a === "notes") {
     act(async () => {
       const out = await api("/api/notes/show", {});
-      // (the issue page holds whole notes, the oldest first: when not all of them fit, Clear takes only those it holds)
-      notesShown = out.cut ? out.in_issue : out.notes.map((n) => n.id);
+      // (the issue page holds whole notes, the oldest first: when not all of them fit, Clear takes only those it holds;
+      // when not even the first fits whole (a note from an earlier version), it's cut short: Copy all, and Clear takes all)
+      const some = out.cut && out.in_issue.length > 0 && out.in_issue.length < out.notes.length;
+      notesShown = some ? out.in_issue : out.notes.map((n) => n.id);
       $("notes-text").textContent = out.text;
       $("notes-open").href = out.issue_url;
       $("notes-cut").hidden = !out.cut;
-      $("notes-cut").textContent = out.cut ? `The issue page holds the first ${out.in_issue.length} of your `
+      $("notes-cut").textContent = some ? `The issue page holds the first ${out.in_issue.length} of your `
         + `${out.notes.length} notes. After you post it, press Clear: those ${out.in_issue.length} go, and the rest `
-        + "stay for the next one." : "";
+        + "stay for the next one."
+        : out.cut ? "It's too long for the issue page to open with all of it. Press Copy all first, then on GitHub "
+        + "replace the issue's text with what you copied." : "";
       $("notes").showModal();
     }, false);
   }

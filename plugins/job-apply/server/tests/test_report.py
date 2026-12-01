@@ -575,7 +575,7 @@ def _long_run(job_id: int = 31, boxes: int = 30, questions: int = 12) -> Run:
 def test_a_note_holds_only_what_a_fix_needs_in_1200_characters_at_most(job_apply_home):
     """A note was every step (15) and every box on the page (filled ones too), so a few notes overflowed the issue's
     address. It holds what a fix needs: the last 6 steps, the boxes required and still empty, and no job title; and
-    at most NOTE_CHARS characters, made by leaving out whole lines (the page's boxes, then questions, then steps)."""
+    at most NOTE_CHARS characters, made by leaving out whole lines (the page's boxes, then steps, then questions)."""
     job = {"id": 31, "title": ODD_TITLE, "company": "Acme Semi", "ats": "workday",
            "url": "https://acme.wd1.myworkdayjobs.com/External/job/x"}
     text = report.note(job, _long_run(), PERSON)
@@ -584,7 +584,7 @@ def test_a_note_holds_only_what_a_fix_needs_in_1200_characters_at_most(job_apply
     assert "Zephyr" not in text and "Wrangler" not in text
     lines = text.splitlines()
     steps = [line for line in lines if line[:1].isdigit()]
-    assert 1 <= len(steps) <= report.NOTE_STEPS == 6, steps
+    assert len(steps) <= report.NOTE_STEPS == 6, steps
     long = _long_run()
     long.reason += " It said nothing more." * 30
     said = next(line for line in report.note(job, long, PERSON).splitlines() if line.startswith("**What the desk"))
@@ -595,10 +595,12 @@ def test_a_note_holds_only_what_a_fix_needs_in_1200_characters_at_most(job_apply
                  "[Application Questions]: ValueError: Picked … but the field shows …" for i in range(12)}
     listed = [line for line in lines if line.startswith("- ")]
     assert listed and all(line in boxes | questions for line in listed), listed
-    assert all(len(step) <= len("6. ") + 140 for step in steps) and steps[-1].endswith("\u2026")
-    # (with no questions, the page's boxes have the room: only those required and still empty)
+    # (with no questions, the page's boxes and the steps have the room: only the boxes required and still empty)
     alone = report.note(job, _long_run(questions=0), PERSON)
     shown = [line for line in alone.splitlines() if line.startswith("- ")]
+    steps = [line for line in alone.splitlines() if line[:1].isdigit()]
+    assert 1 <= len(steps) <= 6 and all(len(step) <= len("6. ") + 140 for step in steps), steps
+    assert steps[-1].endswith("\u2026")
     assert len(alone) <= report.NOTE_CHARS and shown and all(line in boxes for line in shown), alone
     assert "other" not in text + alone  # (a box filled, or not required, is never listed)
 
@@ -678,6 +680,112 @@ def test_a_worst_case_note_alone_is_always_in_the_issue(job_apply_home):
     assert shown["in_issue"] == [path.stem] and not shown["cut"]
     assert len(shown["issue_url"]) <= report.ISSUE_URL
     assert parse_qs(urlsplit(shown["issue_url"]).query)["body"][0] == shown["text"]
+
+
+@pytest.mark.parametrize("planted, gone, kept", [
+    ("heading", ("talent@acme.com", "480-555-0199", "acme"), "Questions? Email "),
+    ("box label", ("pat.lee@acmesemi.com", "acmesemi"), "- Referred by: Pat Lee ("),
+    ("step", ("jordan.q@outlook.com", "outlook", ".q@"), "Sign in as "),
+    ("error", ("Jordy",), "is not a valid preferred name"),
+])
+def test_a_note_takes_out_every_email_phone_and_a_page_errors_quoted_words(job_apply_home, planted, gone, kept):
+    """The review of 0.4.14: an email address or a phone number the profile doesn't hold stayed in a note (one named
+    the employer by its domain; one was half taken out, its first name alone), and so did what a page's error
+    quotes ("'Jordy' is not a valid preferred name"). A note takes each out whole. ("Pat Lee" can't be known as a
+    name: it stays.)"""
+    r = Run(33, "Field Service Engineer", "Acme Semi", status="needs_you", need="stuck", code="step_not_saved",
+            reason="Stuck.", log=["opened the form"],
+            page_info={"url": "https://acme.wd1.myworkdayjobs.com/x", "headings": [], "actions": ["Next"],
+                       "errors": [], "fields": []})
+    if planted == "heading":
+        r.page_info["headings"].append("Questions? Email talent@acme.com or call 480-555-0199")
+    elif planted == "box label":
+        r.page_info["fields"].append({"label": "Referred by: Pat Lee (pat.lee@acmesemi.com)", "kind": "text",
+                                      "required": True, "empty": True})
+    elif planted == "step":
+        r.log.append("Sign in as jordan.q@outlook.com")
+    else:
+        r.page_info["errors"].append("'Jordy' is not a valid preferred name")
+    text = report.note({"id": 33, "title": "Field Service Engineer", "company": "Acme Semi", "ats": "workday"}, r,
+                       PERSON)
+    assert kept in text, text
+    for left in gone:
+        assert left.lower() not in text.lower(), (left, text)
+
+
+def test_a_note_keeps_an_errored_question_before_buttons_headings_and_steps(job_apply_home):
+    """The review of 0.4.14: a note too long lost its questions before its steps, and with them why an answer didn't
+    go in. The page's buttons past 4 and headings past 2, its boxes, questions without an error and the steps go
+    first; a question with an error is listed before those without, so the cap of 6 keeps it."""
+    r = Run(34, "Field Service Engineer", "Acme Semi", status="needs_you", need="questions", code="questions",
+            reason="1 of your answers didn't go in.",
+            log=[f"step {i}: pressed “Save and Continue” and waited for the page to move on " + "x" * 60
+                 for i in range(10)],
+            page_info={"url": "https://acme.wd1.myworkdayjobs.com/x",
+                       "headings": [f"A heading of the page, the {i}th of them, long enough" for i in range(6)],
+                       "actions": [f"A button numbered {i} here" for i in range(12)], "errors": []},
+            questions=[{"label": f"Question {i}: a question the profile answers, worded at some length here",
+                        "kind": "select", "options": ["Yes", "No"]} for i in range(6)]
+            + [{"label": "Shift preference", "kind": "select", "options": ["Days", "Nights"],
+                "error": "ValueError: Picked 'Nights' but the field shows 'Select One'"}])
+    text = report.note({"id": 34, "title": "Field Service Engineer", "company": "Acme Semi", "ats": "workday"}, r,
+                       PERSON)
+    assert len(text) <= report.NOTE_CHARS
+    assert "- Shift preference (select, 2 choices): ValueError: Picked … but the field shows …" in text, text
+    assert "Buttons: A button numbered 0 here | A button numbered 1 here | A button numbered 2 here | " \
+           "A button numbered 3 here\n" in text, text  # (the first 4 stay)
+    assert text.count("A heading of the page") == 2 and "Nights" not in text
+
+
+@pytest.mark.parametrize("title, said, kept", [
+    ("Cook", "Cook County is hiring", "Cook County is hiring"),
+    ("Manager", "the Hiring Manager name box", "the Hiring Manager name box"),
+    ("Technician II", "filled 2 field(s) on Technician/II", "on the job"),
+    ("Technician II", "filled 2 field(s) on Technician, II", "on the job"),
+    ("Sr. Engineer (Test)", "filled 2 field(s) on Sr Engineer Test", "on the job"),
+    ("Sr. Engineer (Test)", "filled 2 field(s) on Sr. Engineer (Test) today", "on the job today"),
+    ("Analyst", "Analyst", "1. the job"),
+])
+def test_a_note_says_the_jobs_title_as_the_job_and_leaves_other_words_alone(job_apply_home, title, said, kept):
+    """The review of 0.4.14: a one-word title came out of other words ("the job County", "Hiring the job name"), and a
+    title written with a slash, a comma or without its dots and brackets stayed. A title of two words or more goes
+    however its words are joined; one of one word only where it's the whole of a step, a heading or a button."""
+    r = Run(35, title, "Acme Semi", status="needs_you", need="stuck", reason="Stuck.", log=[said])
+    text = report.note({"id": 35, "title": title, "company": "Acme Semi", "ats": "workday"}, r, PERSON)
+    assert kept in text, text
+    if kept.endswith("the job") or "the job " in kept:
+        assert "Technician" not in text and "Engineer" not in text, text
+
+
+@pytest.mark.parametrize("path", [r"file://C:\Users\Sam Rivera\Desktop\x.html",
+                                  r"C:\Users\Sam Rivera\Documents\page one.html",
+                                  "/home/sam rivera/pages/x.html", "/Users/sam/x.html"])
+def test_a_note_says_a_local_file_whole_without_its_folders(job_apply_home, path):
+    """The review of 0.4.14: a file's address stopped at a space ("(a file on this computer) Rivera\\Desktop..."), and
+    a path in the person's own folder wasn't taken out. Each is said as a file on this computer, to the line's end
+    (or to the bracket or quote that closes it)."""
+    r = Run(36, "Technician", "Acme Semi", status="needs_you", need="stuck", reason="Stuck.",
+            log=[f"opened {path}", f"the page at “{path}” kept", f"saved it (to {path}) and went on"])
+    text = report.note({"id": 36, "title": "Technician", "company": "Acme Semi", "ats": "workday"}, r, PERSON)
+    assert "1. opened (a file on this computer)\n" in text and "Rivera" not in text and "sam" not in text.lower(), text
+    assert "the page at “(a file on this computer)” kept" in text, text
+    assert "saved it (to (a file on this computer)) and went on" in text, text
+    assert "Desktop" not in text and "Users" not in text and "home/" not in text, text
+
+
+def test_an_earlier_longer_note_is_in_no_issue_whole_so_clear_takes_all(job_apply_home):
+    """The review of 0.4.14: a note kept by an earlier version, too long to fit whole, was named in `in_issue` though
+    the issue held only its start, so Clear would remove it half posted. None is in the issue then: its address
+    holds the text cut short, as before, for the person to paste Copy all's on GitHub."""
+    folder = job_apply_home / "notes"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "20261001-120000-000000-0001-abc.md").write_text(
+        "## stuck: Technician, at a Workday employer\n" + "".join(f"{i}. clicked “Next” on a page " + "x" * 300 + "\n"
+                                                              for i in range(40)), encoding="utf-8")
+    shown = report.notes()
+    assert shown["in_issue"] == [] and shown["cut"] and len(shown["notes"]) == 1
+    assert len(shown["issue_url"]) <= report.ISSUE_URL
+    assert "cut short" in parse_qs(urlsplit(shown["issue_url"]).query)["body"][0]
 
 
 def _quoting_run(job_id: int) -> Run:

@@ -29,6 +29,8 @@ KNOWN = {
     "noreply@workday.intel.com", "noreply@workday.kla.com", "offers@not-ti.com", "offers@shop.com",
     "other@otp.workday.com", "send-only.example@otp.workday.com", "someone+jobdesk_test_not_real@gmail.com",
     "someone@gmail.com", "someone@kla.com", "someone@outlook.com",
+    # (made up for test_report's note tests: an employer's, a referrer's and an applicant's address a note takes out)
+    "talent@acme.com", "pat.lee@acmesemi.com", "jordan.q@outlook.com",
     "x.fa.sender@workflow.email.us-phoenix-1.ocs.oraclecloud.com",
 }
 # Phone numbers looked at: an employer's published HR line its captured pages carry (Lam Research's)
