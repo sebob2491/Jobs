@@ -846,14 +846,15 @@ async def _workday(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, 
                 **said_workplace(p.get("remoteType")),  # ("Hybrid", "Remote": a tenant's field, where it has it)
             ))
         offset += WORKDAY_PAGE
-        if not postings or len(out) >= limit or offset >= total:
-            break
+        if not postings or len(out) >= limit or offset >= total or ONE_TRY.get():
+            break  # (Add an employer's test search reads the first page of each wording only)
         data = await page(offset, applied)
     out = out[:limit]
     # (found by the site's own filter with the area's state named: in it, however it names the place)
     for listing in out:
         listing.in_area = named_area
-    await _workday_places(client, cxs, base, out, terms, in_area=bool(applied))
+    if not ONE_TRY.get():  # (a count needs no places: Add an employer sends one request a wording)
+        await _workday_places(client, cxs, base, out, terms, in_area=bool(applied))
     return out
 
 
@@ -2603,6 +2604,8 @@ async def _eightfold(client: httpx.AsyncClient, cfg: Any, query: str, limit: int
     while len(out) < limit:
         params = {"domain": domain, "query": query, "location": "", "start": start}
         r = await _send(client, "GET", api, params=params, headers=headers)
+        if ONE_TRY.get() and (r.headers.get("cf-mitigated") or r.status_code in (401, 429)):
+            _raise_for(r, api)  # (a challenge or a refusal ends it: never on to the older search)
         if r.status_code == 403 and "not enabled" in r.text:  # Insight's site: "PCSX is not enabled for this user"
             return await _eightfold_v2(client, host, domain, query, limit, terms)
         _raise_for(r, api)
@@ -2610,6 +2613,8 @@ async def _eightfold(client: httpx.AsyncClient, cfg: Any, query: str, limit: int
         batch = parse_eightfold(data, host)
         out.extend(batch)
         start += len(batch)
+        if ONE_TRY.get():
+            break
         total = (data.get("data") or {}).get("count") if isinstance(data.get("data"), dict) else data.get("count")
         if not batch or start >= int(total or 0):
             break
@@ -2646,7 +2651,7 @@ async def _eightfold_v2(client: httpx.AsyncClient, host: str, domain: str, query
                                  posted=posted_date(p.get("t_create")),
                                  external_id=str(p.get("display_job_id") or p.get("ats_job_id") or p["id"])))
         out.extend(batch)
-        if not positions or start >= int(data.get("count") or 0):
+        if not positions or start >= int(data.get("count") or 0) or ONE_TRY.get():
             break
     return out[:limit]
 
@@ -2708,7 +2713,7 @@ async def _oracle(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, t
         page = _oracle_listings(answer, host, site)
         out.extend(page)
         total = next((i.get("TotalJobsCount") for i in answer.get("items") or [] if i.get("TotalJobsCount")), None)
-        if len(page) < ORACLE_PAGE or total is not None and offset + ORACLE_PAGE >= int(total):
+        if len(page) < ORACLE_PAGE or total is not None and offset + ORACLE_PAGE >= int(total) or ONE_TRY.get():
             break
     return out[:limit]
 
@@ -2982,7 +2987,7 @@ def _raise_for(r: httpx.Response, url: str) -> None:
                                               or r.url.host.split(".")[0].lower() in _DOWN_HOSTS):
         raise SearchError(f"{asked} is down for maintenance (it sends searches to "
                           f"{r.url.host}{r.url.path}); try again in a few hours")
-    if r.headers.get("cf-mitigated"):  # (a Cloudflare challenge, whatever its status: the site turned the search away)
+    if ONE_TRY.get() and r.headers.get("cf-mitigated"):  # (Add an employer's search: a challenge, whatever its status)
         raise SearchError(f"{asked} turned the search away (a challenge page)", status=403)
     if r.status_code >= 400:
         wait = _retry_after(r) if r.status_code in RETRY_STATUS else None

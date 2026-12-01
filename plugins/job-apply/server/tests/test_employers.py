@@ -466,7 +466,7 @@ def test_a_name_the_site_gives_is_checked_like_a_typed_one(monkeypatch, read):
 
 
 def test_a_board_whose_name_cant_be_read_asks_for_it(monkeypatch):
-    for response in (httpx.Response(403), httpx.Response(200, text="nope"), httpx.Response(200, json=[1])):
+    for response in (httpx.Response(404), httpx.Response(200, text="nope"), httpx.Response(200, json=[1])):
         Site(monkeypatch, {"https://boards-api.greenhouse.io/v1/boards/axon": response})
         assert run(employers.add("https://boards.greenhouse.io/axon")) == {"ask_name": True}
 
@@ -696,3 +696,133 @@ def test_a_second_add_waits_for_the_first(srv, monkeypatch):
 
     assert not site.sent
     run_in_loop(go())
+
+
+# ------------------------------------------------------------------ the review of the add path
+
+
+def test_a_challenge_outside_add_an_employer_reads_as_before(monkeypatch):
+    """Find jobs: a 403 that carries cf-mitigated is still "HTTP 403 from ...", which the Eightfold browser fallback
+    (server.search_company_jobs: "403" in the error) starts on."""
+    monkeypatch.setattr(search, "RETRY_DELAY", 0.0)
+
+    def handler(request):
+        return httpx.Response(403, headers={"cf-mitigated": "challenge"}, text="blocked")
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await search.search_companies("field service", client=client, companies=[
+                {"name": "Lam Research", "search": {"eightfold": {"host": "careers.lamresearch.com",
+                                                                   "domain": "lamresearch.com"}}}])
+
+    err = run(go())["errors"]["Lam Research"]
+    assert "HTTP 403 from https://careers.lamresearch.com/api/pcsx/search" in err and "challenge" not in err
+
+
+def test_a_workday_test_search_is_one_request_a_wording_and_reads_no_places(monkeypatch):
+    search.set_search_area(titles=["Field Service Engineer", "Equipment Technician", "Customer Engineer", "Maint"])
+    many = {"total": 60, "jobPostings": [{"title": f"Field Service Engineer {i}", "externalPath": f"/job/X/Y_R{i}",
+                                          "locationsText": "3 Locations"} for i in range(20)]}
+
+    def answer(request):
+        assert request.method == "POST", f"a places read: {request.url}"
+        return httpx.Response(200, json=many)
+
+    site = workday(monkeypatch, answer)
+    done = run(employers.add("https://acme.wd1.myworkdayjobs.com/External", "Example Fab"))
+    assert len(site.sent) == 4 and done["added"]["found"] == 20
+    employers.remove("Example Fab")
+    # a site that answers every request 429 ends it at the first
+    site = workday(monkeypatch, httpx.Response(429, headers={"Retry-After": "1"}))
+    with pytest.raises(CantSearch) as e:
+        run(employers.add("https://acme.wd1.myworkdayjobs.com/External", "Other Fab"))
+    assert e.value.why == "turned_away" and len(site.sent) == 1
+
+
+def test_an_eightfold_challenge_ends_the_add_before_the_older_search(monkeypatch):
+    empty = "lists: []\ncompanies: []\n"
+    own_file().write_text(empty, encoding="utf-8")
+    site = Site(monkeypatch, {"https://careers.lamresearch.com/api/pcsx/search": httpx.Response(
+        403, headers={"cf-mitigated": "challenge"}, text="Cookies are not enabled")})
+    with pytest.raises(CantSearch) as e:
+        run(employers.add("https://careers.lamresearch.com/careers", "Example Lam"))
+    assert e.value.why == "turned_away" and len(site.sent) == 1
+    assert own_file().read_text(encoding="utf-8") == empty
+
+
+@pytest.mark.parametrize("response", [httpx.Response(403), httpx.Response(429), httpx.Response(401),
+                                      httpx.Response(200, headers={"cf-mitigated": "challenge"}, text="x")])
+@pytest.mark.parametrize("link, api", [
+    ("https://boards.greenhouse.io/zzfab", "https://boards-api.greenhouse.io/v1/boards/zzfab"),
+    ("https://jobs.smartrecruiters.com/Zzfab", "https://api.smartrecruiters.com/v1/companies/Zzfab/postings")])
+def test_a_refused_name_read_ends_the_add_without_asking_for_a_name(monkeypatch, link, api, response):
+    site = Site(monkeypatch, {api: response})
+    with pytest.raises(CantSearch) as e:
+        run(employers.add(link))
+    assert e.value.why == "turned_away" and len(site.sent) == 1 and not own_file().exists()
+
+
+def test_remove_says_it_in_its_own_words_when_the_file_cant_be_changed(monkeypatch):
+    own_file().write_text('lists: []\ncompanies: [{"name": "Axon", "added": "2026-12-01"}]\n', encoding="utf-8")
+    with pytest.raises(ValueError) as e:
+        employers.remove("Axon")
+    assert str(e.value) == ("The desk couldn't take Axon out of your list: your companies file is written in a way "
+                            "it can't change safely. Open the folder and remove its line by hand.")
+
+
+@pytest.mark.parametrize("link", ["https://jobs.lever.co/..", "https://jobs.lever.co/a..b/x",
+                                  "https://job-boards.greenhouse.io/embed/job_app?for=..&token=1",
+                                  "https://boards.greenhouse.io/.hidden", "https://jobs.lever.co/."])
+def test_a_token_of_dots_is_not_read(link):
+    with pytest.raises(CantSearch) as e:
+        derive(link)
+    assert e.value.why == "no_search"
+
+
+def systems_answers():
+    wd = {"total": 1, "jobPostings": [{"title": "Field Service Engineer", "externalPath": "/job/X/Y_R1",
+                                       "locationsText": "Phoenix, AZ"}]}
+    sr = {"content": [{"name": "Field Service Engineer", "id": "1", "company": {"name": "Zz Fab"}}], "totalFound": 1}
+    oracle = {"items": [{"requisitionList": [{"Title": "Field Service Engineer", "Id": "1"}], "TotalJobsCount": 1}]}
+    ef = {"data": {"positions": [{"id": 1, "name": "Field Service Engineer"}], "count": 1}}
+
+    def answer(request):
+        url = str(request.url)
+        if "greenhouse.io/v1/boards/zzfab/jobs" in url:
+            return httpx.Response(200, json=GH_JOBS)
+        if url.endswith("/v1/boards/zzfab"):
+            return httpx.Response(200, json={"name": "Zz Fab"})
+        if "lever.co" in url:
+            return httpx.Response(200, json=[{"id": "1", "text": "Field Service Engineer", "hostedUrl": "https://x"}])
+        if "smartrecruiters.com" in url:
+            return httpx.Response(200, json=sr)
+        if "oraclecloud.com" in url:
+            return httpx.Response(200, json=oracle)
+        if "pcsx" in url:
+            return httpx.Response(200, json=ef)
+        return httpx.Response(200, json=wd)
+
+    return answer
+
+
+@pytest.mark.parametrize("link, name, most", [
+    ("https://acme.wd1.myworkdayjobs.com/External", "Zz Fab", 4),
+    ("https://boards.greenhouse.io/zzfab", "", 2),
+    ("https://boards.greenhouse.io/zzfab", "Zz Fab", 1),
+    ("https://jobs.lever.co/zzfab", "Zz Fab", 1),
+    ("https://jobs.smartrecruiters.com/Zzfab", "", 5),
+    ("https://jobs.smartrecruiters.com/Zzfab", "Zz Fab", 4),
+    ("https://eeho.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/jobs", "Zz Fab", 4),
+    ("https://careers.lamresearch.com/careers?domain=lamresearch.com", "Zz Fab", 4),
+    ("https://careers-zz.icims.com/jobs/1/x/job", "Zz Fab", 0),
+])
+def test_an_add_sends_no_more_requests_than_its_bound(monkeypatch, link, name, most):
+    """Per wording one request (at most the person's titles, 4), plus one name read where the system gives it."""
+    search.set_search_area(titles=["Field Service Engineer", "Equipment Technician", "Customer Engineer", "Maint"])
+    if "lamresearch" in link:
+        own_file().write_text("lists: []\ncompanies: []\n", encoding="utf-8")  # (it's on the shipped list)
+    answer = systems_answers()
+    site = Site(monkeypatch, {})
+    site.answers = type("A", (), {"get": lambda self, key: answer})()
+    run(employers.add(link, name))
+    assert len(site.sent) == most, [str(r.url) for r in site.sent]

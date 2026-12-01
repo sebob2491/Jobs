@@ -51,6 +51,8 @@ MESSAGES = {
     "too_many": f"You've added {MAX_OWN} employers. Remove one before adding another.",
     "unchangeable": "Your employer list is written in a way the desk can't change, so nothing was added.",
     "unwritable": "The desk couldn't save your employer list, so nothing was added.",
+    "remove_unchangeable": "The desk couldn't take {name} out of your list: your companies file is written in a way it "
+                           "can't change safely. Open the folder and remove its line by hand.",
     "bad_name": "Type the employer's name as you'd say it, such as Axon: 2 to 80 letters, "
                 "with no < > or curly brackets.",
 }
@@ -91,7 +93,7 @@ class Derived:
 
 
 _HOST_CHARS = re.compile(r"^[a-z0-9.-]{1,253}$")
-_TOKEN = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
+_TOKEN = re.compile(r"^(?!\.)(?!.*\.\.)[A-Za-z0-9_.-]{1,100}$")  # (never a dot first or two together: "..")
 _SR_TOKEN = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 _ORACLE_SITE = re.compile(r"^[A-Za-z0-9_-]{1,60}$")
 _PORTAL = re.compile(r"^[a-z0-9-]{1,63}$")
@@ -307,18 +309,25 @@ def _folded(name: str) -> str:
 async def _site_name(d: Derived, client: httpx.AsyncClient) -> str:
     """The employer's name where its job system says it (Greenhouse's board, SmartRecruiters' first posting); "" for
     the others, and when it can't be read."""
+    if d.ats == "greenhouse":
+        url, params = f"https://boards-api.greenhouse.io/v1/boards/{d.cfg}", None
+    elif d.ats == "smartrecruiters":
+        url, params = f"https://api.smartrecruiters.com/v1/companies/{d.cfg}/postings", {"limit": 1}
+    else:
+        return ""
     try:
+        r = await client.get(url, params=params)
+    except Exception:
+        return ""
+    if r.status_code in (401, 403, 429) or r.headers.get("cf-mitigated"):
+        raise CantSearch("turned_away")  # (the site said no: not asked again with a name, to search it once more)
+    try:
+        data = r.json() if r.status_code == 200 else {}
         if d.ats == "greenhouse":
-            r = await client.get(f"https://boards-api.greenhouse.io/v1/boards/{d.cfg}")
-            return _folded(str(r.json().get("name") or "")) if r.status_code == 200 else ""
-        if d.ats == "smartrecruiters":
-            r = await client.get(f"https://api.smartrecruiters.com/v1/companies/{d.cfg}/postings",
-                                 params={"limit": 1})
-            posts = r.json().get("content") if r.status_code == 200 else None
-            return _folded(str(((posts or [{}])[0].get("company") or {}).get("name") or ""))
+            return _folded(str(data.get("name") or ""))
+        return _folded(str(((data.get("content") or [{}])[0].get("company") or {}).get("name") or ""))
     except Exception:  # (an answer that isn't the shape: the person is asked)
         return ""
-    return ""
 
 
 def _sources() -> list[tuple[str, list[dict[str, Any]]]]:
@@ -422,7 +431,7 @@ def remove(name: str) -> None:
         try:
             own = search._companies_in(path)[0]
         except ValueError:
-            raise ValueError(MESSAGES["unchangeable"]) from None
+            raise ValueError(MESSAGES["remove_unchangeable"].replace("{name}", name)) from None
         mine = [c for c in own if c.get("name") == name]
         if mine and not any("added" in c for c in mine):
             raise ValueError(BY_HAND.format(name=name))
@@ -431,7 +440,7 @@ def remove(name: str) -> None:
         try:
             text = config.drop_list_item(path.read_text(encoding="utf-8"), "companies", name)
         except ValueError:
-            raise ValueError(MESSAGES["unchangeable"]) from None
+            raise ValueError(MESSAGES["remove_unchangeable"].replace("{name}", name)) from None
         config.write_text_atomic(path, text)
 
 
