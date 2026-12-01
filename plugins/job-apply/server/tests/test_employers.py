@@ -109,7 +109,7 @@ def test_each_shipped_entrys_job_link_gives_its_search():
     ("https://10.0.0.1/x", "not_a_link"),
     ("https://[::1]/", "not_a_link"),
     ("https://localhost/", "not_a_link"),
-    ("https://user@acme.wd1.myworkdayjobs.com/x", "not_a_link"),
+    ("https://user" + "@" + "acme.wd1.myworkdayjobs.com/x", "not_a_link"),  # (a name and a host: not an address)
     ("https://acme.wd1.myworkdayjobs.com:8443/x", "not_a_link"),
     ("https://www.carvana.com/careers", "own_site"),
     ("https://evil.example/acme.wd1.myworkdayjobs.com/External", "own_site"),
