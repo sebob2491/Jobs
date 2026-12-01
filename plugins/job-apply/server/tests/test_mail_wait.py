@@ -3,7 +3,7 @@
 
 import time
 
-from job_apply import mailbox, pipeline
+from job_apply import config, mailbox, pipeline
 from job_apply.pipeline import MAIL_READ_QUIET, Applier, Run
 from job_apply.pipeline_mail import MailAsk
 
@@ -96,3 +96,61 @@ def test_mail_wait_never_reads_mail_nor_changes_the_problem(srv, job_apply_home,
         r.paused_at -= MAIL_READ_QUIET + 1
         a.mail_wait(r)
         assert a.mail_problem == problem
+
+
+def test_the_quiet_time_runs_by_the_clock_whatever_the_inbox_held(srv, job_apply_home, monkeypatch):
+    a, r = _waiting(srv, monkeypatch, code="reset_pending", resetting=True)
+    r.paused_at -= 4 * 60
+    r.mail_held_at = r.paused_at + 30  # (looks held off for another job: _mail_waited stands still at 30 s)
+    assert a.mail_wait(r)[0] == "late"
+
+
+def test_a_wait_shown_as_the_persons_never_goes_back_to_reading(srv, job_apply_home, monkeypatch):
+    a, r = _waiting(srv, monkeypatch, login=False)
+    monkeypatch.setattr(Applier, "_email_codes_on", staticmethod(lambda: True))
+    assert a.mail_wait(r) == ("", "")  # (Claude not watching)
+    a.mail_watched_at = time.time()  # (its watch starts)
+    assert a.mail_wait(r) == ("", "")
+    a._pause(r, "email_code", "The site emailed you a code.", code="email_code")
+    assert a.mail_wait(r)[0] == "reading"  # (a new wait)
+
+
+def test_a_second_wait_counts_its_own_looks(srv, job_apply_home, monkeypatch):
+    a, r = _waiting(srv, monkeypatch)
+    r.mail_looks = 3
+    a._pause(r, "email_code", "The site emailed you a code.", code="email_code")
+    assert r.mail_looks == 0
+    a.mail_problem, r.mail_looked = PROBLEM, time.time()
+    assert a.mail_wait(r) == ("unread", PROBLEM)
+
+
+def test_a_code_the_desk_typed_that_the_site_didnt_take_has_its_own_words(srv, job_apply_home, monkeypatch):
+    a, r = _waiting(srv, monkeypatch)
+    r.mail_done, r.desk_at = True, time.time() - pipeline.DESK_SETTLE - 10
+    assert a.mail_wait(r) == ("late", "The desk entered the emailed code, but the site hasn't moved on. Check it in "
+                                      "the desk's browser window, then press Carry on.")
+
+
+def test_a_texted_code_is_the_persons_at_once(srv, job_apply_home, monkeypatch):
+    assert pipeline._texted({"fields": [{"label": "Enter the code we sent by text message", "kind": "text"}]})
+    assert pipeline._texted({"fields": [{"label": "Code", "kind": "text"}],
+                             "headings": ["We sent a code to your phone"]})
+    assert not pipeline._texted({"fields": [{"label": "Verification code", "kind": "text"}],
+                                 "headings": ["Check your email"]})
+    a, r = _waiting(srv, monkeypatch)
+    r.mail_texted = True
+    assert a.mail_wait(r) == ("", "")
+
+
+def test_a_refused_app_password_is_the_persons_at_once(srv, job_apply_home, monkeypatch):
+    a = Applier(srv)
+    monkeypatch.setattr(pipeline, "_secret", lambda name: "refused-password")
+    monkeypatch.setattr(config.Profile, "load", classmethod(lambda cls: cls({"personal": {"email": "a@example.com"}})))
+    a._mail_refused = "refused-password"  # (what a refusal leaves: mail_login gives None)
+    assert a.mail_login() is None
+    r = Run(1, "Field Service Engineer", "Example Fab")
+    a.runs[1] = r
+    a._pause(r, "email_code", "The site emailed you a code.", code="email_code")
+    a.mail_problem = PROBLEM
+    r.mail_looked = time.time()
+    assert a.mail_wait(r) == ("unread", PROBLEM)
