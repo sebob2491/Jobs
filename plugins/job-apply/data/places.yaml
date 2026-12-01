@@ -2,6 +2,10 @@
 # town's centre as latitude and longitude, hand-entered from well-known public figures (to about a mile: the
 # distance is a straight line between town centres, never a drive). Nothing is looked up on the internet.
 #
+# These hand entries win over data/us_places.csv (the Census Bureau's places for the whole country, made by
+# server/scripts/build_places.py): keep here only towns that file places badly (its point is not always downtown) or
+# that job sites name differently.
+#
 # By state: `towns` (a name as job sites write it, any case: [latitude, longitude]) and `needs_state` (the towns read
 # only with their state beside them: a name that is also a word, a company's or another place's, such as
 # Enterprise, Anthem or the Las Vegas valley's Paradise).

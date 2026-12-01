@@ -43,7 +43,9 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
 - `data/companies.yaml` is the default employer list (`semiconductor-az`), and
   `data/lists/*.yaml` holds the others (`phoenix-metro`, `las-vegas`). A person's own
   `~/.job-apply/companies.yaml` names lists under `lists:`.
-- `data/places.yaml`: hand-entered town centres (latitude, longitude) for "Within N miles"; no geocoding.
+- `data/places.yaml`: hand-entered town centres (latitude, longitude) for "Within N miles"; no geocoding. They win
+  over `data/us_places.csv`, the Census Bureau's places for the whole US (built by `server/scripts/build_places.py`,
+  never edited by hand), which is read only with a state beside the town.
 - `data/question_bank.yaml`: the common questions the desk's "Common questions" card asks once (answers go to the
   person's own `answers.yaml` with the entry's pattern). `scripts/question_bank.py <run's artifacts>` lists the
   questions a nightly asked that no entry covers yet. Only questions whose answer is the person's own everywhere.

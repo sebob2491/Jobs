@@ -2,7 +2,7 @@
  "tools": [
   {
    "name": "add_entries",
-   "description": "Create the repeated blocks for work history or education before filling them.\n\n    section is \"work\" or \"education\". Clicks the section's Add / Add Another button until\n    there is one numbered block (\"Work Experience 1\", \"Education 1\"…) per entry in the\n    profile's work_history / education_history (or `count`). Then call autofill, which\n    fills each block from the matching profile entry.",
+   "description": "Create the repeated blocks for work history or education before filling them.\n\nsection is \"work\" or \"education\". Clicks the section's Add / Add Another button until\nthere is one numbered block (\"Work Experience 1\", \"Education 1\"…) per entry in the\nprofile's work_history / education_history (or `count`). Then call autofill, which\nfills each block from the matching profile entry.",
    "inputSchema": {
     "properties": {
      "section": {
@@ -31,7 +31,7 @@
   },
   {
    "name": "add_job",
-   "description": "Save a job from details you already have (e.g. from the Indeed connector or text the\n    user pasted) when ingest_job can't read the page. employment_type: the type as given\n    (Indeed's job_type: \"Full-time\", \"Contract\"), for the desk's Type filter.",
+   "description": "Save a job from details you already have (e.g. from the Indeed connector or text the\nuser pasted) when ingest_job can't read the page. employment_type: the type as given\n(Indeed's job_type: \"Full-time\", \"Contract\"), for the desk's Type filter.",
    "inputSchema": {
     "properties": {
      "url": {
@@ -88,7 +88,7 @@
   },
   {
    "name": "autofill",
-   "description": "Fill every field on the current page that the profile answers with confidence\n    (contact details, address, work authorization, sponsorship, EEO choices, resume upload,\n    saved answers). Returns what was filled and the fields still needing a decision —\n    draft those from the profile/resume and confirm anything subjective with the user.\n    `refresh`: on an application saved earlier (a draft), also put the profile's answer into\n    boxes that show a different one (never a box the profile doesn't answer, nor one holding\n    the user's own saved answer, nor the ids in `keep`); those are marked \"refreshed\".",
+   "description": "Fill every field on the current page that the profile answers with confidence\n(contact details, address, work authorization, sponsorship, EEO choices, resume upload,\nsaved answers; the profile's transcripts, reference list and certificates where a file\nbox asks for them, a reference list made from its `references:` entries where it names no\nfile: `made`). Returns what was filled and the fields still needing a decision —\ndraft those from the profile/resume and confirm anything subjective with the user.\n`refresh`: on an application saved earlier (a draft), also put the profile's answer into\nboxes that show a different one (never a box the profile doesn't answer, nor one holding\nthe user's own saved answer, nor the ids in `keep`); those are marked \"refreshed\".",
    "inputSchema": {
     "properties": {
      "job_id": {
@@ -150,7 +150,7 @@
   },
   {
    "name": "click",
-   "description": "Click a button/link by its id from inspect_form, or by visible text (\"Next\",\n    \"Save and Continue\", \"Apply\", \"Easy Apply\", \"Add\"). Refuses final submit buttons —\n    those go through submit_application. Returns a summary of the resulting page.",
+   "description": "Click a button/link by its id from inspect_form, or by visible text (\"Next\",\n\"Save and Continue\", \"Apply\", \"Easy Apply\", \"Add\"). Refuses final submit buttons —\nthose go through submit_application. Returns a summary of the resulting page.",
    "inputSchema": {
     "properties": {
      "target": {
@@ -176,7 +176,7 @@
   },
   {
    "name": "common_questions",
-   "description": "The common questions most applications ask that a profile doesn't answer (how they heard of jobs, desired\n    pay, start date, shifts, relocating...), as the Job Desk's \"Common questions\" card asks them: each with its\n    id, the question to ask the person (`ask`), its `kind` (\"choice\", with its `choices`, or \"text\") and their\n    `answer` so far. Ask the unanswered in setup, the choices with AskUserQuestion.\n\n    answers: the person's answers to keep, [{\"id\": \"shift\", \"answer\": \"Nights\"}]: each fills every wording of its\n    question at every employer (kept in ~/.job-apply/answers.yaml); an empty answer takes one out. Only what the\n    person said: never a guess. One that isn't among its question's choices is turned away (`errors`).",
+   "description": "The common questions most applications ask that a profile doesn't answer (how they heard of jobs, desired\npay, start date, shifts, relocating...), as the Job Desk's \"Common questions\" card asks them: each with its\nid, the question to ask the person (`ask`), its `kind` (\"choice\", with its `choices`, or \"text\") and their\n`answer` so far. Ask the unanswered in setup, the choices with AskUserQuestion.\n\nanswers: the person's answers to keep, [{\"id\": \"shift\", \"answer\": \"Nights\"}]: each fills every wording of its\nquestion at every employer (kept in ~/.job-apply/answers.yaml); an empty answer takes one out. Only what the\nperson said: never a guess. One that isn't among its question's choices is turned away (`errors`).",
    "inputSchema": {
     "properties": {
      "answers": {
@@ -202,7 +202,7 @@
   },
   {
    "name": "debug_snapshot",
-   "description": "Save the current page (HTML of every frame, full screenshot, extracted fields) to the\n    job's debug folder. Use it when a page behaves unexpectedly — a field that won't fill,\n    a button that does nothing, a missed label — so the case can become a regression test\n    (see the README's \"Turning a failure into a test\").",
+   "description": "Save the current page (HTML of every frame, full screenshot, extracted fields) to the\njob's debug folder. Use it when a page behaves unexpectedly — a field that won't fill,\na button that does nothing, a missed label — so the case can become a regression test\n(see the README's \"Turning a failure into a test\").",
    "inputSchema": {
     "properties": {
      "note": {
@@ -217,7 +217,7 @@
   },
   {
    "name": "desk_history",
-   "description": "How the Job Desk's last `days` days went (its \"This week\" window), from the line it\n    writes in ~/.job-apply/runs.jsonl each time it's done with a job for now (the desk\n    needn't be open): jobs filled up to their review page (`reviewed`, ones the desk sent\n    included), sent by the desk (`submitted`), marked as applied by the user or found\n    already applied (`marked`), `failed`, `skipped`, passes cut short by the desk stopping\n    (`stopped`), its stops for the user by kind (`pauses`: questions, sign_in, bot_check,\n    email_code, ...), the time with the desk (`minutes` in all and `median_minutes` a job:\n    waits for sites and the inbox included, and jobs filled at once overlap, so it's more\n    than the work itself), the employers it stopped at most (`stops`, with the kind of\n    stop), and its newest `recent` lines, newest first (each with the job, when it began and\n    ended, its minutes, how it ended and why, the steps it went through, the desk's rounds\n    that took the user to it and their Resumes). `any` is false when there's no history\n    yet. Use it for \"how did this week go?\".",
+   "description": "How the Job Desk's last `days` days went (its \"This week\" window), from the line it\nwrites in ~/.job-apply/runs.jsonl each time it's done with a job for now (the desk\nneedn't be open): jobs filled up to their review page (`reviewed`, ones the desk sent\nincluded), sent by the desk (`submitted`), marked as applied by the user or found\nalready applied (`marked`), `failed`, `skipped`, passes cut short by the desk stopping\n(`stopped`), its stops for the user by kind (`pauses`: questions, sign_in, bot_check,\nemail_code, ...), the time with the desk (`minutes` in all and `median_minutes` a job:\nwaits for sites and the inbox included, and jobs filled at once overlap, so it's more\nthan the work itself), the employers it stopped at most (`stops`, with the kind of\nstop), and its newest `recent` lines, newest first (each with the job, when it began and\nended, its minutes, how it ended and why, the steps it went through, the desk's rounds\nthat took the user to it and their Resumes). `any` is false when there's no history\nyet. Use it for \"how did this week go?\".",
    "inputSchema": {
     "properties": {
      "days": {
@@ -237,7 +237,7 @@
   },
   {
    "name": "doctor",
-   "description": "Check this computer's setup for the plugin, as the `job-apply-doctor` command does:\n    Python, uv, the plugin's version and whether a newer one is out, the browser, ~/.job-apply,\n    the profile and the resume, and on Windows UV_PYTHON_INSTALL_DIR. Each check is ok, a\n    problem (with what to do about it), advice, or skipped; `ok` is false when something\n    needed is missing. Run it when something seems broken, and pass on its fixes in plain\n    words. launch_browser=True also starts the browser, out of sight, to be sure it opens.\n    It changes nothing.",
+   "description": "Check this computer's setup for the plugin, as the `job-apply-doctor` command does:\nPython, uv, the plugin's version and whether a newer one is out, the browser, ~/.job-apply,\nthe profile and the resume, and on Windows UV_PYTHON_INSTALL_DIR. Each check is ok, a\nproblem (with what to do about it), advice, or skipped; `ok` is false when something\nneeded is missing. Run it when something seems broken, and pass on its fixes in plain\nwords. launch_browser=True also starts the browser, out of sight, to be sure it opens.\nIt changes nothing.",
    "inputSchema": {
     "properties": {
      "launch_browser": {
@@ -274,7 +274,7 @@
   },
   {
    "name": "fill_form",
-   "description": "Fill specific fields: values = [{\"id\": \"12\", \"value\": \"...\"}]. Ids come from\n    inspect_form/autofill. Options are matched loosely (\"Yes\", \"AZ\" -> \"Arizona\"). For\n    checkbox_group pass a list. For file fields pass a local file path.",
+   "description": "Fill specific fields: values = [{\"id\": \"12\", \"value\": \"...\"}]. Ids come from\ninspect_form/autofill. Options are matched loosely (\"Yes\", \"AZ\" -> \"Arizona\"). For\ncheckbox_group pass a list. For file fields pass a local file path.",
    "inputSchema": {
     "properties": {
      "values": {
@@ -295,7 +295,7 @@
   },
   {
    "name": "fill_secret",
-   "description": "Type a stored secret (e.g. a career-site password) into a field without the value\n    passing through the conversation. Secrets come from env JOB_APPLY_SECRET_<NAME> or\n    ~/.job-apply/secrets.yaml. A system's password (workday_password) goes only onto that\n    system's sites; one named for a site (linkedin_password, or the safer linkedin_com_password)\n    only onto that site's own domain, or its tenant on a shared job system (honeywell_password\n    on honeywell.wd5.myworkdayjobs.com).",
+   "description": "Type a stored secret (e.g. a career-site password) into a field without the value\npassing through the conversation. Secrets come from env JOB_APPLY_SECRET_<NAME>, the\ncomputer's password vault, or ~/.job-apply/secrets.yaml. A system's password (workday_password) goes only onto that\nsystem's sites; one named for a site (linkedin_password, or the safer linkedin_com_password)\nonly onto that site's own domain, or its tenant on a shared job system (honeywell_password\non honeywell.wd5.myworkdayjobs.com).",
    "inputSchema": {
     "properties": {
      "field_id": {
@@ -317,7 +317,7 @@
   },
   {
    "name": "forget_saved_pages",
-   "description": "Delete the pages saved of the person's applications: each job folder's debug/ (the pages saved to look into a\n    stop) and its screenshot-*.jpg (the screenshot tool's), and the problem reports' pages and report.zip; one job's\n    with job_id, else every job's and the home's own debug/. They hold each frame's HTML or a picture of the page as\n    it was, the person's details on it among them. What stays: the pictures of a page before and after its Submit (the\n    record of what was sent), a report's text, and everything else in the folders.",
+   "description": "Delete the pages saved of the person's applications: each job folder's debug/ (the pages saved to look into a\nstop) and its screenshot-*.jpg (the screenshot tool's), and the problem reports' pages and report.zip; one job's\nwith job_id, else every job's and the home's own debug/. They hold each frame's HTML or a picture of the page as\nit was, the person's details on it among them. What stays: the pictures of a page before and after its Submit (the\nrecord of what was sent), a report's text, and everything else in the folders.",
    "inputSchema": {
     "properties": {
      "job_id": {
@@ -339,7 +339,7 @@
   },
   {
    "name": "get_job",
-   "description": "Full record for one job, including description and status history. One the user\n    marked Not interested on the Job Desk has `not_interested: true` and\n    `not_interested_reason`: ask before applying to it.",
+   "description": "Full record for one job, including description and status history. One the user\nmarked Not interested on the Job Desk has `not_interested: true` and\n`not_interested_reason`: ask before applying to it.",
    "inputSchema": {
     "properties": {
      "job_id": {
@@ -356,7 +356,7 @@
   },
   {
    "name": "get_profile",
-   "description": "Return the applicant profile (~/.job-apply/profile.yaml) used to answer forms.\n    Edit that file directly to change answers.",
+   "description": "Return the applicant profile (~/.job-apply/profile.yaml) used to answer forms.\nEdit that file directly to change answers.",
    "inputSchema": {
     "properties": {},
     "type": "object",
@@ -365,7 +365,7 @@
   },
   {
    "name": "give_mail",
-   "description": "Hand the Job Desk the Gmail messages read for one of mail_requests()'s requests: the\n    newest one to three (at most 10) its query found after the request's `after_time`, each as\n    get_thread gives it in messageFormat PLAIN_TEXT: its `sender`, its `date`, its `subject`\n    and its `plaintext_body` (no HTML needed: the links in the plain text do). The desk reads\n    them with the checks it makes of its own inbox (only that job's senders, since its wait\n    began; a link only when it goes back to that job's site; a code another job used is never\n    used again), then types the code into that job's own tab itself or opens the link there,\n    and says what happened in `said`, never the code. Never type the code yourself. An empty\n    list means none has come yet: the request stays, and comes up again a little later.",
+   "description": "Hand the Job Desk the Gmail messages read for one of mail_requests()'s requests: the\nnewest one to three (at most 10) its query found after the request's `after_time`, each as\nget_thread gives it in messageFormat PLAIN_TEXT: its `sender`, its `date`, its `subject`\nand its `plaintext_body` (no HTML needed: the links in the plain text do). The desk reads\nthem with the checks it makes of its own inbox (only that job's senders, since its wait\nbegan; a link only when it goes back to that job's site; a code another job used is never\nused again), then types the code into that job's own tab itself or opens the link there,\nand says what happened in `said`, never the code. Never type the code yourself. An empty\nlist means none has come yet: the request stays, and comes up again a little later.",
    "inputSchema": {
     "properties": {
      "job_id": {
@@ -391,7 +391,7 @@
   },
   {
    "name": "ingest_job",
-   "description": "Fetch a job posting (LinkedIn, Indeed, Workday, Greenhouse, Lever, any careers page),\n    parse title/company/location/description/ATS, and save it to the tracker.\n\n    Plain HTTP is tried first. LinkedIn and Indeed usually refuse that; pass\n    use_browser=true to read the page through the user's signed-in browser instead.\n    Returns the job record including its full description.",
+   "description": "Fetch a job posting (LinkedIn, Indeed, Workday, Greenhouse, Lever, any careers page),\nparse title/company/location/description/ATS, and save it to the tracker.\n\nPlain HTTP is tried first. LinkedIn and Indeed usually refuse that; pass\nuse_browser=true to read the page through the user's signed-in browser instead.\nReturns the job record including its full description.",
    "inputSchema": {
     "properties": {
      "url": {
@@ -413,7 +413,7 @@
   },
   {
    "name": "inspect_form",
-   "description": "List the fields and buttons on the current page (all frames). Each field has an id,\n    kind (text, textarea, select, listbox, combobox, radio_group, checkbox_group, checkbox,\n    file, password), label, required flag, options and current value. Buttons are listed\n    under `actions`; is_submit marks the final submit button. A CAPTCHA on show is said\n    under `captcha` (its own frame isn't listed): it's the user's to solve. A dialog open over\n    the page (a notice to answer first) is listed under `dialogs` with its buttons; nothing is\n    filled behind one. `busy` says a loading indicator is on show (the step isn't drawn yet: look\n    again in a moment). Ids stay valid until the page changes; call this again after navigating.",
+   "description": "List the fields and buttons on the current page (all frames). Each field has an id,\nkind (text, textarea, select, listbox, combobox, radio_group, checkbox_group, checkbox,\nfile, password), label, required flag, options and current value. Buttons are listed\nunder `actions`; is_submit marks the final submit button. A CAPTCHA on show is said\nunder `captcha` (its own frame isn't listed): it's the user's to solve. A dialog open over\nthe page (a notice to answer first) is listed under `dialogs` with its buttons; nothing is\nfilled behind one. `busy` says a loading indicator is on show (the step isn't drawn yet: look\nagain in a moment). Ids stay valid until the page changes; call this again after navigating.",
    "inputSchema": {
     "properties": {
      "include_dropdown_options": {
@@ -428,7 +428,7 @@
   },
   {
    "name": "list_jobs",
-   "description": "List tracked jobs, newest activity first. status is one of:\n    saved, in_progress, ready_to_submit, applied, interviewing, offer, rejected, withdrawn, skipped.\n\n    A job sent in (ready_to_submit and after) also has `last_heard`, the newest employer\n    email logged for it with log_email (category, day, one-line summary; null for none\n    yet), and `follow_up_due`: the day a follow-up became due, for one applied to\n    settings.follow_up_days days ago (10 unless the profile says) or more with no email\n    logged, not even a confirmation; null otherwise. The Job Desk's My applications\n    marks those with the day it became due and a Follow up button (a request to draft one, for Claude).\n\n    A job the user marked Not interested on the Job Desk has `not_interested: true` and\n    `not_interested_reason` (title, company, location, pay, other, or \"\" for none): ask\n    before applying to it.\n\n    A job whose pay is listed has `pay` (\"$26–$28/hr (≈$54k–$58k/yr)\") and `pay_yearly` (the most it pays a year;\n    for \"from $X\", X a year). min_pay (dollars a year; hourly pay counts 2,080 hours) leaves out a job whose pay is\n    listed on its pay line (or in its own data) and below it; a job that doesn't list its pay, or whose pay is only\n    read from its words, stays. Up to `limit` jobs either way.",
+   "description": "List tracked jobs, newest activity first. status is one of:\nsaved, in_progress, ready_to_submit, applied, interviewing, offer, rejected, withdrawn, skipped.\n\nA job sent in (ready_to_submit and after) also has `last_heard`, the newest employer\nemail logged for it with log_email (category, day, one-line summary; null for none\nyet), and `follow_up_due`: the day a follow-up became due, for one applied to\nsettings.follow_up_days days ago (10 unless the profile says) or more with no email\nlogged, not even a confirmation; null otherwise. The Job Desk's My applications\nmarks those with the day it became due and a Follow up button (a request to draft one, for Claude).\n\nA job the user marked Not interested on the Job Desk has `not_interested: true` and\n`not_interested_reason` (title, company, location, pay, other, or \"\" for none): ask\nbefore applying to it.\n\nA job whose pay is listed has `pay` (\"$26–$28/hr (≈$54k–$58k/yr)\") and `pay_yearly` (the most it pays a year;\nfor \"from $X\", X a year). min_pay (dollars a year; hourly pay counts 2,080 hours) leaves out a job whose pay is\nlisted on its pay line (or in its own data) and below it; a job that doesn't list its pay, or whose pay is only\nread from its words, stays. Up to `limit` jobs either way.",
    "inputSchema": {
     "properties": {
      "status": {
@@ -479,7 +479,7 @@
   },
   {
    "name": "log_email",
-   "description": "Record an employer's email about an application and update its status.\n\n    category: confirmation, assessment, interview, offer, rejection or other.\n    thread_id is the Gmail thread id, and received_at the date of the message: the same\n    message is never counted twice (already_logged=true), while a later one in the same\n    thread (a rejection under the confirmation) is. Status only moves forward\n    (applied -> interviewing -> offer); a rejection sets rejected unless there's already\n    an offer.",
+   "description": "Record an employer's email about an application and update its status.\n\ncategory: confirmation, assessment, interview, offer, rejection or other.\nthread_id is the Gmail thread id, and received_at the date of the message: the same\nmessage is never counted twice (already_logged=true), while a later one in the same\nthread (a rejection under the confirmation) is. Status only moves forward\n(applied -> interviewing -> offer); a rejection sets rejected unless there's already\nan offer.",
    "inputSchema": {
     "properties": {
      "job_id": {
@@ -516,7 +516,7 @@
   },
   {
    "name": "logged_emails",
-   "description": "Gmail threads already recorded with log_email, with the date of the message logged\n    (received_at), so a status check can skip them unless a newer message has arrived.",
+   "description": "Gmail threads already recorded with log_email, with the date of the message logged\n(received_at), so a status check can skip them unless a newer message has arrived.",
    "inputSchema": {
     "properties": {
      "since_days": {
@@ -538,7 +538,7 @@
   },
   {
    "name": "mail_requests",
-   "description": "The Job Desk's jobs waiting on an emailed code or link for Claude to read through the\n    Gmail connector (settings.email_codes on, and no email app password the desk can use: the\n    desk skill's \"Emailed codes through Gmail\"); never a password reset's. For each request:\n    search_threads with its `query` exactly as given (never wider, never spam or trash; with\n    several Gmail accounts, `account` as given), read the newest matching thread or two with\n    get_thread in messageFormat PLAIN_TEXT, and hand the newest one to three messages after its\n    `after_time` to give_mail(job_id, messages); the desk checks them and types the code\n    itself. Then, while `watch` is true, run `watch_command` again in the background; when\n    it's false, stop watching.",
+   "description": "The Job Desk's jobs waiting on an emailed code or link for Claude to read through the\nGmail connector (settings.email_codes on, and no email app password the desk can use: the\ndesk skill's \"Emailed codes through Gmail\"); never a password reset's. For each request:\nsearch_threads with its `query` exactly as given (never wider, never spam or trash; with\nseveral Gmail accounts, `account` as given), read the newest matching thread or two with\nget_thread in messageFormat PLAIN_TEXT, and hand the newest one to three messages after its\n`after_time` to give_mail(job_id, messages); the desk checks them and types the code\nitself. Then, while `watch` is true, run `watch_command` again in the background; when\nit's false, stop watching.",
    "inputSchema": {
     "properties": {},
     "type": "object",
@@ -547,7 +547,7 @@
   },
   {
    "name": "open_application",
-   "description": "Open a job's application (or its posting page, when there is no separate apply URL)\n    in the visible browser and make it the current job. Returns a summary of the page:\n    headings, number of fields, buttons and errors.\n\n    Next steps are usually click(\"Apply\") / click(\"Easy Apply\"), then autofill().\n    `maybe_same`, when present: this job may be one already started or applied to on\n    another site (an Indeed job and the employer's posting kept apart). Ask the person\n    before applying. `not_interested`, when present: the person marked this job Not\n    interested on the Job Desk. Ask before applying.",
+   "description": "Open a job's application (or its posting page, when there is no separate apply URL)\nin the visible browser and make it the current job. Returns a summary of the page:\nheadings, number of fields, buttons and errors.\n\nNext steps are usually click(\"Apply\") / click(\"Easy Apply\"), then autofill().\n`maybe_same`, when present: this job may be one already started or applied to on\nanother site (an Indeed job and the employer's posting kept apart). Ask the person\nbefore applying. `not_interested`, when present: the person marked this job Not\ninterested on the Job Desk. Ask before applying.",
    "inputSchema": {
     "properties": {
      "job_id": {
@@ -581,7 +581,7 @@
   },
   {
    "name": "open_job_desk",
-   "description": "Open the Job Desk: a page on this computer that lists recommended openings from\n    every employer, ranked against the profile, and applies to the ones the user picks\n    with one button. It fills each application in the automation browser up to its\n    review page, pauses for anything that needs the user (questions it can't answer,\n    sign-ins, bot checks, emailed codes), and submits only when they press Submit or turn\n    on \"Submit for me\". Returns the page's address; it stays up while Claude Code runs.",
+   "description": "Open the Job Desk: a page on this computer that lists recommended openings from\nevery employer, ranked against the profile, and applies to the ones the user picks\nwith one button. It fills each application in the automation browser up to its\nreview page, pauses for anything that needs the user (questions it can't answer,\nsign-ins, bot checks, emailed codes), and submits only when they press Submit or turn\non \"Submit for me\". Returns the page's address; it stays up while Claude Code runs.",
    "inputSchema": {
     "properties": {
      "open_browser": {
@@ -611,7 +611,7 @@
   },
   {
    "name": "render_document",
-   "description": "Turn a tailored resume or cover letter written in Markdown into a PDF in the job's\n    folder. autofill uploads it there ahead of the profile's default documents.\n    With default=true (no job), it writes the user's default document into ~/.job-apply\n    instead, for setup; then point documents.resume / documents.cover_letter at it.\n\n    kind: \"resume\" or \"cover_letter\".\n    Resume layout: `# Full Name`, a contact line, `## Section` headings,\n    `### Job Title — Company, City *Mar 2021 – Present*` (the *italic* dates sit on the\n    right) and bullet lists. Cover letter: `# Full Name`, a contact line, then paragraphs.\n    Only reorder, trim and rephrase what the user's real resume says. For a job whose first\n    cover letter waits on the desk's card (its draft is cover_letter_draft.md in the job's\n    folder), a cover letter goes into that draft instead (`draft` in the answer), if it fits on\n    one page: the card shows it, and only the user's Use it puts it in.",
+   "description": "Turn a tailored resume or cover letter written in Markdown into a PDF in the job's\nfolder. autofill uploads it there ahead of the profile's default documents.\nWith default=true (no job), it writes the user's default document into ~/.job-apply\ninstead, for setup; then point documents.resume / documents.cover_letter at it.\n\nkind: \"resume\", \"cover_letter\" or \"references\".\nResume layout: `# Full Name`, a contact line, `## Section` headings,\n`### Job Title — Company, City *Mar 2021 – Present*` (the *italic* dates sit on the\nright) and bullet lists. Cover letter: `# Full Name`, a contact line, then paragraphs.\nReferences: the desk makes this one page itself from the profile's `references:` entries\nwhere a form asks for a reference list and documents.references names no file, and sends it\nonly while it holds those entries as they are; don't write one by hand (to change it,\nchange `references:` in the profile).\nOnly reorder, trim and rephrase what the user's real resume says. For a job whose first\ncover letter waits on the desk's card (its draft is cover_letter_draft.md in the job's\nfolder), a cover letter goes into that draft instead (`draft` in the answer), if it fits on\none page: the card shows it, and only the user's Use it puts it in.",
    "inputSchema": {
     "properties": {
      "kind": {
@@ -650,7 +650,7 @@
   },
   {
    "name": "report_problem",
-   "description": "Write a problem report for a job that went wrong: what the Job Desk did and the fields\n    of the pages it saved (the page it stopped on among them), with the person's details taken\n    out (no screenshots). Show the user `preview`, all of it, before anything else, and say the\n    issue will be public and shows which job they applied for, unless it's anonymous. Only with\n    their OK, give them `issue_url` to open (a new issue on the plugin's public GitHub repository\n    with that text). Never file it without their OK. `zip` also holds the saved pages, scrubbed\n    but possibly still showing their answers: it stays on their computer, and never goes on the\n    public issue.\n\n    anonymous=True says the job by its job system alone (\"a Workday employer\") and the step it\n    stopped at: the employer, the job's title, its addresses and its requisition number are left\n    out of the issue's title, its text and the saved pages. Offer it when the user would rather\n    not show which job they applied for.",
+   "description": "Write a problem report for a job that went wrong: what the Job Desk did and the fields\nof the pages it saved (the page it stopped on among them), with the person's details taken\nout (no screenshots). Show the user `preview`, all of it, before anything else, and say the\nissue will be public and shows which job they applied for, unless it's anonymous. Only with\ntheir OK, give them `issue_url` to open (a new issue on the plugin's public GitHub repository\nwith that text). Never file it without their OK. `zip` also holds the saved pages, scrubbed\nbut possibly still showing their answers: it stays on their computer, and never goes on the\npublic issue.\n\nanonymous=True says the job by its job system alone (\"a Workday employer\") and the step it\nstopped at: the employer, the job's title, its addresses and its requisition number are left\nout of the issue's title, its text and the saved pages. Offer it when the user would rather\nnot show which job they applied for.",
    "inputSchema": {
     "properties": {
      "job_id": {
@@ -672,7 +672,7 @@
   },
   {
    "name": "screenshot",
-   "description": "Screenshot of the current browser tab (JPEG). Use it to check tricky widgets and to\n    show the user the review page before submitting. Saved into the job's folder too.",
+   "description": "Screenshot of the current browser tab (JPEG). Use it to check tricky widgets and to\nshow the user the review page before submitting. Saved into the job's folder too.",
    "inputSchema": {
     "properties": {
      "full_page": {
@@ -699,7 +699,7 @@
   },
   {
    "name": "search_area",
-   "description": "What and where Find jobs (and search_company_jobs) looks: the job titles the person wants (`titles`; the first\n    `searched_titles` are searched, and all of them count toward an opening's fit; none, `default_titles`), the words\n    or titles they leave out (`avoid_titles`), the places they want work in (`places`, each a city and state:\n    [\"Phoenix, AZ\", \"Las Vegas, NV\"]; their states are searched) and the plugin's employer lists to search (`lists`;\n    `choices` names them all, with what each covers and how many employers). The Job Desk's What and where to search\n    window changes the same. With no arguments it only says what they are now.\n\n    titles: the job titles, replacing the ones there (kept in profile.yaml's preferences.titles), one title each.\n    avoid_titles: words or titles to leave out (\"Senior\", \"Call Center\"), replacing the ones there (kept in\n    profile.yaml's preferences.avoid_titles): an opening whose title has one as whole words is shown on the Job Desk's\n    All tab but never recommended.\n    places: the places, replacing the ones there (kept in profile.yaml's preferences.locations).\n    lists: the lists' names, replacing the ones there (kept in ~/.job-apply/companies.yaml's `lists:`, which is made\n    when the person has none; their own employers in it stay). Only what the person asked for.",
+   "description": "What and where Find jobs (and search_company_jobs) looks: the job titles the person wants (`titles`; the first\n`searched_titles` are searched, and all of them count toward an opening's fit; none, `default_titles`), the words\nor titles they leave out (`avoid_titles`), the places they want work in (`places`, each a city and state:\n[\"Phoenix, AZ\", \"Las Vegas, NV\"]; their states are searched) and the plugin's employer lists to search (`lists`;\n`choices` names them all, with what each covers and how many employers). The Job Desk's What and where to search\nwindow changes the same. With no arguments it only says what they are now.\n\ntitles: the job titles, replacing the ones there (kept in profile.yaml's preferences.titles), one title each.\navoid_titles: words or titles to leave out (\"Senior\", \"Call Center\"), replacing the ones there (kept in\nprofile.yaml's preferences.avoid_titles): an opening whose title has one as whole words is shown on the Job Desk's\nAll tab but never recommended.\nplaces: the places, replacing the ones there (kept in profile.yaml's preferences.locations).\nlists: the lists' names, replacing the ones there (kept in ~/.job-apply/companies.yaml's `lists:`, which is made\nwhen the person has none; their own employers in it stay). Only what the person asked for.",
    "inputSchema": {
     "properties": {
      "places": {
@@ -769,7 +769,7 @@
   },
   {
    "name": "search_company_jobs",
-   "description": "Search employers' own careers sites for openings through their applicant tracking\n    system's public search: Workday, Greenhouse, Lever, Eightfold, SmartRecruiters, Oracle,\n    ApplicantStack, Taleo, Talemetry, iCIMS Jibe, Jobvite, Cornerstone, Phenom, amazon.jobs and Phoenix\n    Children's own site. ASML's site, iCIMS portals, Paycom and UKG Pro boards and SuccessFactors'\n    newer search (Edwards) and older career sites (Amkor) and Infor CloudSuite boards (Benchmark)\n    are read in a background browser tab.\n\n    query: keywords; separate alternatives with \"|\", e.g. \"field service | equipment engineer\".\n    companies: names from the plugin's companies list (default: all of them).\n    location: state code/name or city alternatives (\"AZ\", \"Phoenix|Chandler\"); null for anywhere.\n    Results already in the tracker carry `tracked`. Companies in `browser_only` have no\n    search the plugin can use, and some turn automated browsers away: give the user their\n    careers_url to search in their own browser.\n    every_list: every plugin list's employers too, not only the person's (the desk's troubleshooting).\n    min_pay: dollars a year (hourly pay counts 2,080 hours): leaves out an opening whose pay is listed (by its\n    site's list, or its job in the tracker) on its pay line or in its own data, and the most it pays is below this\n    (pay only read from a posting's other words never leaves one out). Most lists don't give pay: those openings\n    stay, with no `pay` (read the posting, or ingest_job, for it). Results with pay carry `pay`.\n    posted_within_days: leaves out openings posted longer ago (7, 14, 30...); one whose site gives no date stays\n    (ApplicantStack, Talemetry, Jobvite, Avature and a few others never do). `below_min_pay` counts what min_pay left\n    out.\n    workplace: \"remote\", \"hybrid\" or \"onsite\", or several (\"remote, hybrid\"): leaves out an opening its site says\n    (its own field, or its location's words: \"Remote - US\") is done another way. Most don't say: those stay. Results\n    that say carry `workplace` and `workplace_source` (structured, location); `other_workplace` counts what it left\n    out.\n    employment_type: \"full_time\", \"part_time\", \"contract\", \"temporary\", \"internship\" or \"per_diem\", or several\n    (\"full_time, contract\"): leaves out an opening its site (or its job in the tracker) says is only of other types.\n    Most lists don't say: those stay. Results that say carry `employment_type` (the site's words) and\n    `employment_types` (these names); `other_employment_type` counts what it left out.\n    exclude: words or titles to leave out ([\"Senior\", \"Call Center\"]): an opening whose title has one as whole words,\n    any case, is left out (\"Senior\" leaves out a Senior Technician, never a Seniority Clerk); `excluded_titles` counts\n    them (say how many). Pass the profile's preferences.avoid_titles (`search_area`'s `avoid_titles`) by default,\n    unless the person asks to see those too; the Job Desk shows them under All, never recommended.\n    within_miles: leaves out an opening every place of which is farther than this from the person's home town\n    (personal.address.city and state in the profile), in a straight line between town centres; the plugin knows the\n    towns of Arizona and the Las Vegas and Reno areas (data/places.yaml), and nothing is looked up online. An opening\n    whose place it doesn't know (\"2 Locations\", a town elsewhere), that names places it can't place, or that is\n    remote always stays; a hybrid one is judged by its place. Results whose place it knows carry `miles` (whole\n    miles to the nearest town it names, `miles_to`) and `miles_sure` (true only when those are all its places, so\n    none can be nearer; otherwise say \"N miles to the nearest place it names; another may be nearer\");\n    `farther_away` counts what it\n    left out. Refused, in words to pass on, when the profile has no home town it knows.",
+   "description": "Search employers' own careers sites for openings through their applicant tracking\nsystem's public search: Workday, Greenhouse, Lever, Eightfold, SmartRecruiters, Oracle,\nApplicantStack, Taleo, Talemetry, iCIMS Jibe, Jobvite, Cornerstone, Phenom, amazon.jobs and Phoenix\nChildren's own site. ASML's site, iCIMS portals, Paycom and UKG Pro boards and SuccessFactors'\nnewer search (Edwards) and older career sites (Amkor) and Infor CloudSuite boards (Benchmark)\nare read in a background browser tab.\n\nquery: keywords; separate alternatives with \"|\", e.g. \"field service | equipment engineer\".\ncompanies: names from the plugin's companies list (default: all of them).\nlocation: state code/name or city alternatives (\"AZ\", \"Phoenix|Chandler\"); null for anywhere.\nResults already in the tracker carry `tracked`. Companies in `browser_only` have no\nsearch the plugin can use, and some turn automated browsers away: give the user their\ncareers_url to search in their own browser.\nevery_list: every plugin list's employers too, not only the person's (the desk's troubleshooting).\nmin_pay: dollars a year (hourly pay counts 2,080 hours): leaves out an opening whose pay is listed (by its\nsite's list, or its job in the tracker) on its pay line or in its own data, and the most it pays is below this\n(pay only read from a posting's other words never leaves one out). Most lists don't give pay: those openings\nstay, with no `pay` (read the posting, or ingest_job, for it). Results with pay carry `pay`.\nposted_within_days: leaves out openings posted longer ago (7, 14, 30...); one whose site gives no date stays\n(ApplicantStack, Talemetry, Jobvite, Avature and a few others never do). `below_min_pay` counts what min_pay left\nout.\nworkplace: \"remote\", \"hybrid\" or \"onsite\", or several (\"remote, hybrid\"): leaves out an opening its site says\n(its own field, or its location's words: \"Remote - US\") is done another way. Most don't say: those stay. Results\nthat say carry `workplace` and `workplace_source` (structured, location); `other_workplace` counts what it left\nout.\nemployment_type: \"full_time\", \"part_time\", \"contract\", \"temporary\", \"internship\" or \"per_diem\", or several\n(\"full_time, contract\"): leaves out an opening its site (or its job in the tracker) says is only of other types.\nMost lists don't say: those stay. Results that say carry `employment_type` (the site's words) and\n`employment_types` (these names); `other_employment_type` counts what it left out.\nexclude: words or titles to leave out ([\"Senior\", \"Call Center\"]): an opening whose title has one as whole words,\nany case, is left out (\"Senior\" leaves out a Senior Technician, never a Seniority Clerk); `excluded_titles` counts\nthem (say how many). Pass the profile's preferences.avoid_titles (`search_area`'s `avoid_titles`) by default,\nunless the person asks to see those too; the Job Desk shows them under All, never recommended.\nwithin_miles: leaves out an opening every place of which is farther than this from the person's home town\n(personal.address.city and state in the profile), in a straight line between town centres; the plugin knows the\nplaces of every US state (data/places.yaml's hand entries, then the Census Bureau's places, data/us_places.csv),\neach read only with its state beside it (\"Denver, CO\"; Arizona's and Nevada's towns without one), and nothing is\nlooked up online. An opening whose place it doesn't know (\"2 Locations\", a town with no state), that names\nplaces it can't place, or that is remote always stays; a hybrid one is judged by its place. Results whose place\nit knows carry `miles` (whole\nmiles to the nearest town it names, `miles_to`) and `miles_sure` (true only when those are all its places, so\nnone can be nearer; otherwise say \"N miles to the nearest place it names; another may be nearer\");\n`farther_away` counts what it\nleft out. Refused, in words to pass on, when the profile has no home town it knows.",
    "inputSchema": {
     "properties": {
      "query": {
@@ -898,7 +898,7 @@
   },
   {
    "name": "setup_status",
-   "description": "Check what the plugin needs before it can apply: profile fields, resume file,\n    browser. Creates ~/.job-apply and a profile template on first run.",
+   "description": "Check what the plugin needs before it can apply: profile fields, resume file,\nbrowser. Creates ~/.job-apply and a profile template on first run.",
    "inputSchema": {
     "properties": {},
     "type": "object",
@@ -907,7 +907,7 @@
   },
   {
    "name": "submit_application",
-   "description": "Click the final Submit button on the current page and record the result.\n\n    Only call after showing the user the filled review page and they said to submit\n    (user_confirmed=true), or when settings.submit_mode is \"auto\" for this ATS.\n    On LinkedIn and Indeed this never clicks: it marks the job ready_to_submit and\n    the user clicks Submit in the browser; then call update_job(status=\"applied\").\n    A job that may be one already started or applied to on another site (`maybe_same`\n    from open_application), or one the user marked Not interested on the Job Desk\n    (`not_interested`), is never pressed without user_confirmed=true.",
+   "description": "Click the final Submit button on the current page and record the result.\n\nOnly call after showing the user the filled review page and they said to submit\n(user_confirmed=true), or when settings.submit_mode is \"auto\" for this ATS.\nOn LinkedIn and Indeed this never clicks: it marks the job ready_to_submit and\nthe user clicks Submit in the browser; then call update_job(status=\"applied\").\nA job that may be one already started or applied to on another site (`maybe_same`\nfrom open_application), or one the user marked Not interested on the Job Desk\n(`not_interested`), is never pressed without user_confirmed=true.",
    "inputSchema": {
     "properties": {
      "job_id": {
@@ -956,7 +956,7 @@
   },
   {
    "name": "tailoring_queue",
-   "description": "Jobs the Job Desk is holding until Claude writes a resume tailored to each one (its\n    \"Tailor my resume for each job\" switch is on). For each job, write the resume in\n    Markdown from the user's real resume (base_resume, or resume_file and the profile's\n    work and education history), following `rules`, then call\n    render_document(\"resume\", markdown, job_id). The desk carries on with that job as soon\n    as its PDF is saved.",
+   "description": "Jobs the Job Desk is holding until Claude writes a resume tailored to each one (its\n\"Tailor my resume for each job\" switch is on). For each job, write the resume in\nMarkdown from the user's real resume (base_resume, or resume_file and the profile's\nwork and education history), following `rules`, then call\nrender_document(\"resume\", markdown, job_id). The desk carries on with that job as soon\nas its PDF is saved.",
    "inputSchema": {
     "properties": {},
     "type": "object",
@@ -965,7 +965,7 @@
   },
   {
    "name": "update_job",
-   "description": "Change a job's status / notes / apply URL. Use status=\"applied\" after the user\n    submits an application themselves. Valid statuses: saved, in_progress,\n    ready_to_submit, applied, interviewing, offer, rejected, withdrawn, skipped.",
+   "description": "Change a job's status / notes / apply URL. Use status=\"applied\" after the user\nsubmits an application themselves. Valid statuses: saved, in_progress,\nready_to_submit, applied, interviewing, offer, rejected, withdrawn, skipped.",
    "inputSchema": {
     "properties": {
      "job_id": {
@@ -1023,7 +1023,7 @@
   },
   {
    "name": "whats_new",
-   "description": "A morning check: the openings first saved since `since` (a date or time like \"2026-10-17\" or\n    \"2026-10-17T08:00\", or \"12h\", \"3d\"), or since this tool's last call (kept in ~/.job-apply;\n    the last 24 hours at the first call). From the Job Desk's openings (each by when a search\n    first found it) and the jobs saved to the tracker another way (ingest_job, add_job), none\n    begun, sent or skipped, and none the user said Not interested in on the desk; best score\n    first, each with its title, company, location, score (out of 100; `recommended` from 60),\n    address and job number once saved, its pay (\"$26–$28/hr (≈$54k–$58k/yr)\", \"\" when its posting\n    doesn't list it or isn't read yet), `pay_yearly` (the most it pays a year; for \"from $X\",\n    X a year) and `ats`. `summary` lists them in a few lines, and\n    `searched_at` says when the desk last searched. It never searches by itself: for fresh\n    openings, search first (the desk's Find jobs, or search_company_jobs with the find-jobs\n    skill), then call this. Each morning: search, then whats_new.",
+   "description": "A morning check: the openings first saved since `since` (a date or time like \"2026-10-17\" or\n\"2026-10-17T08:00\", or \"12h\", \"3d\"), or since this tool's last call (kept in ~/.job-apply;\nthe last 24 hours at the first call). From the Job Desk's openings (each by when a search\nfirst found it) and the jobs saved to the tracker another way (ingest_job, add_job), none\nbegun, sent or skipped, and none the user said Not interested in on the desk; best score\nfirst, each with its title, company, location, score (out of 100; `recommended` from 60),\naddress and job number once saved, its pay (\"$26–$28/hr (≈$54k–$58k/yr)\", \"\" when its posting\ndoesn't list it or isn't read yet), `pay_yearly` (the most it pays a year; for \"from $X\",\nX a year) and `ats`. `summary` lists them in a few lines, and\n`searched_at` says when the desk last searched. It never searches by itself: for fresh\nopenings, search first (the desk's Find jobs, or search_company_jobs with the find-jobs\nskill), then call this. Each morning: search, then whats_new.",
    "inputSchema": {
     "properties": {
      "since": {
