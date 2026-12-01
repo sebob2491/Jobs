@@ -15703,7 +15703,10 @@ def test_a_live_runs_stops_are_noted_without_the_persons_answers(srv, monkeypatc
 
     run(go())
     forbidden, answers = _notes(job_apply_home)
-    assert "403 Forbidden" in forbidden and "## stuck: Analyst, at an employer with its own careers site" in forbidden
+    assert "403 Forbidden" in forbidden and "## site_blocks, at an employer with its own careers site" in forbidden
+    assert "Analyst" not in forbidden  # (a note names no job)
+    # (nor a file's address: its path names the person's folders)
+    assert "file:" not in forbidden + answers and "(a file on this computer)" in forbidden
     assert "Example Health" not in forbidden
     assert "- Preferred Locale/Language (" in answers and "Klingon" not in answers and "Example Semi" not in answers
 

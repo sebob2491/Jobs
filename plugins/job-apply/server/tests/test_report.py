@@ -6,6 +6,7 @@ import zipfile
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
 from conftest import run
 
 from job_apply import report
@@ -497,14 +498,14 @@ def test_a_note_holds_the_stop_but_not_the_person_their_answers_or_the_employer(
                        {"id": "c", "label": "Country", "kind": "combobox",
                         "error": "ValueError: 'Atlantis' doesn't match any suggestion: ['Albania', 'Algeria']"}])
     text = report.note(job, r, PERSON)
-    assert text.startswith("## questions: Field Service Engineer, at a Workday employer\n")
+    assert text.startswith("## questions, at a Workday employer\n")  # (its code, and no job title)
     assert "**Job system:** workday" in text and "Acme Semi" not in text and "the employer's site" in text
     assert "**Job system:** workday \u00b7 **Stop:** `questions` \u00b7 **Noted:** " in text  # (its code: T1)
     assert "1 question(s) your profile doesn't answer." in text
-    assert "15. " in text and "16. " not in text and "step 17\n" not in text  # its last 15 steps
-    assert "(a Workday address) (Apply to the employer - REDACTED)" in text  # an address says its job system only
-    assert url not in text and "wd1" not in text
-    assert "- City (text, required, filled)" in text and "- Phone (text, required, empty)" in text
+    assert "\n1. step 27\n" in text and "\n6. left 1 optional" in text and "7. " not in text  # its last 6 steps
+    assert "\n(a Workday address)\n" in text  # an address says its job system only, and no page title
+    assert url not in text and "wd1" not in text and "Field Service Engineer" not in text
+    assert "- Phone (text)" in text and "City" not in text  # (only the boxes required and still empty)
     assert ("- Are you authorized to work in the US? (select, 3 choices) [Application Questions]: "
             "ValueError: Picked … but the field shows …; set it by hand") in text
     assert "- Highest degree (combobox): your profile's answer … isn't one of its choices" in text
@@ -531,7 +532,7 @@ def test_a_note_says_every_address_by_its_job_system_and_the_employer_by_any_of_
                        "headings": ["Acme Career", "Reset Password"]})
     text = report.note(job, r, PERSON)
     assert "(a Workday address)" in text and text.count("(a Workday address)") == 5
-    assert " (Apply I the employer)\n" in text and "Headings: the employer Career | Reset Password" in text
+    assert "Apply I" not in text and "Headings: the employer Career | Reset Password" in text  # (no page title)
     for left in ("TOKEN123", "SECRET", "passwordreset", "Phoenix", "R98765", "Test-Technician", "))", "Acme", "acme",
                  "myworkdayjobs"):
         assert left not in text, left
@@ -545,6 +546,138 @@ def test_a_note_says_which_job_system_the_job_stopped_on(job_apply_home):
     r.url = "https://careers.acme-semi.example/apply"
     assert "at an iCIMS employer" in report.note({"id": 13, "ats": "icims"}, r, PERSON)
     assert "at an employer with its own careers site" in report.note({"id": 13, "ats": "company_site"}, r, PERSON)
+
+
+# A job's title no note may hold: made up, so it can't be any other word of a note's
+ODD_TITLE = "Zephyr Calibration Wrangler III"
+
+
+def _long_run(job_id: int = 31, boxes: int = 30, questions: int = 12) -> Run:
+    """A run with a long log, `boxes` boxes on its page (every third required and still empty) and `questions`
+    questions, each with an error: far more than a note holds."""
+    return Run(job_id, ODD_TITLE, "Acme Semi", status="needs_you", need="stuck", code="step_not_saved",
+               reason="The page didn't move on after Save and Continue.",
+               url="https://acme.wd1.myworkdayjobs.com/External/job/x/apply",
+               log=[f"step {i}: pressed “Save and Continue” on My Experience" for i in range(39)]
+               + ["step 39: waited " + "and waited " * 30],
+               page_info={"url": "https://acme.wd1.myworkdayjobs.com/External/job/x/apply", "title": "Apply",
+                          "headings": [f"Heading {i}" for i in range(10)],
+                          "actions": [f"Button {i}" for i in range(20)], "errors": [f"Error {i}" for i in range(5)],
+                          "fields": [{"label": f"Box {i} {'needed' if i % 3 == 0 else 'other'}", "kind": "text",
+                                      "required": i % 3 != 1, "empty": i % 3 != 2,
+                                      "section": "Work Experience 1"} for i in range(boxes)]},
+               questions=[{"label": f"Question {i}: have you done this kind of work before?", "kind": "select",
+                           "options": ["Select One", "Yes", "No"], "section": "Application Questions",
+                           "error": "ValueError: Picked 'Yes' but the field shows 'Select One'"}
+                          for i in range(questions)])
+
+
+def test_a_note_holds_only_what_a_fix_needs_in_1200_characters_at_most(job_apply_home):
+    """A note was every step (15) and every box on the page (filled ones too), so a few notes overflowed the issue's
+    address. It holds what a fix needs: the last 6 steps, the boxes required and still empty, and no job title; and
+    at most NOTE_CHARS characters, made by leaving out whole lines (the page's boxes, then questions, then steps)."""
+    job = {"id": 31, "title": ODD_TITLE, "company": "Acme Semi", "ats": "workday",
+           "url": "https://acme.wd1.myworkdayjobs.com/External/job/x"}
+    text = report.note(job, _long_run(), PERSON)
+    assert report.NOTE_CHARS == 1200 and len(text) <= report.NOTE_CHARS, (len(text), text)
+    assert text.startswith("## step_not_saved, at a Workday employer\n") and text.endswith("\n")
+    assert "Zephyr" not in text and "Wrangler" not in text
+    lines = text.splitlines()
+    steps = [line for line in lines if line[:1].isdigit()]
+    assert 1 <= len(steps) <= report.NOTE_STEPS == 6, steps
+    long = _long_run()
+    long.reason += " It said nothing more." * 30
+    said = next(line for line in report.note(job, long, PERSON).splitlines() if line.startswith("**What the desk"))
+    assert len(said) <= len("**What the desk said:** ") + 300 and said.endswith("…")
+    # every line whole: each box and question as it is in full, and each box a required, empty one
+    boxes = {f"- Box {i} needed (text) [Work Experience 1]" for i in range(0, 30, 3)}
+    questions = {f"- Question {i}: have you done this kind of work before? (select, 3 choices) "
+                 "[Application Questions]: ValueError: Picked … but the field shows …" for i in range(12)}
+    listed = [line for line in lines if line.startswith("- ")]
+    assert listed and all(line in boxes | questions for line in listed), listed
+    assert all(len(step) <= len("6. ") + 140 for step in steps) and steps[-1].endswith("\u2026")
+    # (with no questions, the page's boxes have the room: only those required and still empty)
+    alone = report.note(job, _long_run(questions=0), PERSON)
+    shown = [line for line in alone.splitlines() if line.startswith("- ")]
+    assert len(alone) <= report.NOTE_CHARS and shown and all(line in boxes for line in shown), alone
+    assert "other" not in text + alone  # (a box filled, or not required, is never listed)
+
+
+@pytest.mark.parametrize("where", ["reason", "step", "heading", "button", "box label", "question error"])
+def test_a_note_never_holds_the_jobs_title_an_answer_the_employer_or_the_person(job_apply_home, where):
+    """Wherever a stop's words hold them, a note (filed in public with others) leaves out the job's title, the
+    employer's name, a profile detail, and an answer a fill's error quotes."""
+    planted = f"{ODD_TITLE} at Acme Semi for Jordan Quill, 602-555-0142"
+    r = Run(32, ODD_TITLE, "Acme Semi", status="needs_you", need="stuck", code="step_not_saved", reason="Stuck.",
+            log=["opened the form"], page_info={"url": "https://acme.wd1.myworkdayjobs.com/x", "headings": ["Apply"],
+                                                "actions": ["Next"], "fields": []},
+            questions=[{"label": "Shift", "kind": "select", "error": "no error"}])
+    if where == "reason":
+        r.reason = planted
+    elif where == "step":
+        r.log.append(f"filled 3 field(s) on {planted}")
+    elif where in ("heading", "button"):
+        r.page_info["headings" if where == "heading" else "actions"].append(planted)
+    elif where == "box label":
+        r.page_info["fields"].append({"label": planted, "kind": "text", "required": True, "empty": True})
+    else:
+        r.questions[0]["error"] = f"{planted}: Picked 'Nightshift Only' but the field shows 'Select One'"
+    job = {"id": 32, "title": ODD_TITLE, "company": "Acme Semi", "ats": "workday",
+           "url": "https://acme.wd1.myworkdayjobs.com/External/job/Zephyr-Calibration-Wrangler-III_R5"}
+    text = report.note(job, r, PERSON)
+    assert "the job at the employer for" in text, text  # (the planted words are in it, said another way)
+    for left in ("Zephyr", "Wrangler", "Acme", "Jordan", "Quill", "555-0142", "Nightshift", *PRIVATE):
+        assert left not in text, (left, text)
+
+
+def _kept_notes(count: int) -> list[str]:
+    """`count` notes taken, each on a long run of its own job: their ids, oldest first."""
+    ids = []
+    for i in range(count):
+        job = {"id": 40 + i, "title": ODD_TITLE, "company": "Acme Semi", "ats": "workday",
+               "url": f"https://acme.wd1.myworkdayjobs.com/External/job/x{i}"}
+        path = report.take_note(job, _long_run(40 + i), PERSON)
+        assert path is not None
+        ids.append(path.stem)
+    return ids
+
+
+def test_the_issue_holds_whole_notes_only_the_oldest_first(job_apply_home):
+    """A few notes overflowed the issue's address and were cut mid-note. The issue holds whole notes only, the oldest
+    first, as many as fit; `in_issue` names them (what Clear removes once it's posted), `cut` says some wait for the
+    next issue, and Copy all's text still holds every note."""
+    ids = _kept_notes(12)
+    shown = report.notes()
+    kept = [n["text"] for n in shown["notes"]]
+    assert [n["id"] for n in shown["notes"]] == ids and len(kept) == 12
+    query = parse_qs(urlsplit(shown["issue_url"]).query)
+    body, (title,) = query["body"][0], query["title"]
+    assert len(shown["issue_url"]) <= report.ISSUE_URL and shown["cut"]
+    n = len(shown["in_issue"])
+    assert 1 <= n < 12 and shown["in_issue"] == ids[:n]
+    end = shown["text"].split("\n\n")[-1]
+    assert body == "\n\n".join([*kept[:n], end.rstrip("\n")]) + "\n", body  # each note in it whole, as kept
+    assert "cut short" not in body and title.startswith(f"Live-run notes: {n} stops")
+    assert all(note in shown["text"] for note in kept)  # Copy all: every note
+
+
+def test_a_worst_case_note_alone_is_always_in_the_issue(job_apply_home):
+    """A note always fits in the issue's address by itself, whole: even one whose every piece is as long as can be,
+    in letters each encoded as 12 characters there."""
+    wide = "\U0001d518\U0001d51e\U0001d52f " * 400
+    r = Run(50, "x", "y", status="needs_you", need="stuck", code="z" * 40, reason=wide,
+            url="https://acme.wd1.myworkdayjobs.com/x", log=[wide] * 60,
+            page_info={"url": "https://acme.wd1.myworkdayjobs.com/x", "headings": [wide] * 30,
+                       "actions": [wide] * 30, "errors": [wide] * 30,
+                       "fields": [{"label": wide, "kind": wide, "required": True, "empty": True, "section": wide,
+                                   "sublabel": wide}] * 60},
+            questions=[{"label": wide, "kind": wide, "options": [wide] * 50, "section": wide, "error": wide}] * 60)
+    path = report.take_note({"id": 50, "ats": "workday"}, r, PERSON)
+    assert path is not None and len(path.read_text(encoding="utf-8")) <= report.NOTE_CHARS
+    shown = report.notes()
+    assert shown["in_issue"] == [path.stem] and not shown["cut"]
+    assert len(shown["issue_url"]) <= report.ISSUE_URL
+    assert parse_qs(urlsplit(shown["issue_url"]).query)["body"][0] == shown["text"]
 
 
 def _quoting_run(job_id: int) -> Run:
@@ -682,7 +815,8 @@ def test_a_report_keeps_the_profiles_everyday_words_the_page_says_too(srv, job_a
     for kept in ("**Job:** Field Service Engineer at Example Fab", "https://www.linkedin.com/jobs/view/4012345678",
                  "Mobile Phone is required", "- Mobile Phone (text, required, filled)", "the Workday sign-in page"):
         assert kept in text, kept
-    assert "## stuck: Field Service Engineer, at" in taken and "Mobile Phone is required" in taken
+    assert taken.startswith("## stuck, at ") and "Mobile Phone is required" in taken
+    assert "Field Service Engineer" not in taken  # (a note names no job)
     assert "the Workday sign-in page" in taken and "REDACTED" not in taken
 
 
@@ -836,21 +970,28 @@ def test_another_employers_first_word_alone_and_its_words_in_a_sentence_are_neve
                  "TEL said no", "waited for Grant Thornton", "Station Casinos called"])
     employers = srv.tracker().companies()
     text = report.build(job, r, PERSON, anonymous=True, employers=employers)["preview"]
-    note = report.note(job, r, PERSON, employers=employers)
+    # (a note holds the last 6 steps: these, of the same words)
+    note = report.note(job, Run(job["id"], job["title"], "Acme Semi", status="needs_you", need="stuck",
+                                reason="The page didn't move on.",
+                                log=["the page says: Relocation to Salt Lake City is offered",
+                                     "Light industrial experience wanted", "Grant permission to text you",
+                                     "turned on the switch for texts", "Switch and SWITCH are hiring",
+                                     "TEL said no, Station Casinos called, waited for Grant Thornton"]),
+                       PERSON, employers=employers)
     for said in (text, note):
         for kept in ("Salt Lake City", "Light industrial experience", "Grant permission", "the switch for texts"):
             assert kept in said, (kept, said)
         assert "another employer and another employer are hiring" in said, said
         for named in ("TEL", "Grant Thornton", "Station Casinos", "Switch"):
             assert named not in said, (named, said)
-    # (the note names the job: its title whole, its place too)
-    assert "Light Industrial Work Station Technician" in note, note
+    # (a note names no job: its title whole is "the job")
+    assert "Light Industrial Work Station Technician" not in note, note
     switch = srv.add_job(url="https://acme.wd1.myworkdayjobs.com/External/job/y", title="Network Switch Technician",
                          company="Acme Semi")["job"]
     on = Run(switch["id"], "Network Switch Technician", "Acme Semi", status="needs_you", need="stuck",
              log=["filled 2 field(s) on Network Switch Technician", "Switch is hiring"])
     said = report.note(switch, on, PERSON, employers=employers)
-    assert "Network Switch Technician" in said and "another employer is hiring" in said, said
+    assert "filled 2 field(s) on the job" in said and "another employer is hiring" in said, said
 
 
 def test_an_anonymous_reports_saved_pages_lose_a_one_word_employer_from_their_words_alone(srv, job_apply_home):

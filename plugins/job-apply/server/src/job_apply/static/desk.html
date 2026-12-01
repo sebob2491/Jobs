@@ -1659,8 +1659,8 @@ body.stopped > :not(#stopped) { display: none; }
     GitHub issues are public: anyone can read this one, and the pages' addresses still show which sites they were
     on. Read it over first. Once it's filed, press Clear.</p>
   <pre id="notes-text"></pre>
-  <p class="small" id="notes-cut" hidden>It's too long for the issue page to open with all of it. Press Copy all
-    first, then on GitHub replace the issue's text with what you copied.</p>
+  <!-- (when the issue page can't hold every note: how many it holds, and that Clear takes only those: renderNotes) -->
+  <p class="small" id="notes-cut" hidden></p>
   <div class="actions">
     <a class="button primary" id="notes-open" target="_blank" rel="noopener">File on GitHub</a>
     <button id="notes-copy" data-act="notes-copy">Copy all</button>
@@ -1702,7 +1702,7 @@ let state = null;
 let busy = false;
 let stopped = false;  // Quit the Job Desk went through: the desk is stopping, and the page no longer refreshes (stopPage)
 let reporting = false;  // a problem report being written
-let notesShown = [];  // the notes in the Notes panel: Clear removes those, not one taken since
+let notesShown = [];  // the notes the issue page holds: Clear removes those, not one taken since nor one left out
 let autoSearchedAt = 0;
 let preflightSeen = "";  // what Apply last said would stop the ticked jobs, and the person went ahead anyway
 // seconds: with "Search by itself" on (off unless the person turns it on: issue #112, note 44), openings older than
@@ -1734,8 +1734,15 @@ function dismissed() {
   try { return new Set(JSON.parse(localStorage.getItem(DISMISSED_KEY) || "[]")); } catch (e) { return new Set(); }
 }
 function dismiss(key) {
-  try { localStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissed(), key].slice(-50))); } catch (e) {}
+  // (a tip that comes back each week, closed: its earlier weeks' keys go, as they'd never be shown again)
+  const weekly = WEEKLY_TIPS.find((w) => String(key).startsWith(w));
+  const kept = [...dismissed()].filter((k) => !weekly || !String(k).startsWith(weekly) || k === key);
+  try { localStorage.setItem(DISMISSED_KEY, JSON.stringify([...kept, key].slice(-50))); } catch (e) {}
 }
+// The notice that notes are waiting (renderHeader): its key changes each week, so closed, it comes back a week later
+const NOTES_NUDGE = "notes-nudge:";
+const WEEKLY_TIPS = [NOTES_NUDGE];
+const notesNudge = () => NOTES_NUDGE + Math.floor(Date.now() / 6048e5);
 
 // (first saved since the visit before this one, and not taken up since: the desk works it out)
 const isNew = (r) => !!r.new && !r.run && !DONE.has(r.status);
@@ -3778,6 +3785,9 @@ function renderHeader() {
   if (state.tailoring && !state.standalone) notes.push({cls: "waiting", html: `<strong>${state.tailoring} job${state.tailoring === 1 ? "" : "s"} waiting for a tailored resume.</strong>
     <span>In your chat with Claude, say \u201ctailor my resumes\u201d. Each job carries on as soon as its resume is ready.</span>`});
   if (p.missing && p.missing.length) notes.push({cls: "notice bad", html: `Problem: your profile still needs: ${esc(inWords(p.missing.map(profileField)))}. <button class="link" data-act="setup">Finish your profile</button>`});
+  // notes waiting to be sent (3 or more): their count alone, and the button that opens them (Help's Notes)
+  if ((state.notes || 0) >= 3) notes.push({cls: "notice info", tip: notesNudge(), html: `${state.notes} notes about stops
+    that looked like the desk's fault are waiting. <button class="link" data-act="notes">Send them</button>`});
   if (p.gaps && p.gaps.length) notes.push({cls: "notice info", tip: "gaps:" + p.gaps.join(","), html: `Fewer stops: your profile could also hold ${esc(inWords(p.gaps.map(profileField)))}.`});
   // on by default since 0.3.67: said until the profile says either way
   if (s.manage_accounts && !s.manage_accounts_chosen) notes.push({cls: "notice info", tip: "accounts", html: `The desk now handles your job-site
@@ -5119,10 +5129,14 @@ document.addEventListener("click", (e) => {
   if (a === "notes") {
     act(async () => {
       const out = await api("/api/notes/show", {});
-      notesShown = out.notes.map((n) => n.id);
+      // (the issue page holds whole notes, the oldest first: when not all of them fit, Clear takes only those it holds)
+      notesShown = out.cut ? out.in_issue : out.notes.map((n) => n.id);
       $("notes-text").textContent = out.text;
       $("notes-open").href = out.issue_url;
       $("notes-cut").hidden = !out.cut;
+      $("notes-cut").textContent = out.cut ? `The issue page holds the first ${out.in_issue.length} of your `
+        + `${out.notes.length} notes. After you post it, press Clear: those ${out.in_issue.length} go, and the rest `
+        + "stay for the next one." : "";
       $("notes").showModal();
     }, false);
   }
