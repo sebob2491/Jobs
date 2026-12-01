@@ -283,11 +283,13 @@ def test_the_stops_about_past_jobs_and_schools_name_claude_only_inside_claude(sr
         return f"{IN_PROFILE}, or {ask}." + (" Then press Carry on." if last else "")
 
     def jobs(last=True):
-        return ("Workday asks about your past jobs, and your profile doesn't have this for them: Equipment Technician "
+        return ("Example Litho's site asks about your past jobs, and your profile doesn't have this for them: "
+            "Equipment Technician "
                 "at Intel (From). " + add_it(ASK_FOR_JOBS, last))
 
     def schools(what):
-        return ("Workday asks about your schools, and your profile doesn't have this for them: Arizona State "
+        return ("Example Litho's site asks about your schools, and your profile doesn't have this for them: Arizona "
+            "State "
                 f"University in Education 1 ({what}). " + add_it(ASK_FOR_SCHOOLS))
 
     assert said(work) == jobs() + AFTER
@@ -302,11 +304,13 @@ def test_the_stops_about_past_jobs_and_schools_name_claude_only_inside_claude(sr
         assert each.lower().count("press carry on") == 2, each
     # the words themselves, one of each
     if standalone:
-        assert said(work).startswith("Workday asks about your past jobs, and your profile doesn't have this for them: "
+        assert said(work).startswith("Example Litho's site asks about your past jobs, and your profile doesn't have "
+            "this for them: "
                                      "Equipment Technician at Intel (From). Add it in your profile (Settings, Your "
                                      "profile), then press Carry on. From then on, the desk fills them in")
     else:
-        assert said(work).startswith("Workday asks about your past jobs, and your profile doesn't have this for them: "
+        assert said(work).startswith("Example Litho's site asks about your past jobs, and your profile doesn't have "
+            "this for them: "
                                      "Equipment Technician at Intel (From). Add it in your profile (Settings, Your "
                                      "profile), or ask Claude: “add the start and end months of my jobs from my "
                                      "resume to my profile”. Then press Carry on. From then on, the desk fills them in")

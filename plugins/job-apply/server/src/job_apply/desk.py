@@ -1500,7 +1500,7 @@ class Desk:
                     answer = await act(body)
         except Exception as e:
             logging.getLogger(__name__).warning("%s failed (%s)", request.url.path, type(e).__name__)
-            answer = JSONResponse({"error": f"The desk couldn't do that just now ({type(e).__name__})."},
+            answer = JSONResponse({"error": "The desk couldn't do that just now. Try again in a moment."},
                                   status_code=500)
         answer.headers["Cache-Control"] = "no-store"
         return answer

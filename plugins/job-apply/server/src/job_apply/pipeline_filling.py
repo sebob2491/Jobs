@@ -514,6 +514,7 @@ class FillingMixin:
             return "; ".join(f"{name} ({', '.join(what)})" for name, what in entries.items())
 
         site, said = pipeline._site(run, data), []
+        whose = pipeline._whose(run, data)
 
         def add_it(ask: str, last: bool) -> str:
             """Where to add it: the profile on the desk, or (inside Claude) by asking Claude; then Carry on, asked for
@@ -525,12 +526,13 @@ class FillingMixin:
                                                                                     else "")
 
         if missing["work"]:
-            said.append(f"{site} asks about your past jobs, and your profile doesn't have this for them: "
+            said.append(f"{pipeline._cap(site)} asks about your past jobs, and your profile doesn't have this for "
+                f"them: "
                         f"{listed(missing['work'])}. "
                         + add_it("ask Claude: \u201cadd the start and end months of my jobs from my resume to my "
                                  "profile\u201d", last=not missing["education"]))
         if missing["education"]:
-            said.append(f"{site} asks about your schools, and your profile doesn't have this for them: "
+            said.append(f"{pipeline._cap(site)} asks about your schools, and your profile doesn't have this for them: "
                         f"{listed(missing['education'])}. "
                         + add_it("ask Claude to add it from your resume (only what it says: never a degree you didn't "
                                  "finish)", last=True)
@@ -548,7 +550,8 @@ class FillingMixin:
             said.append(f"The page has more blocks than your profile has entries: {listed(missing['extra'])}. Remove "
                         "the extra block in the desk's browser window (or fill it in there), then press Carry on.")
         if refused:
-            said.append(f"{site} didn't take your profile's answer for: {listed(refused)}. Fill those in the desk's "
+            said.append(f"{pipeline._cap(site)} didn't take your profile's answer for: {listed(refused)}. Fill those "
+                f"in the desk's "
                         "browser window (in a list, the closest choice), then press Carry on.")
         if no_choice:
             # "Some college (no degree)" in the profile can't go there, and coursework is never a degree
@@ -567,7 +570,8 @@ class FillingMixin:
                         "Your profile), Bachelor of Science, say, and the desk picks it from then on.")
         if unloaded:
             one = sum(len(w) for w in unloaded.values()) == 1
-            said.append(f"{site}'s {'list' if one else 'lists'} for {listed(unloaded)} showed no choices at all, only "
+            said.append(f"{pipeline._cap(whose)} {'list' if one else 'lists'} for {listed(unloaded)} showed no "
+                f"choices at all, only "
                         f"{'its' if one else 'their'} placeholder: the page didn't finish "
                         f"loading {'it' if one else 'them'}"
                         + (", even after I reloaded it" if run.list_reloaded else "")

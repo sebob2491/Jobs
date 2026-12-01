@@ -193,9 +193,10 @@ class AccountsMixin:
         site = pipeline._site(run, data)
         ticked = ", ".join(f"\u201c{pipeline._short(self._choice_said(f))}\u201d" for f in boxes)
         # (a user name it asks for is the email: _sign_in put it there, and signs in with it later)
-        with_ = ("your email as its user name and your saved password" if any(
+        pw = pipeline._password_said(data)
+        with_ = (f"your email as its user name and {pw}" if any(
             pipeline._user_name_box(f) for f in data.get("fields") or [] if f.get("kind") in ("text", "email"))
-                 else "your saved password")
+                 else pw)
         self._log(run, f"pressed \u201c{button['text'].strip()}\u201d to create your account on {site} with {with_}"
                   + (f", after ticking {ticked}" if boxes else ""))
         self._keep_ticked(run, terms + pipeline._other_positions_boxes(data), button["text"].strip())
@@ -306,10 +307,11 @@ class AccountsMixin:
         the person's. True when pressed."""
         srv = self.srv
         site = pipeline._site(run, data)
+        whose = pipeline._whose(run, data)
         said = button["text"].strip()
         # (its own boxes and buttons: the account's place's, never another site's frame around it: _account_view)
         if await self._fill_account_details(pipeline._account_view(data)["fields"], data.get("headings")):
-            self._log(run, f"filled the rest of {site}'s Create Account form with your details")
+            self._log(run, f"filled the rest of {whose} Create Account form with your details")
         why = ""
         # (a CAPTCHA, and security questions' answers, are the person's, never made up: never pressed for them; theirs
         # given on the card go in, and it's pressed then)
@@ -360,7 +362,8 @@ class AccountsMixin:
                     self._keep_ticked(run, boxes, said)
                     run.account_made = pipeline._account_made_says(site, terms=bool(terms)
                                                                    or "agreed to its terms" in run.account_made,
-                                                                   password=bool(run.account_made))
+                                                                   password=bool(run.account_made),
+                                                                   password_said=pipeline._password_said(now))
                     await self._wait_to_leave(now, said)
                     return True
         await self._bring_forward(run)
@@ -369,13 +372,15 @@ class AccountsMixin:
         if run.account_finished or why:
             wants = pipeline._account_wants(data, now) or "see the page in the desk's browser window."
             done = f"I pressed “{said}”" if run.account_finished else f"I couldn't finish it ({why})"
-            self._pause(run, "sign_in", f"{site} asked for a few more details to create your account, and {done}; it "
+            self._pause(run, "sign_in", f"{pipeline._cap(site)} asked for a few more details to create your account, "
+                f"and {done}; it "
                         f"wants something more: {wants} Finish it there; the desk carries on after that.", seen=now,
                         code="account_form_more")
         else:
             card = await self._account_card(run, now) if security and not captcha else []
             if card:
-                self._pause(run, "sign_in", f"{site} asks for a few more details to create your account. I filled in "
+                self._pause(run, "sign_in", f"{pipeline._cap(site)} asks for a few more details to create your "
+                    f"account. I filled in "
                             "what your profile has; its security questions and their answers are yours to choose (the "
                             "desk never makes up answers): answer them here (they go into this form alone, and are "
                             "never remembered) and the desk finishes the account, or fill them in in the desk's "
@@ -383,11 +388,12 @@ class AccountsMixin:
                             "the desk carries on after that.",
                             card, seen=now, code="security_questions")
                 return False
-            asks = (" its security questions and their answers are yours to choose (the desk never makes up answers): "
-                    "fill them in," if security else "") + (" solve its CAPTCHA (that's yours)," if captcha else "")
-            self._pause(run, "sign_in", f"{site} asks for a few more details to create your account. I filled in what "
-                        f"your profile has;{asks} tick its terms box if you agree and press “{said}” in the desk's "
-                        "browser window (then verify your email if they ask); the desk carries on after that.",
+            asks = (" fill in its security questions and their answers, which are yours to choose (the desk never "
+                    "makes up answers)," if security else "") + (" solve its CAPTCHA (that's "
+                    "yours)," if captcha else "")
+            self._pause(run, "sign_in", f"In the desk's browser window:{asks} tick its terms box if you agree and "
+                        f"press “{said}” to create your account on {site} (then verify your email if they ask). "
+                        "I filled in what your profile has; the desk carries on after that.",
                         seen=now, code="account_captcha" if captcha else "security_questions" if security
                         else "account_form_filled")
         return False
@@ -429,16 +435,19 @@ class AccountsMixin:
         one-time code in its place), so no saved password goes on it. Once a job (Run.accounts_tried).
         True: on its way (the next look carries on); False: paused for the person."""
         site = pipeline._site(run, data)
+        whose = pipeline._whose(run, data)
         if data.get("captcha") or data.get("challenge"):
             return await self._account_theirs(run, data,
-                                        f"{site} has no account for your email yet, and its sign-in shows "
+                                        f"{pipeline._cap(site)} has no account for your email yet, and its sign-in "
+                                        f"shows "
                                         "a picture check (CAPTCHA), which is yours", code="account_theirs")
         run.accounts_tried += 1
         run.did("pressed", create)
         try:
             await self.srv.click(create["id"])
         except Exception:  # gone, or it won't take a click: the person's, as without the setting
-            return await self._account_theirs(run, data, f"{site} has no account for your email yet, and its "
+            return await self._account_theirs(run, data, f"{pipeline._cap(site)} has no account for your email yet, "
+                f"and its "
                                         f"“{create['text'].strip()}” didn't take my click", code="account_step_failed")
         self._log(run, f"{site} has no account for your email, so I pressed “{create['text'].strip()}” to make "
                   "one" + pipeline._manage_hint())
@@ -447,7 +456,7 @@ class AccountsMixin:
         if view == "code":
             return True  # its emailed code: the main loop's (the inbox's, or the person's)
         if view is None:
-            return await self._account_theirs(run, now, f"I pressed {site}'s “{create['text'].strip()}”, as it has "
+            return await self._account_theirs(run, now, f"I pressed {whose} “{create['text'].strip()}”, as it has "
                                         "no account for your email yet, and it showed a step I don't know",
                                               code="account_step_failed")
         return await self._email_account_step(run, now, view)
@@ -463,8 +472,10 @@ class AccountsMixin:
         CAPTCHA, or what the site said)."""
         srv = self.srv
         site = pipeline._site(run, data)
+        whose = pipeline._whose(run, data)
         if data.get("captcha") or data.get("challenge"):
-            return await self._account_theirs(run, data, f"{site}'s steps of making your account show a picture check "
+            return await self._account_theirs(run, data, f"{pipeline._cap(whose)} steps of making your account show "
+                f"a picture check "
                                         "(CAPTCHA), which is yours", code="account_theirs")
         ticked: list[dict[str, Any]] = []
         pattern = pipeline._ONE_TIME_CODE if view == "options" else pipeline._ACCOUNT_ON
@@ -486,13 +497,14 @@ class AccountsMixin:
             run.did("picked", ticked)
             if ticked and not (await srv.fill_form([{"id": f["id"], "value": True} for f in ticked])).get("ok"):
                 return await self._account_theirs(run, data,
-                                            f"{site} asks you to agree to its terms before making your "
+                                            f"{pipeline._cap(site)} asks you to agree to its terms before making your "
                                             "account, and its box didn't take my tick", code="account_step_failed")
             for f in ticked:
                 self._log(run, f"ticked “{pipeline._short(f.get('label') or '')}” to make your account on {site}")
             self._keep_ticked(run, ticked, button["text"].strip())
             if not await self._give_other_positions(run, data, pipeline._other_positions_boxes(data)):
-                return await self._account_theirs(run, data, f"{site} asks you to agree to be considered for other "
+                return await self._account_theirs(run, data, f"{pipeline._cap(site)} asks you to agree to be "
+                    f"considered for other "
                                             "open positions before making your account, and its choice didn't take my "
                                             "click", code="account_step_failed")
         elif view == "email":
@@ -500,7 +512,7 @@ class AccountsMixin:
             box = next(f for f in data.get("fields") or [] if not f.get("disabled") and not f.get("aside"))
             if not address:
                 return await self._account_theirs(run, data,
-                                            f"{site} asks for your email to make your account, and your "
+                                            f"{pipeline._cap(site)} asks for your email to make your account, and your "
                                             "profile has none", code="profile_gap")
             if str(box.get("value") or "").strip().lower() != address.strip().lower():
                 run.did("typed", box)
@@ -510,7 +522,8 @@ class AccountsMixin:
             # (its agreement's "Submit" sends that agreement only: the application isn't on the page yet)
             await srv.browser.click(button["id"], allow_submit=True)
         except Exception:
-            return await self._account_theirs(run, data, f"{site}'s “{button['text'].strip()}” didn't take my click "
+            return await self._account_theirs(run, data, f"{pipeline._cap(whose)} “{button['text'].strip()}” didn't "
+                f"take my click "
                                         "while I was making your account there", code="account_step_failed")
         if view == "email":
             self._log(run, f"gave {site} your email for the new account and pressed “{button['text'].strip()}”")
@@ -541,7 +554,8 @@ class AccountsMixin:
         if view == "consent" and left:
             named = " and ".join(f"“{self._choice_said(f)}”" for f in left[:2])
             agreed = f" and ticked “{pipeline._short(ticked[0].get('label') or '')}”" if ticked else ""
-            return await self._account_theirs(run, now, f"{site} has no account for your email yet, so I began making "
+            return await self._account_theirs(run, now, f"{pipeline._cap(site)} has no account for your email yet, "
+                f"so I began making "
                                         f"one there{agreed}. It also asks for {named}"
                                         + (f" (it says “{said}”)" if said else "")
                                         + ", which the desk never chooses for you: choose it and press its "
@@ -631,11 +645,13 @@ class AccountsMixin:
         run.account_made = ""  # (a Create Account pressed before this didn't make one it signs in to)
         srv = self.srv
         site = pipeline._site(run, data)
+        whose = pipeline._whose(run, data)
 
         async def stop(why: str, page: dict[str, Any]) -> str:
             run.resetting = False
             await self._bring_forward(run)
-            self._pause(run, "sign_in", f"Your saved password didn't sign in on {site}, and I {why}. Sign in in the "
+            self._pause(run, "sign_in", f"{pipeline._cap(pipeline._password_said(data))} didn't sign in on {site}, "
+                f"and I {why}. Sign in in the "
                         "desk's browser window and the desk carries on after that; or finish the reset there, to the "
                         f"password you saved on the desk{pipeline.shown_where(self.standalone)}, then press Carry on: "
                         "the desk signs in with it.", seen=page,
@@ -750,7 +766,7 @@ class AccountsMixin:
             run.reset_at = time.time()  # (the person's press, past its picture code, comes after this)
             await self._bring_forward(run)
             self._pause(run, "bot_check",
-                        f"I opened {site}'s password reset for your saved password, which didn't sign "
+                        f"I opened {whose} password reset for {pipeline._password_said(data)}, which didn't sign "
                         "in, and filled in your email. Solve its picture code and press its button; the desk watches "
                         "your inbox for the reset email and sets your saved password as the new one.", seen=data,
                         code="captcha")
@@ -808,7 +824,7 @@ class AccountsMixin:
             gone = ", opened again, led to the site's job search, not its sign-in"
         else:
             return
-        self._log(run, f"{pipeline._site(run, data)}'s sign-in page{gone}, so I opened the job again")
+        self._log(run, f"{pipeline._whose(run, data)} sign-in page{gone}, so I opened the job again")
         run.reopened += 1
         await self.srv.open_application(job_id=run.job_id)
 
@@ -838,7 +854,7 @@ class AccountsMixin:
         if clicked.get("clicked") is False:
             return False
         run.page = self.srv.browser.current_tab or run.page
-        self._log(run, f"“Apply” on {pipeline._site(run, data)}'s posting went nowhere, so I pressed its "
+        self._log(run, f"“Apply” on {pipeline._whose(run, data)} posting went nowhere, so I pressed its "
                   f"“{way['text'].strip()}” to make an account there instead")
         return True
 
@@ -854,7 +870,8 @@ class AccountsMixin:
                     "with it (an email app password saved on the desk lets it do all this itself).")
         run.reset_waited = True
         self._pause(run, "email_code",
-                    f"{pipeline._site(run, data)} is emailing you a password reset: your saved password didn't "
+                    f"{pipeline._cap(pipeline._site(run, data))} is emailing you a password reset: "
+                    f"{pipeline._password_said(data)} didn't "
                     "sign in there." + watching, seen=data, code="reset_pending")
         if watched:  # nothing for the person to do: the queue goes on, and the job is picked up again after
             run.blocking, run.left = False, True
@@ -886,7 +903,8 @@ class AccountsMixin:
         # an account from before, by the page's words: the refusal in its alerts, and no word of an email just sent
         stale = (pipeline._VERIFY_FIRST.search(" ".join(data.get("errors") or [])) is not None
                  and pipeline._VERIFY_SENT.search(" ".join([*(data.get("errors") or []), text[:3000]])) is None)
-        said = (f"{site} won't sign in until your account there is verified from the link it emailed." if stale
+        said = (f"{pipeline._cap(site)} won't sign in until your account there is verified from the link it "
+            f"emailed." if stale
                 else f"{site} emailed you a link to verify your new account, and won't sign in until it's opened.")
         if self.mail_login() is not None:
             watching = ("The desk is watching your inbox for it: it opens the link, then "
@@ -966,11 +984,11 @@ class AccountsMixin:
             run.did("typed", box)
             if not (await srv.fill_secret(box["id"], secret)).get("ok"):
                 return None
-        site = pipeline._site(run, data)
+        whose = pipeline._whose(run, data)
         if data.get("captcha") or data.get("challenge"):
             await self._bring_forward(run)
             self._pause(run, "bot_check",
-                        f"I put your saved password in {site}'s new-password boxes. Solve its picture "
+                        f"I put {pipeline._password_said(data)} in {whose} new-password boxes. Solve its picture "
                         "code and press its button; the desk carries on after that.", seen=data, code="captcha")
             return "paused"
         # (the reset's own button: never an employer's "Save Job" around iCIMS' frame)
@@ -997,7 +1015,7 @@ class AccountsMixin:
             await self._bring_forward(run)
             said = f" It says \u201c{after['errors'][0][:160]}\u201d." if after.get("errors") else ""
             self._pause(run, "sign_in",
-                        f"I put your saved password in {site}'s new-password boxes, and it didn't take it "
+                        f"I put {pipeline._password_said(data)} in {whose} new-password boxes, and it didn't take it "
                         f"as the new one.{said} Set it there (or another, and save that one on the desk), then sign "
                         "in; the desk carries on after that.", seen=after, code="reset_failed")
             return "paused"
@@ -1006,7 +1024,7 @@ class AccountsMixin:
             # never said to be set (KLA's Workday, the reset probe's second pass, run 136, a spent link's)
             await self._bring_forward(run)
             self._pause(run, "sign_in",
-                        f"I put your saved password in {site}'s new-password boxes and pressed its button, "
+                        f"I put {pipeline._password_said(data)} in {whose} new-password boxes and pressed its button, "
                         f"and it says \u201c{refused.rstrip(' .')}\u201d: it didn't set it as the new one. Reset it "
                         "there (through its \u201cForgot password\u201d again if the link is spent) to the one you "
                         f"saved on the desk{pipeline.shown_where(self.standalone)}, or to another and save that one "
@@ -1015,21 +1033,23 @@ class AccountsMixin:
         run.resetting = False
         run.reset_set = run.account_known = True
         note_account(run.reset_from or run.url, "reset email")  # (an account of theirs there: _sign_in_lap)
-        self._log(run, f"set your saved password as {site}'s new one")
+        self._log(run, f"set your saved password as {whose} new one")
         return "set"
 
     async def _theirs_to_send(self, run: Run, data: dict[str, Any], button: dict[str, Any]) -> None:
         srv = self.srv
         srv._mark_ready(srv.tracker().get(run.job_id), "filled by the Job Desk; its own button sends it")
         await self._bring_forward(run)
-        self._pause(run, "your_submit", f"Filled as far as the desk can. On {pipeline._site(run, data)} the button "
-                    f"that sends the application reads \u201c{button['text'].strip()}\u201d, so it's yours to press: "
-                    "check the page in the desk's browser window, press it there, then press \u201cI "
-                    "submitted it myself\u201d here.", code="your_submit")
+        said = button["text"].strip()
+        self._pause(run, "your_submit", "Check the page in the desk's browser window and press its "
+                    f"\u201c{said}\u201d there to send the application, then press \u201cI submitted it myself\u201d "
+                    f"here. The desk filled it as far as it can; a send button that reads \u201c{said}\u201d on "
+                    f"{pipeline._site(run, data)} is yours to press.", code="your_submit")
 
     async def _sign_up_pause(self, run: Run, data: dict[str, Any], button: dict[str, Any]) -> None:
         await self._bring_forward(run)
-        self._pause(run, "stuck", f"{pipeline._site(run, data)} asks for your name and email first, and its "
+        self._pause(run, "stuck", f"{pipeline._cap(pipeline._site(run, data))} asks for your name and email first, "
+            f"and its "
                     f"\u201c{button['text'].strip()}\u201d sends them before the application itself, so it's yours to "
                     "press: press it in the desk's browser window if you're happy to, then press Carry on.",
                     code="sends_first")
@@ -1271,11 +1291,13 @@ class AccountsMixin:
         srv._mark_ready(srv.tracker().get(run.job_id),
                         "filled by the Job Desk; the site creates the account as it applies")
         await self._bring_forward(run)
-        password = ("Your saved password is in its password boxes" if saved
-                    else "Choose a password in its password boxes")
-        return self._pause(run, "your_submit", f"Filled in on {pipeline._site(run, data)}, which creates your account "
-                           f"as you apply. {password}, check the page, then press its Apply button yourself: that "
-                           "sends the application. Then press \u201cI submitted it myself\u201d here.",
+        first = ("Check the page in the desk's browser window" if saved else
+                 "Choose a password in its password boxes in the desk's browser window and check the page")
+        return self._pause(run, "your_submit", f"{first}, then press its Apply button yourself: that sends the "
+                           f"application and creates your account on {pipeline._site(run, data)}."
+                           + (f" {pipeline._cap(pipeline._password_said(data))} is already in its password boxes."
+                              if saved else "")
+                           + " Then press \u201cI submitted it myself\u201d here.",
                            code="account_as_you_apply")
 
 

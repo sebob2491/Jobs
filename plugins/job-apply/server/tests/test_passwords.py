@@ -852,7 +852,10 @@ def test_every_answer_of_the_three_routes_says_no_store_a_refusal_and_a_failure_
     assert in_vault(memory_vault, "taleo_password") is None
     for answer in (*failed, none):
         assert "Typed-Workday-1" not in answer.text and "the vault said" not in answer.text
-    assert all("RuntimeError" in answer.json()["error"] for answer in failed)
+    # (the card says what to do, with no error's name; the log says its kind alone)
+    assert all(answer.json() == {"error": "The desk couldn't do that just now. Try again in a moment."}
+               for answer in failed)
+    assert "RuntimeError" in caplog.text
     assert "Typed-Workday-1" not in caplog.text and "the vault said" not in caplog.text
     assert config.get_secret("workday_password") == "Typed-Workday-1"
 
@@ -873,7 +876,7 @@ def test_a_password_show_cant_put_in_its_answer_is_said_in_no_words_about_it(srv
             return await ask(c, h, SHOW, {"name": "workday_password"}, 500)
 
     answer = run(go())
-    assert answer.json() == {"error": "The desk couldn't do that just now (UnicodeEncodeError)."}
+    assert answer.json() == {"error": "The desk couldn't do that just now. Try again in a moment."}
     # ("ud83d", as the failure's own words write the character: the bare "d83d" was also in an object's address in
     # a library's debug line, "at 0x76dad83dc820", on CI on Dec 1, and failed this for no leak at all)
     for said in ("ud83d", "surrogates not allowed", "typed-", "half-1"):
@@ -904,7 +907,7 @@ def test_a_secrets_file_that_isnt_text_fails_make_and_forget_by_their_kind_alone
 
     before, failed, none = run(go())
     assert list(before) == ["icims_password"] and kept() == before
-    assert all(answer.json() == {"error": "The desk couldn't do that just now (UnicodeDecodeError)."}
+    assert all(answer.json() == {"error": "The desk couldn't do that just now. Try again in a moment."}
                for answer in failed)
     said = [record.getMessage() for record in caplog.records if record.name == "job_apply.desk"]
     assert len(said) == 3 and all(line.endswith("failed (UnicodeDecodeError)") for line in said), said

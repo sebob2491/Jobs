@@ -1608,8 +1608,8 @@ def test_a_notice_over_the_form_is_the_persons_and_the_form_is_filled_after_it(s
 
     r, (status, need, reason, before), after = run(go())
     assert (status, need) == ("needs_you", "stuck") and f"“{NOTICE}”" in reason, reason
-    assert ("press its button in the desk's browser window, then press Carry on" in reason
-            and "turn on Agree to required notices in Settings, under Applying." in reason)
+    assert ("press its button there, then press Carry on here" in reason
+            and "turn on Agree to required notices for me in Settings, under Applying." in reason)
     assert before == {"uploads": 0, "agreed": 0, "first": "", "country": "", "terms": ""}  # nothing done behind it
     assert (r.status, r.need) == ("needs_you", "questions"), (r.status, r.reason, r.log)
     assert [q["label"][:20] for q in r.questions] == ["Terms and Conditions"], r.questions
@@ -1725,7 +1725,7 @@ def test_a_privacy_dialog_over_the_form_is_agreed_and_another_is_the_persons(srv
         assert "Use of the Eightfold AI" in r.reason and "accept_notices" not in r.reason, r.reason
     else:
         assert ("“Privacy Policy of Example Corp”" in r.reason
-                and "turn on Agree to required notices in Settings, under Applying." in r.reason), r.reason
+                and "turn on Agree to required notices for me in Settings, under Applying." in r.reason), r.reason
 
 
 CONFIRMS = {
@@ -2207,8 +2207,9 @@ def test_a_box_that_wouldnt_fill_is_said_as_that_not_asked(srv, monkeypatch):
 
     r = run(go())
     assert (r.status, r.need, r.questions) == ("needs_you", "stuck", []), (r.status, r.reason, r.questions)
-    assert r.reason.startswith("I couldn't fill “Country of Residence” (the page didn't respond in time). "
-                               "Fill it in the desk's browser window, then press Carry on"), r.reason
+    assert r.reason.startswith("Fill in “Country of Residence” in the desk's browser window, then press Carry on "
+                               "here; or press Carry on now and the desk tries again. The desk couldn't fill it "
+                               "(the page didn't respond in time)."), r.reason
     assert "TimeoutError" not in r.reason and "question" not in r.reason
 
 
@@ -2685,7 +2686,7 @@ def test_a_data_privacy_statement_is_the_persons_without_accept_notices(srv, mon
     r, kept, filled = create_account_on_sf(srv)
     assert (r.status, r.need) == ("needs_you", "sign_in"), (r.status, r.reason, r.log)
     assert "asks you to read and accept its data privacy statement" in r.reason, r.reason
-    assert ("turn on Agree to required notices in Settings, under Applying." in r.reason
+    assert ("turn on Agree to required notices for me in Settings, under Applying." in r.reason
             and "I tried" not in r.reason), r.reason
     assert kept == {}, kept  # the statement never opened, nothing pressed
     assert filled == ["sam.rivera@example.com", "Sam", "United States", True], filled  # the form is filled in
@@ -4936,7 +4937,7 @@ def test_brassrings_account_after_its_passcode_gets_the_saved_password_and_leave
         return
     assert form.get("passwords") == 2 and not form.get("question") and not form.get("answer"), (did, r.reason, r.log)
     assert not form.get("twofa") and "accountMade" not in did, (did, r.log)
-    assert r.need == "sign_in" and "Create Account form with your details and saved password" in r.reason \
+    assert r.need == "sign_in" and "Create Account form with your details and your saved" in r.reason \
         and "security questions and their answers: those are yours" in r.reason, (r.reason, r.log)
 
 
@@ -5560,11 +5561,11 @@ def test_infors_sign_in_opened_again_by_its_address_is_reached_through_the_posti
                       "upload": "", "files": 0, "nores": False}, (filled, r.reason, r.log)
     assert (created, logins) == (0, "1"), (created, logins, r.log)  # (one sign-in, never a second)
     assert (r.need == "sign_in" and "Create Account form" in r.reason
-            and "CAPTCHA is yours to solve" in r.reason), r.reason
+            and "Solve its CAPTCHA (that's yours)" in r.reason), r.reason
     log = "\n".join(r.log)
     assert "couldn't press its button, so I went back to make an account there instead" in log, log
-    assert "Infor's sign-in page, opened again, had no way to a new account or a password reset, so I opened the " \
-           "job again" in log, log
+    assert ("Benchmark Electronics' sign-in page, opened again, had no way to a new account or a password reset, "
+            "so I opened the job again") in log, log
     assert "your saved password didn't sign in, so I opened Create Account" in log, log
     assert not any(line.startswith(("pressed “Submit”", "created your account")) for line in r.log), log
 
@@ -5605,12 +5606,12 @@ def test_infors_register_is_the_way_to_an_account_when_the_postings_apply_goes_n
                       "upload": "", "files": 0, "nores": False}, (filled, r.reason, r.log)
     assert (created, logins) == (0, "1"), (created, logins, r.log)  # (one sign-in, never a second; nothing sent)
     assert (r.need == "sign_in" and "Create Account form" in r.reason
-            and "CAPTCHA is yours to solve" in r.reason), r.reason
+            and "Solve its CAPTCHA (that's yours)" in r.reason), r.reason
     log = "\n".join(r.log)
-    assert "Infor's sign-in page, opened again, had no way to a new account or a password reset, so I opened the " \
-           "job again" in log, log
-    assert "“Apply” on Infor's posting went nowhere, so I pressed its “Register” to make an account there instead" \
-           in log, log
+    assert ("Benchmark Electronics' sign-in page, opened again, had no way to a new account or a password reset, "
+            "so I opened the job again") in log, log
+    assert ("“Apply” on Benchmark Electronics' posting went nowhere, so I pressed its “Register” to make an "
+            "account there instead") in log, log
     assert not any(line.startswith(("pressed “Submit”", "created your account")) for line in r.log), log
 
 
@@ -5742,8 +5743,9 @@ def test_with_manage_accounts_taleo_makes_the_account_through_new_user(srv, monk
     log = "\n".join(r.log)
     assert "your saved password didn't sign in, so I opened Create Account" in log, log
     assert "filled the Create Account form with your details and saved password (your email as its user name)" in log
-    assert "pressed “Register” to create your account on Oracle Taleo with your email as its user name" in log
-    assert any(line.startswith("created your account on Oracle Taleo with your email as its user name")
+    assert ("pressed “Register” to create your account on Kforce's site with your email as its user name "
+            "and your saved Taleo password") in log
+    assert any(line.startswith("created your account on Kforce's site with your email as its user name")
                for line in r.log), log
     assert "password reset" not in log and r.seen_form, (r.status, r.reason, log)
 
@@ -5997,7 +5999,8 @@ def test_an_assessment_step_is_said_to_be_the_applicants(srv, monkeypatch, job_a
 
     r, pressed = run(go())
     assert (r.status, r.need) == ("needs_you", "stuck"), (r.status, r.reason)
-    assert "take its assessment" in r.reason and "\u201cTake Assessment\u201d" in r.reason, r.reason
+    assert r.reason.startswith("Take Example Stores' assessment in the desk's browser window"), r.reason
+    assert "\u201cTake Assessment\u201d" in r.reason, r.reason
     assert "assessment" not in pressed, pressed
 
 
@@ -7015,6 +7018,9 @@ def test_a_page_a_sign_in_led_to_is_never_reloaded_for_having_no_way_on(srv, mon
     assert not any("showed no way on to the application" in line for line in r.log), r.log
     # (and it got as far as the page with no way on, where the reload would have been)
     assert (r.status, r.need) == ("needs_you", "stuck") and "couldn't find the button" in r.reason, (r.reason, r.log)
+    # (and says which button: the page's own, in the desk's window)
+    assert r.reason.startswith("I couldn't find the button that moves this application on. Press the page's Next or "
+                               "Continue button in the desk's browser window, then press Carry on here."), r.reason
 
 
 # An application page that came up blank: the site's app shell, with no headings, boxes or buttons (Eightfold's apply
@@ -8345,7 +8351,7 @@ def test_without_manage_accounts_ukg_pros_second_account_step_is_the_persons(srv
             await until(lambda: r.status == "needs_you", about=state(r))
             assert r.need == "sign_in" and "Create Account form" in r.reason, (r.reason, r.log)
             await r.page.click("button:has-text('Continue')")  # the person creates the account
-            await until(lambda: "few more details" in r.reason, about=state(r))
+            await until(lambda: "press “Create account”" in r.reason, about=state(r))
             assert r.need == "sign_in" and "“Create account”" in r.reason, (r.reason, r.log)
             page = r.page
             filled = await page.evaluate("() => [fn.value, ln.value, ph.value.length > 0, "
@@ -8786,7 +8792,8 @@ def test_an_odd_answer_from_the_mail_service_doesnt_stop_the_queue(srv, monkeypa
             await applier.stop()
 
     r = run(go())
-    assert "couldn't read your email (IndexError)" in applier.mail_problem and r.need == "email_code"
+    assert applier.mail_problem == "The desk couldn't read your email just now. It tries again shortly."
+    assert "IndexError" not in applier.mail_problem and r.need == "email_code"
 
 
 def test_without_an_email_app_password_the_inbox_is_never_read(srv, monkeypatch):
@@ -8959,7 +8966,7 @@ def test_with_manage_accounts_a_create_account_with_a_picture_code_is_left_to_th
 
     r, (created, code) = run(go())
     assert (created, code) == (0, ""), (created, code, r.log)
-    assert r.need == "sign_in" and "Its CAPTCHA is yours to solve" in r.reason, (r.reason, r.log)
+    assert r.need == "sign_in" and "Solve its CAPTCHA (that's yours)" in r.reason, (r.reason, r.log)
     assert not any(line.startswith("pressed") for line in r.log), r.log
 
 
@@ -10743,7 +10750,9 @@ def test_a_page_that_creates_the_account_as_it_applies_is_filled_around_the_pass
 
 def test_a_saved_password_goes_into_both_boxes_of_such_a_page(srv, monkeypatch):
     job, r, values = account_apply_run(srv, monkeypatch, saved="Fake-Pass-123")
-    assert r.need == "your_submit" and "Your saved password is in its password boxes" in r.reason, (r.reason, r.log)
+    assert r.need == "your_submit" and "password is already in its password boxes" in r.reason, (r.reason, r.log)
+    assert r.reason.startswith("Check the page in the desk's browser window, then press its Apply button "
+                               "yourself"), r.reason
     assert values["pw"] == values["pw2"] == "Fake-Pass-123"
     # and the desk's record of the page says so (it was read before they were filled)
     assert [f["empty"] for f in r.page_info["fields"] if f["kind"] == "password"] == [False, False]
@@ -11448,7 +11457,7 @@ def test_a_tab_that_crashes_while_its_job_runs_is_opened_again_on_resume(srv, mo
             await applier.stop()
 
     r, said = run(go())
-    assert said == "Its tab crashed. Press Carry on to start this application again.", said
+    assert said == "Its tab crashed. Press Try again to start this application again.", said
     assert r.need == "questions" and r.page is not crashed[0] and crashed[0].is_closed(), (r.reason, r.log)
     assert any(line.startswith("its tab crashed, so I opened the job again") for line in r.log), r.log
 
@@ -11487,8 +11496,52 @@ def test_a_browser_closed_while_its_job_runs_is_said_so_and_opened_again_on_resu
             await applier.stop()
 
     r, said = run(go())
-    assert said == "The desk's browser window was closed. Press Carry on to start this application again.", said
+    assert said == "The desk's browser window was closed. Press Try again to start this application again.", said
     assert r.need == "questions" and r.page is not closed[0] and closed[0].is_closed(), (r.reason, r.log)
+
+
+def _job_stopped_on(srv, monkeypatch, error: BaseException):
+    """A job whose first click raises `error` inside its pass: the run once it has stopped."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    posting = _example_corp(srv, monkeypatch, [])
+    job = srv.add_job(url=posting, title="Field Service Engineer", company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def click_and_fail(target):
+        raise error
+
+    monkeypatch.setattr(srv, "click", click_and_fail)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    return run(go())
+
+
+def test_a_job_that_timed_out_says_the_employers_site_didnt_answer(srv, monkeypatch):
+    """A page that never answered said "Something went wrong: TimeoutError: page.goto: ..." on the card. It says
+    whose page, and what to press; the error itself is in the log, which Report a problem sends."""
+    from playwright.async_api import TimeoutError as PlaywrightTimeout
+    r = _job_stopped_on(srv, monkeypatch, PlaywrightTimeout("page.goto: Timeout 30000ms exceeded."))
+    assert r.status == "failed", (r.status, r.reason, r.log)
+    assert r.reason == "Example Fab's site didn't answer. Press Try again.", r.reason
+    assert "TimeoutError" not in r.reason
+    assert any(line.startswith("stopped on an error: TimeoutError") for line in r.log), r.log
+
+
+def test_any_other_error_stops_a_job_without_naming_the_error_on_its_card(srv, monkeypatch):
+    r = _job_stopped_on(srv, monkeypatch, ValueError("boom"))
+    assert r.status == "failed", (r.status, r.reason, r.log)
+    assert r.reason == ("The desk ran into an error on Example Fab's site, so this application stopped. Press Try "
+                        "again. If it stops again, press Report a problem."), r.reason
+    assert "ValueError" not in r.reason and "boom" not in r.reason
+    assert any(line.startswith("stopped on an error: ValueError: boom") for line in r.log), r.log
 
 
 def test_a_paused_queue_starts_no_job_until_it_is_resumed(srv, monkeypatch):
@@ -12245,7 +12298,7 @@ def test_mail_from_gmail_after_another_job_on_its_senders_began_an_email_step_is
         await applier._check_mail(r)
         applier._inbox_takes.extend([(now - 40, other), (now - 20, same)])  # (_take_inbox, in their passes)
         applier._inbox_gen += 2
-        applier.mail_problem = "The desk couldn't read your email (IndexError). It tries again shortly."
+        applier.mail_problem = "The desk couldn't read your email just now. It tries again shortly."
         used, said = await _hand(applier, r, [_gmail_message(code="333333", at=now - 10),  # after the same senders'
                                               _gmail_message(code="555555", at=now - 40),  # just before it: the clocks
                                               _gmail_message(code="222222", at=now - 55)])  # well before: its own
@@ -14018,7 +14071,7 @@ def test_a_review_page_reached_with_a_section_left_short_is_never_submitted_for_
     r.entries_short = {"work": (3, 5), "education": (0, 1)}
     run(applier._finish(r, data, ""))
     assert (r.status, sent) == ("ready", []), (r.status, r.reason, sent)
-    assert "Note: Workday shows only 3 of your 5 jobs and 0 of your 1 school" in r.reason, r.reason
+    assert "Note: Example Litho's site shows only 3 of your 5 jobs and 0 of your 1 school" in r.reason, r.reason
     assert "before you press Submit" in r.reason, r.reason
     r = Run(job["id"], "Equipment Technician", "Example Litho", submit=True)  # (nothing short: sent as asked)
     run(applier._finish(r, data, ""))

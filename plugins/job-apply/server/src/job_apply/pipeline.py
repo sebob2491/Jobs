@@ -39,11 +39,13 @@ from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 from . import config, formseen, history, mailbox, report, similar, vault
+from playwright.async_api import TimeoutError as PlaywrightTimeout
+
 from .systems import SYSTEMS
 from . import learned as learned_buttons
 from .search import every_employer
 from .tracker import city_key, title_key
-from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, shared_system
+from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board, shared_system
 from .autofill import (_OTHER_DOCUMENT, clean_label, documents_asked, documents_named, entry_list_unloaded,
                        _CHOICE_KINDS, is_empty_value, kept_documents, norm, phone_digits,
                        profile_entries, resolve_field, unset_choice, polarity, tailored_document,
@@ -1702,9 +1704,9 @@ def _fingerprint(page: dict[str, Any]) -> tuple:
 _TAILOR_SAYS = ("Waiting for a resume written for this job. In your chat with Claude, say \u201ctailor my "
                 "resumes\u201d; the desk carries on with this job as soon as its resume is ready. Or press Use my "
                 "usual resume.")
-_BOT_CHECK_SAYS = ("The site is checking that you're a person (a bot check or CAPTCHA). Pass it in the desk's browser "
-                   "window: the desk then carries on with this job by itself, and the other jobs go on meanwhile (the "
-                   "desk's Bot checks round takes you to each one waiting).")
+_BOT_CHECK_SAYS = ("Pass the site's check that you're a person in the desk's browser window (a bot check or CAPTCHA: "
+                   "the desk never does that for you). This job then carries on by itself, and the other jobs go on "
+                   "meanwhile. Solve them, on Home, takes you to each one waiting.")
 # a section's count, not what's wrong: "1 error found", "(2) issues"
 _ERROR_COUNT = re.compile(r"^\(?\d+\)?\s+(?:errors?|issues?|problems?)(?:\s+found)?\.?$", re.I)
 # the page's errors (norm) saying a box isn't written as it takes it: "Invalid Phone Number", "enter a valid phone
@@ -3080,7 +3082,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                     pass
             elif self.dont_wait and not self._desk_reads_code(blocker):
                 # (Don't wait for me: held only while the desk read its code itself; in now, or no longer looked for)
-                self._go_on_without(blocker, "Don't wait for me is on, so the other jobs went ahead")
+                self._go_on_without(blocker, "Keep other jobs going is on, so the other jobs went ahead")
             elif (time.time() - max(blocker.active_at, blocker.desk_at) > HANDS_ON_IDLE
                   and blocker.job_id not in self._behind):
                 # (its idle wait begins as its tab is brought up: never while it waits its turn behind another's; and
@@ -3212,7 +3214,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                     # (skipped, or marked applied, as it went: that stands)
                     if run.status not in ("skipped", "submitted"):
                         run.status, run.need, run.blocking = "failed", "", False
-                        run.reason = "Its tab was closed. Press Carry on to start this application again."
+                        run.reason = "Its tab was closed. Press Try again to start this application again."
                         # (every tab goes with the browser: a pass the browser's closing cut short is picked up again
                         # after a restart, as one the desk's stopping cut short is)
                         run.cut_short = run.page is not None and self.srv.browser.lost(run.page) == "browser"
@@ -3220,14 +3222,19 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 except Exception as e:
                     if run.status not in ("skipped", "submitted"):
                         run.status, run.need = "failed", ""
-                        run.reason = (f"Something went wrong: {type(e).__name__}: "
-                                      f"{str(e).splitlines()[0][:200] if str(e) else ''}")
+                        # (the error itself goes in the log, which Report a problem sends; the card says what to do)
+                        where = _site(run, {"url": run.url})
+                        run.reason = (f"{_cap(where)} didn't answer. Press Try again."
+                                      if isinstance(e, (PlaywrightTimeout, asyncio.TimeoutError)) else
+                                      f"The desk ran into an error on {where}, so this application stopped. Press Try "
+                                      "again. If it stops again, press Report a problem.")
+                        self._log(run, f"stopped on an error: {_error_said(e)}")
                         lost = self.srv.browser.lost(run.page) if run.page is not None else ""
                         if lost == "crashed":  # (Playwright: "Page crashed")
-                            run.reason = "Its tab crashed. Press Carry on to start this application again."
+                            run.reason = "Its tab crashed. Press Try again to start this application again."
                         elif lost == "browser":
                             # (Playwright: "Target page, context or browser has been closed", issue #112, note 36)
-                            run.reason = ("The desk's browser window was closed. Press Carry on "
+                            run.reason = ("The desk's browser window was closed. Press Try again "
                                           "to start this application again.")
                             run.cut_short = True
                         self._log(run, run.reason)
@@ -3240,7 +3247,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                     # the desk was stopped part-way (or before the pass had begun its pages): kept as under way
                     if run.status == "running" or cancelled and kind != "submit" and run.status == "queued":
                         run.status, run.reason = ("failed",
-                                                  "Stopped before it finished. Press Carry on to go on with it.")
+                                                  "Stopped before it finished. Press Try again to go on with it.")
                         run.cut_short = cancelled
                     if kind == "submit" and not cancelled:
                         run.submit_pressed = False  # (the person's Submit has had its go)
@@ -3490,8 +3497,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 return "reading", READING_SAYS[want]
             run.mail_told = True
             if run.mail_done:
-                return "late", ("The desk entered the emailed code, but the site hasn't moved on. Check it in the "
-                                "desk's browser window, then press Carry on.")
+                return "late", (f"The desk entered the emailed code, but {_site(run, {'url': run.url})} hasn't moved "
+                                "on. Check it in the desk's browser window, then press Carry on.")
             return "late", _late_says(want, still=reads)
         finally:
             self.mail_problem = problem
@@ -3621,9 +3628,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                                    f"{them} empty, press Carry on." if optional else "")
                         + couldnt, pending, code="questions")
         elif unfilled:
-            self._pause(run, "stuck", f"{couldnt.strip()} Fill {'it' if len(unfilled) == 1 else 'them'} in the desk's "
-                                      "browser window, then press Carry on; or press "
-                                      "Carry on now and the desk tries again.", code="box_not_filled")
+            late = _fill_timed_out(unfilled)
+            self._pause(run, "stuck", f"Fill in {_unfilled_names(unfilled)} in the desk's browser window, then press "
+                                      "Carry on here; or press Carry on now and the desk tries again. The desk "
+                                      f"couldn't fill {'it' if len(unfilled) == 1 else 'them'}"
+                                      + (" (the page didn't respond in time)." if late else "."),
+                        code="box_not_filled")
         else:
             return False
         return True
@@ -3635,7 +3645,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         it is (one the desk filled that the page didn't keep, `filled`; one holding what the page's own rules refuse;
         one nothing answered), and an answer given there goes in as any card's does. A file box is the person's to
         attach in the browser window."""
-        site = _site(run, data)
+        whose = _whose(run, data)
         files = [f for f in left if f.get("kind") == "file"]
         boxes = [f for f in left if f.get("kind") != "file"]
         # (a box to tick the profile's no left unticked wasn't lost: a required one is theirs to say, ticked or not)
@@ -3647,14 +3657,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                          else {"error": "the page doesn't take what's in it"} if f in refused else {})}
                      for f in boxes]
         them = "it" if len(boxes) == 1 else "them"
+        lead = (f"Answer {them} here, or fill {them} in in the desk's browser window and press Carry on." if boxes
+                else f"Attach the file {_left_said(files)} wants in the desk's browser window, then press Carry on.")
         self._pause(run, "questions" if boxes else "stuck",
-                    f"Not ready yet: {site}'s page still has {_boxes_said(len(left))} empty ({_left_said(left)})."
-                    + (f" I filled {_left_said(lost)}, but the page didn't keep {'it' if len(lost) == 1 else 'them'}."
+                    lead + f" {_cap(whose)} page still has {_boxes_said(len(left))} empty ({_left_said(left)})"
+                    + (f"; I filled {_left_said(lost)}, but the page didn't keep {'it' if len(lost) == 1 else 'them'}"
                        if lost else "")
-                    + (f" The page doesn't take what's in {_left_said(refused)}." if refused else "")
-                    + (f" Attach the file {_left_said(files)} wants in the desk's browser window." if files else "")
-                    + (f" Answer {them} here and the desk fills {them} in, or fill {them} in in the desk's browser "
-                       "window and press Carry on." if boxes else " Then press Carry on."),
+                    + (f"; the page doesn't take what's in {_left_said(refused)}" if refused else "") + "."
+                    + (f" Attach the file {_left_said(files)} wants there too, then press Carry on."
+                       if files and boxes else ""),
                     questions,
                     code="box_not_filled" if lost or files and not boxes else "box_refused_answer" if refused
                     else "questions")
@@ -4149,7 +4160,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             cookies = await self._decline_cookies(run, data, text)
             if cookies is False:
                 await self._bring_forward(run)
-                return self._pause(run, "stuck", f"{_site(run, data)} shows a cookie banner over the page that the "
+                return self._pause(run, "stuck", f"{_cap(_site(run, data))} shows a cookie banner over the page that "
+                    f"the "
                                    "desk can't decline for you. Choose in the banner in the desk's browser window, "
                                    "then press Carry on." + ("" if _cookie_setting() else " To have the desk accept "
                                    "banners that have no way to decline, choose that in Settings, under Applying."),
@@ -4164,7 +4176,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 # its Continue goes back to the posting, and pressing on only goes round again.
                 # Where the person pressed Resume on it, they've waited: carry on from there.
                 await self._bring_forward(run)
-                self._pause(run, "stuck", f"{_site(run, data)} says \u201c{limited}\u201d" + _LEAVE_IT,
+                self._pause(run, "stuck", f"{_cap(_site(run, data))} says \u201c{limited}\u201d" + _LEAVE_IT,
                             code="try_later")
                 run.try_later = run.status == "needs_you"
                 # (tried again by itself only where its words are the site's passing trouble: never a rate limit, the
@@ -4276,12 +4288,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         ps.waited.clear()  # (the page gone back to is a new visit: its late buttons waited on again)
         if ps.list_returns > 1 or not back:
             await self._bring_forward(run)
-            self._pause(run, "stuck", f"“{button}” on this job's page goes to {_site(run, lap.data)}'s list "
+            self._pause(run, "stuck", f"“{button}” on this job's page goes to {_whose(run, lap.data)} list "
                         "of jobs, not to this job's application"
                         + (", so I went back to the posting" if back else "") + ". Open the job's application in the "
                         "desk's browser window, then press Carry on; or skip the job.", code="no_way_in")
             return _Then.STOP
-        self._log(run, f"“{button}” went to {_site(run, lap.data)}'s list of jobs, not this job's "
+        self._log(run, f"“{button}” went to {_whose(run, lap.data)} list of jobs, not this job's "
                   "application, so I went back to the posting")
         return _Then.AGAIN
 
@@ -4326,7 +4338,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             or _turned_away_page(lap.data, lap.text)
         if lap.kind in ("page", "form") and bare and refused:
             refusal = re.sub(r"\s+", " ", refused).strip()
-            self._pause(run, "stuck", f"{_site(run, lap.data)} turned the desk's browser away ({refusal}). "
+            self._pause(run, "stuck", f"{_cap(_site(run, lap.data))} turned the desk's browser away ({refusal}). "
                         "Open the posting in your own browser to apply there, or press Carry on to try "
                         "again later.", code="site_blocks")
             return _Then.STOP
@@ -4341,10 +4353,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         if (lap.kind == "page" and failed and not lap.data.get("fields")
                 and pick_next(lap.data.get("actions") or [], False) is None):
             words = re.sub(r"\s+", " ", failed).strip()
-            site = _site(run, lap.data)
+            whose = _whose(run, lap.data)
             if run.pressed_before:
                 await self._bring_forward(run)
-                self._pause(run, "stuck", f"{site}'s page came back as its web server's error page "
+                self._pause(run, "stuck", f"{_cap(whose)} page came back as its web server's error page "
                             f"({words}) after Submit was pressed for this job, with no confirmation "
                             "showing. Don't reload it (that may send the application again): check your "
                             "email or the site for a confirmation, then press \u201cI submitted it "
@@ -4356,7 +4368,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                     and not run.accounts_tried and not run.account_made and not run.resetting
                     and not run.reset_from and run.page is not None):
                 run.start_reloaded = True
-                self._log(run, f"{site}'s page came back as its web server's error page ({words}), so I reloaded it")
+                self._log(run, f"{whose} page came back as its web server's error page ({words}), so I reloaded it")
                 with contextlib.suppress(Exception):
                     await run.page.reload(wait_until="load")
                 return _Then.AGAIN
@@ -4364,7 +4376,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                      else "")
             await self._bring_forward(run)
             run.email_step = run.email_step or _may_email(run, lap.data, lap.kind, lap.view, lap.finish)
-            self._pause(run, "stuck", f"{site}'s page came back as its web server's error page ({words}), "
+            self._pause(run, "stuck", f"{_cap(whose)} page came back as its web server's error page ({words}), "
                         f"without the application{again}. That's the site's own trouble: reload the page in "
                         "the desk's browser window (now, or later if it still says so), then "
                         "press Carry on.",
@@ -4392,7 +4404,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                     return _Then.AGAIN
                 return _Then.STOP
             await self._bring_forward(run)
-            self._pause(run, "sign_in", f"{_site(run, lap.data)} has no account for your email yet, and its "
+            self._pause(run, "sign_in", f"{_cap(_site(run, lap.data))} has no account for your email yet, and its "
                         "steps of making one are yours: finish them in the desk's browser window (or sign "
                         "in with the email you use there); the desk "
                         "carries on by itself after that.", seen=lap.data, code="account_theirs")
@@ -4431,7 +4443,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             run.reset_spent_said = True
             await self._bring_forward(run)
             site = _site(run, lap.data)
-            self._pause(run, "sign_in", f"The password reset link from your email opened on {site}'s page "
+            whose = _whose(run, lap.data)
+            self._pause(run, "sign_in", f"The password reset link from your email opened on {whose} page "
                         f"saying \u201c{refused.rstrip(' .')}\u201d, so the desk couldn't set your saved "
                         f"password there. Ask {site} for a new reset through its \u201cForgot password\u201d and open "
                         "the new email's link, set the password you saved on the desk"
@@ -4454,7 +4467,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 run.reset_opened = run.account_known = True
                 await self._bring_forward(run)
                 site = _site(run, lap.data)
-                self._pause(run, "sign_in", f"{site} emailed you a password reset, but its link is one the "
+                whose = _whose(run, lap.data)
+                self._pause(run, "sign_in", f"{_cap(site)} emailed you a password reset, but its link is one the "
                             "desk opened already (a reset link works once), so it couldn't set your saved "
                             f"password with it. Ask {site} for a new one through its \u201cForgot "
                             "password\u201d in the desk's browser window, or open that email's link "
@@ -4587,8 +4601,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 and _security_asked(lap.data) and not _security_answered(lap.data)):
             # as answered on the card: in, its button is pressed next (_make_account)
             if await self._fill_account_answers(run, lap.data) == "failed":
-                self._pause(run, "sign_in", f"I filled in {_site(run, lap.data)}'s Create Account form with "
-                            "your details and saved password, but couldn't put your answers to its "
+                self._pause(run, "sign_in", f"I filled in {_whose(run, lap.data)} Create Account form with "
+                            f"your details and {_password_said(lap.data)}, but couldn't put your answers to its "
                             "security questions into it. Fill them in in the desk's browser window, "
                             "tick their terms box if there is one and create the account; "
                             "the desk carries on after that.", seen=lap.data, code="security_questions")
@@ -4609,13 +4623,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             run.account_made = ""
             wants = _account_wants(shown, lap.data) or ("see the page in the desk's browser window (a picture "
                                                         "code, say, or a password it doesn't accept).")
-            self._pause(run, "sign_in", f"I pressed {_site(run, lap.data)}'s Create Account with your details "
-                        f"and saved password, and it wants something more: {wants} Finish it there; the "
+            self._pause(run, "sign_in", f"I pressed {_whose(run, lap.data)} Create Account with your details "
+                        f"and {_password_said(lap.data)}, and it wants something more: {wants} Finish it there; the "
                         "desk carries on after that.", seen=lap.data, code="account_form_more")
             return _Then.STOP
         if done == "prefilled":
-            first = (" Your saved password didn't sign in there, so this is probably your first application "
-                     "with them; if you do have an account, sign in instead."
+            first = (f" {_cap(_password_said(lap.data))} didn't sign in there, so this is probably your first "
+                     "application with them; if you do have an account, sign in instead."
                      if ps.sign_ins.get("create_account") else "")
             fields = lap.data.get("fields") or []
             user = (" (your email as its user name: sign in there with it)" if any(
@@ -4643,26 +4657,26 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                                     ", solve its CAPTCHA (that's yours)" if captcha else "")
                                 + " and create the account"))
             elif _captcha_on(lap.data):  # (never touched, so never pressed for the person either)
-                asks = ("Its CAPTCHA is yours to solve: solve it, tick their terms box if there is one and create "
-                        "the account (then verify your email if they ask)")
+                asks = ("Solve its CAPTCHA (that's yours), tick its terms box if there is one and create the "
+                        "account (then verify your email if they ask)")
             elif _privacy_statement(lap.data) is not None and not run.statement_accepted:  # (SuccessFactors')
                 asks = ("It asks you to read and accept its data privacy statement, which agrees to something "
                         "in your name, so it's yours: open it in the desk's browser window and accept it if "
                         "you're happy to, then create the account (then verify your email if they ask)")
                 first += (" (The desk accepts an employer's privacy notice for you outside practice mode: turn on "
-                          "Agree to required notices in Settings, under Applying.)" if not _may_accept_notices()
+                          "Agree to required notices for me in Settings, under Applying.)" if not _may_accept_notices()
                           else " I tried to open it and accept it for you, and couldn't." if lap.manage else "")
                 # (the statement it opened for them is open still: paused on)
                 lap.data, _ = await self._look(text=False)
-            self._pause(run, "sign_in", f"I filled in {_site(run, lap.data)}'s Create Account form with your "
-                        f"details and saved password{user}. {asks}; the desk carries on after that."
-                        + first, card or None, seen=lap.data,
+            self._pause(run, "sign_in", f"In the desk's browser window: {asks}; the desk carries on after that. "
+                        f"I filled in {_whose(run, lap.data)} Create Account form with your details and "
+                        f"{_password_said(lap.data)}{user}." + first, card or None, seen=lap.data,
                         code="account_captcha" if _captcha_on(lap.data) else "security_questions"
                         if _security_asked(lap.data) else "account_form_filled")
             return _Then.STOP
         if done == "filled":
-            self._pause(run, "sign_in", "I filled in your email and saved password on "
-                        f"{_site(run, lap.data)}'s sign-in form. Press its sign-in button in the desk's "
+            self._pause(run, "sign_in", f"I filled in your email and {_password_said(lap.data)} on "
+                        f"{_whose(run, lap.data)} sign-in form. Press its sign-in button in the desk's "
                         "browser window; the desk carries on after that.", seen=lap.data,
                         code="account_theirs")
             return _Then.STOP
@@ -4672,9 +4686,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # 136: a spent link's reset set nothing, and the desk pressed Create Account)
             told = next((e for e in lap.data.get("errors") or [] if not _ERROR_COUNT.match(e.strip())), "")
             it_says = f" (it says \u201c{told[:160].rstrip(' .')}\u201d)" if told else ""
-            opening = (f"I set your saved password through {_site(run, lap.data)}'s password reset, and it still "
+            opening = (f"I set {_password_said(lap.data)} through {_whose(run, lap.data)} password reset, and it still "
                       f"doesn't sign in there{it_says}. The site may not have taken it" if run.reset_set else
-                      f"Your saved password still doesn't sign in on {_site(run, lap.data)} after its password "
+                      f"{_cap(_password_said(lap.data))} still doesn't sign in on {_site(run, lap.data)} after its "
+                      f"password "
                       f"reset{it_says}. The reset may not have set it")
             self._pause(run, "sign_in", opening + ": a reset link works once, and some sites won't take "
                         "back a password you've used there before. Reset it there to the one you saved on "
@@ -4684,7 +4699,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             return _Then.STOP
         if done == "refused":  # and no reset (one was asked for already, or the site has no way to one)
             told = next((e for e in lap.data.get("errors") or [] if not _ERROR_COUNT.match(e.strip())), "")
-            self._pause(run, "sign_in", f"Your saved password didn't sign in on {_site(run, lap.data)}"
+            self._pause(run, "sign_in", f"{_cap(_password_said(lap.data))} didn't sign in on {_site(run, lap.data)}"
                         + (", before or after I pressed its Create Account" if run.accounts_tried else "")
                         + (f" (it says \u201c{told[:160].rstrip(' .')}\u201d)" if told else "") + "."
                         + (" So that your account there isn't locked, the desk won't try it again for "
@@ -4696,7 +4711,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                           "Carry on: the desk signs in with it.", seen=lap.data, code="sign_in_refused")
             return _Then.STOP
         tip = _password_tip(lap.data["url"])
-        failed = " Your saved password didn't sign in there." if ps.sign_ins.get("submitted") else ""
+        failed = f" {_cap(_password_said(lap.data))} didn't sign in there." if ps.sign_ins.get("submitted") else ""
         self._pause(run, "sign_in", f"Sign in (or create your account) on {_site(run, lap.data)} in the "
                     "desk's browser window; the desk carries on by itself after that." + failed
                     + tip,
@@ -4712,16 +4727,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             watching = (" Your email app password is saved, so the desk is also watching your inbox for it."
                         if self.mail_login() else "")
             if any(_code_box(f) for f in lap.data.get("fields") or []):
-                self._pause(run, "email_code", "The site emailed you a code. Enter it in the desk's "
-                            "browser window; the desk carries on by itself after that." + watching,
+                self._pause(run, "email_code", "Type the code the site just emailed you into the desk's browser "
+                    "window. "
+                            "The desk carries on by itself after that." + watching,
                             seen=lap.data, code="email_code")
                 run.mail_texted = _texted(lap.data)
                 return _Then.STOP
             # The link opens in the person's own browser, which leaves this tab where it is
-            self._pause(run, "email_code", "The site emailed you a link to confirm your email. Open it, then "
-                        "reload this job's tab in the desk's browser window: the link opens in your usual "
-                        "browser, so the tab doesn't change by itself. The desk carries on after that."
-                        + watching, seen=lap.data, code="verify_pending")
+            self._pause(run, "email_code", "Open the link the site just emailed you, then reload this job's tab in the "
+                        "desk's browser window. The link opens in your usual browser, so the tab doesn't change by "
+                        "itself; the desk carries on after that." + watching, seen=lap.data, code="verify_pending")
             return _Then.STOP
         if (notice := _notice(lap.data)) is not None:  # the boxes behind it are filled once it's answered
             # (over a page with boxes, its language picker alone too, as before 0.3.161: its review)
@@ -4747,7 +4762,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             await self._bring_forward(run)
             asks = (", with a CAPTCHA that's yours to solve: enter your email and solve it there"
                     if captcha else ". Making the account is yours: enter your email there")
-            self._pause(run, "sign_in", f"Your saved password didn't sign in on {_site(run, lap.data)}, so I "
+            self._pause(run, "sign_in", f"{_cap(_password_said(lap.data))} didn't sign in on {_site(run, lap.data)}, "
+                f"so I "
                         f"opened its Create Account, which asks for your email first{asks}, and go on in "
                         "the desk's browser window (or sign in with the email you use there); the desk "
                         "carries on by itself after that.", seen=lap.data, code="sign_in_refused")
@@ -4855,7 +4871,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             ps.step_waited.difference_update({d for d in ps.step_waited if d and d[0] == _page_key(lap.data)})
             ps.waited.clear()
             ps.since, ps.more = len(ps.pressed), ps.steps
-            self._log(run, f"{_site(run, lap.data)}'s {_unloaded_said(unloaded)} showed no choices at all, so I "
+            self._log(run, f"{_whose(run, lap.data)} {_unloaded_said(unloaded)} showed no choices at all, so I "
                       "reloaded the page")
             with contextlib.suppress(Exception):
                 await run.page.reload(wait_until="load")
@@ -5002,7 +5018,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # (Baker Tilly's, run 62: the whole step Workday's loading bars) is reloaded first, below
             await self._bring_forward(run)
             if loading:
-                self._pause(run, "sign_in", f"{_site(run, lap.data)}'s sign-in step hasn't finished loading. "
+                self._pause(run, "sign_in", f"{_cap(_whose(run, lap.data))} sign-in step hasn't finished loading. "
                             "Reload it in the desk's browser window, or sign in there (its Sign In at the "
                             "top); the desk carries on by itself after that.", seen=lap.data,
                             code="page_not_loaded")
@@ -5031,7 +5047,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # an application kept from an earlier visit, on a page that doesn't say it's this job's (a candidate
             # home, a sidebar: another job's draft would be filled, and its review page shown, as this job's)
             await self._bring_forward(run)
-            self._pause(run, "stuck", f"{_site(run, lap.data)} shows “{lap.action['text'].strip()}”, for an "
+            self._pause(run, "stuck", f"{_cap(_site(run, lap.data))} shows “{lap.action['text'].strip()}”, for an "
                         "application it kept from an earlier visit, but nothing on the page says it's this "
                         "job's, so I didn't press it. If it is, press it in the desk's browser window, "
                         "then press Carry on; if not, open this job's posting there, or skip the job.",
@@ -5227,7 +5243,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 # after a refresh the site asked for)
                 ps.waited.clear()
                 ps.since, ps.more = len(ps.pressed), ps.steps
-                self._log(run, f"{_site(run, data)}'s page was still loading after {STEP_LOAD_WAIT} seconds, so I "
+                self._log(run, f"{_whose(run, data)} page was still loading after {STEP_LOAD_WAIT} seconds, so I "
                           "reloaded it")
                 with contextlib.suppress(Exception):
                     await run.page.reload(wait_until="load")
@@ -5236,12 +5252,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # (a reload only if there was one: never after the person's Resume, the review of 0.3.188)
             waited_for = "a wait and a reload" if run.load_reloaded and not run.hands_on else "a wait"
             if data.get("empty_frame"):
-                self._pause(run, "stuck", f"{_site(run, data)}'s page didn't finish loading: the application never "
+                self._pause(run, "stuck", f"{_cap(_whose(run, data))} page didn't finish loading: the application "
+                    f"never "
                             f"came up between the site's header and footer, after {waited_for}, so there's no way on "
                             "yet. Reload it in the desk's browser window (or try again later), then press Carry on.",
                             code="page_not_loaded")
                 return _Then.STOP
-            self._pause(run, "stuck", f"{_site(run, data)}'s page didn't finish loading: parts of it still showed "
+            self._pause(run, "stuck", f"{_cap(_whose(run, data))} page didn't finish loading: parts of it still showed "
                         f"their loading placeholders after {waited_for}, so there's no way on yet. Reload it in the "
                         "desk's browser window (or try again later), then press Carry on.", code="page_not_loaded")
             return _Then.STOP
@@ -5274,7 +5291,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             if not _nothing_drawn(now, now_text, run.title):
                 return _Then.AGAIN  # (something drawn since: the page read again from the top)
         if empty:
-            site, where = _site(run, now), _bare(now.get("url") or "")
+            where = _bare(now.get("url") or "")
+            whose = _whose(run, now)
             after = f" after {ps.pressed_on[-1]}" if ps.pressed else ""
             if (ps.pressed and ps.blank_loads.get(where, 0) < BLANK_RELOADS and not run.pressed_before
                     and not run.hands_on and run.page is not None):
@@ -5284,14 +5302,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 # person's Resume (what they did in the tab would go), as for every other reload here; nor a page
                 # the queue came back to by itself (the person was at work in the tab)
                 ps.blank_loads[where] = ps.blank_loads.get(where, 0) + 1
-                self._log(run, f"{site}'s page came up blank{after} (no headings, boxes or buttons), so I loaded "
+                self._log(run, f"{whose} page came up blank{after} (no headings, boxes or buttons), so I loaded "
                           "it again")
                 await _load_again(run.page)
                 return _Then.AGAIN
             await self._bring_forward(run)
             times = ps.blank_loads.get(where, 0)
             again = f", even after I loaded it again{' twice' if times == 2 else ''}" if times else ""
-            self._pause(run, "stuck", f"{site}'s page loaded blank{after}: nothing on it (no headings, boxes or "
+            self._pause(run, "stuck", f"{_cap(whose)} page loaded blank{after}: nothing on it (no headings, boxes or "
                         f"buttons){again}. The site may be slow: reload the page in the desk's browser window (or try "
                         "again later), then press Carry on.", code="blank_page")
             return _Then.STOP
@@ -5304,8 +5322,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             said = agree["text"].strip()
             gate = f"{_page_key(data)} {said}"
             if gate in ps.agreed:  # pressed for them on this pass, and the page stayed
-                self._pause(run, "stuck", f"I pressed \u201c{said}\u201d for you (the desk agrees to notices unless "
-                            "accept_notices is off in your profile), but the page stayed as it was: it may want a box "
+                self._pause(run, "stuck", f"I pressed \u201c{said}\u201d for you (the desk agrees to required "
+                            "notices for you; see Settings, Applying), but the page stayed as it was: it may want a "
+                            "box "
                             "ticked or a check passed first. Look in the desk's browser window, then press Carry on.",
                             code="agreement_stayed")
                 return _Then.STOP
@@ -5325,7 +5344,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                     clicked = {"clicked": False}
                 if clicked.get("clicked"):
                     ps.agreed.add(gate)  # (once a pass: a page that stays is the person's after all)
-                    whose = f"{run.company}'s" if run.company else "the site's"
+                    whose = _whose(run, data)
                     self._log(run, f"agreed to {whose} \u201c{_short(said)}\u201d for you (settings.accept_notices)")
                     run.went_in.agree(f"agreed to {whose} \u201c{_short(said)}\u201d")
                     run.keep_agreed("terms gate",
@@ -5341,13 +5360,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # even with settings.manage_accounts), and theirs until they're off the account site: its
             # next steps (name, email code) read as forms, but aren't the application
             await self._bring_forward(run)
-            self._pause(run, "sign_in", f"{_site(run, data)} wants an account for this email, and its account steps "
+            self._pause(run, "sign_in", f"{_cap(_site(run, data))} wants an account for this email, and its account "
+                f"steps "
                         "are yours: create it (or sign in with the email you use there) in the desk's browser window; "
                         "the desk carries on by itself after that.", seen=data, code="account_theirs")
             run.hold_host = run.paused_host
             return _Then.STOP
         if closed := _closed_notice(data, text):  # only where nothing else explains the stop
-            said = f"{_site(run, data)} says \u201c{closed}\u201d" + ("" if closed[-1:] in ".!?" else ".")
+            said = f"{_cap(_site(run, data))} says \u201c{closed}\u201d" + ("" if closed[-1:] in ".!?" else ".")
             if run.closed_undone:  # (the person put it back after the desk skipped it for this: theirs now)
                 await self._bring_forward(run)
                 self._pause(run, "stuck", f"{said} You put this job back after I skipped it for that, so it's yours: "
@@ -5358,7 +5378,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 # in the application already, or after the person's Resume, or with boxes of it on the page: the
                 # words may be about something else there, and what's been done is the person's to judge
                 await self._bring_forward(run)
-                self._pause(run, "stuck", f"{_site(run, data)} says this posting has closed: \u201c{closed}\u201d If "
+                self._pause(run, "stuck", f"{_cap(_site(run, data))} says this posting has closed: "
+                    f"\u201c{closed}\u201d If "
                             "so, there's nothing to apply to: skip this job; otherwise go on in the desk's "
                             "browser window, then press Carry on.", code="posting_closed")
                 return _Then.STOP
@@ -5368,7 +5389,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             return _Then.STOP
         # (on the page as last looked at too: its notice drawn after the first look, the review of 5d4aee6)
         if down := _maintenance_page(now, run.title) or _maintenance_page(data, run.title):
-            self._pause(run, "stuck", f"{_site(run, data)} is down for maintenance ({down}). Try again in a few "
+            self._pause(run, "stuck", f"{_cap(_site(run, data))} is down for maintenance ({down}). Try again in a few "
                         "hours: press Carry on once it's back.", code="site_down")
             return _Then.STOP
         here = f"{_page_key(data)} "
@@ -5377,14 +5398,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             badge = _BOT_BADGE.search(" ".join([text, *(a.get("text") or "" for a in data.get("actions") or [])]))
             if badge:  # Charles Schwab's iCIMS (live check, Oct 2026): its hCaptcha held the press
                 check = "reCAPTCHA" if "re" in badge.group(0).lower() else "hCaptcha"
-                self._pause(run, "stuck", f"I pressed \u201c{held}\u201d for you (the desk agrees to notices unless "
-                            "accept_notices is off in your profile), and the page stayed with it greyed out. The page "
+                self._pause(run, "stuck", f"I pressed \u201c{held}\u201d for you (the desk agrees to required "
+                            "notices for you; see Settings, Applying), and the page stayed with it greyed out. The "
+                            "page "
                             f"is protected by a bot check ({check}), which may want you to show you're not a robot: "
                             "that's yours. Look at it in the desk's browser window, then press Carry on.",
                             code="agreement_stayed")
                 return _Then.STOP
-            self._pause(run, "stuck", f"I pressed \u201c{held}\u201d for you (the desk agrees to notices unless "
-                        "accept_notices is off in your profile), but the page stayed as it was: it may want a box "
+            self._pause(run, "stuck", f"I pressed \u201c{held}\u201d for you (the desk agrees to required "
+                        "notices for you; see Settings, Applying), but the page stayed as it was: it may want a box "
                         "ticked or a check passed first. Look in the desk's browser window, then press Carry on.",
                         code="agreement_stayed")
             return _Then.STOP
@@ -5413,7 +5435,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # asked to refresh again after the one reload a job (Circle K's Workday, run 63: its Take Assessment
             # step, reached again, said the same), with no way on: the site's own trouble, said for what it is
             await self._bring_forward(run)
-            self._pause(run, "stuck", f"{_site(run, data)} said \u201cSomething went wrong\u201d again and asked for "
+            self._pause(run, "stuck", f"{_cap(_site(run, data))} said \u201cSomething went wrong\u201d again and "
+                f"asked for "
                         "the page to be refreshed, and I had reloaded once already for this application. That's the "
                         "site's own trouble: reload the page in the desk's browser window (now, or later if it "
                         "still says so), then press Carry on.", code="site_went_wrong")
@@ -5428,7 +5451,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # 62 it drew): reloaded once a job. Never a page a press or a sign-in led to: a reload may send its
             # form again
             run.start_reloaded = True
-            self._log(run, f"{_site(run, data)}'s page showed no way on to the application, so I reloaded it")
+            self._log(run, f"{_whose(run, data)} page showed no way on to the application, so I reloaded it")
             with contextlib.suppress(Exception):
                 await run.page.reload(wait_until="load")
             return _Then.AGAIN
@@ -5438,7 +5461,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 full = await srv.page_text(40000)  # (the page as it is now, whole: the block comes after its text)
         if _CONTENT_MISSING.search(full):
             await self._bring_forward(run)
-            self._pause(run, "stuck", f"{_site(run, data)}'s page didn't draw its way to apply: part of "
+            self._pause(run, "stuck", f"{_cap(_whose(run, data))} page didn't draw its way to apply: part of "
                         "it says \u201cContent missing\u201d" + (", even after I reloaded it" if
                                                               run.start_reloaded else "")
                         + ". That's the site's own trouble: reload the page in the desk's browser window "
@@ -5451,7 +5474,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # Edward Jones, run 100: "Error. An error occurred while processing your request."): the site's
             # trouble, said in its words, not as a step button not found
             await self._bring_forward(run)
-            self._pause(run, "stuck", f"{_site(run, data)}'s page for this job says \u201c{said_error.group(0)}\u201d, "
+            self._pause(run, "stuck", f"{_cap(_whose(run, data))} page for this job says "
+                f"\u201c{said_error.group(0)}\u201d, "
                         "even after I reloaded it. That's the site's own trouble: open the posting in the desk's "
                         "browser window later (then press Carry on), or skip the job.", code="site_error")
             return _Then.STOP
@@ -5462,7 +5486,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # no job, nothing to press (Linde's Cornerstone requisition page, run 75; in runs 62 and 77 it drew).
             # The site's trouble, or a posting taken down: never a later page the reload had nothing to do with
             await self._bring_forward(run)
-            self._pause(run, "stuck", f"{_site(run, data)}'s page for this job came up empty, even after I reloaded "
+            self._pause(run, "stuck", f"{_cap(_whose(run, data))} page for this job came up empty, even after I "
+                f"reloaded "
                         "it: nothing of the job on it, and nothing to press. The site may be having trouble, or the "
                         "posting may have been taken down: look at it in the desk's browser window (reload it later, "
                         "or skip the job), then press Carry on.", code="blank_page")
@@ -5474,7 +5499,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # Workday, run 71): the site's own trouble, said so (the review of 0.3.158)
             run.came_back_empty = True
             await self._bring_forward(run)
-            self._pause(run, "stuck", f"{_site(run, data)} said \u201cSomething went wrong\u201d and asked for the "
+            self._pause(run, "stuck", f"{_cap(_site(run, data))} said \u201cSomething went wrong\u201d and asked for "
+                f"the "
                         "page to be refreshed; I reloaded it, and it came back without the application, only the "
                         "site's header and footer. That's the site's own trouble: reload the page in the desk's "
                         "browser window (now, or later if it's still so), then press Carry on.", code="site_went_wrong")
@@ -5485,7 +5511,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # live check's Resume at Northern Trust and Axcelis, runs 88 and 90): still the site's, never reloaded
             # again here
             await self._bring_forward(run)
-            self._pause(run, "stuck", f"{_site(run, data)}'s page still shows only its header and footer, without the "
+            self._pause(run, "stuck", f"{_cap(_whose(run, data))} page still shows only its header and footer, "
+                f"without the "
                         "application, as after its \u201cSomething went wrong\u201d. That's the site's own trouble: "
                         "reload the page in the desk's browser window (later, if it's still so), then press Carry on.",
                         code="site_went_wrong")
@@ -5504,8 +5531,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                     + (f"the page now says \u201c{said}\u201d" if said else "the page after it shows no further step "
                        "of this application") + ": it may have gone in. Check your email or the site: if it did, "
                     "press \u201cI submitted it myself\u201d; if it didn't, press Carry on." if sent else
-                    "I couldn't find the button that moves this application on. Press it in the desk's "
-                    "browser window, then press Carry on.", code="check_submit" if sent else "no_step_button")
+                    "I couldn't find the button that moves this application on. Press the page's Next or Continue "
+                    "button in the desk's browser window, then press Carry on here.",
+                    code="check_submit" if sent else "no_step_button")
         if not sent and run.status == "needs_you" and self._learning_on():
             await self._listen_for_hand(run, data)
         return _Then.STOP
@@ -5711,7 +5739,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                             return _Then.AGAIN
                         return _Then.STOP
                     await self._bring_forward(run)
-                    self._pause(run, "sign_in", f"{_site(run, now)} has no account for your email yet (it says "
+                    self._pause(run, "sign_in", f"{_cap(_site(run, now))} has no account for your email yet (it says "
                                 f"\u201c{told[:160].rstrip(' .')}\u201d). Create one in the desk's browser window (its "
                                 f"\u201c{create['text'].strip()}\u201d), or sign in with the email you use there; the "
                                 "desk carries on by itself after that.", seen=now, code="account_theirs")
@@ -5878,7 +5906,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 # the review's)
                 await self._bring_forward(run)
                 also = "; ".join(p for p in problems if not _SCREENING_SAID.search(p))[:240].rstrip(" .")
-                self._pause(run, "stuck", f"{_site(run, data)} wants its tax credit screening filled in "
+                self._pause(run, "stuck", f"{_cap(_site(run, data))} wants its tax credit screening filled in "
                             "before the application goes on" + (f" (its \u201c{form}\u201d)" if form else "")
                             + ": questions about you that only you can answer. Fill it "
                             "in in the desk's browser window" + (f" (the page also says: {also})" if also else "")
@@ -5914,14 +5942,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         name = await srv.browser.upload_not_kept()
         if not name:
             return ""
-        said = (f"{_site(run, data)} shows {name} as uploaded, but the resume didn't upload: its own upload fields are "
+        said = (f"{_cap(_site(run, data))} shows {name} as uploaded, but the resume didn't upload: its own upload "
+            f"fields are "
                 "empty, so its Next does nothing. In the desk's browser window, delete the file with its Delete link, "
                 "upload your resume again, then press Carry on.")
         if not run.reuploaded:
             run.reuploaded = True
             run.did("pressed", "Delete (the resume's upload)")
             if (deleted := await srv.browser.delete_unkept_upload(name)) == "gone":  # (the row went; its name stays)
-                said = (f"{_site(run, data)} showed {name} as uploaded, but hadn't kept it: I pressed its Delete to "
+                said = (f"{_cap(_site(run, data))} showed {name} as uploaded, but hadn't kept it: I pressed its "
+                    f"Delete to "
                         "upload it again, but the page still shows the file's name. In the desk's browser window, "
                         "delete the file if it's still there, upload your resume again, then press Carry on.")
             elif deleted == "deleted":
@@ -5935,11 +5965,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                         self._log(run, f"{_site(run, data)} showed {name} as uploaded but hadn't kept it, so I "
                                   "deleted it and uploaded it again")
                         return "again"
-                said = (f"{_site(run, data)} showed {name} as uploaded, but hadn't kept it: I deleted it and uploaded "
+                said = (f"{_cap(_site(run, data))} showed {name} as uploaded, but hadn't kept it: I deleted it and "
+                    f"uploaded "
                         "it again, and it still didn't upload (its own upload fields are empty, so its Next does "
                         "nothing). In the desk's browser window, delete the file with its Delete link, upload your "
                         "resume again, then press Carry on." if state == "not kept" else
-                        f"{_site(run, data)} showed {name} as uploaded, but hadn't kept it: I deleted it to upload it "
+                        f"{_cap(_site(run, data))} showed {name} as uploaded, but hadn't kept it: I deleted it to "
+                        f"upload it "
                         "again, and it didn't go up. In the desk's browser window, upload "
                         "your resume, then press Carry on.")
         await self._bring_forward(run)
@@ -6103,9 +6135,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
     async def _assessment_pause(self, run: Run, data: dict[str, Any], button: str) -> None:
         """A step that won't go on until the applicant takes the employer's assessment: theirs to take."""
         await self._bring_forward(run)
-        self._pause(run, "stuck", f"{_site(run, data)} wants you to take its assessment before the application goes on "
-                    f"(its \u201c{button}\u201d), and that's yours to do. Take it in the desk's browser window (the "
-                    "site brings you back after), then press Carry on.", code="assessment")
+        self._pause(run, "stuck", f"Take {_whose(run, data)} assessment in the desk's browser window: press its "
+                    f"\u201c{button}\u201d. The application doesn't go on without it, and an assessment is yours to "
+                    "do. When the site brings you back to the application, press Carry on here.", code="assessment")
 
     async def _wait_for_step(self, seconds: float, before: dict[str, Any]) -> bool:
         """Wait for a form still being drawn: its step button enabled, or more boxes to fill, or
@@ -6234,7 +6266,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 self._log(run, f"the click on “{agree.get('text') or ''}” didn't go through: {clicked.get('blocked')}")
             if clicked.get("clicked"):
                 agreed.add(heading)
-                whose = f"{run.company}'s" if run.company else "the site's"
+                whose = _whose(run, data)
                 self._log(run, f"agreed to {whose} notice “{_short(heading)}” for you (settings.accept_notices)")
                 run.went_in.agree(f"agreed to {whose} notice “{_short(heading)}”")
                 run.keep_agreed("notice", heading, agree.get("text") or "", notice.get("text") or "")
@@ -6243,11 +6275,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         if not over_form:
             return None
         await self._bring_forward(run)
-        self._pause(run, "stuck", f"{_site(run, data)} shows a notice over the form that only you can answer: "
-                    f"“{_short(heading)}”. Read it and press its button in the desk's browser window, then press "
-                    "Carry on; the desk fills the form in after that." + (
+        self._pause(run, "stuck", f"Read the notice “{_short(heading)}” over {_whose(run, data)} form in the desk's "
+                    "browser window and press its button there, then press Carry on here. Only you can answer it; "
+                    "the desk fills the form in after that." + (
                         " (The desk agrees to an employer's notice about AI screening, its privacy notice or terms for "
-                        "you outside practice mode: turn on Agree to required notices in Settings, under Applying.)"
+                        "you outside practice mode: turn on Agree to required notices for me in Settings, under "
+                        "Applying.)"
                         if ai and agree is not None
                         and not allowed else ""), code="notice_theirs")
         return "paused"
@@ -6285,7 +6318,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         if not pressed.get("clicked"):
             self._log(run, f"the click on “{said}” didn't go through: {pressed.get('blocked')}")
             return None
-        whose = f"{run.company}'s" if run.company else "the site's"
+        whose = _whose(run, data)
         self._log(run, f"pressed “{said}” in {whose} “{_short(heading)}” dialog, to fill the application from your "
                   "profile (your resume goes in where it asks for one)")
         agreed.add(f"{heading}: {said}")
@@ -6446,7 +6479,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             return
         if ats in config.HUMAN_SUBMIT_ONLY:
             srv._mark_ready(job, f"filled on {ATS_NAMES.get(ats, ats)} by the Job Desk")
-            return self._pause(run, "your_submit", f"Filled. {ATS_NAMES.get(ats, ats)} doesn't allow automated "
+            system, site = ATS_NAMES.get(ats, ats), _site(run, data)
+            # (the board's own page says it once: "LinkedIn doesn't allow", never "LinkedIn's site runs on LinkedIn")
+            subject = system if system in site else f"{site} runs on {system}, which"
+            return self._pause(run, "your_submit", f"Filled. {subject} doesn't allow automated "
                                "submitting: review it in the desk's browser window and click Submit yourself.",
                                code="submit_not_allowed")
         if _CAPTCHA.search(text):
@@ -6814,12 +6850,22 @@ def _unfilled(pending: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list
     return broke, [q for q in pending if not _FILL_BROKE.match(str(q.get("error") or ""))]
 
 
+def _unfilled_names(unfilled: list[dict[str, Any]]) -> str:
+    """The names of the boxes the page didn't let the desk fill, the first three, with "and more" past them."""
+    names = ", ".join(f"“{_short(q.get('label') or 'a box')}”" for q in unfilled[:3])
+    return f"{names}{' and more' if len(unfilled) > 3 else ''}"
+
+
+def _fill_timed_out(unfilled: list[dict[str, Any]]) -> bool:
+    """Did every one of those boxes fail by the page not responding in time?"""
+    return all(str(q.get("error") or "").startswith("TimeoutError") for q in unfilled)
+
+
 def _couldnt_fill(unfilled: list[dict[str, Any]]) -> str:
     """Boxes the page didn't let the desk fill, said as that: not questions the profile doesn't
     answer (Eightfold's Country of Residence timed out behind a dialog, its error on the card)."""
-    names = ", ".join(f"“{_short(q.get('label') or 'a box')}”" for q in unfilled[:3])
-    late = all(str(q.get("error") or "").startswith("TimeoutError") for q in unfilled)
-    return (f"I couldn't fill {names}{' and more' if len(unfilled) > 3 else ''}"
+    late = _fill_timed_out(unfilled)
+    return (f"I couldn't fill {_unfilled_names(unfilled)}"
             + (" (the page didn't respond in time)." if late else "."))
 
 
@@ -8021,9 +8067,10 @@ def _other_positions_boxes(data: dict[str, Any], required: bool = True) -> list[
             and _other_positions_consent(f) is not None]
 
 
-def _account_made_says(site: str, terms: bool, password: bool = True) -> str:
+def _account_made_says(site: str, terms: bool, password: bool = True, password_said: str = "your saved "
+    "password") -> str:
     """What the log says once the site shows the account made (Run.account_made)."""
-    return ((f"created your account on {site} with your saved password" if password
+    return ((f"created your account on {site} with {password_said}" if password
              else f"finished creating your account on {site}") + (" and agreed to its terms" if terms else "")
             + _manage_hint())
 
@@ -8760,17 +8807,47 @@ def _blocks(section: str, have: int, wanted: int) -> str:
 def _short_said(site: str, short: dict[str, tuple[int, int]]) -> str:
     """The card for sections left short by a covered Add button: what is there, and what to do."""
     names = " and ".join(_blocks(s, *n) for s, n in short.items())
-    return (f"{site} shows only {names}: the Add button is covered by something on the page, so the rest weren't "
+    return (f"{_cap(site)} shows only {names}: the Add button is covered by something on the page, so the rest weren't "
             "added. Press Add in the desk's browser window until all are there (the desk fills them in), or close "
             "what covers it, then press Carry on. Pressing Carry on with nothing added goes on without them.")
 
 
 # --------------------------------------------------------- helpers: whose mail
+def _cap(text: str) -> str:
+    """A sentence's first letter in capitals, the rest as it was."""
+    return text[:1].upper() + text[1:]
+
+
+def _possessive(name: str) -> str:
+    """A name as its owner: "Deloitte" -> "Deloitte's"; "Texas Instruments" -> "Texas Instruments'"; a name already in
+    that form ("Phoenix Children's", with ' or ’) as it is; "" for no name."""
+    name = name.strip()
+    if not name or name.lower().endswith(("'s", "\u2019s")):
+        return name
+    return name + ("'" if name.endswith(("s", "S")) else "'s")
+
+
+def _whose(run: Run, data: dict[str, Any]) -> str:
+    """Whose page the person is on, as an owner: a job board's ("Indeed's") when the page is on one
+    (ats.job_board(data url, else run.url)), else the employer's (_possessive(run.company)), else "the site's"."""
+    board = job_board(data.get("url") or run.url or "")
+    if board in JOB_BOARDS:
+        return _possessive(JOB_BOARDS[board])
+    return _possessive(run.company) or "the site's"
+
+
 def _site(run: Run, data: dict[str, Any]) -> str:
-    ats = detect_ats(data.get("url") or "")
-    if ats in ("company_site", ""):
-        return f"{run.company}'s site" if run.company else "the site"
-    return ATS_NAMES.get(ats, ats)
+    """The page's site as a subject: "Indeed's site" on a job board, "Deloitte's site", or "the site". Never the job
+    system's name: that is said only where the person needs it (_password_said)."""
+    whose = _whose(run, data)
+    return "the site" if whose == "the site's" else f"{whose} site"
+
+
+def _password_said(data: dict[str, Any]) -> str:
+    """ "your saved Workday password" where password_for(data's url) names one of DESK_PASSWORDS (passwords are saved
+    per job system, so the person needs the system's name to find it in Settings), else "your saved password"."""
+    name = password_for(data.get("url") or "")
+    return f"your saved {DESK_PASSWORDS[name]} password" if name in DESK_PASSWORDS else "your saved password"
 
 
 def _sent_from(found: mailbox.Found) -> str:

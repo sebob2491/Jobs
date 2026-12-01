@@ -10,6 +10,7 @@ the inbox's. Claude never types the code: the desk does."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import re
 import time
@@ -200,7 +201,8 @@ class MailMixin:
         try:
             await self._check_mail(run)
         except Exception as e:
-            self.mail_problem = f"The desk couldn't look in your inbox ({type(e).__name__}). It tries again shortly."
+            logging.getLogger(__name__).warning("looking in the inbox failed (%s)", type(e).__name__)
+            self.mail_problem = "The desk couldn't look in your inbox just now. It tries again shortly."
 
     async def _check_mail(self, run: Run) -> None:
         """Look in the inbox for the code or link a waiting job's site emailed, and put it in. Without a working email
@@ -345,7 +347,8 @@ class MailMixin:
             run.mail_looked = time.time()
             return
         except Exception as e:  # a mail service's odd answer: tried again next time, not sinking the queue
-            self.mail_problem = f"The desk couldn't read your email ({type(e).__name__}). It tries again shortly."
+            logging.getLogger(__name__).warning("reading the email failed (%s)", type(e).__name__)
+            self.mail_problem = "The desk couldn't read your email just now. It tries again shortly."
             run.mail_looked = time.time()
             return
         # (Gmail's look worked: an earlier look's trouble is past. Not a saved app password's, which is still said)
