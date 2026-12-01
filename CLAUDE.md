@@ -43,6 +43,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     and installer; the plugin copy's two `claude` commands);
   - `fixtures.py`: the scrubber.
   - `learned.py`: the step buttons learned from the person's presses (`learned.json`).
+  - `formseen.py`: hashes of the forms the desk got through at each employer (`formseen.json`), so a desk-side stop can say the
+    form has changed since.
 - `data/companies.yaml` is the default employer list (`semiconductor-az`), and
   `data/lists/*.yaml` holds the others (`phoenix-metro`, `las-vegas`). A person's own
   `~/.job-apply/companies.yaml` names lists under `lists:`.

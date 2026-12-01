@@ -38,7 +38,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
-from . import config, history, mailbox, report, similar, vault
+from . import config, formseen, history, mailbox, report, similar, vault
 from .systems import SYSTEMS
 from . import learned as learned_buttons
 from .search import every_employer
@@ -1369,6 +1369,8 @@ class Run:
     entries_told: dict[str, tuple[int, int]] = field(default_factory=dict)
     entries_ok: dict[str, tuple[int, int]] = field(default_factory=dict)
     page_info: dict[str, Any] = field(default_factory=dict)  # what the page looked like when it paused
+    form_shapes: list[dict[str, Any]] = field(default_factory=list)  # pages got through (formseen), until kept
+    form_check: dict[str, Any] | None = None  # {"changed": bool, "last": day}: for the stop it is at
     # what went into the application, for its card's "What went in" panel on the desk page alone (WentIn)
     went_in: WentIn = field(default_factory=WentIn)
     # What was agreed to for the person (a notice, a terms gate, an attestation: settings.accept_notices; an account's
@@ -1438,7 +1440,7 @@ class Run:
                                 "fresh_retry", "retry_stop", "retry_mark", "no_retry", "retry_tabs", "email_step",
                                 "seen_sent", "review_retyped", "hand_stop", "hand_press", "hand_heard",
                                 "hand_listening", "hand_bound", "learned_tried", "similar", "mail_told", "mail_theirs",
-                                "mail_texted")},
+                                "mail_texted", "form_shapes")},
                 # (its try by itself after the site's error, on its card alone: Try now; and a try called off where its
                 # tab said it went in: I submitted it myself first)
                 "retry_at": self.retry_at if self.status == "needs_you" else 0.0,
@@ -1448,6 +1450,7 @@ class Run:
                 # (only for the cards that show it: a job queued or under way has none, and 30 of them made the
                 # page's state megabytes, every poll)
                 "went_in": None if self.status in ("queued", "running") else self.went_in.public(),
+                "form_check": self.form_check if self.status == "needs_you" else None,
                 "code": self.code if self.status == "needs_you" else ""}  # (a stop's alone: never one gone by)
 
     def did(self, what: str, target: Any, data: dict[str, Any] | None = None) -> None:
@@ -3263,6 +3266,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 outcome = "marked_applied"
             if isinstance(reason, str) and _RETRY_SAYS in reason:  # (the try's time and Try now: the card's alone)
                 reason = reason.split(_RETRY_SAYS)[0]
+            if (run.form_shapes and not config.never_submit()
+                    and (outcome in ("ready", "submitted")
+                         or outcome == "needs_you" and code in ("your_submit", "submit_not_allowed"))):
+                with contextlib.suppress(Exception):
+                    formseen.keep(_learn_place(run, run.url), run.form_shapes, time.strftime("%Y-%m-%d"))
+                run.form_shapes = []
             if outcome in history.OUTCOMES:
                 self._note_history(run, outcome, began, kind, at_once, need, reason, code)
             self._wake.set()
@@ -3856,6 +3865,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         self._log(run, reason)
         if need not in _DRAFT_GOES_ON:  # (a stop the person may change the application's boxes at: theirs from here on)
             self._draft_off(run)
+        run.form_check = None
+        if code in formseen.DESK_FAULTS and run.seen_form:
+            with contextlib.suppress(Exception):
+                got = formseen.check(_learn_place(run, run.url), _form_shape(run.page_info), time.strftime("%Y-%m-%d"))
+                if got is not None:
+                    run.form_check = {"changed": got[0], "last": got[1]}
         if need in NOTED or need == "questions" and any(q.get("error") for q in run.questions):
             self._take_note(run)
         if need == "questions" or self._similar_tasks or run.similar:
@@ -5173,6 +5188,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             if then is _Then.AGAIN:
                 return _Then.AGAIN
         else:
+            _note_shape(run, lap.data)
             ps.stalls = ps.stalled_in_a_row = 0
         return _Then.ON
 
@@ -5555,6 +5571,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             self._log(run, "after that press the page shows no further step of this application")
             return ""
         if now not in been:
+            _note_shape(run, data)
+            _note_shape(run, after)
             learned_buttons.worked(place, key)
             ps.stalls = ps.stalled_in_a_row = 0
             return _Then.AGAIN
@@ -6378,6 +6396,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         srv = self.srv
         if run.status in ("skipped", "submitted"):
             return
+        _note_shape(run, data)
         try:  # Indeed's form inside an employer's page is Indeed's
             ats = await srv.browser.human_submit_ats(run.page) or detect_ats(data["url"])
         except Exception:
@@ -8239,6 +8258,25 @@ def _learn_page_key(data: dict[str, Any]) -> str:
     if not any(str(h).strip() for h in headings) and not any(str(x).strip() for x in labels):
         return ""
     return learned_buttons.page_key(headings, labels)
+
+
+def _form_shape(data: dict[str, Any]) -> dict[str, Any] | None:
+    """A page as formseen keeps it (hashes of its headings and box labels), from a look's data or a run's page_info."""
+    headings = [str(h) for h in (data.get("headings") or [])[:8] if str(h).strip() and not _says_wrong(str(h))]
+    labels = [clean_label(str(f.get("label") or "")) for f in (data.get("fields") or [])[:150]
+              if isinstance(f, dict)]
+    return formseen.shape(headings, labels)
+
+
+def _note_shape(run: "Run", data: dict[str, Any]) -> None:
+    """The desk got through this page of the application: kept in the run until the application reaches its review page
+    (then formseen.keep). Never in practice by the live check (never_submit)."""
+    if config.never_submit() or len(run.form_shapes) >= 60:
+        return
+    with contextlib.suppress(Exception):
+        got = _form_shape(data)
+        if got is not None and all(s["page"] != got["page"] for s in run.form_shapes):
+            run.form_shapes.append(got)
 
 
 def _learn_place(run: "Run", url: str) -> str:
