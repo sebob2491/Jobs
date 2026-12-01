@@ -90,7 +90,7 @@ FUZZ_WORDS = ["Master's", "PhD", "Doctorate", "MBA", "Bachelor's", "Associate", 
               "state", "zip", "country", "address", "LinkedIn", "website", "portfolio", "reference", "how did you hear",
               "referral", "employee ID", "SSN", "Social Security", "passport", "driver's", "work", "lift", "50 lbs",
               "stand", "hours", "willing", "able", "have you", "do you", "are you", "please", "describe", "explain",
-              "why", "*", "(Required)", "?"]
+              "why", "*", "(Required)", "?", "contracted", "agency", "affiliates", "worked for", "previously"]
 LEVELS = ["High School", "Some College", "Associate's Degree", "Bachelor's Degree", "Master's Degree", "Doctorate",
           "MBA"]
 YES_NO = ["Yes", "No"]

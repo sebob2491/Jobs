@@ -33,7 +33,8 @@ PROFILE = {
     "documents": {"resume": "RESUME_PLACEHOLDER"},
     "work_authorization": {"authorized_to_work": True, "requires_sponsorship": False, "us_person": True,
                            "over_18": True},
-    "history": {"previous_employers": ["Intel"]},
+    # (the profile names every employer, and none through an agency: so "Have you worked for <another employer>?" is No)
+    "history": {"previous_employers": ["Intel"], "all_employers_listed": True, "agency_or_contract_work": False},
     "preferences": {"willing_to_travel": "Yes, up to 75%", "how_did_you_hear": "LinkedIn",
                     "willing_to_relocate": False},
     "eeo": {"gender": "Decline to self-identify", "veteran": "I don't wish to answer"},

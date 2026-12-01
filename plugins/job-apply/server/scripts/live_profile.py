@@ -45,7 +45,10 @@ FAKE_PROFILE: dict[str, Any] = {
                                      {"level": "bachelor", "field": "Electrical Engineering"}]},
     # (U.S. service, as setup asks it: never in the federal government or the military, for each role alike, so
     # "Have you ever worked for the U.S. Government ... or served in the U.S. Military?" is No: NNSS's, run 148)
-    "history": {"us_government_employee": False, "us_military": False},
+    # (and every employer it has is the one job listed, none through an agency: "Have you worked for <this employer>?"
+    # is No, as before the desk asked whether the profile names every employer)
+    "history": {"us_government_employee": False, "us_military": False, "all_employers_listed": True,
+                "agency_or_contract_work": False},
     # (a made-up reference, plainly no one: NSHE's Workday requires a reference list, and the check stopped there. The
     # desk lays it out on a page as it would a person's. Named so no word of it is a page's own, as the
     # scrubber takes each word of a reference's name out of the run's saved pages: not a country, nor "Example")

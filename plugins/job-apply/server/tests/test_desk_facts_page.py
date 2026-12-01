@@ -66,13 +66,13 @@ def test_the_card_asks_the_unanswered_facts_saves_a_choice_and_keeps_the_answere
 
     seen = run(go())
     assert seen["heading"] == "About your background" and seen["line"] == LINE, seen
-    assert len(seen["facts"]) == 12 and seen["facts"][0] == FIRST, seen
+    assert len(seen["facts"]) == 10 and seen["facts"][0] == FIRST, seen  # (the profile says two already)
     assert seen["options"] == ["", "Yes", "No"], seen
     assert seen["first_row"].startswith("Do you have a relative or close friend"), seen
     assert posts == [{"key": FIRST, "answer": "No"}, {"key": FIRST, "answer": ""}], posts
-    assert seen["still_asked"] == 0 and seen["given"] == "No" and seen["facts_after"] == 11, seen
+    assert seen["still_asked"] == 0 and seen["given"] == "No" and seen["facts_after"] == 9, seen
     total = len(desk.state()["bank"]) + 12
-    assert seen["count"] == f"0 of {total} answered" and seen["after"] == f"1 of {total} answered", seen
+    assert seen["count"] == f"2 of {total} answered" and seen["after"] == f"3 of {total} answered", seen
     assert config.Profile.load().get(FIRST) is None  # (emptied)
 
 
@@ -215,7 +215,7 @@ def test_getting_started_and_settings_count_the_facts_with_the_bank(srv, job_app
     row, and the line is done only once both are."""
     desk = _desk(srv)
     total = len(desk.state()["bank"]) + 12
-    for f in desk.state()["facts"][:2]:
+    for f in desk.state()["facts"][:2]:  # (the tests' profile already says the last two)
         config.save_profile_fact(f["key"], "No")
 
     async def go():
@@ -238,8 +238,8 @@ def test_getting_started_and_settings_count_the_facts_with_the_bank(srv, job_app
             await desk.stop()
 
     line, row, menu = run(go())
-    assert f"2 of {total} answered. Each answer is one stop fewer." in line and "Answer them" in line, line
-    assert row == f"2 of {total} answered." and menu == str(total - 2), (row, menu)
+    assert f"4 of {total} answered. Each answer is one stop fewer." in line and "Answer them" in line, line
+    assert row == f"4 of {total} answered." and menu == str(total - 4), (row, menu)
 
 
 async def _until(test, timeout: float = 10.0) -> None:

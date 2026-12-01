@@ -315,6 +315,7 @@ companies:
   # (checked Oct 2026).
   - name: Arizona Public Service   # APS (Pinnacle West)
     careers_url: https://careers.aps.com/
+    aliases: [APS]            # what its questions call it
     ats: successfactors       # aps.com's Careers page links to careers.aps.com, a SuccessFactors career site (company APS)
     az_sites: Phoenix (HQ), Tempe, Palo Verde (Tonopah)
     confidence: high          # live check, Oct 2026: Phoenix and Tempe openings come back from this search
@@ -424,6 +425,7 @@ companies:
     search: {jibe: jobs.sprouts.com}  # Jibe's JSON search covers all three portals (Oct 2026)
   - name: Knight-Swift Transportation
     careers_url: https://www.swifttrans.com/careers/office/opportunities
+    aliases: [Swift/Knight Transportation, Knight Transportation, Swift Transportation]  # what its questions call it
     ats: jobvite              # knight-swift.com answered 403 from here; Swift's office-jobs page lists jobs.jobvite.com/swifttrans
     az_sites: Phoenix (HQ)
     confidence: medium        # page seen, Oct 2026

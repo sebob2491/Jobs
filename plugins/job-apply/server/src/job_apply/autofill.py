@@ -1259,7 +1259,41 @@ def _previously_employed(prof: Profile, job: dict, label: str = "") -> str | Non
         # "worked with KLA metrology systems": the employer's products, not working for it; "worked at TEL customer
         # sites": its customers'
         return None
-    return _worked_here(prof, job, asked)
+    said = _worked_here(prof, job, asked)
+    if said != "No":
+        return said
+    if _fact(prof, "history.all_employers_listed") is not True:
+        return None  # (a work history needn't name every employer: "No" only where the profile says it does)
+    if _CONTRACTING.search(asked) and _fact(prof, "history.agency_or_contract_work") is not False:
+        return None  # (a placement through an agency is listed under the agency)
+    if _names_others(label, job):
+        return None  # (an employer of theirs may be one of the others by another name)
+    return "No"
+
+
+# A question that asks about working through others for this employer: a contract, a consultancy, a temp placement, an
+# agency's (the profile lists the agency, never the employer it placed them at)
+_CONTRACTING = re.compile(r"\b(contract\w*|consult\w*|temp|temporary|temps|freelanc\w*|(staffing|employment) agenc\w*|"
+                          r"through an agency|vendor)\b")
+# What after a comma, "or" or "and" is no other organization: a pronoun, a company's own suffix
+_NOT_OTHERS = ("Any", "Its", "Their", "The Company", "One", "Our", "Us", "Inc", "Corp", "Corporation", "Company",
+               "LLC", "Ltd", "Limited", "Incorporated", "LP", "LLP", "PLC", "Co")
+_OTHERS = re.compile(r"(?:,|\bor\b|\band\b)\s+(?!(?:" + "|".join(_NOT_OTHERS) + r")\b)[A-Z]")
+
+
+def _names_others(label: str, job: dict) -> bool:
+    """Does the question name other organizations along with this employer ("...Freeport-McMoRan, COSCO or any of
+    their ...", "...with LVVWD, SNWA or Springs Preserve")? The label as written, less this employer's own names (its
+    company as written, and the short names its entry gives it), still has a comma, "or" or "and" before a word that
+    starts with a capital letter (a name or an acronym), other than the pronouns and suffixes in _NOT_OTHERS."""
+    company = re.sub(r"\([^)]*\)", " ", str(job.get("company") or ""))
+    names = sorted({norm(n) for n in (company, str(job.get("company") or ""), *_employer_names(job))} - {""},
+                   key=len, reverse=True)
+    rest = label
+    for name in names:
+        words = [re.escape(w) for w in name.split()]
+        rest = re.sub(r"(?<![A-Za-z0-9])" + r"[^A-Za-z0-9]+".join(words) + r"(?![A-Za-z0-9])", " ", rest, flags=re.I)
+    return bool(_OTHERS.search(rest))
 
 
 def _currently_employed(prof: Profile, job: dict, label: str = "") -> Any:
