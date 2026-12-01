@@ -272,6 +272,9 @@ Answer them
 What and where
 field service +3 · your state
 Change
+Employers you added
+None yet. Add an employer by pasting a link to its careers page or one of its jobs.
+Add an employer
 Search by itself every 12 hours
 The desk searches again when the openings are over 12 hours old. Never while the queue is paused.
 Learn from what worked

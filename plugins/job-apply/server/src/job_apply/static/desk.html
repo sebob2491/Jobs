@@ -655,6 +655,8 @@ details.went { padding: 2px 0 8px; border-top: 0; }
 .pw-row select { flex: 1; min-width: 0; width: 0; }
 .pw-row input { flex: 1; min-width: 0; }
 .pw-row button.link { margin: 0 4px; }
+.added-list { list-style: none; margin: 0; padding: 4px 16px 12px; }
+.added-list li { padding: 4px 0; }
 .pw details { padding: 10px 0 0; border-top: 0; }
 .pw details p { margin: 6px 0 0; }
 .pw ol { padding-left: 20px; }
@@ -883,6 +885,7 @@ body.stopped > :not(#stopped) { display: none; }
       <div class="top-l">
         <h1 id="page-title">Home</h1>
         <span data-pages="openings applications" hidden><button class="btn" id="area-btn" data-act="area" title="What and where Find jobs searches: the job titles, places and employer lists">What and where</button></span>
+        <span data-pages="openings" hidden><button class="btn" id="employer-btn" data-act="employer-add" title="Add an employer Find jobs doesn't search yet, by pasting a link to its site">Add an employer</button></span>
       </div>
       <div class="top-r">
       <span data-pages="home openings applications"><span class="sub" id="searched"></span></span>
@@ -1119,6 +1122,12 @@ body.stopped > :not(#stopped) { display: none; }
                   <p class="s" id="area-row-said"></p></div>
                 <button class="btn" data-act="area" aria-describedby="area-row-name area-row-said">Change</button>
               </div>
+              <div class="setrow">
+                <div><p class="t" id="employers-row-name">Employers you added</p>
+                  <p class="s" id="employers-row-said"></p></div>
+                <button class="btn" data-act="employer-add" aria-describedby="employers-row-name employers-row-said">Add an employer</button>
+              </div>
+              <ul class="added-list" id="employers-added" aria-label="Employers you added" hidden></ul>
               <div class="setrow">
                 <div><p class="t" id="auto-search-name">Search by itself every 12 hours</p>
                   <p class="s" id="auto-search-said">The desk searches again when the openings are over 12 hours old. Never while the queue is paused.</p></div>
@@ -1541,10 +1550,30 @@ body.stopped > :not(#stopped) { display: none; }
     <h3>Employers</h3>
     <div id="area-lists"></div>
     <p class="small" id="area-own" hidden></p>
+    <p class="small"><button type="button" class="link" data-act="employer-add">Add an employer</button></p>
     <p class="small" id="area-error" role="alert" hidden></p>
     <div class="actions" style="margin-top: 16px">
       <button class="primary" type="submit">Save and find jobs</button>
       <button type="button" data-act="area-close">Cancel</button>
+    </div>
+  </form>
+</dialog>
+<!-- Add an employer (/api/employers/add, employers.py): a pasted link, one test search on the employer's site, then the
+     employer joins the person's own list -->
+<dialog id="employer" aria-labelledby="employer-h">
+  <form id="employer-form" autocomplete="off">
+    <h2 id="employer-h">Add an employer</h2>
+    <label class="q"><span>Paste the employer's careers page or any of its job links</span>
+      <input type="text" id="employer-link" inputmode="url" placeholder="https://..."></label>
+    <p class="small" id="employer-tip">Tip: on the employer's own careers page, open one of its jobs and press Apply. If the address then has myworkdayjobs.com, greenhouse.io, lever.co, smartrecruiters.com, icims.com, eightfold.ai or oraclecloud.com in it, paste that one.</p>
+    <label class="q" id="employer-name-row" hidden><span>The employer's name</span>
+      <input type="text" id="employer-name" maxlength="80"></label>
+    <p class="small" id="employer-name-said" hidden>Its site doesn't say its name. Type it as you'd say it, such as Axon.</p>
+    <p class="small" id="employer-said" role="status"></p>
+    <p class="small" id="employer-error" role="alert" hidden></p>
+    <div class="actions" style="margin-top: 16px">
+      <button class="primary" type="submit" id="employer-go">Add</button>
+      <button type="button" data-act="employer-close">Close</button>
     </div>
   </form>
 </dialog>
@@ -4238,6 +4267,79 @@ function renderAreaDraft() {
   own.hidden = !area.own;
   own.textContent = area.own ? `And ${area.own} employer${area.own === 1 ? "" : "s"} of your own.` : "";
 }
+// Employers the person added (Settings, Job search): each with its Remove; and the Add an employer window
+function renderEmployers() {
+  const added = (state.area || {}).added || [];
+  $("employers-row-said").textContent = added.length ? "Find jobs searches these too:"
+    : "None yet. Add an employer by pasting a link to its careers page or one of its jobs.";
+  const list = $("employers-added");
+  list.hidden = !added.length;
+  list.replaceChildren(...added.map((x) => {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = x.name;
+    const drop = document.createElement("button");
+    drop.className = "link";
+    drop.dataset.act = "employer-remove";
+    drop.dataset.name = x.name;
+    drop.setAttribute("aria-label", `Remove ${x.name}`);
+    drop.textContent = "Remove";
+    li.append(name, " ", drop);
+    return li;
+  }));
+}
+function openEmployer() {
+  $("employer-link").value = $("employer-name").value = "";
+  $("employer-name-row").hidden = $("employer-name-said").hidden = $("employer-error").hidden = true;
+  $("employer-said").textContent = "";
+  $("employer-go").disabled = false;
+  if (!$("employer").open) $("employer").showModal();
+  $("employer-link").focus();
+}
+async function removeEmployer(name) {
+  try {
+    const data = await api("/api/employers/remove", {name});
+    state.area = data.area;
+    renderArea();
+    renderEmployers();
+    toast(`Removed ${name}. Find jobs doesn't search it any more.`);
+  } catch (err) {
+    toast(err.message);
+  }
+}
+$("employer-link").addEventListener("input", () => {  // (another link: its name is asked again)
+  if ($("employer-name-row").hidden) return;
+  $("employer-name-row").hidden = $("employer-name-said").hidden = true;
+  $("employer-name").value = "";
+});
+$("employer-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const said = $("employer-said"), error = $("employer-error"), go = $("employer-go");
+  error.hidden = true;
+  said.textContent = "Trying a search on its site.";
+  go.disabled = true;
+  try {
+    const data = await api("/api/employers/add", {link: $("employer-link").value, name: $("employer-name").value});
+    if (data.ask_name) {
+      said.textContent = "";
+      $("employer-name-row").hidden = $("employer-name-said").hidden = false;
+      $("employer-name").focus();
+      return;
+    }
+    said.textContent = data.added.words;
+    $("employer-link").value = $("employer-name").value = "";
+    $("employer-name-row").hidden = $("employer-name-said").hidden = true;
+    state.area = data.area;
+    renderArea();
+    renderEmployers();
+  } catch (err) {
+    said.textContent = "";
+    error.textContent = err.message;
+    error.hidden = false;
+  } finally {
+    go.disabled = false;
+  }
+});
 function areaAdd(kind, value) {
   // (a title to leave out typed as several, "Senior, Call Center", is each of them)
   for (const part of kind === "avoid_titles" ? String(value || "").split(/[,;|]/) : [value]) {
@@ -4516,6 +4618,7 @@ function render() {
   renderWorking();
   renderBank();
   renderArea();
+  renderEmployers();
   renderAlerts();
   renderPhone();
   renderNotes();
@@ -5073,6 +5176,9 @@ document.addEventListener("click", (e) => {
   if (a === "find") act(() => api("/api/search", {}));
   if (a === "stop-search") act(() => api("/api/search/stop", {}));
   if (a === "area") openArea();
+  if (a === "employer-add") openEmployer();
+  if (a === "employer-close") $("employer").close();
+  if (a === "employer-remove") removeEmployer(t.dataset.name || "");
   if (a === "setup") { setupOffered = true; act(openSetup, false); }
   if (a === "setup-close") { setupForm = null; $("setup").close(); }
   if (a === "setup-back" && setupForm) { setupStep = Math.max(1, setupStep - 1); renderSetup(); }

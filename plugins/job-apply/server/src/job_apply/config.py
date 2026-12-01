@@ -1224,6 +1224,117 @@ def set_yaml_value(text: str, keys: tuple[str, ...], value: Any) -> str:
     return _checked(text, bom + "".join(lines), keys, value, before)
 
 
+_LIST_MESSAGE = "Your employer list is written in a way the desk can't change: add it there by hand."
+
+
+def _top_list(text: str, key: str) -> tuple[list[str], str, str, dict[str, Any], int, int, str]:
+    """A top-level list's place in a YAML file: the lines (keeping their ends), the file's line ending, a leading BOM,
+    what the file reads as, the list's key line, the line just past the list's last line, and the key line's comment.
+    A file that doesn't read, or a list written some way other than a block of "- " lines (or empty, or not there),
+    is a ValueError."""
+    try:
+        before = yaml.safe_load(text) if text.strip() else {}
+    except yaml.YAMLError as e:
+        raise ValueError(_LIST_MESSAGE) from e
+    if before is None:
+        before = {}
+    if not isinstance(before, dict):
+        raise ValueError(_LIST_MESSAGE)
+    bom = "\ufeff" if text.startswith("\ufeff") else ""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text[len(bom):].splitlines(keepends=True)
+    if lines and not lines[-1].endswith("\n"):
+        lines[-1] += nl
+    pattern = re.compile(rf"^{re.escape(key)}:(?P<rest>.*)$")
+    at = next((i for i, ln in enumerate(lines) if pattern.match(ln.rstrip("\r\n"))), len(lines))
+    if at == len(lines):
+        if key in before:  # (spelled another way: quoted, indented)
+            raise ValueError(_LIST_MESSAGE)
+        return lines, nl, bom, before, -1, len(lines), ""
+    m = pattern.match(lines[at].rstrip("\r\n"))
+    assert m is not None
+    try:
+        value, comment = _value_and_comment(m.group("rest"))
+    except ValueError as e:
+        raise ValueError(_LIST_MESSAGE) from e
+    end = at + 1
+    if value not in ("", "[]"):
+        raise ValueError(_LIST_MESSAGE)
+    if value == "":
+        last = at
+        while end < len(lines):
+            ln = lines[end]
+            if ln.strip() and not ln.lstrip().startswith("#") and not ln[0].isspace() and not ln.startswith("- "):
+                break
+            if ln.strip() and not ln.lstrip().startswith("#"):
+                last = end
+            end += 1
+        end = last + 1
+    return lines, nl, bom, before, at, end, comment
+
+
+def add_list_item(text: str, key: str, item: Any) -> str:
+    """The YAML text with `item` added to the top-level list `key`, as one line ("  - " and the item in JSON's
+    spelling, which YAML reads), after the list's last line. A list that is `key: []`, or empty, or not there is made
+    a block list holding it; every other line, comments too, stays as written. A list written as a flow list with
+    items, or any other layout, is a ValueError ("add it there by hand") and nothing is changed; so is a result that
+    doesn't read as the old file plus exactly this item."""
+    lines, nl, bom, before, at, end, comment = _top_list(text, key)
+    if not isinstance(before.get(key) or [], list):
+        raise ValueError(_LIST_MESSAGE)
+    written = json.dumps(item, ensure_ascii=False)
+    if at == -1:
+        lines += [f"{key}:{nl}", f"  - {written}{nl}"]
+    else:
+        dash = next((ln[:len(ln) - len(ln.lstrip())] for ln in lines[at + 1:end] if ln.lstrip().startswith("- ")), "  ")
+        if end == at + 1:  # (empty: `key: []` or nothing under it)
+            lines[at] = f"{key}:{comment}{nl}"
+        lines.insert(end, f"{dash}- {written}{nl}")
+    out = bom + "".join(lines)
+    return _checked_list(out, key, before, [*(before.get(key) or []), item])
+
+
+def drop_list_item(text: str, key: str, name: str) -> str:
+    """The YAML text without the one line of the top-level list `key` that the desk added (add_list_item's one-line
+    item, JSON, with an `added` field) and that is named `name`. A list left empty is written `key: []`. No such line
+    (or the list written another way) is a ValueError, and nothing is changed."""
+    lines, nl, bom, before, at, end, comment = _top_list(text, key)
+    if at == -1:
+        raise ValueError("That employer isn't in the list.")
+    hits = []
+    for i in range(at + 1, end):
+        body = lines[i].strip()
+        if not body.startswith("- {"):
+            continue
+        try:
+            item = json.loads(body[2:])
+        except ValueError:
+            continue
+        if isinstance(item, dict) and item.get("name") == name and "added" in item:
+            hits.append((i, item))
+    if len(hits) != 1:
+        raise ValueError("That employer isn't in the list.")
+    i, item = hits[0]
+    del lines[i]
+    if not any(ln.strip() and not ln.lstrip().startswith("#") for ln in lines[at + 1:end - 1]):
+        lines[at] = f"{key}: []{comment}{nl}"
+    left = list(before.get(key) or [])
+    left.remove(item)
+    return _checked_list(bom + "".join(lines), key, before, left)
+
+
+def _checked_list(out: str, key: str, before: dict[str, Any], want_list: list[Any]) -> str:
+    try:
+        after = yaml.safe_load(out)
+    except yaml.YAMLError as e:
+        raise ValueError(_LIST_MESSAGE) from e
+    want = copy.deepcopy(before)
+    want[key] = want_list
+    if after != want and not (after == {**want, key: None} and not want_list):
+        raise ValueError(_LIST_MESSAGE)
+    return out
+
+
 def _checked(text: str, out: str, keys: tuple[str, ...], value: Any, before: dict[str, Any]) -> str:
     """The new text, when it reads as the old one with only that value changed."""
     try:

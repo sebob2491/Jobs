@@ -40,6 +40,8 @@ The goal is a short, deduplicated list of real openings saved to the tracker
    `setup_status` names: the plugin's `data/companies.yaml`, or the user's own
    `~/.job-apply/companies.yaml` when they have one (for other fields or places; the same shape).
    Pass `companies=[...]` to limit it to particular employers.
+   The user can add an employer on the desk (Settings, Job search, Add an employer) by pasting its careers page or a job
+   link; the desk writes it into their own list, and this search reads it like any other.
    - `posted_within_days=30` (or 7, 14) leaves out older openings. An opening whose site
      gives no date (ApplicantStack, Talemetry, Jobvite, Avature, KPMG, Phoenix Children's and
      careers pages don't) stays: say its date is unknown. Greenhouse's date is the day the

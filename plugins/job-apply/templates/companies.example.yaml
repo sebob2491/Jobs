@@ -11,7 +11,8 @@
 lists: [phoenix-metro, semiconductor-az]
 
 # companies: employers of your own, in the same shape as the plugin's
-# data/companies.yaml. A list's employer with the same name, or searching the same site,
+# data/companies.yaml. The desk can add one for you: Settings, Job search, Add an employer, by pasting its link.
+# A list's employer with the same name, or searching the same site,
 # is left out for yours.
 companies: []
 # To add some, replace the line above with entries like this one:

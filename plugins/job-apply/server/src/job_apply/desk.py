@@ -40,8 +40,8 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import (autofill, config, employment, history, letters, mailbox, outcomes, pay, phone, places, profile_setup,
-               report, similar, vault, window, workplace)
+from . import (autofill, config, employers, employment, history, letters, mailbox, outcomes, pay, phone, places,
+               profile_setup, report, similar, vault, window, workplace)
 from . import learned as learned_buttons
 from .browser import _cookie_setting
 from .systems import SYSTEMS
@@ -265,6 +265,8 @@ class Desk:
         self.made_passwords: dict[str, str] = {}
         # (a password is made, typed or forgotten one at a time, each with its day)
         self._passwords_turn = asyncio.Lock()
+        # (one employer is added at a time: its test search is on the site, and the person's list is written)
+        self._adding_employer = False
         self._load()
 
     @property
@@ -433,6 +435,7 @@ class Desk:
             r("/api/add", self.add_view, methods=["POST"]),
             r("/api/bank", self.bank_view, methods=["POST"]),
             r("/api/area", self.area_view, methods=["POST"]),
+            r("/api/employers/{action}", self.employers_view, methods=["POST"]),
             r("/api/profile/form", self.profile_form_view),
             r("/api/profile/resume", self.profile_resume_view, methods=["POST"]),
             r("/api/profile/read", self.profile_read_view, methods=["POST"]),
@@ -1112,6 +1115,46 @@ class Desk:
             return self._bad(e)
         self._forget_openings()
         return JSONResponse(area)
+
+    async def employers_view(self, request: Request) -> Response:
+        """Add an employer by a pasted link (employers.add: one test search on its site, then the person's own
+        employer list), or take one the desk added out. Nothing is cleared: Find jobs searches the employer from its
+        next search."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        action = request.path_params["action"]
+        try:
+            body = await self._body(request)
+        except ValueError as e:
+            return self._bad(e)
+        if action == "remove":
+            try:
+                name = body.get("name")
+                if not isinstance(name, str):
+                    raise ValueError("Pick an employer to remove.")
+                employers.remove(name)
+            except ValueError as e:
+                return self._bad(e)
+            return JSONResponse({"area": search_area()})
+        if action != "add":
+            return JSONResponse({"error": "unknown"}, status_code=404)
+        link, name = body.get("link"), body.get("name", "")
+        if not isinstance(link, str) or not link.strip() or not isinstance(name, str):
+            return JSONResponse({"error": "Paste a link first."}, status_code=400)
+        if self._adding_employer:
+            return JSONResponse({"error": "Adding another employer: wait for it to finish."}, status_code=409)
+        self._adding_employer = True
+        try:
+            done = await employers.add(link, name)
+        except employers.CantSearch as e:
+            return JSONResponse({"error": str(e), "paste": e.paste}, status_code=400)
+        except OSError:  # (the list couldn't be written)
+            return JSONResponse({"error": employers.MESSAGES["unwritable"], "paste": False}, status_code=400)
+        finally:
+            self._adding_employer = False
+        if "ask_name" in done:
+            return JSONResponse({"ask_name": True})
+        return JSONResponse({"added": done["added"], "area": search_area()})
 
     # ------------------------------------------------------------- Set up your profile (profile_setup.py)
     # (the form's values and the resume pass between the page and profile_setup alone: never in the page's state, a
