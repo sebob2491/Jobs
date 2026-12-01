@@ -1,18 +1,20 @@
 """How far a job is from home, for the Job Desk's "Within __ miles" (the design of Oct 18, F8).
 
-Nothing here looks anything up: the plugin's data/places.yaml has the centre of each town its employer lists cover (the
-towns of Arizona, and of the Las Vegas and Reno areas), hand-entered, and a job's distance is a straight line
-(haversine) from the person's home town (personal.address.city, with personal.address.state) to the nearest of the
-towns its location names.
+Nothing here looks anything up: the plugin's places are data/places.yaml's hand entries first (the towns its employer
+lists cover, with the centre of each), then the Census Bureau's places file for the whole country
+(data/us_places.csv), read only with a state beside the town. A job's distance is a straight line (haversine) from
+the person's home town (personal.address.city, with personal.address.state) to the nearest of the places its location
+names.
 
-As with every filter on the desk, only a distance known for sure hides a job: one whose location names no town known
-here ("Arizona", "2 Locations", "Banner Heart Hosp", a town in another state), or names one beside places it can't
-place ("Phoenix, AZ; Statewide", "Tempe, AZ (+3 more)"), always stays, as does a remote job. A hybrid job is judged by
-its place, as an on-site one is.
+As with every filter on the desk, only a distance known for sure hides a job: one whose location names no place known
+here ("Arizona", "2 Locations", "Banner Heart Hosp", a town with no state beside it), or names one beside places it
+can't place ("Phoenix, AZ; Statewide", "Tempe, AZ (+3 more)"), always stays, as does a remote job. A hybrid job is
+judged by its place, as an on-site one is.
 """
 
 from __future__ import annotations
 
+import csv
 import math
 import re
 from dataclasses import dataclass
@@ -26,6 +28,7 @@ from .autofill import US_STATES, norm
 from .search import _states_named
 
 PLACES_FILE = config.PLUGIN_ROOT / "data" / "places.yaml"
+US_PLACES_FILE = config.PLUGIN_ROOT / "data" / "us_places.csv"
 WITHIN_MILES = (10, 25, 50, 100)  # the desk's "Within" choices (none: any distance)
 WITHIN_MOST = 3000  # a within_miles a tool is given past this is a typo (the whole country is under it)
 EARTH_MILES = 3958.8  # the earth's mean radius
@@ -62,6 +65,36 @@ def known() -> dict[str, tuple[Place, ...]]:
             out.setdefault(key, []).append(Place(str(name), str(state).upper(), float(at[0]), float(at[1]),
                                                  key in needs))
     return {k: tuple(v) for k, v in out.items()}
+
+
+def _key(name: str) -> str:
+    """A place's name as norm() writes it, with its "saint", "fort" and "mount" in one spelling each ("Saint Louis",
+    "St. Louis" and "St Louis" are one key; "Ft. Worth" is "Fort Worth")."""
+    text = norm(name)
+    for short, whole in (("saint ", "st "), ("ft ", "fort "), ("mt ", "mount ")):
+        if text.startswith(short):
+            return whole + text[len(short):]
+    return text
+
+
+@lru_cache(maxsize=1)
+def national() -> dict[tuple[str, str], Place]:
+    """The places of data/us_places.csv by (state, _key(name)), read on the first call, with each hand entry of
+    known() written over its place (the hand entries win). {} for the file when it can't be read: then only the hand
+    entries work."""
+    out: dict[tuple[str, str], Place] = {}
+    try:
+        with US_PLACES_FILE.open(encoding="utf-8", newline="") as f:
+            lines = (line for line in f if not line.startswith("#"))
+            for row in csv.DictReader(lines):
+                state, name = row["state"], row["name"]
+                out[(state, _key(name))] = Place(name, state, float(row["lat"]), float(row["lon"]), True)
+    except (OSError, ValueError, KeyError, csv.Error):
+        out = {}
+    for towns in known().values():
+        for p in towns:
+            out[(p.state, _key(p.name))] = p
+    return out
 
 
 @lru_cache(maxsize=1)
@@ -128,6 +161,44 @@ def _aside(piece: str) -> bool:
     return not words or " ".join(words) in _STATE_WORDS
 
 
+def _national_in(part: str, states: set[str]) -> list[Place]:
+    """The places of the Census file that a part of a location names, in `states`: for each comma-set piece, its words
+    (without a (note), a ZIP code, its country, its state), the last 4, 3, 2 or 1 of them, longest first, as a place
+    of one of the states; the first found is the piece's. Never a road's or a school's name."""
+    if not states:
+        return []
+    table = national()
+    out: list[Place] = []
+    pieces = part.split(",")
+    for at, piece in enumerate(pieces):
+        words = norm(re.sub(r"\([^)]*\)", " ", piece)).split()
+        kept = list(words)
+        while kept:
+            for n in (3, 2, 1):
+                if len(kept) >= n and " ".join(kept[-n:]) in _STATE_WORDS and (at > 0 or len(kept) > n):
+                    del kept[-n:]
+                    break
+            else:
+                if kept[-1].isdigit() or kept[-1] in _ASIDE_WORDS:
+                    kept.pop()
+                    continue
+                break
+            continue
+        found = None
+        for n in (4, 3, 2, 1):
+            if len(kept) < n:
+                continue
+            if _SCHOOL.search(" ".join(kept[:-n]) + " "):
+                continue
+            key = _key(" ".join(kept[-n:]))
+            found = next((table[(st, key)] for st in sorted(states) if (st, key) in table), None)
+            if found:
+                break
+        if found and found not in out:
+            out.append(found)
+    return out
+
+
 def _in_part(part: str, around: set[str]) -> list[Place]:
     """The towns known here that one part of a location names: in the state it names (or the whole location does);
     with no state named, a town whose name is only one state's and needs none."""
@@ -142,6 +213,9 @@ def _in_part(part: str, around: set[str]) -> list[Place]:
             out += [t for t in towns if t.state in states]
         elif len(towns) == 1 and not towns[0].needs_state:
             out.append(towns[0])
+    if states:
+        have = {(t.state, _key(t.name)) for t in out}
+        out += [t for t in _national_in(part, states) if (t.state, _key(t.name)) not in have]
     return out
 
 
@@ -201,18 +275,21 @@ def home(prof: Any) -> tuple[Place | None, str]:
     towns = list(known().get(norm(city), ())) or [t for m in _names().finditer(norm(city)) for t in known()[m.group(1)]]
     if code:
         towns = [t for t in towns if t.state == code]
-    elif not state and towns and (len({t.state for t in towns}) > 1 or towns[0].needs_state):
-        # (a name two states have, or another place's or a word too: Paradise, Florence, Miami, Williams)
+    elif not state and (len({t.state for t in towns}) > 1 or (towns and towns[0].needs_state)
+                        or (not towns and any(k == _key(city) for _s, k in national()))):
+        # (a name two states have, or another place's or a word too: Paradise, Florence, Miami, Williams; and a
+        # town of the Census file, which is read only with its state)
         return None, (f"Within N miles needs your home state to tell which {city} you mean: add "
                       "your state (such as AZ) in your profile (Settings, Your profile).")
     elif state:  # (a state it can't read)
         towns = []
     if towns:
         return towns[0], ""
+    if code and (found := national().get((code, _key(city)))):
+        return found, ""
     where = f"{city}, {state}" if state else city
-    return None, (f"Within N miles can't tell how far jobs are from {where}: the desk knows where the towns of "
-                  "Arizona and the Las Vegas and Reno areas are, and that isn't one of them. Check "
-                  "your city and state in your profile (Settings, Your profile).")
+    return None, (f"I can't place {where}: distances are off for it. Check your city and state in your profile "
+                  "(Settings, Your profile).")
 
 
 def away(home_town: Place, *locations: Any) -> dict[str, Any] | None:

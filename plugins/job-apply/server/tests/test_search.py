@@ -3564,7 +3564,7 @@ def test_within_miles_leaves_out_only_openings_surely_farther_from_home(srv, job
                             row("Remote FSE", "Las Vegas, NV", workplace="remote", workplace_source="structured"),
                             row("Hybrid FSE", "Tucson, AZ (Hybrid)", workplace="hybrid", workplace_source="location"),
                             row("Unsaid FSE", "2 Locations"), row("More FSE", "Tucson, AZ (+2 more)"),
-                            row("Austin FSE", "Austin, TX")],
+                            row("Austin FSE", "Nowhereton, TX")],
                 "errors": {}, "browser_only": []}
 
     monkeypatch.setattr(server, "search_companies", fake)

@@ -1839,7 +1839,7 @@ def test_within_miles_hides_only_a_job_surely_farther_from_home(srv, job_apply_h
                              workplace_source="location"),
                      opening("Unsaid Technician", 70, "2 Locations"),
                      opening("More Technician", 65, "Tucson, AZ (+2 more)"),
-                     opening("Elsewhere Technician", 60, "Austin, TX"),
+                     opening("Elsewhere Technician", 60, "Nowhereton, TX"),
                      # (its list's place far; its posting, read, names a nearer one too)
                      opening("Read Technician", 60, "Tucson, AZ", posting={"location": "Tucson, AZ; Gilbert, AZ"})]
     desk.applier.start = lambda: None
@@ -1952,7 +1952,8 @@ def test_within_miles_is_off_and_the_window_says_why_without_a_home_town(srv, jo
                 await page.reload()
                 await page.wait_for_selector("text=Tucson Technician")
                 await page.click("#area-btn")
-                assert "how far jobs are from Springfield, AZ" in await page.inner_text("#area-home")
+                assert ("I can't place Springfield, AZ: distances are off for it. Check your city and state in your "
+                        "profile (Settings, Your profile).") == await page.inner_text("#area-home")
                 await browser.close()
         finally:
             await desk.stop()
@@ -1962,6 +1963,44 @@ def test_within_miles_is_off_and_the_window_says_why_without_a_home_town(srv, jo
     (job_apply_home / "profile.yaml").write_text("personal: [unclosed\n", encoding="utf-8")
     problem = desk.state()["profile"]["home_problem"]
     assert "your profile can't be read" in problem and "doesn't say" not in problem
+
+
+def test_the_window_says_where_distances_are_measured_from_anywhere_in_the_us(srv, job_apply_home):
+    """A home in Denver, CO (a town of the Census file, not places.yaml) is measured from, and said so on the What and
+    where window; one the desk can't place says so in plain words."""
+    profile = yaml.safe_load((job_apply_home / "profile.yaml").read_text(encoding="utf-8"))
+    profile["personal"]["address"].update(city="Denver", state="CO")
+    (job_apply_home / "profile.yaml").write_text(yaml.safe_dump(profile), encoding="utf-8")
+    desk = Desk(srv)
+    desk.listings = [{**_facts_opening("Tucson Technician", 90), "location": "Tucson, AZ"}]
+    desk.applier.start = lambda: None
+    desk.search.update(status="done", at=time.time())
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await open_desk(page, desk, "openings")
+                await page.wait_for_selector("text=Tucson Technician")
+                await page.click("#area-btn")
+                assert await page.inner_text("#area-home") == (
+                    "Within N miles, over the openings, measures from your home town in your profile, Denver, CO, "
+                    "in a straight line.")
+                await page.click("[data-act='area-close']")
+                profile["personal"]["address"].update(city="Nowhereton", state="KS")
+                (job_apply_home / "profile.yaml").write_text(yaml.safe_dump(profile), encoding="utf-8")
+                await page.reload()
+                await page.wait_for_selector("text=Tucson Technician")
+                await page.click("#area-btn")
+                assert await page.inner_text("#area-home") == (
+                    "I can't place Nowhereton, KS: distances are off for it. Check your city and state in your "
+                    "profile (Settings, Your profile).")
+                await browser.close()
+        finally:
+            await desk.stop()
+
+    run(go())
 
 
 def test_the_within_setting_refuses_what_isnt_one(srv, job_apply_home):

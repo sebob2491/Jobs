@@ -564,9 +564,11 @@ async def search_company_jobs(
     unless the person asks to see those too; the Job Desk shows them under All, never recommended.
     within_miles: leaves out an opening every place of which is farther than this from the person's home town
     (personal.address.city and state in the profile), in a straight line between town centres; the plugin knows the
-    towns of Arizona and the Las Vegas and Reno areas (data/places.yaml), and nothing is looked up online. An opening
-    whose place it doesn't know ("2 Locations", a town elsewhere), that names places it can't place, or that is
-    remote always stays; a hybrid one is judged by its place. Results whose place it knows carry `miles` (whole
+    places of every US state (data/places.yaml's hand entries, then the Census Bureau's places, data/us_places.csv),
+    each read only with its state beside it ("Denver, CO"; Arizona's and Nevada's towns without one), and nothing is
+    looked up online. An opening whose place it doesn't know ("2 Locations", a town with no state), that names
+    places it can't place, or that is remote always stays; a hybrid one is judged by its place. Results whose place
+    it knows carry `miles` (whole
     miles to the nearest town it names, `miles_to`) and `miles_sure` (true only when those are all its places, so
     none can be nearer; otherwise say "N miles to the nearest place it names; another may be nearer");
     `farther_away` counts what it

@@ -631,6 +631,9 @@ _WORDLIKE_CODES = {"IN", "OR", "ME", "OK", "HI", "OH", "DE", "PA", "MA", "AL", "
                    "GA", "NE", "AR", "MT"}
 
 
+_STATE_NAMES = {code: norm(name) for code, name in US_STATES.items()}  # (each state's name as norm() writes it)
+
+
 def _states_named(text: str) -> set[str]:
     """US states a place names: a capitalised code ("Peoria, IL", "US-AZ-Chandler") or the
     state's name ("Peoria, Illinois")."""
@@ -649,7 +652,7 @@ def _states_named(text: str) -> set[str]:
                 continue
         found.add(code)
     padded = f" {norm(text)} "
-    found |= {code for code, name in US_STATES.items() if f" {norm(name)} " in padded}
+    found |= {code for code, said in _STATE_NAMES.items() if f" {said} " in padded}
     return found
 
 

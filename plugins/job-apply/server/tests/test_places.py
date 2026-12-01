@@ -6,7 +6,7 @@ import re
 import pytest
 import yaml
 
-from job_apply import config, places
+from job_apply import autofill, config, places
 from job_apply.recommend import _METROS
 from job_apply.search import STATE_CITIES, employer_lists
 
@@ -91,8 +91,9 @@ def test_a_job_in_several_places_is_as_near_as_its_nearest():
     ("2 Locations", [], False),
     ("Arizona", [], False),
     ("Banner Heart Hosp (6750 E Baywood Ave)", [], False),
-    ("Peoria, IL", [], False),  # (another state's Peoria)
-    ("Austin, TX", [], False),
+    ("Peoria, IL", ["Peoria, IL"], True),  # (another state's Peoria: the Census file's)
+    ("Austin, TX", ["Austin, TX"], True),
+    ("Nowhereton, TX", [], False),
     ("Remote - US", [], False),
     ("", [], False),
     # (the review) longer names that are near places of their own, never a far town's: Del Webb's Sun City
@@ -114,10 +115,10 @@ def test_a_job_in_several_places_is_as_near_as_its_nearest():
     ("Ahwatukee, Phoenix, AZ", ["Ahwatukee, AZ", "Phoenix, AZ"], True),
     ("Las Vegas, NV (Summerlin)", ["Las Vegas, NV", "Summerlin, NV"], True),
     # (the review) a state as newspapers write it, or a code in lower case: another state's town isn't ours
-    ("Las Vegas, N.M.", [], False),
-    ("Peoria, Ill.", [], False),
-    ("Peoria, il", [], False),
-    ("Glendale, Calif.", [], False),
+    ("Las Vegas, N.M.", ["Las Vegas, NM"], True),
+    ("Peoria, Ill.", ["Peoria, IL"], True),
+    ("Peoria, il", ["Peoria, IL"], True),
+    ("Glendale, Calif.", ["Glendale, CA"], True),
     ("Chandler, Ariz.", ["Chandler, AZ"], True),
     ("Henderson, Nev. 89052", ["Henderson, NV"], True),
     ("Chandler, az", ["Chandler, AZ"], True),
@@ -135,7 +136,7 @@ def test_only_a_job_surely_farther_than_asked_and_not_remote_is_left_out():
     assert not places.keeps(tucson, "hybrid", 50)  # (a hybrid job is judged by its place)
     assert places.keeps(tucson, "remote", 10)  # (a remote one always stays)
     assert places.keeps(places.away(home, "Tucson, AZ (+2 more)"), "", 10)  # (its other places may be nearer)
-    assert places.away(home, "Austin, TX") is None and places.keeps(None, "", 10)  # (an unknown place stays)
+    assert places.away(home, "Nowhereton, TX") is None and places.keeps(None, "", 10)  # (an unknown place stays)
     assert places.keeps(tucson, "", None)  # (any distance)
 
 
@@ -166,11 +167,12 @@ def test_home_is_the_profiles_town_or_why_not():
     none, why = home()
     assert none is None and why == places.NO_HOME and "Settings, Your profile" in why
     assert places.home(config.Profile({}))[0] is None
-    none, why = home(city="Springfield", state="IL")
-    assert none is None and "Springfield, IL" in why and "isn't one of them" in why
+    assert home(city="Springfield", state="IL")[0].state == "IL"  # (a town of the Census file)
+    none, why = home(city="Nowhereton", state="KS")
+    assert none is None and "Nowhereton, KS" in why
     assert home(city="Tonopah")[0] is None  # (Arizona's or Nevada's: it needs the state)
     assert home(city="Tonopah", state="NV")[0] == town("Tonopah", "NV")
-    assert home(city="Mesa", state="CO")[0] is None
+    assert home(city="Chandler", state="CO")[0] is None
     assert home(city="Chandler", state="Ariz.")[0] == town("Chandler", "AZ")
     # (the review, L2) a town whose name is also a word or another place's, with no state: it asks for the state
     for city in ("Tonopah", "Paradise", "Florence", "Miami", "Page", "Douglas", "Williams"):
@@ -178,3 +180,106 @@ def test_home_is_the_profiles_town_or_why_not():
         assert none is None and f"which {city} you mean" in why \
             and "add your state (such as AZ) in your profile (Settings, Your profile)" in why, city
     assert home(city="Paradise", state="NV")[0] == town("Paradise", "NV")
+
+
+def _miles_from(home: places.Place, location: str) -> float:
+    said = places.away(home, location)
+    assert said is not None, location
+    return said["miles"]
+
+
+def test_distances_known_by_hand_are_as_they_were():
+    """The hand entries' distances don't move with the national file."""
+    assert places.miles(town("Phoenix", "AZ"), town("Tucson", "AZ")) == pytest.approx(106, abs=1)
+    assert places.miles(town("Chandler", "AZ"), town("Las Vegas", "NV")) == pytest.approx(272, abs=1)
+
+
+def test_a_town_in_another_state_is_placed():
+    phoenix = town("Phoenix", "AZ")
+    said = places.away(phoenix, "Denver, CO")
+    assert said and said["miles"] == pytest.approx(591, abs=2) and said["sure"]
+    assert _miles_from(phoenix, "Albuquerque, NM") == pytest.approx(330, abs=2)
+    home, why = places.home(config.Profile({"personal": {"address": {"city": "Albuquerque", "state": "NM"}}}))
+    assert home is not None and why == ""
+    assert _miles_from(home, "Austin, TX 78701, US") == pytest.approx(614, abs=2)
+
+
+def test_hand_entries_win():
+    phoenix = places.national()[("AZ", "phoenix")]
+    assert phoenix.lat == 33.448 and phoenix == town("Phoenix", "AZ")
+    paradise = places.national()[("NV", "paradise")]
+    assert paradise == town("Paradise", "NV") and paradise.needs_state
+
+
+def _named(location: str) -> list[str]:
+    return [t.label for t in places.read(location)[0]]
+
+
+def test_a_place_needs_its_state():
+    for alone in ("Portland", "Springfield", "Denver", "Paradise"):
+        assert _named(alone) == [], alone
+    assert _named("Portland, OR") == ["Portland, OR"] and _named("Portland, ME") == ["Portland, ME"]
+    oregon, maine = places.read("Portland, OR")[0][0], places.read("Portland, ME")[0][0]
+    assert places.miles(oregon, maine) == pytest.approx(2500, abs=150)
+    assert _named("Paradise, CA") == ["Paradise, CA"]
+    named, sure = places.read("Remote - Denver, CO")
+    assert [t.label for t in named] == ["Denver, CO"] and not sure
+
+
+def test_saint_and_st_are_one_place():
+    assert _named("Saint Louis, MO") == _named("St. Louis, MO") == _named("St Louis, MO") != []
+    assert _named("Ft. Worth, TX") == ["Fort Worth, TX"]
+
+
+def test_a_home_it_cant_place_says_so():
+    none, why = places.home(config.Profile({"personal": {"address": {"city": "Nowhereton", "state": "KS"}}}))
+    assert none is None
+    assert why == ("I can't place Nowhereton, KS: distances are off for it. Check your city and state in your "
+                   "profile (Settings, Your profile).")
+    none, why = places.home(config.Profile({"personal": {"address": {"city": "Denver"}}}))
+    assert none is None and "needs your home state to tell which Denver you mean" in why
+
+
+def test_roads_and_schools_still_arent_towns():
+    assert _named("1600 W Denver Ave, Tulsa, OK") == ["Tulsa, OK"]
+    assert _named("University of Denver, Denver, CO") == ["Denver, CO"]
+
+
+def test_lookups_are_quick():
+    import time
+
+    places.national.cache_clear()
+    start = time.perf_counter()
+    assert len(places.national()) > 30000
+    assert time.perf_counter() - start < 1.5
+    start = time.perf_counter()
+    for i in range(2000):
+        places.read(f"Town{i}, TX" if i % 2 else f"Dallas, TX ({i})")
+    assert time.perf_counter() - start < 1.0
+
+
+def test_the_us_file_is_whole_and_sane():
+    import csv
+
+    import importlib.util
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "build_places.py"
+    spec = importlib.util.spec_from_file_location("build_places", path)
+    assert spec and spec.loader
+    build = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(build)
+    SHA256 = build.SHA256
+    lines = places.US_PLACES_FILE.read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("#") and "census.gov" in lines[0] and f"sha256 {SHA256}" in lines[0]
+    assert lines[1] == "state,name,lat,lon"
+    rows = list(csv.DictReader(lines[1:]))
+    assert 30000 <= len(rows) <= 34000
+    seen = set()
+    for row in rows:
+        assert row["state"] in autofill.US_STATES and row["state"] != "PR", row
+        lon = float(row["lon"])  # (Alaska's western Aleutians are east of the date line: positive)
+        assert 18 <= float(row["lat"]) <= 72 and (-180 <= lon <= -65 or 165 <= lon <= 180), row
+        key = (row["state"], places._key(row["name"]))
+        assert key not in seen, key
+        seen.add(key)
