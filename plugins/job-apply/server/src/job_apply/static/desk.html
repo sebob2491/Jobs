@@ -2177,6 +2177,13 @@ function learnedLine(r) {
     + (id ? ` <button class="btn sm ghost" data-learned-run="${esc(id)}">Don't do that again</button>` : "")
     + `</p>${err ? `<p class="set-err" role="alert">${esc(err)}</p>` : ""}`;
 }
+// A desk-side stop is on a page the desk hasn't seen at this employer (formseen.py): the site may have changed
+function changedLine(r) {
+  const c = r.form_check;
+  if (r.status !== "needs_you" || !c) return "";
+  const day = dayWords(c.last);
+  return day ? `<p class="small unseen-line">The desk hasn't seen this page here before. It last got through this employer's form on ${esc(day)}, so the site may have changed.</p>` : "";
+}
 document.addEventListener("click", async (e) => {
   const b = e.target.closest?.("[data-learned-run]");
   if (!b || b.disabled) return;
@@ -2950,7 +2957,7 @@ function taskCard(r, list) {
     <div><h3>${esc(r.title)} <span class="small">· ${esc(r.company)}</span> <span class="pill ${cls}">${esc(said)}</span></h3>
     <p class="tline">${esc(r.reason)}</p></div>
     <div class="acts">${since}${button}<button class="btn sm ghost icon" data-open="${id}" aria-label="Open or close this card"><svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></button></div></div>`;
-  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${mailWait}${learnedLine(r)}${gmail}${wentPanel(r)}${before}${
+  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${mailWait}${learnedLine(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${
     jobButtons(r, which.filter((a) => a !== act))}</div>`;
   const key = list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.label).join("|")}` : `${list[0]}${id}${r.status}`;
   return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}" data-task="${id}">${row}${body}</div>`};
@@ -3058,7 +3065,7 @@ function workCard(r) {
     <div class="steps" aria-hidden="true">${STEPS.map((_, i) => `<i class="${i < at ? "done" : i === at ? "now" : ""}"></i>`).join("")}</div>
     <div class="steplabels">${STEPS.map((s, i) => `<span${i === at ? ` class="on" aria-current="step"` : ""}>${s}</span>`).join("")}</div>
     ${reading(r) ? `<p class="small" data-reading>${esc(r.mail_said)}</p>` : ""}
-    <ul class="log">${logLines(r, 4)}</ul>${learnedLine(r)}${jobButtons(r, reading(r) ? ["show"] : [])}</div>`};
+    <ul class="log">${logLines(r, 4)}</ul>${learnedLine(r)}${changedLine(r)}${jobButtons(r, reading(r) ? ["show"] : [])}</div>`};
 }
 let queueOpen = false;  // (the jobs waiting their turn: open or closed, as the person left it)
 document.addEventListener("toggle", (e) => { if (e.target.id === "queue-list") queueOpen = e.target.open; }, true);

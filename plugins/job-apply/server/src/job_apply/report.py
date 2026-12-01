@@ -986,6 +986,9 @@ def note(job: dict[str, Any], run: Any, profile: config.Profile | None = None, h
         + (f"**Stop:** `{code}` \u00b7 " if code else "") + f"**Noted:** {datetime.now().strftime('%Y-%m-%d')}",
         f"**What the desk said:** {_cut(say(getattr(run, 'reason', '')), _NOTE_SAID)}",
     ]
+    fc = getattr(run, "form_check", None)
+    if isinstance(fc, dict) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(fc.get("last"))):
+        head.insert(2, f"**Page not seen here before:** yes (last through {fc['last']})")
     steps = [_cut(say(s), _NOTE_STEP) for s in (getattr(run, "log", None) or [])][-NOTE_STEPS:]
     info = getattr(run, "page_info", None) or {}
     page: dict[str, list[str]] = {

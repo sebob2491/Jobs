@@ -442,3 +442,45 @@ def test_tab_reaches_each_forget_and_focus_stays_in_the_list_after_one(srv, job_
     assert order == [ids[0], ids[1], "safety-btn"], order
     assert ring[0] != "none" and ring[1] >= 2, ring
     assert (after_first, after_last) == (ids[1], "learned-h")
+
+
+# ------------------------------------------------------------------------------------ 4: the form has changed
+def _stuck_state(check):
+    state = _state("state-notes.json")
+    run_ = next(r["run"] for r in state["listings"] if r["run"]["status"] == "needs_you")
+    run_["form_check"] = check
+    return state
+
+
+def _changed_lines(srv, monkeypatch, check) -> list[str]:
+    desk = _canned(srv, monkeypatch, _stuck_state(check))
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page(viewport={"width": 1280, "height": 900})
+                await open_desk(page, desk, "home")
+                await page.wait_for_selector("[data-open]")
+                await page.evaluate("() => document.querySelectorAll('[data-open][aria-expanded=false]')"
+                                    ".forEach((b) => b.click())")
+                await page.wait_for_timeout(300)
+                got = await page.evaluate(
+                    "() => [...document.querySelectorAll('.unseen-line')].map((p) => p.innerText)")
+                await browser.close()
+                return got
+        finally:
+            await desk.stop()
+
+    return run(go())
+
+
+def test_a_stopped_card_says_the_page_is_new_here(srv, job_apply_home, monkeypatch):
+    lines = _changed_lines(srv, monkeypatch, {"last": "2026-11-28"})
+    assert lines and set(lines) == {
+        "The desk hasn't seen this page here before. It last got through this employer's form on Nov 28, "
+        "so the site may have changed."}
+
+
+def test_a_stopped_card_says_nothing_without_a_check(srv, job_apply_home, monkeypatch):
+    assert _changed_lines(srv, monkeypatch, None) == []
