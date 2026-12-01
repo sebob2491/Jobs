@@ -466,7 +466,7 @@ def _changed_lines(srv, monkeypatch, check) -> list[str]:
                                     ".forEach((b) => b.click())")
                 await page.wait_for_timeout(300)
                 got = await page.evaluate(
-                    "() => [...document.querySelectorAll('.changed-line')].map((p) => p.innerText)")
+                    "() => [...document.querySelectorAll('.unseen-line')].map((p) => p.innerText)")
                 await browser.close()
                 return got
         finally:
@@ -475,11 +475,12 @@ def _changed_lines(srv, monkeypatch, check) -> list[str]:
     return run(go())
 
 
-def test_a_stopped_card_says_the_form_has_changed(srv, job_apply_home, monkeypatch):
-    lines = _changed_lines(srv, monkeypatch, {"changed": True, "last": "2026-11-28"})
-    assert lines and set(lines) == {"This form has changed since the desk last got through it on Nov 28."}
+def test_a_stopped_card_says_the_page_is_new_here(srv, job_apply_home, monkeypatch):
+    lines = _changed_lines(srv, monkeypatch, {"last": "2026-11-28"})
+    assert lines and set(lines) == {
+        "The desk hasn't seen this page here before. It last got through this employer's form on Nov 28, "
+        "so the site may have changed."}
 
 
-def test_a_stopped_card_says_nothing_where_the_form_didnt_change(srv, job_apply_home, monkeypatch):
-    assert _changed_lines(srv, monkeypatch, {"changed": False, "last": "2026-11-28"}) == []
+def test_a_stopped_card_says_nothing_without_a_check(srv, job_apply_home, monkeypatch):
     assert _changed_lines(srv, monkeypatch, None) == []

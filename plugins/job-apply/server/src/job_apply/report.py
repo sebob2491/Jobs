@@ -988,7 +988,7 @@ def note(job: dict[str, Any], run: Any, profile: config.Profile | None = None, h
     ]
     fc = getattr(run, "form_check", None)
     if isinstance(fc, dict) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(fc.get("last"))):
-        head.insert(2, f"**Form changed since last through:** {'yes' if fc['changed'] else 'no'} (last {fc['last']})")
+        head.insert(2, f"**Page not seen here before:** yes (last through {fc['last']})")
     steps = [_cut(say(s), _NOTE_STEP) for s in (getattr(run, "log", None) or [])][-NOTE_STEPS:]
     info = getattr(run, "page_info", None) or {}
     page: dict[str, list[str]] = {

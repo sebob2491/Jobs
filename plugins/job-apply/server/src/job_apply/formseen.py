@@ -3,13 +3,17 @@
 formseen.json, in the person's job-apply folder, theirs alone. For each employer's place (learned.place_key) where the
 desk got through an application to its review page, or to a Submit: the day it last did, and short hashes of the pages
 it got through (learned.page_key of their headings and boxes' labels), of each box's label and of each heading. Never
-the words themselves, an address, a value, anything typed, an email or a name. Read only by the desk on this computer;
+the words themselves, an address, a value, anything typed, an email or a name. A heading or box label is left out
+(never hashed) when it holds an "@", a run of four digits, or any word of three letters or more from the person's
+own name (first, last, full) or the start of their email. What is hashed is everything else on the page: headings
+and labels as an employer's site words them. Read only by the desk on this computer;
 never sent anywhere, never in a problem report (a note says only yes or no and the day).
 
 Each entry: {"place": str, "on": "YYYY-MM-DD", "pages": {hash: day}, "labels": {hash: day}, "heads": {hash: day}}.
 Every function reads the file again and writes it whole, under one lock, and never raises: a file that doesn't read is
 "nothing kept". The pipeline decides when to keep and when to ask; nothing here changes what the desk fills, presses
-or decides.
+or decides. `check` says something only for a page that is plainly new at a place: its key, every heading and every
+label unseen there (a posting's own questions or a box shown after another answer is not that).
 """
 
 from __future__ import annotations
@@ -44,12 +48,16 @@ def hash16(text: str) -> str:
     return hashlib.sha256(" ".join(str(text).split()).casefold().encode("utf-8")).hexdigest()[:16]
 
 
-def shape(headings: Iterable[Any], labels: Iterable[Any]) -> dict[str, Any] | None:
+def shape(headings: Iterable[Any], labels: Iterable[Any], own: Iterable[str] = ()) -> dict[str, Any] | None:
     """A page as kept: its key and the hashes of its labels and headings (already cleaned by the caller). Words that are
-    empty or hold an email or a run of digits are left out. None when nothing is left."""
+    empty, hold an email or a run of digits, or hold a word of `own` (the person's own name words, 3 letters or more)
+    are left out. None when nothing is left."""
+    mine = {w.casefold() for w in own if len(w) >= 3}
+
     def clean(items: Iterable[Any]) -> list[str]:
         out = [" ".join(str(x).split()) for x in items]
-        return [x for x in out if x and not _PERSONAL.search(x)]
+        return [x for x in out if x and not _PERSONAL.search(x)
+                and not (mine and mine & set(re.findall(r"[^\W\d_]+", x.casefold())))]
 
     heads, labs = clean(headings), clean(labels)
     if not heads and not labs:
@@ -118,9 +126,11 @@ def keep(place: str, shapes: list[dict[str, Any]], today: str) -> None:
         _write(entries)
 
 
-def check(place: str, stopped: dict[str, Any] | None, today: str) -> tuple[bool, str] | None:
-    """Has the page the desk stopped on changed since it got through here? (changed, the day it last did), or None where
-    there's no place, no page or no record younger than KEEP_DAYS. Never raises."""
+def check(place: str, stopped: dict[str, Any] | None, today: str) -> str | None:
+    """The day the desk last got through here, when the page it stopped on is plainly new at this place: its key, every
+    heading and every label unseen there (a page with no boxes: none of its headings seen, and it has one). None
+    otherwise: no place, no page, no record younger than KEEP_DAYS, or a page that may only be another posting's
+    questions or a box shown after another answer. Never raises."""
     if not place or not stopped or not _DAY.fullmatch(today):
         return None
     try:
@@ -128,12 +138,13 @@ def check(place: str, stopped: dict[str, Any] | None, today: str) -> tuple[bool,
             entry = next((e for e in _read() if e["place"] == place), None)
         if entry is None or entry["on"] < _cutoff(today):
             return None
-        if stopped["page"] in entry["pages"]:
-            return False, entry["on"]
         labels, heads = stopped.get("labels") or [], stopped.get("heads") or []
-        new = any(h not in entry["labels"] for h in labels) or (
-            not labels and not any(h in entry["heads"] for h in heads))
-        return new, entry["on"]
+        if (stopped["page"] in entry["pages"] or any(h in entry["heads"] for h in heads)
+                or any(h in entry["labels"] for h in labels) or not (heads or labels)):
+            return None
+        if not labels and not heads:
+            return None
+        return entry["on"]
     except Exception:
         return None
 

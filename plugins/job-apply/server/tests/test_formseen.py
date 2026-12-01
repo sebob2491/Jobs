@@ -31,8 +31,8 @@ def _day(ago: int) -> str:
     return (date.today() - timedelta(days=ago)).isoformat()
 
 
-def _shape(heads, labels):
-    got = formseen.shape(heads, labels)
+def _shape(heads, labels, own=()):
+    got = formseen.shape(heads, labels, own)
     assert got is not None
     return got
 
@@ -59,43 +59,64 @@ def test_a_shape_holds_only_hashes(job_apply_home):
 def test_a_page_got_through_is_never_called_changed(job_apply_home):
     page = _shape(["Your experience"], ["Years of experience"])
     formseen.keep(PLACE, [page], TODAY)
-    assert formseen.check(PLACE, page, TODAY) == (False, TODAY)
+    assert formseen.check(PLACE, page, TODAY) is None
 
 
-def test_a_page_with_a_box_never_seen_there_is_called_changed(job_apply_home):
+def test_another_postings_questions_say_nothing(job_apply_home):
+    """Same headings, new labels (a posting's own screening questions)."""
+    formseen.keep(PLACE, [_shape(["Application Questions"], ["First Name", "Email", "Resume"])], TODAY)
+    assert formseen.check(PLACE, _shape(["Application Questions"], ["Shift you can work", "Own tools"]), TODAY) is None
+
+
+def test_a_conditional_box_says_nothing(job_apply_home):
     formseen.keep(PLACE, [_shape(["Your experience"], ["Years of experience"])], TODAY)
-    new = _shape(["Your experience"], ["Years of experience", "Favourite colour"])
-    assert formseen.check(PLACE, new, TODAY) == (True, TODAY)
+    assert formseen.check(PLACE, _shape(["Your experience"], ["Years of experience", "Which licence"]), TODAY) is None
 
 
-def test_a_page_whose_boxes_were_all_seen_on_other_steps_is_not_called_changed(job_apply_home):
-    formseen.keep(PLACE, [_shape(["Your experience"], ["Years of experience", "Reference name"]),
-                          _shape(["References"], ["Reference name"])], TODAY)
-    fewer = _shape(["Your experience", "Technician at Acme"], ["Reference name"])
-    assert formseen.check(PLACE, fewer, TODAY) == (False, TODAY)
+def test_a_one_page_form_titled_with_the_job_but_common_labels_says_nothing(job_apply_home):
+    formseen.keep(PLACE, [_shape(["Apply for Technician"], ["First Name", "Email", "Resume"])], TODAY)
+    new = _shape(["Apply for Line Operator"], ["First Name", "Email", "Resume", "Shift"])
+    assert formseen.check(PLACE, new, TODAY) is None
 
 
-def test_a_page_without_boxes_is_changed_only_when_none_of_its_headings_were_seen(job_apply_home):
+def test_a_wholly_new_page_says_the_day_it_last_got_through(job_apply_home):
+    formseen.keep(PLACE, [_shape(["Your experience"], ["Years of experience"])], TODAY)
+    assert formseen.check(PLACE, _shape(["Tell us more"], ["Referee name"]), TODAY) == TODAY
+
+
+def test_a_page_without_boxes_says_it_only_with_a_heading_none_of_which_were_seen(job_apply_home):
     formseen.keep(PLACE, [_shape(["Your experience", "Details"], ["Years of experience"])], TODAY)
-    assert formseen.check(PLACE, _shape(["Details", "Something new"], []), TODAY) == (False, TODAY)
-    assert formseen.check(PLACE, _shape(["Something new"], []), TODAY) == (True, TODAY)
+    assert formseen.check(PLACE, _shape(["Details", "Something new"], []), TODAY) is None
+    assert formseen.check(PLACE, _shape(["Something new"], []), TODAY) == TODAY
+
+
+def test_a_heading_with_the_persons_name_is_never_kept(job_apply_home):
+    own = {"jordan", "example"}
+    got = _shape(["Welcome back, Jordan Example", "Your experience"], ["Years of experience"], own)
+    formseen.keep(PLACE, [got], TODAY)
+    [entry] = json.loads(_file(job_apply_home).read_text(encoding="utf-8"))
+    assert len(entry["heads"]) == 1 and formseen.hash16("Welcome back, Jordan Example") not in entry["heads"]
+    only = _shape(["Welcome back, Jordan Example"], ["Years of experience"], own)
+    assert only["heads"] == []  # (treated as having no headings)
+    assert formseen.shape(["Hello Jordan"], [], own) is None
 
 
 def test_another_employer_on_the_same_job_system_has_no_record(job_apply_home):
     url = "https://jobs.example.org/apply"
     page = _shape(["Your experience"], ["Years of experience"])
     formseen.keep(learned.place_key(url, "Acme"), [page], TODAY)
-    assert formseen.check(learned.place_key(url, "Acme"), page, TODAY) == (False, TODAY)
-    assert formseen.check(learned.place_key(url, "Bolt"), page, TODAY) is None
+    new = _shape(["Another step"], ["Another box"])
+    assert formseen.check(learned.place_key(url, "Acme"), new, TODAY) == TODAY
+    assert formseen.check(learned.place_key(url, "Bolt"), new, TODAY) is None
     assert formseen.check("", page, TODAY) is None and formseen.check(PLACE, None, TODAY) is None
 
 
 def test_a_record_older_than_180_days_is_none_and_old_hashes_go(job_apply_home):
     old, new = _shape(["Old"], ["Old box"]), _shape(["New"], ["New box"])
     formseen.keep(PLACE, [old], _day(200))
-    assert formseen.check(PLACE, old, TODAY) is None
+    assert formseen.check(PLACE, new, TODAY) is None
     formseen.keep(PLACE, [old], _day(179))
-    assert formseen.check(PLACE, old, TODAY) == (False, _day(179))
+    assert formseen.check(PLACE, new, TODAY) == _day(179)
     formseen.keep(PLACE, [new], TODAY)  # (179 days on: the old hashes are still kept)
     [entry] = json.loads(_file(job_apply_home).read_text(encoding="utf-8"))
     assert old["page"] in entry["pages"] and new["page"] in entry["pages"]
@@ -128,7 +149,7 @@ def test_a_file_that_doesnt_read_is_nothing_kept_and_nothing_raises(job_apply_ho
         assert formseen.check(PLACE, page, TODAY) is None
     _file(job_apply_home).write_text("not json", encoding="utf-8")
     formseen.keep(PLACE, [page], TODAY)
-    assert formseen.check(PLACE, page, TODAY) == (False, TODAY)
+    assert formseen.check(PLACE, _shape(["Other"], ["Other box"]), TODAY) == TODAY
     formseen.forget_all()
     assert not _file(job_apply_home).exists()
     formseen.forget_all()
@@ -198,23 +219,26 @@ def test_a_run_to_the_review_page_keeps_the_pages_it_got_through(srv, job_apply_
 def test_a_stop_at_a_changed_step_says_so_on_the_card_and_in_the_note(srv, job_apply_home, quick, tmp_path):
     _kept_run(srv, job_apply_home, tmp_path, quick)
     url = site(tmp_path / "acme", words="Go to next section", extra=NEW_BOX)
+    page = tmp_path / "acme" / "apply.html"
+    page.write_text(page.read_text(encoding="utf-8").replace("References", "Tell us more")
+                    .replace("Reference name", "Referee name"), encoding="utf-8")
     _, r = _go(srv, url)
     assert (r.status, r.code) == ("needs_you", "no_step_button"), (r.status, r.code, r.reason, r.log)
-    assert r.form_check == {"changed": True, "last": TODAY}
-    assert r.public()["form_check"] == {"changed": True, "last": TODAY}
+    assert r.form_check == {"last": TODAY}
+    assert r.public()["form_check"] == {"last": TODAY}
     job = srv.tracker().get(r.job_id)
-    assert "**Form changed since last through:** yes (last " + TODAY + ")" in report.note(job, r)
+    assert f"**Page not seen here before:** yes (last through {TODAY})" in report.note(job, r)
 
 
 @needs_browser
-def test_a_stop_at_a_step_got_through_before_says_it_didnt_change(srv, job_apply_home, quick, tmp_path):
+def test_a_stop_at_a_step_got_through_before_says_nothing(srv, job_apply_home, quick, tmp_path):
     _kept_run(srv, job_apply_home, tmp_path, quick)
     url = site(tmp_path / "acme", words="Go to next section")
     _, r = _go(srv, url)
     assert (r.status, r.code) == ("needs_you", "no_step_button"), (r.status, r.code, r.reason, r.log)
-    assert r.form_check == {"changed": False, "last": TODAY}
-    job = srv.tracker().get(r.job_id)
-    assert f"**Form changed since last through:** no (last {TODAY})" in report.note(job, r)
+    assert r.form_check is None
+    assert "Page not seen here before" not in report.note(srv.tracker().get(r.job_id), r)
+    assert "Form changed" not in report.note(srv.tracker().get(r.job_id), r)
 
 
 @needs_browser
@@ -223,7 +247,7 @@ def test_nothing_is_said_where_the_desk_never_got_through(srv, job_apply_home, q
     _, r = _go(srv, url)
     assert (r.status, r.code) == ("needs_you", "no_step_button")
     assert r.form_check is None
-    assert "Form changed since last through" not in report.note(srv.tracker().get(r.job_id), r)
+    assert "Page not seen here before" not in report.note(srv.tracker().get(r.job_id), r)
 
 
 @needs_browser
@@ -266,5 +290,5 @@ def test_never_said_for_a_question_a_bot_check_a_sign_in_or_the_persons_submit(s
 
 
 def test_said_at_a_desk_fault_inside_the_application_only(srv, job_apply_home):
-    assert _stopped(srv, "no_step_button").form_check == {"changed": True, "last": TODAY}
+    assert _stopped(srv, "no_step_button").form_check == {"last": TODAY}
     assert _stopped(srv, "no_step_button", seen=False).form_check is None

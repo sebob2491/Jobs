@@ -2177,12 +2177,12 @@ function learnedLine(r) {
     + (id ? ` <button class="btn sm ghost" data-learned-run="${esc(id)}">Don't do that again</button>` : "")
     + `</p>${err ? `<p class="set-err" role="alert">${esc(err)}</p>` : ""}`;
 }
-// The page a desk-side stop is on isn't one the desk got through at this employer (formseen.py): the site changed
+// A desk-side stop is on a page the desk hasn't seen at this employer (formseen.py): the site may have changed
 function changedLine(r) {
   const c = r.form_check;
-  if (r.status !== "needs_you" || !c || !c.changed) return "";
+  if (r.status !== "needs_you" || !c) return "";
   const day = dayWords(c.last);
-  return day ? `<p class="small changed-line">This form has changed since the desk last got through it on ${esc(day)}.</p>` : "";
+  return day ? `<p class="small unseen-line">The desk hasn't seen this page here before. It last got through this employer's form on ${esc(day)}, so the site may have changed.</p>` : "";
 }
 document.addEventListener("click", async (e) => {
   const b = e.target.closest?.("[data-learned-run]");

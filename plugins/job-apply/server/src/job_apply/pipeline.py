@@ -3870,7 +3870,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             with contextlib.suppress(Exception):
                 got = formseen.check(_learn_place(run, run.url), _form_shape(run.page_info), time.strftime("%Y-%m-%d"))
                 if got is not None:
-                    run.form_check = {"changed": got[0], "last": got[1]}
+                    run.form_check = {"last": got}
         if need in NOTED or need == "questions" and any(q.get("error") for q in run.questions):
             self._take_note(run)
         if need == "questions" or self._similar_tasks or run.similar:
@@ -8265,7 +8265,21 @@ def _form_shape(data: dict[str, Any]) -> dict[str, Any] | None:
     headings = [str(h) for h in (data.get("headings") or [])[:8] if str(h).strip() and not _says_wrong(str(h))]
     labels = [clean_label(str(f.get("label") or "")) for f in (data.get("fields") or [])[:150]
               if isinstance(f, dict)]
-    return formseen.shape(headings, labels)
+    return formseen.shape(headings, labels, _own_words())
+
+
+def _own_words() -> set[str]:
+    """The person's own name words (first, last, full, and the start of their email), which a page's heading or label
+    may echo ("Welcome back, ..."): formseen never keeps such a heading or label."""
+    from .fixtures import NAME_KEYS
+    try:
+        prof = config.Profile.load()
+        values = [str(prof.get(k) or "") for k in NAME_KEYS] + [prof.full_name or ""]
+        email = str(prof.get("personal.email") or "")
+        values.append(email.split("@")[0] if "@" in email else "")
+    except Exception:
+        return set()
+    return {w.casefold() for v in values for w in re.findall(r"[^\W\d_]+", v) if len(w) >= 3}
 
 
 def _note_shape(run: "Run", data: dict[str, Any]) -> None:
