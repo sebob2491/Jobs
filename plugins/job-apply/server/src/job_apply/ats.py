@@ -5,34 +5,12 @@ from __future__ import annotations
 import re
 from urllib.parse import parse_qs, urlparse
 
-# Each job system's own domains: an address is the system's when its host is one of them
+from .systems import SYSTEMS
+
+# Each job system's own domains (systems.py's table): an address is the system's when its host is one of them
 # or under one ("amat.wd1.myworkdayjobs.com"), never because one appears elsewhere in it
 # ("evil.example/myworkdayjobs.com/", "myworkdayjobs.com.evil.example"). First match wins.
-_DOMAINS: list[tuple[str, tuple[str, ...]]] = [
-    ("linkedin", ("linkedin.com", "lnkd.in")),
-    ("indeed", ("indeed.com", "indeed.co.uk", "indeed.ca")),
-    ("workday", ("myworkdayjobs.com", "myworkdaysite.com", "myworkday.com")),
-    ("greenhouse", ("greenhouse.io",)),
-    ("lever", ("lever.co",)),
-    ("icims", ("icims.com",)),
-    ("successfactors", ("successfactors.com", "successfactors.eu", "sapsf.com", "sapsf.eu", "jobs.sap.com")),
-    ("taleo", ("taleo.net",)),
-    ("smartrecruiters", ("smartrecruiters.com",)),
-    ("ashby", ("ashbyhq.com",)),
-    ("eightfold", ("eightfold.ai",)),
-    ("avature", ("avature.net",)),
-    ("brassring", ("brassring.com",)),
-    ("jobvite", ("jobvite.com",)),
-    ("phenom", ("phenompeople.com",)),
-    ("applicantstack", ("applicantstack.com",)),
-    ("paycom", ("paycomonline.net", "paycomonline.com")),
-    ("ukg", ("ultipro.com", "ukg.net")),
-    ("infor", ("inforcloudsuite.com",)),
-    ("csod", ("csod.com",)),  # Cornerstone OnDemand: <company>.csod.com
-    # NEOGOV: public agencies' boards (www.governmentjobs.com/careers/<agency>), its sign-in (/app/signin) and its
-    # applications, all on governmentjobs.com; one account there serves every agency
-    ("neogov", ("governmentjobs.com",)),
-]
+_DOMAINS: list[tuple[str, tuple[str, ...]]] = [(s.key, s.domains) for s in SYSTEMS if s.domains and s.shared]
 # Oracle's recruiting sites: a pod's own host, or a company's own address for its Oracle
 # site (careers.ti.com), known by its path
 # (a pod's region is optional: "jpmc.fa.oraclecloud.com" as well as "eeho.fa.us2.oraclecloud.com", the review of Oct 15)
@@ -40,20 +18,7 @@ _ORACLE_HOST = re.compile(r"(^|\.)fa(\.[a-z0-9-]+)?\.oraclecloud\.com$")
 _ORACLE_PATH = re.compile(r"^(?:/hcmui/candidateexperience)?/[a-z]{2}(?:-[a-z]{2})?/sites/[\w-]+/(?:job|"
                           r"requisitions/preview)/\d+")
 # Employers whose career site runs a job system on their own address (companies.yaml)
-COMPANY_HOSTS = {
-    "careers.lamresearch.com": "eightfold", "jobs.infineon.com": "eightfold", "careers.micron.com": "eightfold",
-    "careers.qorvo.com": "successfactors", "jobs.atlascopcogroup.com": "successfactors",
-    # (and the rest whose search runs on their own address: the review of Oct 15 found these read as a plain company
-    # site, so a code from SuccessFactors' mail wasn't taken for theirs; test_every_listed_own_address_system_is_known)
-    "careers.rogerscorp.com": "successfactors", "careers.pfeiffer-vacuum.com": "successfactors",
-    "careers.tsmc.com": "successfactors", "careers.ey.com": "successfactors", "jobs.fcx.com": "successfactors",
-    # data/lists/phoenix-metro.yaml
-    "careers.aps.com": "successfactors", "careers.srpnet.com": "successfactors",
-    "jobs.northropgrumman.com": "eightfold", "careers.insight.com": "eightfold",
-    "myhiring.kforce.com": "taleo",
-    # data/lists/las-vegas.yaml
-    "jobs.igt.com": "successfactors",
-}
+COMPANY_HOSTS = {h: s.key for s in SYSTEMS for h in s.company_hosts}
 
 
 def host_of(url: str | None) -> str:
@@ -82,42 +47,13 @@ def shared_system(url: str | None) -> str | None:
     return None
 
 
-ATS_NAMES = {
-    "linkedin": "LinkedIn",
-    "indeed": "Indeed",
-    "workday": "Workday",
-    "greenhouse": "Greenhouse",
-    "lever": "Lever",
-    "icims": "iCIMS",
-    "successfactors": "SAP SuccessFactors",
-    "taleo": "Oracle Taleo",
-    "smartrecruiters": "SmartRecruiters",
-    "ashby": "Ashby",
-    "eightfold": "Eightfold",
-    "avature": "Avature",
-    "oracle_hcm": "Oracle Recruiting Cloud",
-    "brassring": "BrassRing",
-    "jobvite": "Jobvite",
-    "phenom": "Phenom",
-    "applicantstack": "ApplicantStack",
-    "paycom": "Paycom",
-    "ukg": "UKG Pro",
-    "infor": "Infor",
-    "csod": "Cornerstone",
-    "neogov": "NEOGOV",
-    "company_site": "Company careers site",
-}
+ATS_NAMES = {s.key: s.name for s in SYSTEMS if s.in_ats_names}
 
 
 # Job boards: sites that list other employers' postings. A posting saved from one and from the employer's own site is
 # one job in the tracker, the employer's site preferred (tracker.Tracker.upsert)
-JOB_BOARDS = {"indeed": "Indeed", "linkedin": "LinkedIn", "glassdoor": "Glassdoor", "ziprecruiter": "ZipRecruiter",
-              "monster": "Monster"}
-_BOARD_DOMAINS: list[tuple[str, tuple[str, ...]]] = [
-    ("glassdoor", ("glassdoor.com", "glassdoor.ca", "glassdoor.co.uk")),
-    ("ziprecruiter", ("ziprecruiter.com", "ziprecruiter.co.uk")),
-    ("monster", ("monster.com", "monster.ca", "monster.co.uk")),
-]
+JOB_BOARDS = {s.key: s.name for s in SYSTEMS if s.board}
+_BOARD_DOMAINS: list[tuple[str, tuple[str, ...]]] = [(s.key, s.domains) for s in SYSTEMS if s.board and not s.shared]
 
 
 def job_board(url: str | None) -> str | None:

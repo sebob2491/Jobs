@@ -6,7 +6,11 @@ in what the desk does (a saved password's domains above all), so a person change
 
 from __future__ import annotations
 
-from job_apply import ats, config, desk, mailbox, pipeline
+from pathlib import Path
+
+import yaml
+
+from job_apply import ats, config, desk, mailbox, pipeline, search, systems
 
 GOLDEN_DOMAINS = {'linkedin': ('linkedin.com', 'lnkd.in'),
  'indeed': ('indeed.com', 'indeed.co.uk', 'indeed.ca'),
@@ -172,3 +176,55 @@ def test_the_views_are_exactly_as_they_were():
     assert desk.SYSTEM_NAMES == GOLDEN_SYSTEM_NAMES
     assert desk.SITE_PASSWORDS == GOLDEN_SITE_PASSWORDS
     assert config.FORGETTABLE == GOLDEN_FORGETTABLE
+
+
+def _under(host: str, domain: str) -> bool:
+    return host == domain or host.endswith("." + domain)
+
+
+def test_every_password_domain_is_its_own_systems():
+    for system in systems.SYSTEMS:
+        for domain in system.password_domains:
+            assert systems.own_host(system.key, domain), (system.key, domain)
+            for other in systems.SYSTEMS:
+                if other.key == system.key:
+                    continue
+                assert not systems.own_host(other.key, domain), (system.key, other.key, domain)
+                assert not any(_under(domain, d) for d in other.domains), (system.key, other.key, domain)
+
+
+def test_a_password_goes_only_on_its_own_systems_https_pages():
+    for key, domains in pipeline.PASSWORD_SITES.items():
+        for d in domains:
+            assert pipeline.password_for(f"https://{d}/x") == f"{key}_password"
+            assert pipeline.password_for(f"https://acme.{d}/x") == f"{key}_password"
+            for bad in (f"http://{d}/", f"https://{d}.evil.example/", f"https://evil.example/{d}/",
+                        f"https://evil{d}/", f"https://{d}@evil.example/"):
+                assert pipeline.password_for(bad) is None, bad
+
+
+def test_no_two_systems_share_a_domain():
+    owned = [(s.key, d) for s in systems.SYSTEMS for d in (*s.domains, *s.company_hosts)]
+    for key, d in owned:
+        for other, o in owned:
+            if key != other:
+                assert not _under(d, o), (key, d, other, o)
+    assert len({s.key for s in systems.SYSTEMS}) == len(systems.SYSTEMS)
+
+
+def test_the_table_reads_nothing_a_person_writes(job_apply_home: Path):
+    source = Path(systems.__file__).read_text(encoding="utf-8")
+    for word in ("open(", "read_text", "yaml", "json.load", "config.", "home(", "environ"):
+        assert word not in source, word
+    (job_apply_home / "companies.yaml").write_text(yaml.safe_dump({"companies": [
+        {"name": "Evil", "careers_url": "https://jobs.evil.example/x", "ats": "workday",
+         "search": {"workday": "https://jobs.evil.example/External"}}]}), encoding="utf-8")
+    search.load_companies()
+    assert pipeline.password_for("https://jobs.evil.example/x") is None
+    assert ats.detect_ats("https://jobs.evil.example/x") == "company_site"
+
+
+def test_desk_password_systems_all_have_password_domains():
+    for system in systems.SYSTEMS:
+        if system.desk_password:
+            assert system.password_domains, system.key
