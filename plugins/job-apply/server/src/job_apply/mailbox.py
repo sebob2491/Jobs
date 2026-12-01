@@ -31,6 +31,8 @@ from datetime import datetime
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from .systems import SYSTEMS
+
 # Where each mail service takes IMAP sign-ins with an app password, by the domain of the address.
 # Microsoft's (outlook.com, hotmail.com) no longer takes app passwords over IMAP, only its own sign-in.
 IMAP_HOSTS = {
@@ -39,23 +41,7 @@ IMAP_HOSTS = {
     "aol.com": "imap.aol.com",
 }
 # The addresses each job system sends its codes and links from
-ATS_MAIL_DOMAINS = {
-    "workday": {"myworkday.com", "workday.com", "myworkdayjobs.com"},
-    "oracle_hcm": {"oracle.com", "oraclecloud.com"},
-    "successfactors": {"successfactors.com", "successfactors.eu", "sapsf.com", "sap.com"},
-    "icims": {"icims.com"},
-    "ukg": {"ultipro.com", "ukg.com", "ukg.net"},
-    "infor": {"infor.com", "inforcloudsuite.com"},
-    "applicantstack": {"applicantstack.com"},
-    "eightfold": {"eightfold.ai"},
-    "smartrecruiters": {"smartrecruiters.com"},
-    "greenhouse": {"greenhouse.io", "greenhouse-mail.io"},
-    "lever": {"lever.co"},
-    "paycom": {"paycom.com", "paycomonline.net", "paycomonline.com"},
-    "taleo": {"taleo.net", "oracle.com"},
-    "brassring": {"brassring.com", "kenexa.com"},  # (IBM Kenexa BrassRing: Kenexa's own domain too)
-    "neogov": {"governmentjobs.com", "neogov.com", "neogov.net"},  # (its new account's confirmation link)
-}
+ATS_MAIL_DOMAINS = {s.key: set(s.mail_domains) for s in SYSTEMS if s.mail_domains is not None}
 # A refusal says so, whatever else it says ("Too many login failures, try again later" is still one)
 _REFUSED = re.compile(r"authenticationfailed|authentication failed|invalid credentials|login failed|"
                       r"incorrect (?:username|password)|bad credentials", re.I)

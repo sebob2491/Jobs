@@ -39,6 +39,7 @@ from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
 from . import config, history, mailbox, report, similar, vault
+from .systems import SYSTEMS
 from . import learned as learned_buttons
 from .search import every_employer
 from .tracker import city_key, title_key
@@ -7336,19 +7337,11 @@ def _application_like(data: dict[str, Any]) -> bool:
     return len(fields) >= 3 or sum(bool(_APPLICATION_FIELD.search(f.get("label") or "")) for f in fields) >= 1
 
 
-# A saved password is typed only into its own system's pages, on that system's own domains:
-# never into a page that just mentions one in its address (evil.example/myworkdayjobs.com).
-# Taleo's are also an employer's own career section that Oracle hosts on the employer's address
-# (Kforce's myhiring.kforce.com, data/lists/phoenix-metro.yaml): named here one by one.
-PASSWORD_SITES = {
-    "workday": ("myworkdayjobs.com", "myworkday.com", "myworkdaysite.com"),
-    "successfactors": ("successfactors.com", "successfactors.eu", "sapsf.com", "sapsf.eu"),
-    "icims": ("icims.com",), "applicantstack": ("applicantstack.com",), "ukg": ("ultipro.com",),
-    "infor": ("inforcloudsuite.com",), "taleo": ("taleo.net", "myhiring.kforce.com"), "brassring": ("brassring.com",),
-    "avature": ("avature.net",),
-    # (NEOGOV: one account at governmentjobs.com for every agency there; its sign-in is on that same host)
-    "neogov": ("governmentjobs.com",),
-}
+# A saved password is typed only into its own system's pages, on that system's own domains (systems.py's
+# `password_domains`, shipped code only): never into a page that just mentions one in its address
+# (evil.example/myworkdayjobs.com). Taleo's include an employer's own career section that Oracle hosts on the
+# employer's address (Kforce's myhiring.kforce.com), named there one by one.
+PASSWORD_SITES = {s.key: s.password_domains for s in SYSTEMS if s.password_domains}
 
 
 def password_for(url: str) -> str | None:

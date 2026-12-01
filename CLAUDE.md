@@ -23,6 +23,9 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `browser.py` and `formjs.py`: the browser and the form reader; the browser's tabs, menus, dates, uploads and
     blocks are in `browser_tabs.py`, `browser_menus.py`, `browser_dates.py`, `browser_uploads.py`, `browser_blocks.py`;
   - `config.py`: paths, the profile, settings and secrets (and `live_test_identity`);
+  - `systems.py`: the job systems' names, domains, password domains and mail domains, one table (standard library only,
+    nothing a person writes reaches it); `ats.py`, `pipeline.PASSWORD_SITES`, `mailbox.ATS_MAIL_DOMAINS`,
+    `config.DESK_PASSWORDS` and `desk.SYSTEM_NAMES` are views of it;
   - `ats.py`: which job system a link is; `postings.py`: a posting read into a record;
   - `search.py`: employer job searches;
   - `recommend.py`: ranking;

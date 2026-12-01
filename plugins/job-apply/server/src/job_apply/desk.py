@@ -44,6 +44,7 @@ from . import (autofill, config, employment, history, letters, mailbox, outcomes
                report, similar, vault, window, workplace)
 from . import learned as learned_buttons
 from .browser import _cookie_setting
+from .systems import SYSTEMS
 from .pipeline import (DESK_PASSWORDS, MAIL_WATCH_MAX, QUEUE_NO_LOCK, Applier, _may_accept_notices,
                        _may_manage_accounts, _secret, _test_identity, password_for, placed_key, question_key)
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, job_board
@@ -2789,9 +2790,8 @@ CHIP_FILTERS: dict[str, tuple[str, ...]] = {
 }
 _SYSTEM_KEY = re.compile(r"[a-z0-9_]{1,40}")
 # the System chips' names: the job systems' own (ats.ATS_NAMES), short, and the few the search names that it hasn't
-SYSTEM_NAMES = {**ATS_NAMES, "successfactors": "SuccessFactors", "taleo": "Taleo", "oracle_hcm": "Oracle",
-                "company_site": "Employer's own site", "jibe": "iCIMS Jibe", "talemetry": "Talemetry",
-                "amazon": "amazon.jobs"}
+SYSTEM_NAMES = {**{s.key: s.short or s.name for s in SYSTEMS if s.in_ats_names},
+                "jibe": "iCIMS Jibe", "talemetry": "Talemetry", "amazon": "amazon.jobs"}
 # what the search calls an employer's own site: one System chip
 _OWN_SITE = {"", "custom", "unknown", "company_site"}
 
