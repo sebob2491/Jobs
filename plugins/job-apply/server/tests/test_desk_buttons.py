@@ -358,6 +358,120 @@ def test_notes_opens_the_notes_as_the_one_issue_they_make(srv, job_apply_home):
     assert report.notes_count() == 2
 
 
+_NUDGE = "#notices .notice.info:has-text('notes about stops that looked like')"
+
+
+def test_three_notes_or_more_nudge_on_home_until_closed_for_a_week(srv, job_apply_home):
+    """Nothing reminded the person that notes were waiting under Help. With 3 or more, Home says how many (their count
+    alone) with File them, which opens them as the Notes button does; closed, it stays closed (a reload too) for 7
+    days from the time it was closed (kept as that time: the review of 0.4.14). With 2, nothing is said."""
+    for i in range(2):
+        _note(i + 1, reason=f"stop {i}")
+    desk = _idle_desk(srv)
+
+    async def go():
+        async with _desk_page(desk) as (page, calls):
+            await page.wait_for_selector("#notices", state="attached")
+            assert await page.locator(_NUDGE).count() == 0  # (2: not yet)
+            _note(3, reason="stop 2")
+            nudge = page.locator(_NUDGE)
+            await nudge.wait_for()
+            said = " ".join((await nudge.inner_text()).replace("\u2715", "").split())
+            await nudge.locator("[data-act=notes]").click()
+            await page.wait_for_selector("#notes[open]")
+            await page.click("[data-act=notes-close]")
+            await nudge.locator("[data-act=dismiss]").click()
+            await nudge.wait_for(state="detached")
+            await page.reload()
+            await page.wait_for_selector("#plugin-version:not(:empty)", state="attached")
+            await page.wait_for_selector("#notices", state="attached")
+            await page.wait_for_timeout(300)
+            shown = await page.locator(_NUDGE).count()
+            closed = await page.evaluate("() => [Number(localStorage.getItem('desk-notes-nudge')), Date.now(),"
+                                         " localStorage.getItem('desk-dismissed')]")
+            return calls, said, shown, closed
+
+    calls, said, shown, (at, now, tips) = run(go())
+    assert said == "3 notes about stops that looked like the desk's fault are waiting to be filed. File them", said
+    assert calls == [("POST", "/api/notes/show", {})], calls
+    assert shown == 0 and 0 < now - at < 60_000 and "notes-nudge" not in (tips or ""), (at, now, tips)
+
+
+@pytest.mark.parametrize("days, shows", [(6, False), (8, True)])
+def test_the_notes_nudge_comes_back_7_days_after_it_was_closed(srv, job_apply_home, days, shows):
+    """The review of 0.4.14: the nudge's "week" was the calendar's, from Thursday, so closed on a Wednesday it came
+    back within hours. It comes back 7 days after the time it was closed."""
+    for i in range(3):
+        _note(i + 1, reason=f"stop {i}")
+    desk = _idle_desk(srv)
+
+    async def go():
+        async with _desk_page(desk) as (page, _):
+            await page.evaluate(f"() => localStorage.setItem('desk-notes-nudge', String(Date.now() - {days} * 864e5))")
+            await page.reload()
+            await page.wait_for_selector("#plugin-version:not(:empty)", state="attached")
+            await page.wait_for_timeout(500)
+            return await page.locator(_NUDGE).count()
+
+    assert run(go()) == (1 if shows else 0)
+
+
+def test_an_earlier_longer_note_keeps_the_old_advice_and_clear_takes_all_shown(srv, job_apply_home):
+    """The review of 0.4.14: a note from an earlier version too long to fit whole is in no issue whole. The panel then
+    says, as before, to paste Copy all's text on GitHub, and Clear removes the notes shown."""
+    folder = job_apply_home / "notes"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "20261001-120000-000000-0001-abc.md").write_text(
+        "## stuck: Technician, at a Workday employer\n" + "".join(f"{i}. clicked “Next” on a page " + "x" * 300 + "\n"
+                                                              for i in range(40)), encoding="utf-8")
+    _note(2, reason="stop 2")
+    shown = report.notes()
+    assert shown["in_issue"] == [] and shown["cut"]
+    desk = _idle_desk(srv)
+
+    async def go():
+        async with _desk_page(desk, at="help") as (page, calls):
+            await page.click("#notes-btn")
+            await page.wait_for_selector("#notes[open]")
+            line = await page.inner_text("#notes-cut")
+            await page.click("[data-act=notes-clear]")
+            await page.wait_for_selector("#notes[open]", state="detached")
+            return calls, line
+
+    calls, line = run(go())
+    assert line == ("It's too long for the issue page to open with all of it. Press Copy all first, then on GitHub "
+                    "replace the issue's text with what you copied."), line
+    assert calls == [("POST", "/api/notes/show", {}),
+                     ("POST", "/api/notes/clear", {"ids": [n["id"] for n in shown["notes"]]})], calls
+    assert report.notes_count() == 0
+
+
+def test_notes_that_dont_all_fit_say_how_many_the_issue_holds_and_clear_only_those(srv, job_apply_home):
+    """More notes than the issue page holds: the panel says it holds the first N of them, and Clear (once it's posted)
+    takes only those N; the rest stay for the next issue."""
+    for i in range(12):
+        _note(i + 1, reason=f"stop {i}", log=[f"clicked “Next” on page {n}: " + "x" * 200 for n in range(20)])
+    shown = report.notes()
+    n = len(shown["in_issue"])
+    assert shown["cut"] and 1 <= n < 12
+    desk = _idle_desk(srv)
+
+    async def go():
+        async with _desk_page(desk, at="help") as (page, calls):
+            await page.click("#notes-btn")
+            await page.wait_for_selector("#notes[open]")
+            line = await page.inner_text("#notes-cut")
+            await page.click("[data-act=notes-clear]")
+            await page.wait_for_selector("#notes[open]", state="detached")
+            return calls, line
+
+    calls, line = run(go())
+    assert line == (f"The issue page holds the first {n} of your 12 notes. After you post it, press Clear: those {n} "
+                    "go, and the rest stay for the next one."), line
+    assert calls == [("POST", "/api/notes/show", {}), ("POST", "/api/notes/clear", {"ids": shown["in_issue"]})], calls
+    assert report.notes_count() == 12 - n
+
+
 def test_what_and_where_opens_on_the_profiles_titles_and_places_and_cancel_saves_nothing(srv, job_apply_home):
     """What and where opens its window on what Find jobs searches now (the page's state: no call), and Cancel closes
     it with nothing saved or searched."""

@@ -34,7 +34,8 @@ from urllib.parse import quote
 from . import config
 from .ats import ATS_NAMES, detect_ats, host_of, shared_system
 from .autofill import US_STATES, is_empty_value
-from .fixtures import _HUMAN_ATTRS, REDACTED, _pattern, _spellings, _without_query, convert, personal_strings, redact
+from .fixtures import (_HUMAN_ATTRS, REDACTED, _pattern, _spellings, _without_query, convert, personal_strings, redact,
+                       scrub_others)
 from .history import HIDE_PREFIX
 from .mailbox import site_domain
 
@@ -42,7 +43,16 @@ PAGES = 3  # the latest saved pages put in a report
 ISSUE_BODY = 6000  # characters of the report in the issue's address at most...
 ISSUE_URL = 7000  # ...and of the whole address, once encoded (GitHub refuses one much over 8 KB)
 NOTES = 50  # notes kept at most: the oldest go first
-NOTE_STEPS = 15  # the desk's last steps in a note
+NOTE_STEPS = 6  # the desk's last steps in a note
+NOTE_CHARS = 1200  # characters of a note at most: what a fix needs, and several notes to an issue
+NOTE_QUOTED = 5000  # ...and of it once encoded for an address (a page in another script triples each character's
+# bytes, and each byte is three characters there), so one note alone always fits in the issue's address
+# A note's pieces, each cut to its length (after it's scrubbed): what the desk said, a step, a heading, a button, an
+# error, a box's label, a question's label, and where on the page a box sits
+_NOTE_SAID, _NOTE_STEP, _NOTE_HEADING, _NOTE_BUTTON, _NOTE_ERROR, _NOTE_BOX, _NOTE_QUESTION, _NOTE_WHERE = (
+    300, 140, 80, 40, 140, 80, 100, 80)
+# ...and how many of each it holds at most
+_NOTE_HEADINGS, _NOTE_BUTTONS, _NOTE_ERRORS, _NOTE_BOXES, _NOTE_QUESTIONS = 6, 12, 3, 8, 6
 _SEEN = 1000  # the stops already noted that are remembered, so one isn't noted again after a Clear
 # An address ends at a space, a quote or a bracket, but a pair of parentheses inside it stays in it
 # ("/job/Phoenix-(AZ)/Test-Technician_R123?username=..." in a Workday address: issue #112, note 35)
@@ -128,6 +138,31 @@ _PHONE_APART = re.compile(r"[\s.\-()/]+")
 # A number's characters: its digits, and what it may be written with between them and before it ("+1 (602) 555-0177")
 _NUMBER_CHARS = re.compile(r"[\d\s.\-()/+]")
 _URL_HOST = re.compile(r"https?://[^/?#]*", re.I)
+# A file's address (a page saved on this computer), or a path in the person's own folder: its path names them
+# ("/Users/<name>/...", "C:\\Users\\Sam Rivera\\..."), so all of it goes, spaces too, to the line's end or to the quote
+# or bracket that closes it
+_LOCAL_PATH = re.compile(r"(?:\bfile:/*|\b[A-Za-z]:\\Users\\|(?<![\w/.])/(?:Users|home)/)[^\n]*", re.I)
+_CLOSES = {"(": ")", "[": "]", "<": ">", '"': '"', "'": "'", "\u201c": "\u201d", "\u2018": "\u2019"}
+
+
+def _local_said(text: str) -> str:
+    """`text` with each file's address and local path (_LOCAL_PATH) said as "(a file on this computer)": to the end of
+    its line, or, inside a quote or a bracket opened before it ("saved it (to C:\\Users\\...)"), to the one that
+    closes it."""
+    def said(m: re.Match[str]) -> str:
+        line = text[text.rfind("\n", 0, m.start()) + 1:m.start()]
+        opened: list[str] = []
+        for i, ch in enumerate(line):  # (the quotes and brackets still open where the path starts, innermost last;
+            if opened and ch == _CLOSES[opened[-1]]:  # never a word's apostrophe: "the person's")
+                opened.pop()
+            elif ch in _CLOSES and not (ch == "'" and i and line[i - 1].isalnum()):
+                opened.append(ch)
+        end = m.group(0).find(_CLOSES[opened[-1]]) if opened else -1
+        return "(a file on this computer)" + (m.group(0)[end:] if end >= 0 else "")
+    return _LOCAL_PATH.sub(said, text)
+# What may stand between a job title's words where a page or the desk writes it ("Technician/II", "Technician, II",
+# "Sr Engineer Test" for "Sr. Engineer (Test)")
+_TITLE_GAP = r"[\s/,.\-_()\[\]]+"
 
 
 def _repository() -> str:
@@ -665,14 +700,19 @@ def _folder(job_id: int) -> Path:
     raise RuntimeError(f"couldn't make a folder for the report beside {base}")
 
 
+def _issue_address(title: str, body: str) -> str:
+    """The new-issue address with this title and text, whatever its length."""
+    return f"{_repository()}/issues/new?title={quote(title)}&body={quote(body)}&labels=report"
+
+
 def _issue_url(title: str, text: str, rest: str = "the whole report is in report.md") -> str:
     """The new-issue address with as much of the report as fits: the cap is on the encoded
     address, since encoding a quote or a line break makes it several characters. `rest`: where
     the whole text is, said where it's cut."""
-    repo, limit = _repository(), ISSUE_BODY
+    limit = ISSUE_BODY
     while True:
         body = text if len(text) <= limit else text[:limit] + f"\n\n(cut short: {rest})\n"
-        url = f"{repo}/issues/new?title={quote(title)}&body={quote(body)}&labels=report"
+        url = _issue_address(title, body)
         if len(url) <= ISSUE_URL or limit <= 200:
             return url
         limit = min(limit - 100, int(limit * ISSUE_URL / len(url)))
@@ -892,9 +932,15 @@ def _note_scrubber(job: dict[str, Any], run: Any, prof: config.Profile,
                if p is not None]
     outside = _outside([str(t or "") for t in (job.get("title"), getattr(run, "title", ""))]
                        + _place_forms(job.get("location")))
+    title, alone = _title_said(str(t or "") for t in (job.get("title"), getattr(run, "title", "")))
 
     def unnamed(text: str) -> str:
-        text = _URL.sub(lambda m: _address_said(m.group(0)), text)
+        if alone and text.strip(" \t\"'\u201c\u201d").casefold() in alone:
+            return "the job"
+        text = _local_said(_URL.sub(lambda m: _address_said(m.group(0)), text))
+        text = scrub_others(text)  # (every email address and phone number whole, before a name in it is looked for)
+        if title is not None:
+            text = title.sub("the job", text)
         for p in employer:
             text = p.sub("the employer", text)
         for p in another:
@@ -904,31 +950,124 @@ def _note_scrubber(job: dict[str, Any], run: Any, prof: config.Profile,
     return lambda text: scrub(unnamed(str(text or "")))
 
 
+def _title_said(titles: Iterable[str]) -> tuple[re.Pattern[str] | None, set[str]]:
+    """How a note finds the job's title, to say it as "the job": a title of two words or more wherever it's written,
+    its words with spaces, slashes, commas, dashes, dots or brackets between them ("Technician/II"); and a one-word
+    title of 6 letters or more only where it's the whole of a piece of the note (a heading, a step, a button): inside
+    other words it's theirs ("Hiring Manager name", "Cook County"). A shorter one-word title stays: it names no one."""
+    many, alone = [], set()
+    for t in {t.strip() for t in titles}:
+        words = re.findall(r"\w+", t)
+        if len(words) >= 2:
+            many.append(words)
+        elif words and len(words[0]) >= 6:
+            alone.add(words[0].casefold())
+    many.sort(key=lambda w: -len(" ".join(w)))
+    return (re.compile("|".join(r"(?<!\w)" + _TITLE_GAP.join(map(re.escape, w)) + r"(?:[.)\]]+(?!\w))?(?!\w)"
+                                for w in many), re.I) if many else None), alone
+
+
 def note(job: dict[str, Any], run: Any, profile: config.Profile | None = None, hide: Iterable[Any] = (),
          employers: Iterable[Any] = ()) -> str:
-    """A note on one job's stop: what the desk said, its last steps, the page it stopped on and
-    its questions, with why any answer didn't go in. Notes are filed together in one public
-    issue, so on top of what `build` takes out, a note holds none of the person's answers, and
-    says the employer and every address by its job system only, and no other employer the desk knows (`employers`:
-    the tracker's jobs', _other_employers): the issue could otherwise list every employer they applied to. `hide`:
-    what else it takes out, as `build` (never from the job's title)."""
+    """A note on one job's stop, holding only what a fix needs: what the desk said, its last NOTE_STEPS steps, the page
+    it stopped on (its headings, buttons and errors, and its boxes that are required and still empty) and the questions
+    it asked there, with why any answer didn't go in; each piece cut short, and the whole of it NOTE_CHARS at most
+    (_fit_note). Notes are filed together in one public issue, so on top of what `build` takes out, a note holds none
+    of the person's answers, nor the job's title ("the job"), and says the employer and every address by its job system
+    only, and no other employer the desk knows (`employers`: the tracker's jobs', _other_employers): the issue could
+    otherwise list every employer they applied to. `hide`: what else it takes out, as `build`."""
     prof = profile or config.Profile.load()
     say = _note_scrubber(job, run, prof, hide, employers)
     ats, employer = _job_system(job, run)
-    stop, title = getattr(run, "need", "") or getattr(run, "status", ""), job.get("title") or getattr(run, "title", "")
-    lines = [
-        f"## {stop}: {_note_scrubber(job, run, prof)(title)}, at {employer}",
+    code = _code(run, bare=True)
+    head = [
+        f"## {code or getattr(run, 'need', '') or getattr(run, 'status', '') or 'stopped'}, at {employer}",
         f"**Plugin version:** {config.plugin_version() or 'unknown'} \u00b7 **Job system:** {ats} \u00b7 "
-        + (f"**Stop:** `{code}` \u00b7 " if (code := _code(run, bare=True)) else "")
-        + f"**Noted:** {datetime.now().strftime('%Y-%m-%d %H:%M')}",
-        f"**What the desk said:** {say(getattr(run, 'reason', ''))}",
+        + (f"**Stop:** `{code}` \u00b7 " if code else "") + f"**Noted:** {datetime.now().strftime('%Y-%m-%d')}",
+        f"**What the desk said:** {_cut(say(getattr(run, 'reason', '')), _NOTE_SAID)}",
     ]
-    steps = [say(s) for s in (getattr(run, "log", None) or [])][-NOTE_STEPS:]
-    if steps:
-        lines += ["", "### Its last steps", *[f"{i}. {s}" for i, s in enumerate(steps, 1)]]
-    lines += map(say, _paused_page(getattr(run, "page_info", None) or {}, getattr(run, "questions", None) or [],
-                                   errors=True))
-    return "\n".join(lines) + "\n"
+    steps = [_cut(say(s), _NOTE_STEP) for s in (getattr(run, "log", None) or [])][-NOTE_STEPS:]
+    info = getattr(run, "page_info", None) or {}
+    page: dict[str, list[str]] = {
+        "Headings": [_cut(say(h), _NOTE_HEADING) for h in info.get("headings") or []][:_NOTE_HEADINGS],
+        "Buttons": [_cut(say(b), _NOTE_BUTTON) for b in info.get("actions") or []][:_NOTE_BUTTONS],
+        "Errors": [_cut(say(_QUOTED.sub("\u2026", str(e or ""))), _NOTE_ERROR)
+                   for e in info.get("errors") or []][:_NOTE_ERRORS]}
+    boxes = [f"- {_cut(say(f['label']), _NOTE_BOX)} ({_cut(say(f.get('kind', '?')), 20)}){_note_where(f, say)}"
+             for f in info.get("fields") or []
+             if isinstance(f, dict) and f.get("label") and f.get("required") and f.get("empty")][:_NOTE_BOXES]
+    questions: list[tuple[str, bool]] = []  # (each line, and whether it says why a fill didn't go in)
+    asked = [q for q in getattr(run, "questions", None) or [] if isinstance(q, dict)]
+    # (those with an error first: the cap never leaves one out for one without)
+    for q in sorted(asked, key=lambda q: not q.get("error"))[:_NOTE_QUESTIONS]:
+        options = q.get("options") or []
+        questions.append((f"- {_cut(say(q.get('label') or '?'), _NOTE_QUESTION)} ({_cut(say(q.get('kind', '?')), 20)}"
+                          + (f", {len(options)} choices" if options else "") + f"){_note_where(q, say)}"
+                          + (f": {_cut(say(_without_answers(q['error'])), _NOTE_ERROR)}" if q.get("error") else ""),
+                          bool(q.get("error"))))
+    return _fit_note(head, steps, _cut(say(info.get("url") or ""), _NOTE_STEP) if info else None, page, boxes,
+                     questions)
+
+
+def _cut(text: str, limit: int) -> str:
+    """One piece of a note, at most `limit` characters: cut short with an ellipsis, on one line."""
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + "\u2026"
+
+
+def _note_where(f: dict[str, Any], say: Callable[[Any], str]) -> str:
+    """Where a box or a question sits on the page (_where_in_page), scrubbed and cut short, for a note."""
+    where = " / ".join(say(f.get(k)) for k in ("section", "sublabel") if f.get(k))
+    return f" [{_cut(where, _NOTE_WHERE)}]" if where else ""
+
+
+def _fit_note(head: list[str], steps: list[str], address: str | None, page: dict[str, list[str]],
+              boxes: list[str], questions: list[tuple[str, bool]]) -> str:
+    """A note's text from its pieces, NOTE_CHARS characters at most (and NOTE_QUOTED once encoded for an address):
+    while it's longer, whole lines or a list's items go, never part of one, what a fix needs least first: the page's
+    buttons past its first 4, its headings past the first 2, its boxes from the last, the questions that say no error
+    from the last, the steps from the oldest; only then the questions with an error (why an answer didn't go in) from
+    the last, and last of all the page's buttons, headings and errors. Its heading, its line of facts and what the desk
+    said always stay (NOTE_CHARS holds them: each piece is cut to its length). `questions`: each line, and whether it
+    says an error."""
+    steps, boxes, questions = list(steps), list(boxes), list(questions)
+    page = {k: list(v) for k, v in page.items()}
+
+    def text() -> str:
+        lines = list(head)
+        if steps:
+            lines += ["", "### Its last steps", *[f"{i}. {s}" for i, s in enumerate(steps, 1)]]
+        if address is not None or any(page.values()) or boxes:
+            lines += ["", "### The page it stopped on", *([address] if address else [])]
+            lines += [f"{k}: " + " | ".join(v) for k, v in page.items() if v]
+            lines += boxes
+        if questions:
+            lines += ["", "### Questions it asked", *(line for line, _ in questions)]
+        return "\n".join(lines) + "\n"
+
+    def drop() -> bool:
+        if len(page["Buttons"]) > 4:
+            page["Buttons"].pop()
+        elif len(page["Headings"]) > 2:
+            page["Headings"].pop()
+        elif boxes:
+            boxes.pop()
+        elif any(not erred for _, erred in questions):
+            questions.pop(max(i for i, (_, erred) in enumerate(questions) if not erred))
+        elif steps:
+            steps.pop(0)
+        elif questions:
+            questions.pop()
+        elif any(page.values()):
+            next(v for v in (page["Buttons"], page["Headings"], page["Errors"]) if v).pop()
+        else:
+            return False
+        return True
+
+    out = text()
+    while (len(out) > NOTE_CHARS or len(quote(out)) > NOTE_QUOTED) and drop():
+        out = text()
+    return out
 
 
 def take_note(job: dict[str, Any], run: Any, profile: config.Profile | None = None,
@@ -961,21 +1100,42 @@ def notes_count() -> int:
 
 
 def notes() -> dict[str, Any]:
-    """The notes kept, oldest first, as one issue: its title, the whole text (for the desk's Copy
-    all), the new-issue address with as much of it as fits, and whether that's all of it."""
+    """The notes kept, oldest first, as one issue: its title, the whole text (for the desk's Copy all), and the
+    new-issue address with whole notes only, the oldest first, as many as fit in it (_issue_url's limits), then the
+    closing line; `in_issue`: those notes' ids, and `cut`: whether some didn't fit. A note always fits alone
+    (NOTE_CHARS, NOTE_QUOTED); where the oldest, kept by an earlier version, doesn't, the address holds the whole text
+    cut short as a report's is, and `in_issue` is empty."""
     kept = []
     for path in _note_files():
         try:
             kept.append({"id": path.stem, "text": path.read_text(encoding="utf-8").strip()})
         except OSError:  # cleared meanwhile
             continue
-    stops = f"{len(kept)} stop{'' if len(kept) == 1 else 's'}"
-    title = f"Live-run notes: {stops} (job-apply {config.plugin_version() or 'unknown'})"
     end = (f"_Personal details found in the profile are shown as {REDACTED}. Employers and their addresses are "
            "said by their job system, not named. No answers, field values or screenshots are included._")
-    text = "\n\n".join([*(n["text"] for n in kept), end]) + "\n"
-    url = _issue_url(title, text, rest="the rest is in the text the Job Desk's Copy all copies")
-    return {"notes": kept, "title": title, "text": text, "issue_url": url, "cut": quote(text) not in url}
+
+    def title(n: int) -> str:
+        return f"Live-run notes: {n} stop{'' if n == 1 else 's'} (job-apply {config.plugin_version() or 'unknown'})"
+
+    def body(some: list[dict[str, Any]]) -> str:
+        return "\n\n".join([*(n["text"] for n in some), end]) + "\n"
+
+    text = body(kept)
+    fit = 0
+    while fit < len(kept):
+        more = body(kept[:fit + 1])
+        if len(more) > ISSUE_BODY or len(_issue_address(title(fit + 1), more)) > ISSUE_URL:
+            break
+        fit += 1
+    if fit or not kept:
+        return {"notes": kept, "title": title(fit), "text": text,
+                "issue_url": _issue_address(title(fit), body(kept[:fit])),
+                "in_issue": [n["id"] for n in kept[:fit]], "cut": fit < len(kept)}
+    # (an earlier version's note, longer than a note is now, doesn't fit whole: the issue holds the text cut short, as
+    # before, and none of the notes is in it whole: the person pastes Copy all's text on GitHub, and Clear takes all)
+    return {"notes": kept, "title": title(len(kept)), "text": text, "in_issue": [], "cut": True,
+            "issue_url": _issue_url(title(len(kept)), text,
+                                    rest="the rest is in the text the Job Desk's Copy all copies")}
 
 
 def clear_notes(ids: list[str]) -> int:

@@ -3129,7 +3129,7 @@ def test_the_notes_are_counted_in_the_header_shown_as_one_issue_and_cleared(srv,
                 await page.click("#notes-btn")
                 await page.wait_for_selector("#notes[open]")
                 text = await page.locator("#notes-text").inner_text()
-                assert text.count("## stuck: Technician, at a Workday employer") == 3 and "Example Litho" not in text
+                assert text.count("## stuck, at a Workday employer") == 3 and "Example Litho" not in text
                 href = await page.locator("#notes-open").get_attribute("href")
                 assert href.startswith("https://github.com/sebob2491/Jobs/issues/new?")
                 query = parse_qs(urlsplit(href).query)
@@ -3147,8 +3147,8 @@ def test_the_notes_are_counted_in_the_header_shown_as_one_issue_and_cleared(srv,
 
 
 def test_many_notes_make_one_issue_whose_address_github_takes(srv, job_apply_home):
-    """Fifty notes with long logs: the issue's address stays under GitHub's limit, cut with a
-    line saying the rest is in Copy all's text, which holds every note. Only the newest 50 are
+    """Fifty notes with long logs: the issue's address stays under GitHub's limit, with as many whole notes as fit
+    in it (the rest wait for the next issue), and Copy all's text holds every note. Only the newest 50 are
     kept; the notes need the page's key, and Clear removes only the ones shown."""
     from urllib.parse import parse_qs, urlsplit
 
@@ -3177,11 +3177,14 @@ def test_many_notes_make_one_issue_whose_address_github_takes(srv, job_apply_hom
             await desk.stop()
 
     shown, cleared, left = run(go())
-    assert len(shown["notes"]) == report.NOTES == 50 and shown["text"].count("## stuck: Technician") == 50
+    assert len(shown["notes"]) == report.NOTES == 50 and shown["text"].count("## stuck, at a Workday") == 50
     assert "said:** stop 4\n" not in shown["text"] and "said:** stop 5\n" in shown["text"]  # the oldest went
     assert len(shown["issue_url"]) <= report.ISSUE_URL and shown["cut"]
     body = parse_qs(urlsplit(shown["issue_url"]).query)["body"][0]
-    assert body.endswith("(cut short: the rest is in the text the Job Desk's Copy all copies)\n")
+    # (whole notes, the oldest first, then the closing line: the rest wait for the next issue)
+    assert body.endswith("No answers, field values or screenshots are included._\n") and "cut short" not in body
+    in_issue = shown["in_issue"]
+    assert 1 <= len(in_issue) < 50 and in_issue == [n["id"] for n in shown["notes"]][:len(in_issue)]
     # the note taken since stays (the oldest shown had made way for it: 50 at most)
     assert cleared == {"cleared": 49} and left == 1
 
