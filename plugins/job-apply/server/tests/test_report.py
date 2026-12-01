@@ -683,9 +683,9 @@ def test_a_worst_case_note_alone_is_always_in_the_issue(job_apply_home):
 
 
 @pytest.mark.parametrize("planted, gone, kept", [
-    ("heading", ("talent@acme.com", "480-555-0199", "acme"), "Questions? Email "),
-    ("box label", ("pat.lee@acmesemi.com", "acmesemi"), "- Referred by: Pat Lee ("),
-    ("step", ("jordan.q@outlook.com", "outlook", ".q@"), "Sign in as "),
+    ("heading", ("talent@acme.test", "480-555-0199", "acme"), "Questions? Email "),
+    ("box label", ("pat.lee@acmesemi.test", "acmesemi"), "- Referred by: Pat Lee ("),
+    ("step", ("jordan.q@mailbox.test", "mailbox.test", ".q@"), "Sign in as "),
     ("error", ("Jordy",), "is not a valid preferred name"),
 ])
 def test_a_note_takes_out_every_email_phone_and_a_page_errors_quoted_words(job_apply_home, planted, gone, kept):
@@ -698,12 +698,12 @@ def test_a_note_takes_out_every_email_phone_and_a_page_errors_quoted_words(job_a
             page_info={"url": "https://acme.wd1.myworkdayjobs.com/x", "headings": [], "actions": ["Next"],
                        "errors": [], "fields": []})
     if planted == "heading":
-        r.page_info["headings"].append("Questions? Email talent@acme.com or call 480-555-0199")
+        r.page_info["headings"].append("Questions? Email talent@acme.test or call 480-555-0199")
     elif planted == "box label":
-        r.page_info["fields"].append({"label": "Referred by: Pat Lee (pat.lee@acmesemi.com)", "kind": "text",
+        r.page_info["fields"].append({"label": "Referred by: Pat Lee (pat.lee@acmesemi.test)", "kind": "text",
                                       "required": True, "empty": True})
     elif planted == "step":
-        r.log.append("Sign in as jordan.q@outlook.com")
+        r.log.append("Sign in as jordan.q@mailbox.test")
     else:
         r.page_info["errors"].append("'Jordy' is not a valid preferred name")
     text = report.note({"id": 33, "title": "Field Service Engineer", "company": "Acme Semi", "ats": "workday"}, r,
