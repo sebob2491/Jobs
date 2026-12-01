@@ -874,8 +874,10 @@ def test_a_password_show_cant_put_in_its_answer_is_said_in_no_words_about_it(srv
 
     answer = run(go())
     assert answer.json() == {"error": "The desk couldn't do that just now (UnicodeEncodeError)."}
-    for said in ("d83d", "surrogates not allowed", "Typed-", "half-1"):
-        assert said not in answer.text and said not in caplog.text, said
+    # ("ud83d", as the failure's own words write the character: the bare "d83d" was also in an object's address in
+    # a library's debug line, "at 0x76dad83dc820", on CI on Dec 1, and failed this for no leak at all)
+    for said in ("ud83d", "surrogates not allowed", "typed-", "half-1"):
+        assert said not in answer.text.lower() and said not in caplog.text.lower(), said
 
 
 def test_a_secrets_file_that_isnt_text_fails_make_and_forget_by_their_kind_alone_and_changes_nothing(
