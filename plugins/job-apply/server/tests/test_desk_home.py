@@ -582,14 +582,14 @@ def test_getting_started_ticks_each_line_by_its_rule_and_goes_for_good(srv, job_
     # common question of three answered, never searched, no openings, no job begun, nothing applied for
     nothing = {"profile": {"missing": ["personal.phone"]}, "area": {"titles": [], "places": ["Phoenix, AZ"]},
                "passwords": {"workday": False, "icims": False, "email": True, "anthropic": False},
-               "bank": [_question(1, "Yes"), _question(2, None), _question(3, "")],
+               "bank": [_question(1, "Yes"), _question(2, None), _question(3, "")], "facts": [],
                "search": {"status": "idle", "at": None}, "listings": [], "others": [], "applications": []}
     # Four done: the profile, what and where, every common question, and an opening found (the desk's own, below;
     # never searched here); one job system's password of two (E4: done with every one), not the inbox's password,
     # and no job begun
     some = {"profile": {"missing": []}, "area": {"titles": ["Technician"], "places": ["Phoenix, AZ"]},
             "passwords": {"workday": True, "icims": False, "email": False, "anthropic": True},
-            "bank": [_question(1, "Yes"), _question(2, "No")], "search": {"status": "idle", "at": None},
+            "bank": [_question(1, "Yes"), _question(2, "No")], "facts": [], "search": {"status": "idle", "at": None},
             "others": [], "applications": []}
     # Lines 1, 2, 6 and 7 done: searched, no openings left, one application
     four = {**some, "search": {"status": "done", "at": 1000.0}, "listings": [],
@@ -662,17 +662,17 @@ def test_getting_started_ticks_each_line_by_its_rule_and_goes_for_good(srv, job_
 
 # ------------------------------------------------------------------ C7 and "Changed in Version C": the page's words
 _ASK_JOBS = ': ask Claude to "add the start and end months of my jobs from my resume to my profile"'
-_ASK_BACKGROUND = ': ask Claude to "ask me the Job Desk\'s background questions"'
 
 
 @pytest.mark.parametrize("standalone", [True, False])
 def test_the_profile_notices_and_the_tailoring_banner_name_claude_only_inside_claude(srv, job_apply_home, monkeypatch,
                                                                                     standalone):
     """"Changed in Version C" on the page. The red notice for an unfinished profile says only what's missing, with
-    Finish your profile (data-act setup), on either desk. Its three places that say what to ask Claude for (the months
-    of the jobs, the background questions, and the U.S. service questions) say it inside Claude, and end before the
-    colon without it. The yellow tailoring banner says "In your chat with Claude, say “tailor my resumes”." inside
-    Claude, and is never shown without it."""
+    Finish your profile (data-act setup), on either desk. Its place that says what to ask Claude for (the months
+    of the jobs) says it inside Claude, and ends before the colon without it; the background questions never send
+    the person to Claude (the Fewer stops tip counts them for the Common questions card).
+    The yellow tailoring banner says "In your chat with Claude, say “tailor my resumes”."
+    inside Claude, and is never shown without it."""
     from job_apply import config
 
     state = Desk.state
@@ -707,12 +707,15 @@ def test_the_profile_notices_and_the_tailoring_banner_name_claude_only_inside_cl
     jobs = "the start and end months of your jobs (Example Fab)"
     background = ("your answers to the yes/no questions most employers ask (government, military or Defense work, "
                   "relatives at the company, a non-compete, patents, another job or a board seat)")
-    service = "whether you've ever worked for the U.S. federal government or served in the U.S. military"
-    ask_jobs, ask_background = ("", "") if standalone else (_ASK_JOBS, _ASK_BACKGROUND)
-    assert seen["problem"] == (f"Problem: your profile still needs: {jobs}{ask_jobs} and {background}{ask_background}. "
+    ask_jobs = "" if standalone else _ASK_JOBS
+    assert seen["problem"] == (f"Problem: your profile still needs: {jobs}{ask_jobs} and {background}. "
                                "Finish your profile"), seen
     assert seen["button"] == [["Finish your profile", "setup"]], seen
-    assert seen["gaps"] == f"Fewer stops: your profile could also hold {service}{ask_background}.", seen
+    # (the background questions are the Common questions card's now: counted, never sent to chat, in Claude or out)
+    state = Desk.state(desk)
+    left = sum(1 for q in [*state["facts"], *state["bank"]] if q.get("answer") in (None, ""))
+    assert seen["gaps"] == f"Fewer stops: {left} common questions are not answered yet. Answer them", seen
+    assert "ask Claude" not in seen["gaps"], seen
     tailoring = ("2 jobs waiting for a tailored resume. In your chat with Claude, say “tailor my resumes”. Each job "
                  "carries on as soon as its resume is ready.")
     assert seen["banners"] == ([] if standalone else [tailoring]), seen

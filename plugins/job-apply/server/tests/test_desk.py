@@ -272,7 +272,7 @@ def test_the_banner_names_the_job_waited_on_and_the_profile_gaps_are_in_words(sr
                 assert "still needs: your resume file and whether you need visa sponsorship." in notice, notice
                 assert "documents.resume" not in notice
                 notices = await page.inner_text("#notices")
-                assert "worked for the U.S. federal government or served in the U.S. military" in notices, notices
+                assert "common questions are not answered yet. Answer them" in notices, notices
                 assert "us_government_employee" not in notices, notices
                 await browser.close()
         finally:
@@ -2674,6 +2674,8 @@ def test_apply_says_first_what_will_stop_the_ticked_jobs(srv, job_apply_home):
     assert len(lines) == 1 and "common question" in lines[0], lines
     for q in autofill.common_questions(config.Profile.load()):
         config.save_bank_answer(q["id"], (q.get("choices") or ["Yes"])[0] if q.get("kind") == "choice" else "Ask me")
+    for fact in config.profile_facts(config.Profile.load()):  # (the card's yes/no facts count with the bank's)
+        config.save_profile_fact(fact["key"], "No")
     assert desk.preflight(urls) == []
     assert desk.preflight([urls[3]]) == []  # (a Greenhouse job: no account, no code)
 
@@ -3475,6 +3477,8 @@ def test_the_page_lists_my_applications_folds_an_idle_side_and_closes_a_tip(srv,
                 rows = await page.inner_text("#app-rows")
                 assert "Intel" in rows and "Applied" in rows and "Rejected" in rows and "KLA" not in rows, rows
                 assert await page.locator("#apply").is_hidden()
+                assert "Fewer stops" not in await page.inner_text("#notices")  # (Home's alone)
+                await press_menu(page, "home")
                 assert "Fewer stops" in await page.inner_text("#notices")
                 await page.click("[data-act=dismiss]")
                 await page.reload()

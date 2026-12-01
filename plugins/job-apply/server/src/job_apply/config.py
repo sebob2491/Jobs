@@ -642,7 +642,9 @@ class Profile:
         unsaid = [k for k in BACKGROUND_KEYS if self.get(f"background.{k}") is None]
         if unsaid:
             gaps.append("background: " + ", ".join(unsaid))
-        unsaid = [k for k in SERVICE_KEYS if self.get(f"history.{k}") is None]
+        history = [f.removeprefix("history.") for f, _ in PROFILE_FACTS if f.startswith("history.")]
+        unsaid = [k for k in [*SERVICE_KEYS, *history] if self.get(f"history.{k}") is None]
+        unsaid = list(dict.fromkeys(unsaid))  # (SERVICE_KEYS are facts too: each once)
         if unsaid:
             gaps.append("history: " + ", ".join(unsaid))
         # (and a transcript, reference list or certificate it names that isn't there: never uploaded, so said. One it
@@ -701,6 +703,70 @@ BACKGROUND_KEYS = ("relatives_at_employer", "government_employee", "military", "
 # ever served in the U.S. military): NNSS's "Have you ever worked for the U.S. Government ... or served in the U.S.
 # Military in any capacity?" (the owner's call, Oct 21)
 SERVICE_KEYS = ("us_government_employee", "us_military")
+# The yes/no facts the Common questions card asks (each a true or false in profile.yaml, read by autofill's rules), in
+# the card's order, each with its question as the card asks it
+PROFILE_FACTS: tuple[tuple[str, str], ...] = (
+    ("background.relatives_at_employer", "Do you have a relative or close friend working at any employer you might "
+                                         "apply to?"),
+    ("background.government_employee", "Do you work for a federal, state or local government, or have you in the last "
+                                       "5 years?"),
+    ("background.military", "Have you ever served in any country's armed forces?"),
+    ("history.us_military", "Have you ever served in the U.S. military (active duty, the Reserves or the National "
+                            "Guard)?"),
+    ("history.us_government_employee", "Have you ever worked for the U.S. federal government as a civilian (any "
+                                       "agency, an internship too; not a state or local government, not as a "
+                                       "contractor)?"),
+    ("background.defense_department", "Have you ever worked for the U.S. Department of Defense?"),
+    ("background.restrictive_agreement", "Are you bound by a non-compete, non-solicitation or other agreement that "
+                                         "limits where you can work?"),
+    ("background.intellectual_property", "Do you own or control any patents, trademarks or copyrights?"),
+    ("background.outside_work", "If hired, will you keep another job or a business of your own?"),
+    ("background.board_member", "Do you sit on a board of directors, or plan to?"),
+    ("history.all_employers_listed", "Does your profile list every employer you have ever worked for?"),
+    ("history.agency_or_contract_work", "Have you ever worked through a staffing agency, or as a contractor?"),
+)
+
+
+def profile_facts(prof: Profile) -> list[dict[str, Any]]:
+    """PROFILE_FACTS as the Common questions card shows them: each its path ("key"), its question ("ask") and the
+    person's answer in the profile ("Yes", "No", or None where it isn't said), read as the rules read it."""
+    from .autofill import _fact  # (autofill reads profiles: imported when asked)
+
+    out = []
+    for path, ask in PROFILE_FACTS:
+        said = _fact(prof, path)
+        out.append({"key": path, "ask": ask, "answer": "Yes" if said is True else "No" if said is False else None})
+    return out
+
+
+def save_profile_fact(path: str, answer: str | None) -> None:
+    """One of PROFILE_FACTS answered from the desk (the Common questions card): "Yes" is true, "No" false, and ""
+    or None takes the answer out (null). Written as set_setting writes, every other line and comment kept; only the
+    path named, except that a U.S. military "Yes" also says military service (as setup does). A ValueError, in plain
+    words, for a path that isn't a fact, an answer that isn't Yes or No, no profile, or a layout it can't change."""
+    if path not in dict(PROFILE_FACTS):
+        raise ValueError("That question can't be answered here.")
+    if answer in (None, ""):
+        value: bool | None = None
+    elif answer in ("Yes", "No"):
+        value = answer == "Yes"
+    else:
+        raise ValueError("The answer has to be Yes or No.")
+    file = profile_path()
+    with PROFILE_LOCK:  # (read, changed and written as one: two saves at once both kept)
+        if not file.exists():
+            raise ValueError("Set up your profile first.")
+        if path == "background.military" and value is False and Profile.load().get("history.us_military") is True:
+            raise ValueError("You said you served in the U.S. military. Change that answer first.")
+        text = file.read_text(encoding="utf-8")
+        try:
+            text = set_yaml_value(text, tuple(path.split(".")), value)
+            if path == "history.us_military" and value is True:
+                text = set_yaml_value(text, ("background", "military"), True)
+        except ValueError as e:
+            raise ValueError(f"Your profile's {path} couldn't be changed here ({e}): set it in {file} "
+                             "yourself") from None
+        write_text_atomic(file, text)
 
 
 def get_secret(name: str) -> str | None:

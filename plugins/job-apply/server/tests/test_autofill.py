@@ -5879,13 +5879,18 @@ def test_other_government_or_military_questions_are_never_answered_from_us_servi
 
 def test_the_gaps_name_the_us_service_left_unanswered():
     """Setup asks the U.S. service (history.us_government_employee, history.us_military) with the background
-    questions: the gaps list them until answered, and the doctor says them in words."""
+    questions (and whether the profile names every employer, and any agency work): the gaps list them until answered,
+    and the doctor says them in words."""
     from job_apply import doctor
 
-    assert "history: us_government_employee, us_military" in Profile({}).profile_gaps()
-    assert "history: us_military" in Profile({"history": {"us_government_employee": False}}).profile_gaps()
+    more = "all_employers_listed, agency_or_contract_work"
+    assert f"history: us_government_employee, us_military, {more}" in Profile({}).profile_gaps()
+    assert f"history: us_military, {more}" in Profile({"history": {"us_government_employee": False}}).profile_gaps()
     answered = Profile({"history": {"us_government_employee": False, "us_military": True}})
-    assert not [g for g in answered.profile_gaps() if g.startswith("history")]
+    assert [g for g in answered.profile_gaps() if g.startswith("history")] == [f"history: {more}"]
+    full = Profile({"history": {"us_government_employee": False, "us_military": True, "all_employers_listed": True,
+                                "agency_or_contract_work": False}})
+    assert not [g for g in full.profile_gaps() if g.startswith("history")]
     assert "U.S. military" in doctor.GAP_WORDS["history"]
 
 

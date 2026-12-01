@@ -213,6 +213,16 @@ soon, with the least answered that it needs:
      (federal contractors such as NNSS ask it) is Yes where either is true and No where both
      are false. A `true` for the military is `background.military: true` too; after a `false`,
      `background.military` still asks about any other country's armed forces.
+   - Two more facts, in the same AskUserQuestion (also `setup_status`'s `history: <keys>`): does the
+     profile list every employer the person has ever worked for (`history.all_employers_listed`:
+     `true` only when `work_history` plus `history.previous_employers` name every employer, an old or
+     short job too), and has any job been through a staffing agency or as a contractor
+     (`history.agency_or_contract_work`: `true` if any was, `false` if none). Write `true` or
+     `false`. They let the desk answer "No" to "Have you worked for us before?"; without them it
+     asks.
+   - The desk's own page asks all of these on its Common questions card (under "About your
+     background"), so the person may answer there instead; each answer is written to the same
+     lines of the profile.
    - An employer the user has worked for and may apply to again: their ID there, for
      `history.employee_ids` (`{Employer: "ID"}`; only that employer's forms get it).
    - Recurring screening questions in the `answers:` list: cleanroom work, lifting

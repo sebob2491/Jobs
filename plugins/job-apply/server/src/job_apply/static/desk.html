@@ -647,6 +647,9 @@ details.went { padding: 2px 0 8px; border-top: 0; }
 /* the common questions, and the cards with a box to save in: passwords, phone alerts */
 .bankq { display: grid; gap: 5px; padding: 12px 18px; border-top: 1px solid var(--line-2); }
 .bankq:first-child { border-top: 0; }
+.bankh { padding: 12px 18px 0; }
+.bankh h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.bankh p { margin: 4px 0 0; }
 .bankq > span { font-size: 14px; }
 .bankq select, .bankq input { width: 100%; }
 .pw { padding: 2px 18px 16px; }
@@ -1733,6 +1736,7 @@ let stopped = false;  // Quit the Job Desk went through: the desk is stopping, a
 let reporting = false;  // a problem report being written
 let notesShown = [];  // the notes the issue page holds: Clear removes those, not one taken since nor one left out
 let autoSearchedAt = 0;
+let questionsSeen = false;  // the common questions line said, and the person went ahead anyway: not said again this visit
 let preflightSeen = "";  // what Apply last said would stop the ticked jobs, and the person went ahead anyway
 // seconds: with "Search by itself" on (off unless the person turns it on: issue #112, note 44), openings older than
 // this are searched again, also on a desk left open; never while the queue is paused
@@ -1816,11 +1820,11 @@ const profileField = (k) => {
   const degree = /^education_history degree: (.*)$/.exec(k);
   if (degree) return `the degree you earned at each school (${degree[1]}; "Some college (no degree)" where you took classes `
     + `without finishing one)`;
+  // (the background questions are answered on the Common questions card, not in chat: no ask(...) here)
   if (/^background: /.test(k)) return `your answers to the yes/no questions most employers ask (government, military or `
-    + `Defense work, relatives at the company, a non-compete, patents, another job or a board seat)`
-    + ask("ask me the Job Desk's background questions");
+    + `Defense work, relatives at the company, a non-compete, patents, another job or a board seat)`;
   if (/^history: /.test(k)) return `whether you've ever worked for the U.S. federal government or served in the U.S. `
-    + `military` + ask("ask me the Job Desk's background questions");
+    + `military`;
   return PROFILE_FIELDS[k] || k;
 };
 const inWords = (xs) => xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
@@ -2284,6 +2288,10 @@ function askNotInterested(url) {
 // any other way (Escape): then it only closes, the person left where they were
 function askPreflight(lines) {
   const d = $("preflight");
+  // (only the common questions said: Answer them, or Not now; with other lines too, the first things to see to first)
+  const only = lines.length === 1 && /common question/i.test(lines[0]);
+  $("preflight-first").textContent = only ? "Answer them" : "See to these first";
+  $("preflight-apply").textContent = only ? "Not now" : "Apply anyway";
   $("preflight-lines").replaceChildren(...lines.map((line) => {
     const li = document.createElement("li");
     li.textContent = line;
@@ -2302,11 +2310,14 @@ function askPreflight(lines) {
 let applying = false;  // an Apply under way (its pre-flight asked, or its window open): another press waits for it
 async function applyTicked(urls, auto) {
   const pre = await api("/api/preflight", {urls});
-  const said = (pre.lines || []).join("\n");
+  // (the common questions line is said once a visit: after the person goes ahead with it shown, it's left out)
+  const lines = (pre.lines || []).filter((l) => !(questionsSeen && /common question/i.test(l)));
+  const said = lines.join("\n");
   if (said && said !== preflightSeen) {
-    const answer = await askPreflight(pre.lines);
-    if (answer !== "apply") { if (answer === "first") seeToFirst(pre.lines[0]); return; }
+    const answer = await askPreflight(lines);
+    if (answer !== "apply") { if (answer === "first") seeToFirst(lines[0]); return; }
     preflightSeen = said;
+    if (lines.some((l) => /common question/i.test(l))) questionsSeen = true;
   }
   const out = await api("/api/apply", {urls, submit: auto});
   selected.clear();
@@ -2321,12 +2332,17 @@ async function applyTicked(urls, auto) {
 // See to these first: the card for the first thing said (the Common questions card, the email's app password, or
 // Accounts and passwords with that job system's form open), on its own page (Your answers, or Settings' Email codes or Accounts and
 // passwords), scrolled to
+function seeToCommon() {
+  bankAll = true;  // (every one unanswered, not only the most asked four: each stops a job)
+  goTo("answers");  // (its card's page)
+  renderBank();
+  $("bank-card").scrollIntoView({block: "start"});
+  const first = document.querySelector("#bank [data-fact], #bank [data-bank]");
+  if (first) first.focus();  // (the facts come first in the card)
+}
 function seeToFirst(line) {
   if (/common question/i.test(line) && !$("bank-card").hidden) {
-    bankAll = true;  // (every one unanswered, not only the most asked four: each stops a job)
-    goTo("answers");  // (its card's page)
-    renderBank();
-    $("bank-card").scrollIntoView({block: "start"});
+    seeToCommon();
     return;
   }
   if (/email app password/i.test(line)) {  // (the email's app password: on Settings' Email codes)
@@ -3214,10 +3230,18 @@ function bankQuestion(q) {
   return {key: `${q.id}:${q.answer || ""}`, html: `<label class="bankq"><span>${esc(q.ask)}</span>${input}</label>`};
 }
 
-// (a common question not answered yet; and the counts the Your answers and Settings pages show, which Getting started
-// says too)
+// The yes/no questions about the person's background (state.facts: each saved in the profile as it's chosen)
+function factQuestion(f) {
+  const options = ["Yes", "No"].map((c) => `<option${c === f.answer ? " selected" : ""}>${c}</option>`).join("");
+  return {key: `fact:${f.key}:${f.answer || ""}`, html: `<label class="bankq"><span>${esc(f.ask)}</span>`
+    + `<select data-fact="${esc(f.key)}"><option value=""></option>${options}</select></label>`};
+}
+
+// (a common question not answered yet, the bank's or a fact's; and the counts the Your answers and Settings pages
+// show, which Getting started says too: over both)
 const unanswered = (q) => q.answer == null || q.answer === "";
-const bankSaid = () => { const bank = state.bank || []; return `${bank.filter((q) => !unanswered(q)).length} of ${bank.length} answered`; };
+const common = () => [...(state.bank || []), ...(state.facts || [])];
+const bankSaid = () => { const all = common(); return `${all.filter((q) => !unanswered(q)).length} of ${all.length} answered`; };
 const pwSaid = () => { const pws = Object.values(state.passwords || {}); return `${pws.filter(Boolean).length} of ${pws.length} saved`; };
 
 // Getting started (C6), at the top of Home: seven lines, each done by its rule, until lines 1, 2, 6 and 7 are done
@@ -3244,7 +3268,7 @@ function startLines() {
       said: "Optional. Many sites email a code when you sign in. With this, the desk enters it for you.",
       ...settings, href: "#settings/email", done: !!pws.email},
     {name: "Answer the common questions", said: `${bankSaid()}. Each answer is one stop fewer.`,
-      href: "#answers", button: "Answer them", done: !(state.bank || []).some(unanswered)},
+      href: "#answers", button: "Answer them", done: !common().some(unanswered)},
     {name: "Find jobs", said: "Search the employers on your lists.",
       act: "find", button: "Find jobs", done: !!sr.at || !!(state.listings || []).length},
     {name: "Apply to your first job", said: "Tick an opening and press Apply. Nothing is sent until you press Submit.",
@@ -3272,20 +3296,24 @@ const BANK_SHOWN = 4;
 let bankAll = false;
 
 function renderBank() {
-  const bank = state.bank || [];
-  $("bank-card").hidden = !bank.length;
-  $("bank-none").hidden = !!bank.length;  // (its page says so in a line, while there's no card)
+  const bank = state.bank || [], facts = state.facts || [];
+  $("bank-card").hidden = !bank.length && !facts.length;
+  $("bank-none").hidden = !!bank.length || !!facts.length;  // (its page says so in a line, while there's no card)
   const open = bank.filter(unanswered), given = bank.filter((q) => !open.includes(q));
+  const openFacts = facts.filter(unanswered), givenFacts = facts.filter((f) => !openFacts.includes(f));
   $("bank-count").textContent = bankSaid();
-  $("bank-count").className = "pill " + (open.length ? "warn" : "good");
+  $("bank-count").className = "pill " + (open.length || openFacts.length ? "warn" : "good");
   // (most asked first; the bank's own order among those asked as often)
   const asked = open.map((q, i) => [q, i]).sort((a, b) => (b[0].seen || 0) - (a[0].seen || 0) || a[1] - b[1]).map((x) => x[0]);
   const shown = bankAll ? asked : asked.slice(0, BANK_SHOWN);
   const more = asked.length - shown.length;
-  patch($("bank"), [...shown.map(bankQuestion), ...(more ? [{key: `more:${asked.length}`, html: `<p class="bankq"><button
+  const background = openFacts.length ? [{key: "facts-h", html: `<div class="bankh"><h3 class="t">About your background</h3>
+    <p class="small">A No answers every wording of the question. A Yes leaves each one to you, since employers ask for details.</p></div>`},
+    ...openFacts.map(factQuestion)] : [];
+  patch($("bank"), [...background, ...shown.map(bankQuestion), ...(more ? [{key: `more:${asked.length}`, html: `<p class="bankq"><button
     class="link" data-act="bank-all">Show all ${asked.length}</button></p>`}] : [])]);
-  $("bank-done").hidden = !given.length;
-  patch($("bank-given"), given.map(bankQuestion));
+  $("bank-done").hidden = !given.length && !givenFacts.length;
+  patch($("bank-given"), [...givenFacts.map(factQuestion), ...given.map(bankQuestion)]);
 }
 
 // Your answers' Answers the desk remembers (D5): every answer given on a job's card with "remember" ticked, as the
@@ -3836,7 +3864,16 @@ function renderHeader() {
   // notes waiting to be sent (3 or more): their count alone, and the button that opens them (Help's Notes)
   if ((state.notes || 0) >= 3 && !nudgeAway()) notes.push({cls: "notice info", tip: NOTES_NUDGE, html: `${state.notes}
     notes about stops that looked like the desk's fault are waiting to be filed. <button class="link" data-act="notes">File them</button>`});
-  if (p.gaps && p.gaps.length) notes.push({cls: "notice info", tip: "gaps:" + p.gaps.join(","), html: `Fewer stops: your profile could also hold ${esc(inWords(p.gaps.map(profileField)))}.`});
+  if (p.gaps && p.gaps.length) {
+    // (the background questions are the Common questions card's: counted with the bank's unanswered ones, on Home only)
+    const asked = p.gaps.filter((g) => /^(background|history): /.test(g)), others = p.gaps.filter((g) => !asked.includes(g));
+    const n = (state.facts ? state.facts.filter(unanswered).length
+      : asked.reduce((sum, g) => sum + g.split(": ")[1].split(", ").length, 0)) + (state.bank || []).filter(unanswered).length;
+    const more = others.length ? ` Your profile could also hold ${esc(inWords(others.map(profileField)))}.` : "";
+    notes.push(asked.length
+      ? {cls: "notice info", tip: "gaps:" + p.gaps.join(","), home: true, html: `Fewer stops: ${n} common question${n === 1 ? " is" : "s are"} not answered yet.${more} <button class="link" data-act="answer-common">Answer them</button>`}
+      : {cls: "notice info", tip: "gaps:" + p.gaps.join(","), html: `Fewer stops: your profile could also hold ${esc(inWords(others.map(profileField)))}.`});
+  }
   // on by default since 0.3.67: said until the profile says either way
   if (s.manage_accounts && !s.manage_accounts_chosen) notes.push({cls: "notice info", tip: "accounts", html: `The desk now handles your job-site
     accounts: with a password saved in Settings, under Accounts and passwords, it creates the account at each employer
@@ -3866,7 +3903,7 @@ function renderHeader() {
   for (const w of state.settings_warnings || []) notes.push({cls: "notice bad", html: `Problem: a line in your profile's settings does nothing: ${esc(w)}`});
   if (!token) notes.push({cls: "notice bad", html: "Problem: this window has lost its key. Close it and open the Job Desk again."});
   const closed = dismissed();
-  patch($("notices"), notes.filter((n) => !closed.has(n.tip)).map((n) => ({key: n.cls + ":" + n.html, html: n.tip
+  patch($("notices"), notes.filter((n) => !closed.has(n.tip) && !(n.home && document.body.dataset.page !== "home")).map((n) => ({key: n.cls + ":" + n.html, html: n.tip
     ? `<p class="${n.cls} tip"><span>${n.html}</span><button class="link close" data-act="dismiss" data-tip="${esc(n.tip)}" title="Close this tip" aria-label="Close this tip">✕</button></p>`
     : `<p class="${n.cls}">${n.html}</p>`})));
   const skipped = sr.browser_only || [], errs = Object.entries(sr.errors || {});
@@ -4076,7 +4113,7 @@ function renderNotes() {
 // and the queue's two buttons (drawn by renderHeader): hidden when both are. And the person: their initials (the
 // first letters of the first and last words of their name; the person's icon without a name), their name, the version
 function renderMenu() {
-  const runs = allRuns(), bank = state.bank || [];
+  const runs = allRuns(), bank = common();
   const numbers = {
     home: waitingOnYou(),
     openings: (state.listings || []).filter((r) => (r.added || (r.fit && r.fit.recommended)) && !r.not_interested
@@ -5279,6 +5316,7 @@ document.addEventListener("click", (e) => {
   }
   if (a === "follow-up") followUp(Number(job));
   if (a === "bank-all") { bankAll = true; renderBank(); }
+  if (a === "answer-common") seeToCommon();
   if (a === "notes-close") $("notes").close();
   if (a === "notes-clear" && confirm("Clear these notes? Do this once they're filed: they can't be brought back.")) {
     act(async () => { await api("/api/notes/clear", {ids: notesShown}); $("notes").close(); });
@@ -5592,6 +5630,7 @@ document.addEventListener("change", (e) => {
     saveRow(t, () => api("/api/settings", {troubleshoot: on}), () => { t.checked = !on; });
   }
   if (t.dataset.bank) act(() => api("/api/bank", {id: t.dataset.bank, answer: t.value}));
+  if (t.dataset.fact) act(() => api("/api/profile/fact", {key: t.dataset.fact, answer: t.value}));
   if (t.id === "report-anonymous" && reportShown) makeReport(reportShown.job, true);
 });
 

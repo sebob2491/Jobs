@@ -256,7 +256,8 @@ def _numbers_desk(srv) -> tuple[Desk, dict[str, int]]:
     desk.not_interested(urls["Example Hidden"], "pay")
     for i in range(2):
         _note(i + 1, reason=f"stop {i}")
-    unanswered = sum(1 for q in desk.state()["bank"] if q.get("answer") in (None, ""))
+    state = desk.state()  # (the bank's questions and the profile's facts, both on the Common questions card)
+    unanswered = sum(1 for q in [*state["bank"], *state["facts"]] if q.get("answer") in (None, ""))
     assert unanswered > 0
     return desk, {"home": 2, "openings": 3, "applications": 1, "answers": unanswered, "help": 2}
 
@@ -432,7 +433,9 @@ def test_the_notices_show_on_every_page(srv):
 
     seen, above = run(go())
     assert waits in seen["home"] and problem in seen["home"], seen["home"]
-    assert seen == dict.fromkeys(PAGES, seen["home"]), seen
+    # (but for the Fewer stops tip about the common questions: it is Home's alone)
+    elsewhere = [n for n in seen["home"] if n[1] != "Fewer stops"]
+    assert seen == {name: seen["home"] if name == "home" else elsewhere for name in PAGES}, seen
     assert above and shown == [jobs["Example Fab"]]
 
 
@@ -641,10 +644,11 @@ def test_the_new_settings_and_help_cards_say_the_designs_words(srv):
             await desk.stop()
 
     seen = run(go())
+    total = len(desk.state()["bank"]) + len(desk.state()["facts"])
     # (Your profile's rows, the design's D3: the person's name; Common questions with its count)
     assert seen["profile-h"] == ("Sam Rivera Your details, work history and education, and the answers that go on "
                                  "every application. Edit your profile Common questions "
-                                 f"0 of {len(desk.state()['bank'])} answered. Answer them"), seen["profile-h"]
+                                 f"0 of {total} answered. Answer them"), seen["profile-h"]
     assert seen["safety-card-h"] == "See everything the desk may and may not do", seen["safety-card-h"]
     assert seen["alerts-h"].startswith("Alerts on this computer A note on your screen when a job needs you."), seen
     assert seen["alerts"] == 1
