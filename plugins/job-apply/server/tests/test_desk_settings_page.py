@@ -397,7 +397,8 @@ def test_rows_only_with_claude_are_absent_on_a_desk_run_on_its_own(srv, standalo
             await desk.stop()
 
     shown = run(go())
-    rows = ["What and where", "Search by itself every 12 hours", "Learn from what worked", "Remind me to follow up"]
+    rows = ["What and where", "Employers you added", "Search by itself every 12 hours", "Learn from what worked",
+            "Remind me to follow up"]
     assert shown == (rows if standalone else [*rows, "Let Claude look for replies in my email"]), shown
 
 

@@ -158,7 +158,14 @@ class Listing:
 
 
 class SearchError(Exception):
-    pass
+    def __init__(self, message: str = "", status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status  # the site's HTTP answer, when it was one (a challenge page is said as a 403)
+
+
+# One try of each request, never waited on (the Job Desk's "Add an employer" test search: employers.py). A 429 or 5xx
+# answer comes back at once and a transport error is raised at once; Find jobs leaves it False.
+ONE_TRY: contextvars.ContextVar[bool] = contextvars.ContextVar("one_try", default=False)
 
 
 BUILTIN_COMPANIES = "companies.yaml"  # in the plugin's data folder: semiconductor employers in Arizona
@@ -285,6 +292,8 @@ def search_area() -> dict[str, Any]:
         avoid = prof.avoid_titles
     except ValueError:  # (a profile that doesn't read: said elsewhere)
         places, titles, avoid = [], [], []
+    from . import employers  # (employers.py reads this module)
+
     own_path = own_companies_path()
     own: list[dict[str, Any]] = []
     names = [BUILTIN_LIST]
@@ -298,7 +307,8 @@ def search_area() -> dict[str, Any]:
     states = list(dict.fromkeys(s for p in places for s in _place_states(p)))
     return {"titles": titles, "default_titles": DEFAULT_TITLES, "searched_titles": MAX_ALTERNATIVES,
             "avoid_titles": avoid, "places": places, "states": states, "lists": [n for n in names if n in lists],
-            "own": len(own), "choices": [{"name": name, "label": LIST_LABELS.get(name, name), "count": _list_size(path)}
+            "own": len(own), "added": employers.added(own),
+            "choices": [{"name": name, "label": LIST_LABELS.get(name, name), "count": _list_size(path)}
                                          for name, path in lists.items()],
             "place_ideas": PLACE_IDEAS, "title_ideas": TITLE_IDEAS}
 
@@ -2937,15 +2947,16 @@ async def _send(client: httpx.AsyncClient, method: str, url: str, **kw: Any) -> 
     """The request, tried up to three times while the site reports a passing problem
     (Workday answers the odd search with a 502), after the wait the site asks for when it
     names one (a 429's Retry-After); one that asks for longer than a search waits is its answer."""
-    for attempt in range(3):
+    tries = 1 if ONE_TRY.get() else 3
+    for attempt in range(tries):
         wait = RETRY_DELAY * 2 ** attempt
         try:
             r = await client.request(method, url, **kw)
         except httpx.TransportError:
-            if attempt == 2:
+            if attempt == tries - 1:
                 raise
         else:
-            if r.status_code not in RETRY_STATUS or attempt == 2:
+            if r.status_code not in RETRY_STATUS or attempt == tries - 1:
                 return r
             asked = _retry_after(r)
             if asked is not None and asked > RETRY_AFTER_MOST:
@@ -2971,10 +2982,13 @@ def _raise_for(r: httpx.Response, url: str) -> None:
                                               or r.url.host.split(".")[0].lower() in _DOWN_HOSTS):
         raise SearchError(f"{asked} is down for maintenance (it sends searches to "
                           f"{r.url.host}{r.url.path}); try again in a few hours")
+    if r.headers.get("cf-mitigated"):  # (a Cloudflare challenge, whatever its status: the site turned the search away)
+        raise SearchError(f"{asked} turned the search away (a challenge page)", status=403)
     if r.status_code >= 400:
         wait = _retry_after(r) if r.status_code in RETRY_STATUS else None
         raise SearchError(f"HTTP {r.status_code} from {url.split('?')[0]}"
-                          + (f" (it asks to be left {round(wait)} s before the next try)" if wait else ""))
+                          + (f" (it asks to be left {round(wait)} s before the next try)" if wait else ""),
+                          status=r.status_code)
 
 
 def _json(r: httpx.Response, url: str) -> Any:
