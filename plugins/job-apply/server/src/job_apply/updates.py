@@ -62,6 +62,8 @@ CHECKSUM = INSTALLER + ".sha256"
 MAX_DOWNLOAD = 300 * 1024 * 1024  # bytes: an installer bigger than this is refused
 MAX_SMALL = 1024 * 1024  # bytes: the Release's answer, plugin.json, the checksum file
 MAX_REDIRECTS = 5
+DATA_TAG, DATA_ARCHIVE = "data-pack", "job-apply-data.zip"  # (datapack's: plain strings here, no import cycle)
+DATA_CHECKSUM = DATA_ARCHIVE + ".sha256"
 # Inno Setup's: progress window and errors shown, its Cancel button gone (an update stopped part-way through copying
 # could leave a copy that won't open), for the person alone (never an administrator), no restart, and the desk opened
 # again afterwards (JobDeskSetup.iss: Relaunch). /LOG= follows, with a path under `updates`
@@ -133,6 +135,15 @@ def download_url(version: str, name: str) -> str | None:
     return f"https://github.com/{repo[0]}/{repo[1]}/releases/download/{TAG_PREFIX}{version}/{name}"
 
 
+def data_url(name: str) -> str | None:
+    """A file of the `data-pack` Release (list updates), from the installed plugin.json's repository; only the
+    archive and its checksum, nothing the network answered."""
+    repo = repository()
+    if repo is None or name not in (DATA_ARCHIVE, DATA_CHECKSUM):
+        return None
+    return f"https://github.com/{repo[0]}/{repo[1]}/releases/download/{DATA_TAG}/{name}"
+
+
 def notes_url(version: str | None) -> str | None:
     """A version's Release page (the card's "What's new"), from the installed plugin.json's repository and the tag
     built from `version` alone: nothing of what the network answered but the version's own digits."""
@@ -192,6 +203,49 @@ def _no_window() -> dict[str, Any]:
     return {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)} if sys.platform == "win32" else {}
 
 
+async def fetch(client: httpx.AsyncClient, url: str, limit: int, take: Callable[[bytes], None]) -> None:
+    """GET `url` over https, following redirects only to https, handing each piece to `take`; past `limit` bytes
+    (said ahead, or as it streams) it stops. Raises UpdateFailed(NOT_DOWNLOADED) on anything else the network does
+    (what `take` raises goes on as it is: saving isn't the network's)."""
+    for _ in range(MAX_REDIRECTS + 1):
+        if urlsplit(url).scheme != "https":
+            raise UpdateFailed(NOT_DOWNLOADED)
+        try:
+            async with client.stream("GET", url) as response:
+                if response.is_redirect:
+                    url = urljoin(url, response.headers.get("location", ""))
+                    continue
+                if response.status_code != 200:
+                    raise UpdateFailed(NOT_DOWNLOADED)
+                said = response.headers.get("content-length", "")
+                if said.isdigit() and int(said) > limit:
+                    raise UpdateFailed(NOT_DOWNLOADED)
+                got = 0
+                async for piece in response.aiter_bytes():
+                    got += len(piece)
+                    if got > limit:
+                        raise UpdateFailed(NOT_DOWNLOADED)
+                    take(piece)
+                return
+        except (httpx.HTTPError, OSError) as e:  # (offline, refused, reset, timed out)
+            raise UpdateFailed(NOT_DOWNLOADED) from e
+    raise UpdateFailed(NOT_DOWNLOADED)
+
+
+async def read(client: httpx.AsyncClient, url: str, limit: int) -> bytes:
+    body = bytearray()
+    await fetch(client, url, limit, body.extend)
+    return bytes(body)
+
+
+def client(transport: httpx.AsyncBaseTransport | None = None) -> httpx.AsyncClient:
+    """The client every look and download uses: TLS checked as httpx does, redirects followed by `fetch` alone."""
+    options: dict[str, Any] = {"timeout": 30, "follow_redirects": False}
+    if transport is not None:
+        options["transport"] = transport
+    return httpx.AsyncClient(**options)
+
+
 class UpdateCheck:
     """The newest published version, as last read, and the update under way. `transport` (httpx), `popen` (starting
     the installer) and `run` (Claude's two commands) are the network's and the computer's: tests hand in their own."""
@@ -231,11 +285,7 @@ class UpdateCheck:
         return self.progress in UNDER_WAY
 
     def _client(self) -> httpx.AsyncClient:
-        # (redirects followed by _fetch alone, to https only; TLS checked, as httpx does unless told not to)
-        options: dict[str, Any] = {"timeout": 30, "follow_redirects": False}
-        if self.transport is not None:
-            options["transport"] = self.transport
-        return httpx.AsyncClient(**options)
+        return client(self.transport)
 
     async def refresh(self, standalone: bool = False, now: bool = False) -> None:
         """Look for a newer version: by itself every CHECK_EVERY, or `now` (the page's Check now), though never more
@@ -284,37 +334,10 @@ class UpdateCheck:
 
     # ------------------------------------------------------------ downloads
     async def _fetch(self, client: httpx.AsyncClient, url: str, limit: int, take: Callable[[bytes], None]) -> None:
-        """GET `url` over https, following redirects only to https, handing each piece to `take`; past `limit` bytes
-        (said ahead, or as it streams) it stops. Raises UpdateFailed(NOT_DOWNLOADED) on anything else the network does
-        (what `take` raises goes on as it is: saving isn't the network's)."""
-        for _ in range(MAX_REDIRECTS + 1):
-            if urlsplit(url).scheme != "https":
-                raise UpdateFailed(NOT_DOWNLOADED)
-            try:
-                async with client.stream("GET", url) as response:
-                    if response.is_redirect:
-                        url = urljoin(url, response.headers.get("location", ""))
-                        continue
-                    if response.status_code != 200:
-                        raise UpdateFailed(NOT_DOWNLOADED)
-                    said = response.headers.get("content-length", "")
-                    if said.isdigit() and int(said) > limit:
-                        raise UpdateFailed(NOT_DOWNLOADED)
-                    got = 0
-                    async for piece in response.aiter_bytes():
-                        got += len(piece)
-                        if got > limit:
-                            raise UpdateFailed(NOT_DOWNLOADED)
-                        take(piece)
-                    return
-            except (httpx.HTTPError, OSError) as e:  # (offline, refused, reset, timed out)
-                raise UpdateFailed(NOT_DOWNLOADED) from e
-        raise UpdateFailed(NOT_DOWNLOADED)
+        await fetch(client, url, limit, take)
 
     async def _read(self, client: httpx.AsyncClient, url: str, limit: int) -> bytes:
-        body = bytearray()
-        await self._fetch(client, url, limit, body.extend)
-        return bytes(body)
+        return await read(client, url, limit)
 
     # ------------------------------------------------------------ the Update button
     def why_not(self, standalone: bool, filling: bool) -> str | None:
