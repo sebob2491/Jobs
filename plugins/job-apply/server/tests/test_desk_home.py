@@ -2,11 +2,13 @@
 Each test opens the real page in a browser. Made-up employers only: the repo is public."""
 
 import copy
+import json
 import time
 
 import pytest
-from conftest import browser_available, open_desk, person_browser, run
+from conftest import browser_available, open_desk, person_browser, press_menu, run
 from test_desk import _stopped_desk
+from test_desk_cards import _state
 
 from job_apply.desk import Desk
 
@@ -72,9 +74,12 @@ def test_each_list_holds_exactly_its_states_and_the_title_counts_the_first_two(s
                     "finished-h": "Done this visit"}, said
 
 
-def test_empty_lists_say_so_or_hide(srv, job_apply_home):
+def test_empty_lists_say_so_or_hide(srv, job_apply_home, monkeypatch):
     """C2's empty cards: Needs you says "Nothing needs you right now." (the old idle card's id), Ready to submit and
-    Done this visit are hidden, and Working on says what to do, with a link to Openings. The old counts are gone."""
+    Done this visit are hidden, and Working on says what to do, with a link to Openings. The old counts are gone.
+    (With one application sent: a desk with none and nothing begun is a first run, and shows Getting started alone.)"""
+    state = Desk.state
+    monkeypatch.setattr(Desk, "state", lambda self: {**state(self), "applications": [_app(1, "2026-11-02T16:00:00+00:00")]})  # noqa: E501
     desk, _ = _stopped_desk(srv, {})
 
     async def go():
@@ -294,7 +299,7 @@ def test_going_through_them_one_job_at_a_time(srv, job_apply_home):
                 await page.wait_for_function(_NOW_IS, arg="Stuck")
                 seen["stuck"] = await page.evaluate(_PASS)
                 await page.click("#needs-pass [data-act=pass-next]")  # (only the bot check left: the bot round)
-                await page.wait_for_selector("#notices [data-act=bot-next]")
+                await page.wait_for_selector("#waits [data-act=bot-next]")
                 for _ in range(40):
                     if rounds:
                         break
@@ -698,7 +703,7 @@ def test_the_profile_notices_and_the_tailoring_banner_name_claude_only_inside_cl
                             "#notices .notice.bad button", "(bs) => bs.map((b) => [b.innerText, b.dataset.act])"),
                         "gaps": " ".join((await page.inner_text("#notices .notice.info > span")).split()),
                         "banners": [" ".join(t.split())
-                                    for t in await page.locator("#notices .waiting").all_inner_texts()]}
+                                    for t in await page.locator("#waits .waiting").all_inner_texts()]}
                 await browser.close()
                 return seen
         finally:
@@ -720,3 +725,192 @@ def test_the_profile_notices_and_the_tailoring_banner_name_claude_only_inside_cl
     tailoring = ("2 jobs waiting for a tailored resume. In your chat with Claude, say “tailor my resumes”. Each job "
                  "carries on as soon as its resume is ready.")
     assert seen["banners"] == ([] if standalone else [tailoring]), seen
+
+
+# ------------------------------------------------------------------ C2 of the Dec 2026 round: Needs you first
+def _canned_desk(srv, monkeypatch, state: dict):
+    """A desk that answers with `state` (a saved one from tests/fixtures/desk, as test_desk_cards draws it)."""
+    monkeypatch.setattr(Desk, "state", lambda self: copy.deepcopy(state))
+    desk = Desk(srv)
+    desk.applier.start = lambda: None
+    return desk
+
+
+def _on_canned_page(desk, at, body, storage: dict | None = None):
+    """Opens the page at `at` (the browser's storage set first, when given) and runs `await body(page)` there."""
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page(viewport={"width": 1280, "height": 900})
+                if storage:
+                    await page.add_init_script(f"""(() => {{ try {{ for (const [k, v] of Object.entries({json.dumps(storage)}))
+                        localStorage.setItem(k, v); }} catch (e) {{}} }})()""")  # noqa: E501
+                await open_desk(page, desk, at)
+                await page.wait_for_selector("#plugin-version:not(:empty)")
+                out = await body(page)
+                await browser.close()
+                return out
+        finally:
+            await desk.stop()
+    return run(go())
+
+
+def test_home_puts_what_waits_in_one_strip_above_needs_you(srv, job_apply_home, monkeypatch):
+    """C2: the four yellow lines (the job holding the queue, bot checks, applications to send, resumes to tailor) are
+    one strip, #waits, between the tiles and Needs you, in that order; #notices holds none of them. Every button
+    keeps the action it had."""
+    desk = _canned_desk(srv, monkeypatch, _state("state-stops.json"))
+
+    async def body(page):
+        await page.wait_for_selector("#waits .waiting")
+        return await page.evaluate("""() => {
+            const waits = document.getElementById('waits'), tiles = document.getElementById('tiles');
+            const cols = document.getElementById('home-cols'), needs = document.getElementById('needs-h');
+            return {notices: document.querySelectorAll('#notices .waiting').length,
+              lines: [...waits.querySelectorAll('.waiting')].map((p) => ({
+                text: p.innerText.replace(/\\s+/g, ' ').trim(),
+                acts: [...p.querySelectorAll('button')].map((b) => b.dataset.act || b.dataset.jobAct)})),
+              order: [!!(tiles.compareDocumentPosition(waits) & Node.DOCUMENT_POSITION_FOLLOWING),
+                      !!(waits.compareDocumentPosition(cols) & Node.DOCUMENT_POSITION_FOLLOWING)],
+              above: waits.getBoundingClientRect().bottom <= needs.getBoundingClientRect().top};
+        }""")
+
+    seen = _on_canned_page(desk, "home", body)
+    assert seen["notices"] == 0, seen
+    starts = [line["text"].split(":")[0] if i == 0 else line["text"].split(".")[0] for i, line in enumerate(seen["lines"])]  # noqa: E501
+    assert starts[0] == "Waiting for you in the desk's browser window" and starts[1] == "1 bot check to solve", seen
+    assert "ready for your Submit" in starts[2] and starts[3] == "1 job waiting for a tailored resume", seen
+    assert [line["acts"] for line in seen["lines"]] == [["show"], ["bot-round", "alerts"], ["review-round"], []], seen
+    assert seen["order"] == [True, True] and seen["above"], seen
+
+
+def test_away_from_home_one_line_says_what_waits(srv, job_apply_home, monkeypatch):
+    """C2: on any other page the strip is one yellow notice: the job holding the queue, with a link to Home; with no
+    job holding it, how many jobs wait."""
+    state = _state("state-stops.json")
+
+    async def read(page):
+        await page.wait_for_selector("#notices .waiting")
+        return await page.evaluate("""() => ({
+            lines: [...document.querySelectorAll('#notices .waiting')]
+              .map((p) => p.innerText.replace(/\\s+/g, ' ').trim()),
+            href: (document.querySelector('#notices .waiting a') || document.body).getAttribute('href'),
+            strip: document.getElementById('waits').hidden || !document.getElementById('waits').getClientRects().length,
+            count: document.getElementById('nav-home').innerText.replace(/\\D+/g, '')})""")
+
+    for at in ("openings", "settings/applying"):
+        seen = _on_canned_page(_canned_desk(srv, monkeypatch, state), at, read)
+        assert len(seen["lines"]) == 1 and seen["lines"][0].startswith("Waiting for you in the desk's browser window"), seen  # noqa: E501
+        assert seen["lines"][0].endswith("Go to Home") and seen["href"] == "#home" and seen["strip"], seen
+    free = copy.deepcopy(state)
+    for row in [*free["listings"], *free["others"]]:
+        if row.get("run"):
+            row["run"]["blocking"] = False
+    seen = _on_canned_page(_canned_desk(srv, monkeypatch, free), "openings", read)
+    assert seen["lines"] == [f"{seen['count']} jobs wait for you. Go to Home"] and int(seen["count"]) > 1, seen
+
+
+def test_a_round_keeps_its_line_on_every_page(srv, job_apply_home, monkeypatch):
+    """C2: with the review round on, its "Reviewing ..." line, with Next and Stop, is the notice on every page."""
+    desk = _canned_desk(srv, monkeypatch, _state("state-stops.json"))
+
+    async def body(page):
+        await page.route("**/api/job/*/round", lambda route: route.fulfill(
+            status=200, content_type="application/json", body="{}"))
+        await page.click("#waits [data-act=review-round]")
+        await press_menu(page, "openings")
+        await page.wait_for_selector("#notices [data-act=review-stop]")
+        return await page.evaluate("""() => ({
+            lines: [...document.querySelectorAll('#notices .waiting')]
+              .map((p) => p.innerText.replace(/\\s+/g, ' ').trim()),
+            acts: [...document.querySelectorAll('#notices .waiting button')].map((b) => b.dataset.act)})""")
+
+    seen = _on_canned_page(desk, "home", body)
+    assert len(seen["lines"]) == 1 and seen["lines"][0].startswith("Reviewing "), seen
+    assert "review-next" in seen["acts"] and "review-stop" in seen["acts"], seen
+
+
+def test_fewer_stops_shows_on_home_only(srv, job_apply_home, monkeypatch):
+    """C2: the Fewer stops tip is Home's alone, whichever of its two forms the profile's gaps give."""
+    state = _state("state-stops.json")
+    assert state["profile"]["gaps"], "the saved state has gaps"
+
+    async def read(page):
+        await page.wait_for_timeout(500)  # (a draw or two)
+        return await page.inner_text("#notices")
+
+    home = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", read)
+    away = _on_canned_page(_canned_desk(srv, monkeypatch, state), "openings", read)
+    assert "Fewer stops" in home and "Fewer stops" not in away, (home, away)
+    other = copy.deepcopy(state)
+    other["profile"]["gaps"] = ["personal.phone"]
+    home = _on_canned_page(_canned_desk(srv, monkeypatch, other), "home", read)
+    away = _on_canned_page(_canned_desk(srv, monkeypatch, other), "openings", read)
+    assert "Fewer stops" in home and "Fewer stops" not in away, (home, away)
+
+
+def test_getting_started_folds_while_jobs_wait_and_remembers_the_persons_choice(srv, job_apply_home, monkeypatch):
+    """C2: with anything waiting, Getting started is one line ("4 setup steps left." and Show); Show opens it and
+    the choice is kept in this browser ("desk-start-fold"); with nothing waiting it is open, with no fold button."""
+    read = """() => ({left: document.getElementById('start-left').innerText,
+        leftShown: !document.getElementById('start-left').hidden,
+        button: document.getElementById('start-fold').hidden ? null : document.getElementById('start-fold').innerText,
+        expanded: document.getElementById('start-fold').getAttribute('aria-expanded'),
+        lines: !document.getElementById('start-lines').hidden
+          && document.getElementById('start-lines').getClientRects().length > 0,
+        count: !document.getElementById('start-count').hidden})"""
+    desk = _canned_desk(srv, monkeypatch, _state("state-stops.json"))
+
+    async def body(page):
+        seen = {"load": await page.evaluate(read)}
+        await page.click("#start-fold")
+        seen["shown"] = await page.evaluate(read)
+        await page.reload()
+        await page.wait_for_selector("#plugin-version:not(:empty)")
+        seen["reload open"] = await page.evaluate(read)
+        await page.click("#start-fold")
+        await page.reload()
+        await page.wait_for_selector("#plugin-version:not(:empty)")
+        seen["reload folded"] = await page.evaluate(read)
+        seen["stored"] = await page.evaluate("() => localStorage.getItem('desk-start-fold')")
+        return seen
+
+    seen = _on_canned_page(desk, "home", body)
+    assert seen["load"] == {"left": "4 setup steps left.", "leftShown": True, "button": "Show", "expanded": "false",
+                            "lines": False, "count": False}, seen
+    assert seen["shown"]["button"] == "Show less" and seen["shown"]["expanded"] == "true", seen
+    assert seen["shown"]["lines"] and seen["shown"]["count"] and not seen["shown"]["leftShown"], seen
+    assert seen["reload open"]["button"] == "Show less" and seen["reload open"]["lines"], seen
+    assert seen["reload folded"]["button"] == "Show" and not seen["reload folded"]["lines"], seen
+    assert seen["stored"] == "folded", seen
+    quiet = _on_canned_page(_canned_desk(srv, monkeypatch, _state("state-openings.json")), "home",
+                            lambda page: page.evaluate(read))
+    assert quiet["button"] is None and quiet["lines"] and quiet["count"] and not quiet["leftShown"], quiet
+
+
+def test_a_first_run_shows_only_getting_started(srv, job_apply_home, monkeypatch):
+    """C2: with no job tried and no application, Home is Getting started alone (no tiles, no lists), its first line not
+    done is the one primary button, and Hide this brings the tiles and lists back."""
+    state = _state("state-openings.json")
+    for row in state["listings"]:
+        row.pop("run", None)
+    state["others"], state["applications"] = [], []
+
+    async def body(page):
+        await page.wait_for_selector("#start-lines .item")
+        seen = {"hidden": await page.evaluate("""() => [document.getElementById('tiles').getClientRects().length,
+            document.getElementById('home-cols').getClientRects().length]"""),
+                "primary": await page.eval_on_selector_all("#start-lines .btn.primary",
+                                                           "(bs) => bs.map((b) => b.closest('.item').querySelector('.t').innerText)"),  # noqa: E501
+                "first": await page.eval_on_selector_all("#start-lines .item:not(.done) .t", "(ts) => ts[0].innerText")}
+        await page.click("[data-act=dismiss][data-tip=checklist]")
+        await page.wait_for_function("() => document.getElementById('tiles').getClientRects().length > 0")
+        seen["after"] = await page.evaluate("""() => [document.getElementById('tiles').getClientRects().length > 0,
+            document.getElementById('home-cols').getClientRects().length > 0]""")
+        return seen
+
+    seen = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body)
+    assert seen["hidden"] == [0, 0], seen
+    assert seen["primary"] == [seen["first"]], seen
+    assert seen["after"] == [True, True], seen

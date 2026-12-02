@@ -566,6 +566,9 @@ button.score:hover { box-shadow: 0 0 0 2px var(--control-line); }
 /* Getting started (C6): a line each, ticked or an empty circle; a line done is dimmed and has no button */
 #start .card-head button.link { font-size: 13px; color: var(--muted); }
 #start .item.done { opacity: .6; }
+#start.folded .card-head { border-bottom: 0; }
+/* what waits for the person (C2): the yellow lines, one under another, between the tiles and Needs you */
+.waits { display: flex; flex-direction: column; gap: 8px; }
 /* Home's four tiles (C5): a number with a line under it and an icon at the right; one that waits on the person, marked */
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .tile { padding: 15px 18px 14px; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;
@@ -907,10 +910,11 @@ body.stopped > :not(#stopped) { display: none; }
            left, what the desk is working on and this week at the right -->
       <div class="page" data-pages="home">
         <section class="card" id="start" aria-labelledby="start-h" hidden>
-          <div class="card-head"><h2 id="start-h">Getting started</h2><span class="pill" id="start-count"></span><span class="grow"></span><button class="link" data-act="dismiss" data-tip="checklist">Hide this</button></div>
+          <div class="card-head"><h2 id="start-h">Getting started</h2><span class="pill" id="start-count"></span><span id="start-left" class="small" hidden></span><span class="grow"></span><button class="link" id="start-fold" data-act="start-fold" aria-controls="start-lines" aria-expanded="true" hidden>Show less</button><button class="link" data-act="dismiss" data-tip="checklist">Hide this</button></div>
           <div id="start-lines"></div>
         </section>
         <div class="tiles" id="tiles"></div>
+        <section class="waits" id="waits" aria-label="Waiting for you" hidden></section>
         <div class="cols" id="home-cols">
           <div class="stack">
             <section class="card" aria-labelledby="needs-h">
@@ -3274,7 +3278,7 @@ const pwSaid = () => { const pws = Object.values(state.passwords || {}); return 
 
 // Getting started (C6), at the top of Home: seven lines, each done by its rule, until lines 1, 2, 6 and 7 are done
 // (then gone for good, kept as Hide this keeps it) or Hide this is pressed
-const START_TIP = "checklist", OWN_PASSWORDS = new Set(["email", "anthropic"]);
+const START_TIP = "checklist", START_FOLD = "desk-start-fold", OWN_PASSWORDS = new Set(["email", "anthropic"]);
 function startLines() {
   const p = state.profile || {}, area = state.area || {}, pws = state.passwords || {}, sr = state.search || {};
   // (to the Settings panel that holds them: the job systems' passwords are under Accounts and passwords, the inbox's
@@ -3307,14 +3311,33 @@ function renderStart() {
   const lines = startLines();
   if ([0, 1, 5, 6].every((i) => lines[i].done) && !dismissed().has(START_TIP)) dismiss(START_TIP);
   const away = dismissed().has(START_TIP);
+  // a first run (nothing tried yet, Getting started not put away): Getting started alone on Home
+  const first = !allRuns().length && !(state.applications || []).length && !away;
+  $("tiles").hidden = first;
+  $("home-cols").hidden = first;
   $("start").hidden = away;
   if (away) return;
+  // folded to one line while anything waits (or as the person left it: kept in this browser, "open" or "folded")
+  const left = lines.filter((l) => !l.done).length, busy = waitingOnYou() > 0;
+  let choice = "";
+  try { choice = localStorage.getItem(START_FOLD) || ""; } catch (e) {}
+  const folded = choice === "open" || choice === "folded" ? choice === "folded" : busy;
+  $("start").classList.toggle("folded", folded);
+  $("start-lines").hidden = folded;
+  $("start-count").hidden = folded;
+  $("start-left").hidden = !folded;
+  $("start-left").textContent = `${left} setup step${left === 1 ? "" : "s"} left.`;
+  const fold = $("start-fold");
+  fold.hidden = !(busy || choice);
+  fold.textContent = folded ? "Show" : "Show less";
+  fold.setAttribute("aria-expanded", String(!folded));
   $("start-count").textContent = `${lines.filter((l) => l.done).length} of ${lines.length} done`;
-  const html = lines.map((l) => `<div class="item${l.done ? " done" : ""}">
+  const firstUndone = first ? lines.findIndex((l) => !l.done) : -1;
+  const html = lines.map((l, i) => `<div class="item${l.done ? " done" : ""}">
     <span class="itico ${l.done ? "green" : "gray"}" role="img" aria-label="${l.done ? "Done" : "Not done yet"}"><svg class="ico" aria-hidden="true"><use href="#${l.done ? "i-checkc" : "i-ring"}"/></svg></span>
     <div><p class="t">${l.name}</p><p class="s">${esc(l.said)}</p></div>
-    <div class="acts">${l.done ? "" : l.act ? `<button class="btn sm" data-act="${l.act}">${l.button}</button>`
-      : `<a class="btn sm" href="${l.href}">${l.button}</a>`}</div></div>`).join("");
+    <div class="acts">${l.done ? "" : l.act ? `<button class="btn sm${i === firstUndone ? " primary" : ""}" data-act="${l.act}">${l.button}</button>`
+      : `<a class="btn sm${i === firstUndone ? " primary" : ""}" href="${l.href}">${l.button}</a>`}</div></div>`).join("");
   if ($("start-lines").dataset.html !== html) { $("start-lines").innerHTML = html; $("start-lines").dataset.html = html; }
 }
 
@@ -3759,6 +3782,40 @@ const NARROW = matchMedia("(max-width: 1023.98px)"), PAUSE_TITLE = $("pause-btn"
 NARROW.addEventListener("change", () => { if (state) renderHeader(); });
 
 // The top bar's controls, the cards' switches, the queue's two buttons and the notices (the old header's: its name stays)
+// What waits for the person, in one yellow strip above Needs you on Home (C2): the job holding the queue, the bot
+// checks (and their round), the applications to send (and their round), the resumes waiting to be tailored. Returns
+// the lines (renderHeader says them in one notice on any other page)
+function renderWaits() {
+  const s = state.settings, lines = [];
+  const waiting = allRuns().find((r) => r.blocking && !reading(r));
+  if (waiting) lines.push({key: "queue", html: `<strong>Waiting for you in the desk's browser window:</strong>
+    <span>${esc(waiting.title)} (${esc(waiting.company)}). The other jobs wait until it's done, or until nothing happens in it for 5 minutes.</span>
+    <button data-job="${waiting.job_id}" data-job-act="show">Show me</button>`});
+  // Bot checks wait in their tabs while the queue goes on: one banner, and a round that takes the person to each
+  const checks = botChecks();
+  if (checks.length) lines.push({key: "bot", html: `<strong>${checks.length} bot check${checks.length === 1 ? "" : "s"} to solve.</strong>
+    <span>${botRound ? "Solve the one in the desk's browser window; the next comes up by itself (Next leaves this one for later). No other job starts meanwhile." : "The other jobs carry on meanwhile. Solve them in one go when you're ready; each job carries on by itself after."}</span>
+    ${botRound ? `<button data-act="bot-next">Next</button> <button data-act="bot-stop">Stop</button>` : `<button class="primary" data-act="bot-round">Solve them</button>`}
+    ${alertsOn() || !("Notification" in window) ? "" : `<button class="link" data-act="alerts">Alert me when one comes up</button>`}`});
+  // Applications filled to the person's Submit: one banner, and a round that brings each review page up in turn
+  const toSend = reviewWaiting();
+  const shownJob = reviewRound ? toSend.find((r) => r.job_id === reviewShown) : null;
+  if (!botRound && !s.troubleshoot && (toSend.length || reviewRound)) lines.push({key: "review", html: reviewRound && shownJob
+    ? `<strong>Reviewing ${esc(shownJob.title)} (${esc(shownJob.company)}).</strong>
+       <span>${shownJob.retry_held ? HELD_SAYS + " " : ""}${shownJob.need === "captcha" && shownJob.status !== "ready" ? "Tick its CAPTCHA in the desk's browser window and check the page, then send it, or leave it for later." : shownJob.status === "ready" ? "Check the page in the desk's browser window, then send it, or leave it for later." : shownJob.need === "check_submit" ? "Its Submit was pressed and no confirmation showed, so it may have gone in: check the page in the desk's browser window, or your email, first. If it went in, press I submitted it myself here; if not, leave it for later and see its card under Needs you." : "This site's Submit is yours: check the page in the desk's browser window, press it there, then press I submitted it myself here."} ${toSend.length - 1} more after this one. No other job starts meanwhile.</span>
+       ${sendable(shownJob) ? `<button class="primary" data-act="review-submit" data-review="${shownJob.job_id}">Submit this one</button>` : ""}
+       <button class="${sendable(shownJob) ? "" : "primary"}" data-act="review-applied" data-review="${shownJob.job_id}">I submitted it myself</button>
+       <button data-act="review-next">Next</button> <button data-act="review-stop">Stop</button>`
+    : `<strong>${roundSaid(toSend)}.</strong>
+       <span>Go through them one by one: each review page comes up in the desk's browser window to check${toSend.some((r) => r.need !== "check_submit") ? " before you send it" : ""}.</span>
+       <button class="primary" data-act="review-round">Review them</button>`});
+  // (a desk without Claude never holds a job for a resume, C7: the banner is never shown there)
+  if (state.tailoring && !state.standalone) lines.push({key: "tailor", html: `<strong>${state.tailoring} job${state.tailoring === 1 ? "" : "s"} waiting for a tailored resume.</strong>
+    <span>In your chat with Claude, say \u201ctailor my resumes\u201d. Each job carries on as soon as its resume is ready.</span>`});
+  patch($("waits"), lines.map((l) => ({key: l.key, html: `<p class="waiting">${l.html}</p>`})));
+  $("waits").hidden = !lines.length;
+  return lines;
+}
 function renderHeader() {
   const p = state.profile, s = state.settings;
   const mode = s.dry_run ? ["Practice mode: nothing is sent", "warn"] : s.troubleshoot ? ["Troubleshooting: nothing submitted", "warn"] : state.settings.auto_submit ? ["Submits for you", "bad"] : ["You press Submit", "good"];
@@ -3853,29 +3910,17 @@ function renderHeader() {
     : s.cover_letters_approved ? `On: Claude writes one for each job, with ${writer}.`
     : `On: Claude writes one for each job, with ${writer}; the first waits for your OK.`;
   const notes = [];
-  const waiting = allRuns().find((r) => r.blocking && !reading(r));
-  // what to do is in its Needs you card; here, only which job the queue is waiting on
-  if (waiting) notes.push({cls: "waiting", html: `<strong>Waiting for you in the desk's browser window:</strong>
-    <span>${esc(waiting.title)} (${esc(waiting.company)}). The other jobs wait until it's done, or until nothing happens in it for 5 minutes; what to do is under Needs you.</span>
-    <button data-job="${waiting.job_id}" data-job-act="show">Show me</button>`});
-  // Bot checks wait in their tabs while the queue goes on: one banner, and a round that takes the person to each
-  const checks = botChecks();
-  if (checks.length) notes.push({cls: "waiting", html: `<strong>${checks.length} bot check${checks.length === 1 ? "" : "s"} to solve.</strong>
-    <span>${botRound ? "Solve the one in the desk's browser window; the next comes up by itself (Next leaves this one for later). No other job starts meanwhile." : "The other jobs carry on meanwhile. Solve them in one go when you're ready; each job carries on by itself after."}</span>
-    ${botRound ? `<button data-act="bot-next">Next</button> <button data-act="bot-stop">Stop</button>` : `<button class="primary" data-act="bot-round">Solve them</button>`}
-    ${alertsOn() || !("Notification" in window) ? "" : `<button class="link" data-act="alerts">Alert me when one comes up</button>`}`});
-  // Applications filled to the person's Submit: one banner, and a round that brings each review page up in turn
-  const toSend = reviewWaiting();
-  const shownJob = reviewRound ? toSend.find((r) => r.job_id === reviewShown) : null;
-  if (!botRound && !s.troubleshoot && (toSend.length || reviewRound)) notes.push({cls: "waiting", html: reviewRound && shownJob
-    ? `<strong>Reviewing ${esc(shownJob.title)} (${esc(shownJob.company)}).</strong>
-       <span>${shownJob.retry_held ? HELD_SAYS + " " : ""}${shownJob.need === "captcha" && shownJob.status !== "ready" ? "Tick its CAPTCHA in the desk's browser window and check the page, then send it, or leave it for later." : shownJob.status === "ready" ? "Check the page in the desk's browser window, then send it, or leave it for later." : shownJob.need === "check_submit" ? "Its Submit was pressed and no confirmation showed, so it may have gone in: check the page in the desk's browser window, or your email, first. If it went in, press I submitted it myself here; if not, leave it for later and see its card under Needs you." : "This site's Submit is yours: check the page in the desk's browser window, press it there, then press I submitted it myself here."} ${toSend.length - 1} more after this one. No other job starts meanwhile.</span>
-       ${sendable(shownJob) ? `<button class="primary" data-act="review-submit" data-review="${shownJob.job_id}">Submit this one</button>` : ""}
-       <button class="${sendable(shownJob) ? "" : "primary"}" data-act="review-applied" data-review="${shownJob.job_id}">I submitted it myself</button>
-       <button data-act="review-next">Next</button> <button data-act="review-stop">Stop</button>`
-    : `<strong>${roundSaid(toSend)}.</strong>
-       <span>Go through them one by one: each review page comes up in the desk's browser window to check${toSend.some((r) => r.need !== "check_submit") ? " before you send it" : ""}.</span>
-       <button class="primary" data-act="review-round">Review them</button>`});
+  // what waits for the person: one yellow strip above Needs you on Home (renderWaits); on any other page, one line
+  const waits = renderWaits();
+  if (document.body.dataset.page !== "home" && waits.length) {
+    const n = waitingOnYou();
+    const line = botRound ? waits.find((w) => w.key === "bot") : reviewRound ? waits.find((w) => w.key === "review") : null;
+    const queue = waits.find((w) => w.key === "queue");
+    notes.push({cls: "waiting", html: line ? line.html
+      : queue ? `${queue.html} <a href="#home">Go to Home</a>`
+      : n ? `<strong>${n} job${n === 1 ? "" : "s"} wait${n === 1 ? "s" : ""} for you.</strong> <a href="#home">Go to Home</a>`
+      : `${waits[0].html} <a href="#home">Go to Home</a>`});
+  }
   if (s.troubleshoot) notes.push({cls: "notice info", html: `<strong>Troubleshooting is on: no application is submitted.</strong>
     <span>Find jobs searches every list's employers, and only the openings where the desk doesn't go all the way yet show. The desk still makes accounts and fills each step, which the sites keep. Turn it off to apply for real.</span>
     ${TROUBLESHOOT_OFF}`});
@@ -3888,9 +3933,6 @@ function renderHeader() {
       ? ` <button data-act="clear-queue">Clear the queue</button>` : ""}`});
   if (state.queue_note) notes.push(state.queue_note_problem ? {cls: "notice bad", html: problemSaid(esc(state.queue_note))}
     : {cls: "notice info", html: esc(state.queue_note)});
-  // (a desk without Claude never holds a job for a resume, C7: the banner is never shown there)
-  if (state.tailoring && !state.standalone) notes.push({cls: "waiting", html: `<strong>${state.tailoring} job${state.tailoring === 1 ? "" : "s"} waiting for a tailored resume.</strong>
-    <span>In your chat with Claude, say \u201ctailor my resumes\u201d. Each job carries on as soon as its resume is ready.</span>`});
   if (p.missing && p.missing.length) notes.push({cls: "notice bad", html: `<span title="${esc("It still needs " + inWords(p.missing.map(profileField)))}">Problem: your profile is missing ${p.missing.length === 1 ? "1 thing" : `${p.missing.length} things`}.</span> <button class="link" data-act="setup">Finish your profile</button>`});
   // notes waiting to be sent (3 or more): their count alone, and the button that opens them (Help's Notes)
   if ((state.notes || 0) >= 3 && !nudgeAway()) notes.push({cls: "notice info", tip: NOTES_NUDGE, html: `${state.notes}
@@ -3903,7 +3945,7 @@ function renderHeader() {
     const more = others.length ? ` Your profile could also hold ${esc(inWords(others.map(profileField)))}.` : "";
     notes.push(asked.length
       ? {cls: "notice info", tip: "gaps:" + p.gaps.join(","), home: true, html: `Fewer stops: ${n} common question${n === 1 ? " is" : "s are"} not answered yet.${more} <button class="link" data-act="answer-common">Answer them</button>`}
-      : {cls: "notice info", tip: "gaps:" + p.gaps.join(","), html: `Fewer stops: your profile could also hold ${esc(inWords(others.map(profileField)))}.`});
+      : {cls: "notice info", tip: "gaps:" + p.gaps.join(","), home: true, html: `Fewer stops: your profile could also hold ${esc(inWords(others.map(profileField)))}.`});
   }
   // on by default since 0.3.67: said until the profile says either way
   if (s.manage_accounts && !s.manage_accounts_chosen) notes.push({cls: "notice info", tip: "accounts", html: `The desk now handles your job-site
@@ -5312,6 +5354,11 @@ document.addEventListener("click", (e) => {
   if (a === "review-submit" && asShown) act(() => api(`/api/job/${named}/submit`, {}));
   if (a === "review-applied" && asShown) act(() => api(`/api/job/${named}/applied`, {}));
   if ((a === "review-submit" || a === "review-applied") && !asShown) renderHeader();
+  if (a === "start-fold") {
+    const now = $("start-fold").getAttribute("aria-expanded") === "true";  // (open now: the next press folds it)
+    try { localStorage.setItem(START_FOLD, now ? "folded" : "open"); } catch (e) {}
+    renderStart();
+  }
   if (a === "dismiss") { dismiss(t.dataset.tip); renderHeader(); renderStart(); }
   if (a === "report-close") $("report").close();
   if (a === "week") act(async () => { renderWeek(await api("/api/history?days=7")); if (!$("week").open) $("week").showModal(); }, false);

@@ -211,7 +211,7 @@ def test_show_me_brings_the_jobs_tab_up_or_says_its_closed(srv):
 
     async def go():
         async with _desk_page(desk, said) as (page, calls):
-            await page.click(f"#notices .waiting [data-job='{fab}'][data-job-act=show]")
+            await page.click(f"#waits .waiting [data-job='{fab}'][data-job-act=show]")
             await _until(lambda: shown, "Show me reached the desk")
             await page.click(f"#needs [data-job='{litho}'][data-job-act=show]")
             await _until(lambda: said, "the page said the tab is closed")
@@ -268,15 +268,15 @@ def test_stop_ends_the_review_round_and_the_banner_offers_it_again(srv):
 
     async def go():
         async with _desk_page(desk) as (page, calls):
-            await page.click("#notices [data-act=review-round]")
-            await page.wait_for_selector("#notices [data-act=review-stop]")
+            await page.click("#waits [data-act=review-round]")
+            await page.wait_for_selector("#waits [data-act=review-stop]")
             await _until(lambda: shown, "the round brought the first one up")
-            await page.click("#notices [data-act=review-stop]")
-            await page.wait_for_selector("#notices [data-act=review-round]")
+            await page.click("#waits [data-act=review-stop]")
+            await page.wait_for_selector("#waits [data-act=review-round]")
             await _until(lambda: ended, "the desk was told the round ended")
             await page.wait_for_timeout(1700)  # (a refresh: the round doesn't start again by itself)
-            banner = await page.inner_text("#notices .waiting")
-            return calls, banner, await page.locator("#notices [data-act=review-stop]").count()
+            banner = await page.inner_text("#waits .waiting")
+            return calls, banner, await page.locator("#waits [data-act=review-stop]").count()
 
     calls, banner, stops = run(go())
     first = jobs["Example Fab"]  # (the one stopped first)
