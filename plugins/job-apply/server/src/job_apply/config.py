@@ -231,6 +231,8 @@ MANAGE_ACCOUNTS_DEFAULT = True
 ACCEPT_NOTICES_DEFAULT = True
 # And the ranking's "worked before" part, from the person's own outcomes (settings.learn_from_responses)
 LEARN_FROM_RESPONSES_DEFAULT = True
+# And the list updates between versions (settings.data_updates: datapack.py), fetched from the plugin's own Release
+DATA_UPDATES_DEFAULT = True
 
 
 def _on_unless_off(raw: Any, malformed: bool, default: bool) -> bool:
@@ -380,7 +382,7 @@ def _desk_window(raw: Any) -> tuple[str, str]:
 KNOWN_SETTINGS = ("submit_mode", "auto_submit_ats", "browser_channel", "headless", "email_codes", "email_tracking",
                   "accept_cookies", "manage_accounts", "accept_notices", "jobs_at_once", "follow_up_days",
                   "cover_letter_model", "phone_alert_details", "phone_summary_at", "phone_alerts_server",
-                  "learn_from_responses", "desk_window", "similar_model")
+                  "learn_from_responses", "desk_window", "similar_model", "data_updates")
 
 
 @dataclass
@@ -422,6 +424,9 @@ class Settings:
     # may the openings' scores lean on what worked before: the person's own applications' outcomes, kept on this
     # computer (recommend.worked_before; on unless the profile turns it off)
     learn_from_responses: bool = LEARN_FROM_RESPONSES_DEFAULT
+    # may the desk get the employer lists' updates between versions, once a day, from this repository's own `data-pack`
+    # Release (datapack.py; on unless the profile turns it off)
+    data_updates: bool = DATA_UPDATES_DEFAULT
     # how the Job Desk's page opens: "app", in a window of its own (the person's own browser, with no tabs and no
     # address bar: window.py), or "tab", in a tab of their usual browser
     desk_window: str = DESK_WINDOW_DEFAULT
@@ -483,6 +488,7 @@ class Settings:
             phone_alerts_server=phone_server,
             learn_from_responses=_on_unless_off(d.get("learn_from_responses"), malformed,
                                                 LEARN_FROM_RESPONSES_DEFAULT),
+            data_updates=_on_unless_off(d.get("data_updates"), malformed, DATA_UPDATES_DEFAULT),
             desk_window=desk_window,
         )
         if os.environ.get("JOB_APPLY_HEADLESS") == "1":
@@ -1541,11 +1547,59 @@ QUESTION_BANK = PLUGIN_ROOT / "data" / "question_bank.yaml"
 HANDLED = PLUGIN_ROOT / "data" / "desk_handled.yaml"
 
 
-def handled_employers() -> set[str]:
-    """The employers where the desk goes all the way (data/desk_handled.yaml: in the live check, a test applicant
-    reached the review page there), by name in lower case. A file that can't be read names none."""
+# The data files a list-updates pack may hold, and where it is kept under home() (datapack.py's: set here so this module
+# needn't import it)
+PACK_FILES = ("desk_handled.yaml",)
+PACK_FOLDER = "data-pack"
+_PACK_VERSION = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,5}")
+_pack_cache: dict[tuple[str, int, str], Path] = {}
+
+
+def _version_parts(version: Any) -> tuple[int, ...] | None:
+    if not isinstance(version, str) or not _PACK_VERSION.fullmatch(version):
+        return None
+    return tuple(int(p) for p in version.split("."))
+
+
+def data_file(name: str) -> Path:
+    """The data file `name` the desk reads: the one that came with this version (data/<name>), or, for a file of
+    PACK_FILES, the one in the list-updates pack in use (datapack.py) when there is one that is for this version. Always
+    the shipped file with JOB_APPLY_NEVER_SUBMIT=1 (the live check, practice by environment, tests: the nightly
+    measures the code's own data). Never raises."""
+    shipped = PLUGIN_ROOT / "data" / name
+    if never_submit() or name not in PACK_FILES:
+        return shipped
     try:
-        with HANDLED.open(encoding="utf-8") as f:
+        folder = home() / PACK_FOLDER
+        current = folder / "current.json"
+        installed = plugin_version()
+        key = (name, current.stat().st_mtime_ns, installed)
+        if key in _pack_cache:
+            return _pack_cache[key]
+        answer = shipped
+        version = json.loads(current.read_text(encoding="utf-8")).get("version")
+        if _version_parts(version) is not None:
+            manifest = json.loads((folder / version / "manifest.json").read_text(encoding="utf-8"))
+            have, built, needs = (_version_parts(installed), _version_parts(manifest.get("plugin")),
+                                  _version_parts(manifest.get("min_plugin")))
+            path = folder / version / name
+            if (have is not None and built is not None and needs is not None and built >= have and needs <= have
+                    and name in manifest.get("files", {}) and path.is_file()):
+                answer = path
+        if len(_pack_cache) > 64:
+            _pack_cache.clear()
+        _pack_cache[key] = answer
+        return answer
+    except (OSError, ValueError, AttributeError, TypeError):
+        return shipped
+
+
+def handled_employers() -> set[str]:
+    """The employers where the desk goes all the way (data/desk_handled.yaml, or the list-updates pack's newer one: in
+    the live check, a test applicant reached the review page there), by name in lower case. A file that can't be read
+    names none."""
+    try:
+        with data_file("desk_handled.yaml").open(encoding="utf-8") as f:
             names = (yaml.safe_load(f) or {}).get("employers") or []
     except (OSError, yaml.YAMLError, AttributeError):
         return set()

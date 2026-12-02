@@ -41,6 +41,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `doctor.py`: the setup check (`job-apply-doctor`, the `doctor` tool);
   - `updates.py`: whether a newer version is out, and the desk's Update button (the installed copy's download, checksum
     and installer; the plugin copy's two `claude` commands);
+  - `datapack.py`: the list updates between versions (the `data-pack` Release; `scripts/data_pack.py` builds it,
+    `.github/workflows/data-pack.yml` publishes it).
   - `fixtures.py`: the scrubber.
   - `learned.py`: the step buttons learned from the person's presses (`learned.json`).
   - `formseen.py`: hashes of the forms the desk got through at each employer (`formseen.json`), so a desk-side stop can say the
@@ -231,6 +233,8 @@ this file says otherwise, it wins.
 2. Bump `plugins/<plugin>/.claude-plugin/plugin.json`'s `version` for every change people
    would notice. Without a bump, their app doesn't update. If the last full nightly is newer than
    `data/desk_handled.yaml`'s `as_of`, refresh it (`scripts/nightly_summary.py --handled`) in the same PR.
+   A change to `data/desk_handled.yaml` alone reaches people through the data pack within a day of its merge; it needs
+   no version bump.
 3. Open a PR to `main` and fix what a review finds: a read-only review (an agent told not to edit) for a
    change to how the desk fills, clicks or decides; none for tests, docs or the live check's scripts.
    Two or three related fixes go in one version and one PR.
@@ -313,7 +317,14 @@ this file says otherwise, it wins.
     never show the alert channel (Phone alerts has its own Show).
 - **Updating:** the desk's Update button fetches only this repository's own Release (the repository named in the
   installed `plugin.json`; nothing the page or the network's answer says changes where from), over https, and runs the
-  installer only after its SHA-256 matches the Release's checksum file. It runs with the person's own rights, never
+  installer only after its SHA-256 matches the Release's checksum file. The desk's list updates
+  (`settings.data_updates`, on unless the person turns it off) fetch only this repository's own
+  `data-pack` Release (the repository named in the installed `plugin.json`), over https, at most once a day, never in
+  practice mode, with `JOB_APPLY_NEVER_SUBMIT=1`, in a copy run from the source code or while a job is being filled; a
+  pack is used only after its SHA-256 matches the Release's checksum file and every file in it passes the installed
+  code's schema (`datapack.validate`), never goes backwards, and holds only data files (`datapack.FILES`), never code,
+  a job system's domains, `never.py`'s words or anything that decides what the desk agrees to, presses or where a
+  password goes. Turning it off deletes it. It runs with the person's own rights, never
   through a shell, and never while a job is being filled. A plugin copy runs Claude's two update commands and nothing
   else. The routes read nothing from the page.
 - **Settings on the page:** `POST /api/profile/settings` writes only the keys and values in its table (never

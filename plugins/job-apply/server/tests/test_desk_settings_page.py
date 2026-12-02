@@ -1023,3 +1023,47 @@ def test_the_passwords_and_email_codes_words_name_claude_only_where_claude_is(sr
     assert email.startswith("How this works Your email: with an app password for the address in your profile"), email
     assert ("Claude reads it through Gmail" in email) is not standalone, email
     assert "email_codes" not in email, email
+
+
+def test_the_list_updates_switch_is_on_the_about_panel_and_says_the_lists_in_use(srv, monkeypatch):
+    """List updates between versions (datapack.py): its row is under Updates and about with its words, its switch on
+    (the default), and its line says the date of the pack in use ("Lists updated Dec 3.") or, with none, that the lists
+    that came with this version are used. Nothing is ever said of a failed look."""
+    import test_datapack as packs
+
+    from job_apply import config
+
+    monkeypatch.setattr(config, "plugin_version", lambda: packs.HOME_VERSION)
+    desk = _idle_desk(srv)
+    row = """() => ({name: document.getElementById('set-data-name').textContent,
+      said: document.getElementById('set-data-said').textContent,
+      status: document.getElementById('set-data-status').textContent,
+      on: document.getElementById('set-data').checked,
+      panel: document.getElementById('set-data').closest('.spanel').dataset.panel,
+      after: document.getElementById('set-data').closest('section').previousElementSibling.id})"""
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page(viewport={"width": 1280, "height": 900})
+                await open_desk(page, desk, "settings/about")
+                none = await page.evaluate(row)
+                packs.install(packs._pack(day="2026-12-03"))
+                await page.reload()
+                await page.wait_for_function("() => document.body.dataset.panel === 'about'")
+                await page.wait_for_function(
+                    "() => document.getElementById('set-data-status').textContent.includes('updated')")
+                some = await page.evaluate(row)
+                await browser.close()
+                return none, some
+        finally:
+            await desk.stop()
+
+    none, some = run(go())
+    assert none["name"] == "Get list updates between versions" and none["on"] is True and none["panel"] == "about"
+    assert none["said"] == ("The list of employers where the desk goes all the way changes more often than the desk "
+                            "does. With this on, the desk gets the newest list once a day from the same place as its "
+                            "updates. Nothing about you is sent.")
+    assert none["status"] == "Using the lists that came with this version." and none["after"] == "update-card"
+    assert some["status"] == "Lists updated Dec 3."

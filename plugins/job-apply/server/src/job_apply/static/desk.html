@@ -1459,6 +1459,15 @@ body.stopped > :not(#stopped) { display: none; }
                 <div class="acts" id="update-acts"></div>
               </div>
             </section>
+            <!-- (list updates between versions, datapack.py: the switch, and the date of the lists in use; never an error) -->
+            <section class="card" aria-labelledby="set-data-name">
+              <div class="setrow">
+                <div><p class="t" id="set-data-name">Get list updates between versions</p>
+                  <p class="s" id="set-data-said">The list of employers where the desk goes all the way changes more often than the desk does. With this on, the desk gets the newest list once a day from the same place as its updates. Nothing about you is sent.</p>
+                  <p class="s" id="set-data-status"></p></div>
+                <input type="checkbox" class="switch" id="set-data" data-setting="data_updates" aria-labelledby="set-data-name" aria-describedby="set-data-said set-data-status">
+              </div>
+            </section>
             <!-- (D3: where the desk opens, its look (this browser's only), the browser it fills forms in, its folder) -->
             <section class="card" aria-labelledby="panel-about-h">
               <div class="setrow">
@@ -4848,6 +4857,8 @@ function renderSettingsRows() {
     if (document.activeElement !== twin) twin.checked = !!s.auto_submit;
     twin.disabled = !!s.dry_run;
   }
+  const packDay = (state.data_pack || {}).date;  // (the lists in use: a pack's date, or the ones that came with this version)
+  $("set-data-status").textContent = packDay ? `Lists updated ${dayWords(packDay)}.` : "Using the lists that came with this version.";
   $("set-email-tracking-row").hidden = !!state.standalone;  // (only Claude reads the person's email: C7)
   // Email codes: whether the app password is saved (never what it is: the box is never drawn from the state), Test it
   // only with one saved, and Claude's Gmail only inside Claude
