@@ -261,8 +261,8 @@ def test_the_banner_names_the_job_waited_on_and_the_profile_gaps_are_in_words(sr
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.wait_for_selector("#notices .waiting")
-                banner = await page.inner_text("#notices .waiting")
+                await page.wait_for_selector("#waits .waiting")
+                banner = await page.inner_text("#waits .waiting")
                 assert "Field Service Engineer (Example Fab)" in banner and "Sign in on Workday" not in banner, banner
                 assert "Sign in on Workday in the desk's browser window." in await page.inner_text("#needs")
                 # Carry on beside Later: the card may ask for Carry on after a password reset by hand
@@ -504,15 +504,16 @@ def test_a_job_the_desk_tried_again_says_to_check_it_didnt_go_in_where_it_is_sen
                                                      reason="Filled and waiting on the review page.", paused_at=1001.0)
                 await page.wait_for_function("window.__shown.length >= 2", timeout=10000)
                 shown = {n["title"]: n["body"] for n in await page.evaluate("window.__shown")}
-                await page.click("#notices [data-act=review-round]")
+                await press_menu(page, "home")  # (the strip with Review them is Home's: C2)
+                await page.click("#waits [data-act=review-round]")
                 said = {}
                 for _ in range(2):
-                    await page.wait_for_selector("#notices [data-act=review-next]")
-                    text = await page.inner_text("#notices .waiting")
+                    await page.wait_for_selector("#waits [data-act=review-next]")
+                    text = await page.inner_text("#waits .waiting")
                     name = "Example Held" if "Example Held" in text else "Example Plain"
                     said[name] = text
-                    await page.click("#notices [data-act=review-next]")
-                    await page.wait_for_function(f"!document.querySelector('#notices').innerText.includes("
+                    await page.click("#waits [data-act=review-next]")
+                    await page.wait_for_function(f"!document.querySelector('#waits').innerText.includes("
                                                  f"'(' + {name!r} + ')')")
                 await browser.close()
                 return shown, said
@@ -3565,9 +3566,9 @@ def test_the_bot_checks_waiting_are_solved_in_one_round(srv):
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.wait_for_selector("#notices [data-act=bot-round]")
-                assert "2 bot checks to solve" in await page.inner_text("#notices")
-                await page.click("#notices [data-act=bot-round]")
+                await page.wait_for_selector("#waits [data-act=bot-round]")
+                assert "2 bot checks to solve" in await page.inner_text("#waits")
+                await page.click("#waits [data-act=bot-round]")
                 await page.wait_for_function("document.title !== ''")
                 for _ in range(40):
                     if shown:
@@ -3633,26 +3634,26 @@ def test_the_applications_ready_for_the_persons_submit_are_reviewed_in_one_round
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.wait_for_selector("#notices [data-act=review-round]")
-                assert "2 applications ready for your Submit" in await page.inner_text("#notices")
+                await page.wait_for_selector("#waits [data-act=review-round]")
+                assert "2 applications ready for your Submit" in await page.inner_text("#waits")
                 assert not sent and not said  # (nothing sent before the person's press)
-                await page.click("#notices [data-act=review-round]")
-                await page.wait_for_selector("#notices [data-act=review-submit]")
+                await page.click("#waits [data-act=review-round]")
+                await page.wait_for_selector("#waits [data-act=review-submit]")
                 for _ in range(40):
                     if shown:
                         break
                     await page.wait_for_timeout(100)
                 assert shown == [jobs[0]["id"]], shown
-                await page.click("#notices [data-act=review-submit]")
+                await page.click("#waits [data-act=review-submit]")
                 # (its own "I submitted it", the site's last button pressed: the round is on the second)
-                await page.wait_for_selector("#notices :text('Reviewing Technician (Example Litho)')")
+                await page.wait_for_selector("#waits :text('Reviewing Technician (Example Litho)')")
                 # (the desk's focus is awaited after the words show: the review of Oct 15, under load)
                 for _ in range(40):
                     if len(shown) >= 2:
                         break
                     await page.wait_for_timeout(100)
                 assert sent == [jobs[0]["id"]] and shown == [jobs[0]["id"], jobs[1]["id"]], (sent, shown)
-                await page.click("#notices [data-act=review-applied]")
+                await page.click("#waits [data-act=review-applied]")
                 for _ in range(40):
                     if said:
                         break
@@ -3712,16 +3713,16 @@ def test_jobs_stopped_on_a_bot_check_or_captcha_are_marked_and_a_forms_captcha_i
                                                         "ts => ts.map((t) => t.dataset.code)")
                 assert sorted(codes) == ["account_captcha", "bot_check", "captcha", "questions"], codes
                 assert ("1 application ready for your Submit (1 with a CAPTCHA to tick "
-                        "first)" in await page.inner_text("#notices"))
+                        "first)" in await page.inner_text("#waits"))
                 assert not sent
-                await page.click("#notices [data-act=review-round]")
-                await page.wait_for_selector("#notices [data-act=review-submit]")
+                await page.click("#waits [data-act=review-round]")
+                await page.wait_for_selector("#waits [data-act=review-submit]")
                 assert shown == [jobs[2]["id"]], shown
-                assert "Tick its CAPTCHA" in await page.inner_text("#notices")
+                assert "Tick its CAPTCHA" in await page.inner_text("#waits")
                 # (or ticked, and the site's own Submit pressed: theirs to say, on its card and in the round)
-                assert await page.locator("#notices [data-act=review-applied]").count() == 1
+                assert await page.locator("#waits [data-act=review-applied]").count() == 1
                 assert await page.locator(f"#done [data-job='{jobs[2]['id']}'][data-job-act=applied]").count() == 1
-                await page.click("#notices [data-act=review-submit]")
+                await page.click("#waits [data-act=review-submit]")
                 for _ in range(40):
                     if sent:
                         break
@@ -4062,16 +4063,16 @@ def test_a_review_rounds_submit_sends_only_the_application_its_banner_names(srv)
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.click("#notices [data-act=review-round]")
-                await page.wait_for_selector("#notices [data-act=review-submit]")
-                await page.click("#notices [data-act=review-next]")
+                await page.click("#waits [data-act=review-round]")
+                await page.wait_for_selector("#waits [data-act=review-submit]")
+                await page.click("#waits [data-act=review-next]")
                 for _ in range(40):
                     if jobs[2]["id"] in shown:
                         break
                     await page.wait_for_timeout(25)
                 await page.wait_for_timeout(100)
-                assert "Reviewing Technician (Example Litho)" in await page.inner_text("#notices")
-                await page.click("#notices [data-act=review-submit]")
+                assert "Reviewing Technician (Example Litho)" in await page.inner_text("#waits")
+                await page.click("#waits [data-act=review-submit]")
                 for _ in range(40):
                     if sent:
                         break
@@ -6115,10 +6116,11 @@ def test_a_problem_is_red_a_tip_is_blue_and_a_wait_is_yellow(srv, job_apply_home
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.wait_for_selector("#notices .waiting")
+                await page.wait_for_selector("#waits .waiting")  # (Home's strip of what waits: C2)
                 await page.wait_for_selector("#notices .notice.bad")
-                notices = await page.eval_on_selector_all("#notices > *", """ns => ns.map((n) => [n.className,
-                    n.innerText, getComputedStyle(n).backgroundColor])""")
+                notices = await page.eval_on_selector_all("#notices > *, #waits > *",
+                                                          """ns => ns.map((n) => [n.className, n.innerText,
+                                                              getComputedStyle(n).backgroundColor])""")
                 colors = await page.evaluate("""() => Object.fromEntries(['--warn-bg', '--info-bg', '--bad-bg'].map((v) =>
                     { const p = document.createElement('p'); p.style.background = `var(${v})`; document.body.append(p);
                       const c = getComputedStyle(p).backgroundColor; p.remove(); return [v, c]; }))""")  # noqa: E501
@@ -6250,21 +6252,21 @@ def test_a_submit_with_no_confirmation_is_one_to_check_never_one_to_press_again(
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.wait_for_selector("#notices [data-act=review-round]")
+                await page.wait_for_selector("#waits [data-act=review-round]")
                 pills = await page.eval_on_selector_all("#done .task h3", """hs => hs.map((h) => [
                     h.innerText, h.querySelector('.pill').innerText])""")
                 rows = await page.eval_on_selector_all("#rows .row", """rs => rs.map((r) => [
                     r.querySelector('.meta').innerText, r.querySelector('.state .pill').innerText])""")
-                summary = await page.inner_text("#notices .waiting")
-                await page.click("#notices [data-act=review-round]")
+                summary = await page.inner_text("#waits .waiting")
+                await page.click("#waits [data-act=review-round]")
                 said = {}
                 for _ in range(2):
-                    await page.wait_for_selector("#notices [data-act=review-next]")
-                    text = await page.inner_text("#notices .waiting")
+                    await page.wait_for_selector("#waits [data-act=review-next]")
+                    text = await page.inner_text("#waits .waiting")
                     name = "Example Check" if "Example Check" in text else "Example Own"
-                    said[name] = (text, await page.locator("#notices [data-act=review-submit]").count())
-                    await page.click("#notices [data-act=review-next]")
-                    await page.wait_for_function(f"!document.querySelector('#notices').innerText.includes('Reviewing "
+                    said[name] = (text, await page.locator("#waits [data-act=review-submit]").count())
+                    await page.click("#waits [data-act=review-next]")
+                    await page.wait_for_function(f"!document.querySelector('#waits').innerText.includes('Reviewing "
                                                  f"Technician ({name})')")
                 await browser.close()
                 return pills, rows, summary, said

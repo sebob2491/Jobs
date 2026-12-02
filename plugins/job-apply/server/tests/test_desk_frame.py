@@ -405,9 +405,10 @@ def test_the_notices_show_on_every_page(srv):
         shown.append(job_id)
         return True
     desk.applier.focus = focus
-    read = """() => [...document.querySelectorAll('#notices > *')].filter((n) => n.getClientRects().length)
-        .map((n) => [n.className, n.innerText.split(/[:.]/)[0]])"""
-    waits, problem = ["waiting", "Waiting for you in the desk's browser window"], ["notice bad", "Problem"]
+    # (the notices, and Home's strip of what waits: C2 put the yellow lines there on Home, one notice elsewhere)
+    read = """() => [...document.querySelectorAll('#notices > *, #waits > *')].filter((n) => n.getClientRects().length)
+        .map((n) => [n.parentElement.id, n.className, n.innerText.split(/[:.]/)[0]])"""
+    wait, problem = ["waiting", "Waiting for you in the desk's browser window"], ["notice bad", "Problem"]
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -432,9 +433,11 @@ def test_the_notices_show_on_every_page(srv):
             await desk.stop()
 
     seen, above = run(go())
-    assert waits in seen["home"] and problem in seen["home"], seen["home"]
-    # (but for the Fewer stops tip about the common questions: it is Home's alone)
-    elsewhere = [n for n in seen["home"] if n[1] != "Fewer stops"]
+    # (on Home the wait is in the strip above Needs you, and not in the notices; on every other page it is the
+    # notices' one yellow line, with the problem under it; the Fewer stops tip about the common questions is Home's alone)  # noqa: E501
+    assert ["waits", *wait] in seen["home"] and ["notices", *problem] in seen["home"], seen["home"]
+    assert not [n for n in seen["home"] if n[0] == "notices" and n[1:] == wait], seen["home"]
+    elsewhere = [["notices", *wait], ["notices", *problem]]
     assert seen == {name: seen["home"] if name == "home" else elsewhere for name in PAGES}, seen
     assert above and shown == [jobs["Example Fab"]]
 

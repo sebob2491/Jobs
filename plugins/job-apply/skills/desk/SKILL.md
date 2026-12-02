@@ -322,9 +322,14 @@ Use the desk's own words when you talk about it, and keep to them when you chang
   counts its list (questions, sign-ins, emailed codes, bot checks, stuck and failed jobs, a resume or letter to
   decide); "N to submit" in Ready to submit's head counts its cards (ready, and the ones waiting on a Submit or a
   check of the user's).
-- **Home** is what to do now: **Getting started** (seven lines for a new person, gone once the profile, the search,
-  a first search and a first application are done), four tiles, then **Needs you**, **Ready to submit** and **Done
-  this visit** beside **Working on** (each running job's step: Opened, Account, Form, Review) and **This week**.
+- **Home** is what to do now: four tiles, then what waits for the user as one yellow strip right above **Needs you**
+  (the job holding the queue, with Show me; bot checks, with Solve them; applications to send, with Review them;
+  resumes to tailor), then **Needs you**, **Ready to submit** and **Done this visit** beside **Working on** (each
+  running job's step: Opened, Account, Form, Review) and **This week**. On any other page the strip is one yellow
+  line with a Go to Home link (a round that is on keeps its own line there). **Getting started** (seven lines for a
+  new person, gone once the profile, the search, a first search and a first application are done) folds to one line
+  ("4 setup steps left." and Show) while anything waits; the user's own Show or Show less is kept. A new person's Home
+  shows only Getting started, its next step in the primary colour, until a first job is tried.
   Each job is a row that opens (its chevron); a list of four or more starts closed. **Go through them** takes the
   user through Needs you one job at a time (Next leaves one for later, Stop ends it; bot checks come last).
 - **A desk run on its own** (the Start menu's Job Desk, no Claude beside it) offers nothing that needs Claude: no
