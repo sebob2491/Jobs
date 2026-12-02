@@ -38,6 +38,13 @@ async def until(condition, timeout=60, about=None):
         await asyncio.sleep(0.2)
 
 
+def _stop_words(r) -> str:
+    """A stop's own words: its card's; or, where the desk waits to try the job again by itself after the site's error
+    (or has given up), the ones it keeps for its history and a try called off (B3: the card says when instead)."""
+    waits = r.retry_at or r.retry_on_start or r.site_gave_up
+    return r.retry_stop[0] if waits and r.retry_stop[0] else r.reason
+
+
 def state(r):
     """A run's state and the end of its log, for a test that times out waiting on it, with
     where its tab is now (the job's own address doesn't say whether the tab moved)."""
@@ -1282,7 +1289,7 @@ def test_a_page_that_stays_blank_a_while_is_waited_for(srv, monkeypatch, query):
 
     r = run(go())
     if query == "?never":
-        assert r.need == "stuck" and "stayed blank" in r.reason, (r.reason, r.log)
+        assert r.need == "stuck" and "stayed blank" in _stop_words(r), (r.reason, r.log)
     else:
         assert r.status == "ready", (r.reason, r.log)
 
@@ -4488,7 +4495,7 @@ def test_a_step_whose_sections_never_finish_loading_is_reloaded_once_then_said(s
         assert r.status == "ready", (r.status, r.need, r.reason, r.log)
     else:
         assert (r.status, r.need) == ("needs_you", "stuck"), (r.status, r.need, r.reason, r.log)
-        assert "didn't finish loading" in r.reason and "couldn't find the button" not in r.reason, r.reason
+        assert "didn't finish loading" in _stop_words(r) and "couldn't find the button" not in _stop_words(r), r.reason
 
 
 @pytest.mark.parametrize("query", ["", "?heal", "?wrappers", "?wrappers&heal"])
@@ -4521,8 +4528,9 @@ def test_a_workday_application_frame_left_empty_is_reloaded_once_then_said(srv, 
         assert r.status == "ready", (r.status, r.need, r.reason, r.log)
     else:
         assert (r.status, r.need) == ("needs_you", "stuck"), (r.status, r.need, r.reason, r.log)
-        assert ("didn't finish loading" in r.reason and "never came up between the site's header and footer" in r.reason
-                and "couldn't find the button" not in r.reason), r.reason
+        said = _stop_words(r)
+        assert ("didn't finish loading" in said and "never came up between the site's header and footer" in said
+                and "couldn't find the button" not in said), r.reason
 
 
 def test_an_answer_the_site_lost_is_put_back_on_its_own_step_with_workdays_errors_found(srv, monkeypatch):
@@ -6066,13 +6074,13 @@ def test_a_page_that_asks_to_be_refreshed_again_after_its_reload_is_said_for_wha
     if query == "?later":
         assert sum("so I reloaded it" in line for line in r.log) == 2, r.log
         assert any("still loading" in line and "reloaded" in line for line in r.log), r.log
-        assert (r.status, r.need) == ("needs_you", "stuck") and "didn't finish loading" in r.reason \
-            and "came back without the application" not in r.reason, (r.reason, r.log)
+        assert (r.status, r.need) == ("needs_you", "stuck") and "didn't finish loading" in _stop_words(r) \
+            and "came back without the application" not in _stop_words(r), (r.reason, r.log)
         return
     assert sum("so I reloaded it" in line for line in r.log) == 1, r.log
     said = "said \u201cSomething went wrong\u201d again" if query == "?again" else "came back without the application"
-    assert (r.status, r.need) == ("needs_you", "stuck") and said in r.reason, (r.reason, r.log)
-    assert "then press Carry on" in r.reason and "couldn't find the button" not in r.reason, r.reason
+    assert (r.status, r.need) == ("needs_you", "stuck") and said in _stop_words(r), (r.reason, r.log)
+    assert "then press Carry on" in _stop_words(r) and "couldn't find the button" not in _stop_words(r), r.reason
 
 
 @pytest.mark.parametrize("query", ["?signin", "?signin&heal"])
@@ -6129,7 +6137,7 @@ def test_a_page_still_empty_after_resume_is_still_said_to_be_the_sites(srv, monk
         try:
             r = applier.enqueue(job["id"])
             await until(lambda: r.status not in ("queued", "running"), about=state(r))
-            first = r.reason
+            first = _stop_words(r)
             if moved:  # (the person, in the browser)
                 await r.page.goto(fixture_url("site/workday-apply-unmounted.html"))
             applier.resume(job["id"])
@@ -6184,23 +6192,24 @@ def test_a_sites_passing_error_is_tried_again_by_itself(srv, monkeypatch, job_ap
         try:
             r = applier.enqueue(job["id"])
             await _until_retry_waits(applier, r)
-            first = (r.status, r.need, r.code, r.reason, r.page, r.public())
+            first = (r.status, r.need, r.code, r.reason, r.page, r.public(), r.retry_stop)
             await until(lambda: _TRYING in r.log and r.status not in ("queued", "running") and not r.retry_at,
                         about=state(r))
             return r, first
         finally:
             await applier.stop()
 
-    r, (status, need, code, reason, first_tab, shown) = run(go())
+    r, (status, need, code, reason, first_tab, shown, stop) = run(go())
     assert (status, need, code) == ("needs_you", "stuck", "site_went_wrong"), (status, need, code, reason)
-    assert "said “Something went wrong” again" in r.retry_stop[0], r.retry_stop
+    assert "said “Something went wrong” again" in stop[0], stop
     assert reason.startswith("Example Fab's site had an error. Nothing to do: the desk tries again by itself at "), \
         reason
     assert reason.endswith("."), reason
     assert shown["retry_at"] > 0 and not {"site_retries", "fresh_retry", "retry_stop", "retry_mark"} & shown.keys()
     assert sum(_TRIED_LATER in line for line in r.log) == 1 and sum(_TRYING == line for line in r.log) == 1, r.log
     assert r.page is first_tab and not first_tab.is_closed(), r.log  # (opened afresh in its own tab, never another)
-    assert r.site_retries == 1 and r.public()["retry_at"] == 0, r.public()
+    # (one try; one that got through counts no refusal any more: the review of B3, 6)
+    assert r.site_retries == (0 if fail == 1 else 1) and r.public()["retry_at"] == 0, r.public()
     lines = [e for e in history.read() if e.get("job_id") == job["id"]]
     assert lines and lines[0]["code"] == "site_went_wrong" and "Something went wrong" in lines[0]["reason"], lines
     assert not any("Try now" in e.get("reason", "") or "try this job again" in e.get("reason", "") for e in lines)
@@ -6258,7 +6267,8 @@ def test_a_try_after_the_sites_error_waits_for_the_queue_and_ends_with_the_perso
     r, seen = run(go())
     if press == "pause":
         assert seen == ("queued", False, False), (seen, r.log)
-        assert r.seen_form and r.site_retries == 1, (r.status, r.reason, r.log)
+        # (one try, which got through: no refusal counted any more, the review of B3, 6)
+        assert r.seen_form and r.site_retries == 0 and r.log.count(_TRYING) == 1, (r.status, r.reason, r.log)
     elif press == "skip":
         assert seen == 0 and r.status == "skipped" and _TRYING not in r.log and r.site_retries == 0, (r.status, r.log)
     elif press == "carry_on":
@@ -6267,7 +6277,8 @@ def test_a_try_after_the_sites_error_waits_for_the_queue_and_ends_with_the_perso
         assert r.hands_on and sum(_TRIED_LATER in line for line in r.log) == 1 and not r.retry_at, r.log
         assert (r.status, r.code) == ("needs_you", "site_went_wrong") and "Try now" not in r.reason, r.reason
     else:
-        assert seen == 0 and r.seen_form and r.site_retries == 1, (r.status, r.reason, r.log)
+        assert seen == 0 and r.seen_form and r.site_retries == 0 and r.log.count(_TRYING) == 1, (r.status, r.reason,
+                                                                                                    r.log)
 
 
 @pytest.mark.parametrize("when", ["waiting", "queued"])
@@ -6611,7 +6622,8 @@ def test_a_try_again_later_on_the_applications_own_steps_is_tried_again_and_said
     assert code == "try_later" and "says “Your attachment couldn't be uploaded. Try again later.”" in stop, stop
     assert reason.startswith("Example Fab's site had an error. Nothing to do:") and "Leave this job" not in reason, \
         reason
-    assert r.seen_form and "upload" not in r.url and r.site_retries == 1, (r.status, r.reason, r.url, r.log)
+    assert r.seen_form and "upload" not in r.url and r.site_retries == 0 and r.log.count(_TRYING) == 1, \
+        (r.status, r.reason, r.url, r.log)
 
 
 @pytest.mark.parametrize("need, code, more, retried", [
@@ -6669,7 +6681,7 @@ def test_only_the_sites_own_passing_errors_are_tried_again(monkeypatch, need, co
     if retried:
         wait = pipeline.RETRY_LATER if more.get("site_retries") else pipeline.RETRY_AFTER
         assert before + wait - 1 < r.retry_at < time.time() + wait + 1, r.retry_at
-        assert r.log == [f"{_TRIED_LATER} {pipeline._when(r.retry_at)}"], r.log
+        assert r.log == [f"the site had an error; I'll try this job again {pipeline._when(r.retry_at)}"], r.log
         assert r.retry_stop == (reason, code), r.retry_stop  # (its card again, should the try be called off)
         assert r.reason.startswith("Example Fab's site had an error") and "Leave this job" not in r.reason
         return
@@ -6950,7 +6962,7 @@ def test_a_posting_page_with_no_way_on_is_reloaded_once_then_said(srv, monkeypat
         assert r.seen_form and "content-missing" not in r.url, (r.url, r.reason, r.log)
     else:
         assert ((r.status, r.need) == ("needs_you", "stuck")
-                and "\u201cContent missing\u201d, even after I reloaded it" in r.reason), (r.reason, r.log)
+                and "\u201cContent missing\u201d, even after I reloaded it" in _stop_words(r)), (r.reason, r.log)
         assert "couldn't find the button" not in r.reason, r.reason
 
 
@@ -6981,7 +6993,8 @@ def test_an_empty_posting_page_is_reloaded_once_then_said(srv, monkeypatch, job_
     if query:
         assert r.seen_form and "posting-empty" not in r.url, (r.url, r.reason, r.log)
     else:
-        assert (r.status, r.need) == ("needs_you", "stuck") and "came up empty, even after I reloaded it" in r.reason, \
+        assert (r.status, r.need) == ("needs_you", "stuck") \
+            and "came up empty, even after I reloaded it" in _stop_words(r), \
             (r.reason, r.log)
 
 
@@ -7097,7 +7110,7 @@ def test_a_page_a_press_led_to_that_came_up_blank_is_loaded_again_before_asking(
         try:
             r = applier.enqueue(job["id"])
             await until(lambda: r.status not in ("queued", "running"), about=state(r))
-            first = (r.status, r.need, r.reason, gets.get(apply))
+            first = (r.status, r.need, _stop_words(r), gets.get(apply))
             if r.status == "needs_you":
                 applier.resume(job["id"])  # (Resume pressed without a reload: the desk doesn't load it again either)
                 await until(lambda: r.status not in ("queued", "running"), about=state(r))
@@ -13956,9 +13969,9 @@ def test_a_degree_list_with_no_choices_at_all_is_reloaded_once_then_said_to_have
         assert (r.status, r.need) == ("needs_you", "stuck") and "(From, To)" in r.reason, r.reason  # (the work dates)
     elif case == "never":
         r, degree = run(go("?nodegrees"))  # (never loaded)
-        assert ("list for " in r.reason
-                and "(Degree) showed no choices at all, only its placeholder" in r.reason), r.reason
-        assert "even after I reloaded it" in r.reason and "has no choice for your" not in r.reason, r.reason
+        assert ("list for " in _stop_words(r)
+                and "(Degree) showed no choices at all, only its placeholder" in _stop_words(r)), r.reason
+        assert "even after I reloaded it" in _stop_words(r) and "has no choice for your" not in _stop_words(r), r.reason
         assert degree == "Select One" and sum("so I reloaded the page" in line for line in r.log) == 1, r.log  # (once)
     else:
         # (after the person's Resume: never reloaded, what they did stays)
@@ -16236,9 +16249,9 @@ def test_a_job_sent_to_a_maintenance_page_is_said_down_for_maintenance(srv, monk
             await applier.stop()
 
     r = run(go())
-    assert r.need == "stuck" and r.code == "site_down" and "down for maintenance" in r.reason, \
+    assert r.need == "stuck" and r.code == "site_down" and "down for maintenance" in _stop_words(r), \
         (r.status, r.need, r.code, r.reason, r.log)
-    assert said in r.reason, r.reason
+    assert said in _stop_words(r), r.reason
     assert not any("reloaded" in line for line in r.log), r.log  # (nothing to load again: it's down)
 
 
@@ -16389,7 +16402,7 @@ def test_a_maintenance_notice_drawn_between_looks_is_said_down(srv, monkeypatch,
 
     r = run(go())
     assert (r.need, r.code) == ("stuck", "site_down"), (r.status, r.need, r.code, r.reason, r.log)
-    assert "its page says “Temporarily Offline: Security Maintenance Underway”" in r.reason, r.reason
+    assert "its page says “Temporarily Offline: Security Maintenance Underway”" in _stop_words(r), r.reason
 
 
 @pytest.mark.parametrize("tab_url, boxes, gone", [
@@ -17318,8 +17331,9 @@ def test_a_posting_page_that_is_the_sites_own_error_page_is_said_in_its_words(sr
 
     r = run(go())
     assert (r.status, r.need) == ("needs_you", "stuck"), (r.reason, r.log)
-    assert "An error occurred while processing your request" in r.reason and "reloaded" in r.reason, r.reason
-    assert "couldn't find the button" not in r.reason, r.reason
+    said = _stop_words(r)
+    assert "An error occurred while processing your request" in said and "reloaded" in said, r.reason
+    assert "couldn't find the button" not in _stop_words(r), r.reason
     assert any("so I reloaded it" in line for line in r.log), r.log
 
 
@@ -17352,7 +17366,8 @@ def test_a_cornerstone_posting_still_loading_is_waited_on_then_its_apply_pressed
     assert "couldn't find the button" not in r.reason, (r.reason, r.log)
     if query == "?never":
         assert sum("still loading after" in line and "reloaded it" in line for line in r.log) == 1, r.log
-        assert (r.status, r.need) == ("needs_you", "stuck") and "didn't finish loading" in r.reason, (r.reason, r.log)
+        assert (r.status, r.need) == ("needs_you", "stuck") and "didn't finish loading" in _stop_words(r), \
+            (r.reason, r.log)
     else:
         assert any("clicked \u201cApply Now\u201d" in line for line in r.log), r.log
         assert r.seen_form and "/step" in r.url, (r.url, r.reason, r.log)  # (on into the application's steps)

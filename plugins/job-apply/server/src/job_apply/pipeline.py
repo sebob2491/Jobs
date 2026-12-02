@@ -1616,6 +1616,7 @@ class _Pass:
     # try would go through the email step again and ask for another code, the coordinator's call)
     email_lap: bool = False
     lap_presses: int = 0  # the buttons pressed on this pass as the lap began (len(pressed)): a lap that pressed none
+    email_carried: bool = False  # the lap began with the mark of an email step before it (email_lap, or carried on)
     entries_done: set[tuple[Any, ...]] = field(default_factory=set)
     refilled: set[tuple[Any, ...]] = field(default_factory=set)
     dismissed: set[str] = field(default_factory=set)
@@ -4314,9 +4315,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # (this lap's page a step that may email the person, or the last one's one that asked for an email or a
             # code: _may_email, below; or a lap since that pressed nothing, a page reloaded or still loading, after one
             # that was so: a stop after the email step's NEXT and a reload is still never tried again by itself)
-            held = ps.steps > 1 and run.email_step and len(ps.pressed) == ps.lap_presses
+            # (carried, never a sign-in page's own mark: the page after its password's Sign In is the application's)
+            held = ps.email_carried and len(ps.pressed) == ps.lap_presses
             run.email_step, ps.email_lap = ps.email_lap or held, False
-            ps.lap_presses = len(ps.pressed)
+            ps.email_carried, ps.lap_presses = run.email_step, len(ps.pressed)
             # (filled at once with others: while the person is at another job's tab for the desk, or another job got to
             # this one's site first, nothing is done here; a wait that's no part of the pass's own time)
             ps.began += await self._hold_for_site(run)
