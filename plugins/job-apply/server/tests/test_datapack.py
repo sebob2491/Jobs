@@ -687,22 +687,37 @@ def test_the_pack_files_and_folder_are_the_same_in_config_and_datapack():
     assert datapack.FORMAT == 1 and re.fullmatch(r"\d+\.\d+\.\d+", datapack.MIN_PLUGIN)
 
 
-def test_the_workflow_publishes_beside_the_versions_never_as_the_latest():
+def test_the_workflow_builds_read_only_and_publishes_in_a_job_that_runs_no_repository_code():
     text = (REPO_ROOT / ".github" / "workflows" / "data-pack.yml").read_text(encoding="utf-8")
     flow = yaml.safe_load(text)
     uses = re.findall(r"uses:\s*(\S+)", text)
     assert uses and all(re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", u) for u in uses), uses
     assert len(re.findall(r"--latest=false", text)) == 2  # (on create and on edit)
-    assert 'case "$latest" in job-apply-v*)' in text and "releases/latest" in text
+    assert 'case "$latest" in' in text and "releases/latest" in text
     paths = flow[True]["push"]["paths"]  # ("on" reads as True)
     assert flow[True]["push"]["branches"] == ["main"] and "plugins/job-apply/data/desk_handled.yaml" in paths
     assert flow["permissions"] == {"contents": "read"}
-    assert flow["jobs"]["pack"]["permissions"] == {"contents": "write"} and list(flow["jobs"]) == ["pack"]
     assert flow["concurrency"]["cancel-in-progress"] is False
+    jobs = flow["jobs"]
+    assert list(jobs) == ["build", "publish"]
+    assert jobs["build"]["permissions"] == {"contents": "read"}
+    assert jobs["publish"]["permissions"] == {"contents": "write"} and jobs["publish"]["needs"] == "build"
+    for job in jobs.values():  # (a manual run from another branch publishes nothing)
+        assert job["if"] == "github.ref == 'refs/heads/main'"
+    checkout = [step for step in jobs["build"]["steps"] if "actions/checkout" in step.get("uses", "")]
+    assert len(checkout) == 1 and checkout[0]["with"] == {"persist-credentials": False}
+    # (publish: no checkout, nothing installed, no repository script: the artifact and gh alone)
+    publish = jobs["publish"]["steps"]
+    assert [step["uses"].split("@")[0] for step in publish if "uses" in step] == ["actions/download-artifact"]
+    commands = " ".join(step.get("run", "") for step in publish)
+    assert commands and not re.search(r"\b(uv|pip|python|pytest|npm)\b|scripts/|plugins/|\./", commands), commands
+    assert "upload-artifact" in yaml.safe_dump(jobs["build"]["steps"])
     # (the archive before its checksum; only these two files; the tag is data-pack)
     assert text.index("upload data-pack job-apply-data.zip ") < text.index("upload data-pack job-apply-data.zip.sha256")
     assert "gh release create data-pack job-apply-data.zip job-apply-data.zip.sha256" in text
     assert "tests/test_data_files.py tests/test_datapack.py" in text and "scripts/data_pack.py build" in text
+    # (a latest Release that isn't a version's fails loudly, and says what to do)
+    assert "::error::" in text and "windows-installer workflow" in text and "exit 1" in text
 
 
 def test_this_module_reaches_the_network_only_through_updates_fetch():
@@ -728,3 +743,118 @@ def test_the_desks_client_is_exactly_the_updates_clients_options():
     finally:
         u.httpx.AsyncClient = original  # type: ignore[misc]
     assert seen == {"timeout": 30, "follow_redirects": False}
+
+
+# ------------------------------------------------------------------ the security review's findings
+def test_switched_off_in_the_profile_file_means_off_everywhere(job_apply_home):
+    """The setting written by hand (not through the page) with a pack on disk: the shipped list is read at once, the
+    page says so, and the start and the next look delete the pack."""
+    install(_pack())
+    assert config.handled_employers() == {"example fab", "sample foundry"}
+    set_profile_setting(job_apply_home, data_updates=False)
+    assert config.data_file(HANDLED) == shipped() and "example fab" not in config.handled_employers()
+    pack = datapack.DataPack()
+    assert pack.state() == {"on": False, "date": None, "version": None}
+    assert (datapack.folder() / "current.json").exists()  # (still on disk until one of the next two)
+    pack.verify_active()
+    assert not datapack.folder().exists()
+    install(_pack())
+    release = Release(_pack())
+    refresh(release.pack(), now=True)
+    assert release.seen == [] and not datapack.folder().exists()
+
+
+def test_a_pack_that_cant_be_fully_deleted_is_still_unused_and_the_next_start_finishes(job_apply_home, monkeypatch):
+    """A file that can't be deleted (Windows: in use): current.json goes first, so the pack is already unused."""
+    install(_pack())
+    real = Path.unlink
+
+    def locked(self, *a, **k):
+        if self.name == HANDLED:
+            raise PermissionError("in use")
+        return real(self, *a, **k)
+
+    real_rmtree = shutil.rmtree
+
+    def partial(path, *a, **k):  # (a Windows folder with a locked file: the rest goes, the folder stays)
+        for child in Path(path).rglob("*"):
+            if child.is_file() and child.name != HANDLED:
+                real(child)
+
+    with monkeypatch.context() as m:
+        m.setattr(Path, "unlink", locked)
+        m.setattr(datapack.shutil, "rmtree", partial)
+        datapack.DataPack().remove()
+    assert not (datapack.folder() / "current.json").exists()
+    assert any(datapack.folder().rglob(HANDLED))  # (the locked file is still there)
+    assert config.data_file(HANDLED) == shipped()
+    assert datapack.DataPack().state() == {"on": True, "date": None, "version": None}
+    set_profile_setting(job_apply_home, data_updates=False)
+    datapack.DataPack().verify_active()  # (the next start, with the lock gone)
+    assert not datapack.folder().exists()
+    assert real_rmtree is shutil.rmtree
+
+
+def test_a_look_that_finds_the_switch_turned_off_meanwhile_installs_nothing(job_apply_home):
+    calls = []
+
+    def turns_it_off() -> bool:
+        calls.append(1)
+        if len(calls) == 2:  # (the check just before installing)
+            set_profile_setting(job_apply_home, data_updates=False)
+        return False
+
+    release = Release(_pack())
+    refresh(release.pack(), filling=turns_it_off)
+    assert len(release.urls) == 3 and not (datapack.folder() / "current.json").exists()
+
+
+def test_a_stored_due_time_far_ahead_is_due_and_stamped_again():
+    release = Release(_pack())
+    datapack.folder().mkdir(parents=True)
+    far = time.time() + 40 * 86400  # (a clock set forward, then put right)
+    (datapack.folder() / "checked.json").write_text(json.dumps({"at": far, "next": far + datapack.CHECK_EVERY}),
+                                                    encoding="utf-8")
+    refresh(release.pack())
+    assert len(release.seen) == 3
+    stamp = json.loads((datapack.folder() / "checked.json").read_text(encoding="utf-8"))
+    assert stamp["next"] < time.time() + datapack.CHECK_EVERY + 5
+    # (one a little ahead, within the interval, is kept)
+    (datapack.folder() / "checked.json").write_text(json.dumps({"at": 0, "next": time.time() + 3600}), encoding="utf-8")
+    refresh(release.pack())
+    assert len(release.seen) == 3
+
+
+def test_a_deeply_nested_manifest_is_refused_not_raised():
+    deep = b"[" * 200000 + b"]" * 200000
+    with pytest.raises(datapack.PackRefused):
+        datapack.validate(_zip([(datapack.MANIFEST, deep), (HANDLED, _yaml())]), HOME_VERSION)
+
+
+def test_min_plugin_is_never_above_the_real_plugin_json_and_the_real_files_build(tmp_path):
+    plugin_json = REPO_ROOT / "plugins" / "job-apply" / ".claude-plugin" / "plugin.json"
+    version = json.loads(plugin_json.read_text(encoding="utf-8"))["version"]
+    assert not updates.newer(datapack.MIN_PLUGIN, version), (datapack.MIN_PLUGIN, version)
+    out = tmp_path / "out"
+    assert _build_script().main(["build", "--data", str(REPO_ROOT / "plugins" / "job-apply" / "data"),
+                                 "--plugin-json", str(plugin_json), "--sha", "e" * 40, "--time", "1764775812",
+                                 "--out", str(out)]) == 0
+    datapack.validate((out / "job-apply-data.zip").read_bytes(), version)
+
+
+def _reason(archive: bytes) -> str:
+    with pytest.raises(datapack.PackRefused) as caught:
+        datapack.validate(archive, HOME_VERSION)
+    return str(caught.value)
+
+
+def test_each_structural_check_refuses_for_its_own_reason():
+    files = {HANDLED: _yaml()}
+    manifest = (datapack.MANIFEST, json.dumps(_manifest(files)).encode("utf-8"))
+    assert _reason(_zip([manifest, *files.items(), ("never.py", b"x")])) == "a member with a name that isn't expected"
+    assert _reason(_zip([manifest, *[(f"m{i}.yaml", b"") for i in range(datapack.MAX_MEMBERS)]])) == "too many members"
+    wrong = _manifest(files)
+    wrong["files"] = {HANDLED: "a" * 64, "never.py": "a" * 64}
+    assert _reason(_built(files=files, manifest=wrong)) == "manifest files"
+    wrong["files"] = {HANDLED: "z" * 64}
+    assert _reason(_built(files=files, manifest=wrong)) == "manifest file hash"

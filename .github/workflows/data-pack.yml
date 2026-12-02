@@ -2,6 +2,8 @@ name: data pack
 # The data files between versions (design E1): on a push to main that changes them, their tests, then one archive and its
 # sha256 on the Release `data-pack` (never GitHub's "latest": that stays the newest job-apply-v*, which the Update
 # button reads). The desk fetches only these two files of the repository its installed plugin.json names.
+# Two jobs: `build` runs the repository's code with read-only rights; `publish` holds the write right and runs no
+# repository code (no checkout, nothing installed): it only puts the built files on the Release. Main only.
 on:
   workflow_dispatch:
   push:
@@ -15,20 +17,40 @@ concurrency:
   cancel-in-progress: false
   queue: max
 jobs:
-  pack:
+  build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: write
+      contents: read
     defaults: {run: {working-directory: plugins/job-apply/server}}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
       - run: uv sync --frozen --extra dev
       - name: The data's own tests
         run: uv run --frozen pytest -q -p no:cacheprovider tests/test_data_files.py tests/test_datapack.py
       - name: Build the pack
         run: uv run --frozen python scripts/data_pack.py build --data ../data --plugin-json ../.claude-plugin/plugin.json --sha "$GITHUB_SHA" --time "$(git log -1 --format=%ct)" --out "$RUNNER_TEMP/pack"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: data-pack
+          path: ${{ runner.temp }}/pack
+          if-no-files-found: error
+  publish:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: data-pack
+          path: ${{ runner.temp }}/pack
       - name: Put it on the Release data-pack
         env: {GH_TOKEN: "${{ github.token }}"}
         run: |
@@ -45,4 +67,7 @@ jobs:
           fi
           gh release edit data-pack --repo "$GITHUB_REPOSITORY" --latest=false --notes "Lists of $(date -u +%F) (commit $GITHUB_SHA)."
           latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          case "$latest" in job-apply-v*) ;; *) echo "::error::the latest Release is $latest"; exit 1;; esac
+          case "$latest" in
+            job-apply-v*) ;;
+            *) echo "::error::GitHub's latest Release is $latest, not a job-apply-v* one, so the desk's Update button finds no newer version (it fails safe meanwhile). Re-run the windows-installer workflow to mark the newest job-apply-v* Release as the latest."; exit 1;;
+          esac

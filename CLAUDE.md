@@ -317,16 +317,19 @@ this file says otherwise, it wins.
     never show the alert channel (Phone alerts has its own Show).
 - **Updating:** the desk's Update button fetches only this repository's own Release (the repository named in the
   installed `plugin.json`; nothing the page or the network's answer says changes where from), over https, and runs the
-  installer only after its SHA-256 matches the Release's checksum file. The desk's list updates
-  (`settings.data_updates`, on unless the person turns it off) fetch only this repository's own
-  `data-pack` Release (the repository named in the installed `plugin.json`), over https, at most once a day, never in
-  practice mode, with `JOB_APPLY_NEVER_SUBMIT=1`, in a copy run from the source code or while a job is being filled; a
-  pack is used only after its SHA-256 matches the Release's checksum file and every file in it passes the installed
-  code's schema (`datapack.validate`), never goes backwards, and holds only data files (`datapack.FILES`), never code,
-  a job system's domains, `never.py`'s words or anything that decides what the desk agrees to, presses or where a
-  password goes. Turning it off deletes it. It runs with the person's own rights, never
+  installer only after its SHA-256 matches the Release's checksum file. It runs with the person's own rights, never
   through a shell, and never while a job is being filled. A plugin copy runs Claude's two update commands and nothing
   else. The routes read nothing from the page.
+  The desk's list updates (`settings.data_updates`, on unless the person turns it off; off means off everywhere, and
+  turning it off deletes the pack) fetch only this repository's own `data-pack` Release (the repository named in the
+  installed `plugin.json`), over https, about once a day (sooner after a failed check, and when the switch is turned
+  on). They never run in practice mode, with `JOB_APPLY_NEVER_SUBMIT=1`, for the live check, or while a job is being
+  filled, and not where the desk can't tell which repository it was installed from. A pack is used only after its
+  SHA-256 matches the Release's checksum file and every file in it passes the installed code's schema
+  (`datapack.validate`); it never goes backwards, and it holds only data files (`datapack.FILES`), never code. A pack can
+  change which openings show under "Only where the desk goes all the way", each opening's "handled" mark and, through
+  it, the order jobs are queued in (`usual_systems` and `likely_order` in `desk.py` read the list); never what the desk
+  fills, presses, agrees to or submits, and never where a password goes.
 - **Settings on the page:** `POST /api/profile/settings` writes only the keys and values in its table (never
   `auto_submit_ats`, `headless` or `submit_mode: auto`); "Open the folder" opens the desk's own folder and takes no path;
   a remembered answer the desk treats as an ID leaves the desk only when its Show is pressed.

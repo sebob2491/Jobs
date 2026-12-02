@@ -14,8 +14,10 @@ Trust model:
    practice mode, in the live check, in a copy run from the source code or while a job is being filled.
 5. The person can turn it off in Settings, which deletes it and goes back to the lists that came with their version.
 
-What a tampered `desk_handled.yaml` could do: show or hide employers' openings under the "Only where the desk goes all
-the way" switch. Nothing else reads it.
+What a tampered `desk_handled.yaml` could do: change which openings show under the "Only where the desk goes all the
+way" switch, each opening's "handled" mark, and through it the order jobs are queued in (desk.py's `usual_systems` and
+`likely_order` read the list). It can never change what the desk fills, presses, agrees to or submits, nor where a
+password goes.
 
 The pack (format 1) is one ZIP_STORED file with `manifest.json` and the data files, built the same every time
 (`pack_bytes`); `config.data_file` is what reads a pack in use.
@@ -54,7 +56,7 @@ ARCHIVE = updates.DATA_ARCHIVE
 CHECKSUM = updates.DATA_CHECKSUM
 FORMAT = 1
 # the first version whose code reads this format and these files (raised by hand only when a schema changes)
-MIN_PLUGIN = "0.4.19"
+MIN_PLUGIN = "0.4.18"
 FILES = config.PACK_FILES  # the data files a pack may hold (E1b adds to this)
 MAX_ARCHIVE = 2 * 1024 * 1024  # bytes
 MAX_MEMBER = 1024 * 1024  # bytes, each member as stored
@@ -168,7 +170,7 @@ def validate(archive: bytes, installed: str) -> tuple[dict[str, Any], dict[str, 
             raise PackRefused("no manifest")
         try:
             manifest = json.loads(zf.read(zf.getinfo(MANIFEST)).decode("utf-8"))
-        except (ValueError, zipfile.BadZipFile) as e:
+        except (ValueError, RecursionError, zipfile.BadZipFile) as e:
             raise PackRefused("manifest isn't JSON") from e
         _check_manifest(manifest, names)
         files: dict[str, bytes] = {}
@@ -268,7 +270,10 @@ class DataPack:
             settings = config.Profile.load().settings
         except Exception:
             return False
-        if settings.dry_run or settings.test_identity or not settings.data_updates:
+        if not settings.data_updates:  # (off means off: a pack still on disk goes)
+            self.remove()
+            return False
+        if settings.dry_run or settings.test_identity:
             return False
         if kind == "manual":  # (a copy run from the source code: a developer's checkout uses its own files)
             return False
@@ -276,6 +281,8 @@ class DataPack:
             try:
                 due = float(self._checked().get("next", 0))
             except (TypeError, ValueError):
+                due = 0.0
+            if due > time.time() + CHECK_EVERY:  # (a clock set forward and then put right: due, and stamped again)
                 due = 0.0
             if time.time() < due:
                 return False
@@ -319,6 +326,11 @@ class DataPack:
         if filling():
             self._stamp(0)  # (the next tick tries again)
             return
+        try:
+            if not config.Profile.load().settings.data_updates:  # (turned off meanwhile)
+                return
+        except Exception:
+            return
         version = manifest["version"]
         incoming = folder() / f".incoming-{secrets.token_hex(8)}"
         incoming.mkdir()
@@ -340,6 +352,8 @@ class DataPack:
         """At the desk's start: a pack whose files changed on disk, that lost one, or that is older than the installed
         version (the person updated the plugin since) is removed. Never raises."""
         try:
+            if not config.Profile.load().settings.data_updates:  # (off means off: this finishes a removal too)
+                return self.remove()
             current = _read_json(folder() / "current.json")
             if not current:
                 return
@@ -362,6 +376,8 @@ class DataPack:
 
     def remove(self) -> None:
         """The switch turned off (or a pack that doesn't check out): the pack is deleted, the shipped lists are used."""
+        with contextlib.suppress(OSError):  # (first: a file that can't be deleted still leaves the pack unused)
+            (folder() / "current.json").unlink(missing_ok=True)
         shutil.rmtree(folder(), ignore_errors=True)
 
     def state(self) -> dict[str, Any]:

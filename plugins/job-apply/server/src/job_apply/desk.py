@@ -1237,7 +1237,7 @@ class Desk:
                 if value is True:
                     self.datapack.due_now()
                 else:
-                    await asyncio.to_thread(self.datapack.remove)
+                    self.datapack.remove()  # (on the loop, never between an install's steps: _look has no await there)
             return JSONResponse(profile_settings(config.Profile.load().settings))
         except (ValueError, OSError) as e:
             return self._bad(e)

@@ -1570,6 +1570,8 @@ def data_file(name: str) -> Path:
     if never_submit() or name not in PACK_FILES:
         return shipped
     try:
+        if not Profile.load().settings.data_updates:  # (switched off means off, whatever is on disk)
+            return shipped
         folder = home() / PACK_FOLDER
         current = folder / "current.json"
         installed = plugin_version()
@@ -1591,7 +1593,7 @@ def data_file(name: str) -> Path:
         _pack_cache[key] = answer
         return answer
     except (OSError, ValueError, AttributeError, TypeError):
-        return shipped
+        return shipped  # (a profile that doesn't read too: the setting can't be known, so the lists that came with it)
 
 
 def handled_employers() -> set[str]:
