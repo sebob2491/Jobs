@@ -726,7 +726,7 @@ def test_brassring_walk(srv, fake_ats, job_apply_home, monkeypatch):
 
     r, kept, answers = run(go())
     assert [s[1] for s in stops] == ["sign_in", "questions", "questions", "questions", ""], stops
-    assert "Answer them here" in stops[0][3], stops  # (the security question: the person's)
+    assert "Answer its security questions here" in stops[0][3], stops  # (the security question: the person's)
     # (the consents: the privacy notice's acknowledged for the person, as accept_notices allows; being contacted, texts
     # and the employer's rules on AI are theirs. The at-will statement is theirs too)
     assert len(stops[1][2]) == 3 and "electronic communications" in stops[1][2][0], stops

@@ -220,7 +220,7 @@ settings:
   # that its information is true and complete
   # (or your consent to the background check that comes with applying), saying each in the job's
   # log. Never in practice mode. Any other dialog over a form waits for you. Set this to false (or
-  # turn off the desk's Agree to required notices for me, Settings, Applying) to answer them yourself.
+  # turn off the desk's Agree to required notices and statements for me, Settings, Applying) to answer them yourself.
   accept_notices: true
   # How many applications the Job Desk fills at the same time, each in its own tab of its browser
   # window (1 to 5). Never two at one employer's site; one at a time signs in, makes an account or

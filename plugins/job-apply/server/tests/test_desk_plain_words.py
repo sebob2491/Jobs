@@ -70,7 +70,7 @@ def test_the_failed_card_offers_try_again(srv, job_apply_home, monkeypatch):
     assert any(url.endswith("/api/job/2/resume") for url in posts), posts
 
 
-def test_a_submitted_card_has_no_report_a_problem(srv, job_apply_home, monkeypatch):
+def test_a_submitted_card_keeps_report_a_problem(srv, job_apply_home, monkeypatch):
     state = _state("state-ready.json")
 
     async def body(page):
@@ -79,8 +79,8 @@ def test_a_submitted_card_has_no_report_a_problem(srv, job_apply_home, monkeypat
             [...document.querySelectorAll(`[data-job="${id}"][data-job-act]`)].map((b) => b.innerText.trim())]))""")
 
     seen = _on_page(srv, monkeypatch, state, body, at="working")
-    assert "Report a problem" not in seen["3"], seen  # (Example Sent)
-    assert "Report a problem" in seen["4"], seen  # (Example Skipped keeps it)
+    # (a wrong answer the desk actually sent is worth a report: every card has it)
+    assert "Report a problem" in seen["3"] and "Report a problem" in seen["4"], seen  # (Example Sent, Skipped)
 
 
 def test_the_openings_say_dates_one_way(srv, job_apply_home, monkeypatch):
@@ -112,7 +112,7 @@ def test_the_switches_have_one_name_each(srv, job_apply_home, monkeypatch):
         return names
 
     names = _on_page(srv, monkeypatch, _state("state-ready.json"), body, at="settings/applying")
-    assert names == ["Practice mode (nothing is sent)", "Agree to required notices for me",
+    assert names == ["Practice mode (nothing is sent)", "Agree to required notices and statements for me",
                      "Keep other jobs going while one waits for me",
                      "Remember the button I press when the desk is stuck"], names
 

@@ -245,7 +245,7 @@
     "company": "Example Failed",
     "status": "failed",
     "need": "",
-    "reason": "Example Failed's site didn't answer. Press Try again.",
+    "reason": "Example Failed's site didn't answer in time, or the page changed under the desk. Press Try again. If it stops again, press Report a problem.",
     "code": "",
     "blocking": false,
     "paused_at": 0.0,

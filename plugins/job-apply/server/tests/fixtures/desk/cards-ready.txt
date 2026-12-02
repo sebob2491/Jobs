@@ -26,7 +26,7 @@ Needs you
 1
 Technician · Example Failed Didn't finish
 Try again
-Example Failed's site didn't answer. Press Try again.
+Example Failed's site didn't answer in time, or the page changed under the desk. Press Try again. If it stops again, press Report a problem.
 Show me
 Skip job
 I submitted it myself
@@ -63,6 +63,7 @@ Report a problem
 Done this visit
 Technician · Example Sent Submitted
 Submitted: the site said thank you.
+Report a problem
 Technician · Example Skipped Skipped
 Undo
 Skipped.
@@ -291,7 +292,7 @@ Practice mode (nothing is sent)
 The desk fills everything in and sends nothing. It makes no accounts and agrees to nothing while this is on. Good for a first try.
 Make my accounts
 The desk creates your account at each employer with that job system's password, ticking only the site's terms. When a site refuses your password, it resets it through the site's own Forgot password email.
-Agree to required notices for me
+Agree to required notices and statements for me
 The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true. Each one is written in the job's log.
 Cookie banners
 Declined wherever the site lets you. A banner with no way to decline waits for you, unless you choose to accept those.

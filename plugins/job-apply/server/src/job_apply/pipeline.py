@@ -1706,7 +1706,7 @@ _TAILOR_SAYS = ("Waiting for a resume written for this job. In your chat with Cl
                 "usual resume.")
 _BOT_CHECK_SAYS = ("Pass the site's check that you're a person in the desk's browser window (a bot check or CAPTCHA: "
                    "the desk never does that for you). This job then carries on by itself, and the other jobs go on "
-                   "meanwhile. Solve them, on Home, takes you to each one waiting.")
+                   "meanwhile. The Solve them button on Home takes you to each one waiting.")
 # a section's count, not what's wrong: "1 error found", "(2) issues"
 _ERROR_COUNT = re.compile(r"^\(?\d+\)?\s+(?:errors?|issues?|problems?)(?:\s+found)?\.?$", re.I)
 # the page's errors (norm) saying a box isn't written as it takes it: "Invalid Phone Number", "enter a valid phone
@@ -3224,7 +3224,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                         run.status, run.need = "failed", ""
                         # (the error itself goes in the log, which Report a problem sends; the card says what to do)
                         where = _site(run, {"url": run.url})
-                        run.reason = (f"{_cap(where)} didn't answer. Press Try again."
+                        run.reason = (f"{_cap(where)} didn't answer in time, or the page changed under the desk. "
+                                      "Press Try again. If it stops again, press Report a problem."
                                       if isinstance(e, (PlaywrightTimeout, asyncio.TimeoutError)) else
                                       f"The desk ran into an error on {where}, so this application stopped. Press Try "
                                       "again. If it stops again, press Report a problem.")
@@ -3657,7 +3658,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                          else {"error": "the page doesn't take what's in it"} if f in refused else {})}
                      for f in boxes]
         them = "it" if len(boxes) == 1 else "them"
-        lead = (f"Answer {them} here, or fill {them} in in the desk's browser window and press Carry on." if boxes
+        lead = (f"Answer {them} here and the desk fills {them} in, or fill {them} in in the desk's browser window "
+                "and press Carry on." if boxes
                 else f"Attach the file {_left_said(files)} wants in the desk's browser window, then press Carry on.")
         self._pause(run, "questions" if boxes else "stuck",
                     lead + f" {_cap(whose)} page still has {_boxes_said(len(left))} empty ({_left_said(left)})"
@@ -4634,41 +4636,44 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             fields = lap.data.get("fields") or []
             user = (" (your email as its user name: sign in there with it)" if any(
                 _user_name_box(f) for f in fields if f.get("kind") in ("text", "email")) else "")
-            asks = ("Fill in anything it still asks for (a picture code, say), tick their terms box if there is "
-                    "one and create the account (then verify your email if they ask)")
+            there = "On the Create Account form in the desk's browser window, "
+            asks = (there + "fill in anything it still asks for (a picture code, say), tick its terms box if there "
+                    "is one and create the account (then verify your email if they ask)")
             card: list[dict[str, Any]] = []
             if _security_asked(lap.data):  # (never made up, so never pressed for the person: _make_account)
                 captcha = _captcha_on(lap.data)
                 if _security_answered(lap.data):  # (yours from the card, in: its button wasn't pressed)
                     statement = _privacy_statement(lap.data) is not None and not run.statement_accepted
-                    asks = ("Your answers to its security questions are in" + (
-                            ", and its CAPTCHA is yours to solve: solve it" if captcha else "") + (
-                            ". It asks you to read and accept its data privacy statement, which agrees to "
-                            "something in your name, so it's yours: open it in the desk's browser window and "
-                            "accept it if you're happy to" if statement else "") + ". Tick their terms box "
-                            "if there is one and create the account (then verify your email if they ask)")
+                    asks = (there + "check that your answers to its security questions are in" + (
+                            ", solve its CAPTCHA (that's yours)" if captcha else "") + (
+                            ", read and accept its data privacy statement (it agrees to something in your name, "
+                            "so it's yours: accept it if you're happy to)" if statement else "")
+                            + ", tick its terms box if there is one and create the account (then verify your "
+                            "email if they ask)")
                 else:  # (a CAPTCHA too: the person's whatever's answered here, so no card)
                     card = [] if run.accounts_tried or captcha else await self._account_card(run, lap.data)
-                    asks = ("It also asks for security questions and their answers: those are yours to choose "
-                            "(the desk never makes up answers). " + (
-                                "Answer them here (they go into this form alone, and are never remembered) "
-                                "and the desk creates the account, or fill them in in the desk's browser "
-                                "window and create the account yourself" if card else "Fill them in there" + (
-                                    ", solve its CAPTCHA (that's yours)" if captcha else "")
-                                + " and create the account"))
+                    asks = ("Answer its security questions here (their answers are yours to choose: the desk never "
+                            "makes up answers, and they go into this form alone and are never remembered) and the "
+                            "desk creates the account, or fill them in and create the account yourself on the "
+                            "Create Account form in the desk's browser window" if card else
+                            there + "fill in its security questions and their answers, which are yours to choose "
+                            "(the desk never makes up answers)" + (
+                                ", solve its CAPTCHA (that's yours)" if captcha else "")
+                            + " and create the account (then verify your email if they ask)")
             elif _captcha_on(lap.data):  # (never touched, so never pressed for the person either)
-                asks = ("Solve its CAPTCHA (that's yours), tick its terms box if there is one and create the "
-                        "account (then verify your email if they ask)")
+                asks = (there + "solve its CAPTCHA (that's yours), tick its terms box if there is one and create "
+                        "the account (then verify your email if they ask)")
             elif _privacy_statement(lap.data) is not None and not run.statement_accepted:  # (SuccessFactors')
-                asks = ("It asks you to read and accept its data privacy statement, which agrees to something "
-                        "in your name, so it's yours: open it in the desk's browser window and accept it if "
-                        "you're happy to, then create the account (then verify your email if they ask)")
+                asks = (there + "read and accept its data privacy statement (it agrees to something in your name, "
+                        "so it's yours: accept it if you're happy to), then create the account (and verify your "
+                        "email if they ask)")
                 first += (" (The desk accepts an employer's privacy notice for you outside practice mode: turn on "
-                          "Agree to required notices for me in Settings, under Applying.)" if not _may_accept_notices()
+                          "Agree to required notices and statements for me in Settings, under "
+                          "Applying.)" if not _may_accept_notices()
                           else " I tried to open it and accept it for you, and couldn't." if lap.manage else "")
                 # (the statement it opened for them is open still: paused on)
                 lap.data, _ = await self._look(text=False)
-            self._pause(run, "sign_in", f"In the desk's browser window: {asks}; the desk carries on after that. "
+            self._pause(run, "sign_in", f"{asks}; the desk carries on after that. "
                         f"I filled in {_whose(run, lap.data)} Create Account form with your details and "
                         f"{_password_said(lap.data)}{user}." + first, card or None, seen=lap.data,
                         code="account_captcha" if _captcha_on(lap.data) else "security_questions"
@@ -5322,8 +5327,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             said = agree["text"].strip()
             gate = f"{_page_key(data)} {said}"
             if gate in ps.agreed:  # pressed for them on this pass, and the page stayed
-                self._pause(run, "stuck", f"I pressed \u201c{said}\u201d for you (the desk agrees to required "
-                            "notices for you; see Settings, Applying), but the page stayed as it was: it may want a "
+                self._pause(run, "stuck", f"I pressed \u201c{said}\u201d for you (Agree to required notices and "
+                            "statements for me is on in Settings, Applying), but the page stayed as it was: it may "
+                            "want a "
                             "box "
                             "ticked or a check passed first. Look in the desk's browser window, then press Carry on.",
                             code="agreement_stayed")
@@ -5398,15 +5404,17 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             badge = _BOT_BADGE.search(" ".join([text, *(a.get("text") or "" for a in data.get("actions") or [])]))
             if badge:  # Charles Schwab's iCIMS (live check, Oct 2026): its hCaptcha held the press
                 check = "reCAPTCHA" if "re" in badge.group(0).lower() else "hCaptcha"
-                self._pause(run, "stuck", f"I pressed \u201c{held}\u201d for you (the desk agrees to required "
-                            "notices for you; see Settings, Applying), and the page stayed with it greyed out. The "
+                self._pause(run, "stuck", f"I pressed \u201c{held}\u201d for you (Agree to required notices and "
+                            "statements for me is on in Settings, Applying), and the page stayed with it greyed out. "
+                            "The "
                             "page "
                             f"is protected by a bot check ({check}), which may want you to show you're not a robot: "
                             "that's yours. Look at it in the desk's browser window, then press Carry on.",
                             code="agreement_stayed")
                 return _Then.STOP
-            self._pause(run, "stuck", f"I pressed \u201c{held}\u201d for you (the desk agrees to required "
-                        "notices for you; see Settings, Applying), but the page stayed as it was: it may want a box "
+            self._pause(run, "stuck", f"I pressed \u201c{held}\u201d for you (Agree to required notices and "
+                        "statements for me is on in Settings, Applying), but the page stayed as it was: it may want "
+                        "a box "
                         "ticked or a check passed first. Look in the desk's browser window, then press Carry on.",
                         code="agreement_stayed")
             return _Then.STOP
@@ -6279,7 +6287,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                     "browser window and press its button there, then press Carry on here. Only you can answer it; "
                     "the desk fills the form in after that." + (
                         " (The desk agrees to an employer's notice about AI screening, its privacy notice or terms for "
-                        "you outside practice mode: turn on Agree to required notices for me in Settings, under "
+                        "you outside practice mode: turn on Agree to required notices and statements for me in "
+                        "Settings, under "
                         "Applying.)"
                         if ai and agree is not None
                         and not allowed else ""), code="notice_theirs")
@@ -6481,7 +6490,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             srv._mark_ready(job, f"filled on {ATS_NAMES.get(ats, ats)} by the Job Desk")
             system, site = ATS_NAMES.get(ats, ats), _site(run, data)
             # (the board's own page says it once: "LinkedIn doesn't allow", never "LinkedIn's site runs on LinkedIn")
-            subject = system if system in site else f"{site} runs on {system}, which"
+            subject = system if system in site else f"{_cap(site)} runs on {system}, which"
             return self._pause(run, "your_submit", f"Filled. {subject} doesn't allow automated "
                                "submitting: review it in the desk's browser window and click Submit yourself.",
                                code="submit_not_allowed")
@@ -8824,7 +8833,9 @@ def _possessive(name: str) -> str:
     name = name.strip()
     if not name or name.lower().endswith(("'s", "\u2019s")):
         return name
-    return name + ("'" if name.endswith(("s", "S")) else "'s")
+    last = name.split()[-1]
+    acronym = len(last) > 1 and last.isalpha() and last.isupper()  # (CVS's, UPS's: said as letters)
+    return name + ("'" if name.endswith(("s", "S")) and not acronym else "'s")
 
 
 def _whose(run: Run, data: dict[str, Any]) -> str:

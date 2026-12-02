@@ -2939,14 +2939,14 @@ def test_the_desks_own_files_arent_queued_either(srv, job_apply_home):
 
 def test_report_a_problem_shows_the_report_with_a_link_to_file_it(srv, job_apply_home):
     """The report was shown in a confirm() and GitHub opened with window.open after the wait,
-    which browsers block as a pop-up, and a double click wrote two reports. (A job sent has no Report button: C1.)"""
+    which browsers block as a pop-up; a submitted job had no Report button at all, and a
+    double click wrote two reports."""
     from job_apply.pipeline import Run
 
     desk = Desk(srv)
     job = srv.add_job(url="https://example.com/a", title="Technician", company="Example Litho")["job"]
-    desk.applier.runs[job["id"]] = Run(job["id"], "Technician", "Example Litho", status="failed",
-                                       reason="Example Litho's site didn't answer. Press Try again.",
-                                       log=["opened the posting", "pressed “Submit”"])
+    desk.applier.runs[job["id"]] = Run(job["id"], "Technician", "Example Litho", status="submitted",
+                                       reason="submitted", log=["opened the posting", "pressed “Submit”"])
     desk.applier.start = lambda: None
     desk.search.update(status="done", at=time.time())
 
@@ -5407,7 +5407,7 @@ def test_the_safety_window_says_each_setting_as_the_desk_acts_on_it(srv, job_app
     notices = s["accept_notices"]
     assert notices["value"] == "on" and "notice about AI screening" in notices["said"]
     assert "Never a newsletter, job alerts, a talent community or marketing" in notices["said"]
-    assert notices["where"] == "Settings, Applying: Agree to required notices for me"
+    assert notices["where"] == "Settings, Applying: Agree to required notices and statements for me"
     assert s["manage_accounts"]["value"] == "off" and "never creates an account" in s["manage_accounts"]["said"]
     assert s["accept_cookies"]["value"] == "off" and "never accepted" in s["accept_cookies"]["said"]
     assert (s["email_codes"]["value"], s["email_tracking"]["value"], s["email_password"]["value"]) == (
@@ -5480,7 +5480,7 @@ def test_the_safety_window_says_where_each_switch_is_since_the_openings_table(sr
     assert not [key for key, said in where.items() if any(g in said for g in gone)], where
     assert where["practice"] == "Settings, Applying: Practice mode (nothing is sent)"
     assert where["auto_submit"] == "Settings, Applying: Submit for me"
-    assert where["accept_notices"] == "Settings, Applying: Agree to required notices for me"
+    assert where["accept_notices"] == "Settings, Applying: Agree to required notices and statements for me"
     assert where["manage_accounts"] == "Settings, Applying: Make my accounts"
     assert where["accept_cookies"] == "Settings, Applying: Cookie banners"
     assert where["email_codes"] == where["email_password"] == "Settings, Email codes"

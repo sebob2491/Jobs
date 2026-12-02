@@ -1609,7 +1609,7 @@ def test_a_notice_over_the_form_is_the_persons_and_the_form_is_filled_after_it(s
     r, (status, need, reason, before), after = run(go())
     assert (status, need) == ("needs_you", "stuck") and f"“{NOTICE}”" in reason, reason
     assert ("press its button there, then press Carry on here" in reason
-            and "turn on Agree to required notices for me in Settings, under Applying." in reason)
+            and "turn on Agree to required notices and statements for me in Settings, under Applying." in reason)
     assert before == {"uploads": 0, "agreed": 0, "first": "", "country": "", "terms": ""}  # nothing done behind it
     assert (r.status, r.need) == ("needs_you", "questions"), (r.status, r.reason, r.log)
     assert [q["label"][:20] for q in r.questions] == ["Terms and Conditions"], r.questions
@@ -1725,7 +1725,8 @@ def test_a_privacy_dialog_over_the_form_is_agreed_and_another_is_the_persons(srv
         assert "Use of the Eightfold AI" in r.reason and "accept_notices" not in r.reason, r.reason
     else:
         assert ("“Privacy Policy of Example Corp”" in r.reason
-                and "turn on Agree to required notices for me in Settings, under Applying." in r.reason), r.reason
+                and "turn on Agree to required notices and statements for me in Settings, under "
+                    "Applying." in r.reason), r.reason
 
 
 CONFIRMS = {
@@ -2685,8 +2686,8 @@ def test_a_data_privacy_statement_is_the_persons_without_accept_notices(srv, mon
         notice_settings(job_apply_home, accept_notices=False)
     r, kept, filled = create_account_on_sf(srv)
     assert (r.status, r.need) == ("needs_you", "sign_in"), (r.status, r.reason, r.log)
-    assert "asks you to read and accept its data privacy statement" in r.reason, r.reason
-    assert ("turn on Agree to required notices for me in Settings, under Applying." in r.reason
+    assert "read and accept its data privacy statement" in r.reason, r.reason
+    assert ("turn on Agree to required notices and statements for me in Settings, under Applying." in r.reason
             and "I tried" not in r.reason), r.reason
     assert kept == {}, kept  # the statement never opened, nothing pressed
     assert filled == ["sam.rivera@example.com", "Sam", "United States", True], filled  # the form is filled in
@@ -2706,7 +2707,7 @@ def test_a_data_privacy_statement_that_also_signs_up_for_marketing_is_the_person
     manage_accounts(job_apply_home)
     r, kept, _ = create_account_on_sf(srv, f"?{why}", watch=3)  # (it stays paused, the statement open)
     assert (r.status, r.need) == ("needs_you", "sign_in"), (r.status, r.reason, r.log)
-    assert "asks you to read and accept its data privacy statement" in r.reason, r.reason
+    assert "read and accept its data privacy statement" in r.reason, r.reason
     assert "I tried to open it and accept it for you, and couldn't." in r.reason, r.reason
     # opened (once, or again after its wait on a slow machine: Windows' runner), and nothing else: not accepted,
     # declined or closed (the review of Oct 15)
@@ -4937,8 +4938,8 @@ def test_brassrings_account_after_its_passcode_gets_the_saved_password_and_leave
         return
     assert form.get("passwords") == 2 and not form.get("question") and not form.get("answer"), (did, r.reason, r.log)
     assert not form.get("twofa") and "accountMade" not in did, (did, r.log)
-    assert r.need == "sign_in" and "Create Account form with your details and your saved" in r.reason \
-        and "security questions and their answers: those are yours" in r.reason, (r.reason, r.log)
+    assert r.need == "sign_in" and "Create Account form with your details and your saved password" in r.reason \
+        and "Answer its security questions here (their answers are yours to choose" in r.reason, (r.reason, r.log)
 
 
 @pytest.mark.slow
@@ -4991,7 +4992,7 @@ def test_brassrings_security_question_is_answered_on_the_card_for_that_form_alon
     r, asked, reason, did, shown = run(go())
     assert [q["kind"] for q in asked] == ["listbox", "text"] and all(q.get("account") for q in asked), asked
     assert "What was the name of your first pet?" in asked[0]["options"] and asked[0]["required"], asked
-    assert r.need == "sign_in" and "Answer them here" in reason, (reason, r.log)
+    assert r.need == "sign_in" and "Answer its security questions here" in reason, (reason, r.log)
     form = did.get("accountForm") or {}
     assert (form.get("question"), form.get("answer"), did.get("accountMade")) == (
         "In what city were you born?", secret, 1), (did, r.log)
@@ -5158,15 +5159,17 @@ def test_an_account_form_is_never_pressed_with_its_security_questions_unanswered
     if case == "unpicked":
         assert card == [] and "couldn't put your answers to its security questions into it" in reason, (reason, r.log)
         reason, card = pauses[2]
-        assert card and "Answer them here" in reason, (reason, card, r.log)  # (on Resume: asked again, never pressed)
+        # (on Resume: asked again, never pressed)
+        assert card and "Answer its security questions here" in reason, (reason, card, r.log)
         return
     if case == "failed":
         assert card == [] and "couldn't put your answers to its security questions into it" in reason, (reason, r.log)
         assert "couldn't put your answers to the security questions into the form on Example Corp's site" in r.log
         return
-    assert card == [] and "Your answers to its security questions are in" in reason, (reason, r.log)
+    assert card == [] and "check that your answers to its security questions are in" in reason, (reason, r.log)
     reason, card = pauses[2]
-    assert card and all(q.get("account") for q in card) and "Answer them here" in reason, (reason, card, r.log)
+    assert card and all(q.get("account") for q in card), (reason, card, r.log)
+    assert "Answer its security questions here" in reason, (reason, card, r.log)
 
 
 def test_an_account_forms_security_questions_go_on_the_card_only_told_apart():
@@ -5561,7 +5564,7 @@ def test_infors_sign_in_opened_again_by_its_address_is_reached_through_the_posti
                       "upload": "", "files": 0, "nores": False}, (filled, r.reason, r.log)
     assert (created, logins) == (0, "1"), (created, logins, r.log)  # (one sign-in, never a second)
     assert (r.need == "sign_in" and "Create Account form" in r.reason
-            and "Solve its CAPTCHA (that's yours)" in r.reason), r.reason
+            and "solve its CAPTCHA (that's yours)" in r.reason), r.reason
     log = "\n".join(r.log)
     assert "couldn't press its button, so I went back to make an account there instead" in log, log
     assert ("Benchmark Electronics' sign-in page, opened again, had no way to a new account or a password reset, "
@@ -5606,7 +5609,7 @@ def test_infors_register_is_the_way_to_an_account_when_the_postings_apply_goes_n
                       "upload": "", "files": 0, "nores": False}, (filled, r.reason, r.log)
     assert (created, logins) == (0, "1"), (created, logins, r.log)  # (one sign-in, never a second; nothing sent)
     assert (r.need == "sign_in" and "Create Account form" in r.reason
-            and "Solve its CAPTCHA (that's yours)" in r.reason), r.reason
+            and "solve its CAPTCHA (that's yours)" in r.reason), r.reason
     log = "\n".join(r.log)
     assert ("Benchmark Electronics' sign-in page, opened again, had no way to a new account or a password reset, "
             "so I opened the job again") in log, log
@@ -8768,7 +8771,8 @@ def test_a_code_that_didnt_go_in_is_tried_again(srv, monkeypatch):
     assert len(tries) >= 2 and "entered the code from your email (sent from careers.example.com)" in r.log
 
 
-def test_an_odd_answer_from_the_mail_service_doesnt_stop_the_queue(srv, monkeypatch):
+def test_an_odd_answer_from_the_mail_service_doesnt_stop_the_queue(srv, monkeypatch, caplog):
+    caplog.set_level("WARNING")
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "MAIL_POLL_SECONDS", 0)
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
@@ -8794,6 +8798,9 @@ def test_an_odd_answer_from_the_mail_service_doesnt_stop_the_queue(srv, monkeypa
     r = run(go())
     assert applier.mail_problem == "The desk couldn't read your email just now. It tries again shortly."
     assert "IndexError" not in applier.mail_problem and r.need == "email_code"
+    # (the card names no error, so a bug of the desk's own leaves its traceback in the log)
+    records = [x for x in caplog.records if x.getMessage().startswith("reading the email failed (IndexError)")]
+    assert records and records[0].exc_info and records[0].exc_info[0] is IndexError, caplog.text
 
 
 def test_without_an_email_app_password_the_inbox_is_never_read(srv, monkeypatch):
@@ -8966,7 +8973,7 @@ def test_with_manage_accounts_a_create_account_with_a_picture_code_is_left_to_th
 
     r, (created, code) = run(go())
     assert (created, code) == (0, ""), (created, code, r.log)
-    assert r.need == "sign_in" and "Solve its CAPTCHA (that's yours)" in r.reason, (r.reason, r.log)
+    assert r.need == "sign_in" and "solve its CAPTCHA (that's yours)" in r.reason, (r.reason, r.log)
     assert not any(line.startswith("pressed") for line in r.log), r.log
 
 
@@ -10750,7 +10757,9 @@ def test_a_page_that_creates_the_account_as_it_applies_is_filled_around_the_pass
 
 def test_a_saved_password_goes_into_both_boxes_of_such_a_page(srv, monkeypatch):
     job, r, values = account_apply_run(srv, monkeypatch, saved="Fake-Pass-123")
-    assert r.need == "your_submit" and "password is already in its password boxes" in r.reason, (r.reason, r.log)
+    assert r.need == "your_submit", (r.reason, r.log)
+    assert r.reason.endswith(". Your saved SuccessFactors password is already in its password boxes. Then press "
+                             "\u201cI submitted it myself\u201d here."), r.reason
     assert r.reason.startswith("Check the page in the desk's browser window, then press its Apply button "
                                "yourself"), r.reason
     assert values["pw"] == values["pw2"] == "Fake-Pass-123"
@@ -11530,7 +11539,8 @@ def test_a_job_that_timed_out_says_the_employers_site_didnt_answer(srv, monkeypa
     from playwright.async_api import TimeoutError as PlaywrightTimeout
     r = _job_stopped_on(srv, monkeypatch, PlaywrightTimeout("page.goto: Timeout 30000ms exceeded."))
     assert r.status == "failed", (r.status, r.reason, r.log)
-    assert r.reason == "Example Fab's site didn't answer. Press Try again.", r.reason
+    assert r.reason == ("Example Fab's site didn't answer in time, or the page changed under the desk. Press Try "
+                        "again. If it stops again, press Report a problem."), r.reason
     assert "TimeoutError" not in r.reason
     assert any(line.startswith("stopped on an error: TimeoutError") for line in r.log), r.log
 

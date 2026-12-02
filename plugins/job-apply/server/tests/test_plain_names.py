@@ -17,6 +17,11 @@ WORKDAY = "https://examplefab.wd1.myworkdayjobs.com/en-US/careers/job/Example-Te
     ("Phoenix Children’s", "Phoenix Children’s"),
     ("Texas Instruments", "Texas Instruments'"),
     ("Siemens", "Siemens'"),
+    ("CVS", "CVS's"),
+    ("Lowe's", "Lowe's"),
+    ("Charles Schwab", "Charles Schwab's"),
+    ("Dillard's", "Dillard's"),
+    ("Lockheed Martin Aeronautics", "Lockheed Martin Aeronautics'"),
     ("  Example Fab  ", "Example Fab's"),
     ("", ""),
 ])

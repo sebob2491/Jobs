@@ -2438,24 +2438,24 @@ class Desk:
         line("boards", "LinkedIn and Indeed", "always yours",
              "The desk fills LinkedIn and Indeed applications but never presses their Submit, whatever the settings: "
              "you do, in the desk's browser window.", "Not a setting: always so")
-        where = applying + "Agree to required notices for me"
+        where = applying + "Agree to required notices and statements for me"
         if notices is None:
-            line("accept_notices", "Agree to required notices for me", unknown, busy, where)
+            line("accept_notices", "Agree to required notices and statements for me", unknown, busy, where)
         elif notices:
-            line("accept_notices", "Agree to required notices for me", "on",
+            line("accept_notices", "Agree to required notices and statements for me", "on",
                  "The desk agrees for you to an employer's notice about AI screening, its privacy notice and its terms "
                  "of use, and picks an application's attestation that its information is true (or consent to the "
                  "background check that comes with applying), and logs each. Never a newsletter, job alerts, a talent "
                  "community or marketing; cookie banners have their own setting. Any other dialog over the form stops "
                  "the desk for you.", where)
         elif unread:
-            line("accept_notices", "Agree to required notices for me", fix,
+            line("accept_notices", "Agree to required notices and statements for me", fix,
                  "Notices, terms and attestations wait for you until it's fixed.", where)
         elif s.accept_notices:  # (on, but not in practice mode)
-            line("accept_notices", "Agree to required notices for me", "off in practice mode",
+            line("accept_notices", "Agree to required notices and statements for me", "off in practice mode",
                  "Practice mode agrees to nothing: notices, terms and attestations wait for you.", where)
         else:
-            line("accept_notices", "Agree to required notices for me", "off",
+            line("accept_notices", "Agree to required notices and statements for me", "off",
                  "Notices, terms and attestations are yours: the desk stops for you at each one.", where)
         where = applying + "Make my accounts"
         if accounts is None:

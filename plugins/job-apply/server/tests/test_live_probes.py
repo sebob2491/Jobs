@@ -394,9 +394,9 @@ def test_the_probe_reads_the_desks_own_words():
     source = _driver_source()
     for words in ("with your saved password", "your saved password didn't sign in on {site}, so I asked it to email a "
                   "password reset", "opened the password reset link from your email", "set your saved password as "
-                  "{site}'s new one", "reached the review page", "to create your account on {site}",
-                  "password reset for your saved password, which didn't sign ",
-                  "new-password boxes, and it didn't take it ", "Your saved password didn't sign in on",
+                  "{whose} new one", "reached the review page", "to create your account on {site}",
+                  "password reset for {pipeline._password_said(data)}, which didn't sign ",
+                  "new-password boxes, and it didn't take it ", "_password_said(data))} didn't sign in on",
                   "no password reset email came from"):
         assert words in source, words
 
@@ -876,3 +876,13 @@ def test_what_a_run_does_is_decided_by_its_fresh_job(tmp_path, event, schedule, 
     assert out.returncode == 0, out.stderr
     said = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").split())
     assert said == {"go": go, "probes": probes, "awkward": "false"}, said
+
+
+@pytest.mark.parametrize("line", ["set your saved password as Example Fab's new one",
+                                  "set your saved password as Texas Instruments' new one",
+                                  "set your saved password as Phoenix Children’s new one",
+                                  "set your saved password as the site's new one"])
+def test_the_probe_reads_the_new_password_step_for_any_employers_name(line):
+    """The desk names the employer in that line now ("Texas Instruments' new one", with the apostrophe alone)."""
+    assert lp._SET.match(line), line
+    assert not lp._SET.match("set your saved password as nothing")

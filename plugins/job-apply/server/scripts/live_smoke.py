@@ -2576,6 +2576,8 @@ async def check_pipeline(company: dict[str, Any], out: Path, rec: dict[str, Any]
         if TEST_IDENTITY and run is not None and (rec.get("rounds") or [{}])[-1].get("need") == "email_code":
             await report_inbox(company["name"], applier, run)
         await applier.stop()
+        if run is not None:
+            rec["ats"] = detect_ats(run.url) or ""  # (the job system the desk ended on: the compare says it by this)
         if run is not None:  # what it agreed to after its last round was recorded (a code read, a time limit's end)
             rec["agreed_after"] = agreed_words(run.agreed, agreed)
         if (rec.get("rounds") or [{}])[-1].get("need") == "sign_in":

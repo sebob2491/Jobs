@@ -904,8 +904,9 @@ class AccountsMixin:
         stale = (pipeline._VERIFY_FIRST.search(" ".join(data.get("errors") or [])) is not None
                  and pipeline._VERIFY_SENT.search(" ".join([*(data.get("errors") or []), text[:3000]])) is None)
         said = (f"{pipeline._cap(site)} won't sign in until your account there is verified from the link it "
-            f"emailed." if stale
-                else f"{site} emailed you a link to verify your new account, and won't sign in until it's opened.")
+                "emailed." if stale
+                else f"{pipeline._cap(site)} emailed you a link to verify your new account, and won't sign in until "
+                     "it's opened.")
         if self.mail_login() is not None:
             watching = ("The desk is watching your inbox for it: it opens the link, then "
                         "signs in with your saved password.")

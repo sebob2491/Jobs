@@ -117,6 +117,7 @@ SITE_DOWN = "site down"
 # No search here has found none anywhere since the broader words came (run 114), so it doesn't flip from night to night
 EMPTY = "empty"
 _DOWN = re.compile(r"\bdown for maintenance\b", re.I)
+_ATS_KEY = re.compile(r"[a-z0-9_]{1,40}")  # a job system's key (ats.py), after the code in the same brackets
 _CODE = re.compile(r"[a-z_]{1,40}")  # a round's stop code (pipeline.STOP_CODES), put before its reason in the detail
 
 
@@ -131,7 +132,9 @@ def pipeline_outcome(rec: dict[str, Any]) -> Result:
         return Result(SITE_DOWN if _DOWN.search(note) else "no postings", note)
     last = rounds[-1]
     code = last.get("code") if isinstance(last.get("code"), str) and _CODE.fullmatch(last["code"]) else ""
-    reason = f"[{code}] {last.get('reason') or ''}".strip() if code else last.get("reason")
+    # (and the job system the record says, "[code@workday]": the employer's name is in the reason's words now)
+    ats = rec.get("ats") if isinstance(rec.get("ats"), str) and _ATS_KEY.fullmatch(rec["ats"]) else ""
+    reason = f"[{code}{'@' + ats if ats else ''}] {last.get('reason') or ''}".strip() if code else last.get("reason")
     # (stopped by the site's own error on the way, and tried again by itself: live_smoke's round says so; or that try
     # called off, and why)
     retries = [r["retried"] for r in rounds if isinstance(r, dict) and isinstance(r.get("retried"), dict)]

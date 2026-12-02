@@ -99,6 +99,19 @@ def test_a_check_that_reported_no_one_keeps_the_last_results():
 
 # --- outcomes -----------------------------------------------------------------
 
+def test_a_pipeline_outcome_carries_the_job_system_its_record_says():
+    """The reasons name the employer, not the job system, so the detail's code carries the system ("[code@workday]")
+    for nightly_summary to group by; a record without one (or with an odd one) says the code alone, as before."""
+    rec = pipeline_rec("KLA", "needs_you", "sign_in", "Sign in on Example Fab's site", ats="workday")
+    rec["rounds"][-1]["code"] = "account_theirs"
+    assert lc.pipeline_outcome(rec).detail == ("Field Service Engineer · [account_theirs@workday] Sign in on Example "
+                                               "Fab's site")
+    del rec["ats"]
+    assert "[account_theirs]" in lc.pipeline_outcome(rec).detail
+    rec["ats"] = "Work day; drop"
+    assert "[account_theirs]" in lc.pipeline_outcome(rec).detail
+
+
 def test_pipeline_outcome_is_where_it_ended():
     assert lc.pipeline_outcome(pipeline_rec("ASM")) == Result("ready", "Field Service Engineer")
     assert lc.pipeline_outcome(pipeline_rec("KLA", "needs_you", "sign_in", "a sign-in page")) == \

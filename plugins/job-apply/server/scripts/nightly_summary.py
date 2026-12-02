@@ -270,7 +270,9 @@ CODE_WHY: dict[str, tuple[str, str]] = {
     "check_submit": ("Submit pressed; no confirmation showed", "Check whether it went"),
     "restarted": ("Begun before the desk restarted", "Carry on with it, or skip it"),
 }
-_CODED = re.compile(r"(?:^| \u00b7 )\[([a-z_]{1,40})\] ?")  # a detail's stop code, before its reason
+# a detail's stop code, before its reason, and the job system the record said (live_compare.pipeline_outcome:
+# "[code@workday]")
+_CODED = re.compile(r"(?:^| \u00b7 )\[([a-z_]{1,40})(?:@([a-z0-9_]{1,40}))?\] ?")
 _SYSTEM = re.compile(r"\b(BrassRing|Eightfold|Amazon|Workday|SuccessFactors|Oracle)\b")
 _FORM_OF = re.compile(r"filled in (.+?)'s Create Account|^(.+?) asks for a few more details")
 
@@ -281,15 +283,30 @@ def stop_code(said: str) -> tuple[str, str]:
     return (m.group(1), said[m.end():]) if m else ("", said.split(" \u00b7 ", 1)[-1])
 
 
-def _coded_why(code: str, d: str) -> tuple[str, str]:
+def system_of(said: str) -> str:
+    """The job system's name a detail's record carried ("[account_theirs@workday]": "Workday"), or "" for one from
+    before the records had it (its reason's words then say it, as they did)."""
+    m = _CODED.search(said)
+    key = m.group(2) if m else ""
+    if not key or key in ("company_site", "unknown", "custom"):
+        return ""
+    try:
+        from job_apply.ats import ATS_NAMES
+    except ImportError:  # (run without the server's package: the key as a name)
+        return key.replace("_", " ").title()
+    return ATS_NAMES.get(key, key)
+
+
+def _coded_why(code: str, d: str, system: str = "") -> tuple[str, str]:
     """CODE_WHY's place for a code, naming the site from the reason (`d`) where it can: the place stays in its bucket
     whatever the reason says. (Two stops that only a reason's words told apart have codes of their own: a detail cut
     short loses its words.)"""
     where, what = CODE_WHY[code]
     form = _FORM_OF.search(d)
-    site = next((g for g in form.groups() if g), "") if form else ""
-    if code == "account_theirs" and (system := _SYSTEM.search(d)):
-        where = f"Account needed ({system.group(1)})"
+    site = system or (next((g for g in form.groups() if g), "") if form else "")
+    named = system or (found.group(1) if (found := _SYSTEM.search(d)) else "")
+    if code == "account_theirs" and named:
+        where = f"Account needed ({named})"
     elif code in ("account_form_filled", "account_captcha", "security_questions") and site:
         where = where.replace("(site)", f"({site})", 1)
     elif code == "profile_gap" and "past jobs" in d:
@@ -308,7 +325,7 @@ def why(outcome: str, said: str) -> tuple[str, str]:
     if outcome == "empty":  # (the search check's: answered, and found nothing anywhere)
         return "Search found nothing anywhere", "Being looked into"
     if code in CODE_WHY:
-        return _coded_why(code, d)
+        return _coded_why(code, d, system_of(said))
     if "bot_check" in outcome:
         return "Bot check", "Solve it; the desk carries on"
     if "your_submit" in outcome:

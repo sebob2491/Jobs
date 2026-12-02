@@ -1179,7 +1179,7 @@ body.stopped > :not(#stopped) { display: none; }
                 <input type="checkbox" class="switch" id="set-accounts" data-setting="manage_accounts" data-state="manage_accounts_setting" aria-labelledby="set-accounts-name" aria-describedby="set-accounts-said">
               </div>
               <div class="setrow">
-                <div><p class="t" id="set-notices-name">Agree to required notices for me</p>
+                <div><p class="t" id="set-notices-name">Agree to required notices and statements for me</p>
                   <p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true. Each one is written in the job's log.</p></div>
                 <input type="checkbox" class="switch" id="set-notices" data-setting="accept_notices" aria-labelledby="set-notices-name" aria-describedby="set-notices-said">
               </div>
@@ -2839,7 +2839,7 @@ function jobButtons(r, which, row = false) {
   if (row) return out.join("");
   // the cover letter the desk wrote for it, opened from its folder
   if (r.letter) out.push(b("letter", "Cover letter", "link", `The cover letter Claude wrote for this job (${r.letter})`));
-  if (r.status !== "submitted") out.push(b("report", "Report a problem", "link"));
+  out.push(b("report", "Report a problem", "link"));  // (a sent job's too: a wrong answer the desk sent is worth a report)
   return `<div class="actions">${out.join("")}</div>`;
 }
 
@@ -4448,7 +4448,7 @@ const SETUP_CONSENTS = [
    + "make the account without it; never job alerts or a newsletter), and when a site turns your saved password down, "
    + "it resets it through that site's “Forgot password” email. Security questions come to you on the "
    + "desk; a picture code stays yours. Off: the desk fills in Create Account for you to finish."],
-  ["accept_notices", "Agree to required notices for me (default: on)",
+  ["accept_notices", "Agree to required notices and statements for me (default: on)",
    "The desk agrees in your name to an employer's notice about AI screening of your application and to its privacy "
    + "notice and terms of use, and picks an application's statement that your information is true and complete (or "
    + "your consent to the background check that comes with applying), noting each in the job's log. Never a "
