@@ -342,7 +342,7 @@ Check now
 
 ## set-data-name
 Get list updates between versions
-Employer lists and towns change more often than the desk does. With this on, the desk gets their newest versions once a day from the same place as its updates. Nothing about you is sent.
+With this on, the desk gets new employers and towns, and the newest list of employers where it goes all the way, once a day from the same place as its updates. Nothing about you is sent.
 Using the lists that came with this version.
 
 ## panel-about-h

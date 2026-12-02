@@ -257,14 +257,21 @@ def load_companies(shipped: bool = False) -> list[dict[str, Any]]:
 
 
 def _with_lists(own: list[dict[str, Any]], paths: list[Path]) -> list[dict[str, Any]]:
-    """These employers, then each list's that none before it has (the same name, or the same site searched)."""
+    """These employers, then each list's that none before it has (the same name, or the same site searched). The
+    person's own come first and win: a list's employer that is one of theirs by the desk's own test of a name
+    (autofill._employer_key: "Example Fab, Inc." is their "Example Fab") is left out, a list-updates pack's new ones
+    too."""
+    from .autofill import _employer_key
+
     out = list(own)
     seen_names = {norm(c["name"]) for c in own}
+    theirs = {_employer_key(c["name"]) for c in own} - {""}
     seen_sites = {_search_key(c) for c in own} - {""}
     for path in paths:
         for company in _companies_in(path)[0]:
             key = _search_key(company)
-            if norm(company["name"]) in seen_names or key and key in seen_sites:
+            if norm(company["name"]) in seen_names or _employer_key(company["name"]) in theirs \
+                    or key and key in seen_sites:
                 continue
             seen_names.add(norm(company["name"]))
             seen_sites.add(key)

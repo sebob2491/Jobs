@@ -21,19 +21,18 @@ What a tampered pack could do: show or hide employers' openings under the "Only 
 switch and change the order jobs are queued in (desk.py's `usual_systems` and `likely_order` read
 `desk_handled.yaml`); add employers (and lists) whose openings are searched on a job system's own shared domain where
 no password is ever typed (a Greenhouse or Lever board anyone can open), so fake openings could appear in the list,
-which the desk fills, if the person chose one and pressed Apply, as it does for any link they paste; for an employer
-the installed lists name, drop one of its sites (its search) or mail domains, or point its search at another board on
-the hosts its installed entry names (another Greenhouse token, another Oracle site number on its own tenant); reorder a
-list; move or add towns ("Within N miles"). It can never remove or rename an employer the installed lists name (each
-of their files holds every one, with its other names, in the same file); give one a host, a job system, a Workday
-tenant, another name or a mail domain its installed entry lacks; name, for a new employer, an employer's own site, an
-installed employer's tenant or board, a host of a system with a saved password, a job board, an alias, a related name
-or a mail domain (`password_for` and `PASSWORD_SITES` are code, and a site that isn't a job system's never gets a
-password); add a mail sender the desk takes a code from (`pipeline._employer_mail_domains` reads only the installed
-lists); put in a search anything its kind's searcher doesn't take whole (search.SEARCH_RULES: a host label, a token
-with no `/`, `?`, `#`, `%`, `..`, no brace but `{query}` in ASML's address); or change what the desk fills, presses,
-agrees to, ticks or submits (`never.py`, the common questions, notices, cookie and account rules are code). Nothing in
-a pack is ever run, imported, formatted into a command or used as a path.
+which the desk fills, if the person chose one and pressed Apply, as it does for any link they paste; add towns
+("Within N miles"). It can never change, move or remove anything the installed copy ships: an employer the installed
+lists name is in the pack exactly as installed (every key, in its own file and its order), an installed town keeps its
+place. A new employer is never named as an installed one, its aliases or related names (by the desk's own tests,
+autofill._same_employer and _may_be_employer; plain ASCII only), nor as another new one; never on an installed
+employer's own site, tenant or board, a host of a system with a saved password or a job board; it carries no aliases,
+related names or mail domains (`password_for` and `PASSWORD_SITES` are code, and a site that isn't a job system's
+never gets a password). A pack never adds a mail sender the desk takes a code from (`pipeline._employer_mail_domains`
+reads only the installed lists), puts in a search anything its kind's searcher doesn't take whole
+(search.SEARCH_RULES), or changes what the desk fills, presses, agrees to, ticks or submits (`never.py`, the common
+questions, notices, cookie and account rules are code). The person's own employers win over a pack's new one of the
+same name (search._with_lists). Nothing in a pack is ever run, imported, formatted into a command or used as a path.
 
 The pack (format 1) is one ZIP_STORED file with `manifest.json` and the data files, built the same every time
 (`pack_bytes`); `config.data_file`, `config.pack_lists` are what read a pack in use; the live check and practice by
@@ -221,6 +220,8 @@ SHARED_HOSTS = frozenset({"boards.greenhouse.io", "job-boards.greenhouse.io", "j
                           "careers.smartrecruiters.com", "jobs.smartrecruiters.com", "jobs.jobvite.com",
                           "www.paycomonline.net"})
 WINDOWS_DEVICES = re.compile(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", re.I)
+# a new employer's name: plain letters, digits and the marks the installed names use ("&", ".", ",", "'", "-", brackets)
+NEW_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9 &.,'()-]*[A-Za-z0-9.)])?")
 
 
 def _load_yaml(data: bytes, name: str) -> Any:
@@ -366,55 +367,60 @@ def _search_of(entry: dict[str, Any]) -> tuple[str | None, set[str]]:
     return kind, _check_block(kind, search[kind])
 
 
-def _workday_sites(entry: dict[str, Any]) -> set[tuple[str, str]]:
-    """The Workday host and tenant pairs an entry's address and search name."""
-    from .ats import workday_parts
+def _boards(entry: dict[str, Any]) -> set[tuple[str, str]]:
+    """What tells an employer's board apart where many employers share one host: its system and token (a Greenhouse
+    board's, a Lever, SmartRecruiters or Jobvite company's, a Paycom portal's, a NEOGOV agency's, an Eightfold domain),
+    from its search and from any address on such a host (the path's first part; Paycom's, its portal)."""
+    from . import ats
 
+    out: set[tuple[str, str]] = set()
     search = entry.get("search")
-    block = search.get("workday") if isinstance(search, dict) else None
-    urls = [entry.get("careers_url"), *(block if isinstance(block, list) else [block])]
-    out = set()
-    for url in urls:
-        parts = workday_parts(str(url).rstrip("/") + "/") if isinstance(url, str) else None
-        if parts:
-            out.add((parts["host"].lower(), parts["tenant"].lower()))
+    if isinstance(search, dict) and len(search) == 1:
+        kind, block = next(iter(search.items()))
+        if kind in ("greenhouse", "lever", "smartrecruiters", "jobvite", "paycom", "neogov") and isinstance(block, str):
+            out.add((kind, block.strip("/").lower()))
+        elif kind == "neogov" and isinstance(block, dict) and isinstance(block.get("agency"), str):
+            out.add((kind, block["agency"].strip("/").lower()))
+        elif kind == "eightfold" and isinstance(block, dict) and isinstance(block.get("domain"), str):
+            out.add((kind, block["domain"].lower()))
+    for url in _strings([entry.get("careers_url"), search]):
+        parts = urlsplit(url) if url.startswith("https://") else None
+        if parts is None or (parts.hostname or "") not in SHARED_HOSTS:
+            continue
+        path = [p for p in parts.path.lower().split("/") if p]
+        if "portal" in path and path.index("portal") + 1 < len(path):  # (Paycom: /v4/ats/web.php/portal/<id>/...)
+            path = path[path.index("portal") + 1:]
+        if path:
+            out.add((ats.shared_system(url) or "", path[0]))
     return out
 
 
-def _own_mail(careers: Any) -> str | None:
-    """The mail domain an employer's address makes theirs (pipeline._employer_mail_domains: an address that isn't a job
-    system's), or None."""
-    from . import ats, mailbox
-
-    if not isinstance(careers, str) or ats.shared_system(careers) is not None:
-        return None
-    return mailbox.site_domain(urlsplit(careers).hostname or "")
-
-
-def _search_key(entry: dict[str, Any]) -> str:
-    """search._search_key, read in any case: two entries searching one board are one (the first's)."""
-    return json.dumps(entry.get("search"), sort_keys=True, default=str).lower() if entry.get("search") else ""
+def _strings(value: Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return []
 
 
 class _Installed:
     """One employer of the installed lists (read from the plugin's own data folder, never from the pack)."""
 
     def __init__(self, entry: dict[str, Any]) -> None:
-        from .autofill import norm
-
         self.entry = entry
-        self.ats = entry.get("ats")
         self.kind, searched = _search_of(entry)
         self.hosts = searched | {_url_host(entry.get("careers_url"))}
-        self.workday = _workday_sites(entry)
-        self.mail_from_site = _own_mail(entry.get("careers_url"))
-        self.names = {key: {norm(a) if key != "mail_domains" else str(a).strip().lower()
-                            for a in entry.get(key) or [] if isinstance(a, str)} for key in OTHER_NAMES}
+        self.boards = _boards(entry)
+        self.names = [str(entry.get("name") or "")] + [str(a) for key in ("aliases", "related")
+                                                        for a in entry.get(key) or [] if isinstance(a, str)]
 
 
 class _Reference:
     """What the installed copy ships (read from its own data folder, never from the pack): each list file's employers by
-    autofill.norm of their names, and what every installed employer names (hosts, other names, searches)."""
+    autofill.norm of their names, in order, and what every installed employer names (hosts, boards, names), and the
+    installed towns."""
 
     def __init__(self) -> None:
         self._files: dict[str, dict[str, _Installed]] | None = None
@@ -450,27 +456,31 @@ class _Reference:
         return {h for e in self.employers.values() for h in e.hosts}
 
     @functools.cached_property
-    def other_names(self) -> set[str]:
-        """Every installed employer's aliases and related names, as norm writes them."""
-        return {n for e in self.employers.values() for key in ("aliases", "related") for n in e.names[key]}
+    def boards(self) -> set[tuple[str, str]]:
+        return {b for e in self.employers.values() for b in e.boards}
 
     @functools.cached_property
-    def search_keys(self) -> dict[str, set[str]]:
-        """Each installed search (as _search_key writes it) to the employers that have it, by norm of their names."""
-        out: dict[str, set[str]] = {}
-        for key, e in self.employers.items():
-            if _search_key(e.entry):
-                out.setdefault(_search_key(e.entry), set()).add(key)
-        return out
+    def names(self) -> list[str]:
+        """Every installed employer's name, aliases and related names."""
+        return [n for e in self.employers.values() for n in e.names]
+
+    @functools.cached_property
+    def towns(self) -> dict[str, Any]:
+        return self._read(config.PLUGIN_ROOT / "data" / "places.yaml")
 
 
-def _check_note(entry: dict[str, Any], key: str, installed: _Installed | None) -> None:
-    """no_search, az_sites, nv_sites: words for people; the installed entry's own, or words naming no address."""
+def _same_or_may_be(a: str, b: str) -> bool:
+    """The desk's own tests of two employers' names (autofill: the same employer, or one that may be it)."""
+    from .autofill import _may_be_employer, _same_employer
+
+    return _same_employer(a, b) or _may_be_employer(a, b)
+
+
+def _check_note(entry: dict[str, Any], key: str) -> None:
+    """no_search, az_sites, nv_sites of a new employer: words for people, naming no address."""
     if key not in entry:
         return
     value = _text(entry[key], 1, SEARCH_TEXT_MAX if key == "no_search" else SITES_MAX, f"an employer's {key}")
-    if installed is not None and installed.entry.get(key) == value:
-        return
     if _NOTE_REFUSED.search(value) or _DOTTED_WORD.search(value):
         raise PackRefused(f"an employer's {key} names an address")
 
@@ -490,18 +500,18 @@ def _check_host_for_new(host: str, reference: _Reference) -> None:
         raise PackRefused("a new employer on an installed employer's own site")
 
 
-def _check_entry(entry: Any, file: str, reference: _Reference) -> str:
-    """One employer of a list; its name as norm writes it."""
+def _check_new(entry: Any, reference: _Reference) -> str:
+    """An employer the installed lists don't name; its name."""
     from . import ats
-    from .autofill import norm
 
-    entry = _mapping(entry, LIST_KEYS, "an employer")
+    entry = _mapping(entry, LIST_KEYS - set(OTHER_NAMES), "a new employer")
     if not LIST_REQUIRED <= set(entry):
         raise PackRefused("an employer lacks a name, address, system or confidence")
-    who = _text(entry["name"], NAME_MIN, NAME_MAX, "an employer's name")
-    if sum(c.isalpha() for c in who) < NAME_MIN:
-        raise PackRefused("an employer's name has too few letters")
-    key = norm(who)
+    who = _text(entry["name"], NAME_MIN, NAME_MAX, "an employer's name").strip()
+    if not NEW_NAME.fullmatch(who) or sum(c.isalpha() for c in who) < NAME_MIN:
+        raise PackRefused("a new employer's name isn't plain letters, digits and a few marks")
+    if any(_same_or_may_be(who, name) for name in reference.names):
+        raise PackRefused("a new employer named as an installed one")
     hosts = {_url_host(entry["careers_url"])}
     if not isinstance(entry["ats"], str) or entry["ats"] not in set(ats.ATS_NAMES) | {"custom", "unknown"}:
         raise PackRefused("an employer's job system is unknown")
@@ -509,59 +519,23 @@ def _check_entry(entry: Any, file: str, reference: _Reference) -> str:
         raise PackRefused("an employer's confidence is unknown")
     if ("search" in entry) == ("no_search" in entry):
         raise PackRefused("an employer needs a search or why there is none, never both")
-    kind, searched = _search_of(entry)
-    hosts |= searched
-    installed = reference.files.get(file, {}).get(key)
-    if installed is None and key in reference.employers:
-        raise PackRefused("an installed employer in another list than its own")
+    hosts |= _search_of(entry)[1]
     for note in NOTES:
-        _check_note(entry, note, installed)
-    for other in OTHER_NAMES:
-        if other in entry and (not isinstance(entry[other], list) or len(entry[other]) > NAMES_MAX):
-            raise PackRefused(f"an employer's {other} is not a short list")
-    if installed is not None:
-        _check_installed(entry, kind, hosts, installed)
-    else:
-        if key in reference.other_names:
-            raise PackRefused("a new employer named as an installed one's other name")
-        if any(other in entry for other in OTHER_NAMES):
-            raise PackRefused("a new employer with other names or mail domains")
-        for host in sorted(hosts):
-            _check_host_for_new(host, reference)
-        if entry["ats"] != ats.shared_system(entry["careers_url"]):
-            raise PackRefused("a new employer's job system isn't its address's")
-    if set(reference.search_keys.get(_search_key(entry), ())) - {key}:  # (search._with_lists keeps the first)
-        raise PackRefused("an employer searching another installed one's board")
-    return key
+        _check_note(entry, note)
+    for host in sorted(hosts):
+        _check_host_for_new(host, reference)
+    if entry["ats"] != ats.shared_system(entry["careers_url"]):
+        raise PackRefused("a new employer's job system isn't its address's")
+    if _boards(entry) & reference.boards:
+        raise PackRefused("a new employer on an installed employer's board")
+    return who
 
 
-def _check_installed(entry: dict[str, Any], kind: str | None, hosts: set[str], installed: _Installed) -> None:
-    """An installed employer: its job system, its sites, its other names and its mail senders as installed (a pack may
-    drop a site or a mail domain, never add one)."""
+def _check_companies(name: str, data: bytes, reference: _Reference) -> list[str]:
+    """A list file: every employer the installed file of that name has, exactly as installed and in its order, and new
+    ones; the new ones' names."""
     from .autofill import norm
 
-    if entry["ats"] != installed.ats:
-        raise PackRefused("an installed employer's job system changed")
-    if kind is not None and installed.kind is not None and kind != installed.kind:
-        raise PackRefused("an installed employer's search changed its kind")
-    if not hosts <= installed.hosts:
-        raise PackRefused("an installed employer names a site its installed entry doesn't")
-    if not _workday_sites(entry) <= installed.workday:
-        raise PackRefused("an installed employer names a Workday site its installed entry doesn't")
-    mail = _own_mail(entry["careers_url"])
-    if mail is not None and mail != installed.mail_from_site:
-        raise PackRefused("an installed employer's address makes another mail sender")
-    for other in OTHER_NAMES:
-        given = {norm(_text(a, 1, 120, other)) if other != "mail_domains" else _text(a, 1, 120, other).strip().lower()
-                 for a in entry.get(other) or []}
-        if other == "mail_domains" and not given <= installed.names[other]:
-            raise PackRefused("a mail domain the installed lists don't name")
-        if other != "mail_domains" and given != installed.names[other]:
-            raise PackRefused(f"an installed employer's {other} changed")
-
-
-def _check_companies(name: str, data: bytes, reference: _Reference) -> set[str]:
-    """A list file; the names it holds, as norm writes them."""
     if name.startswith("lists/") and WINDOWS_DEVICES.fullmatch(name[len("lists/"):-len(".yaml")]):
         raise PackRefused("a list named as a Windows device")
     top = _load_yaml(data, name)
@@ -570,21 +544,25 @@ def _check_companies(name: str, data: bytes, reference: _Reference) -> set[str]:
     entries = top["companies"]
     if not isinstance(entries, list) or not 1 <= len(entries) <= LIST_MAX_ENTRIES:
         raise PackRefused(f"{name}'s employers are the wrong number")
-    from .autofill import norm
-
-    named = {norm(e.get("name")) for e in entries if isinstance(e, dict) and isinstance(e.get("name"), str)}
-    if set(reference.files.get(name, {})) - named:
-        raise PackRefused("a list that leaves out an installed employer")
-    seen: set[str] = set()
+    installed = reference.files.get(name, {})
+    kept: list[str] = []
+    new: list[str] = []
     for entry in entries:
-        key = _check_entry(entry, name, reference)
-        if key in seen:
-            raise PackRefused("an employer is listed twice")
-        seen.add(key)
-    return seen
+        key = norm(entry.get("name")) if isinstance(entry, dict) and isinstance(entry.get("name"), str) else ""
+        if key in installed:
+            if entry != installed[key].entry:
+                raise PackRefused("an installed employer changed")
+            kept.append(key)
+        elif key in reference.employers:
+            raise PackRefused("an installed employer in another list than its own")
+        else:
+            new.append(_check_new(entry, reference))
+    if kept != list(installed):
+        raise PackRefused("a list that leaves out, repeats or reorders an installed employer")
+    return new
 
 
-def _check_places(data: bytes) -> None:
+def _check_places(data: bytes, reference: _Reference) -> None:
     from .autofill import US_STATES, norm
 
     top = _load_yaml(data, "places.yaml")
@@ -615,21 +593,39 @@ def _check_places(data: bytes) -> None:
             for town in needs:
                 if not isinstance(town, str) or norm(town) not in known:
                     raise PackRefused("needs_state names a town that isn't there")
+    for state, entry in reference.towns.items():  # (the installed towns stay as they are: a pack only adds)
+        have = top.get(state)
+        if not isinstance(have, dict):
+            raise PackRefused("places.yaml leaves out an installed state")
+        towns, mine = entry.get("towns") or {}, have["towns"]
+        if any(mine.get(t) != at for t, at in towns.items()):
+            raise PackRefused("an installed town moved or went")
+        installed_keys = {norm(t) for t in towns}
+        if any(norm(t) in installed_keys and t not in towns for t in mine):
+            raise PackRefused("an installed town written another way")
+        needs = {norm(t) for t in entry.get("needs_state") or []}
+        given = {norm(t) for t in have.get("needs_state") or []}
+        if given & installed_keys != needs:
+            raise PackRefused("an installed town's needs_state changed")
 
 
 def check_files(files: dict[str, bytes]) -> None:
-    """Every data file of a pack against its schema and the installed lists (PackRefused, or nothing): what a pack is
+    """Every data file of a pack against its schema and the installed data (PackRefused, or nothing): what a pack is
     checked by as it arrives (validate) and again at each start (DataPack.verify_active)."""
     reference = _Reference()
+    new: list[str] = []
     for name, data in files.items():
         if not FILES(name):
             raise PackRefused("a member with a name that isn't expected")
         if name == "desk_handled.yaml":
             _check_handled(data)
         elif name == "places.yaml":
-            _check_places(data)
+            _check_places(data, reference)
         else:  # (companies.yaml, lists/<name>.yaml: pack_member allows nothing else)
-            _check_companies(name, data, reference)
+            new += _check_companies(name, data, reference)
+    for i, who in enumerate(new):  # (no two new employers one, by the desk's own test: in a list or across lists)
+        if any(_same_or_may_be(who, other) for other in new[i + 1:]):
+            raise PackRefused("two new employers named as one")
 
 
 def validate(archive: bytes, installed: str) -> tuple[dict[str, Any], dict[str, bytes]]:
