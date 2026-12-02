@@ -4141,20 +4141,46 @@ function askedBy(names) {
   if (uniq.length <= 2) return `Asked by ${uniq.length === 2 ? `${uniq[0]} and ${uniq[1]}` : uniq[0]}`;
   return `Asked by ${uniq[0]}, ${uniq[1]} and ${uniq.length - 2} more`;
 }
+// A row's own short id, from its key (never its place in the list): its list's id stays the same while rows come and go
+function sheetId(key) {
+  let h = 0;
+  for (const ch of key) h = (Math.imul(h, 31) + ch.codePointAt(0)) | 0;
+  return `s${(h >>> 0).toString(36)}`;
+}
 function renderSheet(needs) {
   const {rows, jobs} = sheetRows(needs || homeLists().needs);
   $("qsheet-line").textContent = rows.length
     ? `${rows.length} ${rows.length === 1 ? "question" : "questions"} from ${jobs} ${jobs === 1 ? "job" : "jobs"}. One answer fills every job that asks it.` : "";
   $("qsheet-none").hidden = rows.length > 0;
   $("qsheet-save").hidden = !rows.length;
-  patch($("qsheet-rows"), rows.map((row, i) => {
-    const asked = `<span class="small">${esc(askedBy(row.jobs.map((j) => j.company)))}</span>`;
-    // (an unmerged row is drawn as its card draws it; a merged one has no account, ID or box of its own to ask)
-    const html = question(row.first.job_id, row.q, `s${i}`, false, row.merged ? "" : row.first.company);
+  // (what's typed in each row, by its key: a row drawn anew, its question's words from another of its jobs now the
+  // first has gone, keeps it)
+  const typed = new Map();
+  for (const el of $("qsheet-rows").children) {
+    const box = el.querySelector("[data-q]"), keep = el.querySelector("[data-remember]");
+    if (box) typed.set(el.dataset.key, {value: box.value, keep: keep ? keep.checked : null});
+  }
+  // (each row's html is its question alone, drawn with an id from its key: who asks it and which jobs it fills are
+  // set on it after, so a job coming or going redraws no other row)
+  patch($("qsheet-rows"), rows.map((row) => {
+    const html = question("sheet", row.q, sheetId(row.key), false, row.merged ? "" : row.first.company);
     const at = html.search(/<(input|select)\b/);  // (under the label's words, above the box)
+    const asked = `<span class="small" data-asked></span>`;
     const drawn = at >= 0 ? html.slice(0, at) + asked + html.slice(at) : html + asked;
-    return {key: row.key, html: `<div class="sheet-row" data-members="${esc(JSON.stringify(row.jobs.map((j) => ({job_id: j.job, label: j.label}))))}">${drawn}</div>`};
+    return {key: row.key, html: `<div class="sheet-row">${drawn}</div>`};
   }));
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+  for (const el of $("qsheet-rows").children) {
+    const row = byKey.get(el.dataset.key);
+    if (!row) continue;
+    const members = JSON.stringify(row.jobs.map((j) => ({job_id: j.job, label: j.label})));
+    if (el.dataset.members !== members) el.dataset.members = members;
+    const said = askedBy(row.jobs.map((j) => j.company)), span = el.querySelector("[data-asked]");
+    if (span && span.textContent !== said) span.textContent = said;
+    const was = typed.get(row.key), box = el.querySelector("[data-q]"), keep = el.querySelector("[data-remember]");
+    if (was && box && !box.value && was.value) box.value = was.value;
+    if (was && keep && was.keep !== null && keep.checked !== was.keep) keep.checked = was.keep;
+  }
 }
 function sheetSave() {
   const items = [];

@@ -273,28 +273,42 @@ def may_ask(q: dict[str, Any], company: str, personal: Personal | None = None) -
     return not (personal.holds(label) or any(personal.holds(c) for c in choices))
 
 
-def _banked(label: str) -> bool:
-    """Is this one of the common questions (data/question_bank.yaml), whose answer is the person's own everywhere?"""
-    try:
-        said = " ".join(label.split())
-        return any(re.search(e["match"], said, re.I) for e in config.question_bank())
-    except (re.error, KeyError, TypeError, OSError, ValueError):
-        return False
+# A question whose answer is one job's, not the person's everywhere: about this job, its place, its schedule or its
+# requisition ("Which location are you applying for?", "Do you meet the qualifications for the position?", "Are you
+# authorized to work in the country where the job is located?"). Never merged on the Questions sheet
+_ONE_JOB = re.compile(
+    r"\b(?:the|this|that)\s+(?:\w+\s+)?(?:job|position|role|posting|opening|vacancy|location|site|shift|schedule|"
+    r"opportunity|requisition|department|team|facility|office|country)s?\b|\bapplying\b|\bapplied for\b|"
+    r"\brequisition\b|\breq\b|\b(?:job|posting|position) (?:id|number|code|no)\b|"
+    r"\bhiring (?:company|organi[sz]ation|firm|employer|manager|team)\b|\bworks? (?:at|for|with|here)\b", re.I)
+# A number of the person's own that isn't asked as an ID by its words (_asks_an_id): never merged either
+_ID_NUMBER = re.compile(r"social security|\bssn\b|\bsin\b|passport|\btax (?:id|number)|national (?:id|insurance)|"
+                        r"licen[sc]e (?:number|no|#)", re.I)
+# A follow-up, whose meaning is the question before it on that employer's form ("If yes, please explain"). Never merged
+_FOLLOW_UP = re.compile(r"^\W*(?:if (?:yes|no|so|other|applicable|not)\b|please (?:explain|specify|describe|elaborate|"
+                        r"list|provide)\b|explain\b|specify\b|describe\b|other\b|comments?\b|details?\b|why\b)",
+                        re.I)
 
 
 def sheet_key(q: dict[str, Any], company: str) -> str | None:
     """The key two jobs' questions share when one answer may fill both (the Questions sheet), or None: the question is
-    shown for its job alone. Same words and same choices (case and spacing apart) only; no model is asked. None for an
-    empty label or one of a box's own ("a | b"), an account form's, an ID or one of the person's own details, one the
-    card answers by its box (an error, a left-empty ID, a date's part, a group of ticks), and every kind that is never
-    carried from one employer to another: an ID, a security question, a consent or notice, self-identification, pay, a
-    criminal record or background check, a citizenship status, one that points at the page's other words, and one
-    about this employer (its words or a choice name it)."""
+    shown for its job alone. Same words, the same place on the form (section, sub-label), the same kind of box (a tick
+    box, a list, a text box) and the same choices (case and spacing apart) only; no model is asked. None for an empty
+    label or one of a box's own ("a | b"), an account form's, an ID or one of the person's own details, one the card
+    answers by its box (an error, a left-empty ID, a date's part, a group of ticks), one in a group (a country's own
+    questions: "Are you legally authorized to work?" for Canada), and every kind that is never carried from one employer
+    to another: an ID, a security question, a consent or notice, self-identification, pay, a criminal record or
+    background check, a citizenship status, one that points at the page's other words or follows another question, one
+    about this job (its place, schedule or requisition), and one about this employer (its words or a choice name it),
+    even a common question's ("Have you ever been terminated from employment with this company?", "How did you hear
+    about us?"): the sheet merges only what the fill (autofill.resolve_field) carries from one employer to another
+    once remembered. When in doubt, not merged: a missed merge costs a second answer, a wrong one sends an answer to a
+    job it wasn't given for."""
     label = str(q.get("label") or "")
     if not label.strip() or " | " in label:
         return None
     if any(q.get(k) for k in ("account", "about", "own_id", "id_unsure", "employer_id", "left_here", "unmatched",
-                              "error")):
+                              "error", "group")):
         return None
     if q.get("kind") == "checkbox_group":
         return None
@@ -302,18 +316,19 @@ def sheet_key(q: dict[str, Any], company: str) -> str | None:
         return None
     if asks_citizenship_status(label):
         return None
-    # (a question about the employer's own details, or pointing at the page's other words, is never merged: except a
-    # common question, whose answer the question bank holds to be the person's own at every employer, "How did you
-    # hear about us?": its "us" is no question about the employer. Never one of the rest below)
-    if not _fit(label) and not (_banked(label) and not (_asks_an_id(label) or _security(label) or _consent(label)
-                                                         or sensitive(label))):
+    # (nor a common question about the employer or the job: the question bank's "Have you ever been terminated from
+    # employment with this company?" or even "How did you hear about us?", whose remembered answer the fill gives at
+    # the employer it was given for alone: merged, one employer's answer would go to the other's)
+    if not _fit(label) or _ONE_JOB.search(label) or _FOLLOW_UP.search(label) or _ID_NUMBER.search(label):
         return None
     choices = choices_of(q)
     names = _this_employers_names({"company": company})
     if _names(label, names) or any(_names(c, names) for c in choices):
         return None
-    family = "choice" if choices else "text"
-    return "\x00".join([question_key(label), family, "|".join(sorted(_own(c) for c in choices))])
+    family = "tick" if q.get("kind") == "checkbox" else "choice" if choices else "text"
+    return "\x00".join([question_key(label), question_key(str(q.get("section") or "")),
+                        question_key(str(q.get("sublabel") or "")), family,
+                        "|".join(sorted(_own(c) for c in choices))])
 
 
 @dataclass(frozen=True)

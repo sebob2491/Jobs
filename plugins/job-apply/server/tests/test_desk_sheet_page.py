@@ -14,8 +14,8 @@ from job_apply import similar
 
 pytestmark = pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
 
-HEARD = "How did you hear about us?"
-CHOICES = ["Company website", "LinkedIn", "Other"]
+HEARD = "When can you start?"  # (a question the sheet merges: how they heard is each employer's own)
+CHOICES = ["Right away", "In two weeks", "Other"]
 EMPLOYERS = {101: "Acme", 102: "Example Fab", 103: "Example Litho", 104: "Example Optics"}
 
 
@@ -149,3 +149,37 @@ def test_the_toast_for_the_jobs_a_save_carried_on(srv, job_apply_home, monkeypat
 
     assert run(go()) == {1: "1 job carries on now: every question it asked is answered.",
                          2: "2 jobs carry on now: every question they asked is answered.", 0: ""}
+
+
+def test_what_is_typed_stays_when_a_job_above_leaves_the_sheet(srv, job_apply_home, monkeypatch):
+    """(the review's 4) Rows are drawn by their own keys: the first row's job leaving the sheet redraws no row below it,
+    and the merged row it was in says who asks it now and keeps what was typed."""
+    state = _sheet_state(3)
+    asks = {101: [0, 1], 102: [0], 103: [1]}  # (Acme: start and its ID; Example Fab: start; Example Litho: its ID)
+    for row in state["listings"]:
+        qs = _questions(row["job_id"])
+        row["run"]["questions"] = [{**qs[n], "sheet": similar.sheet_key(qs[n], row["company"])}
+                                   for n in asks[row["job_id"]]]
+
+    async def go():
+        desk, cm, page, _ = await _sheet(srv, monkeypatch, state)
+        try:
+            await page.click('[data-act="sheet-open"]')
+            await page.wait_for_selector("#qsheet[open] .sheet-row")
+            rows = page.locator("#qsheet .sheet-row")
+            before = [" ".join(t.split()) for t in await rows.all_inner_texts()]
+            await rows.nth(2).locator("[data-q]").fill("EX-000222")
+            await rows.nth(0).locator("[data-q]").fill("In two weeks")
+            state["listings"] = [r for r in state["listings"] if r["job_id"] != 101]  # (Acme's job goes on)
+            await page.evaluate("() => refresh()")
+            await page.wait_for_function("() => document.querySelectorAll('#qsheet .sheet-row').length === 2")
+            after = [" ".join(t.split()) for t in await rows.all_inner_texts()]
+            values = [await rows.nth(n).locator("[data-q]").input_value() for n in range(2)]
+            return before, after, values
+        finally:
+            await _close(desk, cm)
+
+    before, after, values = run(go())
+    assert len(before) == 3 and "Asked by Acme and Example Fab" in before[0] and "Asked by Example Litho" in before[2]
+    assert "Asked by Example Fab" in after[0] and "Acme" not in after[0] and "Asked by Example Litho" in after[1]
+    assert values == ["In two weeks", "EX-000222"]
