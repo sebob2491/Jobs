@@ -87,7 +87,7 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
     before the application, a privacy dialog's Ok, a required "I agree to the Privacy notice
     and Terms of use" box), and picks an application's attestation that its information is
     true and complete (or consent to the background check that comes with applying), noting
-    each in the job's log (the user turns it off under Settings, Applying: **Agree to required notices**). Never a newsletter, job alerts or a talent community. A dialog that
+    each in the job's log (the user turns it off under Settings, Applying: **Agree to required notices for me**). Never a newsletter, job alerts or a talent community. A dialog that
     offers how to start the application's profile (Eightfold's "Create your profile with
     existing information": buttons to upload a resume and to enter the information) isn't a
     notice: its "Enter information" is pressed and the form filled from the profile (never the
@@ -174,7 +174,7 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
 - **Jobs at once** (1 to 5, Settings, Applying; `settings.jobs_at_once` in profile.yaml,
   default 2) is how many applications the desk fills at the same time, each in its own tab.
   Never two at one employer's site or job-system tenant; one at a time signs in, makes an
-  account, resets a password or waits on an emailed code (the inbox is one); unless **Don't wait for
+  account, resets a password or waits on an emailed code (the inbox is one); unless **Keep other jobs going while one waits for
   me** is on (under it: for a desk left to go through the list, each sign-in, or emailed code only
   the user can read, then waits on its card as after Later, and no other job at its site starts;
   a code the desk reads itself, from the inbox or through Claude's Gmail, still holds the queue

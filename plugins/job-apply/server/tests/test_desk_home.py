@@ -693,6 +693,7 @@ def test_the_profile_notices_and_the_tailoring_banner_name_claude_only_inside_cl
                 if await page.is_visible("#setup"):
                     await page.click("[data-act=setup-close]")  # (it opens by itself: the profile lacks something)
                 seen = {"problem": " ".join((await page.inner_text("#notices .notice.bad")).split()),
+                        "problem_title": await page.eval_on_selector("#notices .notice.bad [title]", "(e) => e.title"),
                         "button": await page.eval_on_selector_all(
                             "#notices .notice.bad button", "(bs) => bs.map((b) => [b.innerText, b.dataset.act])"),
                         "gaps": " ".join((await page.inner_text("#notices .notice.info > span")).split()),
@@ -708,8 +709,8 @@ def test_the_profile_notices_and_the_tailoring_banner_name_claude_only_inside_cl
     background = ("your answers to the yes/no questions most employers ask (government, military or Defense work, "
                   "relatives at the company, a non-compete, patents, another job or a board seat)")
     ask_jobs = "" if standalone else _ASK_JOBS
-    assert seen["problem"] == (f"Problem: your profile still needs: {jobs}{ask_jobs} and {background}. "
-                               "Finish your profile"), seen
+    assert seen["problem"] == "Problem: your profile is missing 2 things. Finish your profile", seen
+    assert seen["problem_title"] == f"It still needs {jobs}{ask_jobs} and {background}", seen
     assert seen["button"] == [["Finish your profile", "setup"]], seen
     # (the background questions are the Common questions card's now: counted, never sent to chat, in Claude or out)
     state = Desk.state(desk)

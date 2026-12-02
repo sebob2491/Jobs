@@ -539,7 +539,7 @@
     "company": "Example Stuck",
     "status": "needs_you",
     "need": "stuck",
-    "reason": "I couldn't find the button that moves this application on.",
+    "reason": "I couldn't find the button that moves this application on. Press the page's Next or Continue button in the desk's browser window, then press Carry on here.",
     "code": "no_step_button",
     "blocking": false,
     "paused_at": 1005.0,

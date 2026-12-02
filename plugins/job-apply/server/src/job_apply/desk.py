@@ -2397,18 +2397,18 @@ class Desk:
                     agrees += (", and accepts" if notices else " but") + " a cookie banner with no way to decline " \
                                                                          "(Accept cookies is on)"
                 does = f" It {'makes accounts' if accounts else 'makes no accounts'} and {agrees}."
-            line("practice", "Practice mode", "on",
+            line("practice", "Practice mode (nothing is sent)", "on",
                  "Nothing is sent: the desk fills each application up to its review page and never submits it." + does
                  + (" (The live check's test identity: Submit stays refused.)" if identity else ""),
                  "JOB_APPLY_NEVER_SUBMIT=1 in the environment, which comes before Settings" if config.never_submit()
-                 else applying + "Practice mode")
+                 else applying + "Practice mode (nothing is sent)")
         elif unread:
-            line("practice", "Practice mode", "can't tell until profile.yaml is fixed",
+            line("practice", "Practice mode (nothing is sent)", "can't tell until profile.yaml is fixed",
                  "Your profile can't be read, so the desk fills and sends nothing until it's fixed.",
-                 applying + "Practice mode")
+                 applying + "Practice mode (nothing is sent)")
         else:
             auto = ", ".join(s.auto_submit_ats) or "none listed under auto_submit_ats, so it asks you everywhere"
-            line("practice", "Practice mode", "off",
+            line("practice", "Practice mode (nothing is sent)", "off",
                  ("Applications can be sent: when you press Submit on the desk, by Submit for me when it's on, or when "
                   "you tell Claude to submit one in the chat." if with_claude else
                   "Applications can be sent: when you press Submit on the desk, or by Submit for me when it's on.")
@@ -2416,7 +2416,7 @@ class Desk:
                     f"that's complete without asking on these job systems: {auto}. Never LinkedIn or Indeed, and the "
                     "desk itself still waits for your Submit or Submit for me."
                     if s.submit_mode == "auto" and with_claude else ""),
-                 applying + "Practice mode")
+                 applying + "Practice mode (nothing is sent)")
         submit_box = applying + "Submit for me"
         if dry:
             line("auto_submit", "Submit for me", "off in practice mode",
@@ -2438,24 +2438,24 @@ class Desk:
         line("boards", "LinkedIn and Indeed", "always yours",
              "The desk fills LinkedIn and Indeed applications but never presses their Submit, whatever the settings: "
              "you do, in the desk's browser window.", "Not a setting: always so")
-        where = applying + "Agree to required notices"
+        where = applying + "Agree to required notices for me"
         if notices is None:
-            line("accept_notices", "Agree to notices", unknown, busy, where)
+            line("accept_notices", "Agree to required notices for me", unknown, busy, where)
         elif notices:
-            line("accept_notices", "Agree to notices", "on",
+            line("accept_notices", "Agree to required notices for me", "on",
                  "The desk agrees for you to an employer's notice about AI screening, its privacy notice and its terms "
                  "of use, and picks an application's attestation that its information is true (or consent to the "
                  "background check that comes with applying), and logs each. Never a newsletter, job alerts, a talent "
                  "community or marketing; cookie banners have their own setting. Any other dialog over the form stops "
                  "the desk for you.", where)
         elif unread:
-            line("accept_notices", "Agree to notices", fix,
+            line("accept_notices", "Agree to required notices for me", fix,
                  "Notices, terms and attestations wait for you until it's fixed.", where)
         elif s.accept_notices:  # (on, but not in practice mode)
-            line("accept_notices", "Agree to notices", "off in practice mode",
+            line("accept_notices", "Agree to required notices for me", "off in practice mode",
                  "Practice mode agrees to nothing: notices, terms and attestations wait for you.", where)
         else:
-            line("accept_notices", "Agree to notices", "off",
+            line("accept_notices", "Agree to required notices for me", "off",
                  "Notices, terms and attestations are yours: the desk stops for you at each one.", where)
         where = applying + "Make my accounts"
         if accounts is None:
@@ -2488,7 +2488,7 @@ class Desk:
              applying + "Cookie banners")
         # what it learns from the person's presses (learned.py): their switch, and never in practice mode
         learns = tell(a._learning_on)
-        learn_where = applying + "Learn from what I do when the desk is stuck"
+        learn_where = applying + "Remember the button I press when the desk is stuck"
         learn_said = ("Only a step button's words, at that employer's page; never a Submit, an agreement, a sign-in or "
                       "anything typed.")
         if learns is None:

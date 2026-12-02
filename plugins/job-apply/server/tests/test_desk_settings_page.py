@@ -371,9 +371,9 @@ def test_practice_mode_writes_dry_run_and_the_top_bar_says_so(srv, job_apply_hom
             await desk.stop()
 
     seen = run(go())
-    assert seen["before"] == [False, "Stops at each review page"], seen
+    assert seen["before"] == [False, "You press Submit"], seen
     assert seen["on"] == [True, "Practice mode: nothing is sent", "dry_run"], seen
-    assert seen["off"] == [False, "Stops at each review page", "review"], seen
+    assert seen["off"] == [False, "You press Submit", "review"], seen
 
 
 @pytest.mark.parametrize("standalone", [True, False])

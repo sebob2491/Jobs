@@ -99,7 +99,7 @@ Report a problem
 Equipment Technician · Example Stuck Stuck
 12 min
 Show me
-I couldn't find the button that moves this application on.
+I couldn't find the button that moves this application on. Press the page's Next or Continue button in the desk's browser window, then press Carry on here.
 Carry on
 Skip job
 I submitted it myself
@@ -284,119 +284,119 @@ Status
 Equipment Technician
 Example Questions · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Questions
 72
 Equipment Technician
 Example Sign In · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Sign in
 72
 Equipment Technician
 Example Code · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Emailed code
 72
 Process Technician
 Example Code · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Emailed code
 72
 Equipment Technician
 Example Bot · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Bot check
 72
 Equipment Technician
 Example Captcha · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 CAPTCHA
 72
 Equipment Technician
 Example Stuck · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Stuck
 72
 Equipment Technician
 Example Site Error · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Stuck
 72
 Equipment Technician
 Example Not Sent · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Stuck
 72
 Equipment Technician
 Example Own Submit · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Your Submit
 72
 Equipment Technician
 Example Check · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Check if it went in
 72
 Equipment Technician
 Example Tailor · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Waiting for a resume
 72
 Equipment Technician
 Example Twice · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Already begun?
 72
 Equipment Technician
 Example Restart · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Restarted
 72
 Equipment Technician
 Example Letter · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Cover letter to check
 72
 Equipment Technician
 Example Late Code · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Emailed code
 72
 Equipment Technician
 Example Reading Code · Phoenix, AZ
 Not listed
-YYYY-MM-DD
+<ago>
 Workday
 Emailed code
 
@@ -470,11 +470,11 @@ Claude reads replies to your applications through its Gmail connector, and recor
 ## panel-applying-h
 Submit for me
 Off: the desk stops at every review page, and you press Submit. On: complete applications are submitted without asking.
-Practice mode
+Practice mode (nothing is sent)
 The desk fills everything in and sends nothing. It makes no accounts and agrees to nothing while this is on. Good for a first try.
 Make my accounts
 The desk creates your account at each employer with that job system's password, ticking only the site's terms. When a site refuses your password, it resets it through the site's own Forgot password email.
-Agree to required notices
+Agree to required notices for me
 The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true. Each one is written in the job's log.
 Cookie banners
 Declined wherever the site lets you. A banner with no way to decline waits for you, unless you choose to accept those.
@@ -487,10 +487,10 @@ How many applications the desk fills at the same time.
 3
 4
 5
-Don't wait for me
+Keep other jobs going while one waits for me
 A sign-in or an emailed code waits on its card, and the other jobs carry on.
 Off: a sign-in or emailed code holds the other jobs until you're done, or 5 minutes pass.
-Learn from what I do when the desk is stuck
+Remember the button I press when the desk is stuck
 When the desk can't find the button that moves a step on and you press it yourself, it remembers that button's words for that employer's page and presses it next time. It never learns a Submit, an agreement, a sign-in or anything you type.
 Suggest answers I've given to similar questions
 When a form asks something in new words, the desk asks a model whether it means the same as a question you've answered. Only the questions' words are sent, never your answers or anything about you, and nothing is filled until you say yes.

@@ -245,7 +245,7 @@
     "company": "Example Failed",
     "status": "failed",
     "need": "",
-    "reason": "The page didn't load: TimeoutError.",
+    "reason": "Example Failed's site didn't answer. Press Try again.",
     "code": "",
     "blocking": false,
     "paused_at": 0.0,
