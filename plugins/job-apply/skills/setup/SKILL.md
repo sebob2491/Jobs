@@ -216,10 +216,11 @@ soon, with the least answered that it needs:
    - Two more facts, in the same AskUserQuestion (also `setup_status`'s `history: <keys>`): does the
      profile list every employer the person has ever worked for (`history.all_employers_listed`:
      `true` only when `work_history` plus `history.previous_employers` name every employer, an old or
-     short job too), and has any job been through a staffing agency or as a contractor
-     (`history.agency_or_contract_work`: `true` if any was, `false` if none). Write `true` or
-     `false`. They let the desk answer "No" to "Have you worked for us before?"; without them it
-     asks.
+     short job, an agency's, a temp job, an internship and military service too; never `true` while
+     `work_history` is empty), and has any job been through a staffing agency, or as a contractor, a
+     temp or an intern (`history.agency_or_contract_work`: `true` if any was, `false` if none). Write
+     `true` or `false`. They let the desk answer "No" to "Have you worked for us before?"; without them
+     it asks.
    - The desk's own page asks all of these on its Common questions card (under "About your
      background"), so the person may answer there instead; each answer is written to the same
      lines of the profile.

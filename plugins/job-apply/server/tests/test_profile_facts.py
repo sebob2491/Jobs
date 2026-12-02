@@ -44,8 +44,8 @@ def test_a_fact_saved_is_written_on_its_own_line_and_everything_else_stays(job_a
     again = (job_apply_home / "profile.yaml").read_text(encoding="utf-8")
     assert config.Profile.load().get("background.relatives_at_employer") is None
     assert yaml.safe_load(again) == yaml.safe_load(before)
-    config.save_profile_fact("history.all_employers_listed", "Yes")
-    assert config.Profile.load().get("history.all_employers_listed") is True
+    config.save_profile_fact("history.all_employers_listed", "No")
+    assert config.Profile.load().get("history.all_employers_listed") is False
 
 
 def test_a_fact_that_isnt_one_an_answer_that_isnt_yes_or_no_and_no_profile_are_refused(job_apply_home):
@@ -169,7 +169,7 @@ def test_the_state_lists_the_twelve_facts_in_order_with_their_answers(srv, job_a
     assert said["background.military"] == "No" and said["history.us_military"] == "No"
     assert said["background.board_member"] == "Yes" and said["background.outside_work"] is None
     assert facts[0]["ask"] == "Do you have a relative or close friend working at any employer you might apply to?"
-    assert all(set(f) == {"key", "ask", "answer"} for f in facts)
+    assert all(set(f) - {"blocked"} == {"key", "ask", "answer", "group", "note"} for f in facts)
 
 
 def test_the_gaps_list_each_unanswered_history_fact_once(job_apply_home):
@@ -178,6 +178,91 @@ def test_the_gaps_list_each_unanswered_history_fact_once(job_apply_home):
     gaps = [g for g in config.Profile.load().profile_gaps() if g.startswith("history:")]
     assert gaps == ["history: us_government_employee, us_military, all_employers_listed, agency_or_contract_work"]
     for fact in ("all_employers_listed", "agency_or_contract_work"):
-        config.save_profile_fact(f"history.{fact}", "Yes")
+        config.save_profile_fact(f"history.{fact}", "No")
     gaps = [g for g in config.Profile.load().profile_gaps() if g.startswith("history:")]
     assert gaps == ["history: us_government_employee, us_military"]
+
+
+def _with_employers(home, names: list[str]) -> None:
+    """The template's profile with one job at each of `names` (made-up employers)."""
+    data = yaml.safe_load(_from_template(home))
+    data["work_history"] = [{"company": n, "title": "Technician", "start": "2018-01", "end": "2019-01"} for n in names]
+    (home / "profile.yaml").write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def _employer_fact() -> dict:
+    return next(f for f in config.profile_facts(config.Profile.load()) if f["key"] == "history.all_employers_listed")
+
+
+def test_the_employer_list_fact_shows_the_employers_and_waits_for_them(job_apply_home):
+    """The review of A1: "every employer listed" with no employer in the profile let the desk answer No everywhere.
+    The card's question names the employers the profile lists (at most 8, then how many more); with none, its row
+    says to add them first, with nothing to choose, and a Yes is refused (a No can still be said)."""
+    before = _from_template(job_apply_home)
+    fact = _employer_fact()
+    assert fact["ask"] == "Add your jobs to your profile first, then answer this." and fact["blocked"] is True, fact
+    try:
+        config.save_profile_fact("history.all_employers_listed", "Yes")
+    except ValueError as e:
+        assert str(e) == "Add your jobs to your profile first, then answer this.", e
+    else:
+        raise AssertionError("a whole list of no employers was saved")
+    assert (job_apply_home / "profile.yaml").read_text(encoding="utf-8") == before
+    _with_employers(job_apply_home, ["Northwind Litho"])
+    assert _employer_fact()["ask"] == ("Your profile lists this employer: Northwind Litho. Is that every employer you "
+                                       "have ever worked for, including agencies, temp work, internships and military "
+                                       "service?")
+    names = [f"Example Shop {n}" for n in range(1, 11)]
+    _with_employers(job_apply_home, names)
+    fact = _employer_fact()
+    assert fact["ask"] == ("Your profile lists these employers: " + ", ".join(names[:8]) + " and 2 more. Is that "
+                           "every employer you have ever worked for, including agencies, temp work, internships and "
+                           "military service?") and "blocked" not in fact, fact
+    config.save_profile_fact("history.all_employers_listed", "Yes")
+    assert config.Profile.load().get("history.all_employers_listed") is True
+
+
+def test_each_groups_note_says_what_its_rule_does(job_apply_home):
+    """The line above each group on the card, and what the rule that reads its facts does with a Yes and a No: the
+    background's No answers every wording and its Yes asks; the U.S. service is given as it is; the employer list's
+    Yes lets a No be given where the employer isn't on it, its No asks; agency work's No lets contract wordings be
+    No too, its Yes asks each."""
+    from job_apply.autofill import resolve_field
+
+    _from_template(job_apply_home)
+    notes = {f["group"]: f["note"] for f in config.profile_facts(config.Profile.load())}
+    assert notes == {
+        "background": "A No answers every wording of the question. A Yes leaves each one to you, since employers ask "
+                      "for details.",
+        "service": "Your answer is given as it is.",
+        "employers": 'Yes lets the desk answer "No" when an employer isn\'t on your list. No leaves each one to you.',
+        "agency": 'No lets the desk answer "No" to contract, agency, temp and intern wordings too. Yes leaves each '
+                  "one to you."}
+    groups = {f["key"]: f["group"] for f in config.profile_facts(config.Profile.load())}
+    assert [k for k, g in groups.items() if g != "background"] == [
+        "history.us_military", "history.us_government_employee", "history.all_employers_listed",
+        "history.agency_or_contract_work"]
+
+    def said(label, data, company="Micron"):
+        got = resolve_field({"id": "1", "label": label, "kind": "radio_group", "value": "", "options": ["Yes", "No"]},
+                            config.Profile(data), {"company": company})
+        return got and got.value
+
+    job = [{"company": "Example Fab", "title": "Technician", "start": "2018-01", "end": "2019-01"}]
+    # the background: a No answers each wording, a Yes leaves it
+    for asked in ("Do you have any relatives employed by Micron?", "Are any of your family members working at Micron?"):
+        assert said(asked, {"background": {"relatives_at_employer": False}}) == "No", asked
+        assert said(asked, {"background": {"relatives_at_employer": True}}) is None, asked
+    # the U.S. service: as it is
+    for answer, word in ((True, "Yes"), (False, "No")):
+        assert said("Have you ever served in the U.S. military?", {"history": {"us_military": answer}}) == word
+    # the employer list
+    whole = {"all_employers_listed": True, "agency_or_contract_work": False}
+    assert said("Have you ever worked for Micron?", {"work_history": job, "history": whole}) == "No"
+    assert said("Have you ever worked for Micron?",
+                {"work_history": job, "history": {**whole, "all_employers_listed": False}}) is None
+    # agency work
+    contract = "Have you ever worked for Micron as a contractor or temp?"
+    assert said(contract, {"work_history": job, "history": whole}) == "No"
+    for asked in (contract, "Have you ever worked for Micron?"):
+        assert said(asked, {"work_history": job, "history": {**whole, "agency_or_contract_work": True}}) is None

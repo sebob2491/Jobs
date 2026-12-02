@@ -2270,7 +2270,9 @@ def test_previously_employed_by_any_of_the_employers_companies():
     asked, the word "any" before the name hiding that it asks about working there before."""
     yes_no = ["Yes", "No"]
     asked = f("Have you previously been employed by any Micron Company?", "radio_group", options=yes_no)
-    assert resolve_field(asked, prof(), {"company": "Micron"}).value == "No"
+    # ("any Micron company" takes in its subsidiaries and the companies it bought: never a No, though the profile's
+    # list is whole, the review of A1)
+    assert resolve_field(asked, prof(), {"company": "Micron"}) is None
     assert resolve_field(f("Have you ever worked for an Intel company?", "radio_group", options=yes_no), prof(),
                          {"company": "Intel Corporation"}).value == "Yes"
     # onsemi's (live check, Oct 11): worked IN its establishments
@@ -2460,7 +2462,7 @@ def test_worked_there_before_only_where_the_profile_names_the_employer_itself():
 @pytest.mark.parametrize("ours,theirs,answer", [
     # may be the same employer: asked, never No (the security review of the framed sign-in)
     ("ASU", "Arizona State University", None), ("TI", "Texas Instruments", None),
-    ("APS", "Arizona Public Service", None), ("Global Foundries", "GlobalFoundries", None),
+    ("Global Foundries", "GlobalFoundries", None),
     ("Banner - University Medicine", "Banner Health", None), ("ASM Pacific Technology", "ASM International", None),
     ("Example Fab Services", "Example Fab", None),
     # (and the second review's: short forms with legal words kept, a short name's first word, two first words)
@@ -2503,8 +2505,9 @@ def test_worked_there_before_only_where_the_profile_names_the_employer_itself():
     ("Arizona Public Service", "Arizona Public Svc", None),
     ("Texas Instruments - Sherman", "Texas Instruments Tucson", None),
     ("Arizona State Univ", "Arizona State University", None),
-    # the employer itself: Yes
+    # the employer itself: Yes; and by a short name its entry on the lists gives it (`aliases: [APS]`, the review of A1)
     ("Wells Fargo & Company", "Wells Fargo", "Yes"), ("Texas Instruments Incorporated", "Texas Instruments", "Yes"),
+    ("APS", "Arizona Public Service", "Yes"),
 ])
 def test_an_employer_whose_name_may_be_this_ones_is_asked_never_answered_no(ours, theirs, answer):
     """Worked there before, from a profile job at `ours`, for an employer named `theirs`: No only where neither name may
@@ -2513,7 +2516,11 @@ def test_an_employer_whose_name_may_be_this_ones_is_asked_never_answered_no(ours
     was answered No."""
     from job_apply.autofill import _may_be_employer, works_there_now
 
-    person = _person(work_history=[{"company": ours, "title": "Technician", "start": "2019-01", "end": "2022-05"}])
+    # (a profile that says the person never worked for a government nor served: a city, a state's department or the
+    # Air Force is No only then)
+    person = _person(work_history=[{"company": ours, "title": "Technician", "start": "2019-01", "end": "2022-05"}],
+                     history={**_WHOLE, "us_government_employee": False, "us_military": False},
+                     background={"government_employee": False, "military": False, "defense_department": False})
     asked = f"Have you ever been employed by {theirs}?"
     assert _answer(asked, person, kind="radio_group", options=["Yes", "No"], job={"company": theirs}) == answer
     assert _may_be_employer(ours, theirs) == _may_be_employer(theirs, ours) == (answer != "No")
@@ -6406,8 +6413,8 @@ def _fab(**history):
      "Have you ever worked for or contracted with Micron?", None),
     (_fab(all_employers_listed=True, agency_or_contract_work=False),
      "Have you ever worked for or contracted with Micron?", "No"),
-    # (e) every employer listed, and none listed: No
-    (Profile({"history": {"all_employers_listed": True}}), _EVER, "No"),
+    # (e) every employer listed, and none listed: a profile not filled in yet, so asked (the review of A1)
+    (Profile({"history": {"all_employers_listed": True}}), _EVER, None),
     (Profile({}), _EVER, None),
     # ...and a flag written as the person's words
     (_fab(all_employers_listed="Yes"), _EVER, "No"),
@@ -6459,7 +6466,12 @@ def test_the_desk_knows_the_short_names_it_missed_and_still_asks_where_it_cant_s
     aps, knight = {"company": "Arizona Public Service"}, {"company": "Knight-Swift Transportation"}
     assert _worked("* Have you ever been employed by APS?", both, aps) == "No"
     assert _worked("Have you worked for Swift/Knight Transportation previously?*", both, knight) == "No"
-    assert _worked("Have you ever worked for LVVWD?", both, {"company": "Las Vegas Valley Water District"}) == "No"
+    lvvwd = {"company": "Las Vegas Valley Water District"}
+    # (a water district is a local government's: No only where the profile says the person never worked for one)
+    assert _worked("Have you ever worked for LVVWD?", both, lvvwd) is None
+    no_government = Profile({**both.data, "history": {**both.data["history"], "us_government_employee": False},
+                             "background": {"government_employee": False}})
+    assert _worked("Have you ever worked for LVVWD?", no_government, lvvwd) == "No"
     assert _worked("Have you ever been employed by APS?", _fab(), aps) is None
     listed = Profile({"work_history": [{"company": "Arizona Public Service", "start": "2020-01", "end": "2021-01"},
                                        {"company": "Knight-Swift Transportation", "start": "2018-01",
@@ -6474,3 +6486,166 @@ def test_working_here_now_stays_no_without_the_whole_list_flag():
                                       "end": "present"}]})
     assert _answer("Are you currently employed by Micron?", prof, kind="select", options=["Select One", "Yes", "No"],
                    job=_MICRON) == "No"
+
+
+# ------------------------------------------------------------------ "worked for this employer before": what the review
+# of A1 found answered No though the profile doesn't say it. When in doubt the desk asks (None); No only where the
+# profile plainly supports it, and Yes where it says so.
+
+_FREEPORT, _ONTO = {"company": "Freeport-McMoRan"}, {"company": "Onto Innovation"}
+_APS = {"company": "Arizona Public Service"}
+_KNIGHT, _LVVWD = {"company": "Knight-Swift Transportation"}, {"company": "Las Vegas Valley Water District"}
+
+
+def _at(company: str, start: str = "2018-01", end: str = "2020-01", **history) -> Profile:
+    """A profile whose one job is at `company`, with `history`'s facts (the whole list and no agency work unless
+    said)."""
+    return Profile({"work_history": [{"company": company, "title": "Technician", "start": start, "end": end}],
+                    "history": {**_WHOLE, **history}})
+
+
+_WHOLE_FAB = _fab(**_WHOLE)
+_LISTED_ONLY = _fab(all_employers_listed=True)  # (agency work unset)
+_MILITARY_FACTS = {"us_military": False, "us_government_employee": False}
+_NEVER_SERVED = Profile({**_WHOLE_FAB.data, "history": {**_WHOLE, **_MILITARY_FACTS},
+                         "background": {"military": False, "defense_department": False, "government_employee": False}})
+
+
+@pytest.mark.parametrize("prof, label, job, want", [
+    # 1a. an employer of the person's own named in the question: it may be one of this employer's
+    (_at("Phelps Dodge"), "Have you ever worked for Freeport-McMoRan, including Phelps Dodge?", _FREEPORT, None),
+    (_at("Rudolph Technologies"), "Have you ever worked for Onto Innovation (formerly Rudolph Technologies)?", _ONTO,
+     None),
+    (_at("CenturyLink"), "Have you ever worked for Lumen, a CenturyLink company?", {"company": "Lumen"}, None),
+    # (1a/1d: the parent its entry on the lists names, `related: [Pinnacle West, ...]`)
+    (_at("Pinnacle West Capital"), "Have you ever been employed by APS?", _APS, None),
+    (_at("Rudolph Technologies"), "Have you ever worked for Onto Innovation?", _ONTO, None),
+    # 1b. words that reach wider than this one employer
+    (_WHOLE_FAB, "Have you ever been employed by Micron or its predecessors?", _MICRON, None),
+    (_WHOLE_FAB, "Have you ever worked for Micron, its parent company or a sister company?", _MICRON, None),
+    (_WHOLE_FAB, "Have you ever worked for Micron or its parent company?", _MICRON, None),
+    (_WHOLE_FAB, "Have you ever worked for Micron or a related entity?", _MICRON, None),
+    (_WHOLE_FAB, "Have you ever worked for Micron or a joint venture of Micron?", _MICRON, None),
+    (_WHOLE_FAB, "Have you ever worked for Onto Innovation (formerly Rudolph Technologies)?", _ONTO, None),
+    (_WHOLE_FAB, "Have you ever worked for Micron (f/k/a Northwind Memory)?", _MICRON, None),
+    (_WHOLE_FAB, "Have you ever worked for Micron d/b/a Crucial?", _MICRON, None),
+    (_WHOLE_FAB, "Have you worked for Micron (including Crucial)?", _MICRON, None),
+    (_WHOLE_FAB, "Have you worked for Micron including Crucial?", _MICRON, None),
+    (_WHOLE_FAB, "Have you ever worked for Freeport-McMoRan, including Phelps Dodge?", _FREEPORT, None),
+    (_WHOLE_FAB, "Have you ever worked for Freeport-McMoRan or phelps dodge?", _FREEPORT, None),
+    (_WHOLE_FAB, "Have you ever worked for Lumen, a CenturyLink company?", {"company": "Lumen"}, None),
+    (_WHOLE_FAB, "Have you ever worked for Banner Health, a Banner company?", {"company": "Banner Health"}, None),
+    (_WHOLE_FAB, "Have you ever worked for any Freeport-McMoRan company?", _FREEPORT, None),
+    (_WHOLE_FAB, "Have you ever worked for Micron or the Micron family of companies?", _MICRON, None),
+    (_WHOLE_FAB, "Have you ever worked for Micron or its group of companies?", _MICRON, None),
+    (_WHOLE_FAB, "Have you ever worked for Micron or a company Micron acquired?", _MICRON, None),
+    (_WHOLE_FAB, "Have you ever worked for Micron or a business merged into it?", _MICRON, None),
+    (_WHOLE_FAB, "Have you ever worked for Micron or a legacy Micron site?", _MICRON, None),
+    # 1c. a second name in small letters, or after a slash
+    (_WHOLE_FAB, "Have you worked for Micron or intel?", _MICRON, None),
+    (_WHOLE_FAB, "Have you worked for Micron/Intel?", _MICRON, None),
+    (_WHOLE_FAB, "Have you worked for Micron & samsung?", _MICRON, None),
+    # 1d. a job under a short name the employer's entry gives it is a job there: Yes
+    (_at("APS"), "Have you ever been employed by Arizona Public Service?", _APS, "Yes"),
+    (_at("Swift Transportation"), "Have you worked for Knight-Swift?", _KNIGHT, "Yes"),
+    (_at("Knight Transportation"), "Have you worked for Knight-Swift?", _KNIGHT, "Yes"),
+    (_at("LVVWD"), "Have you ever worked for the Las Vegas Valley Water District?", _LVVWD, "Yes"),
+    # 2. agency and contract wordings, the profile not saying whether any job was one
+    (_LISTED_ONLY, "Have you ever worked for Micron as a contingent worker?", _MICRON, None),
+    (_LISTED_ONLY, "Have you worked at Micron via a third party?", _MICRON, None),
+    (_LISTED_ONLY, "Have you ever worked at Micron as a leased employee?", _MICRON, None),
+    (_LISTED_ONLY, "Have you ever been employed by Micron or a staffing firm assigned to Micron?", _MICRON, None),
+    (_LISTED_ONLY, "Have you ever worked at Micron as a seasonal employee?", _MICRON, None),
+    (_LISTED_ONLY, "Have you ever worked for Micron as an intern?", _MICRON, None),
+    (_LISTED_ONLY, "Have you ever worked for Micron in an internship?", _MICRON, None),
+    (_LISTED_ONLY, "Have you ever worked for Micron as a co-op student?", _MICRON, None),
+    (_LISTED_ONLY, "Have you ever worked for Micron as an apprentice?", _MICRON, None),
+    (_LISTED_ONLY, "Have you ever worked for Micron on assignment?", _MICRON, None),
+    # 3. agency work said, the plain question too: asked, unless the employer is theirs (Yes)
+    (_at("Kelly Services", agency_or_contract_work=True), _EVER, _MICRON, None),
+    (_at("Kelly Services", agency_or_contract_work=True), "Have you ever been employed by Micron?", _MICRON, None),
+    # (this employer named anywhere in the profile's jobs: "placed at Micron")
+    (Profile({"work_history": [{"company": "Kelly Services", "title": "Technician (placed at Micron)",
+                                "start": "2020-01", "end": "2021-01"}], "history": _WHOLE}), _EVER, _MICRON, None),
+    (Profile({**_WHOLE_FAB.data, "education_history": [{"school": "Example College", "degree": "",
+                                                         "notes": "Internship at Micron"}]}), _EVER, _MICRON, None),
+    # 4. a military or government employer the profile doesn't rule out
+    (_at("Example Fab", us_military=True), "Have you ever worked for the U.S. Army?", {"company": "U.S. Army"}, None),
+    (Profile({**_WHOLE_FAB.data, "background": {"military": True}}), "Have you ever worked for the U.S. Army?",
+     {"company": "U.S. Army"}, None),
+    (_WHOLE_FAB, "Have you ever worked for the U.S. Army?", {"company": "U.S. Army"}, None),
+    (_at("Example Fab", us_military=True), "Have you ever worked for Luke Air Force Base?",
+     {"company": "Luke Air Force Base"}, None),
+    (_WHOLE_FAB, "Have you ever worked for the Department of Defense?", {"company": "Department of Defense"}, None),
+    (_WHOLE_FAB, "Have you ever been employed by the Arizona National Guard?",
+     {"company": "Arizona National Guard"}, None),
+    (Profile({**_WHOLE_FAB.data, "background": {"government_employee": True}}),
+     "Have you ever worked for the State of Arizona?", {"company": "State of Arizona"}, None),
+    (_WHOLE_FAB, "Have you ever worked for the City of Phoenix?", {"company": "City of Phoenix"}, None),
+    (_WHOLE_FAB, "Have you ever worked for the Maricopa County Community College District?",
+     {"company": "Maricopa County Community College District"}, None),
+    # 5. a list called whole that names nobody
+    (Profile({"history": {"all_employers_listed": True, "agency_or_contract_work": False}}),
+     "Have you ever been employed by Micron?", _MICRON, None),
+    # 6. a time the question asks of, and a job there that may not fall in it: asked, never Yes
+    (_at("Micron", "2010-01", "2015-01"), "Have you worked for Micron within the past 12 months?", _MICRON, None),
+    (_at("Micron", "2010-01", "2015-01"), "Have you worked for Micron in the last 2 years?", _MICRON, None),
+    (_at("Micron", "2010-01", "2015-01"), "Have you worked for Micron within the last 6 months? If yes, you are not "
+                                          "eligible.", _MICRON, None),
+    (_at("Micron", "2010-01", "2015-01"), "Have you worked for Micron since 2016?", _MICRON, None),
+    (_at("Micron", "2010-01", "2015-01"), "Have you worked for Micron at any time during 2018?", _MICRON, None),
+    (Profile({"history": {**_WHOLE, "previous_employers": ["Micron"]}}),
+     "Have you worked for Micron in the last 3 years?", _MICRON, None),
+], ids=lambda v: v if isinstance(v, str) else None)
+def test_a_question_reaching_wider_or_a_profile_that_cant_say_is_asked_never_no(prof, label, job, want):
+    assert _worked(label, prof, job) == want, label
+
+
+@pytest.mark.parametrize("prof, label, job, want", [
+    # the plain question, the list whole and no agency work: No
+    (_WHOLE_FAB, _EVER, _MICRON, "No"),
+    (_WHOLE_FAB, "Have you ever worked for us before?", _MICRON, "No"),
+    (_WHOLE_FAB, "Have you ever worked for Micron? If yes, provide dates.", _MICRON, "No"),
+    (_WHOLE_FAB, "Have you ever worked for Micron in any capacity?", _MICRON, "No"),
+    (_WHOLE_FAB, "Have you ever worked for or contracted with Micron?", _MICRON, "No"),
+    (_WHOLE_FAB, "Are you a current or former employee, contractor or intern of Micron?", _MICRON, "No"),
+    (_WHOLE_FAB, "Have you worked for Micron, or any of its subsidiaries?", _MICRON, None),  # (wider: asked)
+    (_WHOLE_FAB, "Have you ever worked for Northwind Litho, Inc. before?", {"company": "Northwind Litho"}, "No"),
+    (_WHOLE_FAB, "Have you ever worked for Target?", {"company": "Target"}, "No"),
+    # (agency work unset: the plain question is still No; only its wordings are asked)
+    (_LISTED_ONLY, _EVER, _MICRON, "No"),
+    # a time asked of and an employer never theirs, the list whole: No; theirs, in the time: Yes
+    (_WHOLE_FAB, "Have you worked for Micron in the last 12 months?", _MICRON, "No"),
+    (_at("Micron", "2020-01", "present"), "Have you worked for Micron in the last 2 years?", _MICRON, "Yes"),
+    (_at("Micron", "2010-01", "2015-01"), "Have you worked for Micron since 2012?", _MICRON, "Yes"),
+    (_at("Micron", "2010-01", "2015-01"), "Have you worked for Micron at any time during 2013?", _MICRON, "Yes"),
+    (_at("Micron", "2010-01", "2015-01"), "Have you worked for Micron in the last 20 years?", _MICRON, "Yes"),
+    (_at("Micron", "2010-01", "2015-01"), _EVER, _MICRON, "Yes"),
+    # a military or government employer where the profile rules it out: No
+    (_NEVER_SERVED, "Have you ever worked for the U.S. Army?", {"company": "U.S. Army"}, "No"),
+    (_NEVER_SERVED, "Have you ever worked for the City of Phoenix?", {"company": "City of Phoenix"}, "No"),
+    # the short names the desk knows, the list whole and the employer not theirs: No
+    (_WHOLE_FAB, "* Have you ever been employed by APS?", _APS, "No"),
+    (_WHOLE_FAB, "Have you worked for Swift/Knight Transportation previously?*", _KNIGHT, "No"),
+    # agency work said: a contract wording is asked, and the employer theirs is Yes
+    (_at("Kelly Services", agency_or_contract_work=True), "Have you ever been a contractor at Micron?", _MICRON, None),
+    (_at("Micron", agency_or_contract_work=True), _EVER, _MICRON, "Yes"),
+    # an employer of theirs named nowhere in the question: No still
+    (_at("Phelps Dodge"), "Have you ever worked for Micron?", _MICRON, "No"),
+], ids=lambda v: v if isinstance(v, str) else None)
+def test_the_desk_still_answers_where_the_profile_plainly_says(prof, label, job, want):
+    assert _worked(label, prof, job) == want, label
+
+
+def test_a_yes_for_a_time_holds_only_inside_it():
+    """A job there that ended a month ago is in "the past 12 months"; one that ended two years ago isn't (asked)."""
+    from datetime import date, timedelta
+
+    recent = (date.today() - timedelta(days=40)).strftime("%Y-%m")
+    old = (date.today() - timedelta(days=800)).strftime("%Y-%m")
+    asked = "Have you worked for Micron within the past 12 months?"
+    assert _worked(asked, _at("Micron", "2015-01", recent), _MICRON) == "Yes"
+    assert _worked(asked, _at("Micron", "2015-01", old), _MICRON) is None
+    assert _worked("Have you worked for Micron in the past year?", _at("Micron", "2015-01", old), _MICRON) is None
+    assert _worked("Have you worked for Micron in the last two years?", _at("Micron", "2015-01", recent),
+                   _MICRON) == "Yes"

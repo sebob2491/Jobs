@@ -316,6 +316,7 @@ companies:
   - name: Arizona Public Service   # APS (Pinnacle West)
     careers_url: https://careers.aps.com/
     aliases: [APS]            # what its questions call it
+    related: [Pinnacle West, Pinnacle West Capital]  # its parent: a job there is the person's to call this one's or not
     ats: successfactors       # aps.com's Careers page links to careers.aps.com, a SuccessFactors career site (company APS)
     az_sites: Phoenix (HQ), Tempe, Palo Verde (Tonopah)
     confidence: high          # live check, Oct 2026: Phoenix and Tempe openings come back from this search
@@ -445,6 +446,7 @@ companies:
   # Phoenix-area headquarters with finance and accounting teams (checked Oct 2026).
   - name: Freeport-McMoRan
     careers_url: https://jobs.fcx.com/
+    related: [Phelps Dodge, Climax Molybdenum]  # a predecessor and a subsidiary: a job there is the person's to place
     ats: successfactors       # a SuccessFactors career site (company freeportmc)
     az_sites: Phoenix (HQ), Morenci, Bagdad, Safford
     confidence: high          # live check, Oct 2026: accountants at the Phoenix HQ and the mine sites

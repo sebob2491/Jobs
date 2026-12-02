@@ -1260,40 +1260,215 @@ def _previously_employed(prof: Profile, job: dict, label: str = "") -> str | Non
         # sites": its customers'
         return None
     said = _worked_here(prof, job, asked)
-    if said != "No":
-        return said
-    if _fact(prof, "history.all_employers_listed") is not True:
-        return None  # (a work history needn't name every employer: "No" only where the profile says it does)
-    if _CONTRACTING.search(asked) and _fact(prof, "history.agency_or_contract_work") is not False:
-        return None  # (a placement through an agency is listed under the agency)
-    if _names_others(label, job):
-        return None  # (an employer of theirs may be one of the others by another name)
+    if said is not None and said != "No":
+        # a Yes for a time ("...within the past 12 months?", "...since 2020?"): only where the profile's dates there
+        # say so (a job there from 2010 to 2015 is no Yes to "in the last 2 years", and no No either)
+        return said if _in_window(prof, job, asked) else None
+    if said != "No" or _no_is_unsaid(prof, job, label, asked):
+        return None
     return "No"
 
 
-# A question that asks about working through others for this employer: a contract, a consultancy, a temp placement, an
-# agency's (the profile lists the agency, never the employer it placed them at)
-_CONTRACTING = re.compile(r"\b(contract\w*|consult\w*|temp|temporary|temps|freelanc\w*|(staffing|employment) agenc\w*|"
-                          r"through an agency|vendor)\b")
+def _no_is_unsaid(prof: Profile, job: dict, label: str, asked: str) -> bool:
+    """Is a No to "Have you worked for <this employer> before?" more than the profile says, though no employer of the
+    person's is this one? A No is a claim about every job the person ever had, so the desk gives it only where it
+    plainly holds: the profile says its list of employers is whole (history.all_employers_listed) and names some; no
+    job was through an agency (history.agency_or_contract_work: false where the question asks about a contract, a
+    temp or an agency's placement, an internship; and not true for any question: a placement is listed under the
+    agency, so the employer it placed them at can't be known); and the question reaches no wider than this one
+    employer: no parent, predecessor, sister company or "including ..." (_WIDER), no other organization named
+    beside it (_names_others), none of the person's own employers named in it, this employer named nowhere else in
+    the profile (a job's description, a school's internship), no employer of theirs its entry says it is related to,
+    and no military or government employer the profile doesn't rule out. When in doubt, the question is asked."""
+    if _fact(prof, "history.all_employers_listed") is not True:
+        return True  # (a work history needn't name every employer: "No" only where the profile says it does)
+    past = _profile_employers(prof)
+    if not past:
+        return True  # (a list that's whole but names nobody: a profile not filled in yet)
+    agency = _fact(prof, "history.agency_or_contract_work")
+    if agency is True or _CONTRACTING.search(asked) and agency is not False:
+        return True  # (a placement through an agency is listed under the agency)
+    rest = _without_employer(label, job)
+    if _WIDER.search(norm(rest)) or re.search(r"\b(subsidiar|affiliat)", asked):
+        return True  # (its parent, its predecessors, "including ...": no profile can say it's none of those)
+    if _names_others(label, job):
+        return True  # (an employer of theirs may be one of the others by another name)
+    whole = norm(label)
+    if any(re.search(rf"(^| ){re.escape(k)}( |$)", whole) for k in {_employer_key(c) for c in past} if k):
+        return True  # (an employer of theirs named in it: "...Freeport-McMoRan, including Phelps Dodge?")
+    company = str(job.get("company") or "")
+    names = {_employer_key(re.sub(r"\([^)]*\)", " ", company)), *employer_aliases(company),
+             *employer_related(company)} - {""}
+    said = " | ".join(norm(v) for v in _profile_words(prof))
+    if any(re.search(rf"(^| ){re.escape(n)}( |$)", said) for n in names):
+        return True  # (this employer written somewhere in the profile: "Technician (placed at Micron)")
+    if any(_may_be_employer(c, r) for r in employer_related(company) for c in past):
+        return True  # (a job at its parent or predecessor: whether that counts here is the person's to say)
+    if _MILITARY.search(asked) or _MILITARY.search(norm(company)):
+        if not (_fact(prof, "history.us_military") is False and _said_no(prof, "military")
+                and _fact(prof, "history.us_government_employee") is False
+                and _said_no(prof, "defense_department")):
+            return True  # (a service member, or a civilian there, worked for it: only the profile's No's rule it out)
+    if _GOVERNMENT.search(asked) or _GOVERNMENT.search(norm(company)):
+        if not (_fact(prof, "history.us_government_employee") is False and _said_no(prof, "government_employee")):
+            return True  # (a government job the work history may not list)
+    return False
+
+
+def _profile_employers(prof: Profile) -> list[str]:
+    """The employers the profile names, as written: work_history's, history.previous_employers and
+    experience.current_company, each once."""
+    names = [str(e.get("company") or "").strip() for e in _listed(prof.get("work_history")) if isinstance(e, dict)]
+    names += [str(c).strip() for c in _listed(prof.get("history.previous_employers"))]
+    names.append(str(prof.get("experience.current_company") or "").strip())
+    return list(dict.fromkeys(n for n in names if n))
+
+
+def _profile_words(prof: Profile) -> list[str]:
+    """Every word the profile's jobs and schools hold (work_history's and education_history's entries, each value,
+    their lists too): where an employer may be named though not as one."""
+    out: list[str] = []
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for v in value.values():
+                walk(v)
+        elif isinstance(value, list):
+            for v in value:
+                walk(v)
+        elif isinstance(value, str):
+            out.append(value)
+    for key in ("work_history", "education_history"):
+        walk(prof.get(key))
+    return out
+
+
+# A question that asks about working for this employer through others, or as other than its own employee: a contract,
+# a consultancy, a temp or seasonal job, a staffing firm's or a third party's placement, a lease, an internship, a
+# co-op, an apprenticeship (the profile lists the agency or the school, never the employer it placed them at)
+_CONTRACTING = re.compile(r"\b(sub ?contract\w*|contract\w*|consult\w*|temp|temps|temporar\w*|freelanc\w*|staffing|"
+                          r"agenc(y|ies)|contingent|third party|3rd party|lease[ds]?|leasing|seasonal|placed|placement|"
+                          r"assigned|assignments?|vendors?|outsourc\w*|on loan|intern|interns|interned|internships?|"
+                          r"co op|co ops|coop|apprentic\w*|gig)\b")
+# A question that reaches wider than this one employer (on norm()'s text, its own names taken out): its parent, its
+# predecessors and the companies it came from, a sister or related company, a joint venture, its brands or divisions,
+# the companies it includes ("..., including Phelps Dodge", "Lumen, a CenturyLink company", "any Freeport company")
+_WIDER = re.compile(r"\b(predecessors?|successors?|parents?|sister|related|joint ventures?|formerly|former name|"
+                    r"previously known|f k a|fka|d b a|dba|doing business|known as|includ\w*|incl|acquir\w*|"
+                    r"acquisitions?|merged|merger|mergers|legacy|divisions?|brands?|holdings?|family of|group of|"
+                    r"enterprises?|spin ?offs?|spun off|(a|an|any|one) (\w+ ){0,4}(compan(y|ies)|entit(y|ies)|"
+                    r"business(es)?|organi[sz]ations?))\b")
+# A military employer, or a question about working for one (on norm()'s text)
+_MILITARY = re.compile(r"\b(army|navy|naval|air force|marine corps|marines|coast guard|space force|national guard|"
+                       r"armed (forces|services)|military|department of (defense|war)|dod|afb|"
+                       r"(air|military|naval|army) (base|station)s?|fort [a-z]+)\b")
+# A government employer, federal, state or local (on norm()'s text)
+_GOVERNMENT = re.compile(r"\b(federal|government|state of|city of|town of|village of|county|counties|department of|"
+                         r"dept of|u s postal|postal service|usps|veterans affairs|school district|public schools|"
+                         r"municipal\w*|bureau of|national (laborator\w*|park service)|tribal|tribe|nation|district|"
+                         r"authority|public (service|utility|utilities)? ?commission)\b")
+# What, right after this employer's name and a comma, "or", "and", "&" or a slash, is no other organization: a
+# pronoun, a small word, a role, a company's own suffix ("Micron, or any of its subsidiaries", "Micron or a staffing
+# firm")
+_NOT_ANOTHER = frozenset(
+    "its their his her any a an the one some related affiliated affiliate affiliates other others subsidiary "
+    "subsidiaries or and nor as in at for with by of to on from under through via within during since previously "
+    "currently ever before now still recently once employee employees contractor contractors consultant consultants "
+    "intern interns temp temps worker workers staff if please when where what which who how did do does are were was "
+    "have has had been be is you your our us we this that these those either both all each inc corp co llc ltd lp "
+    "llp plc company companies corporation limited incorporated current former past present worked work working "
+    "employed contracted interned held provide list not no yes".split())
+_RIGHT_AFTER = re.compile(r"\s*(?:,\s*(?:(?:or|and|and/or)\s+)?|/\s*|&\s*|(?:or|and|and/or)\s+)([A-Za-z0-9][\w'-]*)",
+                          re.I)
 # What after a comma, "or" or "and" is no other organization: a pronoun, a company's own suffix
 _NOT_OTHERS = ("Any", "Its", "Their", "The Company", "One", "Our", "Us", "Inc", "Corp", "Corporation", "Company",
                "LLC", "Ltd", "Limited", "Incorporated", "LP", "LLP", "PLC", "Co")
 _OTHERS = re.compile(r"(?:,|\bor\b|\band\b)\s+(?!(?:" + "|".join(_NOT_OTHERS) + r")\b)[A-Z]")
+_HERE = "\x00"  # (where the employer's name was, in _without_employer's text)
 
 
-def _names_others(label: str, job: dict) -> bool:
-    """Does the question name other organizations along with this employer ("...Freeport-McMoRan, COSCO or any of
-    their ...", "...with LVVWD, SNWA or Springs Preserve")? The label as written, less this employer's own names (its
-    company as written, and the short names its entry gives it), still has a comma, "or" or "and" before a word that
-    starts with a capital letter (a name or an acronym), other than the pronouns and suffixes in _NOT_OTHERS."""
+def _without_employer(label: str, job: dict) -> str:
+    """The label as written, with this employer's own names (its company as written, with and without a bracket's
+    words, and the short names its entry gives it) each put as one mark (_HERE)."""
     company = re.sub(r"\([^)]*\)", " ", str(job.get("company") or ""))
     names = sorted({norm(n) for n in (company, str(job.get("company") or ""), *_employer_names(job))} - {""},
                    key=len, reverse=True)
     rest = label
     for name in names:
         words = [re.escape(w) for w in name.split()]
-        rest = re.sub(r"(?<![A-Za-z0-9])" + r"[^A-Za-z0-9]+".join(words) + r"(?![A-Za-z0-9])", " ", rest, flags=re.I)
-    return bool(_OTHERS.search(rest))
+        rest = re.sub(r"(?<![A-Za-z0-9])" + r"[^A-Za-z0-9]+".join(words) + r"(?![A-Za-z0-9])", _HERE, rest,
+                      flags=re.I)
+    return rest
+
+
+def _names_others(label: str, job: dict) -> bool:
+    """Does the question name other organizations along with this employer ("...Freeport-McMoRan, COSCO or any of
+    their ...", "...with LVVWD, SNWA or Springs Preserve", "Micron or intel", "Micron/Intel")? The label as written,
+    less this employer's own names (_without_employer), still has a comma, "or" or "and" before a word that starts with
+    a capital letter (a name or an acronym), other than the pronouns and suffixes in _NOT_OTHERS; or, right after this
+    employer's name, a comma, "or", "and", "&" or a slash before any word that isn't a small word, a role or a suffix
+    (_NOT_ANOTHER)."""
+    rest = _without_employer(label, job)
+    if _OTHERS.search(rest.replace(_HERE, " ")):
+        return True
+    if _HERE not in rest:
+        return False
+    return any((m := _RIGHT_AFTER.match(after)) is not None and m.group(1).lower() not in _NOT_ANOTHER
+               for after in rest.split(_HERE)[1:])
+
+
+def _in_window(prof: Profile, job: dict, asked: str) -> bool:
+    """A Yes to "Have you worked for <this employer>?" that holds for the time the question asks of: True where the
+    question names no time, or where a job there in the profile's work history clearly falls in it (it runs to the
+    present, or ends in it: its dates written out); False where it may not (a job there from 2010 to 2015 and "in the
+    last 2 years", or an employer the profile names without dates). "Currently" alone is a time: a job there now."""
+    today = date.today()
+    start: date | None = None
+    end = today
+    if m := _LAST.search(asked):
+        count = m.group(1) or m.group(3) or m.group(5)
+        unit = m.group(2) or m.group(4) or m.group(6)
+        n = 1 if count is None else int(count) if count.isdigit() else _NUMBER_WORDS[count]
+        start = today - timedelta(days=round(n * _UNITS[unit]))
+    elif m := _SINCE.search(asked):
+        start = date(int(m.group(1)), 1, 1)
+    elif m := _DURING.search(asked):
+        start, end = date(int(m.group(1)), 1, 1), date(int(m.group(1)), 12, 31)
+    elif _NOW_ASKED.search(asked) and not re.search(r"\b(ever|previous\w*|former\w*|before|prior|once|past|"
+                                                    r"or have you|or were you|or had you)\b", asked):
+        start = today
+    if start is None:
+        return True
+    company = norm(job.get("company"))
+    aliases = employer_aliases(str(job.get("company") or ""))
+    for entry in _listed(prof.get("work_history")):
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("company") or "")
+        if not (_same_employer(name, company) or any(_employer_key(name) == _employer_key(a) for a in aliases)):
+            continue
+        began, ended = entry_dates(entry)
+        first, last = _month_start(began), _month_end(ended)
+        if is_present(ended) or entry.get("current") is True:
+            last = today
+        if last is not None and last >= start and (first is None and end == today or first is not None
+                                                   and first <= end):
+            return True
+    return False
+
+
+def _month_start(value: Any) -> date | None:
+    month, year = parse_month_year(value)
+    return date(int(year), int(month or 1), 1) if year else None
+
+
+def _month_end(value: Any) -> date | None:
+    month, year = parse_month_year(value)
+    if not year:
+        return None
+    if not month or int(month) == 12:
+        return date(int(year), 12, 31)
+    return date(int(year), int(month) + 1, 1) - timedelta(days=1)
 
 
 def _currently_employed(prof: Profile, job: dict, label: str = "") -> Any:
@@ -1362,7 +1537,9 @@ def _worked_here(prof: Profile, job: dict, asked: str = "") -> str | None:
     entries = [e for e in _listed(prof.get("work_history")) if isinstance(e, dict)]
     past += [norm(e.get("company")) for e in entries]
     past += _current_employers(prof)  # (experience.current_company too: someone at Intel now has worked for Intel)
-    if not any(_same_employer(c, company) for c in past if c):
+    def here(name: str) -> bool:  # (this employer by its name, or by a short name its entry gives it: "APS")
+        return _same_employer(name, company) or any(_employer_key(name) == _employer_key(a) for a in aliases)
+    if not any(here(c) for c in past if c):
         # an employer whose name only holds this one's, or is held in it ("Example Fab Services" for Example Fab): the
         # profile doesn't say whether it's this one, so neither Yes nor No; and "...or any of its subsidiaries or
         # affiliates": the profile can't say it's none of those
@@ -1376,19 +1553,21 @@ def _worked_here(prof: Profile, job: dict, asked: str = "") -> str | None:
             return None
         return "No"
     if works_there_now(prof, company):  # (a job now whose name only holds this one's: the person's to say)
-        return "Yes, currently" if any(_same_employer(c, company) for c in _current_employers(prof)) else None
+        return "Yes, currently" if any(here(c) for c in _current_employers(prof)) else None
     return "Yes, previously"
 
 
 # Each employer's short names (employer_aliases), by norm() of its name, kept while its files stay as they were (their
 # paths and times): read again only when one changes, as Profile.load does (every list reread on each question took
 # 175 ms: the second review of run 147's fixes)
-_ALIASES: dict[tuple[tuple[str, int], ...], tuple[dict[str, list[str]], dict[str, str]]] = {}
+_ALIASES: dict[tuple[tuple[str, int], ...],
+               tuple[dict[str, list[str]], dict[str, str], dict[str, list[str]]]] = {}
 
 
-def _alias_table() -> tuple[dict[str, list[str]], dict[str, str]]:
+def _employer_tables() -> tuple[dict[str, list[str]], dict[str, str], dict[str, list[str]]]:
     """The employers of the person's own companies file and the plugin's lists (search.every_employer), by norm() of
-    each name: their short names (employer_aliases), and the name as written. Raises where a file can't be read."""
+    each name: their short names (employer_aliases), the name as written, and the names of the organizations their
+    entries say they're part of or came from (employer_related). Raises where a file can't be read."""
     from .search import employer_lists, every_employer, own_companies_path  # (search reads this module)
 
     files = [own_companies_path(), *employer_lists().values()]
@@ -1397,15 +1576,37 @@ def _alias_table() -> tuple[dict[str, list[str]], dict[str, str]]:
     if got is None:
         table: dict[str, list[str]] = {}
         written: dict[str, str] = {}
+        related: dict[str, list[str]] = {}
         for c in every_employer():
-            named = c.get("aliases")
+            named, kin = c.get("aliases"), c.get("related")
             written.setdefault(norm(c.get("name") or ""), str(c.get("name") or ""))
             table.setdefault(norm(c.get("name") or ""), []).extend(
                 norm(a) for a in (named if isinstance(named, list) else [named])
                 if isinstance(a, str) and len(re.sub(r"[^a-z0-9]", "", norm(a))) >= 3)
+            related.setdefault(norm(c.get("name") or ""), []).extend(
+                norm(a) for a in (kin if isinstance(kin, list) else [kin])
+                if isinstance(a, str) and len(re.sub(r"[^a-z0-9]", "", norm(a))) >= 3)
         _ALIASES.clear()
-        _ALIASES[key] = got = (table, written)
+        _ALIASES[key] = got = (table, written, related)
     return got
+
+
+def _alias_table() -> tuple[dict[str, list[str]], dict[str, str]]:
+    """The employers' short names (employer_aliases) and their names as written, by norm() of each name
+    (_employer_tables). Raises where a file can't be read."""
+    table, written, _ = _employer_tables()
+    return table, written
+
+
+def employer_related(company: str) -> list[str]:
+    """The organizations an employer's entry says it is part of, or came from (`related: [Pinnacle West]`: a parent, a
+    predecessor, a company it merged with), as norm() writes them. A job at one of them may or may not count as one
+    here: the person's to say. None ([]) for an employer with no entry, or where the files can't be read."""
+    try:
+        related = _employer_tables()[2]
+    except Exception:  # (a companies file written oddly: none known, as before)
+        return []
+    return list(dict.fromkeys(related.get(norm(company), []))) if norm(company) else []
 
 
 def employer_aliases(company: str) -> list[str]:
@@ -1515,6 +1716,21 @@ _OTHER_TIME = re.compile(r"\bor (?:(?:\w+ ){0,2}(?:have|had|were|was|did|been)|a
                          # (a federal job that ended in retirement, which the profile doesn't say: the fifth review)
                          r"retire\w*|annuitant\w*|separated)\b|"
                          r"\bin the past\b(?! (?:\d+|" + "|".join(_NUMBER_WORDS) + r") )")
+
+
+# How long ago a question about working here asks of (on norm()'s text): "in the past 12 months", "within the last two
+# years", "in the last year", "since 2020", "at any time during 2024", "currently"
+_UNITS = {"day": 1, "days": 1, "week": 7, "weeks": 7, "month": 30.44, "months": 30.44, "year": 365.25, "years": 365.25}
+_COUNT = "(\\d+|" + "|".join(_NUMBER_WORDS) + ")"
+_LAST = re.compile(r"\b(?:in|within|during|over|for) the (?:last|past|previous|prior) (?:" + _COUNT
+                   + r" )?(days?|weeks?|months?|years?)\b|\b(?:in|within) " + _COUNT
+                   + r" (days?|weeks?|months?|years?)\b|\b(?:last|past) " + _COUNT
+                   + r" (days?|weeks?|months?|years?)\b")
+_SINCE = re.compile(r"\b(?:since|after) (?:(?:january|february|march|april|may|june|july|august|september|"
+                    r"october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec) (?:\d{1,2} )?)?"
+                    r"((?:19|20)\d{2})\b")
+_DURING = re.compile(r"\b(?:during|in) ((?:19|20)\d{2})\b")
+_NOW_ASKED = re.compile(r"\b(currently|presently|right now|at present|at this time)\b")
 
 
 def _now_or_lately(asked: str) -> bool:

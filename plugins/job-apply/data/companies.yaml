@@ -156,6 +156,7 @@ companies:
     search: {applicantstack: seus}
   - name: Onto Innovation
     careers_url: https://wd1.myworkdaysite.com/recruiting/onto/ONTO_Careers
+    related: [Rudolph Technologies, Nanometrics]  # the two companies it was formed from: a job there is the person's to place
     ats: workday
     az_sites: Phoenix (field service)
     confidence: medium        # ontoinnovation.com/careers links here (live check, Oct 2026)

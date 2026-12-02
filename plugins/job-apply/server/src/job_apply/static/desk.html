@@ -650,6 +650,7 @@ details.went { padding: 2px 0 8px; border-top: 0; }
 .bankh { padding: 12px 18px 0; }
 .bankh h3 { margin: 0; font-size: 14px; font-weight: 600; }
 .bankh p { margin: 4px 0 0; }
+.factnote { margin: 10px 18px 0; }
 .bankq > span { font-size: 14px; }
 .bankq select, .bankq input { width: 100%; }
 .pw { padding: 2px 18px 16px; }
@@ -3230,8 +3231,10 @@ function bankQuestion(q) {
   return {key: `${q.id}:${q.answer || ""}`, html: `<label class="bankq"><span>${esc(q.ask)}</span>${input}</label>`};
 }
 
-// The yes/no questions about the person's background (state.facts: each saved in the profile as it's chosen)
+// The yes/no questions about the person's background (state.facts: each saved in the profile as it's chosen); the
+// employer list's while the profile names no employer is only its line, with nothing to choose
 function factQuestion(f) {
+  if (f.blocked) return {key: `fact:${f.key}:blocked`, html: `<p class="bankq" data-blocked="${esc(f.key)}">${esc(f.ask)}</p>`};
   const options = ["Yes", "No"].map((c) => `<option${c === f.answer ? " selected" : ""}>${c}</option>`).join("");
   return {key: `fact:${f.key}:${f.answer || ""}`, html: `<label class="bankq"><span>${esc(f.ask)}</span>`
     + `<select data-fact="${esc(f.key)}"><option value=""></option>${options}</select></label>`};
@@ -3307,9 +3310,12 @@ function renderBank() {
   const asked = open.map((q, i) => [q, i]).sort((a, b) => (b[0].seen || 0) - (a[0].seen || 0) || a[1] - b[1]).map((x) => x[0]);
   const shown = bankAll ? asked : asked.slice(0, BANK_SHOWN);
   const more = asked.length - shown.length;
-  const background = openFacts.length ? [{key: "facts-h", html: `<div class="bankh"><h3 class="t">About your background</h3>
-    <p class="small">A No answers every wording of the question. A Yes leaves each one to you, since employers ask for details.</p></div>`},
-    ...openFacts.map(factQuestion)] : [];
+  // (by group, each under its own line: what the desk does with a Yes and a No differs from one group to the next)
+  const groups = [...new Set(openFacts.map((f) => f.group))];
+  const background = openFacts.length ? [{key: "facts-h", html: `<div class="bankh"><h3 class="t">About your background</h3></div>`},
+    ...groups.flatMap((g) => { const of = openFacts.filter((f) => f.group === g);
+      return [{key: `note:${g}`, html: `<p class="small factnote" data-note="${esc(g)}">${esc(of[0].note || "")}</p>`},
+        ...of.map(factQuestion)]; })] : [];
   patch($("bank"), [...background, ...shown.map(bankQuestion), ...(more ? [{key: `more:${asked.length}`, html: `<p class="bankq"><button
     class="link" data-act="bank-all">Show all ${asked.length}</button></p>`}] : [])]);
   $("bank-done").hidden = !given.length && !givenFacts.length;

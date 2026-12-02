@@ -723,8 +723,25 @@ PROFILE_FACTS: tuple[tuple[str, str], ...] = (
     ("background.outside_work", "If hired, will you keep another job or a business of your own?"),
     ("background.board_member", "Do you sit on a board of directors, or plan to?"),
     ("history.all_employers_listed", "Does your profile list every employer you have ever worked for?"),
-    ("history.agency_or_contract_work", "Have you ever worked through a staffing agency, or as a contractor?"),
+    ("history.agency_or_contract_work", "Have you ever worked through a staffing agency, or as a contractor, a temp "
+                                        "or an intern?"),
 )
+# Each fact's group on the card, and the one line said above the group: what the rules do with a Yes and a No (each
+# checked against the rule that reads it: autofill's _background and _said_no for the background, _us_service for the
+# U.S. service, _no_is_unsaid for the two about employers)
+FACT_GROUPS: dict[str, str] = {
+    "history.us_military": "service", "history.us_government_employee": "service",
+    "history.all_employers_listed": "employers", "history.agency_or_contract_work": "agency"}
+FACT_NOTES: dict[str, str] = {
+    "background": "A No answers every wording of the question. A Yes leaves each one to you, since employers ask for "
+                  "details.",
+    "service": "Your answer is given as it is.",
+    "employers": 'Yes lets the desk answer "No" when an employer isn\'t on your list. No leaves each one to you.',
+    "agency": 'No lets the desk answer "No" to contract, agency, temp and intern wordings too. Yes leaves each one to '
+              "you.",
+}
+# The employer-list fact's row while the profile names no employer: nothing to say Yes or No to yet
+NO_EMPLOYERS_YET = "Add your jobs to your profile first, then answer this."
 
 
 def profile_facts(prof: Profile) -> list[dict[str, Any]]:
@@ -735,8 +752,28 @@ def profile_facts(prof: Profile) -> list[dict[str, Any]]:
     out = []
     for path, ask in PROFILE_FACTS:
         said = _fact(prof, path)
-        out.append({"key": path, "ask": ask, "answer": "Yes" if said is True else "No" if said is False else None})
+        group = FACT_GROUPS.get(path, "background")
+        fact = {"key": path, "ask": ask, "answer": "Yes" if said is True else "No" if said is False else None,
+                "group": group, "note": FACT_NOTES[group]}
+        if path == "history.all_employers_listed":
+            fact.update(_employers_listed_ask(prof))
+        out.append(fact)
     return out
+
+
+def _employers_listed_ask(prof: Profile) -> dict[str, Any]:
+    """The employer-list fact as the card asks it: with the employers the profile names (the ones the rule reads:
+    work_history's, history.previous_employers, experience.current_company), at most 8 and then how many more; or,
+    where it names none, a line that says to add them first, with no Yes or No ("blocked")."""
+    from .autofill import _profile_employers
+
+    names = _profile_employers(prof)
+    if not names:
+        return {"ask": NO_EMPLOYERS_YET, "blocked": True}
+    shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+    lists = "these employers" if len(names) > 1 else "this employer"
+    return {"ask": f"Your profile lists {lists}: {shown}. Is that every employer you have ever worked for, including "
+                   "agencies, temp work, internships and military service?"}
 
 
 def save_profile_fact(path: str, answer: str | None) -> None:
@@ -758,6 +795,11 @@ def save_profile_fact(path: str, answer: str | None) -> None:
             raise ValueError("Set up your profile first.")
         if path == "background.military" and value is False and Profile.load().get("history.us_military") is True:
             raise ValueError("You said you served in the U.S. military. Change that answer first.")
+        if path == "history.all_employers_listed" and value is True:
+            from .autofill import _profile_employers
+
+            if not _profile_employers(Profile.load()):
+                raise ValueError(NO_EMPLOYERS_YET)  # (a whole list that names nobody: a profile not filled in yet)
         text = file.read_text(encoding="utf-8")
         try:
             text = set_yaml_value(text, tuple(path.split(".")), value)

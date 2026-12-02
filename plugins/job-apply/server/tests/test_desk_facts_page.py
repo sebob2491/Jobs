@@ -43,7 +43,7 @@ def test_the_card_asks_the_unanswered_facts_saves_a_choice_and_keeps_the_answere
                 await open_desk(page, desk, "answers")
                 await page.wait_for_selector("#bank-card:not([hidden]) .bankh")
                 seen["heading"] = await page.inner_text("#bank .bankh h3")
-                seen["line"] = " ".join((await page.inner_text("#bank .bankh p")).split())
+                seen["line"] = " ".join((await page.inner_text("#bank [data-note=background]")).split())
                 seen["facts"] = await page.eval_on_selector_all("#bank [data-fact]",
                                                                 "s => s.map((e) => e.dataset.fact)")
                 seen["options"] = await page.eval_on_selector_all(f"[data-fact='{FIRST}'] option",
@@ -249,3 +249,59 @@ async def _until(test, timeout: float = 10.0) -> None:
     while not test():
         assert time.time() < end, "never happened"
         await asyncio.sleep(0.05)
+
+
+def test_each_group_of_facts_has_its_own_line_and_the_employer_list_waits_for_jobs(srv, job_apply_home):
+    """The review of A1: the card's one line ("A No answers every wording ...") was wrong for the U.S. service, the
+    employer list and agency work. Each group shows under its own line; the employer list's question names the
+    employers the profile lists, and with none it says to add them first, with nothing to choose."""
+    import yaml
+
+    file = job_apply_home / "profile.yaml"
+    data = yaml.safe_load(file.read_text(encoding="utf-8"))
+    data["history"] = {}  # (no fact said: every group shows)
+    file.write_text(yaml.safe_dump(data), encoding="utf-8")
+    listed = config.profile_facts(config.Profile.load())
+    desk = _desk(srv)
+
+    async def card(page) -> dict:
+        await page.wait_for_selector("#bank-card:not([hidden]) .bankh")
+        return {"notes": await page.eval_on_selector_all(
+                    "#bank [data-note]", "ns => ns.map((n) => [n.dataset.note, n.innerText.trim()])"),
+                "order": await page.eval_on_selector_all(
+                    "#bank [data-note], #bank [data-fact], #bank [data-blocked]",
+                    "es => es.map((e) => e.dataset.note || e.dataset.fact || 'blocked:' + e.dataset.blocked)"),
+                "employers": await page.inner_text("#bank .bankq:has([data-fact='history.all_employers_listed']) span")}
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page(viewport={"width": 1200, "height": 900})
+                await open_desk(page, desk, "answers")
+                seen = await card(page)
+                data["work_history"], data["history"] = [], {"previous_employers": []}
+                file.write_text(yaml.safe_dump(data), encoding="utf-8")
+                await page.reload()
+                await page.wait_for_selector("#bank [data-blocked]")
+                seen["blocked"] = await page.inner_text("#bank [data-blocked]")
+                seen["choices"] = await page.locator("#bank [data-fact='history.all_employers_listed']").count()
+                await browser.close()
+                return seen
+        finally:
+            await desk.stop()
+
+    seen = run(go())
+    assert seen["notes"] == [
+        ["background", LINE], ["service", "Your answer is given as it is."],
+        ["employers", 'Yes lets the desk answer "No" when an employer isn\'t on your list. No leaves each one to you.'],
+        ["agency", 'No lets the desk answer "No" to contract, agency, temp and intern wordings too. Yes leaves each '
+                   "one to you."]], seen
+    background = [f["key"] for f in listed if f["group"] == "background"]
+    assert seen["order"] == ["background", *background, "service", "history.us_military",
+                             "history.us_government_employee", "employers", "history.all_employers_listed",
+                             "agency", "history.agency_or_contract_work"], seen
+    assert seen["employers"] == ("Your profile lists these employers: Intel, Example Fab Services. Is that every "
+                                 "employer you have ever worked for, including agencies, temp work, internships and "
+                                 "military service?"), seen
+    assert seen["blocked"] == "Add your jobs to your profile first, then answer this." and seen["choices"] == 0, seen

@@ -171,6 +171,7 @@ companies:
   - name: Las Vegas Valley Water District
     careers_url: https://www.lvvwd.com/jobs/jobs.html
     aliases: [LVVWD]          # what its questions call it
+    related: [Southern Nevada Water Authority, SNWA]  # run by its staff: a job there is the person's to place
     ats: workday              # lvvwd.com/jobs links to this Workday site
     nv_sites: Las Vegas (Molasky Corporate Center, Valley View Campus)
     confidence: high          # live check, Oct 2026: Applications Administrator, Assoc Business Systems Analyst
