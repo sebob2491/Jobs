@@ -56,7 +56,7 @@ ARCHIVE = updates.DATA_ARCHIVE
 CHECKSUM = updates.DATA_CHECKSUM
 FORMAT = 1
 # the first version whose code reads this format and these files (raised by hand only when a schema changes)
-MIN_PLUGIN = "0.4.18"
+MIN_PLUGIN = "0.4.21"
 FILES = config.PACK_FILES  # the data files a pack may hold (E1b adds to this)
 MAX_ARCHIVE = 2 * 1024 * 1024  # bytes
 MAX_MEMBER = 1024 * 1024  # bytes, each member as stored

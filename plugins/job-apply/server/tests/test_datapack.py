@@ -22,7 +22,7 @@ from test_desk_settings import _calls, _desk
 
 from job_apply import config, datapack, updates
 
-HOME_VERSION = "0.4.19"  # (the installed version in these tests: datapack.MIN_PLUGIN's)
+HOME_VERSION = "0.4.21"  # (the installed version in these tests: datapack.MIN_PLUGIN's)
 BASE = "https://github.com/sebob2491/Jobs/releases/download/data-pack/"
 ARCHIVE_URL, CHECKSUM_URL = BASE + "job-apply-data.zip", BASE + "job-apply-data.zip.sha256"
 STORAGE = "https://objects.githubusercontent.com/github-production-release-asset/1234/job-apply-data.zip"
@@ -161,7 +161,7 @@ def test_the_addresses_come_from_the_installed_plugin_json_alone(tmp_path, monke
     root = tmp_path / "plugin"
     (root / ".claude-plugin").mkdir(parents=True)
     (root / ".claude-plugin" / "plugin.json").write_text(
-        json.dumps({"repository": "https://github.com/someone/Else.git", "version": "0.4.19"}), encoding="utf-8")
+        json.dumps({"repository": "https://github.com/someone/Else.git", "version": "0.4.21"}), encoding="utf-8")
     monkeypatch.setattr(config, "PLUGIN_ROOT", root)
     base = "https://github.com/someone/Else/releases/download/data-pack/"
     assert updates.data_url("job-apply-data.zip") == base + "job-apply-data.zip"
@@ -295,7 +295,7 @@ def test_a_pack_with_too_many_members_or_a_name_twice_or_no_manifest_is_refused(
     lambda m: m.update(other=1), lambda m: m.pop("sha"), lambda m: m.update(format=2), lambda m: m.update(format=True),
     lambda m: m.update(format="1"), lambda m: m.update(version="2026.12.x"), lambda m: m.update(version=5),
     lambda m: m.update(date="2026-13-40"), lambda m: m.update(date="2026-1-3"), lambda m: m.update(sha="A" * 40),
-    lambda m: m.update(sha="b" * 39), lambda m: m.update(plugin="v0.4.19"), lambda m: m.update(min_plugin=""),
+    lambda m: m.update(sha="b" * 39), lambda m: m.update(plugin="v0.4.21"), lambda m: m.update(min_plugin=""),
     lambda m: m.update(files=[]), lambda m: m.update(files={HANDLED: "z" * 64}),
     lambda m: m.update(files={HANDLED: "a" * 64}),  # (a well-formed hash that isn't the file's)
     lambda m: m.update(files={HANDLED: m["files"][HANDLED], "never.py": "a" * 64}),
@@ -317,14 +317,14 @@ def test_a_manifest_that_isnt_json_or_isnt_an_object_is_refused():
 
 
 def test_a_pack_that_needs_a_newer_plugin_or_was_built_before_this_version_is_ignored():
-    needs = _built(min_plugin="0.4.20")
-    older = _built(plugin="0.4.18")
+    needs = _built(min_plugin="0.4.22")
+    older = _built(plugin="0.4.20")
     for archive in (needs, older):
         with pytest.raises(datapack.PackRefused):
             datapack.validate(archive, HOME_VERSION)
         refresh(Release(archive).pack())
         assert config.data_file(HANDLED) == shipped()
-    datapack.validate(_built(plugin="0.4.20", min_plugin="0.4.19"), HOME_VERSION)  # (later than this version: fine)
+    datapack.validate(_built(plugin="0.4.22", min_plugin="0.4.21"), HOME_VERSION)  # (later than this version: fine)
 
 
 def test_a_pack_never_goes_backwards():
@@ -477,12 +477,16 @@ def test_a_look_is_stamped_before_it_begins_so_a_crash_cant_repeat_it():
     assert stamp["next"] > stamp["at"] + datapack.CHECK_EVERY - 5
 
 
+def _current() -> dict:
+    return json.loads((datapack.folder() / "current.json").read_text(encoding="utf-8"))
+
+
 @pytest.mark.parametrize("failure", ["offline", "500", "not a zip", "validate raises", "too slow"])
 def test_any_failure_says_nothing_and_changes_nothing(failure, monkeypatch, caplog):
     first = Release(_pack(names=("Example Fab",), day="2026-12-01"))
     pack = first.pack()
     refresh(pack)
-    before = (pack.state(), config.handled_employers(), json.loads((datapack.folder() / "current.json").read_text()))
+    before = (pack.state(), config.handled_employers(), _current())
     newer = _pack(names=("Newer Fab",), day="2026-12-04")
     if failure == "offline":
         def respond(request):
@@ -509,7 +513,7 @@ def test_any_failure_says_nothing_and_changes_nothing(failure, monkeypatch, capl
             monkeypatch.setattr(updates, "read", slow)
     with caplog.at_level("INFO", logger="job_apply.datapack"):
         refresh(datapack.DataPack(transport=httpx.MockTransport(respond)), now=True)
-    after = (pack.state(), config.handled_employers(), json.loads((datapack.folder() / "current.json").read_text()))
+    after = (pack.state(), config.handled_employers(), _current())
     assert after == before
     assert [p.name for p in datapack.folder().iterdir() if p.name.startswith(".incoming")] == []
     assert any("weren't taken" in r.getMessage() for r in caplog.records)
@@ -542,7 +546,7 @@ def test_a_file_that_isnt_a_packs_is_always_the_shipped_one():
                                     "pack for an older version", "pack needing a newer one", "current isn't json"])
 def test_a_pack_that_cant_be_read_back_is_not_used(damage):
     install(_pack())
-    version = json.loads((datapack.folder() / "current.json").read_text(encoding="utf-8"))["version"]
+    version = _current()["version"]
     base = datapack.folder() / version
     if damage.startswith("current names"):
         (datapack.folder() / "current.json").write_text(json.dumps({"version": "../x"}), encoding="utf-8")
@@ -552,11 +556,11 @@ def test_a_pack_that_cant_be_read_back_is_not_used(damage):
         (base / HANDLED).unlink()
     elif damage == "pack for an older version":
         manifest = json.loads((base / datapack.MANIFEST).read_text(encoding="utf-8"))
-        manifest["plugin"] = "0.4.18"
+        manifest["plugin"] = "0.4.20"
         (base / datapack.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
     elif damage == "pack needing a newer one":
         manifest = json.loads((base / datapack.MANIFEST).read_text(encoding="utf-8"))
-        manifest["min_plugin"] = "0.4.20"
+        manifest["min_plugin"] = "0.4.22"
         (base / datapack.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
     else:
         (datapack.folder() / "current.json").write_text("{", encoding="utf-8")
@@ -570,7 +574,7 @@ def test_a_pack_changed_on_disk_or_older_than_the_installed_version_is_removed_a
     pack = datapack.DataPack()
     pack.verify_active()  # (as it was: kept)
     assert (datapack.folder() / "current.json").exists()
-    version = json.loads((datapack.folder() / "current.json").read_text(encoding="utf-8"))["version"]
+    version = _current()["version"]
     (datapack.folder() / version / HANDLED).write_bytes(_yaml(("Tampered Fab",)))
     pack.verify_active()
     assert not datapack.folder().exists() and config.data_file(HANDLED) == shipped()
@@ -580,7 +584,7 @@ def test_a_pack_changed_on_disk_or_older_than_the_installed_version_is_removed_a
     pack.verify_active()  # (a file gone)
     assert not datapack.folder().exists()
     install(archive)
-    monkeypatch.setattr(config, "plugin_version", lambda: "0.4.20")  # (the person updated the plugin since)
+    monkeypatch.setattr(config, "plugin_version", lambda: "0.4.22")  # (the person updated the plugin since)
     pack.verify_active()
     assert not datapack.folder().exists()
 
@@ -643,9 +647,9 @@ def _build_script():
 
 def test_building_twice_gives_the_same_bytes_and_the_build_validates_what_it_wrote(tmp_path, capsys):
     files = {HANDLED: _yaml()}
-    assert datapack.pack_bytes(files, sha="c" * 40, time=_epoch("2025-12-03"), plugin="0.4.19") == datapack.pack_bytes(
-        files, sha="c" * 40, time=_epoch("2025-12-03"), plugin="0.4.19")
-    built = datapack.pack_bytes(files, sha="c" * 40, time=_epoch("2025-12-03"), plugin="0.4.19")
+    assert datapack.pack_bytes(files, sha="c" * 40, time=_epoch("2025-12-03"), plugin="0.4.21") == datapack.pack_bytes(
+        files, sha="c" * 40, time=_epoch("2025-12-03"), plugin="0.4.21")
+    built = datapack.pack_bytes(files, sha="c" * 40, time=_epoch("2025-12-03"), plugin="0.4.21")
     with zipfile.ZipFile(io.BytesIO(built)) as zf:
         assert [i.filename for i in zf.infolist()] == ["manifest.json", HANDLED]
         for info in zf.infolist():
