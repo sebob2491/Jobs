@@ -645,10 +645,14 @@ def test_the_new_settings_and_help_cards_say_the_designs_words(srv):
 
     seen = run(go())
     total = len(desk.state()["bank"]) + len(desk.state()["facts"])
+    # (the tests' profile says its employer list is whole and that it has done no agency work: two facts answered)
+    said = (sum(1 for f in desk.state()["facts"] if f["answer"])
+            + sum(1 for q in desk.state()["bank"] if q.get("answer")))
     # (Your profile's rows, the design's D3: the person's name; Common questions with its count)
     assert seen["profile-h"] == ("Sam Rivera Your details, work history and education, and the answers that go on "
                                  "every application. Edit your profile Common questions "
-                                 f"0 of {total} answered. Answer them"), seen["profile-h"]
+                                 f"{said} of {total} answered. Answer them"), seen["profile-h"]
+    assert said == 2, said
     assert seen["safety-card-h"] == "See everything the desk may and may not do", seen["safety-card-h"]
     assert seen["alerts-h"].startswith("Alerts on this computer A note on your screen when a job needs you."), seen
     assert seen["alerts"] == 1

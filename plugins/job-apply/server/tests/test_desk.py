@@ -3516,9 +3516,12 @@ def test_the_common_questions_are_asked_once_on_the_page_and_kept(srv, job_apply
                 await open_desk(page, desk, "answers")
                 await page.click("#bank [data-act=bank-all]")  # (the most asked four show until Show all)
                 await page.wait_for_selector("#bank-card:not([hidden]) select[data-bank=shift]")
+                # (the card counts the profile's background facts with the bank's questions: one more than before)
+                before = int((await page.text_content("#bank-count") or "0").split()[0])
                 await page.select_option("select[data-bank=shift]", "Nights")
-                await page.wait_for_function("document.getElementById('bank-count').textContent.startsWith('1 of')")
-                assert await page.eval_on_selector("#bank-given select", "s => s.value") == "Nights"
+                await page.wait_for_function(
+                    "n => document.getElementById('bank-count').textContent.startsWith(n + ' of')", arg=before + 1)
+                assert await page.eval_on_selector("#bank-given select[data-bank=shift]", "s => s.value") == "Nights"
                 await browser.close()
         finally:
             await desk.stop()
