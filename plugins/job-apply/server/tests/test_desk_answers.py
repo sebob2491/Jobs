@@ -87,7 +87,7 @@ def test_change_replaces_that_entrys_answer_and_no_other(srv, job_apply_home):
         ("POST", "/api/answers/change", {"id": _id(ENTRIES[1]), "answer": ""}),
         ("POST", "/api/answers/change", {"id": _id(ENTRIES[1]), "answer": "   "}),
         ("GET", "/api/answers", None)])
-    assert said[0] == (200, {"ok": True})
+    assert said[0] == (200, {"ok": True, "carried": []})
     assert said[1] == said[2] == (400, {"error": "Type an answer, or press Forget."})
     kept = _kept(job_apply_home)
     assert kept == [*ENTRIES[:4], {**ENTRIES[4], "answer": "EX-000111"}]  # (where it was: the list keeps its order)
@@ -213,7 +213,7 @@ def test_change_and_forget_keep_the_persons_own_comments_and_layout(srv, job_app
         ("POST", "/api/answers/change", {"id": ids[3], "answer": "Three weeks' notice"}),
         ("POST", "/api/answers/change", {"id": ids[1], "answer": 'Sure, "most" weekends'}),
     ])
-    assert said == [(200, {"ok": True})] * 3
+    assert said == [(200, {"ok": True, "carried": []})] * 3
     text = path.read_text(encoding="utf-8")
     assert all(c in text for c in COMMENTS) and "  answer: WW123456   # why: the badge number there\n" in text, text
     assert not text.startswith(HEADER)  # (edited in place, not written anew)
@@ -312,7 +312,7 @@ def test_a_file_laid_out_so_it_cant_be_edited_in_place_is_written_anew_with_the_
     path = job_apply_home / "answers.yaml"
     path.write_text('answers: [{match: weekends, answer: "Yes"}, {match: nights, answer: "No"}]\n', encoding="utf-8")
     assert _calls(_desk(srv), [("POST", "/api/answers/change", {"id": "weekends\n", "answer": "Sometimes"})]) == [
-        (200, {"ok": True})]
+        (200, {"ok": True, "carried": []})]
     assert yaml.safe_load(path.read_text(encoding="utf-8")) == {
         "answers": [{"match": "weekends", "answer": "Sometimes"}, {"match": "nights", "answer": "No"}]}
 

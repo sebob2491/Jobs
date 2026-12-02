@@ -2162,6 +2162,17 @@ document.addEventListener("toggle", (e) => {
 
 // A word at the foot of the window for a few seconds; with `undo` (an opening's address), an Undo for its Not interested
 let toastTimer = null;
+// The jobs a save carried on by themselves (the desk's "carried": every question they asked is answered now), said in
+// a toast. `before` is words that go first ("Saved.")
+function carriedWords(out, before = "") {
+  const n = out && Array.isArray(out.carried) ? out.carried.length : 0;
+  if (!n) return before;
+  const said = n === 1 ? "1 job carries on now: every question it asked is answered."
+                       : `${n} jobs carry on now: every question they asked is answered.`;
+  return before ? `${before} ${said}` : said;
+}
+function carriedToast(out) { const said = carriedWords(out); if (said) toast(said); }
+
 function toast(text, undo = "") {
   $("toast").innerHTML = esc(text) + (undo ? `<button class="link" data-ni-undo="${esc(undo)}">Undo</button>` : "");
   clearTimeout(toastTimer);
@@ -3429,7 +3440,7 @@ async function rememberedSend(id, path, body) {
   rememberedErr.delete(id);
   renderRemembered();
   let ok = true;
-  try { await api(path, body); } catch (e) { ok = false; rememberedErr.set(id, e.message || "That wasn't saved."); }
+  try { carriedToast(await api(path, body)); } catch (e) { ok = false; rememberedErr.set(id, e.message || "That wasn't saved."); }
   rememberedBusy = "";
   if (ok && rememberedEdit && rememberedEdit.id === id) rememberedEdit = null;
   await loadRemembered();
@@ -5466,7 +5477,7 @@ document.addEventListener("click", (e) => {
     // (a suggested answer the person said yes to goes as use_similar, with no value: the desk takes it from its offer)
     const answers = all.filter((x) => x.value || x.optional || x.similar)
       .map(({optional, similar, ...x}) => similar ? {label: x.label, use_similar: true, remember: x.remember} : x);
-    act(async () => { const out = await api("/api/answer", {job_id: Number(job), answers}); if (out.note) alert(out.note); });
+    act(async () => { const out = await api("/api/answer", {job_id: Number(job), answers}); carriedToast(out); if (out.note) alert(out.note); });
   } else if (jobAct === "report") {
     makeReport(job);
   } else if (jobAct === "unskip") {  // back where it was: queued again, or in the list unticked
@@ -5709,8 +5720,8 @@ document.addEventListener("change", (e) => {
     const on = t.checked;
     saveRow(t, () => api("/api/settings", {troubleshoot: on}), () => { t.checked = !on; });
   }
-  if (t.dataset.bank) act(() => api("/api/bank", {id: t.dataset.bank, answer: t.value}));
-  if (t.dataset.fact) act(() => api("/api/profile/fact", {key: t.dataset.fact, answer: t.value}));
+  if (t.dataset.bank) act(async () => carriedToast(await api("/api/bank", {id: t.dataset.bank, answer: t.value})));
+  if (t.dataset.fact) act(async () => carriedToast(await api("/api/profile/fact", {key: t.dataset.fact, answer: t.value})));
   if (t.id === "report-anonymous" && reportShown) makeReport(reportShown.job, true);
 });
 

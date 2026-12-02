@@ -229,6 +229,7 @@ class Desk:
         self.troubleshoot = False
         # what suggested answers would ask (_similar_by), and when that was looked at (time.monotonic)
         self._similar_by_said: tuple[float, str | None] | None = None
+        self.last_carried: list[int] = []  # (the jobs the last card answer carried on: answer_view says them)
         # profile.yaml's settings.jobs_at_once as written when "Jobs at once" was chosen on the desk (_load)
         self._at_once_profile: Any = None
         # Find jobs searches when the person presses it. With this on (off unless they turn it on: issue #112, note
@@ -865,7 +866,7 @@ class Desk:
             note = self.answer(job_id, answers)
         except (KeyError, ValueError) as e:
             return self._bad(e)
-        return JSONResponse({"ok": True, "note": note})
+        return JSONResponse({"ok": True, "note": note, "carried": self.last_carried})
 
     async def job_view(self, request: Request) -> Response:
         if not self._allowed(request, api=True):
@@ -1257,7 +1258,7 @@ class Desk:
             await asyncio.to_thread(config.save_profile_fact, key, answer)
         except (ValueError, OSError) as e:
             return self._bad(e)
-        return JSONResponse({"ok": True, "carried": []})  # (carried: the jobs this answer carries on; A2 fills it)
+        return JSONResponse({"ok": True, "carried": self.carry_on_answered()})
 
     async def profile_document_view(self, request: Request) -> Response:
         """The usual cover letter, picked on the Settings page ({kind: "cover_letter", name, data: its bytes in
@@ -1396,8 +1397,9 @@ class Desk:
                 return JSONResponse({"answer": said}, headers={"Cache-Control": "no-store"})
             if action == "change":
                 await asyncio.to_thread(config.change_answer, body.get("id"), body.get("answer"))
-            else:
-                await asyncio.to_thread(config.forget_answer, body.get("id"))
+                carried = self.carry_on_answered()
+                return JSONResponse({"ok": True, "carried": carried})
+            await asyncio.to_thread(config.forget_answer, body.get("id"))
         except LookupError as e:
             return JSONResponse({"error": str(e)}, status_code=404)
         except (ValueError, OSError) as e:
@@ -1449,7 +1451,7 @@ class Desk:
             config.save_bank_answer(str(body.get("id") or ""), answer)
         except (ValueError, OSError) as e:
             return self._bad(e)
-        return JSONResponse({"ok": True})
+        return JSONResponse({"ok": True, "carried": self.carry_on_answered()})
 
     async def password_view(self, request: Request) -> Response:
         """A career-site password typed into the page goes straight to the computer's password vault (secrets.yaml
@@ -1977,6 +1979,16 @@ class Desk:
         if run is None or run.status != "needs_you":
             # nothing is remembered for a job that isn't asking (a stale page)
             raise ValueError("That job isn't waiting for answers any more.")
+        problem = self._take_answers(run, answers)
+        self._go_on(run, {question_key(str(a.get("label") or "")) for a in answers
+                          if a.get("value") not in (None, "")}, pressed=True)
+        self.last_carried = self.carry_on_answered(but=job_id)  # (for answer_view's "carried")
+        return problem
+
+    def _take_answers(self, run: Any, answers: list[dict[str, Any]], kept_keys: set[str] | None = None) -> str | None:
+        """The person's answers for a stopped job's card, each remembered or kept for this application only (the rules
+        of `answer`). Returns a note if some couldn't be remembered. `kept_keys` collects the keys of the answers
+        remembered in answers.yaml (which leave no entry in run.once)."""
         problem = None
         # (an answer sent as "use it" for a suggested one: its value is the offer's, taken here, never the page's; one
         # with no offer refuses the whole answer before anything is filled)
@@ -2071,6 +2083,8 @@ class Desk:
                 try:
                     config.save_answer(label, kept, run.company, at=run.company if own_id else "",
                                        matched=used.get(question_key(label), {}).get("earlier", ""))
+                    if kept_keys is not None:
+                        kept_keys.add(question_key(label))
                     if kept == value:
                         run.once.pop(question_key(label), None)  # an earlier answer for this application only
                         continue
@@ -2079,16 +2093,80 @@ class Desk:
                 except (ValueError, OSError) as e:
                     problem = f"Couldn't remember your answers ({e}); they're used for this application only."
             run.once[question_key(label)] = value
+        return problem
+
+    def _go_on(self, run: Any, given: set[str], *, pressed: bool) -> None:
+        """Send a job whose card is answered on (`given`: the keys the person answered). `pressed`: the person's own
+        answer, so it goes even while the queue is paused and takes the queue from another job held for them. Without
+        it (carry_on_answered), the job only goes to the front of the queue: it waits while the queue is paused, and
+        never takes the queue from a job held for a sign-in."""
         # (an optional question of theirs on the card that they left empty, an ID at this employer: left empty from
         # here on, never asked again for the job)
-        self.applier.went_on_from_card(run, {question_key(str(a.get("label") or "")) for a in answers
-                                             if a.get("value") not in (None, "")})
+        self.applier.went_on_from_card(run, given)
         if run.started:
             # (its tab may hold what they did while its card was up: a file kept there is theirs)
             run.in_their_hands = True
-        self.applier.go_on_for(self.applier.enqueue(job_id, submit=run.submit, front=True))
-        self.applier.pressed.add(job_id)  # (answered on its card: it goes even while the queue is paused)
-        return problem
+        queued = self.applier.enqueue(run.job_id, submit=run.submit, front=True)
+        if pressed:
+            self.applier.go_on_for(queued)
+            self.applier.pressed.add(run.job_id)  # (answered on its card: it goes even while the queue is paused)
+
+    def _answered(self, run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any],
+                  kept: set[str] | None = None) -> bool:
+        """Is this question of a stopped job's card answered now: by the person (an answer of theirs for this
+        application, or one just remembered: `kept`), or by autofill.resolve_field, the very function the fill uses,
+        with an answer the box's own choices have (a tick box: one that says yes or no)? Fills nothing."""
+        label = q.get("label") or ""
+        if {question_key(label), placed_key(q)} & (set(run.once) | (kept or set())):
+            return True
+        field = {k: q[k] for k in ("id", "label", "kind", "options", "section", "sublabel", "role", "group") if k in q}
+        try:
+            ans = autofill.resolve_field(field, prof, job)
+        except Exception:  # (a box the rules can't read: the person's)
+            return False
+        if ans is None:
+            return False
+        if q.get("options"):
+            return autofill.choose_option(ans.value, q["options"]) is not None
+        if q.get("kind") == "checkbox":
+            return autofill.polarity(ans.value) is not None
+        return True
+
+    def carry_on_answered(self, but: int | None = None) -> list[int]:
+        """Carry on the waiting jobs whose every question is answered now (an answer remembered on another card, a
+        common question or a fact about the person's background saved, the sheet). Only a job stopped for its
+        questions alone (code "questions"), not held for the queue, restarted or waiting to try again, whose card
+        holds no question that is the person's alone (a refused answer, an account form's, an ID at this employer, one
+        about their own details). Each question is answered when the person answered it or the fill's own
+        resolve_field answers it, so nothing is answered that the fill wouldn't. Sent on once a stop (Run.rechecked),
+        at the front of the queue but not pressed: it waits while the queue is paused. Returns the jobs sent on."""
+        if self.applier.updating:
+            return []
+        try:
+            prof = config.Profile.load()
+        except Exception:  # (a profile that doesn't read: nothing is answered from it)
+            return []
+        sent: list[int] = []
+        for run in list(self.applier.runs.values()):
+            if (run.status != "needs_you" or run.need != "questions" or run.code != "questions"
+                    or run.job_id == but or run.blocking or run.left_at_restart or run.retry_at
+                    or not run.questions or run.rechecked == run.paused_at):
+                continue
+            if any(q.get(k) for q in run.questions for k in ("error", "account", "about", "employer_id")):
+                continue
+            job: dict[str, Any] = {"company": run.company}
+            with contextlib.suppress(Exception):
+                job = {**(self.srv.tracker().get(run.job_id, with_description=False) or {}), **job}
+            if not all(self._answered(run, q, prof, job) for q in run.questions):
+                continue
+            run.rechecked = run.paused_at
+            try:
+                self.applier._log(run, "every question on its card is answered now, so it carries on by itself")
+                self._go_on(run, set(), pressed=False)
+            except (KeyError, ValueError):  # (a job marked finished or skipped meanwhile: it stays as it is)
+                continue
+            sent.append(run.job_id)
+        return sent
 
     def _keep_left_empty(self, run: Any, label: str) -> str | None:
         """An optional question of the person's own on a questions card (their ID at this employer: "employer_id") left

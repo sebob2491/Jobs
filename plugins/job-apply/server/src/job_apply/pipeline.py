@@ -1361,6 +1361,9 @@ class Run:
     cut_short: bool = False
     submit_unsent: bool = False
     left_at_restart: bool = False
+    # The stop (paused_at) the desk last carried the job on from by itself, its questions all answered (Desk.
+    # carry_on_answered): once for each stop. Never in public()
+    rechecked: float = 0.0
     # Its reload for "Something went wrong" brought back only the site's header and footer, and that was said: a Resume
     # on that page, still so, is said the same (Northern Trust's and Axcelis' Workday, runs 88 and 90)
     came_back_empty: bool = False
@@ -1442,7 +1445,7 @@ class Run:
                                 "fresh_retry", "retry_stop", "retry_mark", "no_retry", "retry_tabs", "email_step",
                                 "seen_sent", "review_retyped", "hand_stop", "hand_press", "hand_heard",
                                 "hand_listening", "hand_bound", "learned_tried", "similar", "mail_told", "mail_theirs",
-                                "mail_texted", "form_shapes")},
+                                "mail_texted", "form_shapes", "rechecked")},
                 # (its try by itself after the site's error, on its card alone: Try now; and a try called off where its
                 # tab said it went in: I submitted it myself first)
                 "retry_at": self.retry_at if self.status == "needs_you" else 0.0,
