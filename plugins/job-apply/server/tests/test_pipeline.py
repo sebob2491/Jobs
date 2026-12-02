@@ -3726,7 +3726,8 @@ def test_an_apply_that_would_send_the_application_is_never_pressed(srv, monkeypa
 
     r, applied = run(go())
     assert (r.need, applied) == ("your_submit", 0), (r.status, r.need, r.reason, r.log)
-    assert "\u201cApply\u201d, so it's yours to press" in r.reason
+    # (it says the press is the person's, and that it sends the application: never the desk's)
+    assert "press its \u201cApply\u201d there to send the application" in r.reason, r.reason
 
 
 def test_an_application_the_person_submitted_on_the_site_is_marked_applied(srv, monkeypatch):
@@ -7101,7 +7102,7 @@ def test_a_page_a_press_led_to_that_came_up_blank_is_loaded_again_before_asking(
         assert len(again) == blanks and loads == blanks + 1, (again, loads, r.log)
     else:
         assert (status, need) == ("needs_you", "stuck") and "couldn't find the button" not in reason, (reason, r.log)
-        assert reason.startswith("Example Fab's site's page loaded blank after “Apply Now”") \
+        assert reason.startswith("Example Fab's page loaded blank after “Apply Now”") \
             and "even after I loaded it again twice" in reason and "reload the page" in reason, reason
         assert len(again) == 2 and loads == 3, (again, loads, r.log)
         # the person's Resume, the page still blank: said again, never loaded again by the desk
@@ -8471,11 +8472,11 @@ def test_an_emailed_link_or_code_is_waited_for(srv, monkeypatch, query):
             await until(lambda: r.status == "needs_you")
             assert r.need == "email_code", (r.reason, r.log)
             if query:
-                assert "emailed you a code" in r.reason and "reload" not in r.reason, r.reason
+                assert "code the site just emailed you" in r.reason and "reload" not in r.reason, r.reason
                 await r.page.fill("#code", "123456")
                 await r.page.click("button:has-text('Verify')")
             else:
-                assert "emailed you a link" in r.reason and "reload this job's tab" in r.reason, r.reason
+                assert "link the site just emailed you" in r.reason and "reload this job's tab" in r.reason, r.reason
                 await asyncio.sleep(1.5)
                 assert r.need == "email_code"  # the tab doesn't change by itself
                 await r.page.evaluate("() => sessionStorage.setItem('verified', 'yes')")  # the link, opened elsewhere
