@@ -161,14 +161,16 @@ def test_the_live_checks_applicant_never_worked_for_the_us_government_nor_served
                    "Employee, an Intergovernmental Personnel Act employ, or similar capacity)?"}
     job = {"company": "Mission Support and Test Services (NNSS)"}
     for profile in (lp.FAKE_PROFILE, lp.awkward()):
-        assert profile["history"] == service
+        # (with what 0.4.19 has it say of its work history: its list is whole, and no agency or contract work)
+        assert profile["history"] == {**service, "all_employers_listed": True, "agency_or_contract_work": False}
         assert autofill.resolve_field(q4, Profile(profile), job).value == "No"
         assert not [g for g in Profile(profile).profile_gaps() if g.startswith("history")]
     code, said = _smoke(tmp_path, "--pipeline", "--role", "it", "--companies", "no-such-employer")
     assert code == 0, said
     (home,) = [h for h in tmp_path.glob("job-apply-live-*") if (h / "profile.yaml").exists()]
     written = yaml.safe_load((home / "profile.yaml").read_text(encoding="utf-8"))
-    assert written["history"] == service and written["work_history"][0]["company"] == "Example Data Center"
+    assert {k: written["history"][k] for k in service} == service
+    assert written["work_history"][0]["company"] == "Example Data Center"
 
 
 # --- the values audit with a GED ----------------------------------------------------------------------------------
