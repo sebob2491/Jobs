@@ -197,18 +197,20 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   queued, and a Submit they pressed goes on. The pause that came with a restart ends with it; their own Pause queue
   stays. To search again with a queue waiting, Find jobs works anyway: only the 12-hourly search waits for the queue.
 - **The site's own passing errors** (its web server's error page, Workday's "Something went wrong" again after the
-  desk's reload, "try again later", a page that never loaded or came up blank): the job is tried again by itself about
-  20 minutes later, once a job while the desk runs, opened afresh in its own tab. Its card says when, with **Try now**
-  beside **Carry on**; Pause queue holds the try, and Skip, I submitted it myself, Submit and Carry on end it. If that
+  desk's reload, "try again later", a page that never loaded or came up blank): the job is tried again by itself three
+  times, opened afresh in its own tab each time: about 20 minutes later, about 2 hours after that, and a minute after
+  the desk next starts (the queue file keeps the count). Its card says when, and that there's nothing to do, with
+  **Try now** beside **Carry on**; Pause queue holds the try, and Skip, I submitted it myself, Submit and Carry on end it. If that
   tab changed since (another page, boxes filled in, a page drawn), a tab was opened on the site, or it was closed, the
   try is called off and the card says why (where the tab says it went in, I submitted it myself comes first). A try
   the desk made by itself never sends by itself: even with Submit for me on, it stops on the review page for the
   user's Submit, saying to check it didn't go in meanwhile, and Claude's submit_application presses nothing for it
-  without user_confirmed. If the site fails again, the card stays for the user and says it was tried again. Never for
+  without user_confirmed. After the last try the card says plainly that the employer's site has refused 3 tries since
+  the first, and may be turning away the desk's browser: Report a problem first, then Open the posting (in the user's
+  own browser), Skip job and Try again. Never for
   a site that turned the browser away or couldn't be reached, a rate limit, a bot check or CAPTCHA, a stop on a
   sign-in's, an account's or an emailed code's step or right after an email step (one on the application's steps after
-  a sign-in is tried again), a question, a notice or a Submit, nor once the user pressed Carry on for the job; a
-  restart of the desk forgets the try (the job's card stays).
+  a sign-in is tried again), a question, a notice or a Submit, nor once the user pressed Carry on for the job.
 - **A restart** (of the Claude app, a crash, a plugin update) doesn't lose the queue. The desk keeps it in
   `~/.job-apply/desk-queue.json` (each job's number and where it was: nothing the user typed or a page said). Once
   it's open again, the jobs it hadn't begun are back in the queue in their order, **paused** (one waiting for a

@@ -160,7 +160,8 @@ class PhoneAlerts:
         for run in list(self.applier.runs.values()):
             if run.status == "ready":
                 ready = True
-            elif run.status == "needs_you" and not run.retry_at and run.need not in NOT_THEIRS:
+            elif (run.status == "needs_you" and not run.retry_at and not run.retry_on_start
+                  and run.need not in NOT_THEIRS):
                 ready = run.need in READY_NEEDS
                 if run.need == "email_code" and self._reading(run):
                     continue

@@ -158,6 +158,26 @@ def test_what_isnt_the_persons_to_do_sends_nothing(loop):
     assert fake.texts == ["A job needs you: an emailed code to type"]
 
 
+def test_a_job_waiting_for_the_next_start_sends_nothing_and_one_the_site_kept_refusing_does(loop):
+    """B3: retry_on_start (its next try by itself is when the desk next starts) isn't the person's yet; site_gave_up
+    (every try refused) is."""
+    config.save_site_password(config.NTFY_TOPIC_NAME, TOPIC)
+    applier = _applier()
+    alerts, fake = _alerts(applier)
+    t0 = 3_500_000.0
+    _tick(alerts, _settings(), t0)
+    waiting = _stop(1, "stuck")
+    waiting.retry_on_start = True
+    applier.runs[1] = waiting
+    _tick(alerts, _settings(), t0 + 1)
+    _tick(alerts, _settings(), t0 + 100)
+    assert fake.sent == []
+    waiting.retry_on_start, waiting.site_gave_up = False, True
+    _tick(alerts, _settings(), t0 + 200)
+    _tick(alerts, _settings(), t0 + 200 + phone.GATHER)
+    assert len(fake.sent) == 1 and fake.texts[0].startswith("A job needs you"), fake.texts
+
+
 def test_cover_letters_stopping_is_said_by_its_first_sentence(loop):
     config.save_site_password(config.NTFY_TOPIC_NAME, TOPIC)
     applier = _applier()

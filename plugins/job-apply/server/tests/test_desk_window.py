@@ -643,3 +643,41 @@ def test_a_link_no_browser_took_opens_the_ordinary_way_from_the_desks_own_window
     calls, pages = run(go())
     assert calls == [("POST", "/api/open", {"url": job})] and tried == [job], (calls, tried)
     assert pages == [job], pages
+
+
+@needs_browser
+def test_open_the_posting_on_the_last_card_goes_to_the_usual_browser_from_the_desks_own_window(srv, monkeypatch):
+    """B3: a card's "Open the posting" is a link like the others: in the desk's own window (&w=app) it posts /api/open
+    with the posting's address, and no page opens from the desk's; in a tab it opens the posting itself."""
+    opened: list[str] = []
+    monkeypatch.setattr(desk_module.webbrowser, "open", lambda url, *a, **k: opened.append(url) or True)
+    desk, jobs = _stopped_desk(srv, {"Example Fab": dict(status="needs_you", need="stuck", code="site_error",
+                                                         site_gave_up=True)})
+
+    def posting(page):
+        return page.locator("#needs .task", has_text="Example Fab").locator("a", has_text="Open the posting")
+
+    async def a_job(route):
+        await route.fulfill(status=200, content_type="text/html", body="<title>A job</title>")
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with _page(desk, desk.url + "&w=app") as (page, calls):
+                await page.context.route("https://example.com/**", a_job)
+                await posting(page).click()
+                await _until(lambda: opened, about=lambda: calls)
+                await page.wait_for_timeout(300)
+                own = (list(calls), list(opened), len(page.context.pages))
+            async with _page(desk, desk.url) as (page, calls):
+                await page.context.route("https://example.com/**", a_job)
+                async with page.context.expect_page() as new:
+                    await posting(page).click()
+                tab = (list(calls), [(await new.value).url])
+            return own, tab
+        finally:
+            await desk.stop()
+
+    own, tab = run(go())
+    assert own == ([("POST", "/api/open", {"url": "https://example.com/0"})], ["https://example.com/0"], 1), own
+    assert tab == ([], ["https://example.com/0"]), tab

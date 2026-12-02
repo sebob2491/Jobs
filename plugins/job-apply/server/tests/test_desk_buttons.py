@@ -595,3 +595,42 @@ def test_try_now_on_a_job_the_sites_error_stopped_tries_it_again_at_once(srv):
     assert list(a.tasks) == [("apply", fab)] and fab in a.pressed
     assert stale == "400 That job isn't waiting to be tried again any more.", stale
     assert a.runs[litho].status == "needs_you"
+
+
+def test_the_last_card_of_a_site_that_kept_refusing_has_report_first_then_the_posting_skip_and_try_again(srv):
+    """B3: after the desk's own tries the card says plainly the site refused them, and its buttons are Report a problem,
+    Open the posting (a link to the listing's address, which opens in the person's own browser), Skip job and Try again
+    (the same call as Try now). A card still waiting on a try has Try now and Open the posting; the posting's link is on
+    a card of another stop only where the site's trouble may be the desk's browser's."""
+    desk, jobs = _stopped_desk(srv, {
+        "Example Fab": dict(status="needs_you", need="stuck", code="try_later", site_gave_up=True,
+                            site_retries=3, retry_stop=("x", "try_later")),
+        "Example Wait": dict(status="needs_you", need="stuck", code="site_error", retry_on_start=True),
+        "Example Litho": dict(status="needs_you", need="stuck", code="no_step_button")})
+    fab = jobs["Example Fab"]
+
+    async def go():
+        async with _desk_page(desk) as (page, calls):
+            card = page.locator("#needs .task", has_text="Example Fab")
+            await card.locator("[data-job-act=retry]").wait_for()
+            texts = await card.locator(".tbody button[data-job-act], .tbody a").all_inner_texts()
+            link = card.locator(".tbody a", has_text="Open the posting")
+            posting = (await link.get_attribute("href"), await link.get_attribute("target"))
+            wait = await (page.locator("#needs .task", has_text="Example Wait").locator(".tbody button, .tbody a")
+                          .all_inner_texts())
+            other = await (page.locator("#needs .task", has_text="Example Litho").locator(".tbody button, .tbody a")
+                           .all_inner_texts())
+            count = await page.locator("#needs-count").inner_text()
+            await card.locator(".tbody [data-job-act=retry]").click()
+            await card.wait_for(state="detached")
+            return calls, texts, posting, wait, other, count
+
+    calls, texts, posting, wait, other, count = run(go())
+    buttons = [t for t in texts if t in ("Report a problem", "Open the posting", "Skip job", "Try again")]
+    assert buttons == ["Report a problem", "Open the posting", "Skip job", "Try again"], texts
+    assert posting == ("https://example.com/0", "_blank"), posting
+    assert "Try now" in wait and "Open the posting" in wait, wait
+    assert "Open the posting" not in other, other
+    assert count == "2", count  # (the one waiting for the desk's own try isn't counted)
+    assert calls[0] == ("POST", f"/api/job/{fab}/retry", {}), calls
+    assert desk.applier.runs[fab].fresh_retry == "person"
