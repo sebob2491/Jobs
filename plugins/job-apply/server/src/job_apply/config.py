@@ -642,7 +642,9 @@ class Profile:
         unsaid = [k for k in BACKGROUND_KEYS if self.get(f"background.{k}") is None]
         if unsaid:
             gaps.append("background: " + ", ".join(unsaid))
-        unsaid = [k for k in SERVICE_KEYS if self.get(f"history.{k}") is None]
+        history = [f.removeprefix("history.") for f, _ in PROFILE_FACTS if f.startswith("history.")]
+        unsaid = [k for k in [*SERVICE_KEYS, *history] if self.get(f"history.{k}") is None]
+        unsaid = list(dict.fromkeys(unsaid))  # (SERVICE_KEYS are facts too: each once)
         if unsaid:
             gaps.append("history: " + ", ".join(unsaid))
         # (and a transcript, reference list or certificate it names that isn't there: never uploaded, so said. One it
@@ -701,6 +703,112 @@ BACKGROUND_KEYS = ("relatives_at_employer", "government_employee", "military", "
 # ever served in the U.S. military): NNSS's "Have you ever worked for the U.S. Government ... or served in the U.S.
 # Military in any capacity?" (the owner's call, Oct 21)
 SERVICE_KEYS = ("us_government_employee", "us_military")
+# The yes/no facts the Common questions card asks (each a true or false in profile.yaml, read by autofill's rules), in
+# the card's order, each with its question as the card asks it
+PROFILE_FACTS: tuple[tuple[str, str], ...] = (
+    ("background.relatives_at_employer", "Do you have a relative or close friend working at any employer you might "
+                                         "apply to?"),
+    ("background.government_employee", "Do you work for a federal, state or local government, or have you in the last "
+                                       "5 years?"),
+    ("background.military", "Have you ever served in any country's armed forces?"),
+    ("history.us_military", "Have you ever served in the U.S. military (active duty, the Reserves or the National "
+                            "Guard)?"),
+    ("history.us_government_employee", "Have you ever worked for the U.S. federal government as a civilian (any "
+                                       "agency, an internship too; not a state or local government, not as a "
+                                       "contractor)?"),
+    ("background.defense_department", "Have you ever worked for the U.S. Department of Defense?"),
+    ("background.restrictive_agreement", "Are you bound by a non-compete, non-solicitation or other agreement that "
+                                         "limits where you can work?"),
+    ("background.intellectual_property", "Do you own or control any patents, trademarks or copyrights?"),
+    ("background.outside_work", "If hired, will you keep another job or a business of your own?"),
+    ("background.board_member", "Do you sit on a board of directors, or plan to?"),
+    ("history.all_employers_listed", "Does your profile list every employer you have ever worked for?"),
+    ("history.agency_or_contract_work", "Have you ever worked through a staffing agency, or as a contractor, a temp "
+                                        "or an intern?"),
+)
+# Each fact's group on the card, and the one line said above the group: what the rules do with a Yes and a No (each
+# checked against the rule that reads it: autofill's _background and _said_no for the background, _us_service for the
+# U.S. service, _no_is_unsaid for the two about employers)
+FACT_GROUPS: dict[str, str] = {
+    "history.us_military": "service", "history.us_government_employee": "service",
+    "history.all_employers_listed": "employers", "history.agency_or_contract_work": "agency"}
+FACT_NOTES: dict[str, str] = {
+    "background": "A No answers every wording of the question. A Yes leaves each one to you, since employers ask for "
+                  "details.",
+    "service": "Your answer is given as it is.",
+    "employers": 'Yes lets the desk answer "No" when an employer isn\'t on your list. No leaves each one to you.',
+    "agency": 'No lets the desk answer "No" to contract, agency, temp and intern wordings too. Yes leaves each one to '
+              "you.",
+}
+# The employer-list fact's row while the profile names no employer: nothing to say Yes or No to yet
+NO_EMPLOYERS_YET = "Add your jobs to your profile first, then answer this."
+
+
+def profile_facts(prof: Profile) -> list[dict[str, Any]]:
+    """PROFILE_FACTS as the Common questions card shows them: each its path ("key"), its question ("ask") and the
+    person's answer in the profile ("Yes", "No", or None where it isn't said), read as the rules read it."""
+    from .autofill import _fact  # (autofill reads profiles: imported when asked)
+
+    out = []
+    for path, ask in PROFILE_FACTS:
+        said = _fact(prof, path)
+        group = FACT_GROUPS.get(path, "background")
+        fact = {"key": path, "ask": ask, "answer": "Yes" if said is True else "No" if said is False else None,
+                "group": group, "note": FACT_NOTES[group]}
+        if path == "history.all_employers_listed":
+            fact.update(_employers_listed_ask(prof))
+        out.append(fact)
+    return out
+
+
+def _employers_listed_ask(prof: Profile) -> dict[str, Any]:
+    """The employer-list fact as the card asks it: with the employers the profile names (the ones the rule reads:
+    work_history's, history.previous_employers, experience.current_company), at most 8 and then how many more; or,
+    where it names none, a line that says to add them first, with no Yes or No ("blocked")."""
+    from .autofill import _profile_employers
+
+    names = _profile_employers(prof)
+    if not names:
+        return {"ask": NO_EMPLOYERS_YET, "blocked": True}
+    shown = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
+    lists = "these employers" if len(names) > 1 else "this employer"
+    return {"ask": f"Your profile lists {lists}: {shown}. Is that every employer you have ever worked for, including "
+                   "agencies, temp work, internships and military service?"}
+
+
+def save_profile_fact(path: str, answer: str | None) -> None:
+    """One of PROFILE_FACTS answered from the desk (the Common questions card): "Yes" is true, "No" false, and ""
+    or None takes the answer out (null). Written as set_setting writes, every other line and comment kept; only the
+    path named, except that a U.S. military "Yes" also says military service (as setup does). A ValueError, in plain
+    words, for a path that isn't a fact, an answer that isn't Yes or No, no profile, or a layout it can't change."""
+    if path not in dict(PROFILE_FACTS):
+        raise ValueError("That question can't be answered here.")
+    if answer in (None, ""):
+        value: bool | None = None
+    elif answer in ("Yes", "No"):
+        value = answer == "Yes"
+    else:
+        raise ValueError("The answer has to be Yes or No.")
+    file = profile_path()
+    with PROFILE_LOCK:  # (read, changed and written as one: two saves at once both kept)
+        if not file.exists():
+            raise ValueError("Set up your profile first.")
+        if path == "background.military" and value is False and Profile.load().get("history.us_military") is True:
+            raise ValueError("You said you served in the U.S. military. Change that answer first.")
+        if path == "history.all_employers_listed" and value is True:
+            from .autofill import _profile_employers
+
+            if not _profile_employers(Profile.load()):
+                raise ValueError(NO_EMPLOYERS_YET)  # (a whole list that names nobody: a profile not filled in yet)
+        text = file.read_text(encoding="utf-8")
+        try:
+            text = set_yaml_value(text, tuple(path.split(".")), value)
+            if path == "history.us_military" and value is True:
+                text = set_yaml_value(text, ("background", "military"), True)
+        except ValueError as e:
+            raise ValueError(f"Your profile's {path} couldn't be changed here ({e}): set it in {file} "
+                             "yourself") from None
+        write_text_atomic(file, text)
 
 
 def get_secret(name: str) -> str | None:

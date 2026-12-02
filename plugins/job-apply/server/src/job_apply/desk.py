@@ -441,6 +441,7 @@ class Desk:
             r("/api/profile/read", self.profile_read_view, methods=["POST"]),
             r("/api/profile/save", self.profile_save_view, methods=["POST"]),
             r("/api/profile/settings", self.profile_settings_view, methods=["POST"]),
+            r("/api/profile/fact", self.profile_fact_view, methods=["POST"]),
             r("/api/profile/document", self.profile_document_view, methods=["POST"]),
             r("/api/learned", self.learned_view),
             r("/api/learned/forget", self.learned_forget_view, methods=["POST"]),
@@ -846,7 +847,7 @@ class Desk:
                 raise ValueError("urls should be a list of web addresses")
         except ValueError as e:
             return self._bad(e)
-        return JSONResponse({"lines": self.preflight(urls)})
+        return JSONResponse({"lines": self.preflight(urls), "questions": self.questions_left()})
 
     async def answer_view(self, request: Request) -> Response:
         if not self._allowed(request, api=True):
@@ -1232,6 +1233,23 @@ class Desk:
             return JSONResponse(profile_settings(config.Profile.load().settings))
         except (ValueError, OSError) as e:
             return self._bad(e)
+
+    async def profile_fact_view(self, request: Request) -> Response:
+        """One of the Common questions card's yes/no facts about the person's background answered ({key, answer}:
+        "Yes", "No", or empty to take the answer out), written to profile.yaml by config.save_profile_fact: only a path
+        of config.PROFILE_FACTS, never another line (this is not the settings route). Answers {"ok": True, "carried"}.
+        """
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            body = await self._body(request)
+            key, answer = body.get("key"), body.get("answer")
+            if not isinstance(key, str) or not (answer is None or isinstance(answer, str)):
+                raise ValueError("That question can't be answered here.")
+            await asyncio.to_thread(config.save_profile_fact, key, answer)
+        except (ValueError, OSError) as e:
+            return self._bad(e)
+        return JSONResponse({"ok": True, "carried": []})  # (carried: the jobs this answer carries on; A2 fills it)
 
     async def profile_document_view(self, request: Request) -> Response:
         """The usual cover letter, picked on the Settings page ({kind: "cover_letter", name, data: its bytes in
@@ -1766,14 +1784,19 @@ class Desk:
         if mailing and not saved["email_password"]:
             lines.append("No email app password saved: a site that emails a sign-up code or link waits for you to "
                          "enter it. Save one in Settings, under Email codes, and the desk reads it from your inbox.")
-        try:
-            left = sum(1 for q in autofill.common_questions(config.Profile.load()) if q.get("answer") in (None, ""))
-        except ValueError:  # a profile that doesn't read: the queue says so itself
-            left = 0
+        left = self.questions_left()
         if left:
-            lines.append(f"{left} common question{'s' if left != 1 else ''} not answered yet (the Common questions "
-                         "card): each stops the first job that asks it.")
+            lines.append(f"Answer {left} common question{'s' if left != 1 else ''} first? Each is one stop fewer.")
         return lines
+
+    def questions_left(self) -> int:
+        """The Common questions card's questions not answered yet: the bank's and the profile's yes/no facts."""
+        try:
+            prof = config.Profile.load()
+            bank = sum(1 for q in autofill.common_questions(prof) if q.get("answer") in (None, ""))
+            return bank + sum(1 for f in config.profile_facts(prof) if f["answer"] is None)
+        except ValueError:  # a profile that doesn't read: the queue says so itself
+            return 0
 
     def _listing(self, url: str) -> dict[str, Any] | None:
         return next((item for item in self.listings if item.get("url") == url), None)
@@ -2309,6 +2332,7 @@ class Desk:
             # what's worked: the person's own outcomes by group (the What's working card; None before any is sent)
             "outcomes": outcomes.summary(learned, settings.learn_from_responses, WORKED_BEFORE_CAP),
             "bank": autofill.common_questions(prof),  # the common questions, with the person's answers
+            "facts": config.profile_facts(prof),  # ...and the yes/no facts about the background (the same card)
             "area": search_area(),  # where Find jobs searches
             "current": self.applier.current,
             "queued": [jid for kind, jid in self.applier.tasks if kind == "apply"],

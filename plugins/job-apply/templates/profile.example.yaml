@@ -86,6 +86,10 @@ history:
                               # Employee, an IPA assignment)? Not a state or local government, not a contractor
   us_military: ~              # ever served in the U.S. military (any branch or capacity: active duty, the
                               # Reserves or the National Guard)?
+  all_employers_listed: ~     # does work_history plus previous_employers name every employer you have ever
+                              # worked for? true lets the desk answer "No" to "worked for us before?"
+  agency_or_contract_work: ~  # ever worked through a staffing agency, or as a contractor, a temp or an intern?
+                              # false lets the desk answer "No" to "worked for or contracted with us?"
 
 # The yes/no questions many employers ask, answered once (true or false). A false answers them
 # however they're worded and whatever time they cover; a true leaves each one to you on the
