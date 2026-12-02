@@ -359,7 +359,7 @@ def test_an_employers_one_word_forms_are_taken_out_as_written_and_never_inside_a
     name is the employer's first word left whole (for the scrubber to take out whole), "Careers at NXP" said."""
     say, _ = report._anonymous({"company": "Early Warning Services"}, None, [], [])
     assert (say("How early can you start? Early Warning thanks you.")
-            == "How early can you start? the employer thanks you.")
+            == "How early can you start? The employer thanks you.")
     say, _ = report._anonymous({"company": "Grant Thornton"}, None, [], ["grant.lee@mail.example.org"])
     said = say("Reply to grant.lee@mail.example.org about Grant Thornton")
     assert "lee" not in said and "mail.example" not in said and "Grant" not in said, said  # (the email whole)
@@ -532,7 +532,7 @@ def test_a_note_says_every_address_by_its_job_system_and_the_employer_by_any_of_
                        "headings": ["Acme Career", "Reset Password"]})
     text = report.note(job, r, PERSON)
     assert "(a Workday address)" in text and text.count("(a Workday address)") == 5
-    assert "Apply I" not in text and "Headings: the employer Career | Reset Password" in text  # (no page title)
+    assert "Apply I" not in text and "Headings: The employer Career | Reset Password" in text  # (no page title)
     for left in ("TOKEN123", "SECRET", "passwordreset", "Phoenix", "R98765", "Test-Technician", "))", "Acme", "acme",
                  "myworkdayjobs"):
         assert left not in text, left
@@ -1156,3 +1156,24 @@ def test_an_anonymous_reports_saved_pages_lose_another_employer_named_only_in_th
         page = z.read("pages/20261021-110000-000-stop.html").decode("utf-8")
     assert "Intel" not in page and "Lam Research" not in page, page
     assert 'type="tel"' in page, page
+
+
+@pytest.mark.parametrize("company, said, left", [
+    ("Example Fab", "Example Fab's site shows a notice. Example Fab's page loaded blank.", "Fab"),
+    ("Texas Instruments", "Texas Instruments' site shows a notice. Texas Instruments' page loaded blank.",
+     "Texas"),
+    ("CVS", "CVS's site shows a notice. CVS's page loaded blank.", "CVS"),
+    ("Lowe's", "Lowe's site shows a notice. Lowe's page loaded blank.", "Lowe"),
+    ("Phoenix Children's", "Phoenix Children's site shows a notice. Phoenix Children’s page loaded blank.",
+     "Children"),
+])
+def test_a_note_says_the_employer_as_an_owner_not_the_employer_apostrophe(job_apply_home, company, said, left):
+    """The desk now names the employer in its words ("Example Fab's page", "Texas Instruments' site"). A note takes
+    the name out whole, with its ending: "the employer's page", never "the employer' page" or "the employer page", and
+    "The employer's" where a sentence starts with it."""
+    job = {"id": 23, "title": "Test Technician", "company": company}
+    r = Run(23, "Test Technician", company, status="needs_you", need="stuck", reason=said)
+    text = report.note(job, r, PERSON)
+    line = next(ln for ln in text.splitlines() if ln.startswith("**What the desk said:**"))
+    assert line == "**What the desk said:** The employer's site shows a notice. The employer's page loaded blank.", line
+    assert left not in text, text

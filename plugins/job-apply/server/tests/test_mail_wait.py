@@ -127,7 +127,8 @@ def test_a_second_wait_counts_its_own_looks(srv, job_apply_home, monkeypatch):
 def test_a_code_the_desk_typed_that_the_site_didnt_take_has_its_own_words(srv, job_apply_home, monkeypatch):
     a, r = _waiting(srv, monkeypatch)
     r.mail_done, r.desk_at = True, time.time() - pipeline.DESK_SETTLE - 10
-    assert a.mail_wait(r) == ("late", "The desk entered the emailed code, but the site hasn't moved on. Check it in "
+    assert a.mail_wait(r) == ("late", "The desk entered the emailed code, but Example Fab's site hasn't moved on. "
+        "Check it in "
                                       "the desk's browser window, then press Carry on.")
 
 

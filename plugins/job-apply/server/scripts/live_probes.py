@@ -148,7 +148,7 @@ _PRESSED = re.compile(r"^pressed \u201c[^\u201d]+\u201d with your saved password
 _REFUSED = re.compile(r"saved password,? (?:which )?didn't sign in", re.I)
 _ASKED = re.compile(r"so I asked it to email a password reset")
 _EMAIL_READ = re.compile(r"^opened the password reset link from your email")
-_SET = re.compile(r"^set your saved password as .+'s new one")
+_SET = re.compile(r"^set your saved password as .+(?:'s|s'|\u2019s?) new one")
 _ACCOUNT_PRESSED = re.compile(r"^pressed \u201c[^\u201d]+\u201d to (?:create|finish creating) your account")
 # a step of the application itself, past the sign-in
 _APPLICATION = re.compile(r"^(?:filled \d+ (?:field|answer)|clicked \u201c|reached the review page|ticked \u201c|"

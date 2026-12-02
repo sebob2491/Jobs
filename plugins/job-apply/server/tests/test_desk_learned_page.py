@@ -1,7 +1,8 @@
 """The Job Desk's page for what it learns from the person's presses (learned.py): a job's card says when the desk
-pressed a button as the person did, with Don't do that again; Settings, Applying has the switch "Learn from what I do
-when the desk is stuck" and the list "What the desk has learned" (each with Forget); and the Safety window has a line
-for it. Each test opens the real page in a browser. Made-up values only: the repo is public."""
+pressed a button as the person did, with Don't do that again; Settings, Applying has the switch
+"Remember the button I press when the desk is stuck" and the list "What the desk has learned" (each with
+Forget); and the Safety window has a line for it. Each test opens the real page in a browser. Made-up values only:
+the repo is public."""
 
 import copy
 import json
@@ -20,7 +21,7 @@ SWITCH_SAID = ("When the desk can't find the button that moves a step on and you
                "agreement, a sign-in or anything you type.")
 SAFETY_SAID = ("Only a step button's words, at that employer's page; never a Submit, an agreement, a sign-in or "
                "anything typed.")
-SAFETY_WHERE = "Settings, Applying: Learn from what I do when the desk is stuck"
+SAFETY_WHERE = "Settings, Applying: Remember the button I press when the desk is stuck"
 # Two entries the person's presses made (newest day first, as /api/learned lists them): one pressed twice again,
 # one never
 ONE = ("example.wd5.myworkdayjobs.com|examplefab", "workday", "0123456789abcdef", "Go to next section", "2026-10-03")
@@ -216,7 +217,7 @@ def test_the_switch_shows_the_state_saves_through_the_settings_route_and_says_sa
             await desk.stop()
 
     seen = run(go())
-    name = "Learn from what I do when the desk is stuck"
+    name = "Remember the button I press when the desk is stuck"
     assert seen["first"] == {"checked": True, "said": SWITCH_SAID, "name": name, "ok": None, "err": None}, seen
     assert seen["off"]["checked"] is False and seen["off"]["ok"] == "Saved" and seen["off"]["err"] is None, seen
     assert seen["kept"] is False and seen["on"]["checked"] is True and seen["on"]["ok"] == "Saved", seen

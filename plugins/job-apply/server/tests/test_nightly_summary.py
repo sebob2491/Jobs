@@ -652,3 +652,18 @@ def test_a_rounds_try_after_the_sites_error_is_said_before_where_it_ended():
     rec["rounds"][0]["retried"].update(opened=False, called_off="its tab was closed")  # (a try called off)
     assert ("  [0] retry called off (its tab was closed) after [site_went_wrong]: Workday said Something went wrong "
             "again.") in ns.steps(rec).splitlines()
+
+
+def test_a_stop_is_placed_by_the_job_system_its_record_says_not_by_the_reasons_words():
+    """The desk names the employer in its reasons now ("Example Fab's site"), so the tables group by the job system
+    the record carries ("[code@workday]"); a detail from before has only the reason's words, read as they were."""
+    said = "Engineer · [account_theirs@workday] Sign in (or create your account) on Example Fab's site"
+    assert ns.stop_code(said) == ("account_theirs", "Sign in (or create your account) on Example Fab's site")
+    assert ns.system_of(said) == "Workday"
+    assert ns.why("needs_you sign_in", said)[0] == "Account needed (Workday)"
+    made = "Engineer · [account_form_filled@icims] On the Create Account form in the desk's browser window, x"
+    assert ns.why("needs_you sign_in", made)[0] == "Account needed (iCIMS)"
+    own = "Engineer · [account_theirs@company_site] Sign in on Example Fab's site"
+    assert ns.system_of(own) == "" and ns.why("needs_you sign_in", own)[0] == "Account needed (sign-in)"
+    old = "Engineer · [account_theirs] Workday wants you to sign in"  # (from before the tag)
+    assert ns.system_of(old) == "" and ns.why("needs_you sign_in", old)[0] == "Account needed (Workday)"

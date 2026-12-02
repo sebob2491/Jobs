@@ -1169,7 +1169,7 @@ body.stopped > :not(#stopped) { display: none; }
                 <input type="checkbox" class="switch" id="set-auto" aria-labelledby="set-auto-name" aria-describedby="set-auto-said">
               </div>
               <div class="setrow">
-                <div><p class="t" id="set-practice-name">Practice mode</p>
+                <div><p class="t" id="set-practice-name">Practice mode (nothing is sent)</p>
                   <p class="s" id="set-practice-said">The desk fills everything in and sends nothing. It makes no accounts and agrees to nothing while this is on. Good for a first try.</p></div>
                 <input type="checkbox" class="switch" id="set-practice" data-setting="submit_mode" data-on="dry_run" data-off="review" aria-labelledby="set-practice-name" aria-describedby="set-practice-said">
               </div>
@@ -1179,7 +1179,7 @@ body.stopped > :not(#stopped) { display: none; }
                 <input type="checkbox" class="switch" id="set-accounts" data-setting="manage_accounts" data-state="manage_accounts_setting" aria-labelledby="set-accounts-name" aria-describedby="set-accounts-said">
               </div>
               <div class="setrow">
-                <div><p class="t" id="set-notices-name">Agree to required notices</p>
+                <div><p class="t" id="set-notices-name">Agree to required notices and statements for me</p>
                   <p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true. Each one is written in the job's log.</p></div>
                 <input type="checkbox" class="switch" id="set-notices" data-setting="accept_notices" aria-labelledby="set-notices-name" aria-describedby="set-notices-said">
               </div>
@@ -1192,17 +1192,17 @@ body.stopped > :not(#stopped) { display: none; }
               <div class="setrow">
                 <div><p class="t" id="at-once-name">Jobs at once</p>
                   <p class="s" id="at-once-said">How many applications the desk fills at the same time.</p></div>
-                <span class="seg" role="group" aria-labelledby="at-once-name" aria-describedby="at-once-said" title="Each in its own tab of the desk's browser window. Never two at one employer's site, and one at a time signs in, makes an account or waits on an emailed code. While a sign-in or code needs you, no other job starts and no other tab comes to the front, unless Don't wait for me is on (then only while the desk reads a code from your inbox, or Claude from your Gmail).">
+                <span class="seg" role="group" aria-labelledby="at-once-name" aria-describedby="at-once-said" title="Each in its own tab of the desk's browser window. Never two at one employer's site, and one at a time signs in, makes an account or waits on an emailed code. While a sign-in or code needs you, no other job starts and no other tab comes to the front, unless Keep other jobs going while one waits for me is on (then only while the desk reads a code from your inbox, or Claude from your Gmail).">
                   <button data-at-once="1" aria-pressed="false">1</button><button data-at-once="2" aria-pressed="false">2</button><button data-at-once="3" aria-pressed="false">3</button><button data-at-once="4" aria-pressed="false">4</button><button data-at-once="5" aria-pressed="false">5</button></span>
               </div>
               <div class="setrow">
-                <div><p class="t" id="dont-wait-name">Don't wait for me</p>
+                <div><p class="t" id="dont-wait-name">Keep other jobs going while one waits for me</p>
                   <p class="s" id="dont-wait-said">A sign-in or an emailed code waits on its card, and the other jobs carry on.</p>
                   <p class="s" id="dont-wait-hint"></p></div>
                 <input type="checkbox" class="switch" id="dont-wait" aria-labelledby="dont-wait-name" aria-describedby="dont-wait-said dont-wait-hint" title="For a desk left to go through the list: a sign-in, or an emailed code only you can read, waits on its card and the other jobs go on, as if you'd pressed Later on each (never another job at the same site). A code the desk reads itself (from your inbox, or Claude from your Gmail) still holds them while it's looked for, a minute as a rule: one code at a time, so it never goes to another job">
               </div>
               <div class="setrow">
-                <div><p class="t" id="learn-me-name">Learn from what I do when the desk is stuck</p>
+                <div><p class="t" id="learn-me-name">Remember the button I press when the desk is stuck</p>
                   <p class="s" id="learn-me-said">When the desk can't find the button that moves a step on and you press it yourself, it remembers that button's words for that employer's page and presses it next time. It never learns a Submit, an agreement, a sign-in or anything you type.</p></div>
                 <input type="checkbox" class="switch" id="learn-me" aria-labelledby="learn-me-name" aria-describedby="learn-me-said">
                 <p class="set-ok" id="learn-me-ok" role="status" hidden>Saved</p>
@@ -2401,9 +2401,23 @@ async function forClaude(text) {
 const payText = (r) => r.pay && r.pay.shown
   ? `<span class="pay" title="${esc(r.pay.from)}">${esc(r.pay.shown)}</span>`
   : `<span class="nowrap pay none dim" title="The posting doesn't list its pay, or it hasn't been read yet">Not listed</span>`;
+// One way to say a posting's age: Today, Yesterday, "6 days ago"; from two weeks on its day ("Oct 12", with the year when
+// it isn't this year's), or "30+ days ago" where the site gave no date; the site's own words are in the tooltip
+const postedSaid = (r) => {
+  const days = r.posted_days, text = String(r.posted || "").trim();
+  if (days == null) return shownDate(text);  // (rare: words with no age in them, as the site gave them)
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 14) return `${days} days ago`;
+  const iso = /^(\d{4})-(\d{2}-\d{2})/.exec(text);
+  const day = iso ? dayWords(`${iso[1]}-${iso[2]}`) : "";
+  if (day) return iso[1] === String(new Date().getFullYear()) ? day : `${day}, ${iso[1]}`;
+  const more = /(\d+)\+/.exec(text);
+  return more ? `${more[1]}+ days ago` : `${days} days ago`;
+};
 const postedText = (r) => !r.posted
   ? `<span class="when dim" title="This employer's site gives no posting date">No date</span>`
-  : `<span class="when"${r.ats === "greenhouse" ? ` title="Greenhouse gives the day the posting was last updated, not the day it was posted"` : ""}>${esc(shownDate(r.posted))}</span>`;
+  : `<span class="when" title="${esc(String(r.posted) + (r.ats === "greenhouse" ? ". Greenhouse gives the day the posting was last updated, not the day it was posted" : ""))}">${esc(postedSaid(r))}</span>`;
 // Where it's done (Remote, Hybrid, On-site; "likely remote" when only its text says), where that came from in the
 // tooltip; nothing when it doesn't say
 const workplaceText = (r) => r.workplace && r.workplace.shown
@@ -2807,6 +2821,8 @@ function jobButtons(r, which, row = false) {
   // (one label wherever it is: the person sent it on the site, their own press)
   if (which.includes("applied")) out.push(b("applied", "I submitted it myself", "primary"));
   if (which.includes("resume")) out.push(b("resume", "Carry on"));
+  // (a failed job's one button: the same press, said as what it does)
+  if (which.includes("again")) out.push(b("resume", "Try again"));
   // (a job the site's error stopped, waiting to be tried again by itself: now instead, opened afresh)
   if (which.includes("retry")) out.push(b("retry", "Try now", "", "Open this job again now, afresh, instead of waiting for the desk to try it again"));
   if (which.includes("usual_resume")) out.push(b("usual_resume", "Use my usual resume"));
@@ -2823,7 +2839,7 @@ function jobButtons(r, which, row = false) {
   if (row) return out.join("");
   // the cover letter the desk wrote for it, opened from its folder
   if (r.letter) out.push(b("letter", "Cover letter", "link", `The cover letter Claude wrote for this job (${r.letter})`));
-  out.push(b("report", "Report a problem", "link"));
+  out.push(b("report", "Report a problem", "link"));  // (a sent job's too: a wrong answer the desk sent is worth a report)
   return `<div class="actions">${out.join("")}</div>`;
 }
 
@@ -2945,7 +2961,7 @@ function taskCard(r, list) {
   const form = qs.length ? `<form data-answer="${r.job_id}">${qs.map((q, i) => question(r.job_id, q, i, repeated.has(q.label), r.need === "questions" ? r.company : "")).join("")}</form>` : "";
   let which, before = form;
   if (r.status === "ready") which = ["show", "submit", "skip", "already"];
-  else if (r.status === "failed") which = ["show", "resume", "skip", "already"];
+  else if (r.status === "failed") which = ["show", "again", "skip", "already"];
   else if (r.status === "skipped") which = ["unskip"];
   else if (r.status !== "needs_you") which = [];  // submitted: Report only
   // questions (with Carry on, for answers typed into the page itself), or a missing file plus questions
@@ -2979,7 +2995,7 @@ function taskCard(r, list) {
   const has = (a) => which.includes(a);
   let icon, tint, act = "", open = "", focus = false;
   if (list === "finished") [icon, tint, act] = r.status === "skipped" ? ["i-x", "gray", "unskip"] : ["i-checkc", "green", ""];
-  else if (r.status === "failed") [icon, tint, act] = ["i-alert", "red", "resume"];
+  else if (r.status === "failed") [icon, tint, act] = ["i-alert", "red", "again"];
   // (in Ready to submit: Submit where the card has it, else Show me; a card with neither, left by a restart with no
   // tab to show, its first button)
   else if (list === "done") [icon, tint, act] = ["i-checkc", "green", has("submit") ? "submit" : has("show") ? "show" : which[0]];
@@ -3736,7 +3752,7 @@ NARROW.addEventListener("change", () => { if (state) renderHeader(); });
 // The top bar's controls, the cards' switches, the queue's two buttons and the notices (the old header's: its name stays)
 function renderHeader() {
   const p = state.profile, s = state.settings;
-  const mode = s.dry_run ? ["Practice mode: nothing is sent", "warn"] : s.troubleshoot ? ["Troubleshooting: nothing submitted", "warn"] : state.settings.auto_submit ? ["Submits for you", "bad"] : ["Stops at each review page", "good"];
+  const mode = s.dry_run ? ["Practice mode: nothing is sent", "warn"] : s.troubleshoot ? ["Troubleshooting: nothing submitted", "warn"] : state.settings.auto_submit ? ["Submits for you", "bad"] : ["You press Submit", "good"];
   $("mode").innerHTML = `<span class="pill ${mode[1]}">${esc(mode[0])}</span>`;
   const sr = state.search;
   const find = sr.status === "running" ? `<span class="spin"></span> Searching…`
@@ -3765,7 +3781,7 @@ function renderHeader() {
   const auto = $("auto");
   if (document.activeElement !== auto) auto.checked = !!s.auto_submit;
   auto.disabled = s.dry_run;
-  $("auto-hint").textContent = s.dry_run ? "Off while Practice mode is on." : s.auto_submit ? "On: complete applications are submitted without asking." : "Off: you press Submit for each one.";
+  $("auto-hint").textContent = s.dry_run ? "Off while Practice mode (nothing is sent) is on." : s.auto_submit ? "On: complete applications are submitted without asking." : "Off: you press Submit for each one.";
   document.querySelectorAll("[data-at-once]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.atOnce) === s.jobs_at_once)));
   const dontWait = $("dont-wait");
   if (document.activeElement !== dontWait) dontWait.checked = !!s.dont_wait;
@@ -3866,7 +3882,7 @@ function renderHeader() {
   // (a desk without Claude never holds a job for a resume, C7: the banner is never shown there)
   if (state.tailoring && !state.standalone) notes.push({cls: "waiting", html: `<strong>${state.tailoring} job${state.tailoring === 1 ? "" : "s"} waiting for a tailored resume.</strong>
     <span>In your chat with Claude, say \u201ctailor my resumes\u201d. Each job carries on as soon as its resume is ready.</span>`});
-  if (p.missing && p.missing.length) notes.push({cls: "notice bad", html: `Problem: your profile still needs: ${esc(inWords(p.missing.map(profileField)))}. <button class="link" data-act="setup">Finish your profile</button>`});
+  if (p.missing && p.missing.length) notes.push({cls: "notice bad", html: `<span title="${esc("It still needs " + inWords(p.missing.map(profileField)))}">Problem: your profile is missing ${p.missing.length === 1 ? "1 thing" : `${p.missing.length} things`}.</span> <button class="link" data-act="setup">Finish your profile</button>`});
   // notes waiting to be sent (3 or more): their count alone, and the button that opens them (Help's Notes)
   if ((state.notes || 0) >= 3 && !nudgeAway()) notes.push({cls: "notice info", tip: NOTES_NUDGE, html: `${state.notes}
     notes about stops that looked like the desk's fault are waiting to be filed. <button class="link" data-act="notes">File them</button>`});
@@ -4432,7 +4448,7 @@ const SETUP_CONSENTS = [
    + "make the account without it; never job alerts or a newsletter), and when a site turns your saved password down, "
    + "it resets it through that site's “Forgot password” email. Security questions come to you on the "
    + "desk; a picture code stays yours. Off: the desk fills in Create Account for you to finish."],
-  ["accept_notices", "Agree to notices and attestations for me (default: on)",
+  ["accept_notices", "Agree to required notices and statements for me (default: on)",
    "The desk agrees in your name to an employer's notice about AI screening of your application and to its privacy "
    + "notice and terms of use, and picks an application's statement that your information is true and complete (or "
    + "your consent to the background check that comes with applying), noting each in the job's log. Never a "

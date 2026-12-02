@@ -461,7 +461,7 @@ def test_icims_walk(srv, fake_ats, job_apply_home, monkeypatch, framed):
     [account] = fake_ats.said("account")
     assert (account["email"], account["password"], account["alerts"]) == (
         "sam.rivera@example.com", "not-a-real-password", False), account  # (its own system's password; never alerts)
-    assert "created your account on iCIMS with your saved password" in r.log, r.log
+    assert "created your account on Example Fab's site with your saved iCIMS password" in r.log, r.log
     assert "entered the code from your email (sent from icims.com)" in r.log, r.log
     assert (r.status, r.need) == ("ready", ""), (r.status, r.need, r.reason, r.log)
     assert "reached the review page" in r.log, r.log
@@ -574,7 +574,8 @@ def test_successfactors_walk(srv, fake_ats, job_apply_home, monkeypatch):
     assert any(line.startswith("created your account on") for line in r.log), r.log
     assert "entered the code from your email (sent from successfactors.com)" in r.log, r.log
     assert (r.status, r.need) == ("needs_you", "your_submit"), (r.status, r.need, r.reason, r.log)
-    assert "“Apply”, so it's yours to press" in r.reason, r.reason
+    assert r.reason.startswith("Check the page in the desk's browser window and press its “Apply” there"), r.reason
+    assert "a send button that reads “Apply” on Example Fab's site is yours to press" in r.reason, r.reason
     assert (answers["firstName"], answers["lastName"], answers["email"]) == ("Sam", "Rivera", "sam.rivera@example.com")
     assert ((answers["state"], answers["country"], answers["resume"])
             == ("Arizona", "United States", "resume.pdf")), answers
@@ -725,7 +726,7 @@ def test_brassring_walk(srv, fake_ats, job_apply_home, monkeypatch):
 
     r, kept, answers = run(go())
     assert [s[1] for s in stops] == ["sign_in", "questions", "questions", "questions", ""], stops
-    assert "Answer them here" in stops[0][3], stops  # (the security question: the person's)
+    assert "Answer its security questions here" in stops[0][3], stops  # (the security question: the person's)
     # (the consents: the privacy notice's acknowledged for the person, as accept_notices allows; being contacted, texts
     # and the employer's rules on AI are theirs. The at-will statement is theirs too)
     assert len(stops[1][2]) == 3 and "electronic communications" in stops[1][2][0], stops

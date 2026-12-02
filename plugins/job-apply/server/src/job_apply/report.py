@@ -407,6 +407,26 @@ def _as_written(form: str, company: str) -> bool:
 # Never inside an email address: one at a domain an employer's word is, or a person's whose first name is one
 # ("grant.lee@…" at Grant Thornton), is taken out whole after
 _NOT_IN_EMAIL = r"(?<![\w@])(?:{})(?!\w)(?![\w.+-]*@)"
+# the same, with the ending a name takes as an owner ("Example Fab's", "Texas Instruments'", curly or straight)
+_OWNED_NOT_IN_EMAIL = r"(?<![\w@])(?:{})(['\u2019]s?)?(?!\w)(?![\w.+-]*@)"
+_THE_EMPLOYER_STARTS = re.compile(r"(^|[.!?]\s+)the employer\b")
+
+
+def _either_apostrophe(pattern: str) -> str:
+    """A pattern for a name with either apostrophe in it ("Children's" is also written "Children’s")."""
+    return re.sub("['\u2019]", "['\u2019]", pattern)
+
+
+def _employer_said(m: re.Match[str]) -> str:
+    """"the employer" for the employer's name, as its owner ("the employer's") where the name was said as one: with
+    its own ending ("Example Fab's", "Texas Instruments'"), or a name that is itself one ("Lowe's")."""
+    owned = m.group(1) or re.search(r"['\u2019]s$", m.group(0), re.I)
+    return "the employer's" if owned else "the employer"
+
+
+def _sentence_starts(text: str) -> str:
+    """"the employer" at the start of a sentence in capitals."""
+    return _THE_EMPLOYER_STARTS.sub(lambda m: m.group(1) + "The employer", text)
 # What another employer than the job's is said as, in a report that doesn't say which job it was and in a note
 ANOTHER = "another employer"
 # An employer's short name a page says it by, where that's a brand of its own and never an everyday word or a person's
@@ -601,7 +621,7 @@ def _anonymous(job: dict[str, Any], run: Any, urls: list[Any], secrets: list[str
                 text = outside(re.compile(_NOT_IN_EMAIL.format(_pattern(name)), 0 if name in exact else re.I), ANOTHER,
                                text)
             elif said[name] == "the employer":
-                text = re.sub(_NOT_IN_EMAIL.format(_pattern(name)), said[name], text,
+                text = re.sub(_OWNED_NOT_IN_EMAIL.format(_either_apostrophe(_pattern(name))), _employer_said, text,
                               flags=0 if name in exact or len(name) < 3 else re.I)
             # (as written, and never a longer word's start: "IL" of "Illinois")
             elif said[name] == "the job's location":
@@ -609,7 +629,7 @@ def _anonymous(job: dict[str, Any], run: Any, urls: list[Any], secrets: list[str
             else:
                 text = re.sub(_pattern(name), said[name], text, flags=re.I if len(name) >= 3 else 0)
         text = _PLACE_TAIL.sub(r"\1", text)
-        return _THE_THE.sub(r"\1 \2", _EMPLOYER_TAIL.sub(r"\1", _THE_ANOTHER.sub(ANOTHER, text)))
+        return _sentence_starts(_THE_THE.sub(r"\1 \2", _EMPLOYER_TAIL.sub(r"\1", _THE_ANOTHER.sub(ANOTHER, text))))
 
     titles = [str(t) for t in [info.get("title"), *(p.get("title") for p in pages or [])] if t]
     texts = [str(t) for t in [*(info.get("headings") or []), *(info.get("actions") or []), getattr(run, "reason", ""),
@@ -924,7 +944,12 @@ def _note_scrubber(job: dict[str, Any], run: Any, prof: config.Profile,
     def pattern(names: set[str], flags: int) -> re.Pattern[str] | None:
         spaced = [r"[\s.,]+".join(map(re.escape, f.split())) for f in sorted(names, key=len, reverse=True)]
         return re.compile(_NOT_IN_EMAIL.format("|".join(spaced)), flags) if spaced else None
-    employer = [p for p in (pattern({f for f, _ in forms} - exact, re.I), pattern(exact, 0)) if p is not None]
+
+    def owned(names: set[str], flags: int) -> re.Pattern[str] | None:
+        spaced = [r"[\s.,]+".join(map(re.escape, f.split())) for f in sorted(names, key=len, reverse=True)]
+        return (re.compile(_OWNED_NOT_IN_EMAIL.format(_either_apostrophe("|".join(spaced))), flags)
+                if spaced else None)
+    employer = [p for p in (owned({f for f, _ in forms} - exact, re.I), owned(exact, 0)) if p is not None]
     # (another employer by any of its names: in any case where it's more than one word, as written (and in capitals)
     # where it's one, "TEL", "Switch", never "the switch"; and never inside the job's own title or place)
     another = [p for p in (pattern({o for o in others if " " in o.strip()}, re.I),
@@ -942,10 +967,10 @@ def _note_scrubber(job: dict[str, Any], run: Any, prof: config.Profile,
         if title is not None:
             text = title.sub("the job", text)
         for p in employer:
-            text = p.sub("the employer", text)
+            text = p.sub(_employer_said, text)
         for p in another:
             text = outside(p, ANOTHER, text)
-        return _THE_THE.sub(r"\1 \2", _EMPLOYER_TAIL.sub(r"\1", _THE_ANOTHER.sub(ANOTHER, text)))
+        return _sentence_starts(_THE_THE.sub(r"\1 \2", _EMPLOYER_TAIL.sub(r"\1", _THE_ANOTHER.sub(ANOTHER, text))))
 
     return lambda text: scrub(unnamed(str(text or "")))
 
