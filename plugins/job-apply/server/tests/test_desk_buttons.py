@@ -634,3 +634,42 @@ def test_the_last_card_of_a_site_that_kept_refusing_has_report_first_then_the_po
     assert count == "2", count  # (the one waiting for the desk's own try isn't counted)
     assert calls[0] == ("POST", f"/api/job/{fab}/retry", {}), calls
     assert desk.applier.runs[fab].fresh_retry == "person"
+
+
+def test_open_the_posting_opens_a_web_address_and_nothing_else(srv):
+    """B3, the review: "Open the posting" is made only for a listing whose address is a web one (the page's webUrl), and
+    /api/open takes nothing else (desk._web_address). A file: address and a javascript: one get no link on the card (the
+    card keeps its other buttons); an http: one gets its link, as an https: one does."""
+    from job_apply import desk as desk_module
+
+    shape = dict(status="needs_you", need="stuck", code="try_later", site_gave_up=True, site_retries=3)
+    desk, jobs = _stopped_desk(srv, {"Example File": shape, "Example Script": shape, "Example Plain": shape})
+    addresses = {"Example File": "file:///C:/Windows/System32/calc.exe", "Example Script": "javascript:alert(1)",
+                 "Example Plain": "http://careers.example.com/jobs/7"}
+    t = srv.tracker()
+    for row in desk.listings:  # (the listing's address, and its job's: as a job saved with such an address would be)
+        row["url"] = addresses[row["company"]]
+        with t.conn:
+            t.conn.execute("UPDATE jobs SET url = ? WHERE id = ?", (row["url"], jobs[row["company"]]))
+
+    async def go():
+        async with _desk_page(desk) as (page, _calls):
+            got = {}
+            for name in addresses:
+                card = page.locator("#needs .task", has_text=name)
+                await card.locator("[data-job-act=retry]").wait_for()
+                got[name] = (await card.locator(".tbody a", has_text="Open the posting").count(),
+                             await card.locator(".tbody a").evaluate_all("(as) => as.map((a) => a.href)"),
+                             await card.locator(".tbody button[data-job-act]").all_inner_texts())
+            return got
+
+    got = run(go())
+    for name in ("Example File", "Example Script"):
+        links, hrefs, buttons = got[name]
+        assert links == 0 and not any(h.startswith(("file:", "javascript:")) for h in hrefs), (name, hrefs)
+        assert "Skip job" in buttons and "Try again" in buttons, (name, buttons)
+    links, hrefs, _ = got["Example Plain"]
+    assert links == 1 and "http://careers.example.com/jobs/7" in hrefs, hrefs
+    assert not desk_module._web_address(addresses["Example File"])
+    assert not desk_module._web_address(addresses["Example Script"])
+    assert desk_module._web_address(addresses["Example Plain"])

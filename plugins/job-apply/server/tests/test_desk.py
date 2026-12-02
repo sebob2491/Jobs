@@ -425,14 +425,15 @@ def test_a_job_waiting_for_the_next_start_alerts_no_one_and_the_last_card_alerts
                 r = desk.applier.runs[job["id"]] = Run(job["id"], "Field Service Engineer", "Example Fab",
                                                        status="needs_you", need="stuck", code="site_error",
                                                        reason="Example Fab's site had an error again. Nothing to do: "
-                                                              "the desk tries again by itself the next time it starts.",
-                                                       retry_on_start=True)
+                                                              "the desk tries once more by itself tomorrow at 9:15 "
+                                                              "AM, or the next time it starts.",
+                                                       retry_on_start=True, retry_at=time.time() + 20 * 3600)
                 await press_menu(page, "home")
                 await page.locator("#needs [data-job-act=retry]").wait_for()
                 await asyncio.sleep(2)
                 waiting = (await page.evaluate("window.__shown"), await page.title(),
                            await page.locator("#needs-count").inner_text())
-                r.retry_on_start, r.site_gave_up, r.reason = False, True, LAST_WORDS
+                r.retry_on_start, r.retry_at, r.site_gave_up, r.reason = False, 0.0, True, LAST_WORDS
                 await page.wait_for_function("window.__shown.length > 0", timeout=10000)
                 await asyncio.sleep(1)
                 shown = await page.evaluate("window.__shown")

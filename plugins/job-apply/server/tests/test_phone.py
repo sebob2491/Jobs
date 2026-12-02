@@ -167,12 +167,13 @@ def test_a_job_waiting_for_the_next_start_sends_nothing_and_one_the_site_kept_re
     t0 = 3_500_000.0
     _tick(alerts, _settings(), t0)
     waiting = _stop(1, "stuck")
-    waiting.retry_on_start = True
+    waiting.retry_on_start = True  # (and its try the next day, on a desk left running: the review of B3)
+    waiting.retry_at = time.time() + 20 * 3600
     applier.runs[1] = waiting
     _tick(alerts, _settings(), t0 + 1)
     _tick(alerts, _settings(), t0 + 100)
     assert fake.sent == []
-    waiting.retry_on_start, waiting.site_gave_up = False, True
+    waiting.retry_on_start, waiting.retry_at, waiting.site_gave_up = False, 0.0, True
     _tick(alerts, _settings(), t0 + 200)
     _tick(alerts, _settings(), t0 + 200 + phone.GATHER)
     assert len(fake.sent) == 1 and fake.texts[0].startswith("A job needs you"), fake.texts

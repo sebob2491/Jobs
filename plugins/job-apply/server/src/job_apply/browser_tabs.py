@@ -58,6 +58,7 @@ class TabsMixin:
             tab.on("popup", lambda popup: self._on_popup(tab, popup))
             tab.on("close", lambda _: self._closed(tab))
             tab.on("crash", lambda _: self._crashed.add(tab))  # (kept once closed: it crashed first)
+            tab.on("response", lambda response: _note_status(tab, response))
 
     def _closed(self, tab: Page) -> None:
         opener = self._openers.pop(tab, None)
@@ -186,3 +187,18 @@ class TabsMixin:
 # method runs: a test's patch of one (monkeypatch.setattr(browser, ...)) reaches the code here as it does browser.py's.
 # Imported last: browser.py imports this module for BrowserSession's bases, and either may be imported first.
 from . import browser  # noqa: E402
+
+
+def _note_status(tab: Page, response: Any) -> None:
+    """The HTTP status the tab's own page last came with (its main frame's document, not a picture's or a frame's):
+    kept on the tab for doc_status."""
+    with contextlib.suppress(Exception):
+        if response.request.is_navigation_request() and response.frame == tab.main_frame:
+            tab._ja_status = response.status  # type: ignore[attr-defined]
+
+
+def doc_status(tab: Any) -> int:
+    """The HTTP status of the page a tab shows, as its document came (403, 429: the site turned the browser away or
+    limits it); 0 where it isn't known (no tab, a stand-in's, a page never loaded over the web)."""
+    status = getattr(tab, "_ja_status", 0) if tab is not None else 0
+    return status if isinstance(status, int) else 0

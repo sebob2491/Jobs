@@ -50,6 +50,7 @@ from .autofill import (_OTHER_DOCUMENT, clean_label, documents_asked, documents_
                        _CHOICE_KINDS, is_empty_value, kept_documents, norm, phone_digits,
                        profile_entries, resolve_field, unset_choice, polarity, tailored_document,
                        works_there_now)
+from .browser_tabs import doc_status
 from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATION_RE, SUBMIT_RE, SubmitBlocked,
                       TabClosed, _accepts_cookies, _cookie_setting,
                       confirmations, declines_cookies, final_text, may_accept_cookies, questions_shown)
@@ -89,11 +90,12 @@ ACCOUNT_DRAW_WAIT = 4  # for the application below a Create Account form to be d
 # A job stopped by the site's own passing trouble (SITE_ERRORS: its error page, "Something went wrong" again after its
 # reload, "try again later", a page that never loaded) is tried again by itself this many seconds later, opened afresh
 # in its own tab; its card says when, with Try now (Applier._retry_later, the owner's call of Oct 24); then again
-# RETRY_LATER seconds after that, and once more as the desk next starts, RETRY_AT_START seconds after it does (the
-# queue file keeps the count: Applier._saved_queue). After the last, the card says plainly that the site keeps
-# refusing, with the posting to open in the person's own browser (Run.site_gave_up). Never a site that turned the
-# browser away (site_blocks: trying again would look like getting round it), a rate limit, a bot check or CAPTCHA, a
-# sign-in or account, a question, a notice, a Submit or a practice stop;
+# RETRY_LATER seconds after that, and once more RETRY_NEXT_DAY seconds after that or as the desk next starts,
+# RETRY_AT_START seconds after it does, whichever comes first (the queue file keeps the count: Applier._saved_queue).
+# After the last, the card says plainly that the site keeps refusing, with the posting to open in the person's own
+# browser (Run.site_gave_up). Never a site that turned the browser away (site_blocks: trying again would look like
+# getting round it; nor a page that came with HTTP 403 or 429, REFUSED_STATUS), a rate limit, a bot check or CAPTCHA,
+# a sign-in or account, a question, a notice, a Submit or a practice stop;
 # never once the person's hands were on the job, nor where its tab changed since the stop (they may have gone on, even
 # sent it, there). A try the desk made by itself never sends by itself: Submit for me waits for the person's Submit
 # (Run.retry_held: they may have applied meanwhile in another tab or their own browser).
@@ -103,7 +105,16 @@ RETRY_AFTER = 20 * 60
 RETRY_LATER = 2 * 60 * 60
 # The third, as the desk next starts, this long after it starts (JOB_APPLY_RETRY_ON_START=0: none)
 RETRY_AT_START = 60
-SITE_RETRIES = 3  # tries by itself at most: after RETRY_AFTER, after RETRY_LATER, and at the desk's next start
+# or this long after the second, on a desk left running (JOB_APPLY_RETRY_NEXT_DAY: seconds; 0: only at the next start)
+RETRY_NEXT_DAY = 20 * 60 * 60
+# The HTTP statuses of a page that turn a stop into one never tried by itself, whatever the page says: the site
+# turning the browser away (403) or limiting how often it's asked (429)
+REFUSED_STATUS = frozenset({403, 429})
+SITE_RETRIES = 3  # tries by itself at most: after RETRY_AFTER, after RETRY_LATER, and at the next start or next day
+# A count of tries kept in the queue file past this is no count of the desk's (an edited file): not picked up
+SITE_RETRIES_KEPT = 20
+# nor a first refusal older than this (seconds), or still to come
+SITE_RETRY_KEPT_FOR = 30 * 24 * 60 * 60
 HANDS_ON = {"sign_in", "email_code"}
 # The stops after which a saved draft's answers are still re-checked (Run.draft_off): what the person answers without
 # the application's own boxes (a questions card, an emailed code, a sign-in, a bot check). After any other, or a Resume,
@@ -580,6 +591,11 @@ _APPLICATION_WORD = re.compile(r"\bapplication\b|\bapply\b", re.I)
 _TRY_LATER = re.compile(r"\btoo many\b.{0,30}\b(?:attempts|requests|tries)\b|"
                         r"\btry again (?:later|in \d+)|\brate[- ]limit",
                         re.I)
+# A "try again later" that is the site turning the browser away all the same ("Your request has been blocked. Please try
+# again later."): said as the block it is (site_blocks), never tried again by itself
+_BLOCKED_LATER = re.compile(r"\bblocked\b|\baccess (?:is |was |has been )?denied\b|\bforbidden\b|\bnot acceptable\b|"
+                            r"\bunusual (?:traffic|activity)\b|\bautomated\b|\bsecurity check\b|\b(?:ro)?bots?\b|"
+                            r"\btemporarily restricted\b", re.I)
 
 
 # ------------------------ accounts: their buttons, boxes and terms, and resets
@@ -1173,6 +1189,16 @@ def _retry_on_start() -> bool:
     return os.environ.get("JOB_APPLY_RETRY_ON_START", "").strip() != "0"
 
 
+def _retry_next_day() -> float:
+    """Seconds after the second try by itself that the third goes on a desk left running, if it hasn't started again
+    before: JOB_APPLY_RETRY_NEXT_DAY where it's set (0: only at the next start), else RETRY_NEXT_DAY."""
+    said = os.environ.get("JOB_APPLY_RETRY_NEXT_DAY", "").strip()
+    try:
+        return max(float(said), 0.0) if said else float(RETRY_NEXT_DAY)
+    except ValueError:
+        return float(RETRY_NEXT_DAY)
+
+
 def _next_try(tries: int) -> float | str | None:
     """The desk's next try by itself, after `tries` of them: seconds from now, "start" (as the desk next starts), or
     None (no more: the card says the site keeps refusing). None throughout while _retry_after() is 0 (off)."""
@@ -1193,8 +1219,14 @@ def _clock(at: float) -> str:
 
 
 def _when(at: float) -> str:
-    """A time to come as the person reads one: "3:40 PM" today on this computer's clock, "tomorrow at 3:40 PM" after."""
-    return _clock(at) if time.localtime(at)[:3] == time.localtime()[:3] else f"tomorrow at {_clock(at)}"
+    """A time to come as the person reads one: "at 3:40 PM" today on this computer's clock, "tomorrow at 3:40 PM" the
+    next day, "on Dec 4 at 3:40 PM" after that (never %-d: not on Windows)."""
+    t = time.localtime(at)
+    if t[:3] == time.localtime()[:3]:
+        return f"at {_clock(at)}"
+    if t[:3] == time.localtime(time.mktime((*time.localtime()[:3], 12, 0, 0, 0, 0, -1)) + 86400)[:3]:
+        return f"tomorrow at {_clock(at)}"
+    return f"on {time.strftime('%b', t)} {t.tm_mday} at {_clock(at)}"
 
 
 def _since(at: float) -> str:
@@ -1348,6 +1380,10 @@ class Run:
     site_gave_up: bool = False  # tried by itself as often as it is (SITE_RETRIES), refused each time: said plainly
     refused_at: float = 0.0  # when the site first refused it (its first SITE_ERRORS stop the desk would try again)
     restart_retry: bool = False  # its try is the one at a start: no tab from before to compare (_touched_since_stop)
+    # the buttons the desk pressed on its pass so far (_press), and on the pass the site last refused (-1: not known,
+    # as after a restart): a try that gets further than that is no refusal of the same step (_retry_later)
+    pass_presses: int = 0
+    refused_depth: int = -1
     active_at: float = 0.0  # when its paused tab last changed: someone at work in it
     captcha: bool = False  # paused on a bot check or CAPTCHA (the person's to solve): marked so on the desk
     tab_mark: int = 0  # what its paused tab looked like then (address and box values)
@@ -1495,6 +1531,7 @@ class Run:
                                 "letter_text", "letter_wait", "asked_once", "skipped_on", "site_retries",
                                 "fresh_retry", "retry_stop", "retry_mark", "no_retry", "retry_tabs", "email_step",
                                 "seen_sent", "refused_at", "restart_retry", "retry_on_start", "site_gave_up",
+                                "pass_presses", "refused_depth",
                                 "review_retyped", "hand_stop", "hand_press", "hand_heard",
                                 "hand_listening", "hand_bound", "learned_tried", "similar", "mail_told", "mail_theirs",
                                 "mail_texted", "form_shapes", "rechecked")},
@@ -1578,6 +1615,7 @@ class _Pass:
     # a stop on the next lap is never tried again by itself either (a 5xx right after the email step's NEXT: another
     # try would go through the email step again and ask for another code, the coordinator's call)
     email_lap: bool = False
+    lap_presses: int = 0  # the buttons pressed on this pass as the lap began (len(pressed)): a lap that pressed none
     entries_done: set[tuple[Any, ...]] = field(default_factory=set)
     refilled: set[tuple[Any, ...]] = field(default_factory=set)
     dismissed: set[str] = field(default_factory=set)
@@ -1911,6 +1949,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         self.updating = False
         # (paused only by a restart's jobs back in the queue, not by the person's Pause queue: Clear the queue ends it)
         self._restore_held = False
+        # the employers (by name, lower case) whose site has refused every try the desk made by itself at a job, in this
+        # run of the desk: another job there gets no try by itself (_retry_later)
+        self._refusing: set[str] = set()
         # "Don't wait for me" (desk.json, the owner, Oct 24: the desk left to go through the whole list): no sign-in or
         # emailed code holds the queue for the person's hands; each waits on its card, watched, as after Later
         self.dont_wait = False
@@ -2578,7 +2619,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # Carry on and Try now end it. A try queued already goes on through a hold's own queueing again: a cover
             # letter's, a tailored resume's, a maybe-begun job's)
             self.runs[job_id].retry_at = 0.0
-            self.runs[job_id].retry_on_start = False
+            # (and its last card's: the job goes on, or is left, and that card isn't its own any more)
+            self.runs[job_id].retry_on_start = self.runs[job_id].site_gave_up = False
         if ("submit", job_id) in self.tasks and job_id in self.runs:
             self.runs[job_id].submit_pressed = False  # (the person's Submit, waiting its turn, is gone with its task)
         self.tasks = deque(t for t in self.tasks if t[1] != job_id)
@@ -2611,36 +2653,65 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
 
     def _retry_later(self, run: Run, kind: str) -> None:
         """A pass that stopped on the site's own passing trouble (_site_error): its job is tried again by itself
-        (_next_try: _retry_after() seconds on, again _retry_later_wait() seconds after that, then as the desk next
-        starts: _retry_due, Applier.restore), its card saying when and that there's nothing to do (with Try now). After
-        the last, the card says plainly that the site has refused them all (_refused_says). Said with the stop, as the
-        pass ends (nothing awaited between: the card never shows without it); its tab as it was then is looked at next
-        (_mark_stop_tab)."""
+        (_next_try: _retry_after() seconds on, again _retry_later_wait() seconds after that, then _retry_next_day()
+        seconds after that or as the desk next starts, whichever comes first: _retry_due, Applier.restore), its card
+        saying when and that there's nothing to do (with Try now). After the last, or once another job at the same
+        employer has had its last (Applier._refusing), the card says plainly that the site keeps refusing
+        (_refused_says). Said with the stop, as the pass ends (nothing awaited between: the card never shows without
+        it); its tab as it was then is looked at next (_mark_stop_tab). Any other end of a pass ends the count: the site
+        let it through (or the stop is the person's, never the desk's to try again). A page that came with HTTP 403 or
+        429 (REFUSED_STATUS) is never tried by itself, whatever it says."""
+        presses, run.pass_presses = run.pass_presses, 0
+        if (self._site_error(run, kind) and (status := doc_status(run.page)) in REFUSED_STATUS):
+            # (its page came as a refusal of the browser, whatever its words: a block or a limit, never tried by itself)
+            run.no_retry = True
+            self._log(run, f"the site's page came with HTTP {status}, so the desk won't try this job again by itself")
         if not self._site_error(run, kind):
+            run.site_gave_up = run.retry_on_start = False  # (a card of another stop: never the last card's buttons)
+            if not (run.status == "needs_you" and run.code in SITE_ERRORS):
+                # (past the step the site refused, or stopped for another reason: no refusal of the desk's any more)
+                run.site_retries, run.refused_at, run.refused_depth, run.retry_stop = 0, 0.0, -1, ("", "")
             return
         run.seen_sent = False
         if _retry_after() <= 0:
             return
+        if run.site_retries and 0 <= run.refused_depth < presses:
+            # (the try got further than the step the site refused before: that one let it through, so the tries so far
+            # aren't refusals, and the count starts again here; never round again on one step, each gets further)
+            run.site_retries, run.refused_at = 0, 0.0
+        run.refused_depth = max(run.refused_depth, presses) if run.site_retries else presses
         run.refused_at = run.refused_at or run.paused_at or time.time()
         run.retry_stop = (run.reason, run.code)
-        nxt = _next_try(run.site_retries)
+        employer = run.company.strip().lower()
+        elsewhere = bool(employer) and employer in self._refusing and run.site_retries < SITE_RETRIES
+        nxt = None if elsewhere else _next_try(run.site_retries)
         who = _cap(_site(run, {}))
         again = " again" if run.site_retries else ""
         if nxt is None:
             run.site_gave_up = True
-            run.reason = _refused_says(run)
+            run.reason = _refused_says(run, elsewhere)
+            if employer and not elsewhere:
+                self._refusing.add(employer)
             self._log(run, "the site refused this job again, so the desk won't try it again by itself")
             return
         if nxt == "start":
             run.retry_on_start = True
+            if (later := _retry_next_day()) > 0:
+                run.retry_at = time.time() + later
+                run.reason = (f"{who} had an error{again}. Nothing to do: the desk tries once more by itself "
+                              f"{_when(run.retry_at)}, or the next time it starts.")
+                self._log(run, f"the site had an error; I'll try this job once more {_when(run.retry_at)}, or the "
+                          "next time the desk starts")
+                self._wake.set()
+                return
             run.reason = (f"{who} had an error{again}. Nothing to do: the desk tries again by itself the next time it "
                           "starts.")
             self._log(run, "the site had an error; I'll try this job again the next time the desk starts")
             return
         run.retry_at = time.time() + float(nxt)
         at = _when(run.retry_at)
-        run.reason = f"{who} had an error{again}. Nothing to do: the desk tries again by itself at {at}."
-        self._log(run, f"the site had an error; I'll try this job again at {at}")
+        run.reason = f"{who} had an error{again}. Nothing to do: the desk tries again by itself {at}."
+        self._log(run, f"the site had an error; I'll try this job again {at}")
         self._wake.set()
 
     async def _mark_stop_tab(self, run: Run) -> None:
@@ -2840,10 +2911,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 entry["pressed"] = True
             if run.sending or run.pressed_before:
                 entry["may_have_gone"] = True
+            # (counts and a time and a code: no words. Only while its stop is still the site's passing error, never
+            # from a try's words of before: a stop since that's a block or a bot check is never tried after a restart)
             if (run.status == "needs_you" and (run.retry_at or run.retry_on_start or run.site_gave_up)
-                    and (run.retry_stop[1] or run.code) in SITE_ERRORS):  # (counts and a time and a code: no words)
-                entry["site_retry"] = {"tries": run.site_retries, "since": run.refused_at,
-                                       "code": run.retry_stop[1] or run.code}
+                    and run.code in SITE_ERRORS):
+                entry["site_retry"] = {"tries": run.site_retries, "since": run.refused_at, "code": run.code}
             jobs.append(entry)
         if not jobs:
             self._queue_since = None  # (emptied: the next queue's age starts with it)
@@ -2983,15 +3055,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         far, since when, and the stop's code), picked up again as it was: its next try by itself comes a minute after
         the desk starts, or, with none left, its card says the site has refused them all. A try held for review as ever
         (Run.retry_held): never sent by itself. False for an entry that doesn't say so well enough (not a number, a code
-        that isn't the site's own passing trouble, a time to come): it comes back as any job begun before a restart."""
+        that isn't the site's own passing trouble, a time to come or more than SITE_RETRY_KEPT_FOR ago, more tries than
+        SITE_RETRIES_KEPT): it comes back as any job begun before a restart."""
         kept = entry.get("site_retry")
         if not isinstance(kept, dict):
             return False
         tries, since, code = kept.get("tries"), kept.get("since"), kept.get("code")
         now = time.time()
-        if (not isinstance(tries, int) or isinstance(tries, bool) or tries < 0
-                or not isinstance(since, (int, float)) or isinstance(since, bool) or not 0 <= since <= now
-                or code not in SITE_ERRORS):
+        if (not isinstance(tries, int) or isinstance(tries, bool) or not 0 <= tries <= SITE_RETRIES_KEPT
+                or not isinstance(since, (int, float)) or isinstance(since, bool)
+                or not now - SITE_RETRY_KEPT_FOR <= since <= now or code not in SITE_ERRORS):
             return False
         job_id = entry["id"]
         run = Run(job_id, job.get("title") or "", job.get("company") or "", status="needs_you", need="stuck",
@@ -3004,10 +3077,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         if tries < SITE_RETRIES and _retry_on_start() and _retry_after() > 0:
             run.retry_at = now + RETRY_AT_START
             run.reason = (f"{who} had an error before the desk restarted. Nothing to do: the desk tries again by "
-                          f"itself at {_when(run.retry_at)}.")
+                          f"itself {_when(run.retry_at)}.")
         else:
             run.site_gave_up = True
             run.reason = _refused_says(run)
+            if employer := run.company.strip().lower():
+                self._refusing.add(employer)  # (another job there gets no try by itself in this run of the desk)
         self.runs[job_id] = run
         self._log(run, "picked up again after the desk restarted, to try again after the site's error")
         return True
@@ -3385,7 +3460,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 outcome, need, reason, code = ended_as  # (queued again as its stop's page was saved: a Resume then)
             if outcome == "submitted" and run.marked:
                 outcome = "marked_applied"
-            if run.retry_at or run.retry_on_start or run.site_gave_up:  # (the schedule's words are the card's alone)
+            if ((run.retry_at or run.retry_on_start or run.site_gave_up)
+                    and run.code in SITE_ERRORS):  # (the schedule's words are the card's alone)
                 reason = run.retry_stop[0] or reason
             if (run.form_shapes and not config.never_submit()
                     and (outcome in ("ready", "submitted")
@@ -4232,11 +4308,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         if not await (self._open(run, fresh=True) if fresh else self._open(run)):
             return
         ps = _Pass(began=time.monotonic())  # what this pass has done so far, lap by lap
+        run.pass_presses = 0
         while ps.steps < MAX_STEPS + ps.more:
             ps.steps += 1
             # (this lap's page a step that may email the person, or the last one's one that asked for an email or a
-            # code: _may_email, below)
-            run.email_step, ps.email_lap = ps.email_lap, False
+            # code: _may_email, below; or a lap since that pressed nothing, a page reloaded or still loading, after one
+            # that was so: a stop after the email step's NEXT and a reload is still never tried again by itself)
+            held = ps.steps > 1 and run.email_step and len(ps.pressed) == ps.lap_presses
+            run.email_step, ps.email_lap = ps.email_lap or held, False
+            ps.lap_presses = len(ps.pressed)
             # (filled at once with others: while the person is at another job's tab for the desk, or another job got to
             # this one's site first, nothing is done here; a wait that's no part of the pass's own time)
             ps.began += await self._hold_for_site(run)
@@ -4292,8 +4372,17 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 # its Continue goes back to the posting, and pressing on only goes round again.
                 # Where the person pressed Resume on it, they've waited: carry on from there.
                 await self._bring_forward(run)
-                self._pause(run, "stuck", f"{_cap(_site(run, data))} says \u201c{limited}\u201d" + _LEAVE_IT,
-                            code="try_later")
+                # (a block said with "try again later": the block it is, never the site's passing trouble)
+                refusal = "" if kind == "bot_check" else re.sub(r"\s+", " ", next(
+                    (t for t in [limited, str(data.get("title") or ""), *(data.get("headings") or [])[:2]]
+                     if _BLOCKED_LATER.search(t)), "")).strip()
+                self._pause(run, "stuck", f"{_cap(_site(run, data))} turned the desk's browser away ({refusal}). Open "
+                            "the posting in your own browser to apply there, or press Carry on to try again later."
+                            if refusal else f"{_cap(_site(run, data))} says \u201c{limited}\u201d" + _LEAVE_IT,
+                            code="site_blocks" if refusal else "try_later")
+                if refusal:
+                    run.no_retry = True
+                    return
                 run.try_later = run.status == "needs_you"
                 # (tried again by itself only where its words are the site's passing trouble: never a rate limit, the
                 # site's defence (a bare 429, Cloudflare's 1015), nor a page read as a bot check; and never on a step
@@ -5271,6 +5360,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         srv = self.srv
         assert lap.action is not None  # (_pick_action's: a lap with none goes no further)
         ps.pressed.append(lap.key)
+        run.pass_presses = len(ps.pressed)  # (how far a pass the site refused got: Run.refused_depth)
         run.pass_steps.add(lap.key)  # (the steps gone through, for the pass's line in the desk's history)
         if lap.kind == "page":
             ps.on_pages.add(lap.key)
@@ -8968,12 +9058,15 @@ def _site(run: Run, data: dict[str, Any]) -> str:
     return "the site" if whose == "the site's" else f"{whose} site"
 
 
-def _refused_says(run: Run) -> str:
+def _refused_says(run: Run, elsewhere: bool = False) -> str:
     """What a job's card says once the desk has tried it again by itself as often as it does and the site refused each
-    time (Run.site_gave_up): how many tries and since when, and what the person can do instead."""
+    time (Run.site_gave_up): how many tries and since when, and what the person can do instead. `elsewhere`: given up
+    with fewer tries of its own, as the site refused every try at another job of the employer's (Applier._refusing)."""
     n = run.site_retries
-    return (f"{_cap(_site(run, {}))} has refused {n} {'try' if n == 1 else 'tries'} since {_since(run.refused_at)}. "
-            "It may be turning away the desk's browser. Apply on their site in your own browser, or skip this job.")
+    did = ("has refused the desk on another job too" if elsewhere else
+           f"has refused {n} {'try' if n == 1 else 'tries'} since {_since(run.refused_at)}")
+    return (f"{_cap(_site(run, {}))} {did}. It may be turning away the desk's browser. Apply on their site in your own "
+            "browser, or skip this job.")
 
 
 def _password_said(data: dict[str, Any]) -> str:

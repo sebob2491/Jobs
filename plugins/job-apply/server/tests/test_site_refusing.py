@@ -1,15 +1,19 @@
 """B3: a site that keeps refusing is said plainly. The desk's own tries after a site's passing error are three (after
 RETRY_AFTER, RETRY_LATER after that, and as the desk next starts); then the card says the site has refused them, with
 the posting to open in the person's own browser."""
+import asyncio
+import functools
 import json
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from conftest import browser_available, fixture_url, run
 
 import job_apply.pipeline as pipeline
 from job_apply.pipeline import Applier, Run
-from test_pipeline import _TRYING, until
+from test_pipeline import _TRYING, state, until
 
 STOP = "Workday said “Something went wrong” again after I reloaded the page."
 
@@ -34,16 +38,19 @@ def test_the_desks_own_tries_come_after_20_minutes_2_hours_and_the_next_start():
             assert before + pipeline.RETRY_AFTER - 1 < r.retry_at < time.time() + pipeline.RETRY_AFTER + 1
         elif tries == 1:
             assert before + pipeline.RETRY_LATER - 1 < r.retry_at < time.time() + pipeline.RETRY_LATER + 1
-        elif tries == 2:
-            assert r.retry_on_start and not r.retry_at and not r.site_gave_up
+        elif tries == 2:  # (the next start, or RETRY_NEXT_DAY on a desk left running, whichever comes first)
+            assert r.retry_on_start and not r.site_gave_up
+            assert before + pipeline.RETRY_NEXT_DAY - 1 < r.retry_at < time.time() + pipeline.RETRY_NEXT_DAY + 1
+            third = r.retry_at
         else:
             assert r.site_gave_up and not r.retry_at and not r.retry_on_start
     assert said[0].startswith("Example Fab's site had an error. Nothing to do: the desk tries again by itself at ")
     assert said[0].endswith(".") and "error again" not in said[0]
     assert said[1].startswith("Example Fab's site had an error again. Nothing to do: the desk tries again by itself "
                               "at ")
-    assert said[2] == ("Example Fab's site had an error again. Nothing to do: the desk tries again by itself the next "
-                       "time it starts.")
+    assert said[2] == ("Example Fab's site had an error again. Nothing to do: the desk tries once more by itself "
+                       f"{pipeline._when(third)}, or the next "
+                       "time it starts."), said[2]
     assert said[3] == (f"Example Fab's site has refused 3 tries since {since}. It may be turning away the desk's "
                        "browser. Apply on their site in your own browser, or skip this job.")
 
@@ -105,9 +112,11 @@ def test_a_site_that_keeps_refusing_is_tried_three_times_then_said_plainly(srv, 
             await first.stop()
 
     said, shown = run(before_restart())
-    assert said == ("Example Fab's site had an error again. Nothing to do: the desk tries again by itself the next "
-                    "time it starts."), said
-    assert shown["retry_on_start"] and not shown["retry_at"] and not shown["site_gave_up"]
+    assert said.startswith("Example Fab's site had an error again. Nothing to do: the desk tries once more by itself "
+                           "tomorrow at ") or said.startswith("Example Fab's site had an error again. Nothing to do: "
+                                                              "the desk tries once more by itself at "), said
+    assert said.endswith(", or the next time it starts."), said
+    assert shown["retry_on_start"] and shown["retry_at"] and not shown["site_gave_up"]
     kept = json.loads(pipeline.queue_path().read_text(encoding="utf-8"))["jobs"]
     assert kept[0]["site_retry"]["tries"] == 2 and kept[0]["site_retry"]["code"] == "site_went_wrong", kept
 
@@ -122,7 +131,7 @@ def test_a_site_that_keeps_refusing_is_tried_three_times_then_said_plainly(srv, 
     async def after_restart():
         second.start()
         try:
-            await until(lambda: r.site_retries == 3 and r.status not in ("queued", "running")
+            await until(lambda: _TRYING in r.log and r.status not in ("queued", "running")
                         and r.job_id not in second._slots, about=lambda: (r.status, r.reason, r.log))
             return r.public()
         finally:
@@ -131,12 +140,14 @@ def test_a_site_that_keeps_refusing_is_tried_three_times_then_said_plainly(srv, 
     shown = run(after_restart())
     assert _TRYING in r.log and r.retry_held
     if fail == 4:
+        assert r.site_retries == 3, r.log
         assert shown["site_gave_up"] and not shown["retry_at"] and not shown["retry_on_start"], r.log
         assert r.reason.startswith("Example Fab's site has refused 3 tries since "), r.reason
         assert r.reason.endswith("It may be turning away the desk's browser. Apply on their site in your own browser, "
                                  "or skip this job."), r.reason
     else:
         assert r.seen_form and "went-wrong" not in r.url and not r.site_gave_up, (r.status, r.reason, r.log)
+        assert r.site_retries == 0 and not r.refused_at  # (it got through: no refusal counted any more)
 
 
 def test_the_kept_queue_keeps_the_try_and_nothing_a_page_said(srv, job_apply_home, monkeypatch):
@@ -235,12 +246,290 @@ def test_try_again_on_the_last_card_goes_now_and_gives_up_again(srv, job_apply_h
         a.retry_now(job["id"])
 
 
+_GUARDS = ({"email_step": True}, {"pressed_before": True}, {"submit_pressed": True}, {"hands_on": True},
+           {"in_their_hands": True}, {"no_retry": True}, {"code": "site_blocks"}, {"code": "bot_check"},
+           {"questions": [{"label": "Phone"}]})
+
+
 def test_a_try_never_goes_where_the_desk_may_email_or_send_again():
-    """The existing rules stand: a step that may email the person, a Submit pressed, the person's hands on the job and a
-    rate limit are never tried again by itself, however many tries are left."""
+    """The existing rules stand: a step that may email the person, a Submit pressed, the person's hands on the job, a
+    rate limit or bot check (no_retry) and a block are never tried again by itself, however many tries are left; and a
+    job waiting on its try that came to be one of those meanwhile isn't tried when it's due (_retry). Each guard alone,
+    on a run that's tried without it: removing any one of them from _site_error fails this."""
     a = Applier(None)
-    for more in ({"email_step": True}, {"pressed_before": True}, {"submit_pressed": True}, {"hands_on": True},
-                 {"no_retry": True}, {"code": "site_blocks"}):
-        r = _stopped(**more)
+    a._log = lambda *_: None  # (no desk: its log alone)
+    for tries in range(pipeline.SITE_RETRIES):
+        plain = _stopped(site_retries=tries)
+        a._retry_later(plain, "apply")
+        assert plain.retry_at and not plain.site_gave_up, tries  # (the control: tried without a guard)
+        for more in _GUARDS:
+            r = _stopped(site_retries=tries, **more)
+            a._retry_later(r, "apply")
+            assert not r.retry_at and not r.retry_on_start and not r.site_gave_up and r.reason == STOP, (tries, more)
+    for more in _GUARDS:  # (waiting on its try, and one of them since: called off, never queued)
+        r = _stopped(site_retries=1, retry_at=time.time() - 1, retry_stop=(STOP, "site_error"), **more)
+        assert a._retry(r) is False and not r.retry_at and r.status == "needs_you", more
+
+
+def test_the_last_card_never_outlives_a_skip_and_undo_nor_turns_a_block_into_a_try(srv, job_apply_home):
+    """The review of B3 (1): a job on the last card, skipped and put back by Undo, then stopped by a block
+    (site_blocks). Its card is the block's, never the last card's; the queue file keeps no try for it (nothing from the
+    last card's words of before); and after a restart it comes back as any job begun before one, never tried by
+    itself."""
+    job = srv.add_job(url="https://careers.example.com/fab/9", title="Technician", company="Example Fab")["job"]
+    a = Applier(srv, keep_queue=True)
+    a._queue_owner = True
+    r = a.runs[job["id"]] = Run(job["id"], "Technician", "Example Fab", status="needs_you", need="stuck",
+                                code="site_error", reason="x", started=True, site_gave_up=True, site_retries=3,
+                                refused_at=time.time() - 600, retry_stop=(STOP, "site_error"))
+    run(a.skip(job["id"]))
+    run(a.unskip(job["id"]))
+    assert r.status == "queued" and not r.site_gave_up and not r.retry_on_start and not r.retry_at
+    # (it runs, and stops on a block)
+    r.status, r.need, r.code = "needs_you", "stuck", "site_blocks"
+    r.reason = "Example Fab's site turned the desk's browser away (Forbidden)."
+    a._retry_later(r, "apply")
+    shown = r.public()
+    assert not shown["site_gave_up"] and not shown["retry_at"] and not shown["retry_on_start"], shown
+    assert r.reason.startswith("Example Fab's site turned the desk's browser away"), r.reason
+    entry = a._saved_queue()["jobs"][0]
+    assert "site_retry" not in entry, entry
+    a._save_queue()
+    b = Applier(srv, keep_queue=True)
+    b._restore_queue()
+    back = b.runs[job["id"]]
+    assert back.reason == pipeline.RESTART_BEGUN and not back.retry_at and not back.site_gave_up, back.reason
+    # (and the last card's own ways out: Carry on and Submit end it too)
+    for leave in ("resume", "enqueue"):
+        r = a.runs[job["id"]] = Run(job["id"], "Technician", "Example Fab", status="needs_you", need="stuck",
+                                    code="site_error", reason="x", started=True, site_gave_up=True, site_retries=3)
+        getattr(a, leave)(job["id"])
+        assert not r.site_gave_up, leave
+
+
+@pytest.mark.parametrize("stop", [dict(need="bot_check", code="bot_check"), dict(code="site_blocks"),
+                                  dict(code="try_later", no_retry=True)])
+def test_a_bot_check_or_block_during_an_automatic_try_never_shows_the_last_card_and_is_never_tried_again(
+        srv, job_apply_home, stop):
+    """A try by itself (the last one, and one before it) that meets a bot check, a block or a rate limit: its card is
+    that stop's, with no try to come, nothing kept for a restart, and nothing that a restart could try."""
+    job = srv.add_job(url="https://careers.example.com/fab/9", title="Technician", company="Example Fab")["job"]
+    for tries in (1, 2):
+        a = Applier(srv, keep_queue=True)
+        a._queue_owner = True
+        r = a.runs[job["id"]] = _stopped(site_retries=tries, retry_at=time.time() - 1, started=True,
+                                         refused_at=time.time() - 600, retry_stop=(STOP, "site_error"))
+        r.job_id = job["id"]
+        assert a._retry(r) and r.fresh_retry == "desk"
+        r.site_retries += 1  # (the try begins: _drive)
+        r.status, r.need, r.reason, r.no_retry = "needs_you", "stuck", "The page's own stop.", False
+        for k, v in stop.items():
+            setattr(r, k, v)
         a._retry_later(r, "apply")
-        assert not r.retry_at and not r.retry_on_start and not r.site_gave_up and r.reason == STOP, more
+        shown = r.public()
+        assert not (shown["site_gave_up"] or shown["retry_at"] or shown["retry_on_start"]), (tries, stop, shown)
+        assert r.reason == "The page's own stop." and "site_retry" not in a._saved_queue()["jobs"][0], (tries, stop)
+
+
+def test_the_third_try_comes_the_next_day_on_a_desk_left_running(monkeypatch):
+    """The review of B3 (2): a job waiting for "the next time it starts" was hidden on a desk left running (no count, no
+    alert). The third try goes RETRY_NEXT_DAY after the second or at the next start, whichever comes first; the card
+    says both. Failing, the last card (counted, alerted: no wait on it)."""
+    a = Applier(None)
+    a._log = lambda *_: None
+    r = _stopped(site_retries=2, refused_at=time.time() - 600)
+    before = time.time()
+    a._retry_later(r, "apply")
+    day = pipeline.RETRY_NEXT_DAY
+    assert r.retry_on_start and before + day - 1 < r.retry_at < time.time() + day
+    assert r.reason == (f"Example Fab's site had an error again. Nothing to do: the desk tries once more by itself "
+                        f"{pipeline._when(r.retry_at)}, or the next time it starts."), r.reason
+    shown = r.public()
+    assert shown["retry_at"] and shown["retry_on_start"]  # (waiting: not counted, not alerted: retry_at)
+    # due: queued as any try by itself, and failing, the last card
+    a.enqueue = lambda *_a, **_k: r  # (no tracker: the queue's part is test_the_restarts_own_pause_...'s)
+    assert a._retry(r) and not r.retry_at and not r.retry_on_start
+    r.site_retries, r.status, r.reason = 3, "needs_you", STOP
+    a._retry_later(r, "apply")
+    shown = r.public()
+    assert shown["site_gave_up"] and not shown["retry_at"] and not shown["retry_on_start"], shown
+    assert r.reason.startswith("Example Fab's site has refused 3 tries since "), r.reason
+    # the next day's try turned off: at the next start only, as before
+    monkeypatch.setenv("JOB_APPLY_RETRY_NEXT_DAY", "0")
+    r = _stopped(site_retries=2)
+    a._refusing.clear()  # (its employer's last card just now: the one test_one_employers_last_card_... is about)
+    a._retry_later(r, "apply")
+    assert r.retry_on_start and not r.retry_at and r.reason.endswith("tries again by itself the next time it starts.")
+
+
+def test_a_time_to_come_says_today_tomorrow_or_the_day():
+    now = time.time()
+    t = time.localtime(now)
+    noon = time.mktime((*t[:3], 12, 0, 0, 0, 0, -1))
+    assert pipeline._when(noon) == f"at {pipeline._clock(noon)}"
+    tomorrow = noon + 86400
+    assert pipeline._when(tomorrow) == f"tomorrow at {pipeline._clock(tomorrow)}"
+    later = noon + 3 * 86400
+    lt = time.localtime(later)
+    assert pipeline._when(later) == f"on {time.strftime('%b', lt)} {lt.tm_mday} at {pipeline._clock(later)}"
+
+
+def test_one_employers_last_card_ends_the_tries_at_its_other_jobs():
+    """The review of B3 (5): once one job at an employer has had every try refused, another there gets no try by itself:
+    its next refusal is its last card, which says so truthfully (not "refused 3 tries"). Another employer's goes on."""
+    a = Applier(None)
+    a._log = lambda *_: None
+    first = _stopped(site_retries=3, refused_at=time.time() - 600)
+    a._retry_later(first, "apply")
+    assert first.site_gave_up
+    other = _stopped(site_retries=0)
+    a._retry_later(other, "apply")
+    assert other.site_gave_up and not other.retry_at and other.reason == (
+        "Example Fab's site has refused the desk on another job too. It may be turning away the desk's browser. Apply "
+        "on their site in your own browser, or skip this job."), other.reason
+    assert other.public()["site_gave_up"]
+    elsewhere = _stopped(company="Example Litho")
+    a._retry_later(elsewhere, "apply")
+    assert elsewhere.retry_at and not elsewhere.site_gave_up
+
+
+def test_the_count_starts_again_when_a_try_gets_further_and_the_queue_file_says_no_more_than_is_so(srv, job_apply_home):
+    """The review of B3 (6): a try that got past the step the site refused, then stopped on a later one, isn't a
+    refusal: the count and its time start again there (each such try must get further, so it never goes round). A stop
+    of another kind ends the count. A queue file with more tries than the desk makes, or a first refusal 1970's or more
+    than 30 days old, isn't picked up."""
+    a = Applier(None)
+    a._log = lambda *_: None
+    r = _stopped(refused_at=time.time() - 7200)
+    r.pass_presses = 1
+    a._retry_later(r, "apply")  # (the first refusal, one press in: after Apply)
+    assert r.refused_depth == 1 and r.retry_at
+    r.site_retries, r.retry_at, r.reason, r.pass_presses = 1, 0.0, STOP, 1  # (a try, refused at the same step)
+    a._retry_later(r, "apply")
+    assert r.site_retries == 1 and r.refused_at < time.time() - 7000 and "had an error again" in r.reason
+    r.site_retries, r.retry_at, r.reason, r.pass_presses, r.paused_at = 2, 0.0, STOP, 4, time.time()  # (further in)
+    a._retry_later(r, "apply")
+    assert r.site_retries == 0 and r.refused_at > time.time() - 5 and r.refused_depth == 4, r.refused_at
+    assert r.retry_at and "had an error again" not in r.reason, r.reason  # (its first try's wait again)
+    r.status, r.code, r.need = "ready", "", ""  # (a try gets to the review page)
+    a._retry_later(r, "apply")
+    assert (r.site_retries, r.refused_at, r.refused_depth) == (0, 0.0, -1)
+
+    job = srv.add_job(url="https://careers.example.com/fab/9", title="Technician", company="Example Fab")["job"]
+    now = time.time()
+    for kept, picked in [({"tries": 999999, "since": now - 60, "code": "site_error"}, False),
+                         ({"tries": pipeline.SITE_RETRIES_KEPT, "since": now - 60, "code": "site_error"}, True),
+                         ({"tries": 3, "since": 0, "code": "site_error"}, False),
+                         ({"tries": 3, "since": now - 31 * 86400, "code": "site_error"}, False),
+                         ({"tries": 3, "since": now - 29 * 86400, "code": "site_error"}, True)]:
+        b = Applier(srv, keep_queue=True)
+        pipeline.queue_path().write_text(json.dumps({"paused": False, "since": now, "jobs": [
+            {"id": job["id"], "state": "waiting", "site_retry": kept}]}), encoding="utf-8")
+        b._restore_queue()
+        got = b.runs[job["id"]]
+        assert got.site_gave_up is picked and (got.reason == pipeline.RESTART_BEGUN) is not picked, (kept, got.reason)
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_an_email_steps_error_after_a_reload_is_never_tried_again(srv, monkeypatch, job_apply_home):
+    """The review of B3 (3): the email step's NEXT, then "Something went wrong. Please refresh" (reloaded), then a 502.
+    The lap between carried the email step's mark only one lap, so the 502 was tried again by itself, and each try
+    pressed NEXT on the email step again (another email). The mark lasts through laps that press nothing."""
+    monkeypatch.setattr(pipeline, "RETRY_AFTER", 2)
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    job = srv.add_job(url=fixture_url("site/email-step-refresh-then-502.html"), title="FSE",
+                      company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status == "needs_you" and r.job_id not in applier._slots, about=state(r))
+            await asyncio.sleep(3)  # (past when a try would have come)
+            return r, await r.page.evaluate("localStorage.getItem('nexts')")
+        finally:
+            await applier.stop()
+
+    r, nexts = run(go())
+    assert any("asked for the page to be refreshed" in line for line in r.log), r.log  # (the lap between)
+    assert (r.code, r.email_step, nexts) == ("site_error", True, "1"), (r.code, r.reason, nexts, r.log)
+    assert not r.retry_at and _TRYING not in r.log and not r.site_gave_up, r.log
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_a_block_that_says_try_again_later_is_a_block(srv, monkeypatch, job_apply_home):
+    """The review of B3 (4a): "Your request has been blocked. Please try again later." was read as the site's passing
+    trouble (try_later) and tried again by itself. It's the block it is (site_blocks): no try by itself."""
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    job = srv.add_job(url=fixture_url("site/blocked-try-later.html"), title="FSE", company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status == "needs_you" and r.job_id not in applier._slots, about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert r.code == "site_blocks" and not r.retry_at and not r.site_gave_up, (r.code, r.reason)
+    assert r.reason == ("Example Fab's site turned the desk's browser away (Your request has been blocked. Please try "
+                        "again later.). Open the posting in your own browser to apply there, or press Carry on to try "
+                        "again later."), r.reason
+
+
+class _Refusing(BaseHTTPRequestHandler):
+    """A posting page that says to try again later, with the HTTP status the test gives it."""
+
+    def __init__(self, *args, status: int = 200, **kwargs):
+        self.status = status
+        super().__init__(*args, **kwargs)
+
+    def do_GET(self):  # (http.server's name)
+        body = ("<!doctype html><html><head><meta charset='utf-8'><title>Careers</title></head><body>"
+                "<h2>Something went wrong. Please try again later.</h2></body></html>").encode("utf-8")
+        self.send_response(self.status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+@pytest.mark.parametrize("status", [200, 403, 429])
+def test_a_page_that_came_with_403_or_429_is_never_tried_again_whatever_it_says(srv, monkeypatch, job_apply_home,
+                                                                                 status):
+    """The review of B3 (4b): the desk never looked at a page's HTTP status. The same "try again later" page tried
+    again by itself when it came with 200, never when it came with 403 (turned away) or 429 (a limit)."""
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    site = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_Refusing, status=status))
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    job = srv.add_job(url=f"http://127.0.0.1:{site.server_address[1]}/job/7", title="FSE", company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status == "needs_you" and r.job_id not in applier._slots, about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    try:
+        r = run(go())
+    finally:
+        site.shutdown()
+        site.server_close()
+    assert r.code == "try_later", (r.code, r.reason)
+    if status == 200:
+        assert r.retry_at and not r.no_retry, r.log
+    else:
+        assert not r.retry_at and r.no_retry and not r.site_gave_up, (r.reason, r.log)
+        assert any(f"HTTP {status}" in line for line in r.log), r.log
