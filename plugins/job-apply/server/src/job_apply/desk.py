@@ -436,6 +436,7 @@ class Desk:
             r("/api/phone/{action}", self.phone_view, methods=["POST"]),
             r("/api/add", self.add_view, methods=["POST"]),
             r("/api/bank", self.bank_view, methods=["POST"]),
+            r("/api/sheet", self.sheet_view, methods=["POST"]),
             r("/api/area", self.area_view, methods=["POST"]),
             r("/api/employers/{action}", self.employers_view, methods=["POST"]),
             r("/api/profile/form", self.profile_form_view),
@@ -2168,6 +2169,65 @@ class Desk:
             sent.append(run.job_id)
         return sent
 
+    @staticmethod
+    def _settled(run: Any, q: dict[str, Any], kept: set[str]) -> bool:
+        """A question on a card the sheet's answers settle: answered by the person (for this application, remembered
+        just now, or an account form's), or an optional question of theirs (an ID at this employer) that a card's Fill
+        these in leaves empty too."""
+        if q.get("employer_id") and not q.get("required"):
+            return True
+        keys = {question_key(q.get("label") or ""), placed_key(q)}
+        return bool(keys & (set(run.once) | kept | set(run.account_answers)))
+
+    async def sheet_view(self, request: Request) -> Response:
+        """The Questions sheet's save ({"answers": [{job_id, label, value, remember}]}, one item for each job a
+        merged row fills): each job's items go through _take_answers as its own card's would, so nothing is remembered
+        that a card wouldn't remember. A job whose card is then fully answered goes on as if the person pressed Fill
+        these in on it; the others are checked by carry_on_answered. Answers {"ok", "sent", "carried", "notes",
+        "problems"}."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            self.applier.refuse_while_updating()
+            body = await self._body(request)
+            items = body.get("answers") or []
+            if not isinstance(items, list) or not all(
+                    isinstance(a, dict) and isinstance(a.get("job_id"), int) and not isinstance(a.get("job_id"), bool)
+                    and isinstance(a.get("label"), str) and isinstance(a.get("value"), str) for a in items):
+                raise ValueError("answers should be a list of jobs, questions and answers")
+        except (KeyError, ValueError) as e:
+            return self._bad(e)
+        by_job: dict[int, list[dict[str, Any]]] = {}
+        for a in items:
+            by_job.setdefault(a["job_id"], []).append({"label": a["label"], "value": a["value"],
+                                                       "remember": a.get("remember") is not False})
+        notes: list[str] = []
+        problems: list[str] = []
+        sent: list[int] = []
+        gone = "That job isn't waiting for answers any more."
+        for job_id, given in by_job.items():
+            run = self.applier.runs.get(job_id)
+            on_card = {k for q in (run.questions if run is not None else []) for k in
+                       (question_key(q.get("label") or ""), placed_key(q))}
+            if run is None or run.status != "needs_you" or run.need != "questions" \
+                    or any(question_key(a["label"]) not in on_card for a in given):
+                if gone not in problems:
+                    problems.append(gone)
+                continue
+            kept: set[str] = set()
+            try:
+                note = self._take_answers(run, given, kept)
+            except ValueError as e:
+                problems.append(str(e))
+                continue
+            if note:
+                notes.append(note)
+            if run.questions and all(self._settled(run, q, kept) for q in run.questions):
+                self._go_on(run, {question_key(a["label"]) for a in given if a["value"] != ""}, pressed=True)
+                sent.append(job_id)
+        carried = self.carry_on_answered()
+        return JSONResponse({"ok": True, "sent": sent, "carried": carried, "notes": notes, "problems": problems})
+
     def _keep_left_empty(self, run: Any, label: str) -> str | None:
         """An optional question of the person's own on a questions card (their ID at this employer: "employer_id") left
         empty with its Remember ticked and Fill these in pressed, the person's own choice: kept so in answers.yaml (an
@@ -2212,6 +2272,15 @@ class Desk:
                tracker_problem: str | None) -> dict[str, Any]:
         settings = prof.settings
         runs = {jid: r.public() for jid, r in self.applier.runs.items()}
+        for asked_job, mine in runs.items():
+            if mine.get("need") == "questions" and mine.get("questions"):
+                # (the Questions sheet: the key a question shares with other jobs' that one answer may fill, and
+                # whether the person has answered it for this application. On public()'s copies: never the answer)
+                answered = set(self.applier.runs[asked_job].once)
+                mine["questions"] = [
+                    {**q, "sheet": similar.sheet_key(q, mine.get("company") or ""),
+                     **({"given": True} if {question_key(q.get("label") or ""), placed_key(q)} & answered else {})}
+                    for q in mine["questions"]]
         for waiting, shown in runs.items():  # (a job whose emailed code Claude is looking for in the person's Gmail)
             shown["mail_wait"], shown["mail_said"] = self.applier.mail_wait(self.applier.runs[waiting])
             shown["gmail"] = self.applier.gmail_looking(waiting)

@@ -34,6 +34,7 @@ from .autofill import (
     _employer_key,
     _notice_of_consent,
     _this_employers_names,
+    asks_citizenship_status,
     clean_label,
     norm,
 )
@@ -270,6 +271,49 @@ def may_ask(q: dict[str, Any], company: str, personal: Personal | None = None) -
         return False
     personal = personal if personal is not None else Personal.of(_profile())
     return not (personal.holds(label) or any(personal.holds(c) for c in choices))
+
+
+def _banked(label: str) -> bool:
+    """Is this one of the common questions (data/question_bank.yaml), whose answer is the person's own everywhere?"""
+    try:
+        said = " ".join(label.split())
+        return any(re.search(e["match"], said, re.I) for e in config.question_bank())
+    except (re.error, KeyError, TypeError, OSError, ValueError):
+        return False
+
+
+def sheet_key(q: dict[str, Any], company: str) -> str | None:
+    """The key two jobs' questions share when one answer may fill both (the Questions sheet), or None: the question is
+    shown for its job alone. Same words and same choices (case and spacing apart) only; no model is asked. None for an
+    empty label or one of a box's own ("a | b"), an account form's, an ID or one of the person's own details, one the
+    card answers by its box (an error, a left-empty ID, a date's part, a group of ticks), and every kind that is never
+    carried from one employer to another: an ID, a security question, a consent or notice, self-identification, pay, a
+    criminal record or background check, a citizenship status, one that points at the page's other words, and one
+    about this employer (its words or a choice name it)."""
+    label = str(q.get("label") or "")
+    if not label.strip() or " | " in label:
+        return None
+    if any(q.get(k) for k in ("account", "about", "own_id", "id_unsure", "employer_id", "left_here", "unmatched",
+                              "error")):
+        return None
+    if q.get("kind") == "checkbox_group":
+        return None
+    if q.get("role") == "spinbutton" and _DATE_PART.match(str(q.get("sublabel") or "")):
+        return None
+    if asks_citizenship_status(label):
+        return None
+    # (a question about the employer's own details, or pointing at the page's other words, is never merged: except a
+    # common question, whose answer the question bank holds to be the person's own at every employer, "How did you
+    # hear about us?": its "us" is no question about the employer. Never one of the rest below)
+    if not _fit(label) and not (_banked(label) and not (_asks_an_id(label) or _security(label) or _consent(label)
+                                                         or sensitive(label))):
+        return None
+    choices = choices_of(q)
+    names = _this_employers_names({"company": company})
+    if _names(label, names) or any(_names(c, names) for c in choices):
+        return None
+    family = "choice" if choices else "text"
+    return "\x00".join([question_key(label), family, "|".join(sorted(_own(c) for c in choices))])
 
 
 @dataclass(frozen=True)

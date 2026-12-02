@@ -1654,6 +1654,18 @@ body.stopped > :not(#stopped) { display: none; }
     </div>
   </form>
 </dialog>
+<!-- the Questions sheet: every question the waiting jobs ask, one row for each one answer may fill in more than one job
+     (/api/sheet) -->
+<dialog id="qsheet" aria-labelledby="qsheet-h">
+  <h2 id="qsheet-h">Questions</h2>
+  <p class="small" id="qsheet-line"></p>
+  <div id="qsheet-rows"></div>
+  <p id="qsheet-none" hidden>Nothing left to answer.</p>
+  <div class="actions" style="margin-top: 16px">
+    <button class="primary" id="qsheet-save" data-act="sheet-save">Save answers</button>
+    <button data-act="sheet-close">Close</button>
+  </div>
+</dialog>
 <!-- this week: what the desk's history (~/.job-apply/runs.jsonl) says of the last 7 days -->
 <dialog id="week" aria-labelledby="week-h">
   <h2 id="week-h">This week</h2>
@@ -4098,6 +4110,72 @@ function passArrive(r) {
     api(`/api/job/${r.job_id}/show`, {}).catch((e) => { if (e.status !== 409) toast(e.message); });
   }
 }
+// The Questions sheet: the questions of the jobs waiting on questions, in Needs you's order, one row for each key
+// (`sheet`, from the desk: the same words and choices at more than one job) and one for each question that is its job's
+// alone. A question the person answered for its application (`given`) is left out. Each row is drawn by question(), with
+// who asks it under the label; what's typed survives a refresh (patch). Save answers sends each row with a value, a
+// merged row as one item for each job in it, each with that job's own words
+function sheetRows(needs) {
+  const rows = [], by = new Map();
+  let jobs = 0;
+  for (const r of needs.filter((x) => x.need === "questions" && x.status === "needs_you")) {
+    const qs = r.questions || [];
+    const repeated = new Set(qs.map((q) => q.label).filter((l, i, all) => all.indexOf(l) !== i));
+    let any = false;
+    qs.forEach((q) => {
+      if (q.given) return;
+      any = true;
+      const merged = q.sheet && !repeated.has(q.label);
+      if (merged && by.has(q.sheet)) { by.get(q.sheet).jobs.push({job: r.job_id, company: r.company, label: q.label}); return; }
+      const row = {key: merged ? `s:${q.sheet}` : `j:${r.job_id}:${q.label}:${q.section || ""}:${q.sublabel || ""}`, q, merged: !!merged,
+        first: r, jobs: [{job: r.job_id, company: r.company, label: q.label}]};
+      if (merged) by.set(q.sheet, row);
+      rows.push(row);
+    });
+    if (any) jobs += 1;
+  }
+  return {rows, jobs};
+}
+function askedBy(names) {
+  const uniq = [...new Set(names.map((n) => n || "another employer"))];
+  if (uniq.length <= 2) return `Asked by ${uniq.length === 2 ? `${uniq[0]} and ${uniq[1]}` : uniq[0]}`;
+  return `Asked by ${uniq[0]}, ${uniq[1]} and ${uniq.length - 2} more`;
+}
+function renderSheet(needs) {
+  const {rows, jobs} = sheetRows(needs || homeLists().needs);
+  $("qsheet-line").textContent = rows.length
+    ? `${rows.length} ${rows.length === 1 ? "question" : "questions"} from ${jobs} ${jobs === 1 ? "job" : "jobs"}. One answer fills every job that asks it.` : "";
+  $("qsheet-none").hidden = rows.length > 0;
+  $("qsheet-save").hidden = !rows.length;
+  patch($("qsheet-rows"), rows.map((row, i) => {
+    const asked = `<span class="small">${esc(askedBy(row.jobs.map((j) => j.company)))}</span>`;
+    // (an unmerged row is drawn as its card draws it; a merged one has no account, ID or box of its own to ask)
+    const html = question(row.first.job_id, row.q, `s${i}`, false, row.merged ? "" : row.first.company);
+    const at = html.search(/<(input|select)\b/);  // (under the label's words, above the box)
+    const drawn = at >= 0 ? html.slice(0, at) + asked + html.slice(at) : html + asked;
+    return {key: row.key, html: `<div class="sheet-row" data-members="${esc(JSON.stringify(row.jobs.map((j) => ({job_id: j.job, label: j.label}))))}">${drawn}</div>`};
+  }));
+}
+function sheetSave() {
+  const items = [];
+  for (const row of $("qsheet-rows").querySelectorAll(".sheet-row")) {
+    const el = row.querySelector("[data-q]");
+    if (!el || !el.value.trim()) continue;  // (an empty row isn't sent)
+    const remember = row.querySelector("[data-remember]")?.checked ?? !el.dataset.q.includes(" | ");
+    const members = JSON.parse(row.dataset.members);
+    // (an unmerged row's box sends its own key, as its card does: "section | label | sub-label" for a repeated label)
+    for (const m of members) items.push({job_id: m.job_id, label: members.length === 1 ? el.dataset.q : m.label, value: el.value, remember});
+  }
+  if (!items.length) { alert("Answer at least one question first."); return; }
+  act(async () => {
+    const out = await api("/api/sheet", {answers: items});
+    const n = (out.sent || []).length;
+    const said = n ? `Saved. ${n === 1 ? "1 job carries on now." : `${n} jobs carry on now.`}` : "Saved.";
+    toast(`${said}${(out.carried || []).length ? " " + carriedWords(out) : ""}`);
+    for (const note of [...(out.notes || []), ...(out.problems || [])]) alert(note);
+  });
+}
+
 // the headers: Needs you's Go through them (two or more), or the pass's words with Next and Stop; Ready to submit's
 // Review them, the existing review round (two or more, while it isn't on)
 function renderPass(needs, done) {
@@ -4105,8 +4183,10 @@ function renderPass(needs, done) {
   const html = passOn ? `<span class="said" id="pass-said">Going through them · ${left} left</span>
       <button class="btn sm" data-act="pass-next" title="Leave this one for later">Next</button>
       <button class="btn sm" data-act="pass-stop">Stop</button>`
-    : needs.length >= 2 ? `<button class="btn primary sm" data-act="pass-start">Go through them<svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg></button>` : "";
+    : needs.length >= 2 ? `${needs.filter((r) => r.need === "questions" && r.status === "needs_you").length >= 2
+        ? `<button class="btn sm" data-act="sheet-open">Answer them all</button> ` : ""}<button class="btn primary sm" data-act="pass-start">Go through them<svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg></button>` : "";
   if ($("needs-pass").dataset.html !== html) { $("needs-pass").innerHTML = html; $("needs-pass").dataset.html = html; }
+  if ($("qsheet").open) renderSheet(needs);
   const review = done.length >= 2 && !reviewRound ? `<button class="btn sm" data-act="review-round">Review them</button>` : "";
   if ($("done-pass").dataset.html !== review) { $("done-pass").innerHTML = review; $("done-pass").dataset.html = review; }
 }
@@ -5374,6 +5454,9 @@ document.addEventListener("click", (e) => {
   if (a === "report-close") $("report").close();
   if (a === "week") act(async () => { renderWeek(await api("/api/history?days=7")); if (!$("week").open) $("week").showModal(); }, false);
   if (a === "week-close") $("week").close();
+  if (a === "sheet-open") { renderSheet(); if (!$("qsheet").open) $("qsheet").showModal(); }
+  if (a === "sheet-save") sheetSave();
+  if (a === "sheet-close") $("qsheet").close();
   if (a === "safety") act(async () => { renderSafety(await api("/api/safety")); if (!$("safety").open) $("safety").showModal(); }, false);
   if (a === "safety-close") $("safety").close();
   // (the blue note about accounts: Make my accounts kept on, said in the profile, so the note is done)
