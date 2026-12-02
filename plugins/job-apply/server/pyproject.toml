@@ -32,6 +32,9 @@ packages = ["src/job_apply"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A test still running after 5 minutes has every thread's stack written to the log (it isn't stopped): a hang
+# that ends a CI part at its time limit then names its test.
+faulthandler_timeout = 300
 
 # Lint for bugs, not style: `uv run ruff check .` (never `ruff format`: the code keeps its own layout).
 [tool.ruff]
