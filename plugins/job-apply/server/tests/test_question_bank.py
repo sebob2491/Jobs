@@ -67,7 +67,65 @@ def test_each_common_question_covers_the_wordings_employers_asked(bank_id, label
     assert hits == [bank_id], (label, hits)
 
 
-@pytest.mark.parametrize("label", config.NOT_BANK_LABELS)
+@pytest.mark.parametrize("label", [
+    "Start Date",  # a past job's
+    "Have you received notice from any government agency in the last 18 months?",
+    # the review of Oct 15: another question about a background check, not consent to one; a count of 18, not an age
+    "Have you ever refused to consent to a background check?",
+    "Have you ever declined to agree to a background check?",
+    "Do you have 18 years of experience?",
+    "Have you completed at least 18 credits?",
+    "Over the past 18 months, have you worked for a competitor?",
+    "If under age 18, can you furnish a work permit?",
+    "Employment Type",  # a past job's
+    "Current/Last drawn monthly basic salary",
+    "Do you require relocation assistance?",
+    "Were you referred by a current Carvana or ADESA employee?",
+    "Have you ever been employed by APS?",
+    "Do you have any relatives employed by this organization?",
+    "SMS Consent - I consent to Swift Transportation contacting me via text message",
+    "Use of your profile: please select Yes if you wish your profile to be kept in our global talent community",
+    # the review's (0.3.118): another question that shares words with one of the bank's
+    "Were you ever discharged from the military?",
+    "Have you ever been dismissed from school?",
+    "Are you able to work at least 16 hours?",
+    "Which shift did you work?",
+    # (run 177's, the new entries') a count that's no age, a degree program gone by, a job's own requirement
+    "Do you have at least 21 credits of college coursework?",
+    "Are you willing to work 16 hour shifts?",
+    "Have you ever been enrolled in a degree program?",
+    "Were you enrolled in college in the past year?",
+    "Are you willing to perform the job functions listed in the description?",
+    # (the review of 0.3.244) an age range, an age and something more, a weight, a vehicle's, someone else's; and being
+    # enrolled now, never a common question (a degree's level or major, "or graduated": the person's each time)
+    "Are you at least 18 but not yet 21?",
+    "Are you between 16 and 21 years of age?",
+    "Are you aged 16 to 17?",
+    "Are you aged 16-17?",
+    "Do you hold a CDL and are at least 21 years of age?",
+    "Are you able to lift at least 16 lbs?",
+    "Is your vehicle at least 16 years old?",
+    "Are all drivers in your household at least 21 years old?",
+    "Are you NOT 21 years of age or older?",
+    "Are you currently enrolled in an accredited degree program (Bachelor's, Master's or PhD)?",
+    "Are you currently enrolled in a Master's degree program in Engineering?",
+    "Are you currently enrolled in a degree program or have you graduated in the last 12 months?",
+    "Is your dependent currently enrolled in college?",
+    "Referral source name",
+    "How did you hear about us? (If employee referral, please provide their name)",
+    "Willing to relocate with relocation assistance?",
+    # another employer's own (a competitor of this one), or whether they'd sign one: not whether they're bound by one
+    "Do you currently work for a competitor of Example Corp and/or are you subject to any post-employment "
+    "restrictions, such as a noncompete?",
+    "Are you willing to sign a non-compete agreement?",
+    "If hired, will you agree to sign a non-disclosure and non-solicitation agreement?",
+    "Do you agree to the terms of our confidentiality agreement?",
+    # a consent to an agreement of the employer's (the review's): the person's each time, never their non-compete answer
+    "Do you agree to the arbitration agreement, which prohibits class action lawsuits?",
+    "I have read and agree to the confidentiality agreement that restricts use of company data.",
+    "Do you acknowledge the employment agreement restricts outside employment?",
+    "I acknowledge that I may be asked to sign a non-compete agreement.",
+])
 def test_no_common_question_takes_one_that_isnt_the_persons_alone(label):
     """A past job's dates and type, the employer's own (worked there, relatives, a referral), a consent: never the
     bank's (each employer's or job's own, or the person's every time)."""

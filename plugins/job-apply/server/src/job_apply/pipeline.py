@@ -8883,7 +8883,8 @@ def _employer_mail_domains(company: str, hosts: set[str], own: str = "") -> set[
     its code from the employer's own (careers.bdo.com, recruitment.americanexpress.com, us.gt.com: run 49, where each
     waited out a code the inbox had). The entry is the job's employer by name, or by searching the job's own site
     where no other employer on the lists searches it too (Nikon's, UCT's and Desert Financial's UKG Pro is one
-    site: the review). Never a mail service's domain, nor the person's own address's (`own`)."""
+    site: the review). Never a mail service's domain, nor the person's own address's (`own`). Read from the person's
+    own employers and the lists that came with this version, never a list-updates pack's (datapack.py)."""
     def named(value: Any) -> list[str]:  # the addresses an entry names, its search's too
         if isinstance(value, str):
             return [value]
@@ -8896,7 +8897,7 @@ def _employer_mail_domains(company: str, hosts: set[str], own: str = "") -> set[
 
     try:  # (an entry of the person's written oddly: the job site's and its system's domains still)
         entries = [(c, {host(s) for s in named([c.get("careers_url"), c.get("search")])} - {""})
-                   for c in every_employer()]
+                   for c in every_employer(shipped=True)]  # (never a list-updates pack's: it adds no sender)
         claimed: dict[str, set[str]] = {}
         for c, theirs in entries:
             for h in theirs:
