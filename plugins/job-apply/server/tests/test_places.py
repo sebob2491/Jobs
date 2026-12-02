@@ -248,7 +248,7 @@ def test_roads_and_schools_still_arent_towns():
 def test_lookups_are_quick():
     import time
 
-    places.national.cache_clear()
+    places._national.cache_clear()
     start = time.perf_counter()
     assert len(places.national()) > 30000
     assert time.perf_counter() - start < 1.5

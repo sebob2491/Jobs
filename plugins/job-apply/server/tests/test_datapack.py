@@ -124,6 +124,7 @@ def install(archive: bytes) -> None:
     target.mkdir(parents=True)
     (target / datapack.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
     for name, data in files.items():
+        (target / name).parent.mkdir(exist_ok=True)
         (target / name).write_bytes(data)
     (datapack.folder() / "current.json").write_text(
         json.dumps({"version": manifest["version"], "archive_sha256": hashlib.sha256(archive).hexdigest()}),
@@ -538,7 +539,9 @@ def test_never_submit_always_reads_the_shipped_files(monkeypatch):
 
 def test_a_file_that_isnt_a_packs_is_always_the_shipped_one():
     install(_pack())
-    assert config.data_file("question_bank.yaml") == config.PLUGIN_ROOT / "data" / "question_bank.yaml"
+    assert config.data_file("question_bank.yaml") == config.PLUGIN_ROOT / "data" / "question_bank.yaml"  # (not in it)
+    assert config.data_file("lists/semiconductor-az.yaml") == (
+        config.PLUGIN_ROOT / "data" / "lists/semiconductor-az.yaml")
     assert config.data_file("../profile.yaml") == config.PLUGIN_ROOT / "data" / "../profile.yaml"
 
 
@@ -687,7 +690,7 @@ def test_the_shipped_handled_list_passes_the_schema():
 
 
 def test_the_pack_files_and_folder_are_the_same_in_config_and_datapack():
-    assert datapack.FILES == config.PACK_FILES == ("desk_handled.yaml",) and datapack.FOLDER == config.PACK_FOLDER
+    assert datapack.FILES is config.pack_member and datapack.FOLDER == config.PACK_FOLDER
     assert datapack.FORMAT == 1 and re.fullmatch(r"\d+\.\d+\.\d+", datapack.MIN_PLUGIN)
 
 
@@ -699,7 +702,7 @@ def test_the_workflow_builds_read_only_and_publishes_in_a_job_that_runs_no_repos
     assert len(re.findall(r"--latest=false", text)) == 2  # (on create and on edit)
     assert 'case "$latest" in' in text and "releases/latest" in text
     paths = flow[True]["push"]["paths"]  # ("on" reads as True)
-    assert flow[True]["push"]["branches"] == ["main"] and "plugins/job-apply/data/desk_handled.yaml" in paths
+    assert flow[True]["push"]["branches"] == ["main"] and "plugins/job-apply/data/**" in paths
     assert flow["permissions"] == {"contents": "read"}
     assert flow["concurrency"]["cancel-in-progress"] is False
     jobs = flow["jobs"]
@@ -862,3 +865,415 @@ def test_each_structural_check_refuses_for_its_own_reason():
     assert _reason(_built(files=files, manifest=wrong)) == "manifest files"
     wrong["files"] = {HANDLED: "z" * 64}
     assert _reason(_built(files=files, manifest=wrong)) == "manifest file hash"
+
+
+# ============================================================ E1b: the employer lists, the common questions, the towns
+DATA = REPO_ROOT / "plugins" / "job-apply" / "data"
+AT = "@"  # (written apart: no address-shaped text in the source, tests/test_no_personal_data.py)
+GOOD = {"name": "Example Board Works", "careers_url": "https://boards.greenhouse.io/exampleboard", "ats": "greenhouse",
+        "confidence": "low", "search": {"greenhouse": "exampleboard"}}
+
+
+class _Plain(yaml.SafeDumper):
+    def ignore_aliases(self, data):  # (the same dict twice is written out twice: the desk refuses a file with an alias)
+        return True
+
+
+def _dump(value) -> bytes:
+    return yaml.dump(value, Dumper=_Plain, sort_keys=False, allow_unicode=True).encode("utf-8")
+
+
+def _shipped_yaml(name: str):
+    return yaml.safe_load((DATA / name).read_text(encoding="utf-8"))
+
+
+def _of(files: dict[str, bytes], day="2026-12-03") -> bytes:
+    return datapack.pack_bytes(files, sha="a" * 40, time=_epoch(day), plugin=HOME_VERSION)
+
+
+def _list_pack(*entries, name="lists/tucson.yaml") -> bytes:
+    return _of({name: _dump({"companies": list(entries)})})
+
+
+def _refused(archive: bytes) -> str:
+    with pytest.raises(datapack.PackRefused) as caught:
+        datapack.validate(archive, HOME_VERSION)
+    return str(caught.value)
+
+
+def _all_data() -> dict[str, bytes]:
+    names = [*config.PACK_FIXED, *sorted(f"lists/{p.name}" for p in (DATA / "lists").glob("*.yaml"))]
+    return {n: (DATA / n).read_bytes() for n in names}
+
+
+def test_the_names_a_pack_may_hold_are_one_check_in_config():
+    for name in ("desk_handled.yaml", "companies.yaml", "question_bank.yaml", "places.yaml", "lists/tucson.yaml",
+                 "lists/phoenix-metro.yaml", "lists/a.yaml", "lists/" + "a" * 40 + ".yaml"):
+        assert config.pack_member(name), name
+    for name in ("lists/semiconductor-az.yaml", "lists/Tucson.yaml", "lists/-x.yaml", "lists/a.yml", "lists/.yaml",
+                 "lists/" + "a" * 41 + ".yaml", "lists/a/b.yaml", "lists/../companies.yaml", "/lists/a.yaml",
+                 "lists\\a.yaml", "never.py", "profile.yaml", "templates/profile.example.yaml", "lists/a.yaml\n", "",
+                 None, 7):
+        assert not config.pack_member(name), name
+    built = _of({"places.yaml": b"x", "lists/b.yaml": b"x", "lists/a.yaml": b"x", "companies.yaml": b"x"})
+    with zipfile.ZipFile(io.BytesIO(built)) as zf:  # (the fixed files in their order, then the lists by name)
+        assert [i.filename for i in zf.infolist()] == ["manifest.json", "companies.yaml", "places.yaml",
+                                                       "lists/a.yaml", "lists/b.yaml"]
+
+
+# ------------------------------------------------------------------ the employer lists
+def test_a_pack_with_new_lists_is_used_and_the_shipped_lists_stay(job_apply_home):
+    from job_apply import search
+
+    semiconductor = _shipped_yaml("companies.yaml")
+    semiconductor["companies"][0]["name"] = "Example Chip Works"
+    tucson = {**GOOD, "name": "Tucson Example Board"}
+    install(_of({"companies.yaml": _dump(semiconductor), "lists/tucson.yaml": _dump({"companies": [tucson]})}))
+    lists = search.employer_lists()
+    assert list(lists) == ["semiconductor-az", "las-vegas", "phoenix-metro", "tucson"]
+    folder = datapack.folder() / "2026.1203.153012"
+    assert lists["semiconductor-az"] == folder / "companies.yaml"
+    assert lists["tucson"] == folder / "lists" / "tucson.yaml"
+    # (the pack holds no las-vegas: the shipped one stays)
+    assert lists["las-vegas"] == config.PLUGIN_ROOT / "data" / "lists" / "las-vegas.yaml"
+    assert lists["phoenix-metro"] == config.PLUGIN_ROOT / "data" / "lists" / "phoenix-metro.yaml"
+    assert search.load_companies()[0]["name"] == "Example Chip Works"
+    own = {"lists": ["tucson"], "companies": [{"name": "My Own Employer", "careers_url": "https://example.com/jobs"}]}
+    (config.home() / "companies.yaml").write_text(yaml.safe_dump(own), encoding="utf-8")
+    names = [c["name"] for c in search.load_companies()]
+    assert names == ["My Own Employer", "Tucson Example Board"]  # (theirs first, then the list's)
+    # a shipped list is never taken away by a pack: a person's own file naming one still searches it
+    (config.home() / "companies.yaml").write_text(yaml.safe_dump({"lists": ["phoenix-metro"], "companies": []}),
+                                                  encoding="utf-8")
+    assert len(search.load_companies()) > 30
+
+
+def test_a_list_entry_outside_its_schema_refuses_the_pack():
+    def with_(**over):
+        return {**GOOD, **over}
+
+    deep = {"a": {"b": {"c": {"d": 1}}}}
+    bad = {
+        "password_site": with_(password_site="workday"), "domains": with_(domains=["x.com"]),
+        "ats_domains": with_(ats_domains=["x.com"]), "http": with_(careers_url="http://boards.greenhouse.io/x"),
+        "two kinds": with_(search={"greenhouse": "x", "lever": "y"}), "unknown kind": with_(search={"nosuchkind": "x"}),
+        "no kind": with_(search={}), "4 deep": with_(search={"greenhouse": deep}),
+        "301 characters": with_(search={"greenhouse": "x" * 301}),
+        "both": with_(no_search="no way to search"), "no name": {k: v for k, v in GOOD.items() if k != "name"},
+        "one letter": with_(name="X"), "two letters and a digit": with_(name="E1"),
+        "81 characters": with_(name="a" * 81), "control character": with_(name="Example​Board"),
+        "unknown system": with_(ats="skynet"), "unknown confidence": with_(confidence="sure"),
+        "url over 300": with_(careers_url="https://boards.greenhouse.io/" + "a" * 300),
+        "list too long": with_(search={"greenhouse": list(range(21))}),
+        "mapping too big": with_(search={"greenhouse": {f"k{i}": 1 for i in range(11)}}),
+        "key with a space": with_(search={"greenhouse": {"a b": 1}}), "empty value": with_(search={"greenhouse": None}),
+        "nan": with_(search={"greenhouse": {"a": float("nan")}}),
+        "az_sites over 200": with_(az_sites="x" * 201), "nothing to say about search": {
+            k: v for k, v in GOOD.items() if k != "search"},
+    }
+    for why, entry in bad.items():
+        assert _refused(_list_pack(entry)), why
+    assert _refused(_list_pack(GOOD, with_(name="EXAMPLE board works"))) == "an employer is listed twice"
+    assert "other keys" in _refused(_of({"lists/tucson.yaml": _dump({"companies": [GOOD], "lists": ["x"]})}))
+    assert "wrong number" in _refused(_of({"lists/tucson.yaml": _dump({"companies": []})}))
+    assert "wrong number" in _refused(_list_pack(*[with_(name=f"Example Board {chr(97 + i % 26)}{i}x")
+                                                   for i in range(401)]))
+    three = with_(name="Second Example Board", search={"greenhouse": {"a": {"b": {"c": 1}}}})
+    datapack.validate(_list_pack(GOOD, three), HOME_VERSION)
+
+
+@pytest.mark.parametrize("host", ["careers.newco.com", "evil.wd1.myworkdayjobs.com", "x.icims.com",
+                                  "myhiring.evil.example", "10.0.0.1", "localhost", "a.local", "a.internal",
+                                  "www.linkedin.com", "jobs.example.test", "x.arpa", "2130706433",
+                                  "x.wd1.myworkday.com"])
+def test_a_pack_never_names_a_new_own_site_or_a_new_host_where_a_password_goes(host):
+    """Not as an employer's own address, and not in a search either (where a request's host is made from the text)."""
+    careers = {"name": "Newco Example", "careers_url": f"https://{host}/jobs", "ats": "custom", "confidence": "low",
+               "no_search": "none"}
+    assert _refused(_list_pack(careers))
+    for search in ({"jibe": host}, {"workday": f"https://{host}/External"}, {"eightfold": {"host": host}},
+                   {"greenhouse": [f"//{host}/x"]}):
+        entry = {**GOOD, "search": search}
+        assert _refused(_list_pack(entry)), (host, search)
+
+
+@pytest.mark.parametrize("address", ["https://boards.greenhouse.io" + AT + "evil.com/x", "https://boards.greenhouse.io:8443/x",
+                                     "HTTPS://boards.greenhouse.io/x", "ftp://boards.greenhouse.io/x",
+                                     "https://boards.greenhouse.io\\" + AT + "evil.com/", "https://boards.greenhouse.io./x",
+                                     "https://[::1]/x", "https://boards.greenhouse.io.evil.com/x",
+                                     "https://evil.com/boards.greenhouse.io"])
+def test_an_address_with_a_user_name_a_port_or_a_look_alike_host_is_refused(address):
+    entry = {**GOOD, "careers_url": address}
+    assert _refused(_list_pack(entry))
+    assert _refused(_list_pack({**GOOD, "search": {"greenhouse": address}}))
+
+
+def test_a_new_employer_on_a_shared_system_without_a_password_is_taken():
+    datapack.validate(_list_pack(GOOD), HOME_VERSION)
+    lever = {"name": "Example Lever Works", "careers_url": "https://jobs.lever.co/exampleco", "ats": "lever",
+             "confidence": "low", "search": {"lever": "exampleco"}}
+    smart = {"name": "Example Smart Works", "careers_url": "https://careers.smartrecruiters.com/ExampleCo",
+             "ats": "smartrecruiters", "confidence": "high", "search": {"smartrecruiters": "ExampleCo"},
+             "az_sites": "Tucson"}
+    oracle = {"name": "Example Oracle Works", "careers_url": "https://abcd.fa.us2.oraclecloud.com/hcmUI/x",
+              "ats": "oracle_hcm", "confidence": "low", "search": {"oracle": {"host": "abcd.fa.us2.oraclecloud.com",
+                                                                          "site": "CX_1"}}}
+    datapack.validate(_list_pack(lever, smart, oracle), HOME_VERSION)
+    # (and an employer's own site the installed lists name already: its host is theirs)
+    fab = next(c for c in _shipped_yaml("companies.yaml")["companies"] if c["name"] == "Lam Research")
+    datapack.validate(_list_pack({**fab, "name": "Lam Research Tucson"}), HOME_VERSION)
+
+
+def test_a_pack_never_adds_a_mail_domain_an_alias_or_a_related_name():
+    from job_apply.search import every_employer  # noqa: F401  (the lists these names come from)
+
+    lists = {n: _shipped_yaml(n) for n in ("companies.yaml", "lists/phoenix-metro.yaml", "lists/las-vegas.yaml")}
+
+    def change(file, who, **over):
+        data = _shipped_yaml(file)
+        entry = next(c for c in data["companies"] if c["name"] == who)
+        for key, value in over.items():
+            entry[key] = entry.get(key, []) + value
+        return _of({file: _dump(data)})
+
+    phoenix = "lists/phoenix-metro.yaml"
+    assert "mail domain" in _refused(change(phoenix, "Grant Thornton", mail_domains=["gt-mail.example.com"]))
+    assert "alias" in _refused(change(phoenix, "Arizona Public Service", aliases=["Pinnacle West"]))
+    assert "related" in _refused(change(phoenix, "Arizona Public Service", related=["Some Parent Co"]))
+    assert "mail domain" in _refused(change("companies.yaml", "Applied Materials", mail_domains=["amat.com"]))
+    # a new employer has none to name
+    for key, value in (("mail_domains", ["example.com"]), ("aliases", ["Example"]), ("related", ["Example Parent"])):
+        assert _refused(_list_pack({**GOOD, key: value}))
+    assert _refused(_list_pack({**GOOD, "aliases": "Example"}))
+    # the same ones as shipped (any case, spaces) are taken, and the shipped lists as a whole
+    data = _shipped_yaml("lists/phoenix-metro.yaml")
+    entry = next(c for c in data["companies"] if c["name"] == "Grant Thornton")
+    entry["mail_domains"] = [d.upper() + " " for d in entry["mail_domains"]]
+    datapack.validate(_of({"lists/phoenix-metro.yaml": _dump(data)}), HOME_VERSION)
+    assert lists  # (read)
+
+
+# ------------------------------------------------------------------ the common questions
+def _bank_with(change=None, add=None, drop=None) -> bytes:
+    bank = _shipped_yaml("question_bank.yaml")
+    entries = [q for q in bank["questions"] if q["id"] != drop]
+    for q in entries:
+        if change and q["id"] == change[0]:
+            q.update(change[1])
+    bank["questions"] = entries + ([add] if add else [])
+    return _of({"question_bank.yaml": _dump(bank)})
+
+
+def test_an_installed_common_questions_pattern_kind_or_choices_never_change():
+    assert "pattern, kind or choices" in _refused(_bank_with(("heard_about", {"match": "how did you hear"})))
+    assert "pattern, kind or choices" in _refused(_bank_with(("heard_about", {"kind": "text", "choices": None}))
+                                                  if False else _bank_with(("heard_about", {"choices": ["Indeed"]})))
+    assert "pattern, kind or choices" in _refused(_bank_with(("desired_pay", {"kind": "choice", "choices": ["x"]})))
+    assert "missing" in _refused(_bank_with(drop="heard_about"))
+    # ask, example and seen may change (the example still matching its pattern)
+    datapack.validate(_bank_with(("heard_about", {"ask": "Where did you hear of jobs there?",
+                                                  "example": "How did you hear about this job?", "seen": 99})),
+                      HOME_VERSION)
+    colour = _bank_with(("heard_about", {"example": "What is your favourite colour?"}))
+    assert "doesn't match its example" in _refused(colour)
+    datapack.validate(_bank_with(), HOME_VERSION)
+
+
+NEW = {"id": "own_car", "example": "Do you have reliable transportation to get to work?",
+       "ask": "Do you have a way to get to work?", "match": "reliable transportation", "kind": "choice",
+       "choices": ["Yes", "No"], "seen": 3}
+
+
+def test_a_new_common_question_must_match_its_example_and_nothing_it_must_never_take():
+    datapack.validate(_bank_with(add=NEW), HOME_VERSION)
+
+    def new(**over):
+        return _bank_with(add={**NEW, **over})
+
+    cases = {
+        "doesn't match its example": new(match="zebra"),
+        "takes a question that isn't the person's alone": new(match="start date", example="Start Date"),
+        "overlaps another": new(match="desired salary", example="What is your desired salary?"),
+        "could take too long (backreference)": new(match=r"(\w)\1 transportation", example="aa transportation"),
+        "could take too long (named backreference)": new(match=r"(?P<x>a)(?P=x)", example="aa"),
+        "could take too long (repeated group)": new(match="(a+)+", example="aaa"),
+        "could take too long (repeated group, counted)": new(match="(?:ab){2,}", example="ababab"),
+        "self-identification, pay or a record": new(match="convicted",
+                                                    example="Have you ever been convicted of a felony?"),
+        "pattern doesn't compile": new(match="(unclosed", example="(unclosed"),
+        "wrong number": _bank_with(),  # (placeholder, replaced below)
+    }
+    del cases["wrong number"]
+    for why, archive in cases.items():
+        assert why in _refused(archive) or why.split(" (")[0] in _refused(archive), why
+    assert _refused(new(id="Own Car")) and _refused(new(id="a" * 41)) and _refused(new(id="heard_about"))
+    assert _refused(new(kind="maybe")) and _refused(new(choices=[])) and _refused(new(choices=["x"] * 13))
+    assert _refused(new(kind="text")) and _refused(new(seen=-1)) and _refused(new(seen=True))
+    assert _refused(new(ask="x" * 301)) and _refused(new(match="x" * 601)) and _refused(new(extra=1))
+    assert _refused(new(choices=["x" * 61])) and _refused(new(ask="line\nbreak"))
+    assert _refused(_of({"question_bank.yaml": _dump({"questions": [], "other": 1})}))
+
+
+# ------------------------------------------------------------------ the towns
+def test_towns_outside_their_schema_refuse_the_pack():
+    good = {"AZ": {"towns": {"Examplewood": [33.5, -112.0], "Sampleton": [33.6, -112.1]}, "needs_state": ["Sampleton"]}}
+
+    def places(value) -> bytes:
+        return _of({"places.yaml": _dump(value)})
+
+    datapack.validate(places(good), HOME_VERSION)
+    towns = good["AZ"]["towns"]
+    bad = {
+        "not a state": {"ZZ": {"towns": towns}}, "lower case state": {"az": {"towns": towns}},
+        "latitude 95": {"AZ": {"towns": {"Examplewood": [95, -112.0]}}},
+        "latitude 10": {"AZ": {"towns": {"Examplewood": [10, -112.0]}}},
+        "longitude 10": {"AZ": {"towns": {"Examplewood": [33.5, 10.0]}}},
+        "a bool": {"AZ": {"towns": {"Examplewood": [True, -112.0]}}},
+        "a string": {"AZ": {"towns": {"Examplewood": ["33.5", -112.0]}}},
+        "three numbers": {"AZ": {"towns": {"Examplewood": [33.5, -112.0, 1]}}},
+        "nan": {"AZ": {"towns": {"Examplewood": [float("nan"), -112.0]}}},
+        "needs_state not in towns": {"AZ": {"towns": towns, "needs_state": ["Nowhere"]}},
+        "needs_state not a list": {"AZ": {"towns": towns, "needs_state": "Sampleton"}},
+        "another key": {"AZ": {"towns": towns, "zip": 1}}, "no towns": {"AZ": {"needs_state": []}},
+        "empty towns": {"AZ": {"towns": {}}}, "a one-letter town": {"AZ": {"towns": {"X": [33.5, -112.0]}}},
+        "a number as a town": {"AZ": {"towns": {1234: [33.5, -112.0]}}}, "nothing": {},
+        "a state that isn't a mapping": {"AZ": ["towns"]},
+        "3001 towns in a state": {"AZ": {"towns": {f"Town {i}": [33.5, -112.0] for i in range(3001)}}},
+        "5001 towns": {"AZ": {"towns": {f"Town {i}": [33.5, -112.0] for i in range(2501)}},
+                       "NV": {"towns": {f"Place {i}": [36.0, -115.0] for i in range(2500)}},
+                       "CA": {"towns": {"Example": [36.0, -115.0]}}},
+    }
+    for why, value in bad.items():
+        assert _refused(places(value)), why
+    assert _refused(_of({"places.yaml": b"[1, 2"}))
+
+
+# ------------------------------------------------------------------ what the desk reads
+def test_the_places_and_the_bank_follow_the_pack_and_go_back_when_it_is_removed(job_apply_home):
+    from job_apply import places
+
+    assert "examplewood" not in places.known() and "own_car" not in {q["id"] for q in config.question_bank()}
+    shipped_towns = len(places.known())
+    town_file = _shipped_yaml("places.yaml")
+    town_file["AZ"]["towns"]["Examplewood"] = [33.5, -112.0]
+    bank = _shipped_yaml("question_bank.yaml")
+    bank["questions"].append(NEW)
+    config.save_bank_answer("heard_about", "Indeed")  # (an answer given before: the bank's pattern of today)
+    install(_of({"places.yaml": _dump(town_file), "question_bank.yaml": _dump(bank)}))
+    assert "examplewood" in places.known() and len(places.known()) == shipped_towns + 1  # (no restart)
+    assert "examplewood" in places.national()[("AZ", "examplewood")].name.lower()
+    assert places.read("Examplewood, AZ") is not None
+    assert "own_car" in {q["id"] for q in config.question_bank()}
+    answers = config.Profile.load().data["answers"]
+    assert next(a for a in answers if a.get("bank") == "heard_about")["answer"] == "Indeed"
+    datapack.DataPack().remove()
+    assert "examplewood" not in places.known() and len(places.known()) == shipped_towns
+    assert "own_car" not in {q["id"] for q in config.question_bank()}
+    assert ("AZ", "examplewood") not in places.national()
+
+
+def test_a_switch_turned_off_in_the_profile_means_the_shipped_lists_towns_and_questions(job_apply_home):
+    from job_apply import places, search
+
+    towns = _shipped_yaml("places.yaml")
+    towns["AZ"]["towns"]["Examplewood"] = [33.5, -112.0]
+    bank = _shipped_yaml("question_bank.yaml")
+    bank["questions"].append(NEW)
+    install(_of({"places.yaml": _dump(towns), "question_bank.yaml": _dump(bank),
+                 "lists/tucson.yaml": _dump({"companies": [GOOD]})}))
+    assert "tucson" in search.employer_lists() and "examplewood" in places.known()
+    set_profile_setting(job_apply_home, data_updates=False)
+    assert "tucson" not in search.employer_lists() and "examplewood" not in places.known()
+    assert "own_car" not in {q["id"] for q in config.question_bank()}
+    set_profile_setting(job_apply_home, data_updates=True)
+    assert "tucson" in search.employer_lists() and "own_car" in {q["id"] for q in config.question_bank()}
+
+
+def test_the_live_check_reads_only_the_shipped_lists(job_apply_home, monkeypatch):
+    from job_apply import places, search
+
+    towns = _shipped_yaml("places.yaml")
+    towns["AZ"]["towns"]["Examplewood"] = [33.5, -112.0]
+    bank = _shipped_yaml("question_bank.yaml")
+    bank["questions"].append(NEW)
+    install(_of({"places.yaml": _dump(towns), "question_bank.yaml": _dump(bank),
+                 "lists/tucson.yaml": _dump({"companies": [GOOD]}), "companies.yaml": _dump({"companies": [GOOD]})}))
+    assert "tucson" in search.employer_lists()
+    monkeypatch.setenv("JOB_APPLY_NEVER_SUBMIT", "1")
+    lists = search.employer_lists()
+    assert list(lists) == ["semiconductor-az", "las-vegas", "phoenix-metro"] and config.pack_lists() == {}
+    assert all(p.is_relative_to(config.PLUGIN_ROOT) for p in lists.values()), lists
+    assert "examplewood" not in places.known() and "own_car" not in {q["id"] for q in config.question_bank()}
+    assert len(search.load_companies()) == len(_shipped_yaml("companies.yaml")["companies"])
+
+
+def test_the_password_systems_follow_the_pack(job_apply_home):
+    from job_apply import desk
+
+    before = desk.password_systems()
+    semiconductor = _shipped_yaml("companies.yaml")
+    semiconductor["companies"] = [{**GOOD, "name": "Only Example Workday", "ats": "workday",
+                                   "careers_url": next(c for c in semiconductor["companies"]
+                                                       if c["ats"] == "workday")["careers_url"],
+                                   "search": next(c for c in semiconductor["companies"]
+                                                  if c["ats"] == "workday")["search"]}]
+    install(_of({"companies.yaml": _dump(semiconductor)}))
+    after = desk.password_systems()
+    assert after != before and any("Only Example Workday" in row["label"] for row in after)
+    datapack.DataPack().remove()
+    assert desk.password_systems() == before
+
+
+def test_the_repositorys_own_data_passes_its_pack_schema():
+    """The files that ship must always pass the schema (so a pull request that breaks it fails here first), whole."""
+    files = _all_data()
+    assert len(files) == 4 + len(list((DATA / "lists").glob("*.yaml")))
+    manifest, got = datapack.validate(_of(files), HOME_VERSION)
+    assert got == files and set(manifest["files"]) == set(files)
+    reference = datapack._Reference()
+    assert len(reference.hosts) > 100  # (the hosts the shipped lists name: what the host rule takes)
+
+
+@pytest.mark.parametrize("search", [
+    {"jibe": "intranet"}, {"jibe": "localhost:8080"}, {"jibe": "metadata"}, {"jibe": "2130706433"},
+    {"jibe": "jobs.uhsinc.com" + AT + "evil.com"}, {"workday": "tenant"},
+    {"eightfold": {"host": "intranet", "domain": "x.com"}},
+    {"phenom": {"host": "localhost"}}, {"greenhouse": "a/../../b?x=1"}, {"greenhouse": "evil.com/x"},
+    {"greenhouse": "x" + AT + "evil.com"}, {"applicantstack": "evil.example.com"}, {"lever": "a:b"},
+    {"neogov": "{agency}"},
+    {"neogov": {"agency": "a b", "place": "Phoenix, AZ; evil.com/x"}}, {"oracle": {"host": "x.fa.us2.oraclecloud.com",
+                                                                                 "site": "https://evil.com/x"}},
+    {"kpmg": ["Phoenix, AZ", "see evil.com now"]}, {"mcloud": {"company": "companies/..%2f"}},
+])
+def test_a_searchs_text_is_a_token_words_or_a_host_the_rule_takes(search):
+    """A job system's token goes into a request's path or host name: only plain ones; the field a host is made from
+    is a host."""
+    assert _refused(_list_pack({**GOOD, "search": search}))
+
+
+def test_the_searches_of_the_lists_that_ship_are_tokens_words_and_hosts_the_rule_takes():
+    ok = [{"greenhouse": "exampleboard"}, {"lever": "example-co_1"}, {"icims": "careers-example"},
+          {"mcloud": {"company": "companies/676b1209-7c4c-4a96-8991-69f52e2705a1"}},
+          {"google_careers": {"location": "Henderson, NV, USA"}}, {"kpmg": ["Phoenix, AZ", "St. Louis, MO"]},
+          {"amazon": {"loc_query": "Phoenix, AZ, USA", "latitude": 33.44, "longitude": -112.07, "radius": "50km"}},
+          {"oracle": {"host": "abcd.fa.us2.oraclecloud.com", "site": "CX_1"}},
+          {"avature": {"url": "https://apply.deloitte.com/en_US/careers/SearchJobs", "state_field": 9336,
+                       "states": {"AZ": 690346}}}]
+    datapack.validate(_list_pack(*[{**GOOD, "name": f"Example Search {chr(97 + i)}", "search": s}
+                                   for i, s in enumerate(ok)]), HOME_VERSION)
+
+
+def test_a_pack_with_lists_goes_through_a_look_and_goes_when_a_list_is_changed_on_disk(job_apply_home):
+    from job_apply import search
+
+    release = Release(_of({"lists/tucson.yaml": _dump({"companies": [GOOD]}), HANDLED: _yaml()}))
+    pack = release.pack()
+    refresh(pack)
+    assert release.urls == [CHECKSUM_URL, ARCHIVE_URL, STORAGE]
+    folder = datapack.folder() / "2026.1203.153012"
+    assert (folder / "lists" / "tucson.yaml").is_file() and "tucson" in search.employer_lists()
+    pack.verify_active()
+    assert "tucson" in search.employer_lists()
+    (folder / "lists" / "tucson.yaml").write_bytes(_dump({"companies": [{**GOOD, "careers_url": "https://evil.com/"}]}))
+    pack.verify_active()  # (a file that isn't the manifest's: the pack goes)
+    assert not datapack.folder().exists() and "tucson" not in search.employer_lists()

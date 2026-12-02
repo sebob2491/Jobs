@@ -187,11 +187,14 @@ def companies_path() -> Path:
 
 
 def employer_lists() -> dict[str, Path]:
-    """The plugin's employer lists, by name."""
-    lists = {BUILTIN_LIST: config.PLUGIN_ROOT / "data" / BUILTIN_COMPANIES}
+    """The employer lists, by name: the plugin's own (each read from the list-updates pack where it holds a newer one:
+    config.data_file), then the lists only the pack has. The plugin's lists are never taken away by a pack."""
+    lists = {BUILTIN_LIST: config.data_file(BUILTIN_COMPANIES)}
     folder = config.PLUGIN_ROOT / "data" / LISTS_DIR
     if folder.is_dir():
-        lists.update({p.stem: p for p in sorted(folder.glob("*.yaml"))})
+        lists.update({p.stem: config.data_file(f"{LISTS_DIR}/{p.stem}.yaml") for p in sorted(folder.glob("*.yaml"))})
+    for name, path in config.pack_lists().items():
+        lists.setdefault(name, path)
     return lists
 
 

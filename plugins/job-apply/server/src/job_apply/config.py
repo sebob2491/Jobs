@@ -555,7 +555,8 @@ class Profile:
         global _LOADED
         own = path is None
         path = path or profile_path()
-        key = ((str(path), _bytes(path), str(answers_path()), _bytes(answers_path()), _bytes(QUESTION_BANK))
+        key = ((str(path), _bytes(path), str(answers_path()), _bytes(answers_path()), _bytes(QUESTION_BANK),
+               pack_stamp())
                if own else None)
         loaded = _LOADED
         if key is not None and loaded is not None and loaded[0] == key:
@@ -580,7 +581,7 @@ class Profile:
         if own:
             saved = saved_answers()
             if saved:  # exact questions answered in the Job Desk come before the general patterns
-                _current_bank_patterns(saved)
+                _current_bank_patterns(saved, _updates_on(data))
                 data["answers"] = saved + list(data.get("answers") or [])
             _LOADED = (key, copy.deepcopy(data))  # (a copy each way: no caller's change reaches the next)
         return cls(data, path)
@@ -1544,15 +1545,92 @@ def write_text_atomic(path: Path, text: str) -> None:
 
 
 QUESTION_BANK = PLUGIN_ROOT / "data" / "question_bank.yaml"
+
+
+# Questions (their words) no common question may take: a past job's own, the employer's own, a consent, a count
+# that is no age. The bank's test and a list-updates pack's check (datapack.py) both read this one list: a new
+# question in a pack whose pattern takes one of them is refused.
+NOT_BANK_LABELS: tuple[str, ...] = (
+    "Start Date",  # a past job's
+    "Have you received notice from any government agency in the last 18 months?",
+    # the review of Oct 15: another question about a background check, not consent to one; a count of 18, not an age
+    "Have you ever refused to consent to a background check?",
+    "Have you ever declined to agree to a background check?",
+    "Do you have 18 years of experience?",
+    "Have you completed at least 18 credits?",
+    "Over the past 18 months, have you worked for a competitor?",
+    "If under age 18, can you furnish a work permit?",
+    "Employment Type",  # a past job's
+    "Current/Last drawn monthly basic salary",
+    "Do you require relocation assistance?",
+    "Were you referred by a current Carvana or ADESA employee?",
+    "Have you ever been employed by APS?",
+    "Do you have any relatives employed by this organization?",
+    "SMS Consent - I consent to Swift Transportation contacting me via text message",
+    "Use of your profile: please select Yes if you wish your profile to be kept in our global talent community",
+    # the review's (0.3.118): another question that shares words with one of the bank's
+    "Were you ever discharged from the military?",
+    "Have you ever been dismissed from school?",
+    "Are you able to work at least 16 hours?",
+    "Which shift did you work?",
+    # (run 177's, the new entries') a count that's no age, a degree program gone by, a job's own requirement
+    "Do you have at least 21 credits of college coursework?",
+    "Are you willing to work 16 hour shifts?",
+    "Have you ever been enrolled in a degree program?",
+    "Were you enrolled in college in the past year?",
+    "Are you willing to perform the job functions listed in the description?",
+    # (the review of 0.3.244) an age range, an age and something more, a weight, a vehicle's, someone else's; and being
+    # enrolled now, never a common question (a degree's level or major, "or graduated": the person's each time)
+    "Are you at least 18 but not yet 21?",
+    "Are you between 16 and 21 years of age?",
+    "Are you aged 16 to 17?",
+    "Are you aged 16-17?",
+    "Do you hold a CDL and are at least 21 years of age?",
+    "Are you able to lift at least 16 lbs?",
+    "Is your vehicle at least 16 years old?",
+    "Are all drivers in your household at least 21 years old?",
+    "Are you NOT 21 years of age or older?",
+    "Are you currently enrolled in an accredited degree program (Bachelor's, Master's or PhD)?",
+    "Are you currently enrolled in a Master's degree program in Engineering?",
+    "Are you currently enrolled in a degree program or have you graduated in the last 12 months?",
+    "Is your dependent currently enrolled in college?",
+    "Referral source name",
+    "How did you hear about us? (If employee referral, please provide their name)",
+    "Willing to relocate with relocation assistance?",
+    # another employer's own (a competitor of this one), or whether they'd sign one: not whether they're bound by one
+    "Do you currently work for a competitor of Example Corp and/or are you subject to any post-employment "
+    "restrictions, such as a noncompete?",
+    "Are you willing to sign a non-compete agreement?",
+    "If hired, will you agree to sign a non-disclosure and non-solicitation agreement?",
+    "Do you agree to the terms of our confidentiality agreement?",
+    # a consent to an agreement of the employer's (the review's): the person's each time, never their non-compete answer
+    "Do you agree to the arbitration agreement, which prohibits class action lawsuits?",
+    "I have read and agree to the confidentiality agreement that restricts use of company data.",
+    "Do you acknowledge the employment agreement restricts outside employment?",
+    "I acknowledge that I may be asked to sign a non-compete agreement.",
+)
 HANDLED = PLUGIN_ROOT / "data" / "desk_handled.yaml"
 
 
 # The data files a list-updates pack may hold, and where it is kept under home() (datapack.py's: set here so this module
-# needn't import it)
-PACK_FILES = ("desk_handled.yaml",)
+# needn't import it). One check names them all: the four fixed files and the lists under lists/ (never
+# "semiconductor-az": that list's file is companies.yaml).
+PACK_FIXED = ("desk_handled.yaml", "companies.yaml", "question_bank.yaml", "places.yaml")
+PACK_LIST = re.compile(r"lists/([a-z0-9][a-z0-9-]{0,39})\.yaml")
 PACK_FOLDER = "data-pack"
+_PACK_BUILTIN_LIST = "semiconductor-az"  # (search.BUILTIN_LIST)
 _PACK_VERSION = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,5}")
-_pack_cache: dict[tuple[str, int, str], Path] = {}
+_pack_cache: dict[tuple[int, str], tuple[Path, frozenset[str]] | None] = {}
+
+
+def pack_member(name: Any) -> bool:
+    """Is `name` one of the files a pack may hold (exact strings: no path, no other case, nothing new)?"""
+    if not isinstance(name, str):
+        return False
+    if name in PACK_FIXED:
+        return True
+    found = PACK_LIST.fullmatch(name)
+    return found is not None and found[1] != _PACK_BUILTIN_LIST
 
 
 def _version_parts(version: Any) -> tuple[int, ...] | None:
@@ -1561,39 +1639,95 @@ def _version_parts(version: Any) -> tuple[int, ...] | None:
     return tuple(int(p) for p in version.split("."))
 
 
-def data_file(name: str) -> Path:
-    """The data file `name` the desk reads: the one that came with this version (data/<name>), or, for a file of
-    PACK_FILES, the one in the list-updates pack in use (datapack.py) when there is one that is for this version. Always
-    the shipped file with JOB_APPLY_NEVER_SUBMIT=1 (the live check, practice by environment, tests: the nightly
-    measures the code's own data). Never raises."""
-    shipped = PLUGIN_ROOT / "data" / name
-    if never_submit() or name not in PACK_FILES:
-        return shipped
+def pack_stamp() -> int | None:
+    """When the pack in use was named (current.json's modified time, in ns), or None: what a cache of something read
+    from a pack is keyed by."""
     try:
-        if not Profile.load().settings.data_updates:  # (switched off means off, whatever is on disk)
-            return shipped
+        return (home() / PACK_FOLDER / "current.json").stat().st_mtime_ns
+    except (OSError, ValueError):
+        return None
+
+
+def data_stamp() -> tuple[Any, ...]:
+    """Changes whenever which data files the desk reads could: a cache of something read from a data file is keyed by it
+    (with the file's own modified time). One stat when no pack is in use."""
+    if never_submit():
+        return ()
+    stamp = pack_stamp()
+    if stamp is None:
+        return (None,)
+    try:
+        edited = profile_path().stat().st_mtime_ns  # (the switch is in the profile)
+    except OSError:
+        edited = None
+    return (stamp, edited, plugin_version())
+
+
+def _updates_on(data: dict[str, Any]) -> bool:
+    """settings.data_updates of a profile's data as read (Profile.load: it can't ask itself)."""
+    section = data.get("settings")
+    return _on_unless_off(section.get("data_updates") if isinstance(section, dict) else None,
+                          section is not None and not isinstance(section, dict), DATA_UPDATES_DEFAULT)
+
+
+def pack_in_use(on: bool | None = None) -> tuple[Path, frozenset[str]] | None:
+    """The folder of the list-updates pack that is in use, and the files its manifest names, or None: no pack, a switch
+    turned off (`on`, where the caller has read the profile already), the live check or practice by environment, or a
+    pack that isn't for this version. Never raises."""
+    if never_submit():
+        return None
+    try:
+        if not (Profile.load().settings.data_updates if on is None else on):  # (off means off, whatever is on disk)
+            return None
         folder = home() / PACK_FOLDER
-        current = folder / "current.json"
         installed = plugin_version()
-        key = (name, current.stat().st_mtime_ns, installed)
+        key = ((folder / "current.json").stat().st_mtime_ns, installed)
         if key in _pack_cache:
             return _pack_cache[key]
-        answer = shipped
-        version = json.loads(current.read_text(encoding="utf-8")).get("version")
+        answer: tuple[Path, frozenset[str]] | None = None
+        version = json.loads((folder / "current.json").read_text(encoding="utf-8")).get("version")
         if _version_parts(version) is not None:
             manifest = json.loads((folder / version / "manifest.json").read_text(encoding="utf-8"))
             have, built, needs = (_version_parts(installed), _version_parts(manifest.get("plugin")),
                                   _version_parts(manifest.get("min_plugin")))
-            path = folder / version / name
+            held = manifest.get("files")
             if (have is not None and built is not None and needs is not None and built >= have and needs <= have
-                    and name in manifest.get("files", {}) and path.is_file()):
-                answer = path
+                    and isinstance(held, dict)):
+                answer = (folder / version, frozenset(n for n in held if pack_member(n)))
         if len(_pack_cache) > 64:
             _pack_cache.clear()
         _pack_cache[key] = answer
         return answer
-    except (OSError, ValueError, AttributeError, TypeError):
-        return shipped  # (a profile that doesn't read too: the setting can't be known, so the lists that came with it)
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        return None  # (a profile that doesn't read too: the setting can't be known, so the files that came with it)
+
+
+def data_file(name: str, on: bool | None = None) -> Path:
+    """The data file `name` the desk reads: the one that came with this version (data/<name>), or, for a file a pack may
+    hold (pack_member), the one in the list-updates pack in use (datapack.py) when there is one that is for this version
+    and holds it. Always the shipped file with JOB_APPLY_NEVER_SUBMIT=1 (the live check, practice by environment, tests:
+    the nightly measures the code's own data). Never raises."""
+    shipped = PLUGIN_ROOT / "data" / name
+    if not pack_member(name):
+        return shipped
+    use = pack_in_use(on)
+    if use is not None and name in use[1] and (use[0] / name).is_file():
+        return use[0] / name
+    return shipped
+
+
+def pack_lists() -> dict[str, Path]:
+    """The employer lists the pack in use holds (lists/<name>.yaml), by name; {} with no pack in use, in the live check
+    and in practice by environment."""
+    use = pack_in_use()
+    if use is None:
+        return {}
+    out: dict[str, Path] = {}
+    for member in sorted(use[1]):
+        found = PACK_LIST.fullmatch(member)
+        if found is not None and (use[0] / member).is_file():
+            out[found[1]] = use[0] / member
+    return out
 
 
 def handled_employers() -> set[str]:
@@ -1608,11 +1742,11 @@ def handled_employers() -> set[str]:
     return {str(n).strip().casefold() for n in names if n}
 
 
-def _bank_entries() -> list[dict[str, Any]]:
-    """data/question_bank.yaml's entries that can be used: an id, a question to ask, a pattern that compiles.
-    A bank that can't be read is no bank: the desk goes on without it."""
+def _bank_entries(on: bool | None = None) -> list[dict[str, Any]]:
+    """data/question_bank.yaml's entries (or the list-updates pack's newer ones) that can be used: an id, a question to
+    ask, a pattern that compiles. A bank that can't be read is no bank: the desk goes on without it."""
     try:
-        with QUESTION_BANK.open(encoding="utf-8") as f:
+        with data_file("question_bank.yaml", on).open(encoding="utf-8") as f:
             entries = (yaml.safe_load(f) or {}).get("questions") or []
     except (OSError, yaml.YAMLError, AttributeError):
         return []
@@ -1637,11 +1771,11 @@ def question_bank() -> list[dict[str, Any]]:
             | {"answer": given.get(e["id"])} for e in _bank_entries()]
 
 
-def _current_bank_patterns(saved: list[dict[str, Any]]) -> None:
+def _current_bank_patterns(saved: list[dict[str, Any]], on: bool | None = None) -> None:
     """An answer saved on the desk to one of the bank's questions keeps the bank's pattern of that day in
     answers.yaml (save_bank_answer): in memory it takes the bank's pattern of today, so a pattern corrected
     since reaches everyone who answered before (the review of 0.3.175). The file stays the person's."""
-    current = {str(e["id"]): str(e["match"]) for e in _bank_entries()}
+    current = {str(e["id"]): str(e["match"]) for e in _bank_entries(on)}
     for item in saved:
         if isinstance(item.get("bank"), str) and item["bank"] in current:
             item["match"] = current[item["bank"]]

@@ -42,7 +42,7 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `updates.py`: whether a newer version is out, and the desk's Update button (the installed copy's download, checksum
     and installer; the plugin copy's two `claude` commands);
   - `datapack.py`: the list updates between versions (the `data-pack` Release; `scripts/data_pack.py` builds it,
-    `.github/workflows/data-pack.yml` publishes it).
+    `.github/workflows/data-pack.yml` publishes it), and their schemas.
   - `fixtures.py`: the scrubber.
   - `learned.py`: the step buttons learned from the person's presses (`learned.json`).
   - `formseen.py`: hashes of the forms the desk got through at each employer (`formseen.json`), so a desk-side stop can say the
@@ -233,8 +233,11 @@ this file says otherwise, it wins.
 2. Bump `plugins/<plugin>/.claude-plugin/plugin.json`'s `version` for every change people
    would notice. Without a bump, their app doesn't update. If the last full nightly is newer than
    `data/desk_handled.yaml`'s `as_of`, refresh it (`scripts/nightly_summary.py --handled`) in the same PR.
-   A change to `data/desk_handled.yaml` alone reaches people through the data pack within a day of its merge; it needs
-   no version bump.
+   A change to the data files a pack holds (`config.pack_member`: `data/desk_handled.yaml`, the employer lists, the
+   question bank, `places.yaml`) alone reaches people through the data pack within a day of its merge; it needs no
+   version bump, unless it names what the schema refuses (`datapack.py`: an employer's own site or a host of a system
+   with a saved password the installed lists don't name, a mail domain, an alias, a search kind the installed code
+   lacks, a changed pattern of an installed common question): that needs a version, and `MIN_PLUGIN` raised to it.
 3. Open a PR to `main` and fix what a review finds: a read-only review (an agent told not to edit) for a
    change to how the desk fills, clicks or decides; none for tests, docs or the live check's scripts.
    Two or three related fixes go in one version and one PR.
@@ -326,10 +329,16 @@ this file says otherwise, it wins.
   on). They never run in practice mode, with `JOB_APPLY_NEVER_SUBMIT=1`, for the live check, or while a job is being
   filled, and not where the desk can't tell which repository it was installed from. A pack is used only after its
   SHA-256 matches the Release's checksum file and every file in it passes the installed code's schema
-  (`datapack.validate`); it never goes backwards, and it holds only data files (`datapack.FILES`), never code. A pack can
-  change which openings show under "Only where the desk goes all the way", each opening's "handled" mark and, through
-  it, the order jobs are queued in (`usual_systems` and `likely_order` in `desk.py` read the list); never what the desk
-  fills, presses, agrees to or submits, and never where a password goes.
+  (`datapack.validate`); it never goes backwards, and it holds only the data files `config.pack_member` names (the
+  handled list, the employer lists, the common questions and the towns), never code, a job system's domains,
+  `never.py`'s words or anything that decides what the desk agrees to, presses or where a password goes. A pack never
+  names an employer's own site or a host of a system with a saved password that the installed lists don't, never adds a
+  mail sender or an employer's other name, and never changes a common question's pattern the installed copy has. A pack
+  can change which openings show under "Only where the desk goes all the way", each opening's "handled" mark and,
+  through it, the order jobs are queued in (`usual_systems` and `likely_order` in `desk.py` read the list), which
+  employers the lists search on a job system's own shared domain where no password is typed, a common question's
+  wording, the new common questions it adds (never about self-identification, pay or records) and the towns' places;
+  never what the desk fills, presses, agrees to or submits, and never where a password goes.
 - **Settings on the page:** `POST /api/profile/settings` writes only the keys and values in its table (never
   `auto_submit_ats`, `headless` or `submit_mode: auto`); "Open the folder" opens the desk's own folder and takes no path;
   a remembered answer the desk treats as an ID leaves the desk only when its Show is pressed.

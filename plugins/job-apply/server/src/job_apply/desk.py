@@ -3288,21 +3288,22 @@ MAX_LINKS = 20  # pasted at once; a person's own picks, not a crawl
 # The job systems whose password the page lets the person save (the employers on the list
 # use these): the desk signs in with each on that system's own sites only (PASSWORD_SITES).
 SITE_PASSWORDS = tuple(name.removesuffix("_password") for name in DESK_PASSWORDS)
-_systems: tuple[float | None, list[dict[str, str]]] | None = None
+_systems: tuple[tuple[float | None, tuple[Any, ...]], list[dict[str, str]]] | None = None
 
 
 def password_systems() -> list[dict[str, str]]:
     """The job systems a password can be saved for, each named with the employers on the
     person's own lists that use it ("Workday: Banner Health, HonorHealth, Arizona State
     University and 21 more"): the Phoenix list's for someone who searches it, not only the
-    semiconductor list's. Read again when their companies.yaml changes."""
+    semiconductor list's. Read again when their companies.yaml or the list-updates pack changes."""
     global _systems
     own = own_companies_path()
     try:
         key = own.stat().st_mtime if own.exists() else None
     except OSError:
         key = None
-    if _systems is not None and _systems[0] == key:
+    stamp = (key, config.data_stamp())
+    if _systems is not None and _systems[0] == stamp:
         return _systems[1]
     try:
         companies = load_companies()
@@ -3314,7 +3315,7 @@ def password_systems() -> list[dict[str, str]]:
         users = [str(c.get("name")) for c in companies if c.get("ats") == ats and c.get("name")]
         more = f" and {len(users) - 3} more" if len(users) > 3 else ""
         out.append({"value": ats, "label": f"{system}: {', '.join(users[:3])}{more}" if users else system})
-    _systems = (key, out)
+    _systems = (stamp, out)
     return out
 
 def troubleshoot_query(query: str) -> str:
