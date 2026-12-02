@@ -1654,6 +1654,18 @@ body.stopped > :not(#stopped) { display: none; }
     </div>
   </form>
 </dialog>
+<!-- the Questions sheet: every question the waiting jobs ask, one row for each one answer may fill in more than one job
+     (/api/sheet) -->
+<dialog id="qsheet" aria-labelledby="qsheet-h">
+  <h2 id="qsheet-h">Questions</h2>
+  <p class="small" id="qsheet-line"></p>
+  <div id="qsheet-rows"></div>
+  <p id="qsheet-none" hidden>Nothing left to answer.</p>
+  <div class="actions" style="margin-top: 16px">
+    <button class="primary" id="qsheet-save" data-act="sheet-save">Save answers</button>
+    <button data-act="sheet-close">Close</button>
+  </div>
+</dialog>
 <!-- this week: what the desk's history (~/.job-apply/runs.jsonl) says of the last 7 days -->
 <dialog id="week" aria-labelledby="week-h">
   <h2 id="week-h">This week</h2>
@@ -2162,6 +2174,17 @@ document.addEventListener("toggle", (e) => {
 
 // A word at the foot of the window for a few seconds; with `undo` (an opening's address), an Undo for its Not interested
 let toastTimer = null;
+// The jobs a save carried on by themselves (the desk's "carried": every question they asked is answered now), said in
+// a toast. `before` is words that go first ("Saved.")
+function carriedWords(out, before = "") {
+  const n = out && Array.isArray(out.carried) ? out.carried.length : 0;
+  if (!n) return before;
+  const said = n === 1 ? "1 job carries on now: every question it asked is answered."
+                       : `${n} jobs carry on now: every question they asked is answered.`;
+  return before ? `${before} ${said}` : said;
+}
+function carriedToast(out) { const said = carriedWords(out); if (said) toast(said); }
+
 function toast(text, undo = "") {
   $("toast").innerHTML = esc(text) + (undo ? `<button class="link" data-ni-undo="${esc(undo)}">Undo</button>` : "");
   clearTimeout(toastTimer);
@@ -3429,7 +3452,7 @@ async function rememberedSend(id, path, body) {
   rememberedErr.delete(id);
   renderRemembered();
   let ok = true;
-  try { await api(path, body); } catch (e) { ok = false; rememberedErr.set(id, e.message || "That wasn't saved."); }
+  try { carriedToast(await api(path, body)); } catch (e) { ok = false; rememberedErr.set(id, e.message || "That wasn't saved."); }
   rememberedBusy = "";
   if (ok && rememberedEdit && rememberedEdit.id === id) rememberedEdit = null;
   await loadRemembered();
@@ -4087,6 +4110,98 @@ function passArrive(r) {
     api(`/api/job/${r.job_id}/show`, {}).catch((e) => { if (e.status !== 409) toast(e.message); });
   }
 }
+// The Questions sheet: the questions of the jobs waiting on questions, in Needs you's order, one row for each key
+// (`sheet`, from the desk: the same words and choices at more than one job) and one for each question that is its job's
+// alone. A question the person answered for its application (`given`) is left out. Each row is drawn by question(), with
+// who asks it under the label; what's typed survives a refresh (patch). Save answers sends each row with a value, a
+// merged row as one item for each job in it, each with that job's own words
+function sheetRows(needs) {
+  const rows = [], by = new Map();
+  let jobs = 0;
+  for (const r of needs.filter((x) => x.need === "questions" && x.status === "needs_you")) {
+    const qs = r.questions || [];
+    const repeated = new Set(qs.map((q) => q.label).filter((l, i, all) => all.indexOf(l) !== i));
+    let any = false;
+    qs.forEach((q) => {
+      if (q.given) return;
+      any = true;
+      const merged = q.sheet && !repeated.has(q.label);
+      if (merged && by.has(q.sheet)) { by.get(q.sheet).jobs.push({job: r.job_id, company: r.company, label: q.label}); return; }
+      const row = {key: merged ? `s:${q.sheet}` : `j:${r.job_id}:${q.label}:${q.section || ""}:${q.sublabel || ""}`, q, merged: !!merged,
+        first: r, jobs: [{job: r.job_id, company: r.company, label: q.label}]};
+      if (merged) by.set(q.sheet, row);
+      rows.push(row);
+    });
+    if (any) jobs += 1;
+  }
+  return {rows, jobs};
+}
+function askedBy(names) {
+  const uniq = [...new Set(names.map((n) => n || "another employer"))];
+  if (uniq.length <= 2) return `Asked by ${uniq.length === 2 ? `${uniq[0]} and ${uniq[1]}` : uniq[0]}`;
+  return `Asked by ${uniq[0]}, ${uniq[1]} and ${uniq.length - 2} more`;
+}
+// A row's own short id, from its key (never its place in the list): its list's id stays the same while rows come and go
+function sheetId(key) {
+  let h = 0;
+  for (const ch of key) h = (Math.imul(h, 31) + ch.codePointAt(0)) | 0;
+  return `s${(h >>> 0).toString(36)}`;
+}
+function renderSheet(needs) {
+  const {rows, jobs} = sheetRows(needs || homeLists().needs);
+  $("qsheet-line").textContent = rows.length
+    ? `${rows.length} ${rows.length === 1 ? "question" : "questions"} from ${jobs} ${jobs === 1 ? "job" : "jobs"}. One answer fills every job that asks it.` : "";
+  $("qsheet-none").hidden = rows.length > 0;
+  $("qsheet-save").hidden = !rows.length;
+  // (what's typed in each row, by its key: a row drawn anew, its question's words from another of its jobs now the
+  // first has gone, keeps it)
+  const typed = new Map();
+  for (const el of $("qsheet-rows").children) {
+    const box = el.querySelector("[data-q]"), keep = el.querySelector("[data-remember]");
+    if (box) typed.set(el.dataset.key, {value: box.value, keep: keep ? keep.checked : null});
+  }
+  // (each row's html is its question alone, drawn with an id from its key: who asks it and which jobs it fills are
+  // set on it after, so a job coming or going redraws no other row)
+  patch($("qsheet-rows"), rows.map((row) => {
+    const html = question("sheet", row.q, sheetId(row.key), false, row.merged ? "" : row.first.company);
+    const at = html.search(/<(input|select)\b/);  // (under the label's words, above the box)
+    const asked = `<span class="small" data-asked></span>`;
+    const drawn = at >= 0 ? html.slice(0, at) + asked + html.slice(at) : html + asked;
+    return {key: row.key, html: `<div class="sheet-row">${drawn}</div>`};
+  }));
+  const byKey = new Map(rows.map((row) => [row.key, row]));
+  for (const el of $("qsheet-rows").children) {
+    const row = byKey.get(el.dataset.key);
+    if (!row) continue;
+    const members = JSON.stringify(row.jobs.map((j) => ({job_id: j.job, label: j.label})));
+    if (el.dataset.members !== members) el.dataset.members = members;
+    const said = askedBy(row.jobs.map((j) => j.company)), span = el.querySelector("[data-asked]");
+    if (span && span.textContent !== said) span.textContent = said;
+    const was = typed.get(row.key), box = el.querySelector("[data-q]"), keep = el.querySelector("[data-remember]");
+    if (was && box && !box.value && was.value) box.value = was.value;
+    if (was && keep && was.keep !== null && keep.checked !== was.keep) keep.checked = was.keep;
+  }
+}
+function sheetSave() {
+  const items = [];
+  for (const row of $("qsheet-rows").querySelectorAll(".sheet-row")) {
+    const el = row.querySelector("[data-q]");
+    if (!el || !el.value.trim()) continue;  // (an empty row isn't sent)
+    const remember = row.querySelector("[data-remember]")?.checked ?? !el.dataset.q.includes(" | ");
+    const members = JSON.parse(row.dataset.members);
+    // (an unmerged row's box sends its own key, as its card does: "section | label | sub-label" for a repeated label)
+    for (const m of members) items.push({job_id: m.job_id, label: members.length === 1 ? el.dataset.q : m.label, value: el.value, remember});
+  }
+  if (!items.length) { alert("Answer at least one question first."); return; }
+  act(async () => {
+    const out = await api("/api/sheet", {answers: items});
+    const n = (out.sent || []).length;
+    const said = n ? `Saved. ${n === 1 ? "1 job carries on now." : `${n} jobs carry on now.`}` : "Saved.";
+    toast(`${said}${(out.carried || []).length ? " " + carriedWords(out) : ""}`);
+    for (const note of [...(out.notes || []), ...(out.problems || [])]) alert(note);
+  });
+}
+
 // the headers: Needs you's Go through them (two or more), or the pass's words with Next and Stop; Ready to submit's
 // Review them, the existing review round (two or more, while it isn't on)
 function renderPass(needs, done) {
@@ -4094,8 +4209,10 @@ function renderPass(needs, done) {
   const html = passOn ? `<span class="said" id="pass-said">Going through them · ${left} left</span>
       <button class="btn sm" data-act="pass-next" title="Leave this one for later">Next</button>
       <button class="btn sm" data-act="pass-stop">Stop</button>`
-    : needs.length >= 2 ? `<button class="btn primary sm" data-act="pass-start">Go through them<svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg></button>` : "";
+    : needs.length >= 2 ? `${needs.filter((r) => r.need === "questions" && r.status === "needs_you").length >= 2
+        ? `<button class="btn sm" data-act="sheet-open">Answer them all</button> ` : ""}<button class="btn primary sm" data-act="pass-start">Go through them<svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg></button>` : "";
   if ($("needs-pass").dataset.html !== html) { $("needs-pass").innerHTML = html; $("needs-pass").dataset.html = html; }
+  if ($("qsheet").open) renderSheet(needs);
   const review = done.length >= 2 && !reviewRound ? `<button class="btn sm" data-act="review-round">Review them</button>` : "";
   if ($("done-pass").dataset.html !== review) { $("done-pass").innerHTML = review; $("done-pass").dataset.html = review; }
 }
@@ -5363,6 +5480,9 @@ document.addEventListener("click", (e) => {
   if (a === "report-close") $("report").close();
   if (a === "week") act(async () => { renderWeek(await api("/api/history?days=7")); if (!$("week").open) $("week").showModal(); }, false);
   if (a === "week-close") $("week").close();
+  if (a === "sheet-open") { renderSheet(); if (!$("qsheet").open) $("qsheet").showModal(); }
+  if (a === "sheet-save") sheetSave();
+  if (a === "sheet-close") $("qsheet").close();
   if (a === "safety") act(async () => { renderSafety(await api("/api/safety")); if (!$("safety").open) $("safety").showModal(); }, false);
   if (a === "safety-close") $("safety").close();
   // (the blue note about accounts: Make my accounts kept on, said in the profile, so the note is done)
@@ -5466,7 +5586,7 @@ document.addEventListener("click", (e) => {
     // (a suggested answer the person said yes to goes as use_similar, with no value: the desk takes it from its offer)
     const answers = all.filter((x) => x.value || x.optional || x.similar)
       .map(({optional, similar, ...x}) => similar ? {label: x.label, use_similar: true, remember: x.remember} : x);
-    act(async () => { const out = await api("/api/answer", {job_id: Number(job), answers}); if (out.note) alert(out.note); });
+    act(async () => { const out = await api("/api/answer", {job_id: Number(job), answers}); carriedToast(out); if (out.note) alert(out.note); });
   } else if (jobAct === "report") {
     makeReport(job);
   } else if (jobAct === "unskip") {  // back where it was: queued again, or in the list unticked
@@ -5709,8 +5829,8 @@ document.addEventListener("change", (e) => {
     const on = t.checked;
     saveRow(t, () => api("/api/settings", {troubleshoot: on}), () => { t.checked = !on; });
   }
-  if (t.dataset.bank) act(() => api("/api/bank", {id: t.dataset.bank, answer: t.value}));
-  if (t.dataset.fact) act(() => api("/api/profile/fact", {key: t.dataset.fact, answer: t.value}));
+  if (t.dataset.bank) act(async () => carriedToast(await api("/api/bank", {id: t.dataset.bank, answer: t.value})));
+  if (t.dataset.fact) act(async () => carriedToast(await api("/api/profile/fact", {key: t.dataset.fact, answer: t.value})));
   if (t.id === "report-anonymous" && reportShown) makeReport(reportShown.job, true);
 });
 
