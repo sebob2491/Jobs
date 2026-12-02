@@ -40,8 +40,8 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import (autofill, config, employers, employment, history, letters, mailbox, outcomes, pay, phone, places,
-               profile_setup, report, similar, vault, window, workplace)
+from . import (autofill, config, datapack, employers, employment, history, letters, mailbox, outcomes, pay, phone,
+               places, profile_setup, report, similar, vault, window, workplace)
 from . import learned as learned_buttons
 from .browser import _cookie_setting
 from .systems import SYSTEMS
@@ -247,6 +247,7 @@ class Desk:
         self._serve_task: asyncio.Task | None = None
         self._watch_file_atexit = False
         self.updates = UpdateCheck()  # a newer published version, said on the page
+        self.datapack = datapack.DataPack()  # the list updates between versions (datapack.py)
         self._update_task: asyncio.Task | None = None
         self._server: uvicorn.Server | None = None
         # when the person last looked at the openings (the page loaded, or came to the front: saw), and the last look
@@ -490,6 +491,7 @@ class Desk:
                 self._watch_file_atexit = True
                 atexit.register(self._remove_watch_file)
         self.updates.note_updated()  # (an update this desk's Update button started, said once: _state's restored)
+        await asyncio.to_thread(self.datapack.verify_active)  # (a pack changed on disk or older than this version goes)
         if self.updates.unpause_queue:  # (one that didn't finish, and had paused a queue going before it)
             self.updates.unpause_queue = False
             self.applier.end_update_pause()
@@ -508,6 +510,7 @@ class Desk:
         while True:
             with contextlib.suppress(Exception):
                 await self.updates.refresh(standalone=self.standalone)
+                await self.datapack.refresh(kind=self.updates.kind(self.standalone), filling=self._filling)
             await asyncio.sleep(600)
 
     async def _watch_phone(self) -> None:
@@ -1230,6 +1233,11 @@ class Desk:
             if not config.profile_path().exists():
                 raise ValueError("Set up your profile first.")
             await asyncio.to_thread(config.set_setting, key, profile_setting_value(key, value))
+            if key == "data_updates":  # (off: the pack is deleted and the lists that came with this version are used)
+                if value is True:
+                    self.datapack.due_now()
+                else:
+                    self.datapack.remove()  # (on the loop, never between an install's steps: _look has no await there)
             return JSONResponse(profile_settings(config.Profile.load().settings))
         except (ValueError, OSError) as e:
             return self._bad(e)
@@ -2287,6 +2295,7 @@ class Desk:
                          "jobs_at_once": self.applier.at_once(),
                          "follow_up_days": settings.follow_up_days,
                          "learn_from_responses": settings.learn_from_responses,
+                         "data_updates": settings.data_updates,
                          # (the Settings page's switches and choices kept in the profile, as written there: Version D)
                          "accept_notices": settings.accept_notices, "accept_cookies": settings.accept_cookies,
                          "email_codes": settings.email_codes, "email_tracking": settings.email_tracking,
@@ -2322,6 +2331,7 @@ class Desk:
             # run on its own, not inside Claude's plugin: the page may offer Quit the Job Desk (/api/quit)
             "standalone": self.standalone,
             "update": self.updates.state(self.standalone),
+            "data_pack": self.datapack.state(),
             "answers_problem": config.answers_problem(),
             "search": self.search,
             # the person's last look at the openings, and the one before this visit (New is what came after that)
@@ -2617,10 +2627,10 @@ _UNREAD = object()  # (a profile.yaml that doesn't read just now)
 # The profile's settings the Settings page changes (POST /api/profile/settings: Version D's table), and no other: never
 # auto_submit_ats, headless or jobs_at_once, nor the phone alerts' two (their own route, /api/phone/settings)
 PROFILE_SETTINGS = ("submit_mode", "manage_accounts", "accept_notices", "accept_cookies", "learn_from_responses",
-                    "email_codes", "email_tracking", "follow_up_days", "desk_window", "browser_channel",
+                    "data_updates", "email_codes", "email_tracking", "follow_up_days", "desk_window", "browser_channel",
                     "cover_letter_model", "phone_alerts_server")
-_SWITCHES = ("manage_accounts", "accept_notices", "accept_cookies", "learn_from_responses", "email_codes",
-             "email_tracking")
+_SWITCHES = ("manage_accounts", "accept_notices", "accept_cookies", "learn_from_responses", "data_updates",
+             "email_codes", "email_tracking")
 # a model's name as the page's box takes it: 1 to 80 of letters, digits and . _ : [ ] -
 _MODEL_BOX = re.compile(r"[A-Za-z0-9._:\[\]-]{1,80}")
 

@@ -69,8 +69,9 @@ def _calls(desk: Desk, asks: list[tuple], token: bool = True, started=None) -> l
 
 # a value of each key in the table, none of them the tests' profile's own
 NEW_VALUES = {"submit_mode": "dry_run", "manage_accounts": True, "accept_notices": False, "accept_cookies": True,
-              "learn_from_responses": False, "email_codes": True, "email_tracking": True, "follow_up_days": 14,
-              "desk_window": "tab", "browser_channel": "msedge", "cover_letter_model": "claude-sonnet-5:beta",
+              "learn_from_responses": False, "data_updates": False, "email_codes": True, "email_tracking": True,
+              "follow_up_days": 14, "desk_window": "tab", "browser_channel": "msedge",
+              "cover_letter_model": "claude-sonnet-5:beta",
               "phone_alerts_server": "https://ntfy.example.com"}
 
 
