@@ -62,3 +62,17 @@ def test_another_home_is_its_own_profile(job_apply_home, tmp_path, monkeypatch):
     (other / "profile.yaml").write_text("personal:\n  first_name: Other\n", encoding="utf-8")
     monkeypatch.setenv("JOB_APPLY_HOME", str(other))
     assert config.Profile.load().get("personal.first_name") == "Other"
+
+
+def test_the_desks_folder_is_made_ready_as_one_folder_whatever_changes_meanwhile(tmp_path, monkeypatch):
+    """ensure_home asked which folder at each step. A thread of one test still in it when the next test's home was
+    set wrote the template over that test's profile (CI, Dec 3: a profile read back empty). One folder, asked once."""
+    first, second = tmp_path / "first", tmp_path / "second"
+    second.mkdir()
+    (second / "profile.yaml").write_text("basics: {first_name: Sam}\n", encoding="utf-8")
+    homes = iter([first])
+    monkeypatch.setattr(config, "home", lambda: next(homes, second))  # (the folder changes after the first ask)
+    assert config.ensure_home() == first
+    assert (first / "applications").is_dir() and (first / "profile.yaml").exists()  # (all of it in the one folder)
+    assert (second / "profile.yaml").read_text(encoding="utf-8") == "basics: {first_name: Sam}\n"
+    assert not (second / "applications").exists()

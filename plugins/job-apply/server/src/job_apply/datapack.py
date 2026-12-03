@@ -841,6 +841,7 @@ class DataPack:
         for other in folder().iterdir():
             if other.is_dir() and other.name != version:
                 shutil.rmtree(other, ignore_errors=True)
+        _places_look_again()
         log.info("List updates of %s are in use", manifest["date"])
 
     # ------------------------------------------------------------ in use
@@ -882,6 +883,7 @@ class DataPack:
         with contextlib.suppress(OSError):  # (first: a file that can't be deleted still leaves the pack unused)
             (folder() / "current.json").unlink(missing_ok=True)
         shutil.rmtree(folder(), ignore_errors=True)
+        _places_look_again()
 
     def state(self) -> dict[str, Any]:
         """The state's `data_pack`: whether it's on, and the pack in use's date and version (None: the lists that came
@@ -893,6 +895,13 @@ class DataPack:
         manifest = _in_use() if on else None
         return {"on": on, "date": manifest.get("date") if manifest else None,
                 "version": manifest.get("version") if manifest else None}
+
+
+def _places_look_again() -> None:
+    """The towns are read from the file now in use at the next lookup (places.py trusts its last look for a moment)."""
+    from . import places  # (places reads search, which this module's checks read)
+
+    places.forget()
 
 
 def _why(e: Exception) -> str:

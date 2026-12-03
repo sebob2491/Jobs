@@ -17,6 +17,7 @@ from __future__ import annotations
 import csv
 import math
 import re
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -60,13 +61,32 @@ def _file_for(token: tuple[Any, ...]) -> str:
     return str(config.data_file("places.yaml"))
 
 
+STAMP_FOR = 0.5  # the seconds a look at which places file is in use is trusted (_stamp)
+_stamp_kept: tuple[float, tuple[str, int]] | None = None
+
+
+def forget() -> None:
+    """The next lookup looks again at which places file is in use (tests, after they change it)."""
+    global _stamp_kept
+    _stamp_kept = None
+
+
 def _stamp() -> tuple[str, int]:
-    """The places file the desk reads now and when it changed: what is read from it is cached by both."""
+    """The places file the desk reads now and when it changed: what is read from it is cached by both. Looked at
+    once in STAMP_FOR, not at every lookup: a lookup is made for each opening, each asks this three times, and each
+    look is two or three questions of the disk (slow on Windows: 2,000 lookups took 1.5 s there). A list update's new
+    towns are so read within half a second of its arrival."""
+    global _stamp_kept
+    now = time.monotonic()
+    if _stamp_kept is not None and 0 <= now - _stamp_kept[0] < STAMP_FOR:
+        return _stamp_kept[1]
     path = _file_for(config.data_stamp())
     try:
-        return path, Path(path).stat().st_mtime_ns
+        got = path, Path(path).stat().st_mtime_ns
     except OSError:
-        return path, 0
+        got = path, 0
+    _stamp_kept = (now, got)
+    return got
 
 
 @lru_cache(maxsize=4)
