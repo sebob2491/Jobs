@@ -79,6 +79,7 @@ _SELF_ID = re.compile("|".join(f"(?:{pattern})" for name, pattern, *_ in RULES i
                         r"\bexpecting a\b|\bborn\b|\b(?:native|first) language\b|\bmaiden name\b", re.I)
 # - pay;
 _PAY = re.compile(r"\bsalar|\bcompensation\b|\bpay ?(rate|range|expectations?|requirements?)\b|\bwages?\b|"
+                  r"\bincome\b|\bearnings?\b|\brate\b|"
                   r"\b(expected|desired|minimum|target|hourly) (pay|rate|salary|wage)|\bhourly rate\b", re.I)
 # - a criminal record and the checks of one, a background check or a drug test
 _RECORD = re.compile(r"\bfelon|\bconvict|\bcrimes?\b|\bcriminal\b|\bmisdemeanou?r|\barrest|\boffen[cs]es?\b|"
