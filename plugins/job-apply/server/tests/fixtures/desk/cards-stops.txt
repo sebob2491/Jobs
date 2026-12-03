@@ -90,12 +90,22 @@ Report a problem
 Equipment Technician · Example Site Error Stuck
 12 min
 Show me
-Example Site Error's site said “Something went wrong” again and asked for the page to be refreshed, and I had reloaded once already for this application. That's the site's own trouble: reload the page in the desk's browser window (now, or later if it still says so), then press Carry on. The site had an error, so I'll try this job again by itself at HH:MM PM (once), or press Try now.
+Example Site Error's site had an error. Nothing to do: the desk tries again by itself at HH:MM PM.
 Carry on
 Try now
+Open the posting
 Skip job
 I submitted it myself
 Report a problem
+Equipment Technician · Example Refusing Stuck
+12 min
+Details
+Example Refusing's site has refused 3 tries since HH:MM PM. It may be turning away the desk's browser. Apply on their site in your own browser, or skip this job.
+Report a problem
+Open the posting
+I submitted it myself
+Skip job
+Try again
 Equipment Technician · Example Tailor Waiting for a resume
 12 min
 Use my usual resume
@@ -201,9 +211,9 @@ interviews
 ## list-h
 Openings
 Recommended
-17
+18
 All
-17
+18
 Select recommended
 Add job links
 Add
@@ -235,11 +245,11 @@ On-site
 A job that doesn't say where it is done always stays.
 More filters
 Status
-Any 17
+Any 18
 Working 1
 Bot checks 1
 Questions and sign-ins 9
-Stuck 3
+Stuck 4
 Ready 3
 Type
 Full-time
@@ -315,6 +325,13 @@ Stuck
 72
 Equipment Technician
 Example Site Error · Phoenix, AZ
+Not listed
+<ago>
+Workday
+Stuck
+72
+Equipment Technician
+Example Refusing · Phoenix, AZ
 Not listed
 <ago>
 Workday

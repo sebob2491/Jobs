@@ -556,6 +556,34 @@ def test_an_optional_id_left_empty_on_its_card_goes_with_its_remember(srv, job_a
     assert desk.applier.runs[ops].asked_once  # (Carry on: for that job alone)
 
 
+def test_a_box_being_typed_in_keeps_the_keyboard_when_a_card_above_it_leaves(srv, job_apply_home):
+    """A Windows run of the test above (Dec 3): the ID typed into the second card went nowhere, as the first card left
+    the list just then. The page took a card that was gone out of the list last, so each card kept below it was put
+    in again above it first, and a box moved so loses the keyboard: what the person typed next went nowhere. What's
+    gone goes first now, and the cards kept stay where they are."""
+    shift = {"id": "s", "kind": "text", "label": "Shift you want", "required": True}
+    years = {"id": "y", "kind": "text", "label": "Years in a cleanroom", "required": True}
+    desk, jobs = _stopped_desk(srv, {"Example Fab": dict(status="needs_you", need="questions", questions=[years]),
+                                     "Example Litho": dict(status="needs_you", need="questions", questions=[shift])})
+    fab, litho = jobs["Example Fab"], jobs["Example Litho"]
+
+    async def go():
+        async with _desk_page(desk) as (page, _calls):
+            box = page.locator(f'form[data-answer="{litho}"] input[data-q="Shift you want"]')
+            await box.focus()
+            await page.keyboard.type("Sw")
+            # (the job above goes on by itself meanwhile: its card leaves Needs you)
+            run_ = desk.applier.runs[fab]
+            run_.status, run_.need, run_.questions = "queued", "", []
+            await page.evaluate("refresh()")
+            await page.wait_for_selector(f'form[data-answer="{fab}"]', state="detached")
+            held = await box.evaluate("(el) => document.activeElement === el")
+            await page.keyboard.type("ing")
+            return held, await box.input_value()
+
+    assert run(go()) == (True, "Swing")
+
+
 def test_try_now_on_a_job_the_sites_error_stopped_tries_it_again_at_once(srv):
     """A job stopped by the site's own passing error waits to be tried again by itself (the owner's call of Oct 24): its
     card has Try now beside Carry on, which puts it back in the queue now, first, to be opened afresh, as its one try
@@ -595,3 +623,83 @@ def test_try_now_on_a_job_the_sites_error_stopped_tries_it_again_at_once(srv):
     assert list(a.tasks) == [("apply", fab)] and fab in a.pressed
     assert stale == "400 That job isn't waiting to be tried again any more.", stale
     assert a.runs[litho].status == "needs_you"
+
+
+def test_the_last_card_of_a_site_that_kept_refusing_has_report_first_then_the_posting_skip_and_try_again(srv):
+    """B3: after the desk's own tries the card says plainly the site refused them, and its buttons are Report a problem,
+    Open the posting (a link to the listing's address, which opens in the person's own browser), Skip job and Try again
+    (the same call as Try now). A card still waiting on a try has Try now and Open the posting; the posting's link is on
+    a card of another stop only where the site's trouble may be the desk's browser's."""
+    desk, jobs = _stopped_desk(srv, {
+        "Example Fab": dict(status="needs_you", need="stuck", code="try_later", site_gave_up=True,
+                            site_retries=3, retry_stop=("x", "try_later")),
+        "Example Wait": dict(status="needs_you", need="stuck", code="site_error", retry_on_start=True),
+        "Example Litho": dict(status="needs_you", need="stuck", code="no_step_button")})
+    fab = jobs["Example Fab"]
+
+    async def go():
+        async with _desk_page(desk) as (page, calls):
+            card = page.locator("#needs .task", has_text="Example Fab")
+            await card.locator("[data-job-act=retry]").wait_for()
+            texts = await card.locator(".tbody button[data-job-act], .tbody a").all_inner_texts()
+            link = card.locator(".tbody a", has_text="Open the posting")
+            posting = (await link.get_attribute("href"), await link.get_attribute("target"))
+            wait = await (page.locator("#needs .task", has_text="Example Wait").locator(".tbody button, .tbody a")
+                          .all_inner_texts())
+            other = await (page.locator("#needs .task", has_text="Example Litho").locator(".tbody button, .tbody a")
+                           .all_inner_texts())
+            count = await page.locator("#needs-count").inner_text()
+            await card.locator(".tbody [data-job-act=retry]").click()
+            await card.wait_for(state="detached")
+            return calls, texts, posting, wait, other, count
+
+    calls, texts, posting, wait, other, count = run(go())
+    buttons = [t for t in texts if t in ("Report a problem", "Open the posting", "I submitted it myself", "Skip job",
+                                         "Try again")]
+    # (applied in their own browser, as the card says: said so, never a Skip: the second review of B3)
+    assert buttons == ["Report a problem", "Open the posting", "I submitted it myself", "Skip job", "Try again"], texts
+    assert posting == ("https://example.com/0", "_blank"), posting
+    assert "Try now" in wait and "Open the posting" in wait, wait
+    assert "Open the posting" not in other, other
+    assert count == "2", count  # (the one waiting for the desk's own try isn't counted)
+    assert calls[0] == ("POST", f"/api/job/{fab}/retry", {}), calls
+    assert desk.applier.runs[fab].fresh_retry == "person"
+
+
+def test_open_the_posting_opens_a_web_address_and_nothing_else(srv):
+    """B3, the review: "Open the posting" is made only for a listing whose address is a web one (the page's webUrl), and
+    /api/open takes nothing else (desk._web_address). A file: address and a javascript: one get no link on the card (the
+    card keeps its other buttons); an http: one gets its link, as an https: one does."""
+    from job_apply import desk as desk_module
+
+    shape = dict(status="needs_you", need="stuck", code="try_later", site_gave_up=True, site_retries=3)
+    desk, jobs = _stopped_desk(srv, {"Example File": shape, "Example Script": shape, "Example Plain": shape})
+    addresses = {"Example File": "file:///C:/Windows/System32/calc.exe", "Example Script": "javascript:alert(1)",
+                 "Example Plain": "http://careers.example.com/jobs/7"}
+    t = srv.tracker()
+    for row in desk.listings:  # (the listing's address, and its job's: as a job saved with such an address would be)
+        row["url"] = addresses[row["company"]]
+        with t.conn:
+            t.conn.execute("UPDATE jobs SET url = ? WHERE id = ?", (row["url"], jobs[row["company"]]))
+
+    async def go():
+        async with _desk_page(desk) as (page, _calls):
+            got = {}
+            for name in addresses:
+                card = page.locator("#needs .task", has_text=name)
+                await card.locator("[data-job-act=retry]").wait_for()
+                got[name] = (await card.locator(".tbody a", has_text="Open the posting").count(),
+                             await card.locator(".tbody a").evaluate_all("(as) => as.map((a) => a.href)"),
+                             await card.locator(".tbody button[data-job-act]").all_inner_texts())
+            return got
+
+    got = run(go())
+    for name in ("Example File", "Example Script"):
+        links, hrefs, buttons = got[name]
+        assert links == 0 and not any(h.startswith(("file:", "javascript:")) for h in hrefs), (name, hrefs)
+        assert "Skip job" in buttons and "Try again" in buttons, (name, buttons)
+    links, hrefs, _ = got["Example Plain"]
+    assert links == 1 and "http://careers.example.com/jobs/7" in hrefs, hrefs
+    assert not desk_module._web_address(addresses["Example File"])
+    assert not desk_module._web_address(addresses["Example Script"])
+    assert desk_module._web_address(addresses["Example Plain"])

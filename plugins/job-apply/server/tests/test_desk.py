@@ -368,13 +368,14 @@ def test_a_job_the_desk_tries_again_after_the_sites_error_alerts_no_one_until_it
                 await page.wait_for_selector("#alerts:text('Alerts on')")
                 r = desk.applier.runs[job["id"]] = Run(job["id"], "Field Service Engineer", "Example Fab",
                                                        status="needs_you", need="stuck", code="site_error",
-                                                       reason="502 Bad Gateway. I'll try this job again by itself.",
+                                                       reason="Example Fab's site had an error. Nothing to do: the "
+                                                              "desk tries again by itself at 3:40 PM.",
                                                        retry_at=time.time() + 600)
                 await press_menu(page, "home")
                 await page.locator("#needs [data-job-act=retry]").wait_for()
                 await asyncio.sleep(2)  # (a refresh or two)
                 waiting = await page.evaluate("window.__shown")
-                r.retry_at, r.reason = 0.0, "502 Bad Gateway. I had already tried this job again."
+                r.retry_at, r.site_gave_up, r.reason = 0.0, True, LAST_WORDS
                 await page.wait_for_function("window.__shown.length > 0", timeout=10000)
                 shown = await page.evaluate("window.__shown")
                 await browser.close()
@@ -385,7 +386,65 @@ def test_a_job_the_desk_tries_again_after_the_sites_error_alerts_no_one_until_it
     waiting, shown = run(go())
     assert waiting == [], waiting
     assert shown == [{"title": "Example Fab needs you",
-                      "body": "Field Service Engineer: 502 Bad Gateway. I had already tried this job again."}], shown
+                      "body": f"Field Service Engineer: {LAST_WORDS}"}], shown
+
+
+LAST_WORDS = ("Example Fab's site has refused 3 tries since 2:10 PM. It may be turning away the desk's browser. "
+              "Apply on their site in your own browser, or skip this job.")
+
+
+def test_a_job_waiting_for_the_next_start_alerts_no_one_and_the_last_card_alerts_once(srv):
+    """B3: a job whose next try by itself is when the desk next starts (retry_on_start) isn't the person's yet: no
+    alert, and the page's title doesn't count it. Once the site has refused every try (site_gave_up), it alerts once."""
+    from job_apply.pipeline import Run
+
+    desk = Desk(srv)
+    desk.applier.start = lambda: None
+    desk.search.update(status="done", at=time.time())
+    job = srv.add_job(url=fixture_url("site/posting.html"), title="Field Service Engineer",
+                      company="Example Fab")["job"]
+    fake = """
+      window.__shown = [];
+      class FakeNotification {
+        constructor(title, opts) { window.__shown.push({title, body: (opts || {}).body}); }
+        close() {}
+      }
+      FakeNotification.permission = "granted";
+      FakeNotification.requestPermission = async () => "granted";
+      window.Notification = FakeNotification;
+    """
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await page.add_init_script(fake)
+                await open_desk(page, desk, "settings/phone")
+                await page.wait_for_selector("#alerts:text('Alerts on')")
+                r = desk.applier.runs[job["id"]] = Run(job["id"], "Field Service Engineer", "Example Fab",
+                                                       status="needs_you", need="stuck", code="site_error",
+                                                       reason="Example Fab's site had an error again. Nothing to do: "
+                                                              "the desk tries once more by itself tomorrow at 9:15 "
+                                                              "AM, or the next time it starts.",
+                                                       retry_on_start=True, retry_at=time.time() + 20 * 3600)
+                await press_menu(page, "home")
+                await page.locator("#needs [data-job-act=retry]").wait_for()
+                await asyncio.sleep(2)
+                waiting = (await page.evaluate("window.__shown"), await page.title(),
+                           await page.locator("#needs-count").inner_text())
+                r.retry_on_start, r.retry_at, r.site_gave_up, r.reason = False, 0.0, True, LAST_WORDS
+                await page.wait_for_function("window.__shown.length > 0", timeout=10000)
+                await asyncio.sleep(1)
+                shown = await page.evaluate("window.__shown")
+                await browser.close()
+                return waiting, shown
+        finally:
+            await desk.stop()
+
+    (alerts, title, count), shown = run(go())
+    assert alerts == [] and count == "0" and "(1)" not in title, (alerts, title, count)
+    assert shown == [{"title": "Example Fab needs you", "body": f"Field Service Engineer: {LAST_WORDS}"}], shown
 
 def test_a_code_the_desk_reads_is_under_working_on_and_alerts_no_one_until_its_late(srv, job_apply_home,
                                                                                     monkeypatch):

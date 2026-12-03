@@ -213,7 +213,8 @@ async def main():
     await task
     return {"retried": retried, "status": run.status, "waited": time.monotonic() - began, "off": gone,
             "plain": await live_smoke.wait_for_round(plain, poll=0.05, on_retry=keep), "kept": kept,
-            "env": __import__("os").environ["JOB_APPLY_RETRY_AFTER"]}
+            "env": [__import__("os").environ[k] for k in ("JOB_APPLY_RETRY_AFTER", "JOB_APPLY_RETRY_LATER",
+                                                          "JOB_APPLY_RETRY_ON_START")]}
 
 print("RESULT " + json.dumps(asyncio.run(main())))
 """
@@ -226,14 +227,14 @@ def test_a_round_waits_out_the_desks_try_after_the_sites_error():
     a stop with no try waiting ends the round at once."""
     out = subprocess.run([sys.executable, "-c", RUN_WAIT], cwd=SERVER, capture_output=True, text=True,
                          encoding="utf-8", timeout=120, env={k: v for k, v in os.environ.items()
-                                                             if k != "JOB_APPLY_RETRY_AFTER"})
+                                                             if not k.startswith("JOB_APPLY_RETRY_")})
     line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
     assert line, out.stdout[-2000:] + out.stderr[-3000:]
     got = json.loads(line[len("RESULT "):])
     assert got["retried"] == {"code": "site_error", "reason": "502 Bad Gateway.", "opened": True}, got
     assert got["off"] == {"code": "site_error", "reason": "502.", "opened": False, "called_off": "its tab was closed"}
     assert got["status"] == "ready" and got["waited"] >= 1.1, got
-    assert got["plain"] is None and got["env"] == "60", got
+    assert got["plain"] is None and got["env"] == ["60", "0", "0"], got  # (one try by itself in the run, no later ones)
     assert got["kept"] == [["needs_you", True]], got  # (once, at the stop the try comes after)
 
 

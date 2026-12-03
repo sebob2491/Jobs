@@ -93,6 +93,10 @@ os.environ["JOB_APPLY_NO_VAULT"] = "1"
 # minute on here, waited out in its round (check_pipeline), so a run shows what the try does without growing much
 RETRY_AFTER = 60
 os.environ.setdefault("JOB_APPLY_RETRY_AFTER", str(RETRY_AFTER))
+# ... and only that one: the desk's later tries (2 hours on, and as it next starts) are none here, so a round's time and
+# its stop's card stay as they were (the card then says the site has refused 1 try)
+os.environ.setdefault("JOB_APPLY_RETRY_LATER", "0")
+os.environ.setdefault("JOB_APPLY_RETRY_ON_START", "0")
 _HOME = Path(tempfile.mkdtemp(prefix="job-apply-live-"))
 os.environ["JOB_APPLY_HOME"] = str(_HOME)
 

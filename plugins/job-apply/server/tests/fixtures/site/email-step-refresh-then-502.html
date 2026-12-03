@@ -1,0 +1,36 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Job application form</title></head>
+<body>
+<!-- like email-step-then-502.html (Oracle's email step), but NEXT on the email step leads to "Something went wrong.
+     Please refresh the page and then try again." first (the desk reloads it, once a job), and the reload answers with
+     the gateway's bare "502 Bad Gateway": a lap between the email step and the error. Each NEXT asks for a code
+     (counted for the browser, localStorage's nexts): a try after it would ask for another -->
+<div id="page"></div>
+<script>
+  const step = new URLSearchParams(location.search).get('step') || 'posting';
+  const go = (s) => { location.href = location.pathname + '?step=' + s; };
+  const page = document.getElementById('page');
+  const reloaded = (performance.getEntriesByType('navigation')[0] || {}).type === 'reload';
+  if (step === 'posting') {
+    page.innerHTML = '<h2>JOB INFO</h2><h1>Field Service Engineer</h1><p>Install and repair wafer fab equipment.</p>'
+      + '<button type="button" id="apply">Apply Now</button>';
+    document.getElementById('apply').addEventListener('click', () => go('email'));
+  } else if (step === 'email') {
+    page.innerHTML = '<h2>Authentication screen. You don\'t need to have an account</h2>'
+      + '<form id="f" novalidate><label for="em">Email Address</label><input id="em" type="email" required>'
+      + '<button type="submit">NEXT</button></form>';
+    document.getElementById('f').addEventListener('submit', (e) => {
+      e.preventDefault();
+      localStorage.setItem('nexts', String(Number(localStorage.getItem('nexts') || 0) + 1));
+      go('refresh');
+    });
+  } else if (step === 'refresh' && !reloaded) {
+    page.innerHTML = '<h2>Something went wrong</h2><p>Please refresh the page and then try again.</p>';
+  } else {
+    document.title = '502 Bad Gateway';
+    document.body.innerHTML = '<center><h1>502 Bad Gateway</h1></center><hr><center>nginx</center>';
+  }
+</script>
+</body>
+</html>
