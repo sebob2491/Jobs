@@ -42,7 +42,7 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `updates.py`: whether a newer version is out, and the desk's Update button (the installed copy's download, checksum
     and installer; the plugin copy's two `claude` commands);
   - `datapack.py`: the list updates between versions (the `data-pack` Release; `scripts/data_pack.py` builds it,
-    `.github/workflows/data-pack.yml` publishes it).
+    `.github/workflows/data-pack.yml` publishes it), and their schemas.
   - `fixtures.py`: the scrubber.
   - `learned.py`: the step buttons learned from the person's presses (`learned.json`).
   - `formseen.py`: hashes of the forms the desk got through at each employer (`formseen.json`), so a desk-side stop can say the
@@ -234,7 +234,9 @@ this file says otherwise, it wins.
    would notice. Without a bump, their app doesn't update. If the last full nightly is newer than
    `data/desk_handled.yaml`'s `as_of`, refresh it (`scripts/nightly_summary.py --handled`) in the same PR.
    A change to `data/desk_handled.yaml` alone reaches people through the data pack within a day of its merge; it needs
-   no version bump.
+   no version bump. Nor does a data-only change that only adds an employer (on a job system's shared domain where no
+   password is typed, under a name no installed employer has) or a town (`datapack.check_files`); every change to an
+   existing employer or town, and every change to the common questions (`data/question_bank.yaml`), needs one.
 3. Open a PR to `main` and fix what a review finds: a read-only review (an agent told not to edit) for a
    change to how the desk fills, clicks or decides; none for tests, docs or the live check's scripts.
    Two or three related fixes go in one version and one PR.
@@ -330,6 +332,17 @@ this file says otherwise, it wins.
   change which openings show under "Only where the desk goes all the way", each opening's "handled" mark and, through
   it, the order jobs are queued in (`usual_systems` and `likely_order` in `desk.py` read the list); never what the desk
   fills, presses, agrees to or submits, and never where a password goes.
+  A pack holds at most the handled list, the employer lists (`companies.yaml`, `lists/<name>.yaml`) and the towns
+  (`places.yaml`): never code, a job system's domains, `never.py`'s words, a common question, or a rule of what the
+  desk fills, agrees to, presses or where a password goes. A pack never changes or removes an employer or a town the
+  installed lists name (nothing of it, compared with its types: not its job system, sites, search, other names or mail
+  senders), and never adds a mail sender (`pipeline._employer_mail_domains` reads only the installed lists). Besides
+  the handled list, it may only add towns, and add employers: on a job system's shared domain where no password is
+  typed, under a name that is not an installed employer's (by the desk's own same-employer test), never on an
+  installed employer's board or tenant; the person's own employer of that name wins. An employer only a pack adds is
+  applied to as any other the person queues (its name read as any employer's), except that no ID kept for an employer
+  (the profile's `employee_ids`, an answer kept at one) goes to it: it's asked (`autofill.pack_added_employer`). A pack
+  is checked again at each start (`datapack.check_files`), and goes if this version refuses it.
 - **Settings on the page:** `POST /api/profile/settings` writes only the keys and values in its table (never
   `auto_submit_ats`, `headless` or `submit_mode: auto`); "Open the folder" opens the desk's own folder and takes no path;
   a remembered answer the desk treats as an ID leaves the desk only when its Show is pressed.

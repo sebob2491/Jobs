@@ -1062,8 +1062,8 @@ def test_the_list_updates_switch_is_on_the_about_panel_and_says_the_lists_in_use
 
     none, some = run(go())
     assert none["name"] == "Get list updates between versions" and none["on"] is True and none["panel"] == "about"
-    assert none["said"] == ("The list of employers where the desk goes all the way changes more often than the desk "
-                            "does. With this on, the desk gets the newest list once a day from the same place as its "
-                            "updates. Nothing about you is sent.")
+    assert none["said"] == ("With this on, the desk gets new employers and towns, and the newest list of employers "
+                            "where it goes all the way, once a day from the same place as its updates. Nothing about "
+                            "you is sent.")
     assert none["status"] == "Using the lists that came with this version." and none["after"] == "update-card"
     assert some["status"] == "Lists updated Dec 3."

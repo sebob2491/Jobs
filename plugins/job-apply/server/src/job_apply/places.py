@@ -19,6 +19,7 @@ import math
 import re
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 import yaml
@@ -47,12 +48,31 @@ class Place:
         return f"{self.name}, {self.state}"
 
 
-@lru_cache(maxsize=1)
 def known() -> dict[str, tuple[Place, ...]]:
-    """The towns of data/places.yaml by their name as norm() writes it (a name two states have: both). None when the
-    file can't be read: then no distance is known, and nothing is hidden for one."""
+    """The towns of data/places.yaml (or the list-updates pack's newer one) by their name as norm() writes it (a name
+    two states have: both). Nothing when the file can't be read: then no distance is known, and nothing is hidden for
+    one."""
+    return _known(*_stamp())
+
+
+@lru_cache(maxsize=8)
+def _file_for(token: tuple[Any, ...]) -> str:
+    return str(config.data_file("places.yaml"))
+
+
+def _stamp() -> tuple[str, int]:
+    """The places file the desk reads now and when it changed: what is read from it is cached by both."""
+    path = _file_for(config.data_stamp())
     try:
-        data = yaml.safe_load(PLACES_FILE.read_text(encoding="utf-8")) or {}
+        return path, Path(path).stat().st_mtime_ns
+    except OSError:
+        return path, 0
+
+
+@lru_cache(maxsize=4)
+def _known(path: str, stamp: int) -> dict[str, tuple[Place, ...]]:
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
         return {}
     out: dict[str, list[Place]] = {}
@@ -77,11 +97,15 @@ def _key(name: str) -> str:
     return text
 
 
-@lru_cache(maxsize=1)
 def national() -> dict[tuple[str, str], Place]:
     """The places of data/us_places.csv by (state, _key(name)), read on the first call, with each hand entry of
     known() written over its place (the hand entries win). {} for the file when it can't be read: then only the hand
     entries work."""
+    return _national(*_stamp())
+
+
+@lru_cache(maxsize=4)
+def _national(path: str, stamp: int) -> dict[tuple[str, str], Place]:
     out: dict[tuple[str, str], Place] = {}
     try:
         with US_PLACES_FILE.open(encoding="utf-8", newline="") as f:
@@ -91,17 +115,21 @@ def national() -> dict[tuple[str, str], Place]:
                 out[(state, _key(name))] = Place(name, state, float(row["lat"]), float(row["lon"]), True)
     except (OSError, ValueError, KeyError, csv.Error):
         out = {}
-    for towns in known().values():
+    for towns in _known(path, stamp).values():
         for p in towns:
             out[(p.state, _key(p.name))] = p
     return out
 
 
-@lru_cache(maxsize=1)
 def _names() -> re.Pattern[str]:
     """Every town's name, longest first ("north las vegas" before "las vegas", "sun city west" before "sun city"), as
     whole words of norm()'s text."""
-    names = sorted(known(), key=len, reverse=True)
+    return _names_of(*_stamp())
+
+
+@lru_cache(maxsize=4)
+def _names_of(path: str, stamp: int) -> re.Pattern[str]:
+    names = sorted(_known(path, stamp), key=len, reverse=True)
     if not names:
         return re.compile(r"(?!)")  # (matches nothing)
     return re.compile(r"(?<![a-z0-9])(" + "|".join(map(re.escape, names)) + r")(?![a-z0-9])")

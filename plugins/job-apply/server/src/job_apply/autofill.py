@@ -1591,6 +1591,41 @@ def _employer_tables() -> tuple[dict[str, list[str]], dict[str, str], dict[str, 
     return got
 
 
+# The employers only a list-updates pack names, by the files read (pack_added_employer)
+_PACK_ADDED: dict[tuple[tuple[str, int], ...], tuple[set[str], set[str]]] = {}
+
+
+def pack_added_employer(company: Any) -> bool:
+    """Is `company` an employer only a list-updates pack's lists name: one of the pack's new employers by the desk's
+    own test of a name (_same_employer), and none the plugin's installed lists or the person's own companies file
+    names? An ID kept for an employer (the profile's employee_ids, an answer kept `at` one) never goes to it: a pack
+    may add a board under a well-known name (the third security review). False with no pack in use; True, with one,
+    where the files can't be read (the ID is then asked, never filled: asking is harmless)."""
+    from .search import _companies_in, employer_lists, own_companies_path  # (search reads this module)
+
+    name = norm(company)
+    if not name:
+        return False
+    try:
+        if not config.pack_lists() and config.data_file("companies.yaml") == config.PLUGIN_ROOT / "data" / \
+                "companies.yaml":
+            return False
+        shipped, in_use, own = employer_lists(True), employer_lists(), own_companies_path()
+        files = [own, *shipped.values(), *in_use.values()]
+        key = tuple((str(p), p.stat().st_mtime_ns if p.exists() else 0) for p in files)
+        got = _PACK_ADDED.get(key)
+        if got is None:
+            installed = {norm(c["name"]) for p in [*shipped.values(), *([own] if own.exists() else [])]
+                         for c in _companies_in(p)[0]}
+            added = {norm(c["name"]) for p in in_use.values() for c in _companies_in(p)[0]} - installed
+            _PACK_ADDED.clear()
+            _PACK_ADDED[key] = got = (installed, added)
+    except Exception:  # (a companies file written oddly, with a pack in use: its employers can't be told apart)
+        return True
+    installed, added = got
+    return any(_same_employer(name, n) for n in added) and not any(_same_employer(name, n) for n in installed)
+
+
 def _alias_table() -> tuple[dict[str, list[str]], dict[str, str]]:
     """The employers' short names (employer_aliases) and their names as written, by norm() of each name
     (_employer_tables). Raises where a file can't be read."""
@@ -2091,10 +2126,10 @@ def _worked_for_listed(field: dict, prof: Profile, job: dict) -> tuple[bool, Any
 def _employee_id(prof: Profile, job: dict) -> str | None:
     """The person's ID at the employer applied to (employee_ids in the profile's history section, by employer, or by a
     short name its entry on the lists gives it), for its "Employee ID (if applicable)" or "please provide your WWID":
-    never another employer's."""
+    never another employer's, nor one for an employer only a list-updates pack names (pack_added_employer)."""
     company = norm(job.get("company"))
     ids = prof.get("history.employee_ids")
-    if not company or not isinstance(ids, dict):
+    if not company or not isinstance(ids, dict) or pack_added_employer(job.get("company")):
         return None
     return next((str(value).strip() for name, value in ids.items()
                  if value not in (None, "") and same_employer_as(name, job.get("company"))), None)
@@ -3526,11 +3561,19 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
     list or a tick box whose words mention an ID is answered as any other question."""
     company = norm((job or {}).get("company"))
     box: list[bool | None] = []  # (employer_id_box of the box asked: read once, where an entry fits a box asking an ID)
+    added: list[bool] = []  # (pack_added_employer of this job's employer: read once, for an ID kept)
+
+    def pack_added() -> bool:
+        if not added:
+            added.append(pack_added_employer((job or {}).get("company")))
+        return added[0]
 
     def kept_for_here(item: dict) -> bool:
         at = str(item.get("at") or "").strip()
         if at and not same_employer_as(at, (job or {}).get("company")):
             return False
+        if at and pack_added():
+            return False  # (an ID kept for an employer never goes to one only a list-updates pack names)
         # (a text box asking an ID alone: a list or a tick box whose words mention one is answered as any other)
         if (field or {}).get("kind", "text") not in ("text", "textarea") or not _asks_an_id(label):
             return True
@@ -3541,8 +3584,8 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
             return not _kept_id(item)
         if box[0] and not id_names_this_employer(field or {"label": label}, job):
             return False  # (one whose words may name another organization's ID: asked, never filled by itself)
-        if box[0] and employer:
-            return same_employer_as(employer, (job or {}).get("company"))
+        if box[0] and employer:  # (nor one given for an employer, to one only a pack names)
+            return same_employer_as(employer, (job or {}).get("company")) and not pack_added()
         if not employer:
             # (one that says there's none, where the profile has no ID for this employer: employee_ids comes first)
             return _says_none(item.get("answer")) and not (box[0] and _employee_id(prof, job or {}))

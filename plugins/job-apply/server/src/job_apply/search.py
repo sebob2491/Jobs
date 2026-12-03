@@ -186,12 +186,19 @@ def companies_path() -> Path:
     return own if own.exists() else employer_lists()[BUILTIN_LIST]
 
 
-def employer_lists() -> dict[str, Path]:
-    """The plugin's employer lists, by name."""
-    lists = {BUILTIN_LIST: config.PLUGIN_ROOT / "data" / BUILTIN_COMPANIES}
-    folder = config.PLUGIN_ROOT / "data" / LISTS_DIR
+def employer_lists(shipped: bool = False) -> dict[str, Path]:
+    """The employer lists, by name: the plugin's own (each read from the list-updates pack where it holds a newer one:
+    config.data_file), then the lists only the pack has. The plugin's lists are never taken away by a pack. `shipped`:
+    the plugin's own files alone, whatever pack is in use (what an employer's mail senders are read from)."""
+    data = config.PLUGIN_ROOT / "data"
+    lists = {BUILTIN_LIST: data / BUILTIN_COMPANIES if shipped else config.data_file(BUILTIN_COMPANIES)}
+    folder = data / LISTS_DIR
     if folder.is_dir():
-        lists.update({p.stem: p for p in sorted(folder.glob("*.yaml"))})
+        lists.update({p.stem: p if shipped else config.data_file(f"{LISTS_DIR}/{p.stem}.yaml")
+                      for p in sorted(folder.glob("*.yaml"))})
+    if not shipped:
+        for name, path in config.pack_lists().items():
+            lists.setdefault(name, path)
     return lists
 
 
@@ -227,36 +234,44 @@ def _search_key(company: dict[str, Any]) -> str:
     return json.dumps(company["search"], sort_keys=True, default=str) if company.get("search") else ""
 
 
-def load_companies() -> list[dict[str, Any]]:
+def load_companies(shipped: bool = False) -> list[dict[str, Any]]:
     """The employers to search: the plugin's semiconductor list, or a person's own file
     (~/.job-apply/companies.yaml) in its place. Their file names the plugin's lists it wants
     (`lists: [phoenix-metro, semiconductor-az]`) and adds employers of its own (`companies:`,
     the same shape, kept as written); `include_builtin: true` is the semiconductor list too.
     A list's employer that one of theirs already covers (the same name, or the same site
     searched) is left out, as is one an earlier list has. Someone looking for HR work in
-    Phoenix keeps their own file; nothing of theirs goes into the plugin."""
-    lists = employer_lists()
+    Phoenix keeps their own file; nothing of theirs goes into the plugin. `shipped`: the plugin's own lists alone
+    (employer_lists), a list only a list-updates pack has left out."""
+    lists = employer_lists(shipped)
     own_path = own_companies_path()
     if not own_path.exists():
         return _companies_in(lists[BUILTIN_LIST])[0]
     own, data = _companies_in(own_path)
     names = _list_names(data, own_path)
     for name in names:
-        if name not in lists:
+        if name not in lists and not shipped:
             raise ValueError(f"{own_path}: the plugin has no employer list named {name!r}; "
                              f"its lists are {', '.join(lists)}")
-    return _with_lists(own, [lists[name] for name in names])
+    return _with_lists(own, [lists[name] for name in names if name in lists])
 
 
 def _with_lists(own: list[dict[str, Any]], paths: list[Path]) -> list[dict[str, Any]]:
-    """These employers, then each list's that none before it has (the same name, or the same site searched)."""
+    """These employers, then each list's that none before it has (the same name, or the same site searched). The
+    person's own come first and win: a list's employer that is one of theirs by the desk's own test of a name
+    (autofill._employer_key: "Example Fab, Inc." is their "Example Fab") is left out, a list-updates pack's new ones
+    too."""
+    from .autofill import _employer_key
+
     out = list(own)
     seen_names = {norm(c["name"]) for c in own}
+    theirs = {_employer_key(c["name"]) for c in own} - {""}
     seen_sites = {_search_key(c) for c in own} - {""}
     for path in paths:
         for company in _companies_in(path)[0]:
             key = _search_key(company)
-            if norm(company["name"]) in seen_names or key and key in seen_sites:
+            if norm(company["name"]) in seen_names or _employer_key(company["name"]) in theirs \
+                    or key and key in seen_sites:
                 continue
             seen_names.add(norm(company["name"]))
             seen_sites.add(key)
@@ -468,9 +483,10 @@ def _set_search_area(places: list[str] | None = None, lists: list[str] | None = 
     return search_area()
 
 
-def every_employer() -> list[dict[str, Any]]:
-    """The person's employers, then every plugin list's (the desk's troubleshooting searches them all)."""
-    return _with_lists(load_companies(), list(employer_lists().values()))
+def every_employer(shipped: bool = False) -> list[dict[str, Any]]:
+    """The person's employers, then every plugin list's (the desk's troubleshooting searches them all). `shipped`: the
+    lists that came with this version alone, never a list-updates pack's (employer_lists)."""
+    return _with_lists(load_companies(shipped), list(employer_lists(shipped).values()))
 
 
 def alternatives(query: str) -> list[str]:
@@ -999,7 +1015,9 @@ SITECORE_PAGES = 3  # 300 openings per wording; ASML's broadest search here find
 
 
 def sitecore_page_url(cfg: dict[str, Any], query: str) -> str:
-    return str(cfg["url"]).format(query=quote(query))
+    """The block's address with the words put in for its `{query}` (replaced as text: never str.format, whose fields
+    could ask for a huge padding or an attribute)."""
+    return str(cfg["url"]).replace("{query}", quote(query))
 
 
 def _sitecore_searches(body: Any) -> list[dict[str, Any]]:
@@ -2925,6 +2943,84 @@ SEARCHERS: dict[str, Callable[[httpx.AsyncClient, Any, str, int, list[str]], Awa
     "phenom": _phenom,
     "paylocity": _paylocity,
     "google_careers": _google_careers,
+}
+
+
+@dataclass(frozen=True)
+class SearchRule:
+    """What one search kind reads from its block in an employer list, and how each part is used: the one table a
+    list-updates pack's blocks are checked against (datapack.py), kept in step with the searchers by
+    tests/test_datapack.py (every kind here, every field its `readers` read, every host their requests go to).
+
+    A block is `text` (one string of that field kind), `many` (a list of them) or `fields` (a mapping of these names to
+    field kinds, `required` among them). Field kinds, as datapack checks them: "url" (an https address, its host
+    checked), "query_url" (one, with `{query}` where the words go), "host" (a host name the requests go to), "label"
+    (the first label of a host under `label_domain`), "segment" (a token put in a path or a query on a fixed host),
+    "words" (a place's name, a query's value), "domain" (a domain name sent as a query's value, never a host asked),
+    "mcloud" (a company's id, sent as a query's value), "digits", "whole", "number", "radius", "country", "lang",
+    "state", "states" (a state's code to a whole number), "path" (a path a page's own call is told apart by). `hosts`:
+    the fixed hosts its requests go to whatever the block says."""
+    readers: tuple[str, ...]  # the functions here that read the block
+    text: str | None = None
+    many: str | None = None
+    fields: tuple[tuple[str, str], ...] = ()
+    required: frozenset[str] = frozenset()
+    hosts: tuple[str, ...] = ()
+    label_domain: str | None = None
+
+
+SEARCH_RULES: dict[str, SearchRule] = {
+    "workday": SearchRule(("_workday",), text="url", many="url"),
+    "greenhouse": SearchRule(("_greenhouse",), text="segment",
+                             hosts=("boards-api.greenhouse.io", "job-boards.greenhouse.io")),
+    "lever": SearchRule(("_lever",), text="segment", hosts=("api.lever.co",)),
+    "smartrecruiters": SearchRule(("_smartrecruiters",), text="segment",
+                                  hosts=("api.smartrecruiters.com", "jobs.smartrecruiters.com")),
+    "applicantstack": SearchRule(("_applicantstack",), text="label", label_domain="applicantstack.com"),
+    "icims": SearchRule(("icims_page_url", "icims_search"), text="label", label_domain="icims.com"),
+    "eightfold": SearchRule(("_eightfold", "eightfold_page_url"), fields=(("host", "host"), ("domain", "domain")),
+                            required=frozenset({"host", "domain"})),
+    "oracle": SearchRule(("_oracle",), fields=(("host", "host"), ("site", "segment")),
+                         required=frozenset({"host", "site"})),
+    "successfactors": SearchRule(("_successfactors",), text="url", fields=(("url", "url"),),
+                                 required=frozenset({"url"})),
+    "taleo": SearchRule(("_taleo",), fields=(("host", "host"), ("section", "segment"), ("portal", "digits")),
+                        required=frozenset({"host", "portal"})),
+    "talemetry": SearchRule(("_talemetry",), text="url"),
+    "phoenixchildrens": SearchRule(("_phoenixchildrens",), text="url"),
+    "jibe": SearchRule(("_jibe",), text="host"),
+    "talentbrew": SearchRule(("_talentbrew",), fields=(("host", "host"), ("org", "whole")),
+                             required=frozenset({"host", "org"})),
+    "careerpages": SearchRule(("_careerpages",), fields=(("url", "url"), ("state", "state")),
+                              required=frozenset({"url"})),
+    "jobvite": SearchRule(("_jobvite",), text="segment", hosts=("jobs.jobvite.com",)),
+    "neogov": SearchRule(("_neogov",), text="segment", fields=(("agency", "segment"), ("place", "words")),
+                         required=frozenset({"agency"}), hosts=("www.governmentjobs.com",)),
+    "amazon": SearchRule(("_amazon",), fields=(("loc_query", "words"), ("latitude", "number"),
+                                               ("longitude", "number"), ("radius", "radius")),
+                         hosts=("www.amazon.jobs",)),
+    "randstad": SearchRule(("_randstad",), text="url"),
+    "mcloud": SearchRule(("_mcloud",), text="mcloud", fields=(("company", "mcloud"),), required=frozenset({"company"}),
+                         hosts=("jobsapi-google.m-cloud.io",)),
+    "kpmg": SearchRule(("_kpmg",), text="words", many="words", hosts=("www.kpmguscareers.com",)),
+    "avature": SearchRule(("_avature",), fields=(("url", "url"), ("state_field", "whole"), ("states", "states")),
+                          required=frozenset({"url", "state_field"})),
+    "csod": SearchRule(("_csod",), text="url"),
+    "phenom": SearchRule(("_phenom",), text="host", fields=(("host", "host"), ("country", "country"),
+                                                            ("lang", "lang")), required=frozenset({"host"})),
+    "paylocity": SearchRule(("_paylocity",), text="url", fields=(("url", "url"),), required=frozenset({"url"})),
+    "google_careers": SearchRule(("_google_careers",), text="words", fields=(("location", "words"),),
+                                 required=frozenset({"location"}), hosts=("www.google.com",)),
+    # the browser's (BROWSER_SEARCHES): server.py's search_company_jobs runs them
+    "sitecore": SearchRule(("sitecore_page_url", "sitecore_search"), fields=(("url", "query_url"), ("api", "path")),
+                           required=frozenset({"url"})),
+    "paycom": SearchRule(("paycom_page_url", "paycom_search", "parse_paycom"), text="segment",
+                         hosts=("www.paycomonline.net",)),
+    "ukg": SearchRule(("ukg_board_url", "ukg_search"), text="url"),
+    "rmk": SearchRule(("rmk_search",), text="url", fields=(("url", "url"),), required=frozenset({"url"})),
+    "sfclassic": SearchRule(("sfclassic_page_url", "sfclassic_posting_url", "parse_sfclassic", "sfclassic_search"),
+                            fields=(("site", "url"), ("company", "segment")), required=frozenset({"site", "company"})),
+    "infor": SearchRule(("infor_search",), fields=(("url", "url"),), required=frozenset({"url"})),
 }
 
 

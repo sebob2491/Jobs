@@ -1548,11 +1548,26 @@ HANDLED = PLUGIN_ROOT / "data" / "desk_handled.yaml"
 
 
 # The data files a list-updates pack may hold, and where it is kept under home() (datapack.py's: set here so this module
-# needn't import it)
-PACK_FILES = ("desk_handled.yaml",)
+# needn't import it). One check names them all: the three fixed files and the lists under lists/ (never
+# "semiconductor-az": that list's file is companies.yaml; never a name Windows keeps for a device, "con" or "nul").
+# Never the common questions (question_bank.yaml): a new or changed question needs a version.
+PACK_FIXED = ("desk_handled.yaml", "companies.yaml", "places.yaml")
+PACK_LIST = re.compile(r"lists/([a-z0-9][a-z0-9-]{0,39})\.yaml")
 PACK_FOLDER = "data-pack"
+_PACK_BUILTIN_LIST = "semiconductor-az"  # (search.BUILTIN_LIST)
+_WINDOWS_DEVICES = re.compile(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", re.I)
 _PACK_VERSION = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,5}")
-_pack_cache: dict[tuple[str, int, str], Path] = {}
+_pack_cache: dict[tuple[int, str], tuple[Path, frozenset[str]] | None] = {}
+
+
+def pack_member(name: Any) -> bool:
+    """Is `name` one of the files a pack may hold (exact strings: no path, no other case, nothing new)?"""
+    if not isinstance(name, str):
+        return False
+    if name in PACK_FIXED:
+        return True
+    found = PACK_LIST.fullmatch(name)
+    return found is not None and found[1] != _PACK_BUILTIN_LIST and not _WINDOWS_DEVICES.fullmatch(found[1])
 
 
 def _version_parts(version: Any) -> tuple[int, ...] | None:
@@ -1561,39 +1576,87 @@ def _version_parts(version: Any) -> tuple[int, ...] | None:
     return tuple(int(p) for p in version.split("."))
 
 
-def data_file(name: str) -> Path:
-    """The data file `name` the desk reads: the one that came with this version (data/<name>), or, for a file of
-    PACK_FILES, the one in the list-updates pack in use (datapack.py) when there is one that is for this version. Always
-    the shipped file with JOB_APPLY_NEVER_SUBMIT=1 (the live check, practice by environment, tests: the nightly
-    measures the code's own data). Never raises."""
-    shipped = PLUGIN_ROOT / "data" / name
-    if never_submit() or name not in PACK_FILES:
-        return shipped
+def pack_stamp() -> int | None:
+    """When the pack in use was named (current.json's modified time, in ns), or None: what a cache of something read
+    from a pack is keyed by."""
     try:
-        if not Profile.load().settings.data_updates:  # (switched off means off, whatever is on disk)
-            return shipped
+        return (home() / PACK_FOLDER / "current.json").stat().st_mtime_ns
+    except (OSError, ValueError):
+        return None
+
+
+def data_stamp() -> tuple[Any, ...]:
+    """Changes whenever which data files the desk reads could: a cache of something read from a data file is keyed by it
+    (with the file's own modified time). One stat when no pack is in use."""
+    if never_submit():
+        return ()
+    stamp = pack_stamp()
+    if stamp is None:
+        return (None,)
+    try:
+        edited = profile_path().stat().st_mtime_ns  # (the switch is in the profile)
+    except OSError:
+        edited = None
+    return (stamp, edited, plugin_version())
+
+
+def pack_in_use() -> tuple[Path, frozenset[str]] | None:
+    """The folder of the list-updates pack that is in use, and the files its manifest names, or None: no pack, a switch
+    turned off, the live check or practice by environment, or a pack that isn't for this version. Never raises."""
+    if never_submit():
+        return None
+    try:
+        if not Profile.load().settings.data_updates:  # (off means off, whatever is on disk)
+            return None
         folder = home() / PACK_FOLDER
-        current = folder / "current.json"
         installed = plugin_version()
-        key = (name, current.stat().st_mtime_ns, installed)
+        key = ((folder / "current.json").stat().st_mtime_ns, installed)
         if key in _pack_cache:
             return _pack_cache[key]
-        answer = shipped
-        version = json.loads(current.read_text(encoding="utf-8")).get("version")
+        answer: tuple[Path, frozenset[str]] | None = None
+        version = json.loads((folder / "current.json").read_text(encoding="utf-8")).get("version")
         if _version_parts(version) is not None:
             manifest = json.loads((folder / version / "manifest.json").read_text(encoding="utf-8"))
             have, built, needs = (_version_parts(installed), _version_parts(manifest.get("plugin")),
                                   _version_parts(manifest.get("min_plugin")))
-            path = folder / version / name
+            held = manifest.get("files")
             if (have is not None and built is not None and needs is not None and built >= have and needs <= have
-                    and name in manifest.get("files", {}) and path.is_file()):
-                answer = path
+                    and isinstance(held, dict)):
+                answer = (folder / version, frozenset(n for n in held if pack_member(n)))
         if len(_pack_cache) > 64:
             _pack_cache.clear()
         _pack_cache[key] = answer
         return answer
-    except (OSError, ValueError, AttributeError, TypeError):
-        return shipped  # (a profile that doesn't read too: the setting can't be known, so the lists that came with it)
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        return None  # (a profile that doesn't read too: the setting can't be known, so the files that came with it)
+
+
+def data_file(name: str) -> Path:
+    """The data file `name` the desk reads: the one that came with this version (data/<name>), or, for a file a pack may
+    hold (pack_member), the one in the list-updates pack in use (datapack.py) when there is one that is for this version
+    and holds it. Always the shipped file with JOB_APPLY_NEVER_SUBMIT=1 (the live check, practice by environment, tests:
+    the nightly measures the code's own data). Never raises."""
+    shipped = PLUGIN_ROOT / "data" / name
+    if not pack_member(name):
+        return shipped
+    use = pack_in_use()
+    if use is not None and name in use[1] and (use[0] / name).is_file():
+        return use[0] / name
+    return shipped
+
+
+def pack_lists() -> dict[str, Path]:
+    """The employer lists the pack in use holds (lists/<name>.yaml), by name; {} with no pack in use, in the live check
+    and in practice by environment."""
+    use = pack_in_use()
+    if use is None:
+        return {}
+    out: dict[str, Path] = {}
+    for member in sorted(use[1]):
+        found = PACK_LIST.fullmatch(member)
+        if found is not None and (use[0] / member).is_file():
+            out[found[1]] = use[0] / member
+    return out
 
 
 def handled_employers() -> set[str]:

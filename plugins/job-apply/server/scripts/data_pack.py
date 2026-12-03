@@ -3,6 +3,7 @@
     uv run python scripts/data_pack.py build --data ../data --plugin-json ../.claude-plugin/plugin.json \
         --sha <40 hex> --time <epoch> --out <dir>
 
+Every file under the data folder a pack may hold (config.pack_member) is packed, in order.
 The archive is checked with `datapack.validate` as the desk will check it; a refusal exits 1 with the reason.
 """
 
@@ -14,12 +15,13 @@ import json
 import sys
 from pathlib import Path
 
-from job_apply import datapack
+from job_apply import config, datapack
 
 
 def build(data: Path, plugin_json: Path, sha: str, time: int, out: Path) -> int:
     plugin = str(json.loads(plugin_json.read_text(encoding="utf-8"))["version"])
-    files = {name: (data / name).read_bytes() for name in datapack.FILES}
+    names = [*config.PACK_FIXED, *sorted(f"lists/{p.name}" for p in (data / "lists").glob("*.yaml"))]
+    files = {name: (data / name).read_bytes() for name in names if datapack.FILES(name)}
     archive = datapack.pack_bytes(files, sha=sha, time=time, plugin=plugin)
     try:
         datapack.validate(archive, plugin)
