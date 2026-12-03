@@ -43,8 +43,8 @@ from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin
 from .browser_uploads import UploadsMixin
 from .formjs import (CHALLENGE_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
-                     LOST_BOXES_JS, NOTICE_OVER_JS, PEEK_JS, QUIET_JS, TWIN_TICKED_JS, VISIBLE_TEXT_JS,
-                     WORKDAY_PROMPT_JS)
+                     LOST_BOXES_JS, NOTICE_OVER_JS, PEEK_JS, QUIET_JS, TOUCH_MARK_JS, TOUCHED_JS, TWIN_TICKED_JS,
+                     VISIBLE_TEXT_JS, WORKDAY_PROMPT_JS)
 
 SUBMIT_RE = re.compile(r"\bsubmit\b|send (my )?application|finish (my )?application|complete (my )?application", re.I)
 # A form's own submit button with one of these labels is the final step too ("Apply", "Send").
@@ -112,6 +112,7 @@ LIST_SEARCH_WAIT = 3000  # a search's results, where the list still shows what i
 LIST_NEW_WAIT = 1500  # the entries a choice opens as a group of its own (Workday's "How Did You Hear About Us?")
 # s a frame's form read (EXTRACT_JS) is waited on: a page whose script has hung answers never
 READ_TIMEOUT = 20
+TOUCH_WAIT = 1.0  # seconds a frame is given to set or read the mark of the boxes the person changes (mark_touches)
 # Months a date picker's calendar is moved on (or back) at most to reach the day to pick: two years
 DATE_PICKER_MONTHS = 24
 # Is this box's list open with nothing in it yet: the box (or a wrapper up to 4 above it, as FIELD_OPTIONS_JS looks)
@@ -712,6 +713,12 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         # the tabs a click of the desk's or Claude's tools is under way in (click): a press the Job Desk hears there
         # meanwhile is that click, never the person's (pipeline._listen_for_hand)
         self._clicking: dict[Page, int] = {}
+        # how many times the desk's or Claude's tools took each tab to act in or read (page()): a box changed in a tab
+        # while this count moved may be theirs, never taken for the person's (pipeline.Applier.corrections)
+        self._acts: dict[Page, int] = {}
+        # the tabs whose boxes the person changes are heard (mark_touches): the DevTools session, the main frame's id
+        # and each marked frame's isolated world
+        self._touch_marks: dict[Page, tuple[Any, str, dict[str, int]]] = {}
         # The tab the person is at for the Job Desk (a sign-in or code that needs their hands, or one of its rounds),
         # if any: a new tab opened by a job filled meanwhile in another tab never stays in front of it
         self.keep_front: Callable[[], Page | None] | None = None
@@ -1197,6 +1204,110 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             return ({"url": tab.url, "title": await tab.title(), **data, "frame_urls": urls, "challenge": challenge,
                      "loading": loading},
                     "\n\n".join(parts)[:max_chars])
+
+    def acts(self, tab: Any) -> int:
+        """How many times the tools have taken this tab to act in or read it (page()): see _acts."""
+        return self._acts.get(tab, 0)
+
+    async def _devtools(self, tab: Page) -> Any:
+        """A DevTools session of the tab's own (mark_touches)."""
+        return await tab.context.new_cdp_session(tab)
+
+    async def mark_touches(self, tab: Page) -> bool:
+        """From now on, hear which boxes the person changes by hand in the tab (formjs's TOUCH_MARK_JS: the browser's
+        own trusted input events, on a box a key or a press of theirs was aimed at; never a value), in an isolated world
+        of each of its form frames (a DevTools session of the tab's own: Page.createIsolatedWorld), out of the page's
+        scripts' reach. False where the page itself couldn't be marked so (no DevTools session, a frame that refused):
+        then nothing the person does there is heard. A frame of another process (another site's) isn't marked: its
+        boxes are never heard. The session lives until unmark (read at Carry on, the pass going on, the job ended, the
+        tab closed); one this call doesn't hand over, cancelled or failed, is detached before it ends."""
+        await self.unmark(tab)
+        for gone in [t for t in self._touch_marks if t.is_closed()]:
+            await self.unmark(gone)
+        async with self._lock:
+            session = None
+            kept = False
+            try:
+                # (cancelled while the session is being opened, one opened after all is never handed here: it is left
+                # until the tab closes. Rare, and it hears nothing: no world is made in it)
+                session = await _bounded(self._devtools(tab), TOUCH_WAIT)
+                tree = await _bounded(session.send("Page.getFrameTree"), TOUCH_WAIT)
+                found: list[dict[str, Any]] = []
+
+                def walk(node: dict[str, Any]) -> None:
+                    found.append(node.get("frame") or {})
+                    for child in node.get("childFrames") or []:
+                        walk(child)
+                walk(tree["frameTree"])
+                main = str(found[0].get("id") or "")
+                worlds: dict[str, int] = {}
+                for frame in found:
+                    fid, url = str(frame.get("id") or ""), str(frame.get("url") or "")
+                    if fid != main and (not url or url == "about:blank" or _MEDIA_FRAME.match(url)
+                                        or _CAPTCHA_FRAME.match(url)):
+                        continue
+                    try:
+                        world = await _bounded(session.send("Page.createIsolatedWorld",
+                                                            {"frameId": fid, "worldName": "jobdesk-touch"}), TOUCH_WAIT)
+                        context = int(world["executionContextId"])
+                        done = await _bounded(session.send("Runtime.evaluate", {
+                            "expression": TOUCH_MARK_JS, "contextId": context, "returnByValue": True}), TOUCH_WAIT)
+                        marked = (done.get("result") or {}).get("value") is True and not done.get("exceptionDetails")
+                    except Exception:
+                        marked = False
+                    if marked:
+                        worlds[fid] = context
+                    elif fid == main:
+                        return False
+                if tab.is_closed():
+                    return False
+                self._touch_marks[tab] = (session, main, worlds)
+                def closed(_page: Page) -> None:
+                    self._touch_marks.pop(tab, None)  # (its session went with it)
+                with contextlib.suppress(Exception):
+                    tab.once("close", closed)
+                kept = True
+                return True
+            except Exception:
+                return False
+            finally:
+                if not kept and session is not None:  # (failed, or cancelled: the 2.5 s bound's CancelledError too)
+                    with contextlib.suppress(BaseException):
+                        await _bounded(session.detach(), TOUCH_WAIT)
+
+    async def unmark(self, tab: Any) -> None:
+        """The tab's mark of the person's changes, and its DevTools session, let go (never waits on the lock)."""
+        mark = self._touch_marks.pop(tab, None)
+        if mark is not None:
+            with contextlib.suppress(Exception):
+                await _bounded(mark[0].detach(), TOUCH_WAIT)
+
+    def marked(self, tab: Any) -> bool:
+        """Is the person's hand being listened for in this tab (a DevTools session held for it)?"""
+        return tab in self._touch_marks
+
+    async def touched(self, tab: Page) -> set[str] | None:
+        """The ids of the boxes the person changed by hand since mark_touches (as peek's fields have them), or None
+        where the page's mark is gone (it went on to another page, or was loaded again: its world went with it). A
+        frame that doesn't answer adds none."""
+        async with self._lock:
+            mark = self._touch_marks.get(tab)
+            if mark is None:
+                return None
+            session, main, worlds = mark
+            out: set[str] = set()
+            for fid, context in worlds.items():
+                try:
+                    got = await _bounded(session.send("Runtime.evaluate", {
+                        "expression": TOUCHED_JS, "contextId": context, "returnByValue": True}), TOUCH_WAIT)
+                    ids = None if got.get("exceptionDetails") else (got.get("result") or {}).get("value")
+                except Exception:
+                    ids = None
+                if fid == main and not isinstance(ids, list):
+                    return None
+                if isinstance(ids, list):
+                    out |= {i for i in ids if isinstance(i, str) and i}
+            return out
 
     async def visit(self, url: str) -> str:
         """Open a link in a tab of its own and close it again, without changing the tab the

@@ -45,7 +45,7 @@ from . import (autofill, config, datapack, employers, employment, history, lette
 from . import learned as learned_buttons
 from .browser import _cookie_setting
 from .systems import SYSTEMS
-from .pipeline import (DESK_PASSWORDS, MAIL_WATCH_MAX, QUEUE_NO_LOCK, Applier, _may_accept_notices,
+from .pipeline import (DESK_PASSWORDS, MAIL_WATCH_MAX, OFFERS_GONE, QUEUE_NO_LOCK, Applier, _may_accept_notices,
                        _may_manage_accounts, _secret, _test_identity, password_for, placed_key, question_key)
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, job_board
 from .postings import FetchError, Posting, fetch_posting, finalize, parse_html
@@ -879,7 +879,10 @@ class Desk:
             if action in _STARTS:  # (refused before anything is done: a round's tab isn't even brought up)
                 a.refuse_while_updating()
             if action == "resume":
+                await a.corrections(job_id)  # (what they changed in the browser, offered to remember: before the pass)
                 a.resume(job_id)
+            elif action == "remember":  # Yes or No to an offer to remember a fix made in the browser
+                return await self._remember_fix(job_id, await self._body(request))
             elif action == "retry":  # Try now, on a job waiting to be tried again after the site's error
                 a.retry_now(job_id)
             elif action == "later":
@@ -932,6 +935,32 @@ class Desk:
         except (KeyError, ValueError) as e:
             return self._bad(e)
         return JSONResponse({"ok": True})
+
+    async def _remember_fix(self, job_id: int, body: dict[str, Any]) -> Response:
+        """Yes or No to an offer on a job's card to remember an answer the person fixed in the desk's browser
+        (Applier.corrections). Only Yes keeps it, as an answer given on a card with Remember ticked (the same rules:
+        answer_to_remember), and the log says which question (never the value)."""
+        run = self.applier.runs.get(job_id)
+        if run is not None and run.status in OFFERS_GONE:  # (it went in, was skipped or failed: its offers went too)
+            run.remember_offers = []
+        offer, keep = body.get("offer"), body.get("keep")
+        found = next((o for o in run.remember_offers if o.get("id") == offer), None) \
+            if run is not None and isinstance(offer, int) and not isinstance(offer, bool) else None
+        if run is None or found is None or not isinstance(keep, bool):
+            raise ValueError("That offer is gone.")
+        run.remember_offers = [o for o in run.remember_offers if o is not found]  # (taken off, Yes or No)
+        if not keep:
+            return JSONResponse({"ok": True, "carried": []})
+        label, value = str(found["label"]), found["value"]
+        kept = autofill.answer_to_remember(label, value, run.company)
+        if kept is None:
+            raise ValueError("That answer names this employer, so it isn't remembered.")
+        try:
+            config.save_answer(label, kept, run.company)
+        except (ValueError, OSError) as e:
+            return self._bad(ValueError(f"Couldn't remember it ({e})"))
+        self.applier._log(run, f"you said to remember your answer to \u201c{label}\u201d")
+        return JSONResponse({"ok": True, "carried": self.carry_on_answered()})
 
     async def status_view(self, request: Request) -> Response:
         """An application's Change status, on the Applications page (the design's C8): one of MARKED_STATUSES, for a

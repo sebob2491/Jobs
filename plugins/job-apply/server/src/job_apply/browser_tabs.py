@@ -23,6 +23,7 @@ class TabsMixin:
         _openers: dict[Page, Page]
         _frame_ids: dict[Frame, str]
         tab_jobs: dict[Page, int]
+        _acts: dict[Page, int]
         _crashed: set[Page]
         keep_front: Callable[[], Page | None] | None
         _fronting: set[asyncio.Future]
@@ -104,6 +105,7 @@ class TabsMixin:
             else:
                 live = [p for p in self._ctx.pages if not p.is_closed()]
                 self._page = live[-1] if live else await self._ctx.new_page()
+        self._acts[self._page] = self._acts.get(self._page, 0) + 1  # (the tools at work in it: Browser.acts)
         return self._page
 
     async def new_tab(self) -> Page:

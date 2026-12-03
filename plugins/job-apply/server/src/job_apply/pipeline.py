@@ -34,11 +34,11 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
-from . import config, formseen, history, mailbox, report, similar, vault
+from . import autofill, config, formseen, history, mailbox, report, similar, vault
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from .systems import SYSTEMS
@@ -52,7 +52,7 @@ from .autofill import (_OTHER_DOCUMENT, clean_label, documents_asked, documents_
                        works_there_now)
 from .browser_tabs import doc_status, limited_at
 from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATION_RE, SUBMIT_RE, SubmitBlocked,
-                      TabClosed, _accepts_cookies, _cookie_setting,
+                      TabClosed, _accepts_cookies, _bounded, _cookie_setting,
                       confirmations, declines_cookies, final_text, may_accept_cookies, questions_shown)
 from .never import (ANYWHERE, CALLS_OR_TEXTS, EMAILS, FUTURE_ROLES, GATE_OWN, GATE_PAGE, MAIL, NEVER,
                     PARAGRAPH_WORDS, PRECISE, _never_for_them)
@@ -1154,6 +1154,127 @@ STOP_CODES = frozenset({
     "your_submit", "submit_not_allowed", "account_as_you_apply", "review_errors", "not_submitted", "submit_failed",
     "check_submit", "restarted",
 })
+# The stops where a box may be fixed by hand, so the desk may offer to remember the fix (Applier.corrections). Never a
+# sign-in, account, security question, emailed code, bot check, CAPTCHA, notice, agreement, assessment or Submit stop
+CORRECTABLE = frozenset({"questions", "box_refused_answer", "box_not_filled", "review_errors", "step_not_saved",
+                         "degree_list", "profile_gap"})
+# The kinds of box a fix is read from (never a tick box, a file or a password): a choice, or a count typed in a
+# one-line box (never a paragraph's box: Applier._fix_offer)
+_CORRECTED_CHOICES = frozenset({"select", "radio_group", "combobox", "listbox"})
+_CORRECTED_KINDS = _CORRECTED_CHOICES | {"text"}
+# Offers at one Carry on, at most
+CORRECTIONS_MOST = 3
+# A job's states in which its offers are gone (it went in, was skipped or failed): none shown, a Yes refused
+OFFERS_GONE = frozenset({"submitted", "skipped", "failed"})
+CORRECTIONS_WAIT = 2.5  # seconds the boxes' look at a stop, or at Carry on, may take: past it, no offer
+# The places on a page where no fix is ever offered (a box's section or sub-label, or the page's headings): security
+# questions, a signature, an attestation or acknowledgement, another person's details (an emergency contact, a
+# reference, a supervisor), banking or payment, and equal opportunity (EEO) self-identification
+_FIX_PLACE_NEVER = re.compile(
+    r"\bsecurity\b|\bsecret\b|\bchallenge\b|signat|\bsign\b|\be-?sign|\battest|acknowledg|\bemergency\b|"
+    r"\breferences?\b|\breferees?\b|\bsupervisor|\bmanager\b|\bbank|\bdirect deposit\b|\bpayment|\bpayroll\b|"
+    r"\b(?:credit|debit) card\b|\bbilling\b|\beeo\b|equal (?:employment )?opportunit", re.I)
+# The questions whose answer is never offered to be remembered, by their words: a number that tells a person or an
+# account (an ID, a licence's, a bank's or a card's), a code, a PIN or a passcode, a name (to sign with, or anyone's),
+# initials, a visa, immigration or citizenship status or country, a place or date of birth, another person's details,
+# banking, a person's education (the profile's to say: coursework is not a degree), a job's own block (its dates, title,
+# employer, why it was left) or a start date, an identifier or membership, residence, legal or work authorization,
+# export control or a clearance, where the person lives or is reached (city, address, phone, email, zip, state,
+# country, a link or handle), a firing, pay in any words, being a student, a pre-employment physical, medical exam or
+# drug screen, the job the person holds now (current, present: an answer that goes out of date), equal opportunity
+# (EEO), and a label that is only "Answer"
+_FIX_LABEL_NEVER = re.compile(
+    r"\bnumbers?\b|\bno\.|#|\bids?\b|\bssn\b|\bsin\b|social security|passport|licen[cs]e (?:number|no)|\baccounts?\b|"
+    r"\brouting\b|\bcards?\b|\biban\b|\bswift\b|\bcodes?\b|\bpins?\b|pass ?codes?|password|\botp\b|one[- ]time|"
+    r"\bverif|\bsign\b|signat|\binitials?\b|\bnames?\b|\bvisas?\b|immigra|\bpermits?\b|green card|citizen|"
+    r"nationalit|\bbirth|\bborn\b|\bdob\b|\bemergency\b|\breferences?\b|\breferees?\b|\bsupervisor|\bmanager\b|"
+    r"\bbank|\bdeposits?\b|\bpayment|\bpayroll\b|degree|diploma|\bged\b|educat|\bgpa\b|"
+    r"\bdates?\b|\bstart\b|\bwhen\b|\btitles?\b|\bemployer|\bcompany\b|\bleaving\b|\bleft\b|"
+    r"identif|\bresiden(?:t|ts|ce|cy)\b|\blawful|\blegal|authori[sz](?:ation|ed)|\bexport|\bitar\b|\bclearance\b|"
+    r"\bcity\b|\btown\b|\baddress|\bstreet\b|\bphones?\b|\bmobile\b|\be-?mail|\bzip\b|\bpostal\b|\bstate\b|"
+    r"\bcountry\b|\bcounty\b|\blocation\b|\bwhere do you live\b|\bmember(?:ship)?\b|\bunion\b|\bfired\b|"
+    r"\bterminat|\bdischarg|\bdismiss|\bincome\b|\bearnings?\b|\brate\b|\bsalar|\bwages?\b|\bpay\b|"
+    r"\burl\b|\bwebsite\b|\blinkedin\b|\bprofile\b|\bhandle\b|\busername\b|\bdependents?\b|\bkids\b|"
+    r"\bold\b|\bmilitary\b|\barmed\b|\bveteran|\bserv(?:e|ed|ice)\b|\bsick\b|\babsen|\bsmok|\bdrinks?\b|"
+    r"\balcohol|\bdisciplin|\blet go\b|\bresign|\bseparat|\bdriving record\b|\bviolations?\b|\bspeeding\b|"
+    r"\btickets?\b|\baccidents?\b|\bcredit\b|\bbankrupt|\bchild support\b|\bgarnish|\bworkers.? comp|\bgrade\b|"
+    r"\bhigh school\b|\bschool|\bcollege\b|\buniversit|\bgraduat|\bbachelor|\bassociate\b|\benrolled\b|"
+    r"\bmiles?\b|\bcommute\b|\breside\b|\bneighbo|\bregion\b|\bcontact\b|\btext (?:you|messages?)\b|"
+    r"\b(?:to|time to) call\b|\bcall you\b|\bbadge|\bdollars?\b|\bthousand\b|\bper (?:hour|year|annum)\b|"
+    r"\bhow much\b|\bvacation\b|\bpto\b|\btime off\b|\bown a (?:car|vehicle)\b|"
+    r"\baccommodat|\bdisabil|\bchild ?care\b|\bfamily\b|\bmarri|\bspouse|\bfoster\b|\brehab|\brecovery\b|"
+    r"\bdiabet|\bhealth|\bmedical\b|\bconditions?\b|\bdifferential\b|\bnavy\b|\bmarines?\b|\barmy\b|"
+    r"\bair force\b|\bcoast guard\b|\bcorps\b|\bnational guard\b|\breserves?\b|\btrial\b|\bhome\b|"
+    r"\bparents?\b|\bunited states\b|\bnative\b|\bmother|\bfirst language\b|\bprimary language\b|"
+    r"\breligio|\bchurch\b|\bpregnan|\banother job\b|\bsecond job\b|\bother job\b|\bdeaf|\bblind\b|"
+    r"\bwheelchair\b|\bprison\b|\bjail\b|\bprobation\b|\bsabbath\b|\bpassport\b|\blast employer\b|"
+    r"\blast year\b|\bsuspended\b|\bfirearms?\b|\bweapons?\b|\bguns?\b|"
+    r"\bstudents?\b|\benroll|\bclasses\b|\bcoursework\b|\bsemester\b|\bgraduat|"
+    r"\bpass\b.{0,30}\bphysical\b|\bphysical exam|\bmedical exam|\bdrug\b|\bscreen(?:ing)?\b|"
+    r"\bcurrent(?:ly)?\b|\bpresent(?:ly)?\b|\bright now\b|\beeo\b|equal (?:employment )?opportunit|"
+    r"^\W*(?:your\s+)?(?:answer|response|reply)\W*$", re.I)
+# WHAT IS OFFERED, the whole of it (Applier._fix_offer): a fix is offered only for a question of one of these ordinary
+# kinds, by its label's words (or one of the question bank's, data/question_bank.yaml: its questions are by rule the
+# person's own everywhere), and then only where every never above and the rest of _fix_offer's tests allow it
+FIX_OFFERED: tuple[tuple[str, re.Pattern[str]], ...] = (
+    # a count of experience with a skill, a tool or a kind of work, in so many words: "Years of experience", "Years of
+    # relevant experience", "How many years of experience with PLCs?", "Experience with vacuum pumps (years)"; or years
+    # spent at a hands-on task on a thing ("Years operating a forklift", "Years maintaining CNC machines"). Never a bare
+    # "years with" or "years in" (with the Marines, in recovery: a rule can't tell those from a tool), nor years at an
+    # employer, at a current job, of age, of schooling, of service or of residence (the lookahead, and the never words)
+    ("experience", re.compile(
+        r"^(?!.*\b(?:at (?:this|our|the|your)|for (?:us|this|our)|here|current (?:role|job|position|employer)|"
+        r"military|armed|serv(?:e|ed|ice)|school\w*|college|universit\w*|grade|age|old|resid\w*|living|live)\b)"
+        r"(?:.*\byears? of (?:\w+ ){0,3}experience\b|.*\bexperience (?:with|in|using|operating)\b.*\byears?\b|"
+        r"\W*(?:how many )?years (?:of experience )?(?:operating|programming|maintaining|repairing|troubleshooting|"
+        r"calibrating|servicing|machining|welding|soldering)\s)", re.I)),
+    # a physical requirement of the work (never "stand" alone: "stand trial")
+    ("physical", re.compile(
+        r"\b(?:lift(?:ing)?|carry|stand(?:ing)? for|on your feet|climb(?:ing)?|ladders?|respirators?|clean ?rooms?|"
+        r"gowns?|bunny suit|safety (?:shoes|boots|glasses)|steel[- ]toe\w*|ppe|personal protective|bend(?:ing)?|"
+        r"kneel(?:ing)?)\b", re.I)),
+    # the schedule asked and the person's availability to work it (never with childcare, family, another job, nor a
+    # differential: the never words)
+    ("schedule", re.compile(
+        r"\b(?:shifts?|nights?|weekends?|overtime|holidays?|on[- ]call|rotating|hours (?:per|a|each) week|"
+        r"full[- ]time|part[- ]time|schedules?|12[- ]hour)\b", re.I)),
+    # willingness to travel (or commute) for the work, in general terms: never where the person lives or how far
+    ("travel", re.compile(
+        r"\b(?:willing|able|open|available) to (?:travel|commute)\b|\btravel (?:up to|requirements?|required)\b|"
+        r"\b\d{1,3} ?%(?: of the time)? travel\b|\bpercent(?:age)? (?:of )?travel\b", re.I)),
+    # a language the person speaks (never at home, their parents', a native, first, mother or primary language: the
+    # never words)
+    ("language", re.compile(r"\b(?:do you speak|can you speak|speak \w+ fluently|fluent in|fluency in|bilingual|"
+                            r"languages? (?:do|can) you speak)\b", re.I)),
+    # reliable transportation, or a valid driver's license: Yes or No alone
+    ("transport", re.compile(r"\breliable transportation\b|\bvalid driver'?s'? licen[cs]e\b", re.I)),
+)
+
+
+def _fix_kind(label: str, value: str) -> str | None:
+    """The ordinary kind of question a label asks that a fix may be offered for (FIX_OFFERED's, or "bank" for one of
+    the question bank's), or None: no offer."""
+    for kind, pattern in FIX_OFFERED:
+        if pattern.search(label):
+            if kind == "transport" and not re.fullmatch(r"\W*(?:yes|no)\W*", value, re.I):
+                return None
+            return kind
+    for entry in config._bank_entries():
+        try:
+            if re.search(str(entry["match"]), label, re.I):
+                return "bank"
+        except re.error:
+            continue
+    return None
+
+
+# A typed answer offered at all: a count (a whole number of three figures at most), to a question that asks one
+_FIX_COUNT_VALUE = re.compile(r"\d{1,3}")
+_FIX_COUNT_ASKED = re.compile(r"\bhow many\b|\b(?:years|months)\s+(?:of|with|in|as|at|working)\b|"
+                              r"\bnumber of (?:years|months)\b", re.I)
+# An answer that is a date (a job's or school's, a start date): one block's or one day's, never offered
+_FIX_DATE = re.compile(r"\d{1,4}\s*[/.-]\s*\d{1,2}(?:\s*[/.-]\s*\d{1,4})?|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|"
+                       r"nov|dec)[a-z]*\.?\s+\d", re.I)
 # The stops that are the site's own passing trouble, not the person's nor the desk's: tried again by itself
 # (RETRY_AFTER, RETRY_LATER, RETRY_AT_START), where the card asks nothing and no Submit was pressed. Never
 # site_blocks, nor a person's stop
@@ -1525,6 +1646,13 @@ class Run:
     hand_bound: Any = None
     learned_tried: set[str] = field(default_factory=set)
     learned_press: dict[str, str] | None = None
+    # Remembering a fix (Applier.corrections): the boxes of the page a CORRECTABLE stop left, as the desk left them
+    # (in memory only: never logged, noted, reported, saved with a page, nor in public()), and what the person was
+    # offered to remember at Carry on ({"id", "label", "value"}: their card's, till their Yes or No; a restart
+    # forgets them)
+    stop_boxes: dict[str, Any] | None = None
+    remember_offers: list[dict[str, Any]] = field(default_factory=list)
+    offer_n: int = 0
     page: Any = None  # its browser tab
     opened_tabs: list[Any] = field(default_factory=list)  # the tabs _open gave it, still open (Skip's)
     updated: float = field(default_factory=time.time)
@@ -1546,7 +1674,8 @@ class Run:
                                 "pass_presses", "refused_depth", "count_restarted", "auto_tries", "auto_trying",
                                 "turn_held", "pass_mono",
                                 "review_retyped", "hand_stop", "hand_press", "hand_heard",
-                                "hand_listening", "hand_bound", "learned_tried", "similar", "mail_told", "mail_theirs",
+                                "hand_listening", "hand_bound", "learned_tried", "similar", "stop_boxes",
+                                "offer_n", "mail_told", "mail_theirs",
                                 "mail_texted", "form_shapes", "rechecked")},
                 # (its try by itself after the site's error, on its card alone: Try now; and a try called off where its
                 # tab said it went in: I submitted it myself first)
@@ -1560,7 +1689,9 @@ class Run:
                 # page's state megabytes, every poll)
                 "went_in": None if self.status in ("queued", "running") else self.went_in.public(),
                 "form_check": self.form_check if self.status == "needs_you" else None,
-                "code": self.code if self.status == "needs_you" else ""}  # (a stop's alone: never one gone by)
+                "code": self.code if self.status == "needs_you" else "",  # (a stop's alone: never one gone by)
+                # (an offer to remember a fix, while the job is still the person's to finish: Applier.corrections)
+                "remember_offers": [] if self.status in OFFERS_GONE else list(self.remember_offers)}
 
     def did(self, what: str, target: Any, data: dict[str, Any] | None = None) -> None:
         """A record only (the review of Oct 18, T10): what the desk last did on the job's pages, for the stop's record
@@ -1957,6 +2088,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         # but those they pressed Resume on, or answered on their card (pressed)
         self.paused = False
         self.pressed: set[int] = set()
+        self._letting_go: set[asyncio.Task] = set()  # (DevTools sessions being let go: _let_go_mark)
         # An installed copy's update holds the applier (set with its pause, before the installer starts: the desk is
         # about to quit for it; cleared should the update fail): nothing starts, not a queued job, nor one the person
         # pressed, nor their Submit, nor a round (refuse_while_updating)
@@ -2289,6 +2421,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 task.cancel()
             if job_id in self._drafts() or self.runs[job_id].letter_text:
                 self._drop_draft(job_id)
+            self._let_go_mark(self.runs[job_id])
             del self.runs[job_id]
             for held in (self.pressed, self._first, self._restored_ids, self._behind):
                 held.discard(job_id)
@@ -2497,6 +2630,248 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             return False
         return not settings.dry_run and not settings.test_identity
 
+    def _corrections_on(self) -> bool:
+        """May the desk read the boxes of a stopped page, to offer to remember a fix the person made there? Never in
+        practice mode (submit_mode: dry_run, or JOB_APPLY_NEVER_SUBMIT=1) nor for the live check's test identity: as
+        _learning_on, without the switch."""
+        if config.never_submit():
+            return False
+        try:
+            settings = config.Profile.load().settings
+        except Exception:  # (a profile that doesn't read: nothing offered)
+            return False
+        return not settings.dry_run and not settings.test_identity
+
+    @staticmethod
+    def _correctable(data: dict[str, Any]) -> dict[str, dict[str, str]] | None:
+        """The boxes of a page that a fix may be read from, by placed_key, or None for a page with a password box (an
+        account form: nothing is kept) or no box."""
+        fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
+        if any(f.get("kind") == "password" for f in fields):
+            return None
+        boxes: dict[str, dict[str, str]] = {}
+        for f in fields:
+            if f.get("kind") not in _CORRECTED_KINDS or f.get("hidden") or f.get("disabled"):
+                continue
+            value = f.get("value")
+            if isinstance(value, (list, tuple)):
+                value = ", ".join(str(v) for v in value)
+            boxes[placed_key(f)] = {"id": str(f.get("id")), "label": str(f.get("label") or ""),
+                                    "section": str(f.get("section") or ""), "sublabel": str(f.get("sublabel") or ""),
+                                    "kind": str(f.get("kind")), "value": "" if value is None else str(value)}
+        return boxes
+
+    async def _keep_stop_boxes(self, run: Run) -> None:
+        """A CORRECTABLE stop's page, its boxes as the desk left them, to see at Carry on what the person changed in the
+        browser (Applier.corrections); and, from now on, which boxes the person changes there by hand (Browser's
+        mark_touches, set after the desk's last act at the stop: its own typing is never heard), with how often the
+        tools had taken the tab then (Browser.acts). Never longer than CORRECTIONS_WAIT. Whatever goes wrong: nothing
+        kept, the stop as it is."""
+        run.stop_boxes = None
+        await self._drop_mark(run)  # (an earlier stop's, if any: the pass is over, whatever it ended in)
+        try:
+            if run.status != "needs_you" or run.code not in CORRECTABLE or not self._corrections_on() \
+                    or run.page is None or self.srv.browser.lost(run.page):
+                return
+            await _bounded(self._keep_boxes(run, run.page), CORRECTIONS_WAIT)
+        except asyncio.CancelledError:
+            run.stop_boxes = None
+            raise
+        except Exception:
+            run.stop_boxes = None
+
+    async def _keep_boxes(self, run: Run, tab: Any) -> None:
+        browser = self.srv.browser
+        data, _ = await browser.peek(tab)
+        boxes = self._correctable(data)
+        if boxes is None:
+            return
+        if not await browser.mark_touches(tab):  # (in a world of the desk's own, out of the page's reach)
+            return
+        run.stop_boxes = {"url": _bare(str(data.get("url") or "")),
+                          "headings": tuple(str(h) for h in data.get("headings") or []), "boxes": boxes,
+                          "acts": browser.acts(tab)}
+
+    async def corrections(self, job_id: int) -> None:
+        """At Carry on, before the pass starts: the boxes the person changed by hand in the desk's browser on the page
+        the job stopped on, offered to remember (Run.remember_offers) where the rules allow it (_fix_offer), at most
+        CORRECTIONS_MOST; an earlier stop's offers still unanswered give way to this one's. Never longer than
+        CORRECTIONS_WAIT, and writes nothing. Whatever goes wrong (a tab that hangs, the browser held by another job):
+        no offer, and the job carries on as it does."""
+        run = self.runs.get(job_id)
+        try:
+            if run is None or run.stop_boxes is None or run.page is None or not self._corrections_on() \
+                    or run.status != "needs_you" or self.srv.browser.lost(run.page):
+                return
+            offers = await _bounded(self._offers(run, run.page, run.stop_boxes), CORRECTIONS_WAIT)
+            if offers:
+                for o in offers:
+                    run.offer_n += 1
+                    o["id"] = run.offer_n
+                run.remember_offers = offers  # (an earlier stop's unanswered ones give way)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logging.getLogger(__name__).debug("remembering a fix: no offer", exc_info=False)
+        finally:
+            if run is not None:  # (read once: its DevTools session let go, cancelled or not)
+                run.stop_boxes = None
+                await self._drop_mark(run)
+
+    async def _drop_mark(self, run: Run) -> None:
+        """The job's tab no longer listened to for the person's own changes (Browser.unmark): its DevTools session let
+        go. Never raises."""
+        if run.page is not None:
+            with contextlib.suppress(Exception):
+                await asyncio.shield(self.srv.browser.unmark(run.page))
+
+    def _let_go_mark(self, run: Run | None) -> None:
+        """_drop_mark from code that can't wait (a job removed, or marked as sent): begun on the desk's loop, if one
+        runs."""
+        if run is None or run.page is None or not self.srv.browser.marked(run.page):
+            return
+        try:
+            task = asyncio.get_running_loop().create_task(self._drop_mark(run))
+        except RuntimeError:  # (no loop: nothing to let go from here; the tab's close lets it go)
+            return
+        self._letting_go.add(task)
+        task.add_done_callback(self._letting_go.discard)
+
+    async def _offers(self, run: Run, tab: Any, kept: dict[str, Any]) -> list[dict[str, Any]]:
+        """corrections' offers, without their ids: the boxes the person changed by hand (heard by the page's mark, the
+        tools not having taken the tab since) whose value differs from the one the stop left."""
+        browser = self.srv.browser
+        if browser.acts(tab) != kept.get("acts"):
+            return []  # (the desk's or Claude's tools took the tab since: a change may be theirs)
+        data, _ = await browser.peek(tab)
+        now = self._correctable(data)
+        if now is None or _bare(str(data.get("url") or "")) != kept["url"] \
+                or tuple(str(h) for h in data.get("headings") or []) != kept["headings"]:
+            return []
+        touched = await browser.touched(tab)
+        if not touched or browser.acts(tab) != kept.get("acts"):
+            return []  # (no mark: the page was loaded again; or nothing changed by the person's own hand)
+        prof = config.Profile.load()
+        job = {"company": run.company, "title": run.title, "url": run.url}
+        fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
+        headings = [str(h) for h in data.get("headings") or []]
+        offers: list[dict[str, Any]] = []
+        for f in fields:
+            if len(offers) >= CORRECTIONS_MOST:
+                break
+            key = placed_key(f)
+            before, after = kept["boxes"].get(key), now.get(key)
+            if before is None or after is None or before["id"] != after["id"] or before["label"] != after["label"] \
+                    or after["id"] not in touched:
+                continue
+            value = after["value"].strip()
+            if not value or len(value) > 200 or norm(value) == norm(before["value"]):
+                continue
+            label = after["label"].strip()
+            if not label or any(o["label"] == label for o in offers):
+                continue
+            said = self._fix_offer(label, f, fields, prof, job, value, run.company, headings)
+            if said is not None:
+                offers.append({"label": label, "value": value, **said})
+        return offers
+
+    @staticmethod
+    def _may_remember_fix(label: str, box: dict[str, Any], fields: list[dict[str, Any]], prof: Any,
+                          job: dict[str, Any], value: str, company: str, headings: Iterable[str] = ()) -> bool:
+        """May the fix of this box be offered to be remembered? (_fix_offer)"""
+        return Applier._fix_offer(label, box, fields, prof, job, value, company, headings) is not None
+
+    @staticmethod
+    def _fix_offer(label: str, box: dict[str, Any], fields: list[dict[str, Any]], prof: Any, job: dict[str, Any],
+                   value: str, company: str, headings: Iterable[str] = ()) -> dict[str, Any] | None:
+        """The offer to remember the person's fix of this box ({} or {"old": the remembered answer it would replace}),
+        or None for none. Offered only when ALL hold (when in doubt, none: a missed offer costs one more answer later,
+        a wrong one puts an ID, a signature or a false answer on other employers' forms):
+        - a question of one of FIX_OFFERED's ordinary kinds, or the question bank's (_fix_kind);
+        - a question whose answer the desk would carry between employers, by the Questions sheet's own tests
+          (similar.sheet_key and similar.may_ask: never an ID, a follow-up, one job's or one employer's question, a
+          consent or notice, a security question, self-identification, pay, a criminal record or background check, a
+          citizenship status, nor one whose words or answer hold the person's or the job's details);
+        - a choice (a list, radio buttons) whose value is one of its own choices as read, or, typed in a one-line box,
+          a count (a whole number of three figures at most) to a question that asks one ("how many", "years of");
+        - its label of two words or more and 8 letters or more, none of _FIX_LABEL_NEVER's (a number that tells a
+          person or an account, an identifier, a code or PIN, a name or initials, a visa, residence, authorization,
+          export or citizenship status, a birth, where the person lives or is reached, another person's details,
+          banking, pay, education, a job's block); not under a section, sub-label or heading of _FIX_PLACE_NEVER's;
+        - nothing the desk never does for the person, no consent, no ID (autofill's tests too), no label two boxes
+          share, nothing the profile's own rules answer or name a rule for (without any remembered answer); a
+          remembered answer, not an ID nor one employer's, is replaced ("old"); and an answer that doesn't name this
+          employer."""
+        kind = str(box.get("kind") or "")
+        if kind in _CORRECTED_CHOICES:
+            choices = similar.choices_of(box)
+            if not any(similar._own(c) == similar._own(value) for c in choices):
+                return None
+            asked = box
+        elif kind == "text":
+            # (a typed answer only as a count: a whole number of three figures at most, to a question that asks one;
+            # never words, which may hold anything of the person's)
+            if not _FIX_COUNT_VALUE.fullmatch(value) or not _FIX_COUNT_ASKED.search(label):
+                return None
+            asked = {**box, "options": [value]}  # (may_ask's tests of a choice's words, on what they typed)
+        else:
+            return None
+        letters = re.findall(r"[^\W\d_]", label)
+        if len(re.findall(r"[^\W\d_]+", label)) < 2 or len(letters) < 8:
+            return None
+        if _fix_kind(label, value) is None:
+            return None  # (not one of the ordinary kinds of question offered: FIX_OFFERED)
+        if _FIX_LABEL_NEVER.search(label) or _FIX_LABEL_NEVER.search(str(box.get("sublabel") or "")) \
+                or _FIX_DATE.search(value):
+            return None
+        places = [str(box.get("section") or ""), str(box.get("sublabel") or ""), *[str(h) for h in headings]]
+        if any(_FIX_PLACE_NEVER.search(p) for p in places):
+            return None
+        if similar.sheet_key(box, company) is None or not similar.may_ask(asked, company):
+            return None
+        if _never_for_them(label) is not None or similar._consent(label) or similar.sensitive(label) \
+                or similar._security(label) or autofill._asks_an_id(label) or autofill.asks_citizenship_status(label):
+            return None
+        if autofill.employer_id_box(box, job, prof):
+            return None
+        if sum(1 for f in fields if question_key(f.get("label") or "") == question_key(label)) > 1:
+            return None
+        # (the profile's own rules, with no remembered answer: any answer, or a rule of its for the box, and the fix
+        # belongs in the profile; the person's home city typed over the profile's says nothing to keep)
+        own = config.Profile({k: v for k, v in (getattr(prof, "data", None) or {}).items() if k != "answers"})
+        if resolve_field(box, own, job) is not None:
+            return None
+        # (and asked as a plain box, its choices aside: a profile that says No to relocating, asked a list holding only
+        # Yes, still has a value this label is about)
+        plain = {k: v for k, v in box.items() if k not in ("options", "value")}
+        if resolve_field({**plain, "kind": "text"}, own, job) is not None:
+            return None
+        said: dict[str, Any] = {}
+        ans = resolve_field(box, prof, job)
+        if ans is not None:
+            if not ans.rule.startswith("answers["):
+                return None  # (the profile's own: the fix belongs there)
+            old = Applier._remembered_answer(ans.rule[len("answers["):-1])
+            if old is None or similar._own(old) == similar._own(value):
+                return None  # (an ID, one employer's, or the same answer)
+            said["old"] = old
+        return said if autofill.answer_to_remember(label, value, company) is not None else None
+
+    @staticmethod
+    def _remembered_answer(match: str) -> str | None:
+        """The remembered answer kept with this pattern, as the card may show it, or None where any kept with it is an
+        ID (the Your answers page hides it until Show), is kept for one employer alone, or isn't one answer in words."""
+        try:
+            entries = config._answers_file().get("answers")
+        except Exception:
+            return None
+        found = [a for a in entries if isinstance(a, dict) and a.get("match") == match] \
+            if isinstance(entries, list) else []
+        if not found or any(str(a.get("at") or "").strip() or config._private(a) for a in found):
+            return None
+        answer = found[0].get("answer")
+        return answer.strip() if isinstance(answer, str) and answer.strip() else None
+
     def set_dont_wait(self, on: bool) -> None:
         """Don't wait for me, turned on or off. On, a job holding the queue for the person now lets go of it (Later),
         but one whose emailed code the desk is reading itself: that one once its code is in, or no longer looked for
@@ -2517,6 +2892,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             run.fresh_retry = ""  # (nor tried again after a site's error: it's in)
             was = run.status
             run.status, run.need, run.blocking, run.reason = "submitted", "", False, "Marked as applied."
+            self._let_go_mark(run)  # (no Carry on now: the person's changes are no longer listened for)
             run.left = run.submit_unsent = run.left_at_restart = False
             # (one the desk sent stays its own, as does one its press may have sent: no confirmation came)
             run.marked = run.marked or was != "submitted" and not run.pressed_before
@@ -2554,6 +2930,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         if was not in ("", "skipped") and job_id not in self._slots:
             self._note_history(run, "skipped")
         self._save_queue()
+        await self._drop_mark(run)
         await self._close_job_tabs(run)
         # run.page stays, closed: put back by Undo, the job opens again in a new tab, and says why it starts over
         return run
@@ -2608,6 +2985,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         if run.closed_skipped:  # (the desk's own Skip of a closed posting, undone: that posting is the person's now)
             run.closed_skipped, run.closed_undone = False, True
         if before == "":  # skipped before the desk began it
+            self._let_go_mark(run)
             del self.runs[job_id]
             return None
         if self._already_done(run):  # marked applied (or past that): never queued again
@@ -3481,6 +3859,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                         await self._mark_stop_tab(run)
                     ended_as = (run.status, run.need, run.reason, run.code)
                     await self._strict(self._save_stop(run))
+                    await self._keep_stop_boxes(run)
                 except asyncio.CancelledError:
                     cancelled = cut = True
                     raise
@@ -4124,6 +4503,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             return
         run.hand_stop, run.hand_press = None, ""  # (a stop of a kind that hears the person's press says so after this)
         run.hand_heard = set()
+        run.stop_boxes = None  # (a new stop forgets the old one's boxes: _keep_stop_boxes keeps this one's)
         run.pause_sig = _page_sig(seen) if seen else None
         run.entries_told = {}  # (the card that says a section is short sets it again, after this)
         run.status, run.need, run.reason, run.code = "needs_you", need, reason, code
@@ -4359,6 +4739,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             _restore_asked_once(srv, run)
         run.status, run.need, run.reason = "running", "", "Working on it"
         run.learned_press = None
+        await self._drop_mark(run)  # (the stop is over: the person's changes are no longer listened for)
         if run.hand_stop is not None or run.hand_listening:
             await self._stop_hearing(run)  # (the stop that listened is over: what was pressed is looked at, first lap)
         if self.tailoring_on() and not run.usual_resume:
@@ -6940,6 +7321,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                                "submitted it myself\u201d here.", code="your_submit")
         if result.get("submitted") and result.get("confirmed"):
             run.status, run.need, run.reason, run.marked = "submitted", "", "Submitted.", False  # (the desk's own send)
+            await self._drop_mark(run)
             self._forget_draft_changes(run)  # (gone in: its draft's changes are no longer kept)
         elif result.get("submitted"):
             try:

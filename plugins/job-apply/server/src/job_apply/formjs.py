@@ -2112,3 +2112,65 @@ DAY_CELL_JS = r"""
 # CAPTCHA's own frame's), its words and any CAPTCHA in it, in one call, not three (the review of Oct 15)
 PEEK_JS = ("([form, prefix]) => ({found: form ? (" + EXTRACT_JS.strip() + ")(prefix) : {}, text: ("
            + VISIBLE_TEXT_JS.strip() + ")(), challenge: !!(" + CHALLENGE_JS.strip() + ")()})")
+
+
+# The person's own change to a box at a stop (pipeline.Applier.corrections). TOUCH_MARK_JS runs in an isolated world of
+# a form frame of the desk's own making (Browser.mark_touches: a world the page's scripts can't reach, with its own
+# globals and prototypes: a page that patched addEventListener or set window's properties touches none of it). There,
+# in the capture phase on window, it hears the browser's own trusted key and press events (keydown, pointerdown,
+# mousedown, touchstart: event.isTrusted, which no page script can make) and keeps the last one's target, fixed when it
+# was sent (never the focused element, which a page's script can move). A box's `input` counts only when that last act,
+# within ACT_MS, was aimed at the box itself, a part of it or its label; the act is then used up. Any other input on a
+# box (a page's script typing with execCommand, an event it made, or a later rewrite) drops the box again, and a box
+# whose value changed after its counted input (a script that sets it silently) is not given either: what is offered is
+# only what the person's own act left there. A page's own capture listener on window, added first, runs before this
+# one; it can't change a sent event's target, so it can't move the person's act to another box. Playwright's own key
+# presses and clicks are trusted too, so the mark is set only after the desk's last act at the stop, and the desk's or
+# Claude's tools acting in the tab since is told apart by Browser.acts. It keeps the elements and a short hash of each
+# counted value alone (never a value; nothing on the element nor on the page's window).
+# Known: a site's script that types into the very box the person just pressed, within the second, is still heard as
+# theirs; the offer shows the value and is kept only on their Yes.
+# TOUCHED_JS, in the same world, gives the ids (data-ja-id, a group's data-ja-gid-member) of the boxes changed so
+TOUCH_MARK_JS = """(() => {
+  const ACT_MS = 1000;
+  const touched = new Map();  // (box -> a hash of what the person's act left in it)
+  let last = null;  // (the last trusted key or press: its target as sent, and when)
+  const said = (box) => {
+    const v = (box.type === 'radio' || box.type === 'checkbox') ? String(!!box.checked) : String(box.value || '');
+    let h = 2166136261;
+    for (let i = 0; i < v.length; i++) { h ^= v.charCodeAt(i); h = Math.imul(h, 16777619); }
+    return (h >>> 0) + ':' + v.length;
+  };
+  const aim = (e) => {
+    try {
+      if (e instanceof Event && e.isTrusted && e.target instanceof Element) last = {el: e.target, at: performance.now()};
+    } catch (_) {}
+  };
+  for (const kind of ['keydown', 'pointerdown', 'mousedown', 'touchstart']) window.addEventListener(kind, aim, true);
+  const meant = (box, el) => {
+    if (el === box || box.contains(el)) return true;
+    const label = el.closest('label');
+    return !!label && (label.control === box || label.contains(box));
+  };
+  window.addEventListener('input', (e) => {
+    try {
+      const box = e.target;
+      if (!(box instanceof Element)) return;
+      if (e instanceof Event && e.isTrusted && last && performance.now() - last.at <= ACT_MS && meant(box, last.el)) {
+        touched.set(box, said(box));
+        last = null;
+      } else {
+        touched.delete(box);
+      }
+    } catch (_) {}
+  }, true);
+  globalThis.__jaRead = () => Array.from(touched).map(([el, h]) => {
+    if (!el.isConnected || said(el) !== h) return '';
+    const g = el.closest('[data-ja-gid-member]');
+    if (g) return g.getAttribute('data-ja-gid-member') || '';
+    const t = el.closest('[data-ja-id]');
+    return t ? (t.getAttribute('data-ja-id') || '') : '';
+  }).filter(Boolean);
+  return true;
+})()"""
+TOUCHED_JS = "(typeof globalThis.__jaRead === 'function' ? globalThis.__jaRead() : null)"
