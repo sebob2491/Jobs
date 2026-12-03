@@ -137,11 +137,15 @@ def applications_dir() -> Path:
 
 
 def ensure_home() -> Path:
+    """The desk's folder, made if it isn't there, with its applications folder and, where there's no profile, the
+    template. All of one folder, asked once: asked at each step, a folder that changed between two of them (a test's
+    next home, set while a thread of the last test was here) had the template written over its profile."""
     h = home()
     h.mkdir(parents=True, exist_ok=True)
-    applications_dir().mkdir(exist_ok=True)
-    if not profile_path().exists() and TEMPLATE_PROFILE.exists():
-        shutil.copy(TEMPLATE_PROFILE, profile_path())
+    (h / "applications").mkdir(exist_ok=True)
+    profile = h / "profile.yaml"
+    if not profile.exists() and TEMPLATE_PROFILE.exists():
+        shutil.copy(TEMPLATE_PROFILE, profile)
     return h
 
 
