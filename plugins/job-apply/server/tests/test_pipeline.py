@@ -6904,7 +6904,7 @@ def test_a_try_after_the_sites_error_never_outlives_a_job_marked_applied_but_is_
             reason="The site's own.", started=True, retry_at=time.time() + 600, refused_at=1700000000.0)
     applier.runs[job["id"]] = r
     assert applier._saved_queue()["jobs"] == [{"id": job["id"], "state": "waiting", "site_retry": {
-        "tries": 0, "since": 1700000000.0, "code": "site_error"}}]
+        "tries": 0, "since": 1700000000.0, "code": "site_error", "all": 0, "at": r.retry_at}}]
     with pytest.raises(ValueError):
         Applier(srv).retry_now(job["id"])  # (another desk's run of it: nothing waits there)
     applier.mark_applied(job["id"])
