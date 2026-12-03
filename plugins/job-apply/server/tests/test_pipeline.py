@@ -6113,8 +6113,8 @@ def test_an_empty_frame_after_signing_in_past_a_refresh_is_a_step_still_loading(
     if "heal" in query:
         assert r.status == "ready", (r.status, r.need, r.reason, r.log)
     else:
-        assert (r.status, r.need) == ("needs_you", "stuck") and "never came up" in r.reason \
-            and "came back without the application" not in r.reason, (r.reason, r.log)
+        assert (r.status, r.need) == ("needs_you", "stuck") and "never came up" in _stop_words(r) \
+            and "came back without the application" not in _stop_words(r), (r.reason, r.log)
 
 
 @pytest.mark.parametrize("moved", [False, True])
