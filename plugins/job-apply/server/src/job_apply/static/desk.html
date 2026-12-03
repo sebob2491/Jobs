@@ -2873,6 +2873,8 @@ function jobButtons(r, which, row = false) {
     "Let the other jobs go on; this one waits in its tab until you finish it there"));
   // (the posting in the person's own browser: a link, which the desk's own window sends to their usual browser)
   if (which.includes("open_posting") && webUrl(r.posting)) out.push(link(r.posting, "Open the posting", row ? "btn sm" : "button primary"));
+  // (the last card's: applied on their site in the person's own browser, as it says, is said so here, never a Skip)
+  if (which.includes("applied_after_posting")) out.push(b("applied", "I submitted it myself"));
   if (which.includes("skip")) out.push(b("skip", "Skip job"));
   // (the last card of a site that kept refusing: the same press as Try now, said as what it does)
   if (which.includes("retry_again")) out.push(b("retry", "Try again", "", "Open this job again now, afresh"));
@@ -3041,7 +3043,7 @@ function taskCard(r, list) {
   else if (r.seen_sent) which = ["applied_first", "show", "resume", "skip"];
   // (tried again by itself as often as the desk does, the site refusing each time: Report a problem first, then the
   // posting in the person's own browser)
-  else if (r.site_gave_up) which = ["report_lead", "open_posting", "skip", "retry_again"];
+  else if (r.site_gave_up) which = ["report_lead", "open_posting", "applied_after_posting", "skip", "retry_again"];
   else which = ["show", "resume", ...(r.retry_at || r.retry_on_start ? ["retry"] : []),
     ...(OWN_BROWSER.has(r.code) ? ["open_posting"] : []), "skip", "already"];
   // the row's icon in its tint, and its one button: one of the job's own (act), or one that opens the card (open)

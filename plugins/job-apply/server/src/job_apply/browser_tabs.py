@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import time
 from typing import TYPE_CHECKING, Any, Callable
+from urllib.parse import urlsplit
 
 from playwright.async_api import BrowserContext, Error as PlaywrightError, Frame, Page
 
@@ -191,10 +192,30 @@ from . import browser  # noqa: E402
 
 def _note_status(tab: Page, response: Any) -> None:
     """The HTTP status the tab's own page last came with (its main frame's document, not a picture's or a frame's):
-    kept on the tab for doc_status."""
+    kept on the tab for doc_status. And when a call to the page's own site came back 429 (too many requests: Workday's,
+    Oracle's and SuccessFactors' pages ask their servers from inside the page): kept for limited_at. Never a 403 there
+    (often only "not signed in"), nor another site's."""
     with contextlib.suppress(Exception):
         if response.request.is_navigation_request() and response.frame == tab.main_frame:
             tab._ja_status = response.status  # type: ignore[attr-defined]
+        elif response.status == 429 and _same_site(response.url, tab.url):
+            tab._ja_limited = time.monotonic()  # type: ignore[attr-defined]
+
+
+def _same_site(url: str, page_url: str) -> bool:
+    """Is `url` on the page's own site (the same last two parts of its host name: careers.example.com and
+    api.example.com)?"""
+    def site(u: str) -> str:
+        host = (urlsplit(u).hostname or "").lower()
+        return ".".join(host.split(".")[-2:])
+    mine = site(page_url)
+    return bool(mine) and site(url) == mine
+
+
+def limited_at(tab: Any) -> float:
+    """When (time.monotonic()) a call the tab's page made to its own site last came back 429; 0 when none has."""
+    at = getattr(tab, "_ja_limited", 0.0) if tab is not None else 0.0
+    return at if isinstance(at, float) else 0.0
 
 
 def doc_status(tab: Any) -> int:

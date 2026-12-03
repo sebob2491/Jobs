@@ -626,8 +626,10 @@ def test_the_last_card_of_a_site_that_kept_refusing_has_report_first_then_the_po
             return calls, texts, posting, wait, other, count
 
     calls, texts, posting, wait, other, count = run(go())
-    buttons = [t for t in texts if t in ("Report a problem", "Open the posting", "Skip job", "Try again")]
-    assert buttons == ["Report a problem", "Open the posting", "Skip job", "Try again"], texts
+    buttons = [t for t in texts if t in ("Report a problem", "Open the posting", "I submitted it myself", "Skip job",
+                                         "Try again")]
+    # (applied in their own browser, as the card says: said so, never a Skip: the second review of B3)
+    assert buttons == ["Report a problem", "Open the posting", "I submitted it myself", "Skip job", "Try again"], texts
     assert posting == ("https://example.com/0", "_blank"), posting
     assert "Try now" in wait and "Open the posting" in wait, wait
     assert "Open the posting" not in other, other

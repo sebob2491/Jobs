@@ -200,7 +200,7 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   desk's reload, "try again later", a page that never loaded or came up blank): the job is tried again by itself three
   times, opened afresh in its own tab each time: about 20 minutes later, about 2 hours after that, and about 20 hours
   after that or a minute after the desk next starts, whichever comes first (the queue file keeps the count). A try
-  that gets further than the step the site refused starts the count again. Its card says when, and that there's nothing to do, with
+  that gets further than the step the site refused starts the count again, once a job. Its card says when, and that there's nothing to do, with
   **Try now** beside **Carry on**; Pause queue holds the try, and Skip, I submitted it myself, Submit and Carry on end it. If that
   tab changed since (another page, boxes filled in, a page drawn), a tab was opened on the site, or it was closed, the
   try is called off and the card says why (where the tab says it went in, I submitted it myself comes first). A try
@@ -208,10 +208,12 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   user's Submit, saying to check it didn't go in meanwhile, and Claude's submit_application presses nothing for it
   without user_confirmed. After the last try the card says plainly that the employer's site has refused 3 tries since
   the first, and may be turning away the desk's browser: Report a problem first, then Open the posting (in the user's
-  own browser), Skip job and Try again. Once one job's card says so, the employer's other jobs get no more tries by
-  themselves in that run of the desk: their next refusal says the site refused the desk on another job too. Never for
-  a site that turned the browser away or couldn't be reached (a page that came with HTTP 403 or 429, or a "try again
-  later" that says it's a block), a rate limit, a bot check or CAPTCHA, a stop on a
+  own browser), I submitted it myself, Skip job and Try again. The desk tries one job at an employer at a time, at
+  least 20 minutes apart (its other jobs there wait their turn, after a restart too), and a job makes 6 tries by
+  itself at most in all. Once one job's card says so, the employer's other jobs waiting on a try get no more in that
+  run of the desk: their card says at once that the site refused the desk on another job too. Never for a site that
+  turned the browser away or couldn't be reached (a page that came with HTTP 403 or 429, a call the page made to its
+  own site that came back 429, or a "try again later" that says it's a block), a rate limit, a bot check or CAPTCHA, a stop on a
   sign-in's, an account's or an emailed code's step or right after an email step (one on the application's steps after
   a sign-in is tried again), a question, a notice or a Submit, nor once the user pressed Carry on for the job.
 - **A restart** (of the Claude app, a crash, a plugin update) doesn't lose the queue. The desk keeps it in
