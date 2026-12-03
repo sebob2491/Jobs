@@ -2185,6 +2185,8 @@ document.addEventListener("toggle", (e) => {
 let toastTimer = null;
 // The jobs a save carried on by themselves (the desk's "carried": every question they asked is answered now), said in
 // a toast. `before` is words that go first ("Saved.")
+// Whether the keyboard is in a job's card (its buttons and boxes), as its answers are sent
+const keyboardIn = (job) => document.activeElement?.closest?.("[data-body]")?.dataset.body === String(job);
 function carriedWords(out, before = "") {
   const n = out && Array.isArray(out.carried) ? out.carried.length : 0;
   if (!n) return before;
@@ -2982,6 +2984,58 @@ function allRuns() {
   return [...once.values()].map((r) => ({...r.run, job_id: r.job_id, title: r.title || r.run.title, company: r.company || r.run.company, posting: r.url}));
 }
 
+// A job whose answers were just sent (A3): its card stays in its place for a moment, so the page it asks next shows
+// where the person left it. carried: job id -> {at: when it was sent (this page's clock, in seconds), place: where in
+// Needs you it sits (the paused_at of the stop first answered), seen: the stop it has accounted for, drawn: it came
+// back, focus: the keyboard was in its card, arrive: it has just come back}. It lives in the page only: a reload
+// forgets it
+const CARRIED_SECONDS = 90;
+const carried = new Map();
+const clockNow = () => Date.now() / 1000;
+function markCarried(job, focus = false) {
+  const id = Number(job), r = allRuns().find((x) => x.job_id === id);
+  if (!r || r.status !== "needs_you" || r.need !== "questions") return;
+  const was = carried.get(id), at = r.paused_at || 0;
+  carried.set(id, {at: clockNow(), place: was ? was.place : at, seen: at, drawn: false, focus, arrive: false});
+}
+// Each entry kept or dropped: kept while its job runs (or waits to) within CARRIED_SECONDS of its sending, and while it
+// asks questions again; a new stop with questions within that time is its job back, its card open and (once) its
+// first box for the keyboard. Any other way it leaves, or the time passing, drops it
+function carriedPrune(runs) {
+  const now = clockNow();
+  for (const [id, c] of [...carried]) {
+    const r = runs.find((x) => x.job_id === id);
+    let keep = false;
+    if (r && (r.status === "queued" || r.status === "running")) keep = now - c.at <= CARRIED_SECONDS;
+    else if (r && r.status === "needs_you" && r.need === "questions") {
+      const p = r.paused_at || 0;
+      if (p === c.seen) keep = c.drawn || now - c.at <= CARRIED_SECONDS;
+      else if (p > c.seen && p - c.at <= CARRIED_SECONDS) {
+        keep = true;
+        Object.assign(c, {seen: p, at: now, drawn: true, arrive: true});
+        cardOpen.set(String(id), true);
+      }
+    }
+    if (!keep) carried.delete(id);
+  }
+}
+// The jobs carrying on now (queued or running, kept by carriedPrune), by their old places
+const goingRuns = (runs = allRuns()) => runs.filter((r) => carried.has(r.job_id) && (r.status === "queued" || r.status === "running"))
+  .sort((a, b) => carried.get(a.job_id).place - carried.get(b.job_id).place);
+// Where a stop sits in Needs you: a job back with questions at its old place, else when it began to wait
+const placeOf = (r) => r.status === "needs_you" && r.need === "questions" && carried.has(r.job_id)
+  ? carried.get(r.job_id).place : r.paused_at || 0;
+// `items` (each {r: a run} or {g: a job carrying on}) with each job carrying on put before the first run that waited
+// less (never before the one holding the queue; failed ones are last)
+function withGoing(items, going, runOf) {
+  for (const g of going) {
+    const c = carried.get(g.job_id);
+    const at = items.findIndex((it) => { const r = runOf(it); return r && (r.status === "failed" || (!r.blocking && placeOf(r) > c.place)); });
+    items.splice(at < 0 ? items.length : at, 0, {g});
+  }
+  return items;
+}
+
 const GMAIL_FOR = {code: "the code", link: "the link", reset: "the password reset email"};
 
 // Home's three lists (C2), as the Status filter groups them (stopOf): Needs you, the jobs stopped for the person on
@@ -2989,7 +3043,7 @@ const GMAIL_FOR = {code: "the code", link: "the link", reset: "the password rese
 // Ready to submit, the ready ones, then the ones stopped on a Submit of some kind (SEND_NEEDS); Done this visit, the
 // ones sent or skipped. The first two together are what waits on the person: the page's title and Home's number
 function homeLists(runs = allRuns()) {
-  const waited = (a, b) => (b.blocking ? 1 : 0) - (a.blocking ? 1 : 0) || (a.paused_at || 0) - (b.paused_at || 0);
+  const waited = (a, b) => (b.blocking ? 1 : 0) - (a.blocking ? 1 : 0) || placeOf(a) - placeOf(b);
   return {
     needs: [...runs.filter((r) => r.status === "needs_you" && !SEND_NEEDS.has(r.need) && !reading(r)).sort(waited),
       ...runs.filter((r) => r.status === "failed")],
@@ -3138,13 +3192,25 @@ function tickClocks() {
   }
 }
 
+// A job carrying on, in its old place in Needs you (A3): its row and body say so; no buttons but the chevron. It is
+// in no count: it isn't in `needs`
+const GOING_SAYS = "Carrying on with the next page. If it asks more, the questions show here.";
+function goingCard(r) {
+  const id = r.job_id;
+  return {key: `${id}:going`, html: `<div class="task" data-task="${id}" data-going="1"><div class="trow"><span class="itico indigo"><svg class="ico" aria-hidden="true"><use href="#i-ask"/></svg></span>
+    <div><h3>${esc(r.title)} <span class="small">· ${esc(r.company)}</span></h3><p class="tline">${GOING_SAYS}</p></div>
+    <div class="acts"><button class="btn sm ghost icon" data-open="${id}" aria-label="Open or close this card"><svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></button></div></div>
+    <div class="tbody" data-body="${id}"><p>${GOING_SAYS}</p></div></div>`};
+}
 function renderSide() {
   const runs = allRuns();
+  carriedPrune(runs);
+  const going = goingRuns(runs);
   const {needs, done, finished} = homeLists(runs);
   const counted = countedNeeds(needs);
   $("needs-count").textContent = counted.length;
   $("needs-count").className = "pill " + (counted.length ? "warn" : "");
-  const needEntries = needs.map((r) => taskCard(r, "needs"));
+  const needEntries = withGoing(needs.map((r) => ({r})), going, (it) => it.r).map((it) => it.g ? goingCard(it.g) : taskCard(it.r, "needs"));
   if (!needEntries.length) needEntries.push({key: "none", html: `<p class="empty" id="idle-card">Nothing needs you right now.</p>`});
   patch($("needs"), needEntries);
 
@@ -3166,10 +3232,19 @@ function renderSide() {
   patch($("done"), done.map((r) => taskCard(r, "done")));
   $("finished-h").closest("section").hidden = !finished.length;
   patch($("finished"), finished.map((r) => taskCard(r, "finished")));
-  const arrived = passStep(counted);
+  const arrived = passStep(counted, going);
   renderPass(counted, done);
   wentFill(runs);
   applyOpen();
+  // (a job back with questions: the cursor in its first new box, if the keyboard was in its card when it was sent, or
+  // the pass is on it)
+  for (const [id, c] of carried) {
+    if (!c.arrive) continue;
+    c.arrive = false;
+    const keyboard = c.focus || (passOn && passOn.at === id);
+    c.focus = false;
+    if (keyboard) $("needs").querySelector(`.task[data-task="${id}"] [data-body] [data-q]`)?.focus();
+  }
   renderTiles(runs, counted, done, queued);
   renderThisWeek();
   if (arrived) passArrive(arrived);
@@ -4104,6 +4179,7 @@ function reviewStep() {
 // next refresh. The bot checks come last, in the existing bot round. It lives in the page only: a reload ends it
 // (passOn: false, or {at: the job it's on}; passPassed: the jobs left for later)
 let passOn = false;
+let passHeld = false;  // (the pass is waiting for the job it is on to come back with its next page)
 const passPassed = new Set();
 const isBotCheck = (r) => r.status === "needs_you" && r.need === "bot_check";
 // the Solve them button's code, also run by the pass at its end (a review round given way to: its hold is replaced by
@@ -4115,8 +4191,11 @@ function startBotRound() {
 function endPass() { passOn = false; passPassed.clear(); }
 // the job the pass moves to, when it moves (else null); with none left, the pass ends: in the bot round when bot checks
 // wait, else with a word on what's left for later
-function passStep(needs) {
+function passStep(needs, going = []) {
+  passHeld = false;
   if (!passOn) return null;
+  // (the job it is on carrying on with its next page: the pass stays on it, unless Next left it for later)
+  if (passOn.at !== null && !passPassed.has(passOn.at) && going.some((r) => r.job_id === passOn.at)) { passHeld = true; return null; }
   const now = needs.find((r) => !isBotCheck(r) && !passPassed.has(r.job_id));
   if (!now) {
     const later = needs.filter((r) => passPassed.has(r.job_id)).length;
@@ -4182,7 +4261,8 @@ function renderSheet(needs) {
   const {rows, jobs} = sheetRows(needs || homeLists().needs);
   $("qsheet-line").textContent = rows.length
     ? `${rows.length} ${rows.length === 1 ? "question" : "questions"} from ${jobs} ${jobs === 1 ? "job" : "jobs"}. One answer fills every job that asks it.` : "";
-  $("qsheet-none").hidden = rows.length > 0;
+  const going = goingRuns();
+  $("qsheet-none").hidden = rows.length > 0 || going.length > 0;
   $("qsheet-save").hidden = !rows.length;
   // (what's typed in each row, by its key: a row drawn anew, its question's words from another of its jobs now the
   // first has gone, keeps it)
@@ -4193,7 +4273,10 @@ function renderSheet(needs) {
   }
   // (each row's html is its question alone, drawn with an id from its key: who asks it and which jobs it fills are
   // set on it after, so a job coming or going redraws no other row)
-  patch($("qsheet-rows"), rows.map((row) => {
+  // (a job carrying on with its next page keeps a line where its rows were; one back with questions has its rows there)
+  patch($("qsheet-rows"), withGoing(rows.map((row) => ({r: row.first, row})), going, (it) => it.r).map((it) => {
+    if (it.g) return {key: `c:${it.g.job_id}`, html: `<p class="small sheet-going">${esc(it.g.company || "This job")}: carrying on with the next page.</p>`};
+    const row = it.row;
     const html = question("sheet", row.q, sheetId(row.key), false, row.merged ? "" : row.first.company);
     const at = html.search(/<(input|select)\b/);  // (under the label's words, above the box)
     const asked = `<span class="small" data-asked></span>`;
@@ -4227,6 +4310,7 @@ function sheetSave() {
   act(async () => {
     const out = await api("/api/sheet", {answers: items});
     const n = (out.sent || []).length;
+    for (const id of out.sent || []) markCarried(id);
     const said = n ? `Saved. ${n === 1 ? "1 job carries on now." : `${n} jobs carry on now.`}` : "Saved.";
     toast(`${said}${(out.carried || []).length ? " " + carriedWords(out) : ""}`);
     for (const note of [...(out.notes || []), ...(out.problems || [])]) alert(note);
@@ -4237,7 +4321,7 @@ function sheetSave() {
 // Review them, the existing review round (two or more, while it isn't on)
 function renderPass(needs, done) {
   const left = needs.filter((r) => !passPassed.has(r.job_id)).length;
-  const html = passOn ? `<span class="said" id="pass-said">Going through them · ${left} left</span>
+  const html = passOn ? `<span class="said" id="pass-said">Going through them · ${passHeld ? "waiting for its next page" : `${left} left`}</span>
       <button class="btn sm" data-act="pass-next" title="Leave this one for later">Next</button>
       <button class="btn sm" data-act="pass-stop">Stop</button>`
     : needs.length >= 2 ? `${needs.filter((r) => r.need === "questions" && r.status === "needs_you").length >= 2
@@ -5617,7 +5701,7 @@ document.addEventListener("click", (e) => {
     // (a suggested answer the person said yes to goes as use_similar, with no value: the desk takes it from its offer)
     const answers = all.filter((x) => x.value || x.optional || x.similar)
       .map(({optional, similar, ...x}) => similar ? {label: x.label, use_similar: true, remember: x.remember} : x);
-    act(async () => { const out = await api("/api/answer", {job_id: Number(job), answers}); carriedToast(out); if (out.note) alert(out.note); });
+    act(async () => { const out = await api("/api/answer", {job_id: Number(job), answers}); markCarried(job, keyboardIn(job)); carriedToast(out); if (out.note) alert(out.note); });
   } else if (jobAct === "report") {
     makeReport(job);
   } else if (jobAct === "unskip") {  // back where it was: queued again, or in the list unticked
@@ -5634,7 +5718,7 @@ document.addEventListener("click", (e) => {
       if (win) win.location.href = url; else window.open(url, "_blank");
     });
   } else if (jobAct) {
-    act(() => api(`/api/job/${job}/${jobAct}`, {}));
+    act(async () => { await api(`/api/job/${job}/${jobAct}`, {}); if (jobAct === "resume") markCarried(job, keyboardIn(job)); });
   }
 });
 

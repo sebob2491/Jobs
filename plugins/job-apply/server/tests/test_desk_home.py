@@ -914,3 +914,225 @@ def test_a_first_run_shows_only_getting_started(srv, job_apply_home, monkeypatch
     assert seen["hidden"] == [0, 0], seen
     assert seen["primary"] == [seen["first"]], seen
     assert seen["after"] == [True, True], seen
+
+
+# ------------------------------------------------------------------ A3 of the Dec 2026 round: the same card
+_COMPANIES = {101: "Example A", 102: "Example B", 103: "Example C"}
+_GOING = "Carrying on with the next page. If it asks more, the questions show here."
+# Needs you's cards, in order: the job, whether it is the placeholder, whether its body shows, its words
+_CARDS = """() => [...document.querySelectorAll('#needs > .task')].map((t) => ({job: Number(t.dataset.task),
+  going: !!t.dataset.going, open: !t.querySelector('[data-body]').hidden,
+  asks: [...t.querySelectorAll('[data-body] [data-q]')].map((q) => q.dataset.q),
+  words: t.querySelector('.tline').innerText}))"""
+_FOCUS = "() => document.activeElement.dataset.q || ''"
+_OK = {"ok": True, "carried": [], "note": ""}
+
+
+def _carry_state() -> dict:
+    """Three jobs waiting on one question each (A first), as the desk saves them."""
+    state = _state("state-stops.json")
+    template = next(r for r in state["listings"] if r["job_id"] == 1)
+    listings = []
+    for n, job_id in enumerate(_COMPANIES):
+        row = copy.deepcopy(template)
+        row.update(job_id=job_id, company=_COMPANIES[job_id], url=f"https://careers.example.com/c/{job_id}")
+        row["run"].update(job_id=job_id, company=_COMPANIES[job_id], paused_at=1000.0 + n,
+                          questions=[{"id": "a", "kind": "text", "label": f"First page {job_id}", "required": True}])
+        listings.append(row)
+    state["listings"], state["others"] = listings, []
+    return state
+
+
+def _run_of(state: dict, job_id: int) -> dict:
+    return next(r for r in state["listings"] if r["job_id"] == job_id)["run"]
+
+
+async def _now(page, state: dict, job_id: int, **fields) -> None:
+    """The desk's state changed for one job, and the page refreshed."""
+    _run_of(state, job_id).update(fields)
+    for _ in range(40):  # (a refresh already under way may be the one that skips this change: ask until it shows)
+        await page.evaluate("() => refresh()")
+        await page.wait_for_timeout(100)
+        shown = ("([j, s, n]) => { const r = allRuns().find((x) => x.job_id === j);"
+                 " return r.status === s && r.need === n; }")
+        if await page.evaluate(shown, [job_id, fields.get("status", ""), fields.get("need", "")]):
+            break
+    await page.wait_for_timeout(150)
+
+
+async def _answer(page, job_id: int) -> None:
+    """Types in the job's box and presses its Fill these in (the desk's answer is canned)."""
+    await page.route("**/api/answer", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps(_OK)))
+    box = page.locator(f'#needs [data-task="{job_id}"] [data-q]').first
+    await box.fill("3")
+    await page.click(f'#needs [data-task="{job_id}"] button[data-job-act="fill"]')
+    await page.wait_for_function("(j) => carried.has(j)", arg=job_id)
+
+
+async def _back(page, state: dict, job_id: int, after: float, label: str) -> None:
+    """The job stops again `after` seconds after its answer went, with a question `label`."""
+    at = await page.evaluate("(j) => carried.get(j).at", job_id)
+    await _now(page, state, job_id, status="needs_you", need="questions", paused_at=at + after,
+               questions=[{"id": "b", "kind": "text", "label": label, "required": True}])
+
+
+def test_a_job_answered_keeps_its_card_and_comes_back_in_its_place_open_with_the_cursor(srv, job_apply_home,
+                                                                                   monkeypatch):
+    """A3's test 1 (and 6: the counts leave the placeholder out). Answer the first of three question jobs: its place
+    shows a card that says it is carrying on (B and C below it, the counts still 2); 20 seconds later it stops with
+    new questions: its card is first again, open, with the cursor in its first new box."""
+    state = _carry_state()
+
+    async def body(page):
+        await page.wait_for_selector("#needs > .task")
+        seen = {"start": [c["job"] for c in await page.evaluate(_CARDS)]}
+        await _answer(page, 101)
+        await _now(page, state, 101, status="running", need="")
+        seen["going"] = await page.evaluate(_CARDS)
+        seen["counts"] = {"needs": await page.inner_text("#needs-count"), "title": await page.title(),
+                          "tile": await page.inner_text("#tile-needs .num"), "menu": await page.inner_text("#nav-home")}
+        seen["buttons"] = await page.locator('#needs [data-task="101"] button').count()
+        await _back(page, state, 101, 20, "Second page")
+        seen["back"] = await page.evaluate(_CARDS)
+        seen["focus"] = await page.evaluate(_FOCUS)
+        return seen
+
+    seen = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body)
+    assert seen["start"] == [101, 102, 103], seen
+    assert [(c["job"], c["going"]) for c in seen["going"]] == [(101, True), (102, False), (103, False)], seen
+    going = seen["going"][0]
+    assert going["words"] == _GOING and going["asks"] == [] and going["open"], seen
+    assert seen["buttons"] == 1, seen  # (the chevron alone)
+    assert seen["counts"] == {"needs": "2", "title": "(2) Needs you · Job Desk", "tile": "2", "menu": "2"}, seen
+    assert [(c["job"], c["going"]) for c in seen["back"]] == [(101, False), (102, False), (103, False)], seen
+    assert seen["back"][0]["open"] and seen["back"][0]["asks"] == ["Second page"], seen
+    assert seen["focus"] == "Second page", seen
+
+
+def test_a_job_back_after_ninety_seconds_goes_last_and_its_card_goes_after_ninety(srv, job_apply_home, monkeypatch):
+    """A3's test 2. The card stays only 90 seconds: past them (the page's clock) a job still running has none; and one
+    that stops again later than that is drawn last, as before, with no card kept."""
+    state = _carry_state()
+
+    async def body(page):
+        await page.wait_for_selector("#needs > .task")
+        await _answer(page, 101)
+        await _now(page, state, 101, status="running", need="")
+        seen = {"within": [c["going"] for c in await page.evaluate(_CARDS)]}
+        await page.evaluate("() => { const o = Date.now; Date.now = () => o() + 100000; }")
+        await page.evaluate("() => refresh()")
+        await page.wait_for_timeout(250)
+        seen["after"] = [(c["job"], c["going"]) for c in await page.evaluate(_CARDS)]
+        seen["kept"] = await page.evaluate("() => carried.size")
+        return seen
+
+    seen = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body)
+    assert seen["within"] == [True, False, False], seen
+    assert seen["after"] == [(102, False), (103, False)] and seen["kept"] == 0, seen
+
+    state = _carry_state()
+
+    async def late(page):
+        await page.wait_for_selector("#needs > .task")
+        await _answer(page, 101)
+        await _now(page, state, 101, status="running", need="")
+        await _back(page, state, 101, 120, "Second page")
+        return [(c["job"], c["going"]) for c in await page.evaluate(_CARDS)], await page.evaluate("() => carried.size")
+
+    order, kept = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", late)
+    assert order == [(102, False), (103, False), (101, False)] and kept == 0, order
+
+
+def test_a_job_that_comes_back_ready_leaves_no_card_in_needs_you(srv, job_apply_home, monkeypatch):
+    """A3's test 3."""
+    state = _carry_state()
+
+    async def body(page):
+        await page.wait_for_selector("#needs > .task")
+        await _answer(page, 101)
+        await _now(page, state, 101, status="running", need="")
+        await _now(page, state, 101, status="ready", need="")
+        return [(c["job"], c["going"]) for c in await page.evaluate(_CARDS)], await page.evaluate("() => carried.size")
+
+    order, kept = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body)
+    assert order == [(102, False), (103, False)] and kept == 0, order
+
+
+def test_going_through_them_waits_for_the_answered_job_unless_next_or_it_is_back_another_way(srv, job_apply_home,
+                                                                                         monkeypatch):
+    """A3's test 4. Answer the job the pass is on: the pass stays on it and says it waits for its next page. Next moves
+    on to B; the job back ready, or 90 seconds passing, moves on too; back with questions inside 90 seconds the pass is
+    on it, its card open and its first new box under the cursor."""
+    said = "Going through them · waiting for its next page"
+    now_of = "() => [...document.querySelectorAll('#needs > .task.now')].map((t) => Number(t.dataset.task))"
+    seen = {}
+    for how in ("wait", "next", "ready", "late", "back"):
+        state = _carry_state()
+
+        async def body(page, how=how, state=state):
+            await page.wait_for_selector("#needs-pass [data-act=pass-start]")
+            await page.click("#needs-pass [data-act=pass-start]")
+            await page.wait_for_function("() => document.querySelector('#needs > .task.now')")
+            await _answer(page, 101)
+            await _now(page, state, 101, status="running", need="")
+            out = {"header": (await page.inner_text("#pass-said")).strip(), "now": await page.evaluate(now_of)}
+            if how == "next":
+                await page.click("#needs-pass [data-act=pass-next]")
+            elif how == "ready":
+                await _now(page, state, 101, status="ready", need="")
+            elif how == "late":
+                await page.evaluate("() => { const o = Date.now; Date.now = () => o() + 100000; }")
+                await page.evaluate("() => refresh()")
+            elif how == "back":
+                await _back(page, state, 101, 20, "Second page")
+            await page.wait_for_timeout(300)
+            out["then"] = await page.evaluate(now_of)
+            out["after"] = (await page.inner_text("#pass-said")).strip()
+            out["open"] = [c["open"] for c in await page.evaluate(_CARDS)]
+            out["focus"] = await page.evaluate(_FOCUS)
+            return out
+
+        seen[how] = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body)
+    for how, out in seen.items():
+        assert out["header"] == said and out["now"] == [101], seen
+    assert seen["wait"]["then"] == [101] and seen["wait"]["after"] == said, seen
+    for how in ("next", "ready", "late"):
+        assert seen[how]["then"] == [102], seen
+    assert seen["back"]["then"] == [101] and seen["back"]["after"] == "Going through them · 3 left", seen
+    assert seen["back"]["open"] == [True, False, False] and seen["back"]["focus"] == "Second page", seen
+
+
+def test_the_sheet_keeps_a_line_for_a_job_carrying_on_and_draws_its_new_rows_in_its_place(srv, job_apply_home,
+                                                                                       monkeypatch):
+    """A3's test 5."""
+    state = _carry_state()
+
+    async def body(page):
+        await page.wait_for_selector("#needs > .task")
+        await page.route("**/api/sheet", lambda route: route.fulfill(
+            status=200, content_type="application/json",
+            body=json.dumps({"ok": True, "sent": [101], "carried": [], "notes": [], "problems": []})))
+        await page.click('[data-act="sheet-open"]')
+        await page.wait_for_selector("#qsheet[open] .sheet-row")
+        rows = ("() => [...document.querySelectorAll('#qsheet-rows > *')]"
+                ".map((e) => e.innerText.replace(/\\s+/g, ' ').trim())")
+        seen = {"before": await page.evaluate(rows)}
+        await page.locator('#qsheet input[data-q="First page 101"]').fill("3")
+        await page.click('[data-act="sheet-save"]')
+        await page.wait_for_function("(j) => carried.has(j)", arg=101)
+        await _now(page, state, 101, status="running", need="")
+        seen["going"] = await page.evaluate(rows)
+        seen["none"] = await page.is_hidden("#qsheet-none")
+        await _back(page, state, 101, 20, "Second page")
+        seen["back"] = await page.evaluate(rows)
+        return seen
+
+    seen = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body)
+    first = lambda texts: [t.split(" Asked by")[0].split(" Example")[0] for t in texts]  # noqa: E731
+    assert [t.startswith("First page") for t in seen["before"]] == [True] * 3, seen
+    assert first(seen["going"])[0] == "Example A: carrying on with the next page." and len(seen["going"]) == 3, seen
+    assert seen["going"][1].startswith("First page 102") and seen["going"][2].startswith("First page 103"), seen
+    assert seen["none"], seen
+    assert seen["back"][0].startswith("Second page") and seen["back"][1].startswith("First page 102"), seen
+    assert len(seen["back"]) == 3, seen
