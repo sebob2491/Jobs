@@ -1,6 +1,7 @@
 """The Job Desk's local web API, driven the way its page drives it."""
 
 import asyncio
+import contextlib
 import json
 import os
 import time
@@ -12,6 +13,7 @@ import pytest
 import yaml
 from conftest import browser_available, fixture_url, open_desk, open_filter, person_browser, press_menu, run
 
+import job_apply.desk as desk_module
 import job_apply.pipeline as pipeline
 from job_apply import autofill, config, mailbox
 from job_apply.desk import Desk
@@ -6918,3 +6920,36 @@ def test_mail_requests_counts_only_the_requests_claude_will_be_asked_again_and_s
     assert [x["job_id"] for x in asked["requests"]] == [runs[0].job_id], asked
     assert "1 more looked at lately" in asked["note"], asked["note"]
     assert not ahead["used"] and "clock may be behind" in ahead["said"], ahead
+
+
+def test_stopping_the_desk_never_waits_on_a_watch_that_is_slow_to_end(srv, monkeypatch):
+    """A look at the network that is closing its connection can outlast its cancel (CI, Dec 3: a desk's stop waited
+    on it for good). The stop waits STOP_WAIT on each watch and goes on."""
+    monkeypatch.setattr(desk_module, "STOP_WAIT", 0.2)
+    desk = Desk(srv)
+    desk.applier.start = lambda: None
+    done = asyncio.Event()
+
+    async def slow_to_end(**kw):
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            await done.wait()  # (as a connection being closed: the cancel is held until it has)
+
+    monkeypatch.setattr(desk.updates, "refresh", slow_to_end)
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        await asyncio.sleep(0.05)  # (the watch is in its look)
+        watch = desk._update_task
+        began = time.monotonic()
+        try:
+            await asyncio.wait_for(desk.stop(), 5)
+            assert time.monotonic() - began < 2  # (STOP_WAIT, here 0.2 s, not the look's own time)
+        finally:
+            done.set()
+            watch.cancel()
+            with contextlib.suppress(BaseException):
+                await asyncio.wait_for(watch, 5)
+
+    run(go())

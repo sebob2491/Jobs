@@ -19,7 +19,8 @@ import httpx
 import pytest
 import yaml
 from conftest import SCRIPTS, run
-from test_desk_settings import _calls, _desk
+from test_desk_settings import _calls
+from test_desk_settings import _desk as _settings_desk
 
 from job_apply import config, datapack, updates
 
@@ -110,6 +111,14 @@ def looking(monkeypatch, loop):
     monkeypatch.delenv("JOB_APPLY_NEVER_SUBMIT", raising=False)
     monkeypatch.setattr(config, "plugin_version", lambda: HOME_VERSION)
     config._pack_cache.clear()
+
+
+def _desk(srv):
+    """A desk whose own watch reaches no network: its looks, allowed in this file (looking), are answered 404 here.
+    (One that reached GitHub from a test could keep the desk's stop waiting on its connection: CI, Dec 3.)"""
+    desk = _settings_desk(srv)
+    desk.updates.transport = desk.datapack.transport = httpx.MockTransport(lambda request: httpx.Response(404))
+    return desk
 
 
 def refresh(pack, **kw):

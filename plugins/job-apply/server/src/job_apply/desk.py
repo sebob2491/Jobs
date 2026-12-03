@@ -71,6 +71,7 @@ OPEN_URL_MOST = 2000  # the longest address /api/open hands to the person's usua
 # The desk's own window is started with a one-time code in its address, never the page's key: a program's command
 # line can be read by the computer's other accounts for as long as it runs. A code is good for one use and this many
 # seconds, and the desk keeps at most WINDOW_CODES_MOST at a time (the oldest goes first)
+STOP_WAIT = 5  # the seconds a stop waits on a watch slow to end (a look at the network closing its connection)
 WINDOW_CODE_LIFE = 60
 WINDOW_CODES_MOST = 5
 _clock = time.monotonic  # the clock the codes' age is told by (the tests move it)
@@ -572,15 +573,13 @@ class Desk:
     async def stop(self) -> None:
         self._remove_watch_file()
         await self.applier.stop()
-        for task in (self._update_task, self._phone_task):
+        # (each is cancelled and waited on STOP_WAIT at most: a look at the network that is closing its connection can
+        # outlast its cancel, and a stop that waited on it never ended)
+        for task in (self._update_task, self._phone_task, self._search_task):
             if task is not None and not task.done():
                 task.cancel()
                 with contextlib.suppress(BaseException):
-                    await task
-        if self._search_task is not None and not self._search_task.done():
-            self._search_task.cancel()
-            with contextlib.suppress(BaseException):
-                await self._search_task
+                    await asyncio.wait({task}, timeout=STOP_WAIT)
         if self._server is not None:
             self._server.should_exit = True
         if self._serve_task is not None:
