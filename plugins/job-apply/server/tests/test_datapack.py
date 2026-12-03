@@ -111,6 +111,8 @@ def looking(monkeypatch, loop):
     monkeypatch.delenv("JOB_APPLY_NEVER_SUBMIT", raising=False)
     monkeypatch.setattr(config, "plugin_version", lambda: HOME_VERSION)
     config._pack_cache.clear()
+    from job_apply import places
+    monkeypatch.setattr(places, "STAMP_FOR", 0)  # (each lookup looks at which places file is in use: tests change it)
 
 
 def _desk(srv):

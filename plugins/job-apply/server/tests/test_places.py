@@ -258,6 +258,24 @@ def test_lookups_are_quick():
     assert time.perf_counter() - start < 1.0
 
 
+def test_a_lookup_asks_the_disk_which_file_is_in_use_now_and_then_not_each_time(monkeypatch):
+    """Each lookup asked the disk two or three things, three times over (which pack, the profile, the file): 2,000
+    lookups took 1.5 s on Windows (CI, Dec 3)."""
+    from job_apply import config
+
+    asked = []
+    real = config.data_stamp
+    monkeypatch.setattr(config, "data_stamp", lambda: asked.append(1) or real())
+    places.forget()
+    for i in range(300):
+        places.read(f"Town{i}, TX")
+        places.known()
+    assert len(asked) <= 3, len(asked)
+    places.forget()
+    places.read("Dallas, TX")
+    assert len(asked) <= 4 and asked  # (forget: the next lookup looks again)
+
+
 def test_the_us_file_is_whole_and_sane():
     import csv
 

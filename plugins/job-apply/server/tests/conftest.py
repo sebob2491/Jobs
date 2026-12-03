@@ -75,6 +75,8 @@ def job_apply_home(tmp_path, monkeypatch):
     # a developer's own phone alerts topic never gets a test's alerts (phone.py; its post refuses too, in a test without
     # a transport of its own)
     monkeypatch.delenv("JOB_APPLY_SECRET_NTFY_TOPIC", raising=False)
+    from job_apply import places
+    places.forget()  # (which places file is in use is looked at afresh: this test's home, not the last one's)
     return home
 
 
