@@ -1394,6 +1394,7 @@ class Run:
     count_restarted: bool = False  # its count of refusals started again once (a try got further): never twice
     auto_tries: int = 0  # the tries the desk made by itself in all (SITE_TRIES_MOST at most, kept across a restart)
     auto_trying: bool = False  # its try by itself is queued or under way: its employer's others wait their turn
+    turn_held: bool = False  # waiting for another job's try at its employer to go first: said once (_turn_says)
     pass_mono: float = 0.0  # when its pass began (time.monotonic()): a 429 from its site since is a limit
     active_at: float = 0.0  # when its paused tab last changed: someone at work in it
     captcha: bool = False  # paused on a bot check or CAPTCHA (the person's to solve): marked so on the desk
@@ -1543,7 +1544,7 @@ class Run:
                                 "fresh_retry", "retry_stop", "retry_mark", "no_retry", "retry_tabs", "email_step",
                                 "seen_sent", "refused_at", "restart_retry", "retry_on_start", "site_gave_up",
                                 "pass_presses", "refused_depth", "count_restarted", "auto_tries", "auto_trying",
-                                "pass_mono",
+                                "turn_held", "pass_mono",
                                 "review_retyped", "hand_stop", "hand_press", "hand_heard",
                                 "hand_listening", "hand_bound", "learned_tried", "similar", "mail_told", "mail_theirs",
                                 "mail_texted", "form_shapes", "rechecked")},
@@ -2637,7 +2638,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             self.runs[job_id].retry_at = 0.0
             # (and its last card's: the job goes on, or is left, and that card isn't its own any more)
             self.runs[job_id].retry_on_start = self.runs[job_id].site_gave_up = False
-            self.runs[job_id].auto_trying = False
+            self.runs[job_id].auto_trying = self.runs[job_id].turn_held = False
         if ("submit", job_id) in self.tasks and job_id in self.runs:
             self.runs[job_id].submit_pressed = False  # (the person's Submit, waiting its turn, is gone with its task)
         self.tasks = deque(t for t in self.tasks if t[1] != job_id)
@@ -2705,7 +2706,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         run.refused_depth = max(run.refused_depth, presses) if run.site_retries else presses
         run.refused_at = run.refused_at or run.paused_at or time.time()
         run.retry_stop = (run.reason, run.code)
-        employer = _employer(run)
+        employer = self._employer_key(run)
         elsewhere = bool(employer) and employer in self._refusing and run.site_retries < SITE_RETRIES
         nxt = None if elsewhere or run.auto_tries >= SITE_TRIES_MOST else _next_try(run.site_retries)
         who = _cap(_site(run, {}))
@@ -2737,12 +2738,23 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         self._log(run, f"the site had an error; I'll try this job again {at}")
         self._wake.set()
 
+    def _employer_key(self, run: Run) -> str:
+        """A job's employer as the desk's tries by itself go by it (Applier._refusing, _employer_tried): its name, lower
+        case; where it has none, its posting's site ("site:example.com"); "" where it has neither."""
+        if name := (run.company or "").strip().lower():
+            return name
+        url = run.url
+        if not url and self.srv is not None:
+            with contextlib.suppress(Exception):
+                url = str((self.srv.tracker().get(run.job_id, with_description=False) or {}).get("url") or "")
+        return f"site:{site}" if (site := _site_of(url or "")) else ""
+
     def _employer_refused(self, employer: str, but: Run) -> None:
         """Every try by itself at a job of this employer's was refused (`but`'s, the last card's): its other jobs
         waiting on a try by itself get no more in this run of the desk, and say so now (_last_card_elsewhere)."""
         self._refusing.add(employer)
         for other in list(self.runs.values()):
-            if (other is not but and _employer(other) == employer and other.status == "needs_you"
+            if (other is not but and self._employer_key(other) == employer and other.status == "needs_you"
                     and (other.retry_at or other.retry_on_start) and other.job_id not in self._slots):
                 self._last_card_elsewhere(other)
 
@@ -2753,15 +2765,6 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         run.site_gave_up = True
         run.reason = _refused_says(run, run.site_retries < SITE_RETRIES)
         self._log(run, "the site refused the desk on another job too, so the desk won't try this one again by itself")
-
-    def _say_waiting(self, run: Run) -> None:
-        """A job's card while it waits on its try by itself, at the time it now has (moved on to take its turn after
-        another job at its employer: _retry_due)."""
-        who, at = _cap(_site(run, {})), _when(run.retry_at)
-        again = " again" if run.site_retries else ""
-        run.reason = (f"{who} had an error{again}. Nothing to do: the desk tries once more by itself {at}, or the next "
-                      "time it starts." if run.retry_on_start else
-                      f"{who} had an error{again}. Nothing to do: the desk tries again by itself {at}.")
 
     async def _mark_stop_tab(self, run: Run) -> None:
         """Its tab as the stop left it (Run.retry_mark: its whole address, title, headings, boxes and words), and the
@@ -2843,18 +2846,20 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 return
             if not run.retry_at:  # (given its last card meanwhile: another job at its employer's)
                 continue
-            if employer := _employer(run):
+            if employer := self._employer_key(run):
                 if employer in self._refusing:  # (the site refused every try at another job there)
                     self._last_card_elsewhere(run)
                     continue
                 # one try by itself at an employer at a time, _retry_after() apart: the others wait their turn
                 last = self._employer_tried.get(employer, 0.0)
-                busy = any(r is not run and r.auto_trying and _employer(r) == employer for r in self.runs.values())
+                busy = any(r is not run and r.auto_trying and r.status in ("queued", "running")
+                           and self._employer_key(r) == employer for r in self.runs.values())
                 if busy or now - last < _retry_after():
                     run.retry_at = max(last + _retry_after(), now + (60 if busy else 0))
-                    self._say_waiting(run)
-                    self._log(run, "another job at this employer is tried first; I'll try this one "
-                              f"{_when(run.retry_at)}")
+                    if not run.turn_held:  # (said once: never a time that keeps moving, card or log)
+                        run.turn_held = True
+                        run.reason = _turn_says(run)
+                        self._log(run, "another job at this employer is tried first; this one waits its turn")
                     continue
             try:
                 why = "" if run.restart_retry and run.page is None else await self._touched_since_stop(run)
@@ -2875,7 +2880,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         """Put a job stopped on the site's error back in the queue, first, to be opened afresh in its tab
         (Run.fresh_retry: `by` the desk itself, or the "person"'s Try now), as its one try. False when it can't go (gone
         on meanwhile, no longer one tried again, or the queue refuses it now): its card stays, the wait taken off it."""
-        if by == "desk" and _employer(run) in self._refusing:  # (every try at another job there was refused)
+        if by == "desk" and self._employer_key(run) in self._refusing:  # (every try at another job there was refused)
             self._last_card_elsewhere(run)
             return False
         run.retry_at = 0.0
@@ -2888,8 +2893,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         except (KeyError, ValueError):  # (marked applied, skipped or Not interested since: never tried again)
             self._leave_for_person(run, "")
             return False
-        run.fresh_retry = by
-        if by == "desk" and (employer := _employer(run)):
+        run.fresh_retry, run.turn_held = by, False
+        if by == "desk" and (employer := self._employer_key(run)):
             run.auto_trying = True  # (its employer's other jobs wait their turn: _retry_due)
             self._employer_tried[employer] = time.time()
         return True
@@ -3151,7 +3156,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         who = _cap(_site(run, {}))
         run.retry_stop = (f"{who} had an error before the desk restarted. Press Carry on to open this job again, or "
                           "skip it.", code)
-        employer = _employer(run)
+        employer = self._employer_key(run)
         self.runs[job_id] = run
         left = tries < SITE_RETRIES and run.auto_tries < SITE_TRIES_MOST and _retry_after() > 0
         if left and employer in self._refusing:  # (listed after a job there whose every try was refused)
@@ -3530,6 +3535,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             cancelled = True
             raise
         finally:
+            if run.status not in ("queued", "running"):
+                run.auto_trying = False  # (its try is over, however it ended: a pass that raised too)
             if self._slots.get(run.job_id) is asyncio.current_task():
                 del self._slots[run.job_id]
             if not cancelled:  # (cut short: the queue stays as it was kept, this job under way in it)
@@ -9143,10 +9150,22 @@ def _site(run: Run, data: dict[str, Any]) -> str:
     return "the site" if whose == "the site's" else f"{whose} site"
 
 
-def _employer(run: Run) -> str:
-    """A job's employer as the desk's tries by itself go by it (Applier._refusing, _employer_tried): its name, lower
-    case ("" where it has none: never one employer with another)."""
-    return (run.company or "").strip().lower()
+def _site_of(url: str) -> str:
+    """A web address's site, as the last two parts of its host name ("example.com"); "" for none."""
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+    return ".".join(host.split(".")[-2:]) if "." in host else host
+
+
+def _turn_says(run: Run) -> str:
+    """A job's card while it waits for another job's try by itself at its employer to go first (Applier._retry_due):
+    with no time, which would keep moving."""
+    who = _cap(_site(run, {}))
+    again = " again" if run.site_retries else ""
+    return (f"{who} had an error{again}. Nothing to do: it waits its turn, as the desk tries one job at a time at "
+            f"{run.company or 'this site'}.")
 
 
 def _refused_says(run: Run, elsewhere: bool = False) -> str:
@@ -9155,7 +9174,8 @@ def _refused_says(run: Run, elsewhere: bool = False) -> str:
     with fewer tries of its own, as the site refused every try at another job of the employer's (Applier._refusing)."""
     n = run.site_retries
     did = ("has refused the desk on another job too" if elsewhere else
-           f"has refused the desk since {_since(run.refused_at)}" if n <= 0 else
+           # (no count where the tries in all, kept across a restart, are more than its count since then says)
+           f"has refused the desk since {_since(run.refused_at)}" if n <= 0 or run.auto_tries > n else
            f"has refused {n} {'try' if n == 1 else 'tries'} since {_since(run.refused_at)}")
     return (f"{_cap(_site(run, {}))} {did}. It may be turning away the desk's browser. Apply on their site in your own "
             "browser, or skip this job.")

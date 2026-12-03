@@ -631,8 +631,8 @@ def test_a_restart_lists_an_employers_given_up_job_anywhere_and_its_others_get_n
 def test_three_jobs_at_one_employer_after_a_restart_are_tried_one_at_a_time(srv, job_apply_home):
     """The second review of B3 (1): three jobs at one employer come back from a restart, each due a minute on. One try
     by itself at a time at an employer, and none within RETRY_AFTER of the last: the first goes, the others wait their
-    turn (said with their new time); once it has ended (refused, not for the last time) and the spacing has passed, the
-    next goes, alone."""
+    turn (said with no time, which would keep moving); once it has ended (refused, not for the last time) and the
+    spacing has passed, the next goes, alone."""
     jobs = [srv.add_job(url=f"https://careers.example.com/fab/{i}", title="Technician", company="Example Fab")["job"]
             for i in range(3)]
     now = time.time()
@@ -650,7 +650,9 @@ def test_three_jobs_at_one_employer_after_a_restart_are_tried_one_at_a_time(srv,
     gap = pipeline._retry_after()
     for r in rs:
         if r is not going[0]:
-            assert r.retry_at >= time.time() + gap - 5 and "Nothing to do: the desk tries " in r.reason, r.reason
+            assert r.retry_at >= time.time() + gap - 5, r.retry_at
+            assert r.reason == ("Example Fab's site had an error again. Nothing to do: it waits its turn, as the desk "
+                                "tries one job at a time at Example Fab."), r.reason
     run(a._retry_due())  # (again a moment later: still the one)
     assert sum(r.fresh_retry == "desk" for r in rs) == 1
     # its try is refused (not for the last time), and RETRY_AFTER passes: the next goes, alone
@@ -737,3 +739,87 @@ def test_the_small_things_of_the_second_review(srv, job_apply_home, monkeypatch)
     assert abs(got.retry_at - (now + 3600)) < 2 and not got.site_gave_up, got.reason
     got = back({"tries": 0, "since": now - 60, "code": "site_error"})  # (none timed, none at the start: the last card)
     assert got.site_gave_up and "refused 0" not in got.reason and " has refused the desk since " in got.reason
+
+
+def test_a_try_whose_pass_raised_leaves_its_employer_to_the_next_job(srv, job_apply_home, monkeypatch):
+    """The third review of B3 (1): the "trying" mark outlived a try whose pass raised, and its employer's other jobs
+    were put off a minute at a time for ever. Once the pass is over, however it ended, the next job takes its turn
+    after the spacing."""
+    a = Applier(srv)
+    a._log = lambda *_: None
+    first = _waiting(srv, a, 0, site_retries=1, retry_at=time.time() - 1)
+    run(a._retry_due())
+    assert first.auto_trying and first.status == "queued"
+    nxt = _waiting(srv, a, 1, site_retries=1, retry_at=time.time() - 1)
+
+    async def drive(self, r):
+        raise RuntimeError("a page the desk didn't expect")
+
+    monkeypatch.setattr(Applier, "_drive", drive)
+    monkeypatch.setattr(Applier, "_hold_for_site", lambda self, r: asyncio.sleep(0))
+    monkeypatch.setattr(Applier, "_save_stop", lambda self, r: asyncio.sleep(0))
+    first.status = "running"
+    run(a._run_task("apply", first))
+    assert first.status == "failed" and not first.auto_trying, (first.status, first.reason)
+    a._employer_tried["example fab"] -= pipeline._retry_after()  # (the spacing has passed)
+    nxt.retry_at = time.time() - 1
+    run(a._retry_due())
+    assert nxt.status == "queued" and nxt.fresh_retry == "desk" and nxt.auto_trying, nxt.reason
+
+
+def test_a_job_waiting_its_turn_is_said_once_not_every_minute(srv, job_apply_home):
+    """The third review of B3 (2): a job held while another at its employer is tried had its card and log line written
+    again every minute, with a time that kept moving. Said once, with no time, however many rounds it waits."""
+    a = Applier(srv)
+    said: list = []
+    a._log = lambda r, line: said.append((r.job_id, line))
+    first = _waiting(srv, a, 0, site_retries=1, retry_at=time.time() - 1)
+    run(a._retry_due())
+    assert first.auto_trying
+    held = _waiting(srv, a, 1, site_retries=1)
+    cards = set()
+    for _ in range(5):  # (a minute at a time, the other's try still queued)
+        held.retry_at = time.time() - 1
+        run(a._retry_due())
+        cards.add(held.reason)
+    assert held.status == "needs_you" and not held.fresh_retry
+    assert [line for job, line in said if job == held.job_id] == [
+        "another job at this employer is tried first; this one waits its turn"], said
+    assert cards == {"Example Fab's site had an error again. Nothing to do: it waits its turn, as the desk tries one "
+                     "job at a time at Example Fab."}, cards
+
+
+def test_jobs_with_no_employer_name_on_one_site_are_tried_one_at_a_time(srv, job_apply_home):
+    """The third review of B3 (3): "the same employer" was the company name alone, so three jobs with none, on one
+    site, were all tried at once. With no name, the posting's site stands in for it; another site's job goes as
+    ever."""
+    a = Applier(srv)
+    a._log = lambda *_: None
+    rs = [_waiting(srv, a, i, company="", site_retries=1, retry_at=time.time() - 1) for i in range(3)]
+    job = srv.add_job(url="https://jobs.example.org/litho/1", title="Technician", company="")["job"]
+    other = a.runs[job["id"]] = Run(job["id"], "Technician", "", status="needs_you", need="stuck", code="site_error",
+                                    reason=STOP, started=True, refused_at=time.time() - 600, site_retries=1,
+                                    retry_stop=(STOP, "site_error"), restart_retry=True, retry_at=time.time() - 1)
+    run(a._retry_due())
+    assert sum(r.fresh_retry == "desk" for r in rs) == 1, [(r.fresh_retry, r.retry_at) for r in rs]
+    assert other.fresh_retry == "desk"
+    assert all(r.reason.endswith("one job at a time at this site.") for r in rs if not r.fresh_retry)
+
+
+def test_the_last_card_after_a_restart_never_says_fewer_tries_than_were_made(srv, job_apply_home):
+    """The third review of B3 (4): a job whose count had started over came back from a restart with every try made
+    ("tries" 1, "all" 6) and its last card said "refused 1 try". Where the counts differ, no number."""
+    r = _stopped(site_retries=1, auto_tries=6, refused_at=time.time() - 60)
+    assert pipeline._refused_says(r).startswith("Example Fab's site has refused the desk since "), \
+        pipeline._refused_says(r)
+    job = srv.add_job(url="https://careers.example.com/fab/1", title="Technician", company="Example Fab")["job"]
+    now = time.time()
+    pipeline.queue_path().write_text(json.dumps({"paused": False, "since": now, "jobs": [
+        {"id": job["id"], "state": "waiting",
+         "site_retry": {"tries": 1, "all": pipeline.SITE_TRIES_MOST, "since": now - 60, "code": "site_error"}}]}),
+        encoding="utf-8")
+    b = Applier(srv, keep_queue=True)
+    b._restore_queue()
+    got = b.runs[job["id"]]
+    assert got.site_gave_up and got.reason.startswith("Example Fab's site has refused the desk since "), got.reason
+    assert "refused 1 try" not in got.reason
