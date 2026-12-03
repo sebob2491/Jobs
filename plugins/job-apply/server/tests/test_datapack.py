@@ -1166,6 +1166,26 @@ def test_an_installed_employer_is_pinned_whole():
     assert "another list" in _refused(_list_pack(_entry(_shipped_yaml(PHOENIX)["companies"], "Grant Thornton")))
 
 
+@pytest.mark.parametrize("value", [35300.0, "35300", True])
+def test_an_installed_employer_is_pinned_with_its_types(value):
+    """(The third review's 1) Equal by Python's == is not equal: 35300.0, "35300" and True for an installed 35300
+    (Dignity Health's TalentBrew org) refuse the pack, and the comparison tells 1 from True, "1" and 1.0."""
+    assert "changed" in _refused(_with(PHOENIX, change=lambda e: _entry(e, "Dignity Health")["search"]["talentbrew"]
+                                       .update(org=value)))
+    assert not datapack._same({"a": [1]}, {"a": [True]}) and not datapack._same({"a": 1}, {"a": "1"})
+    assert not datapack._same({"a": 1}, {"a": 1.0}) and not datapack._same([0], [False])
+    assert datapack._same({"a": [1, {"b": "c"}]}, {"a": [1, {"b": "c"}]})
+
+
+def test_an_installed_town_is_pinned_with_its_types():
+    """(The third review's 1) An installed town's figures as written: 33.0 for an installed 33 refuses the pack."""
+    reference = datapack._Reference()
+    reference.__dict__["towns"] = {"AZ": {"towns": {"Examplewood": [33, -112]}}}
+    with pytest.raises(datapack.PackRefused, match="moved or went"):
+        datapack._check_places(b"AZ: {towns: {Examplewood: [33.0, -112.0]}}\n", reference)
+    datapack._check_places(b"AZ: {towns: {Examplewood: [33, -112]}}\n", reference)
+
+
 def test_a_new_employer_never_takes_an_installed_ones_site_or_board():
     """(N3) Not its own site, not its tenant on a shared system, not its board on a shared host: by its address or its
     search, with a search or without."""
@@ -1326,6 +1346,59 @@ def test_the_persons_own_employer_wins_over_a_packs_new_one_of_the_same_name(job
     listed = search.load_companies()
     assert [c["name"] for c in listed] == ["Example Board Works, Inc."]
     assert [c["search"] for c in search.every_employer() if "Example Board" in c["name"]] == [{"greenhouse": "mine"}]
+
+
+MART = {**GOOD, "name": "Example Mart", "careers_url": "https://boards.greenhouse.io/examplemart",
+        "search": {"greenhouse": "examplemart"}}
+MART_ID = "4815162342"
+
+
+def _ids_at(employer: str, job_company: str):
+    """What the desk puts in an "Employee ID" box, and in a box remembered for one employer, on a job at
+    `job_company`, with the profile's ID (employee_ids) and an answer kept `at` (and `from`) `employer`."""
+    from conftest import PROFILE
+
+    from job_apply import autofill
+
+    profile = {**PROFILE, "history": {**PROFILE["history"], "employee_ids": {employer: MART_ID}}}
+    (config.home() / "profile.yaml").write_text(yaml.safe_dump(profile), encoding="utf-8")
+    prof = config.Profile.load()
+    job = {"company": job_company}
+    out = []
+    for label in ("Employee ID", f"{job_company} Associate ID"):
+        got = autofill.resolve_field({"kind": "text", "label": label}, prof, job)
+        out.append(got.value if got else None)
+    for kept in ({"at": employer}, {"from": employer}):
+        remembered = {**profile, "answers": [{"match": "badge number", "question": "Badge number", "answer": "77123",
+                                              **kept}]}
+        (config.home() / "profile.yaml").write_text(yaml.safe_dump(remembered), encoding="utf-8")
+        got = autofill.resolve_field({"kind": "text", "label": "Badge number"}, config.Profile.load(), job)
+        out.append(got.value if got else None)
+    return out
+
+
+def test_an_id_kept_for_an_employer_never_goes_to_one_only_a_pack_names(job_apply_home, monkeypatch):
+    """(The third review's 2) A pack may add a board under a well-known name no installed list has ("Walmart"): the
+    profile's employee_ids for that name, and an answer kept at it, are asked of the person there, never filled. An
+    installed employer, the person's own of that name, and the same name with no pack (a pasted link) fill as before."""
+    from job_apply import autofill, search
+
+    monkeypatch.delenv("JOB_APPLY_NEVER_SUBMIT", raising=False)
+    filled = [MART_ID, MART_ID, "77123", "77123"]
+    assert _ids_at("Example Mart", "Example Mart") == filled  # (no pack: as before)
+    install(_list_pack(MART))
+    assert any(c["name"] == "Example Mart" for c in search.every_employer())
+    assert _ids_at("Example Mart", "Example Mart") == [None, None, None, None]
+    assert _ids_at("Example Mart", "Example Mart, Inc.") == [None, None, None, None]
+    assert autofill.pack_added_employer("Example Mart") and autofill.pack_added_employer("Example Mart, Inc.")
+    installed = "Grant Thornton"  # (an installed employer, with the pack in use: as before)
+    assert not autofill.pack_added_employer(installed)
+    assert _ids_at(installed, installed) == filled
+    own = {"lists": ["tucson"], "companies": [{"name": "Example Mart", "careers_url": "https://boards.greenhouse.io/mine",
+                                                "ats": "greenhouse", "search": {"greenhouse": "mine"}}]}
+    (config.home() / "companies.yaml").write_text(yaml.safe_dump(own), encoding="utf-8")
+    assert not autofill.pack_added_employer("Example Mart")
+    assert _ids_at("Example Mart", "Example Mart") == filled  # (the person's own of that name: as before)
 
 
 # ------------------------------------------------------------------ D: each kind's fields as its searcher uses them

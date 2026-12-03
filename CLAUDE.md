@@ -333,14 +333,16 @@ this file says otherwise, it wins.
   it, the order jobs are queued in (`usual_systems` and `likely_order` in `desk.py` read the list); never what the desk
   fills, presses, agrees to or submits, and never where a password goes.
   A pack holds at most the handled list, the employer lists (`companies.yaml`, `lists/<name>.yaml`) and the towns
-  (`places.yaml`): never code, a job system's domains, `never.py`'s words, a common question, or anything that decides
-  what the desk fills, agrees to, presses or where a password goes. A pack never changes or removes an employer or a
-  town the installed lists name (nothing of it: not its job system, sites, search, other names or mail senders), and
-  never adds a mail sender (`pipeline._employer_mail_domains` reads only the installed lists). Besides the handled
-  list, it may only add towns, and add employers: on a job system's shared domain where no password is typed, under a
-  name that is not an installed employer's (by the desk's own same-employer test), never on an installed employer's
-  board or tenant; the person's own employer of that name wins. A pack is checked again at each start (`datapack.check_files`), and goes if this
-  version refuses it.
+  (`places.yaml`): never code, a job system's domains, `never.py`'s words, a common question, or a rule of what the
+  desk fills, agrees to, presses or where a password goes. A pack never changes or removes an employer or a town the
+  installed lists name (nothing of it, compared with its types: not its job system, sites, search, other names or mail
+  senders), and never adds a mail sender (`pipeline._employer_mail_domains` reads only the installed lists). Besides
+  the handled list, it may only add towns, and add employers: on a job system's shared domain where no password is
+  typed, under a name that is not an installed employer's (by the desk's own same-employer test), never on an
+  installed employer's board or tenant; the person's own employer of that name wins. An employer only a pack adds is
+  applied to as any other the person queues (its name read as any employer's), except that no ID kept for an employer
+  (the profile's `employee_ids`, an answer kept at one) goes to it: it's asked (`autofill.pack_added_employer`). A pack
+  is checked again at each start (`datapack.check_files`), and goes if this version refuses it.
 - **Settings on the page:** `POST /api/profile/settings` writes only the keys and values in its table (never
   `auto_submit_ats`, `headless` or `submit_mode: auto`); "Open the folder" opens the desk's own folder and takes no path;
   a remembered answer the desk treats as an ID leaves the desk only when its Show is pressed.

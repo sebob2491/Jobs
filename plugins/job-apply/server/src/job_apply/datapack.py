@@ -17,22 +17,24 @@ Trust model:
    practice mode, in the live check, in a copy run from the source code or while a job is being filled.
 5. The person can turn it off in Settings, which deletes it and goes back to the lists that came with their version.
 
-What a tampered pack could do: show or hide employers' openings under the "Only where the desk goes all the way"
-switch and change the order jobs are queued in (desk.py's `usual_systems` and `likely_order` read
-`desk_handled.yaml`); add employers (and lists) whose openings are searched on a job system's own shared domain where
-no password is ever typed (a Greenhouse or Lever board anyone can open), so fake openings could appear in the list,
-which the desk fills, if the person chose one and pressed Apply, as it does for any link they paste; add towns
-("Within N miles"). It can never change, move or remove anything the installed copy ships: an employer the installed
-lists name is in the pack exactly as installed (every key, in its own file and its order), an installed town keeps its
-place. A new employer is never named as an installed one, its aliases or related names (by the desk's own tests,
+What a tampered pack could do: show or hide employers' openings under the "Only where the desk goes all the way" switch
+and change the order jobs are queued in (desk.py's `usual_systems` and `likely_order` read `desk_handled.yaml`); add
+employers (and lists) whose openings are searched on a job system's own shared domain where no password is ever typed (a
+Greenhouse or Lever board anyone can open), so fake openings could appear in the list, which the desk fills, if the
+person chose one and pressed Apply, as it does for any link they paste; add towns ("Within N miles"). It can never
+change, move or remove anything the installed copy ships: an employer the installed lists name is in the pack exactly as
+installed (every key, its values' types too, in its own file and its order), an installed town keeps its place. A new
+employer is never named as an installed one, its aliases or related names (by the desk's own tests,
 autofill._same_employer and _may_be_employer; plain ASCII only), nor as another new one; never on an installed
 employer's own site, tenant or board, a host of a system with a saved password or a job board; it carries no aliases,
-related names or mail domains (`password_for` and `PASSWORD_SITES` are code, and a site that isn't a job system's
-never gets a password). A pack never adds a mail sender the desk takes a code from (`pipeline._employer_mail_domains`
-reads only the installed lists), puts in a search anything its kind's searcher doesn't take whole
-(search.SEARCH_RULES), or changes what the desk fills, presses, agrees to, ticks or submits (`never.py`, the common
-questions, notices, cookie and account rules are code). The person's own employers win over a pack's new one of the
-same name (search._with_lists). Nothing in a pack is ever run, imported, formatted into a command or used as a path.
+related names or mail domains (`password_for` and `PASSWORD_SITES` are code, and a site that isn't a job system's never
+gets a password). A pack never adds a mail sender the desk takes a code from (`pipeline._employer_mail_domains` reads
+only the installed lists), puts in a search anything its kind's searcher doesn't take whole (search.SEARCH_RULES), or
+changes a rule of what the desk fills, presses, agrees to, ticks or submits (`never.py`, the common questions, notices,
+cookie and account rules are code). An ID kept for an employer (the profile's employee_ids, an answer kept at one) never
+goes to an employer only a pack names: it's asked (autofill.pack_added_employer). The person's own employers win over a
+pack's new one of the same name (search._with_lists). Nothing in a pack is ever run, imported, formatted into a command
+or used as a path.
 
 The pack (format 1) is one ZIP_STORED file with `manifest.json` and the data files, built the same every time
 (`pack_bytes`); `config.data_file`, `config.pack_lists` are what read a pack in use; the live check and practice by
@@ -469,6 +471,18 @@ class _Reference:
         return self._read(config.PLUGIN_ROOT / "data" / "places.yaml")
 
 
+def _same(a: Any, b: Any) -> bool:
+    """Equal and of the same types all the way down: never by Python's == alone (35300.0, True and "35300" aren't an
+    installed 35300)."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b))
+    return bool(a == b)
+
+
 def _same_or_may_be(a: str, b: str) -> bool:
     """The desk's own tests of two employers' names (autofill: the same employer, or one that may be it)."""
     from .autofill import _may_be_employer, _same_employer
@@ -550,7 +564,7 @@ def _check_companies(name: str, data: bytes, reference: _Reference) -> list[str]
     for entry in entries:
         key = norm(entry.get("name")) if isinstance(entry, dict) and isinstance(entry.get("name"), str) else ""
         if key in installed:
-            if entry != installed[key].entry:
+            if not _same(entry, installed[key].entry):
                 raise PackRefused("an installed employer changed")
             kept.append(key)
         elif key in reference.employers:
@@ -598,7 +612,7 @@ def _check_places(data: bytes, reference: _Reference) -> None:
         if not isinstance(have, dict):
             raise PackRefused("places.yaml leaves out an installed state")
         towns, mine = entry.get("towns") or {}, have["towns"]
-        if any(mine.get(t) != at for t, at in towns.items()):
+        if any(not _same(mine.get(t), at) for t, at in towns.items()):
             raise PackRefused("an installed town moved or went")
         installed_keys = {norm(t) for t in towns}
         if any(norm(t) in installed_keys and t not in towns for t in mine):
