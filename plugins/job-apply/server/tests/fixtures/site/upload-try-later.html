@@ -11,7 +11,14 @@
   const q = new URLSearchParams(location.search);
   const page = document.getElementById('page');
   if (q.get('step') !== 'upload') {
-    const visit = Number(localStorage.getItem('utl.visits') || 0) + 1;
+    // (the visits counted in the tab's name too, its utl= part, as workday-went-wrong-once.html's: CI's headless
+    // browser, under load, now and then hands a page saved on this computer a localStorage without what the page
+    // before it stored, and the desk's try in the same tab was the first visit over again. The larger count is
+    // the one)
+    const parts = (window.name || '').split(';').filter(Boolean);
+    const named = Number((parts.find((p) => p.startsWith('utl=')) || 'utl=0').slice(4));
+    const visit = Math.max(Number(localStorage.getItem('utl.visits') || 0), named) + 1;
+    window.name = [...parts.filter((p) => !p.startsWith('utl=')), 'utl=' + visit].join(';');
     localStorage.setItem('utl.visits', String(visit));
     sessionStorage.setItem('utl.visit', String(visit));
     page.innerHTML = '<h2>My Information</h2><form id="f" novalidate>'

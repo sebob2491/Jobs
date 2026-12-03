@@ -5902,6 +5902,29 @@ def test_two_mock_pages_remember_what_a_lost_sessionStorage_forgot(srv):
     assert run(go()) == ([0, 1], [1, 1, 2, 2, 3])
 
 
+@pytest.mark.parametrize("page, boxes, lands", [
+    ("upload-try-later.html", ("#fn", "#ln"), "step2.html"),
+    ("signin-then-went-wrong.html", ("#em", "#pw"), "submit-by-hand.html"),
+])
+def test_a_mock_page_that_counts_its_visits_remembers_what_a_lost_localStorage_forgot(srv, page, boxes, lands):
+    """The same browser, the same load, a localStorage this time (a CI run of Dec 3: the desk's try after "Try again
+    later" in the same tab was the page's first visit over again, and said so again). The two mock pages that go wrong
+    on their first visits count them in the tab's name too, as workday-went-wrong-once.html does: here with the
+    browser's count emptied between the first visit and the second, which goes on."""
+    async def go():
+        tab = await srv.browser.page()
+        await tab.goto(fixture_url(f"site/{page}"))
+        await tab.evaluate("() => localStorage.clear()")
+        await tab.goto(fixture_url(f"site/{page}"))
+        for box in boxes:
+            await tab.fill(box, "x@example.com" if box == "#em" else "x")
+        await tab.click("button[type=submit]")
+        await tab.wait_for_url(f"**/{lands}", timeout=10000)
+        return tab.url
+
+    assert run(go()).endswith(lands)
+
+
 def test_the_tests_browser_keeps_a_mock_pages_sessionStorage_the_browser_lost(srv):
     """The same loss, for every mock page at once (conftest's KEEPS_SESSION_STORAGE): in the tests' browser a page saved
     on this computer has its tab's sessionStorage kept in the tab's name as it stores, and put back the first time it
@@ -6622,8 +6645,9 @@ def test_a_try_again_later_on_the_applications_own_steps_is_tried_again_and_said
     assert code == "try_later" and "says “Your attachment couldn't be uploaded. Try again later.”" in stop, stop
     assert reason.startswith("Example Fab's site had an error. Nothing to do:") and "Leave this job" not in reason, \
         reason
+    # (said whole, as words: a failure on one machine in many names its stop and the pass's log)
     assert r.seen_form and "upload" not in r.url and r.site_retries == 0 and r.log.count(_TRYING) == 1, \
-        (r.status, r.reason, r.url, r.log)
+        "\n".join([f"{r.status} {r.need} {r.code}: {r.reason}", r.url, f"retries {r.site_retries}", *r.log])
 
 
 @pytest.mark.parametrize("need, code, more, retried", [

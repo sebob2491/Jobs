@@ -556,6 +556,34 @@ def test_an_optional_id_left_empty_on_its_card_goes_with_its_remember(srv, job_a
     assert desk.applier.runs[ops].asked_once  # (Carry on: for that job alone)
 
 
+def test_a_box_being_typed_in_keeps_the_keyboard_when_a_card_above_it_leaves(srv, job_apply_home):
+    """A Windows run of the test above (Dec 3): the ID typed into the second card went nowhere, as the first card left
+    the list just then. The page took a card that was gone out of the list last, so each card kept below it was put
+    in again above it first, and a box moved so loses the keyboard: what the person typed next went nowhere. What's
+    gone goes first now, and the cards kept stay where they are."""
+    shift = {"id": "s", "kind": "text", "label": "Shift you want", "required": True}
+    years = {"id": "y", "kind": "text", "label": "Years in a cleanroom", "required": True}
+    desk, jobs = _stopped_desk(srv, {"Example Fab": dict(status="needs_you", need="questions", questions=[years]),
+                                     "Example Litho": dict(status="needs_you", need="questions", questions=[shift])})
+    fab, litho = jobs["Example Fab"], jobs["Example Litho"]
+
+    async def go():
+        async with _desk_page(desk) as (page, _calls):
+            box = page.locator(f'form[data-answer="{litho}"] input[data-q="Shift you want"]')
+            await box.focus()
+            await page.keyboard.type("Sw")
+            # (the job above goes on by itself meanwhile: its card leaves Needs you)
+            run_ = desk.applier.runs[fab]
+            run_.status, run_.need, run_.questions = "queued", "", []
+            await page.evaluate("refresh()")
+            await page.wait_for_selector(f'form[data-answer="{fab}"]', state="detached")
+            held = await box.evaluate("(el) => document.activeElement === el")
+            await page.keyboard.type("ing")
+            return held, await box.input_value()
+
+    assert run(go()) == (True, "Swing")
+
+
 def test_try_now_on_a_job_the_sites_error_stopped_tries_it_again_at_once(srv):
     """A job stopped by the site's own passing error waits to be tried again by itself (the owner's call of Oct 24): its
     card has Try now beside Carry on, which puts it back in the queue now, first, to be opened afresh, as its one try

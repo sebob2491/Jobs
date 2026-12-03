@@ -1949,6 +1949,10 @@ function renderWeek(h) {
 
 // Replace only the children whose markup changed, so typing and focus survive the refresh.
 function patch(container, entries) {
+  // (what's gone goes first: the entries kept then stay where they are, and a box being typed in keeps the keyboard;
+  // put in again above one on its way out, it would lose it, and the next letters with it)
+  const kept = new Set(entries.map((e) => e.key));
+  for (const el of [...container.children]) if (!kept.has(el.dataset.key)) el.remove();
   const existing = new Map([...container.children].map((el) => [el.dataset.key, el]));
   const drawn = new Set();
   let prev = null;
@@ -1973,7 +1977,12 @@ function patch(container, entries) {
     }
     existing.delete(key);
     const ref = prev ? prev.nextSibling : container.firstChild;
-    if (el !== ref) container.insertBefore(el, ref);
+    if (el !== ref) {
+      // (an entry moved for another's sake: the box the person is in there keeps the keyboard)
+      const f = document.activeElement, held = f && f !== document.body && el.contains(f) ? f : null;
+      container.insertBefore(el, ref);
+      if (held && document.activeElement !== held) held.focus({preventScroll: true});
+    }
     if (refocus) {
       const again = el.querySelector(refocus);
       // (a control inside a <details> had the focus with it open, as a menu's choice: open again, or it can't take it)
