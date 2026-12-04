@@ -3705,6 +3705,7 @@ def test_the_applications_ready_for_the_persons_submit_are_reviewed_in_one_round
                         break
                     await page.wait_for_timeout(100)
                 assert shown == [jobs[0]["id"]], shown
+                await page.wait_for_function("() => reviewArmed()")  # (a press meant for this line)
                 await page.click("#waits [data-act=review-submit]")
                 # (its own "I submitted it", the site's last button pressed: the round is on the second)
                 await page.wait_for_selector("#waits :text('Reviewing Technician (Example Litho)')")
@@ -3714,6 +3715,7 @@ def test_the_applications_ready_for_the_persons_submit_are_reviewed_in_one_round
                         break
                     await page.wait_for_timeout(100)
                 assert sent == [jobs[0]["id"]] and shown == [jobs[0]["id"], jobs[1]["id"]], (sent, shown)
+                await page.wait_for_function("() => reviewArmed()")  # (a press meant for this line)
                 await page.click("#waits [data-act=review-applied]")
                 for _ in range(40):
                     if said:
@@ -3783,6 +3785,7 @@ def test_jobs_stopped_on_a_bot_check_or_captcha_are_marked_and_a_forms_captcha_i
                 # (or ticked, and the site's own Submit pressed: theirs to say, on its card and in the round)
                 assert await page.locator("#waits [data-act=review-applied]").count() == 1
                 assert await page.locator(f"#done [data-job='{jobs[2]['id']}'][data-job-act=applied]").count() == 1
+                await page.wait_for_function("() => reviewArmed()")  # (a press meant for this line)
                 await page.click("#waits [data-act=review-submit]")
                 for _ in range(40):
                     if sent:
@@ -4133,6 +4136,7 @@ def test_a_review_rounds_submit_sends_only_the_application_its_banner_names(srv)
                     await page.wait_for_timeout(25)
                 await page.wait_for_timeout(100)
                 assert "Reviewing Technician (Example Litho)" in await page.inner_text("#waits")
+                await page.wait_for_function("() => reviewArmed()")  # (a press meant for this line)
                 await page.click("#waits [data-act=review-submit]")
                 for _ in range(40):
                     if sent:

@@ -1973,6 +1973,9 @@ function patch(container, entries) {
       const f = document.activeElement;
       const name = f && f !== el && el.contains(f) ? f.getAttributeNames().find((n) => n.startsWith("data-")) : "";
       if (name) refocus = `[${name}="${CSS.escape(f.getAttribute(name))}"]`;
+      // (the review round's line drawn again, for the next application too: the keyboard is never put back on its
+      // "Submit this one" or "I submitted it myself", where the next Enter would send or mark one not yet looked at)
+      if (/^\[data-act="review-(?:submit|applied)"\]$/.test(refocus)) refocus = '[data-act="review-next"]';
       el.remove();
       el = null;
     }
@@ -4256,6 +4259,13 @@ function roundSaid(toSend) {
 // (the person checks it and presses Submit, or the site's own button and "I submitted it myself"; Next leaves one for later)
 let reviewRound = false, reviewShown = null;
 const reviewPassed = new Set();
+// A press on the round's line is taken only when it was meant for the line as it stands: not within REVIEW_SETTLE ms
+// of the line coming up for a job (a press on its way to the button that was there a moment before: the second press
+// on "Review them", a Next as the line changes), nor the second press of a double press. With a key held down counting
+// for one press (below), a send is the person's own press on the application they were shown, never a slip
+const REVIEW_SETTLE = 800;
+let reviewShownAt = 0;
+const reviewArmed = () => performance.now() - reviewShownAt >= REVIEW_SETTLE;
 // (a CAPTCHA before its Submit: the person ticks it, then sends it with the desk's Submit, as a ready one)
 const SEND_NEEDS = new Set(["captcha", "your_submit", "check_submit", "submit_failed"]);
 const sendable = (r) => r.status === "ready" || r.need === "captcha";
@@ -4272,6 +4282,7 @@ function reviewStep() {
   const next = left[0];
   if (!next) { endReview(); return; }
   reviewShown = next.job_id;
+  reviewShownAt = performance.now();
   api(`/api/job/${next.job_id}/round`, {}).catch(() => { reviewPassed.add(next.job_id); reviewStep(); renderHeader(); });
 }
 
@@ -5479,6 +5490,12 @@ function makeReport(job, again = false) {
   }, false);
 }
 
+// A key held down on one of the review round's buttons presses it once: the repeats of a held Enter, which would go on
+// to the next application's line as it comes up, are dropped before they become presses
+document.addEventListener("keydown", (e) => {
+  if (e.repeat && (e.key === "Enter" || e.key === " ") && e.target.closest?.('[data-act^="review-"]')) e.preventDefault();
+}, true);
+
 // A link out of the desk's own window (deskWindow "app": it has no tabs for one to open in) opens in the person's usual
 // browser, where they're signed in to LinkedIn and the rest: the desk opens it there (/api/open, web addresses only).
 // If the desk can't, the link opens the ordinary way. In a tab, links are left as they are. (A cover letter's PDF is
@@ -5683,7 +5700,8 @@ document.addEventListener("click", (e) => {
   if (a === "review-stop") { endReview(); renderHeader(); }
   // their press, on the application the banner named, still waiting as it showed it: never another one
   const named = Number(t.dataset.review), now = reviewWaiting().find((r) => r.job_id === named);
-  const asShown = now && named === reviewShown && (a === "review-submit" ? sendable(now) : ["needs_you", "ready"].includes(now.status));
+  const meant = e.detail <= 1 && reviewArmed();  // (not a double press's second, nor one landing as the line came up)
+  const asShown = meant && now && named === reviewShown && (a === "review-submit" ? sendable(now) : ["needs_you", "ready"].includes(now.status));
   if (a === "review-submit" && asShown) act(() => api(`/api/job/${named}/submit`, {}));
   if (a === "review-applied" && asShown) act(() => api(`/api/job/${named}/applied`, {}));
   if ((a === "review-submit" || a === "review-applied") && !asShown) renderHeader();
