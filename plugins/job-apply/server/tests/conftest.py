@@ -432,6 +432,18 @@ async def open_filter(page, name: str) -> None:
         await page.click(f"{where} > summary")
 
 
+async def press_more(page, job, act: str) -> None:
+    """A job card's More menu opened (as a person would, by its button), and its item `act` pressed. The card must be
+    open: one that is closed is opened first, by its chevron."""
+    await page.wait_for_selector(f'[data-body="{job}"]', state="attached")
+    await page.wait_for_timeout(100)  # (the card's open or closed is set once it is drawn)
+    if await page.locator(f'[data-body="{job}"]').is_hidden():
+        await page.click(f'[data-open="{job}"]')
+    if await page.locator(f"#more-{job}").is_hidden():
+        await page.click(f"#more-btn-{job}")
+    await page.click(f"#more-{job} [data-job-act={act}]")
+
+
 async def press_menu(page, at: str) -> None:
     """The side menu's link for the page `at` pressed, as a person would, and that page shown. For a panel of the
     Settings page (`at="settings/applying"`), the side menu's Settings (unless Settings shows already), then the

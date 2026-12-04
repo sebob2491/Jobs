@@ -4276,13 +4276,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                         gaps + (f" It also has {_count(len(pending), 'other question')}, here." if pending else "")
                         + couldnt, pending, code=gap_code)
         elif pending:
-            # (an optional question of theirs alone, an ID at this employer: the card's Fill these in wants an answer,
-            # so Carry on is the way to leave it empty)
+            # (an optional question of theirs alone, an ID at this employer: Save and carry on with it left empty
+            # leaves it empty)
             optional = all(q.get("employer_id") and not q.get("required") for q in pending)
             self._pause(run, "questions", f"{_count(len(pending), 'question')} your profile doesn't answer. Answer "
                         f"{them} here: the desk fills {them} in, and remembers {them} for next time unless you untick "
                         "that." + (f" {'It is' if len(pending) == 1 else 'They are'} optional: to leave "
-                                   f"{them} empty, press Carry on." if optional else "")
+                                   f"{them} empty, press Save and carry on." if optional else "")
                         + couldnt, pending, code="questions")
         elif unfilled:
             late = _fill_timed_out(unfilled)

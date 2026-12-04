@@ -158,9 +158,10 @@ def test_three_cards_start_open_and_four_closed_but_the_one_holding_the_queue(sr
     assert seen4["after"] == {"Example A": [False, "false"], "Example B": [False, "false"],
                               "Example C": [True, "true"], "Example D": [False, "false"]}, seen4
     assert seen4["rows"] == [
-        ["itico amber", "#i-key", "Show me", True, "Waiting.", "Open or close this card"],  # (holding the queue: first)
+        # (holding the queue: first)
+        ["itico amber", "#i-key", "Show in browser", True, "Waiting.", "Open or close this card"],
         ["itico indigo", "#i-ask", "Answer", True, "Waiting.", "Open or close this card"],
-        ["itico red", "#i-alert", "Show me", True, "Waiting.", "Open or close this card"],
+        ["itico red", "#i-alert", "Show in browser", True, "Waiting.", "Open or close this card"],
         ["itico gray", "#i-file", "Use my usual resume", True, "Waiting.", "Open or close this card"]], seen4
 
 
@@ -961,12 +962,12 @@ async def _now(page, state: dict, job_id: int, **fields) -> None:
 
 
 async def _answer(page, job_id: int) -> None:
-    """Types in the job's box and presses its Fill these in (the desk's answer is canned)."""
+    """Types in the job's box and presses its Save and carry on (the desk's answer is canned)."""
     await page.route("**/api/answer", lambda route: route.fulfill(
         status=200, content_type="application/json", body=json.dumps(_OK)))
     box = page.locator(f'#needs [data-task="{job_id}"] [data-q]').first
     await box.fill("3")
-    await page.click(f'#needs [data-task="{job_id}"] button[data-job-act="fill"]')
+    await page.click(f'#needs [data-task="{job_id}"] button[data-job-act="save"]')
     await page.wait_for_function("(j) => carried.has(j)", arg=job_id)
 
 

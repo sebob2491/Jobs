@@ -20,7 +20,7 @@ FIVE = ("applied", "interviewing", "offer", "rejected", "withdrawn")
 NOTE = "set on the Job Desk"
 NOT_AN_APPLICATION = "That job isn't one of your applications."
 NOT_SENT_YET = ("That job hasn't been sent yet. If you sent it on the site yourself, press I submitted it myself on "
-                "its card on Home.")
+                "its card on Home (under More, if it isn't in view).")
 
 
 async def _until(check, timeout=60, about=None):

@@ -59,7 +59,7 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
     Consent questions default to not remembered. An optional box for the user's ID at the employer
     (a WWID, an employee, worker, badge or personnel number) is asked too, once a job, unless the
     profile says they never worked there; left empty, it isn't asked again for that job (nor at that
-    employer, when left empty with "remember" ticked and Fill these in: clearing that entry from
+    employer, when left empty with "remember" ticked and Save and carry on: clearing that entry from
     answers.yaml, or setting history.employee_ids, undoes it), and an ID given is remembered for that
     employer alone; one whose words may name another organization's ID ("Microchip Employee ID" on
     Intel's form) is never filled by itself, only asked, its answer for that application only. A box the page wouldn't let the desk fill (it timed out) isn't a question: the
@@ -201,7 +201,7 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   times, opened afresh in its own tab each time: about 20 minutes later, about 2 hours after that, and about 20 hours
   after that or a minute after the desk next starts, whichever comes first (the queue file keeps the count). A try
   that gets further than the step the site refused starts the count again, once a job. Its card says when, and that there's nothing to do, with
-  **Try now** beside **Carry on**; Pause queue holds the try, and Skip, I submitted it myself, Submit and Carry on end it. If that
+  **Try now** as its main button (Carry on is under More, unless the card's words say to press it); Pause queue holds the try, and Skip, I submitted it myself, Submit and Carry on end it. If that
   tab changed since (another page, boxes filled in, a page drawn), a tab was opened on the site, or it was closed, the
   try is called off and the card says why (where the tab says it went in, I submitted it myself comes first). A try
   the desk made by itself never sends by itself: even with Submit for me on, it stops on the review page for the
@@ -330,14 +330,17 @@ Use the desk's own words when you talk about it, and keep to them when you chang
   decide); "N to submit" in Ready to submit's head counts its cards (ready, and the ones waiting on a Submit or a
   check of the user's).
 - **Home** is what to do now: four tiles, then what waits for the user as one yellow strip right above **Needs you**
-  (the job holding the queue, with Show me; bot checks, with Solve them; applications to send, with Review them;
+  (the job holding the queue, with Show in browser; bot checks, with Solve them; applications to send, with Review them;
   resumes to tailor), then **Needs you**, **Ready to submit** and **Done this visit** beside **Working on** (each
   running job's step: Opened, Account, Form, Review) and **This week**. On any other page the strip is one yellow
   line with a Go to Home link (a round that is on keeps its own line there). **Getting started** (seven lines for a
   new person, gone once the profile, the search, a first search and a first application are done) folds to one line
   ("4 setup steps left." and Show) while anything waits; the user's own Show or Show less is kept. A new person's Home
   shows only Getting started, its next step in the primary colour, until a first job is tried.
-  Each job is a row that opens (its chevron); a list of four or more starts closed. **Go through them** takes the
+  Each job is a row that opens (its chevron); its card has one main button (the one that moves it on: Save and carry
+  on on a questions card, Submit on a ready one, Show in browser on a sign-in or bot check), at most one next to it, and
+  the rest (Later, Skip job, I submitted it myself, Cover letter, Report a problem) under its **More** menu, except a button the card's own words name ("press Report a problem"),
+  which is always in view; a list of four or more starts closed. **Go through them** takes the
   user through Needs you one job at a time (Next leaves one for later, Stop ends it; bot checks come last).
 - **A desk run on its own** (the Start menu's Job Desk, no Claude beside it) offers nothing that needs Claude: no
   Tailor my resume (no job ever waits for a resume there), no Prep me or Follow up, and its messages say what to

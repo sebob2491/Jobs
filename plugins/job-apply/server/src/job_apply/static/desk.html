@@ -485,6 +485,14 @@ details.menu .menu-panel button:hover { background: var(--hover); }
 details.menu .menu-panel button .ico { visibility: hidden; color: var(--accent); }
 details.menu .menu-panel button[aria-pressed="true"] { color: var(--text); font-weight: 600; }
 details.menu .menu-panel button[aria-pressed="true"] .ico { visibility: visible; }
+/* a card's More menu (C3): a button and its panel of menuitems, under it at its left end */
+.more { position: relative; display: inline-block; }
+.more .menu-panel { right: auto; left: 0; }
+/* (by role, so it wins over .task .actions button's size: the items are the menu's, 32px high) */
+.more .menu-panel [role="menuitem"] { display: flex; align-items: center; justify-content: flex-start; height: 32px;
+  padding: 0 10px 0 8px; border: 0; border-radius: 7px; background: none; box-shadow: none; color: var(--body); font-size: 13.5px;
+  text-align: left; white-space: nowrap; text-decoration: none; cursor: pointer; }
+.more .menu-panel button:hover, .more .menu-panel a:hover, .more .menu-panel [role="menuitem"]:focus-visible { background: var(--hover); }
 @media (max-width: 1100px) {
   .apps-head, .row.app { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 190px 128px; row-gap: 6px;
     grid-template-areas: "job job state acts" "applied heard state acts"; }
@@ -918,16 +926,16 @@ body.stopped > :not(#stopped) { display: none; }
         <div class="cols" id="home-cols">
           <div class="stack">
             <section class="card" aria-labelledby="needs-h">
-              <div class="card-head"><h2 id="needs-h">Needs you</h2><span class="pill" id="needs-count"
+              <div class="card-head"><h2 id="needs-h" tabindex="-1">Needs you</h2><span class="pill" id="needs-count"
                 title="The jobs stopped for you on anything but a Submit (a question, a sign-in, an emailed code, a bot check, something stuck), and the ones that didn't finish">0</span><span class="grow"></span><span class="pass" id="needs-pass"></span></div>
               <div id="needs"></div>
             </section>
             <section class="card" aria-labelledby="done-h">
-              <div class="card-head"><h2 id="done-h">Ready to submit</h2><span class="pill info" id="done-count" title="Filled to the review page: each waits on your Submit, or your check" hidden></span><span class="grow"></span><span class="pass" id="done-pass"></span></div>
+              <div class="card-head"><h2 id="done-h" tabindex="-1">Ready to submit</h2><span class="pill info" id="done-count" title="Filled to the review page: each waits on your Submit, or your check" hidden></span><span class="grow"></span><span class="pass" id="done-pass"></span></div>
               <div id="done"></div>
             </section>
             <section class="card" aria-labelledby="finished-h">
-              <div class="card-head"><h2 id="finished-h">Done this visit</h2></div>
+              <div class="card-head"><h2 id="finished-h" tabindex="-1">Done this visit</h2></div>
               <div id="finished"></div>
             </section>
           </div>
@@ -2721,16 +2729,18 @@ function question(jobId, q, i, repeated = false, company = "") {
     + (q.group ? ` (for ${esc(q.group)})` : "");
   // and, for one whose words say little, the site's words above it (what it agrees to or certifies)
   // (and, for an account form's security questions, that the answers go nowhere else)
-  // (and, for an optional box asking their ID at this employer, that it's optional and asked once: on a questions card
-  // (`company` given), left empty with Remember ticked and Fill these in pressed, not at this employer again either, and
-  // how that's undone. Any answer to their ID here is remembered for this employer alone; one whose words may name
-  // another organization's ID, "id_unsure", is for this application only, with no Remember)
-  const here = company && q.own_id ? ` Left empty with Remember ticked and Fill these in, it isn't asked at `
-    + `${esc(company)} again either (to be asked there again, forget it on the Your answers page).` : "";
+  // (and, for an optional box asking their ID at this employer: that it can be left empty; on a questions card
+  // (`company` given), what Remember does there is the checkbox's title. Any answer to their ID here is remembered for
+  // this employer alone; one whose words may name another organization's ID, "id_unsure", is for this application only,
+  // with no Remember)
+  const here = company && q.own_id ? `Ticked and left empty, it isn't asked at ${company} again either. To be asked there again, `
+    + "forget it on the Your answers page." : "";
+  // (said to the keyboard, touch and screen reader too: the checkbox is described by the same words, unseen)
+  const said = `rem-${jobId}-${i}`;
   const once = q.id_unsure ? " For this application only." : "";
   const about = q.about ? `<span class="small">“${esc(q.about)}”</span>`
     : q.account ? `<span class="small">For this account only: never remembered.</span>`
-    : q.employer_id ? `<span class="small">Optional: left empty, it isn't asked again for this job.${here}${once}</span>`
+    : q.employer_id ? `<span class="small">Leave empty to skip.${once}</span>`
     : q.id_unsure ? `<span class="small">${once.trim()}</span>` : "";
   const keep = q.own_id || q.employer_id ? "Remember for this employer only" : "Remember for later applications";
   // (an optional ID's Remember starts unticked: left empty for good at this employer only where it's ticked, by the
@@ -2740,7 +2750,8 @@ function question(jobId, q, i, repeated = false, company = "") {
   // whether or not an offer has come)
   const slot = repeated ? "" : `<div class="similar" data-similar-for="${esc(q.label)}" hidden></div>`;
   return `${slot}<label class="q"${q.employer_id ? ` data-optional-id="1"` : ""}><span>${where}${q.error ? ` <span class="small">(${esc(q.error)})</span>` : ""}</span>${about}${input}
-    ${repeated || q.id_unsure ? "" : `<span class="remember"><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}> ${keep}</span>`}</label>`;
+    ${repeated || q.id_unsure ? "" : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
+      here ? ` aria-describedby="${said}"` : ""}> ${keep}</span>`}</label>${here && !repeated && !q.id_unsure ? `<span class="vh" id="${said}">${esc(here)}</span>` : ""}`;
 }
 
 // An optional ID's Remember follows what's typed into its box (ticked with an ID, unticked empty) until the person
@@ -2870,50 +2881,146 @@ function similarChanged(e) {
 document.addEventListener("input", similarChanged);
 document.addEventListener("change", similarChanged);
 
-// A job's buttons, in their order: each one in `which` its card has (with Cover letter and Report a problem after them
-// unless `row`: the one button in the row of a card under Home's lists, drawn as a small button)
-function jobButtons(r, which, row = false) {
-  const b = (act, text, cls = "", tip = "") => `<button class="${row ? `btn sm${act === "submit" ? " soft" : ""}` : cls}" data-job="${
-    r.job_id}" data-job-act="${act}"${tip ? ` title="${esc(tip)}"` : ""}>${text}</button>`;
-  const out = [];
-  // (the last card of a site that kept refusing: Report a problem leads, then the posting in the person's own browser)
-  const reportFirst = which.includes("report_lead");
-  if (reportFirst) out.push(b("report", "Report a problem"));
-  // (first, where its tab says it went in: a try after the site's error called off for that)
-  if (which.includes("applied_first")) out.push(b("applied", "I submitted it myself", "primary"));
-  if (which.includes("show")) out.push(b("show", "Show me"));
-  if (which.includes("fill")) out.push(b("fill", "Fill these in", "primary"));
-  if (which.includes("apply_anyway")) out.push(b("apply_anyway", "Apply anyway", "primary"));
-  if (which.includes("submit")) out.push(b("submit", "Submit", "primary"));
-  // (one label wherever it is: the person sent it on the site, their own press)
-  if (which.includes("applied")) out.push(b("applied", "I submitted it myself", "primary"));
-  if (which.includes("resume")) out.push(b("resume", "Carry on"));
-  // (a failed job's one button: the same press, said as what it does)
-  if (which.includes("again")) out.push(b("resume", "Try again"));
-  // (a job the site's error stopped, waiting to be tried again by itself: now instead, opened afresh)
-  if (which.includes("retry")) out.push(b("retry", "Try now", "", "Open this job again now, afresh, instead of waiting for the desk to try it again"));
-  if (which.includes("usual_resume")) out.push(b("usual_resume", "Use my usual resume"));
-  if (which.includes("letter_ok")) out.push(b("letter_ok", "Use it", "primary",
-    "This letter goes into the application, and each job's from now on goes in without asking"));
-  if (which.includes("letters_off")) out.push(b("letters_off", "Turn cover letters off", "",
-    "No cover letter is written for any job; this one goes on with your usual cover letter, if you have one"));
-  if (which.includes("later")) out.push(b("later", "Later", "",
-    "Let the other jobs go on; this one waits in its tab until you finish it there"));
-  // (the posting in the person's own browser: a link, which the desk's own window sends to their usual browser)
-  if (which.includes("open_posting") && webUrl(r.posting)) out.push(link(r.posting, "Open the posting", row ? "btn sm" : "button primary"));
-  // (the last card's: applied on their site in the person's own browser, as it says, is said so here, never a Skip)
-  if (which.includes("applied_after_posting")) out.push(b("applied", "I submitted it myself"));
-  if (which.includes("skip")) out.push(b("skip", "Skip job"));
-  // (the last card of a site that kept refusing: the same press as Try now, said as what it does)
-  if (which.includes("retry_again")) out.push(b("retry", "Try again", "", "Open this job again now, afresh"));
-  // sent on the site itself, whatever the card waited on (issue #112, note 31): it counts as applied
-  if (which.includes("already")) out.push(b("applied", "I submitted it myself", "link"));
-  if (which.includes("unskip")) out.push(b("unskip", "Undo", "primary"));
-  if (row) return out.join("");
-  // the cover letter the desk wrote for it, opened from its folder
-  if (r.letter) out.push(b("letter", "Cover letter", "link", `The cover letter Claude wrote for this job (${r.letter})`));
-  if (!reportFirst) out.push(b("report", "Report a problem", "link"));  // (a sent job's too: a wrong answer the desk sent is worth a report)
+// A job's buttons (C3): `which` is the acts wanted, drawn in that order. `row`: the one small button in a card's row;
+// `menu`: the items of a card's More menu (menuitems, never primary); `main`: the act drawn as the card's primary
+// button. Without `row`, `menu` and `main`: the acts in an .actions line, then Cover letter and Report a problem (the
+// running jobs' line); with `main` (even ""): only the acts given
+function jobButtons(r, which, row = false, menu = false, main = undefined) {
+  const make = jobMakers(r, row, menu, main);
+  // (a card names its main act, even "": its list is all its buttons; the running jobs' line is not given one)
+  const list = row || menu || main !== undefined ? which : [...which, ...(which.includes("letter") ? [] : ["letter"]),
+    ...(which.includes("report") || which.includes("report_lead") ? [] : ["report"])];
+  const out = list.map((a) => (make[a] || (() => ""))()).filter(Boolean);
+  if (row || menu) return out.join("");
   return `<div class="actions">${out.join("")}</div>`;
+}
+// The page's table of a job's acts: each act key's maker, drawing its button (or the posting's link)
+function jobMakers(r, row = false, menu = false, main = undefined) {
+  const one = (act, key, text, cls, tip) => {
+    const pick = row ? `btn sm${key === main ? " primary" : ""}` : menu ? "" : key === main ? "primary" : cls === "primary" ? "" : cls;
+    const attrs = `${menu ? `data-more-item="${key}" role="menuitem" tabindex="-1" ` : ""}data-job="${r.job_id}" data-job-act="${act}"`;
+    return `<button${pick ? ` class="${pick}"` : ""} ${attrs}${tip ? ` title="${esc(tip)}"` : ""}>${text}</button>`;
+  };
+  const b = (act, text, cls = "", tip = "", key = act) => one(act, key, text, cls, tip);
+  const make = {
+    report: () => b("report", "Report a problem", "link"),
+    // (the last card of a site that kept refusing: Report a problem leads)
+    report_lead: () => b("report", "Report a problem", "", "", "report_lead"),
+    // (first, where its tab says it went in: a try after the site's error called off for that)
+    applied_first: () => b("applied", "I submitted it myself", "primary", "", "applied_first"),
+    show: () => b("show", "Show in browser"),
+    save: () => b("save", "Save and carry on", "primary"),
+    apply_anyway: () => b("apply_anyway", "Apply anyway", "primary"),
+    submit: () => b("submit", "Submit", "primary"),
+    // (one label wherever it is: the person sent it on the site, their own press)
+    applied: () => b("applied", "I submitted it myself"),
+    already: () => b("applied", "I submitted it myself", "", "", "already"),
+    applied_after_posting: () => b("applied", "I submitted it myself", "", "", "applied_after_posting"),
+    resume: () => b("resume", "Carry on"),
+    // (a failed job's one button: the same press, said as what it does)
+    again: () => b("resume", "Try again", "", "", "again"),
+    // (a job the site's error stopped, waiting to be tried again by itself: now instead, opened afresh)
+    retry: () => b("retry", "Try now", "", "Open this job again now, afresh, instead of waiting for the desk to try it again"),
+    usual_resume: () => b("usual_resume", "Use my usual resume"),
+    letter_ok: () => b("letter_ok", "Use it", "primary",
+      "This letter goes into the application, and each job's from now on goes in without asking"),
+    letters_off: () => b("letters_off", "Turn cover letters off", "",
+      "No cover letter is written for any job; this one goes on with your usual cover letter, if you have one"),
+    later: () => b("later", "Later", "", "Let the other jobs go on; this one waits in its tab until you finish it there"),
+    // (the posting in the person's own browser: a link, which the desk's own window sends to their usual browser)
+    open_posting: () => !webUrl(r.posting) ? ""
+      : menu ? `<a role="menuitem" tabindex="-1" data-more-item="open_posting" href="${esc(webUrl(r.posting))}" target="_blank" rel="noopener">Open the posting</a>`
+      : link(r.posting, "Open the posting", row ? "btn sm" : "button primary"),
+    skip: () => b("skip", "Skip job"),
+    // (the last card's: the same press as Try now, said as what it does)
+    retry_again: () => b("retry", "Try again", "", "Open this job again now, afresh", "retry_again"),
+    unskip: () => b("unskip", "Undo", "primary"),
+    // the cover letter the desk wrote for it, opened from its folder
+    letter: () => r.letter ? b("letter", "Cover letter", "link", `The cover letter Claude wrote for this job (${r.letter})`) : "",
+  };
+  return make;
+}
+// Each act's label on a job's card, as its button reads (from the table above: the words a person sees)
+function actLabels(r) {
+  const out = {}, t = document.createElement("template");
+  for (const [key, draw] of Object.entries(jobMakers(r, false, true))) {
+    t.innerHTML = draw();
+    const said = t.content.textContent.trim();
+    if (said) out[key] = said;
+  }
+  return out;
+}
+
+// A card's controls (C3): its one main button (primary), at most one next, and the rest in its More menu, each an act
+// key of jobButtons. `flat`: all of them in the line, no menu (the last card of a site that kept refusing: the one card
+// where the person chooses among ways out)
+function cardActs(r, form) {
+  const letter = r.letter ? ["letter"] : [];
+  const tail = (...acts) => [...acts, ...letter, "report"];
+  if (r.status === "ready") return {main: "submit", next: "show", more: tail("already", "skip")};
+  if (r.status === "failed") return {main: "again", next: "show", more: tail("skip", "already")};
+  if (r.status === "skipped") return {main: "unskip", next: "", more: tail()};
+  if (r.status !== "needs_you") return {main: "", next: "", more: [], plain: tail()};  // sent: Report alone
+  if (r.left_at_restart) return r.need === "check_submit" ? {main: "applied", next: "resume", more: tail("skip")}
+    : {main: "resume", next: "", more: tail("skip", "already")};
+  // (questions on a card stopped on something else, a file to add or a section short, say "then press Carry on": Carry
+  // on is its next button, Show in browser goes under More)
+  if (form || r.need === "questions") {
+    const later = r.blocking && r.need === "sign_in" ? ["later"] : [];
+    return r.need === "questions" ? {main: "save", next: "show", more: tail(...later, "skip", "already")}
+      : {main: "save", next: "resume", more: tail("show", ...later, "skip", "already")};
+  }
+  if (["sign_in", "bot_check", "email_code"].includes(r.need))
+    return {main: "show", next: !r.blocking || r.need === "sign_in" ? "resume" : "", more: tail(...(r.blocking ? ["later"] : []), "skip", "already")};
+  if (r.need === "captcha") return {main: "submit", next: "show", more: tail("applied", "skip")};
+  if (r.need === "your_submit" || r.need === "check_submit") return {main: "show", next: "applied", more: tail("skip")};
+  if (r.need === "submit_failed") return {main: "submit", next: "show", more: tail("applied", "skip")};
+  if (r.need === "tailor") return {main: "usual_resume", next: "", more: tail("skip")};
+  if (r.need === "cover_letter") return {main: "letter_ok", next: "letters_off", more: tail("skip")};
+  if (r.need === "maybe_duplicate") return {main: "apply_anyway", next: "skip", more: tail()};
+  if (r.seen_sent) return {main: "applied_first", next: "show", more: tail("resume", "skip")};
+  if (r.site_gave_up) return {main: "", next: "", more: [], flat: ["report_lead", "open_posting", "applied_after_posting", "skip", "retry_again", ...letter]};
+  const post = OWN_BROWSER.has(r.code) ? ["open_posting"] : [];
+  // (stopped by the site's own error, tried again by itself at the time its words say: Try now is the main button)
+  if (r.retry_at || r.retry_on_start) return {main: "retry", next: "show", more: tail("resume", ...post, "skip", "already")};
+  return {main: "show", next: "resume", more: tail(...post, "skip", "already")};
+}
+
+// A button the card's own words name ("press Carry on", "press Report a problem") is never under More: each act More
+// would hold whose label the words say as written (the whole label, its case too: "Carry on" isn't in "Save and carry
+// on") is drawn in view after the main and next ones, in More's order (`also`); so is one the page itself pointed the
+// person to (tabSaid). Never Submit: More never holds it, and words never move it
+const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const wordsName = (words, label) => new RegExp(`(?<![A-Za-z])${reEsc(label)}(?![A-Za-z])`).test(words);
+function inView(r, plan, words) {
+  if (!plan.more || !plan.more.length) return {...plan, also: []};
+  const labels = actLabels(r), pointed = tabSaid.get(r.job_id);
+  const up = plan.more.filter((a) => a !== "submit" && (labels[a] && wordsName(words, labels[a])
+    || pointed && pointed.act === a && pointed.at === (r.paused_at || 0)));
+  return {...plan, also: up, more: plan.more.filter((a) => !up.includes(a))};
+}
+// "Its tab is closed" on Show in browser: the act that opens it again on that card (Save and carry on on a card with
+// questions, Try again on a failed one, else Carry on), by job, with the stop it was said at; brought into view if it
+// was under More
+const tabSaid = new Map();
+function tabClosed(job) {
+  const r = allRuns().find((x) => String(x.job_id) === String(job));
+  if (!r) return "Its tab is closed.";
+  const qs = r.status === "needs_you" ? r.questions || [] : [];
+  const plan = cardActs(r, qs.length ? "form" : "");
+  const a = ["save", "again", "resume"].find((x) => [plan.main, plan.next, ...plan.more].includes(x));
+  if (!a) return "Its tab is closed.";
+  tabSaid.set(r.job_id, {act: a, at: r.paused_at || 0});
+  return `Its tab is closed. Press ${actLabels(r)[a]} to open it again.`;
+}
+
+// A card's More menu: a real button that opens a panel of menuitems (the keys, Escape and focus: moreKeys below)
+function moreMenu(r, acts) {
+  if (!acts.length) return "";
+  const id = r.job_id;
+  return `<div class="more" data-more="${id}"><button type="button" class="btn sm" id="more-btn-${id}" data-more-button="${id}"
+    aria-haspopup="menu" aria-expanded="false" aria-controls="more-${id}">More<svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></button>
+    <div class="menu-panel" role="menu" id="more-${id}" aria-labelledby="more-btn-${id}" hidden>${jobButtons(r, acts, false, true)}</div></div>`;
 }
 
 // What went into an application (its answers by page, the files put up, what was agreed to for the person, an account
@@ -3090,42 +3197,14 @@ function taskCard(r, list) {
   const qs = r.status === "needs_you" ? r.questions || [] : [];
   const repeated = new Set(qs.map((q) => q.label).filter((l, i, all) => all.indexOf(l) !== i));
   const form = qs.length ? `<form data-answer="${r.job_id}">${qs.map((q, i) => question(r.job_id, q, i, repeated.has(q.label), r.need === "questions" ? r.company : "")).join("")}</form>` : "";
-  let which, before = form;
-  if (r.status === "ready") which = ["show", "submit", "skip", "already"];
-  else if (r.status === "failed") which = ["show", "again", "skip", "already"];
-  else if (r.status === "skipped") which = ["unskip"];
-  else if (r.status !== "needs_you") which = [];  // submitted: Report only
-  // questions (with Carry on, for answers typed into the page itself), or a missing file plus questions
-  // (and Later on a sign-in holding the queue: an account form's security questions, put on its card)
-  // left by a restart of the desk, with no tab to show: Carry on fills it again up to its review page (never sending
-  // it); one whose Submit may have gone in says so, with I submitted it myself first, and one begun has it last
-  else if (r.left_at_restart) which = r.need === "check_submit" ? ["applied", "resume", "skip"] : ["resume", "skip", "already"];
-  else if (form || r.need === "questions") which = ["fill", "show", "resume",
-    ...(r.blocking && r.need === "sign_in" ? ["later"] : []), "skip", "already"];
-  // a sign-in holding the queue keeps Carry on beside Later: its card may ask for Carry on after a
-  // password reset by hand (the desk then presses its sign-in once more)
-  else if (["sign_in", "bot_check", "email_code"].includes(r.need))
-    which = ["show", ...(r.blocking ? (r.need === "sign_in" ? ["resume", "later"] : ["later"]) : ["resume"]), "skip", "already"];
-  // (or the site's own Submit, pressed after ticking it: "I submitted it myself")
-  else if (r.need === "captcha") which = ["show", "submit", "applied", "skip"];
-  else if (r.need === "your_submit" || r.need === "check_submit") which = ["show", "applied", "skip"];
-  else if (r.need === "submit_failed") which = ["show", "submit", "applied", "skip"];
-  else if (r.need === "tailor") which = ["usual_resume", "skip"];
-  // the first cover letter written, for the person's say: its text (drawn as text), then Use it or Turn them off
-  else if (r.need === "cover_letter") {
+  let before = form;
+  // (the first cover letter written, for the person's say: its text, drawn as text, above its buttons)
+  if (r.status === "needs_you" && !r.left_at_restart && !form && r.need === "cover_letter")
     before = `<div class="letter-text">${esc(r.letter_text || "")}</div>`;
-    which = ["letter_ok", "letters_off", "skip"];
-  }
-  // may be a job begun or applied to on another site: nothing opened until the person says
-  else if (r.need === "maybe_duplicate") which = ["apply_anyway", "skip"];
-  // (stopped by the site's own error, tried again by itself at the time its words say: Try now beside Carry on; that
-  // try called off as its tab says it went in: I submitted it myself first)
-  else if (r.seen_sent) which = ["applied_first", "show", "resume", "skip"];
-  // (tried again by itself as often as the desk does, the site refusing each time: Report a problem first, then the
-  // posting in the person's own browser)
-  else if (r.site_gave_up) which = ["report_lead", "open_posting", "applied_after_posting", "skip", "retry_again"];
-  else which = ["show", "resume", ...(r.retry_at || r.retry_on_start ? ["retry"] : []),
-    ...(OWN_BROWSER.has(r.code) ? ["open_posting"] : []), "skip", "already"];
+  // (the card's own words: what its body says above its buttons)
+  const words = [r.reason, mailWait ? r.mail_said : "", gmail && !r.gmail ? r.gmail_note : ""].join(" ");
+  const plan = inView(r, cardActs(r, form), words);
+  const which = [plan.main, plan.next, ...plan.also, ...plan.more, ...(plan.flat || []), ...(plan.plain || [])].filter(Boolean);
   // the row's icon in its tint, and its one button: one of the job's own (act), or one that opens the card (open)
   const has = (a) => which.includes(a);
   let icon, tint, act = "", open = "", focus = false;
@@ -3148,7 +3227,7 @@ function taskCard(r, list) {
   else [icon, tint, open] = ["i-alert", "red", "Details"];
   if (act && !has(act)) act = "";
   const id = r.job_id;
-  const button = act ? jobButtons(r, [act], true)
+  const button = act ? jobButtons(r, [act], true, false, plan.main)
     : open ? `<button class="btn sm" data-open-row="${id}"${focus ? ` data-focus="1"` : ""}>${esc(open)}</button>` : "";
   const since = list !== "finished" && r.paused_at > 0
     ? `<span class="wait" data-since="${Math.round(r.paused_at)}" title="How long it has waited for you"></span>` : "";
@@ -3156,8 +3235,11 @@ function taskCard(r, list) {
     <div><h3>${esc(r.title)} <span class="small">· ${esc(r.company)}</span> <span class="pill ${cls}">${esc(said)}</span></h3>
     <p class="tline">${esc(r.reason)}</p></div>
     <div class="acts">${since}${button}<button class="btn sm ghost icon" data-open="${id}" aria-label="Open or close this card"><svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></button></div></div>`;
-  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${
-    jobButtons(r, which.filter((a) => a !== act))}</div>`;
+  // (the body: the main button if the row hasn't it, the next one, then More; the last card keeps all its ways out in view)
+  const shown = [plan.main, plan.next, ...plan.also].filter((a) => a && a !== act);
+  const actions = plan.flat ? jobButtons(r, plan.flat, false, false, "") : plan.plain ? jobButtons(r, plan.plain, false, false, "")
+    : `<div class="actions">${jobButtons(r, shown, false, false, plan.main)}${moreMenu(r, plan.more)}</div>`;
+  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}</div>`;
   const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}`;
   return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}" data-task="${id}">${row}${body}</div>`};
 }
@@ -3253,6 +3335,8 @@ function renderSide() {
   renderPass(counted, done);
   wentFill(runs);
   applyOpen();
+  moreApply();
+  moreLeftFocus();
   // (a job back with questions: the cursor in its first new box, if the keyboard was in its card when it was sent, or
   // the pass is on it)
   for (const [id, c] of carried) {
@@ -3936,7 +4020,7 @@ function renderWaits() {
   const waiting = allRuns().find((r) => r.blocking && !reading(r));
   if (waiting) lines.push({key: "queue", html: `<strong>Waiting for you in the desk's browser window:</strong>
     <span>${esc(waiting.title)} (${esc(waiting.company)}). The other jobs wait until it's done, or until nothing happens in it for 5 minutes.</span>
-    <button data-job="${waiting.job_id}" data-job-act="show">Show me</button>`});
+    <button data-job="${waiting.job_id}" data-job-act="show">Show in browser</button>`});
   // Bot checks wait in their tabs while the queue goes on: one banner, and a round that takes the person to each
   const checks = botChecks();
   if (checks.length) lines.push({key: "bot", html: `<strong>${checks.length} bot check${checks.length === 1 ? "" : "s"} to solve.</strong>
@@ -5704,17 +5788,23 @@ document.addEventListener("click", (e) => {
       try { await applyTicked(urls, auto); } finally { applying = false; }
     });
   }
-  if (jobAct === "fill") {
+  if (jobAct === "fill" || jobAct === "save") {
+    // ("fill" is the old button's: a page open in a tab from before may still send it; it goes in a later version)
     const form = document.querySelector(`form[data-answer="${job}"]`);
-    const all = [...form.querySelectorAll("[data-q]")].map((el) => ({
+    const all = [...(form ? form.querySelectorAll("[data-q]") : [])].map((el) => ({
       label: el.dataset.q, value: el.value, similar: similarUsed.has(simKey(job, el.dataset.q)),
       remember: form.querySelector(`[data-remember="${CSS.escape(el.dataset.q)}"]`)?.checked ?? !el.dataset.q.includes(" | "),
       optional: !!el.closest("[data-optional-id]"),
     }));
     // (an optional ID left empty goes too, with its Remember: on a questions card, left empty at this employer from
-    // then on where it's ticked; and a card that asks only such questions may go on with them all empty. Carry on
-    // leaves one empty for this job alone)
-    if (!all.some((x) => x.value) && !all.every((x) => x.optional)) { alert("Answer at least one question first."); return; }
+    // then on where it's ticked; and a card that asks only such questions may go on with them all empty. Unticked, it
+    // is left empty for this job alone)
+    if (jobAct === "fill" && !all.some((x) => x.value) && !all.every((x) => x.optional)) { alert("Answer at least one question first."); return; }
+    // (Save and carry on: nothing typed or ticked is a Carry on, for answers typed into the page itself, which the site keeps)
+    if (jobAct === "save" && !(all.some((x) => x.value) || all.some((x) => x.similar) || all.some((x) => x.optional && x.remember))) {
+      act(async () => { await api(`/api/job/${job}/resume`, {}); markCarried(job, keyboardIn(job)); });
+      return;
+    }
     // (a suggested answer the person said yes to goes as use_similar, with no value: the desk takes it from its offer)
     const answers = all.filter((x) => x.value || x.optional || x.similar)
       .map(({optional, similar, ...x}) => similar ? {label: x.label, use_similar: true, remember: x.remember} : x);
@@ -5735,7 +5825,16 @@ document.addEventListener("click", (e) => {
       if (win) win.location.href = url; else window.open(url, "_blank");
     });
   } else if (jobAct) {
-    act(async () => { await api(`/api/job/${job}/${jobAct}`, {}); if (jobAct === "resume") markCarried(job, keyboardIn(job)); });
+    act(async () => {
+      try { await api(`/api/job/${job}/${jobAct}`, {}); } catch (er) {
+        // (Show in browser on a closed tab: said with the name of the button that opens it again on this card, in view)
+        if (jobAct !== "show" || !er.data?.tab_closed) throw er;
+        const said = tabClosed(job);
+        renderSide();
+        throw new Error(said);
+      }
+      if (jobAct === "resume") markCarried(job, keyboardIn(job));
+    });
   }
 });
 
@@ -6014,6 +6113,95 @@ document.addEventListener("keydown", (e) => {
   e.preventDefault();
   d.open = false;
   d.querySelector("summary").focus();
+});
+// A card's More menu (C3): one open at a time, its card's job kept in moreOpen across the redraws. Enter, Space, a click or
+// ArrowDown on the button opens it on its first item (ArrowUp: its last); in it the arrows, Home and End move, Escape
+// closes it and returns to the button, Tab closes it and moves on, a click outside closes it
+const moreItems = (more) => [...more.querySelectorAll('[role="menuitem"]')];
+// (what a menu holds: its card's job and its items' acts, so a menu opened is shown again only while it holds the same)
+const moreKey = (more) => `${more.dataset.more}:${moreItems(more).map((i) => i.dataset.moreItem).join(",")}`;
+function moreSet(more, open, focus = "") {
+  const btn = more.querySelector("[data-more-button]"), panel = more.querySelector('[role="menu"]');
+  if (panel.hidden === !open && btn.getAttribute("aria-expanded") === String(open)) return;
+  panel.hidden = !open;
+  btn.setAttribute("aria-expanded", String(open));
+  if (open) {
+    for (const other of document.querySelectorAll(".more")) if (other !== more) moreSet(other, false);
+    moreOpen = more.dataset.more;
+    moreHeld = moreKey(more);
+    const items = moreItems(more);
+    if (focus === "last") items[items.length - 1]?.focus(); else if (focus === "first") items[0]?.focus();
+  } else if (moreOpen === more.dataset.more) moreOpen = "";
+}
+// the card whose menu is open ("": none), what it held then (moreKey), and the item the keyboard was on
+let moreOpen = "", moreHeld = "", moreFocus = "";
+// a choice made in a menu, kept a few seconds: if its card leaves its list (Skip job), the keyboard goes on to the card
+// that was after it there (its chevron), or the list's heading when none is left; never to the page itself
+let moreLeft = null;
+// after each draw of the cards: the menu the person was reading is shown again, with the keyboard where it was; one
+// whose items changed (its card's words now show one of them, say) stays closed
+function moreApply() {
+  const more = moreOpen && document.querySelector(`.more[data-more="${CSS.escape(moreOpen)}"]`);
+  if (!more || moreKey(more) !== moreHeld) { moreOpen = ""; return; }
+  const was = more.querySelector('[role="menu"]').hidden;
+  moreSet(more, true);
+  if (was && moreFocus && document.activeElement === document.body)
+    more.querySelector(`[data-more-item="${CSS.escape(moreFocus)}"]`)?.focus();
+}
+function moreLeftFocus() {
+  const m = moreLeft;
+  if (!m || clockNow() - m.at > 5) { moreLeft = null; return; }
+  const list = $(m.list);
+  if (!list || list.querySelector(`:scope > .task[data-task="${CSS.escape(m.job)}"]`)) return;  // (still there)
+  moreLeft = null;
+  if (document.activeElement && document.activeElement !== document.body) return;  // (the person went elsewhere)
+  const next = (m.next && list.querySelector(`:scope > .task[data-task="${CSS.escape(m.next)}"]`)) || list.querySelector(":scope > .task");
+  if (next) next.querySelector("[data-open]")?.focus();
+  else {  // (a list left empty hides its section: then Needs you's heading)
+    const h = $(`${m.list}-h`);
+    (h && h.getClientRects().length ? h : $("needs-h")).focus();
+  }
+}
+document.addEventListener("focusin", (e) => { moreFocus = e.target.closest?.(".more [role=menuitem]")?.dataset.moreItem || ""; });
+document.addEventListener("click", (e) => {
+  const inside = e.target.closest?.(".more");
+  for (const m of document.querySelectorAll(".more")) if (m !== inside) moreSet(m, false);
+  if (!inside) return;
+  const btn = e.target.closest("[data-more-button]");
+  if (btn) { moreSet(inside, btn.getAttribute("aria-expanded") !== "true", "first"); return; }
+  // (a choice: the menu closes first, then the item's own action runs, in the handler after this one)
+  if (e.target.closest('[role="menuitem"]')) {
+    const task = inside.closest(".task"), list = task?.parentElement;
+    if (task && list?.id) {
+      const after = task.nextElementSibling?.closest?.(".task[data-task]");
+      moreLeft = {job: task.dataset.task, list: list.id, next: after ? after.dataset.task : "", at: clockNow()};
+    }
+    moreSet(inside, false);
+    inside.querySelector("[data-more-button]").focus();
+  }
+}, true);
+document.addEventListener("keydown", (e) => {
+  const more = e.target.closest?.(".more");
+  if (!more) return;
+  const open = !more.querySelector('[role="menu"]').hidden, items = moreItems(more), at = items.indexOf(document.activeElement);
+  const onButton = !!e.target.closest("[data-more-button]");
+  if (e.key === " " && e.target.matches('a[role="menuitem"]')) {  // (Space on the posting's link presses it, as Enter does)
+    e.preventDefault();
+    e.target.click();
+  } else if (e.key === "Escape" && open && !document.querySelector("dialog[open]")) {
+    e.preventDefault();
+    moreSet(more, false);
+    more.querySelector("[data-more-button]").focus();
+  } else if (e.key === "Tab" && open) {
+    moreSet(more, false);
+  } else if (onButton && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+    e.preventDefault();
+    moreSet(more, true, e.key === "ArrowUp" ? "last" : "first");
+  } else if (!onButton && open && items.length) {
+    const to = e.key === "ArrowDown" ? (at + 1) % items.length : e.key === "ArrowUp" ? (at - 1 + items.length) % items.length
+      : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : -1;
+    if (to >= 0) { e.preventDefault(); items[to].focus(); }
+  }
 });
 // the search box: the rows it leaves drawn as it's typed in
 $("q").addEventListener("input", (e) => { query = e.target.value; renderRows(); });

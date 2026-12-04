@@ -10958,7 +10958,7 @@ def test_an_optional_id_at_the_employer_is_asked_once_then_left_empty(srv, job_a
 
     r, asked, value = run(go(Applier(srv), True))
     assert asked == ("questions", [WWID]), r.log
-    assert "optional: to leave it empty, press Carry on" in r.log[next(
+    assert "optional: to leave it empty, press Save and carry on" in r.log[next(
         i for i, line in enumerate(r.log) if "your profile doesn't answer" in line)], r.log
     assert r.status == "ready" and value == "", (r.status, r.reason, r.log)
     left = {e["label"]: e["why"] for e in r.went_in.public()["left"]}

@@ -1,7 +1,7 @@
 """The desk's buttons that no test pressed through the page (the design of Oct 18, A9): Carry on with the queue on the
-notice of jobs back after a restart (and Clear the queue beside it), Undo on a skipped job's row, Show me, Clear, the
-review round's Stop, and the header's This week, Safety, Notes and What and where. Each is pressed in the real page; the
-test checks the call it made to the desk (or that it made none) and what the page shows after."""
+notice of jobs back after a restart (and Clear the queue beside it), Undo on a skipped job's row, Show in browser,
+Clear, the review round's Stop, and the header's This week, Safety, Notes and What and where. Each is pressed in the
+real page; the test checks the call it made to the desk (or that it made none) and what the page shows after."""
 
 import asyncio
 import contextlib
@@ -196,8 +196,8 @@ def test_undo_on_a_skipped_jobs_row_puts_it_back_in_the_queue(srv):
 
 
 def test_show_me_brings_the_jobs_tab_up_or_says_its_closed(srv):
-    """Show me on the banner of the job holding the queue brings its tab to the front; on a job whose tab is closed
-    the desk answers 409 and the page says so, pointing to Carry on."""
+    """Show in browser on the banner of the job holding the queue brings its tab to the front; on a job whose tab is
+    closed the desk answers 409 and the page says so, pointing to Carry on."""
     desk, jobs = _stopped_desk(srv, {"Example Fab": dict(status="needs_you", need="sign_in", blocking=True),
                                      "Example Litho": dict(status="needs_you", need="stuck")})
     fab, litho = jobs["Example Fab"], jobs["Example Litho"]
@@ -212,7 +212,7 @@ def test_show_me_brings_the_jobs_tab_up_or_says_its_closed(srv):
     async def go():
         async with _desk_page(desk, said) as (page, calls):
             await page.click(f"#waits .waiting [data-job='{fab}'][data-job-act=show]")
-            await _until(lambda: shown, "Show me reached the desk")
+            await _until(lambda: shown, "Show in browser reached the desk")
             await page.click(f"#needs [data-job='{litho}'][data-job-act=show]")
             await _until(lambda: said, "the page said the tab is closed")
             return calls
@@ -222,6 +222,43 @@ def test_show_me_brings_the_jobs_tab_up_or_says_its_closed(srv):
     assert shown == [fab, litho]
     assert said == ["Its tab is closed. Press Carry on to open it again."], said
     assert desk.applier.runs[litho].status == "needs_you"  # (nothing else done to it)
+
+
+def test_show_in_browser_on_a_closed_tab_names_the_cards_own_button_and_brings_it_into_view(srv):
+    """The review of C3: "Press Carry on to open it again" was said on a questions card, whose button is Save and carry
+    on, and on a card waiting to be tried again after the site's error, whose Carry on is under More. The desk's answer
+    says the tab is closed (tab_closed); the page names that card's own button, and draws it in view if it was under
+    More."""
+    desk, jobs = _stopped_desk(srv, {
+        "Example Fab": dict(status="needs_you", need="stuck", code="site_went_wrong", retry_at=time.time() + 3600),
+        "Example Litho": dict(status="needs_you", need="questions", code="questions",
+                              questions=[{"id": "1", "label": "Desired salary", "kind": "text", "required": True}])})
+    fab, litho = jobs["Example Fab"], jobs["Example Litho"]
+
+    async def focus(job_id):  # (every tab closed)
+        return False
+    desk.applier.focus = focus
+    said: list[str] = []
+
+    async def go():
+        async with _desk_page(desk, said) as (page, calls):
+            await page.evaluate(
+                "() => document.querySelectorAll('[data-open][aria-expanded=false]').forEach((b) => b.click())")
+            where = f"#needs .task[data-task='{fab}'] [data-job-act=resume]"
+            before = await page.evaluate(f"() => !!document.querySelector(\"{where}\").closest('.more')")
+            await page.click(f"#needs [data-job='{fab}'][data-job-act=show]")
+            await _until(lambda: said, "the page said the tab is closed")
+            await page.wait_for_timeout(300)
+            after = await page.evaluate(f"""() => {{ const b = document.querySelector("{where}");
+              return !b.closest('.more') && !!b.getClientRects().length; }}""")
+            await page.click(f"#needs [data-job='{litho}'][data-job-act=show]")
+            await _until(lambda: len(said) == 2, "the page said the tab is closed again")
+            return before, after
+
+    before, after = run(go())
+    assert said == ["Its tab is closed. Press Carry on to open it again.",
+                    "Its tab is closed. Press Save and carry on to open it again."], said
+    assert before is True and after is True, (before, after)
 
 
 def test_clear_unticks_every_opening_and_calls_nothing(srv):
@@ -508,10 +545,10 @@ def test_what_and_where_opens_on_the_profiles_titles_and_places_and_cancel_saves
 
 def test_an_optional_id_left_empty_on_its_card_goes_with_its_remember(srv, job_apply_home):
     """The review of the ID's change (LOW 1): an optional box for the person's ID at this employer, left empty on its
-    questions card, is sent with its Remember with the card's other answers on Fill these in (ticked: left empty at
+    questions card, is sent with its Remember with the card's other answers on Save and carry on (ticked: left empty at
     this employer from then on). Its Remember starts unticked (the third review's LOW 2: leaving it empty for good is
-    the person's own choice), and typing an ID ticks it. Carry on sends nothing of it (the second review's MEDIUM 1):
-    left empty for that job alone."""
+    the person's own choice), and typing an ID ticks it. Save and carry on with nothing typed or ticked is a Carry on
+    and sends nothing of it (the second review's MEDIUM 1): left empty for that job alone."""
     from job_apply import config
 
     wwid = "WWID (if previously employed)"
@@ -533,12 +570,12 @@ def test_an_optional_id_left_empty_on_its_card_goes_with_its_remember(srv, job_a
             unticked = not await keep.is_checked()
             await keep.check()  # (the person's own choice: left empty at Example Fab)
             await card.locator('input[data-q="Years in a cleanroom"]').fill("3")
-            await page.click(f"#needs [data-job='{fab}'][data-job-act=fill]")
+            await page.click(f"#needs [data-job='{fab}'][data-job-act=save]")
             await _until(lambda: len(calls) == 1, lambda: calls)
             await page.locator(f'form[data-answer="{litho}"] input[data-q="{wwid}"]').fill("12345678")
-            await page.click(f"#needs [data-job='{litho}'][data-job-act=fill]")
+            await page.click(f"#needs [data-job='{litho}'][data-job-act=save]")
             await _until(lambda: len(calls) == 2, lambda: calls)
-            await page.click(f"#needs [data-job='{ops}'][data-job-act=resume]")
+            await page.click(f"#needs [data-job='{ops}'][data-job-act=save]")
             await _until(lambda: len(calls) == 3, lambda: calls)
             return calls, unticked
 
@@ -586,9 +623,10 @@ def test_a_box_being_typed_in_keeps_the_keyboard_when_a_card_above_it_leaves(srv
 
 def test_try_now_on_a_job_the_sites_error_stopped_tries_it_again_at_once(srv):
     """A job stopped by the site's own passing error waits to be tried again by itself (the owner's call of Oct 24): its
-    card has Try now beside Carry on, which puts it back in the queue now, first, to be opened afresh, as its one try
-    (the wait gone), even while the queue is paused (the person's own press). A stuck job with no such wait has no Try
-    now; and a press the page sends once the wait is gone is refused with why (a stale page)."""
+    card has Try now as its main button (Carry on is under More), which puts it back in the queue now, first, to be
+    opened afresh, as its one try (the wait gone), even while the queue is paused (the person's own press). A stuck job
+    with no such wait has no Try now; and a press the page sends once the wait is gone is refused with why (a stale
+    page)."""
     desk, jobs = _stopped_desk(srv, {
         "Example Fab": dict(status="needs_you", need="stuck", code="site_went_wrong", retry_at=time.time() + 600),
         "Example Litho": dict(status="needs_you", need="stuck", code="no_step_button"),
@@ -614,9 +652,9 @@ def test_try_now_on_a_job_the_sites_error_stopped_tries_it_again_at_once(srv):
             return calls, others, buttons, stale, sent
 
     calls, others, buttons, stale, sent = run(go())
-    assert sent[:2] == ["I submitted it myself", "Show me"] and "Try now" not in sent, sent
+    assert sent[:2] == ["I submitted it myself", "Show in browser"] and "Try now" not in sent, sent
     assert calls[0] == ("POST", f"/api/job/{fab}/retry", {}), calls
-    assert others == 0 and buttons[:3] == ["Show me", "Carry on", "Try now"], (others, buttons)
+    assert others == 0 and buttons[:3] == ["Show in browser", "Try now", "Carry on"], (others, buttons)
     r = a.runs[fab]
     # (counted as the try once its tab opens afresh: the worker isn't running here)
     assert (r.status, r.retry_at, r.site_retries, r.fresh_retry) == ("queued", 0.0, 0, "person")

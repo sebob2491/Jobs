@@ -114,9 +114,10 @@ def _fill_send(page):
     """The card's own button, with a salary typed so the card has something else to send."""
     async def go():
         await page.fill('form[data-answer="1"] [data-q="Desired salary"]', "50000")
-        await page.click('[data-job="1"][data-job-act="fill"]')
-        await page.wait_for_function(
-            "() => !document.querySelector('[data-job=\"1\"][data-job-act=\"fill\"]')?.disabled")
+        # (the answer's own reply is waited for: nothing greys the button the moment it's pressed, and on a busy machine
+        # the test read what was sent before the page had sent it)
+        async with page.expect_response("**/api/answer"):
+            await page.click('[data-job="1"][data-job-act="save"]')
     return go()
 
 
@@ -189,6 +190,33 @@ def test_use_it_posts_nothing_itself_and_the_cards_send_posts_use_similar_with_n
     by = {a["label"]: a for a in body["answers"]}
     assert by[LABEL] == {"label": LABEL, "use_similar": True, "remember": True}, by
     assert by["Desired salary"] == {"label": "Desired salary", "value": "50000", "remember": True}, by
+
+
+def test_a_card_whose_only_answer_is_a_used_suggestion_sends_it_not_a_carry_on(srv, job_apply_home, monkeypatch):
+    """The review of C3 (W2): Save and carry on on a card whose one answer is a suggestion the person said yes to (its
+    box left as it was: the list's words aren't the answer's) posts it as use_similar, never a bare Carry on."""
+    async def go():
+        async with _card(srv, monkeypatch, _stops_state(options=["Select One", "Yes", "No"]), [OFFER]) as (page, calls):
+            carried: list[str] = []
+
+            async def resume(route):
+                carried.append(route.request.url)
+                await route.fulfill(status=200, content_type="application/json", body='{"ok": true}')
+            await page.route("**/api/job/1/resume", resume)
+            await _drawn(page)
+            await page.click("[data-similar-use]")
+            value = (await _line(page))["value"]
+            async with page.expect_request(lambda r: r.method == "POST" and "/api/" in r.url
+                                           and ("/answer" in r.url or "/resume" in r.url)):
+                await page.click('[data-job="1"][data-job-act="save"]')
+            await page.wait_for_timeout(300)
+            return value, calls["answered"], carried
+
+    value, answered, carried = run(go())
+    assert value == "" and carried == [], (value, carried)
+    [body] = answered
+    assert [a for a in body["answers"] if a.get("use_similar")] == [
+        {"label": LABEL, "use_similar": True, "remember": True}], body
 
 
 def test_use_it_keeps_the_questions_own_remember_tick_as_it_stands(srv, job_apply_home, monkeypatch):

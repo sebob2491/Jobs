@@ -10,10 +10,9 @@ Needs you
 Technician · Example Failed Didn't finish
 Try again
 Example Failed's site didn't answer in time, or the page changed under the desk. Press Try again. If it stops again, press Report a problem.
-Show me
-Skip job
-I submitted it myself
+Show in browser
 Report a problem
+More
 
 ## done-h
 Ready to submit
@@ -36,11 +35,8 @@ Account
 created your account on Example Ready's site with your saved password
 Left empty (optional)
 Middle Name (your profile doesn't answer it)
-Show me
-Skip job
-I submitted it myself
-Cover letter
-Report a problem
+Show in browser
+More
 
 ## finished-h
 Done this visit
@@ -50,7 +46,7 @@ Report a problem
 Technician · Example Skipped Skipped
 Undo
 Skipped.
-Report a problem
+More
 
 ## work-h
 Working on
