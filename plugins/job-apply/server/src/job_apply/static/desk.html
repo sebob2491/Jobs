@@ -1973,9 +1973,11 @@ function patch(container, entries) {
       const f = document.activeElement;
       const name = f && f !== el && el.contains(f) ? f.getAttributeNames().find((n) => n.startsWith("data-")) : "";
       if (name) refocus = `[${name}="${CSS.escape(f.getAttribute(name))}"]`;
-      // (the review round's line drawn again, for the next application too: the keyboard is never put back on its
-      // "Submit this one" or "I submitted it myself", where the next Enter would send or mark one not yet looked at)
-      if (/^\[data-act="review-(?:submit|applied)"\]$/.test(refocus)) refocus = '[data-act="review-next"]';
+      // (the review round's line drawn again: the keyboard stays on its "Submit this one" or "I submitted it myself"
+      // only while the line is still for the same application; on the next one's line it goes to Next, where an Enter
+      // sends and marks nothing. The first match in the line is taken: the same job's button, else Next)
+      if (/^\[data-act="review-(?:submit|applied)"\]$/.test(refocus))
+        refocus = `${refocus}[data-review="${CSS.escape(f.dataset.review || "")}"], [data-act="review-next"]`;
       el.remove();
       el = null;
     }
@@ -4263,7 +4265,7 @@ const reviewPassed = new Set();
 // of the line coming up for a job (a press on its way to the button that was there a moment before: the second press
 // on "Review them", a Next as the line changes), nor the second press of a double press. With a key held down counting
 // for one press (below), a send is the person's own press on the application they were shown, never a slip
-const REVIEW_SETTLE = 800;
+const REVIEW_SETTLE = 1200;
 let reviewShownAt = 0;
 const reviewArmed = () => performance.now() - reviewShownAt >= REVIEW_SETTLE;
 // (a CAPTCHA before its Submit: the person ticks it, then sends it with the desk's Submit, as a ready one)

@@ -48,7 +48,7 @@ def _desk(srv, n=2):
     return desk, jobs, sent, said
 
 
-def _go(srv, body, n=2):
+def _go(srv, body, n=2, with_desk=False):
     desk, jobs, sent, said = _desk(srv, n)
 
     async def go():
@@ -58,7 +58,7 @@ def _go(srv, body, n=2):
                 page = await browser.new_page(viewport={"width": 1280, "height": 860})
                 await page.goto(desk.url)
                 await page.wait_for_selector("#waits [data-act=review-round]")
-                return await body(page, jobs, sent, said)
+                return await body(page, jobs, sent, said, *([desk] if with_desk else []))
         finally:
             await desk.stop()
 
@@ -75,6 +75,7 @@ def test_a_press_as_the_line_comes_up_sends_and_marks_nothing_and_a_meant_one_st
                 "(sel) => { reviewShownAt = performance.now(); document.querySelector(sel).click(); }", sel)
             await page.wait_for_timeout(300)
         early = (list(sent), list(said))
+        assert early == ([], []), early  # nothing went on a press that came with the line
         await page.wait_for_function(ARMED)
         await page.click(SUBMIT)
         await page.wait_for_selector("#waits :text('Reviewing Technician (Example Litho)')")
@@ -87,7 +88,7 @@ def test_a_press_as_the_line_comes_up_sends_and_marks_nothing_and_a_meant_one_st
         return early, list(sent), list(said), jobs
 
     early, sent, said, jobs = _go(srv, body)
-    assert early == ([], []), early  # nothing went on a press that came with the line
+    assert early == ([], []), early
     assert sent == [jobs[0]] and said == [jobs[1]], (sent, said)  # the person's own, meant presses still do
 
 
@@ -140,3 +141,31 @@ def test_a_key_held_on_submit_this_one_sends_only_the_application_shown(srv):
     # (the keyboard is on the next line's Next, never back on its Submit; and the held key passed nothing over either)
     assert focused == "review-next", focused
     assert "Reviewing Technician (Example Litho)" in shown, shown
+
+
+def test_the_keyboard_stays_on_submit_this_one_while_the_line_is_still_for_the_same_application(srv):
+    """The line drawn again for the same job (another application reached its review page: "1 more" becomes "2
+    more") keeps the keyboard where the person put it: their Enter sends the application they checked, never Next."""
+    async def body(page, jobs, sent, said, desk):
+        desk.applier.runs[jobs[2]].status = "running"  # (not at its review page yet)
+        await page.evaluate("() => refresh()")
+        await page.click("#waits [data-act=review-round]")
+        await page.wait_for_selector(SUBMIT)
+        await page.wait_for_function(ARMED)
+        before = await page.inner_text("#waits")
+        await page.focus(SUBMIT)
+        desk.applier.runs[jobs[2]].status = "ready"
+        await page.evaluate("() => refresh()")
+        await page.wait_for_function("(was) => document.querySelector('#waits').innerText !== was", arg=before)
+        focused = await page.evaluate("() => document.activeElement.dataset.act || document.activeElement.tagName")
+        await page.keyboard.press("Enter")
+        for _ in range(40):
+            if sent:
+                break
+            await page.wait_for_timeout(100)
+        return list(sent), focused, before, await page.inner_text("#waits"), jobs
+
+    sent, focused, before, after, jobs = _go(srv, body, n=3, with_desk=True)
+    assert "Reviewing Technician (Example Fab)" in before, before
+    assert focused == "review-submit", (focused, after)
+    assert sent == [jobs[0]], (sent, after)
