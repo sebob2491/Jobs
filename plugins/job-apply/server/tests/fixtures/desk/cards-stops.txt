@@ -7,7 +7,6 @@ Hide this
 ## needs-h
 Needs you
 14
-Go through them
 Equipment Technician · Example Sign In Sign in
 12 min
 Show in browser
@@ -134,7 +133,6 @@ More
 ## done-h
 Ready to submit
 4 to submit
-Review them
 Equipment Technician · Example Captcha CAPTCHA
 12 min
 Submit

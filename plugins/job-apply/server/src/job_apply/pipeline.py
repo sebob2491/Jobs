@@ -2024,7 +2024,7 @@ _TAILOR_SAYS = ("Waiting for a resume written for this job. In your chat with Cl
                 "usual resume.")
 _BOT_CHECK_SAYS = ("Pass the site's check that you're a person in the desk's browser window (a bot check or CAPTCHA: "
                    "the desk never does that for you). This job then carries on by itself, and the other jobs go on "
-                   "meanwhile. The Solve them button on Home takes you to each one waiting.")
+                   "meanwhile. Start, on Home, takes you to each one waiting.")
 # a section's count, not what's wrong: "1 error found", "(2) issues"
 _ERROR_COUNT = re.compile(r"^\(?\d+\)?\s+(?:errors?|issues?|problems?)(?:\s+found)?\.?$", re.I)
 # the page's errors (norm) saying a box isn't written as it takes it: "Invalid Phone Number", "enter a valid phone

@@ -209,7 +209,7 @@ def test_a_picture_of_home_with_many_jobs(srv, job_apply_home, monkeypatch, card
                     await page.evaluate("() => document.querySelectorAll('[data-open][aria-expanded=false]')"
                                         ".forEach((b) => b.click())")
                 if cards == "pass":
-                    await page.click("#needs-pass [data-act=pass-start]")
+                    await page.click("#waits [data-act=start-all]")
                     await page.wait_for_selector("#needs > .task.now")
                 # (the tiles and the lists at the window's top, the page's own top padding above them as when it isn't
                 # scrolled: the notices over them fill most of it)

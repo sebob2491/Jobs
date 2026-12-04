@@ -1,6 +1,7 @@
 """The review round's line sends only on a press meant for it: the review of C4 (Dec 2026) found that a key held on
 "Submit this one" went on to send the next application as its line came up, that a press landing as the line came up
-(the second press on "Review them") marked a job "I submitted it myself", and that a double press counted twice."""
+(the second press on "Review them", now Start) marked a job "I submitted it myself", and that a double press counted
+twice."""
 
 import time
 
@@ -57,7 +58,7 @@ def _go(srv, body, n=2, with_desk=False):
             async with person_browser() as browser:
                 page = await browser.new_page(viewport={"width": 1280, "height": 860})
                 await page.goto(desk.url)
-                await page.wait_for_selector("#waits [data-act=review-round]")
+                await page.wait_for_selector("#waits [data-act=start-all]")
                 return await body(page, jobs, sent, said, *([desk] if with_desk else []))
         finally:
             await desk.stop()
@@ -67,7 +68,7 @@ def _go(srv, body, n=2, with_desk=False):
 
 def test_a_press_as_the_line_comes_up_sends_and_marks_nothing_and_a_meant_one_still_does(srv):
     async def body(page, jobs, sent, said):
-        await page.click("#waits [data-act=review-round]")
+        await page.click("#waits [data-act=start-all]")
         await page.wait_for_selector(SUBMIT)
         # (a press on each button the moment the line is up, as one on its way to the button there before would land)
         for sel in (APPLIED, SUBMIT):
@@ -94,7 +95,7 @@ def test_a_press_as_the_line_comes_up_sends_and_marks_nothing_and_a_meant_one_st
 
 def test_a_double_press_on_submit_this_one_sends_one_application(srv):
     async def body(page, jobs, sent, said):
-        await page.click("#waits [data-act=review-round]")
+        await page.click("#waits [data-act=start-all]")
         await page.wait_for_selector(SUBMIT)
         await page.wait_for_function(ARMED)
         await page.dblclick(SUBMIT)
@@ -106,12 +107,17 @@ def test_a_double_press_on_submit_this_one_sends_one_application(srv):
     assert sent == [jobs[0]] and said == [], (sent, said)
 
 
-def test_a_double_press_on_review_them_marks_and_sends_nothing(srv):
+def test_a_double_press_on_start_marks_and_sends_nothing(srv):
     """At the desk's own window size the second press of a double press on "Review them" landed on the line's
-    "I submitted it myself" (on "Submit this one" at other widths)."""
+    "I submitted it myself" (on "Submit this one" at other widths). C4's Start (only review pages waiting: it opens the
+    round at once) is the way in now, and its line draws those buttons away from where Start was; the second press is
+    also sent at each of them, as it lands where the layout puts one there (a narrower window, a longer line)."""
     async def body(page, jobs, sent, said):
-        await page.dblclick("#waits [data-act=review-round]")
+        await page.dblclick("#waits [data-act=start-all]")
         await page.wait_for_selector(SUBMIT)
+        for sel in (APPLIED, SUBMIT):  # (a double press's second, landing on each send button as the line comes up)
+            await page.evaluate("""(sel) => document.querySelector(sel)
+              .dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, detail: 2}))""", sel)
         await page.wait_for_timeout(1200)
         return list(sent), list(said)
 
@@ -120,7 +126,7 @@ def test_a_double_press_on_review_them_marks_and_sends_nothing(srv):
 
 def test_a_key_held_on_submit_this_one_sends_only_the_application_shown(srv):
     async def body(page, jobs, sent, said):
-        await page.click("#waits [data-act=review-round]")
+        await page.click("#waits [data-act=start-all]")
         await page.wait_for_selector(SUBMIT)
         await page.wait_for_function(ARMED)
         await page.focus(SUBMIT)
@@ -149,7 +155,7 @@ def test_the_keyboard_stays_on_submit_this_one_while_the_line_is_still_for_the_s
     async def body(page, jobs, sent, said, desk):
         desk.applier.runs[jobs[2]].status = "running"  # (not at its review page yet)
         await page.evaluate("() => refresh()")
-        await page.click("#waits [data-act=review-round]")
+        await page.click("#waits [data-act=start-all]")
         await page.wait_for_selector(SUBMIT)
         await page.wait_for_function(ARMED)
         before = await page.inner_text("#waits")

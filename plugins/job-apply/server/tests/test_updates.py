@@ -643,7 +643,7 @@ def _held_desk(srv):
 def test_while_an_update_holds_the_applier_a_submit_or_a_pressed_job_is_refused_and_nothing_starts(
         srv, copy, monkeypatch):
     """From the moment an installed copy's update pauses the queue until the desk quits, nothing starts: a Submit, a
-    job's Carry on, its answers, Go through them (a round), Try now each answer 400 with the sentence, nothing is
+    job's Carry on, its answers, a round's tab (Start's), Try now each answer 400 with the sentence, nothing is
     queued or sent, and the queue's worker begins no pass, not even one pressed before the hold."""
     from job_apply import pipeline
 

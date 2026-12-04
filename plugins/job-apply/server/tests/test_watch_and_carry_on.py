@@ -1157,9 +1157,11 @@ def test_a_page_that_looks_sent_is_never_carried_on_from_in_a_browser(srv, quick
     async def body(applier):
         r = await stopped(applier, job, "notice_theirs")
         assert await r.page.evaluate("() => window.sent") == 0
-        await r.page.click("#agree")  # the person answers the notice...
-        await r.page.click("#next")  # ...goes on to the review page...
-        await r.page.click("text=Submit application")  # ...and sends the application itself
+        # The person answers the notice, goes on to the review page and sends the application itself: in one turn
+        # of the page, so no look of the desk's lands on the review page between (there its watch ends, as its own
+        # test says, and this one waited for ever: CI, Dec 4)
+        await r.page.evaluate("""() => { document.querySelector('#agree').click();
+          document.querySelector('#next').click(); document.querySelector('#review button').click(); }""")
         await until(lambda: r.looks_sent, timeout=45, about=state(r))
         await asyncio.sleep(CARRY_ON_SETTLE + 4)  # (the settle passes: still not carried on)
         return r, await r.page.evaluate("() => window.sent")
