@@ -337,8 +337,8 @@ Use the desk's own words when you talk about it, and keep to them when you chang
   decide); "N to submit" in Ready to submit's head counts its cards (ready, and the ones waiting on a Submit or a
   check of the user's).
 - **Home** is what to do now: four tiles, then what waits for the user as one yellow strip right above **Needs you**
-  (the job holding the queue, with Show in browser; bot checks, with Solve them; applications to send, with Review them;
-  resumes to tailor), then **Needs you**, **Ready to submit** and **Done this visit** beside **Working on** (each
+  (the job holding the queue, with Show in browser; one line saying what waits: jobs with questions, other jobs, bot
+  checks, applications to submit, with **Start**; resumes to tailor), then **Needs you**, **Ready to submit** and **Done this visit** beside **Working on** (each
   running job's step: Opened, Account, Form, Review) and **This week**. On any other page the strip is one yellow
   line with a Go to Home link (a round that is on keeps its own line there). **Getting started** (seven lines for a
   new person, gone once the profile, the search, a first search and a first application are done) folds to one line
@@ -347,8 +347,14 @@ Use the desk's own words when you talk about it, and keep to them when you chang
   Each job is a row that opens (its chevron); its card has one main button (the one that moves it on: Save and carry
   on on a questions card, Submit on a ready one, Show in browser on a sign-in or bot check), at most one next to it, and
   the rest (Later, Skip job, I submitted it myself, Cover letter, Report a problem) under its **More** menu, except a button the card's own words name ("press Report a problem"),
-  which is always in view; a list of four or more starts closed. **Go through them** takes the
-  user through Needs you one job at a time (Next leaves one for later, Stop ends it; bot checks come last).
+  which is always in view; a list of four or more starts closed. **Start** (in the yellow strip, which first says what waits)
+  takes the user through Needs you one job at a time, then the bot checks, then each review page (Next leaves one for
+  later, Stop ends it all), and ends with a short summary ("Done: 2 sent, 1 marked as submitted, 1 still needs you.":
+  sent is what the user sent with the desk's Submit, marked what they said they submitted themselves). Before the
+  review pages it stops on a hand-over line ("That's the questions and bot checks. 3 to submit next: the desk shows you
+  each review page.") with **Go on** and **Stop**: no review page comes up until the user presses Go on (Start pressed
+  with only review pages waiting opens them at once). It never sends anything itself: an application goes only on the
+  user's own press of Submit, as in the review round.
 - **A desk run on its own** (the Start menu's Job Desk, no Claude beside it) offers nothing that needs Claude: no
   Tailor my resume (no job ever waits for a resume there), no Prep me or Follow up, and its messages say what to
   do on the page. An application's status is set by hand there: **Change status** (the ⋯ at the end of an

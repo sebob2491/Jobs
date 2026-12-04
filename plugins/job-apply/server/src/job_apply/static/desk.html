@@ -766,6 +766,10 @@ label.consent input { margin-top: 3px; }
 .waiting > span { flex: 1 1 380px; min-width: 0; }
 .waiting button { height: 30px; padding: 0 11px; font-size: 13px; border-radius: 7px; }
 .waiting button.link { height: auto; padding: 0; }
+/* a round's buttons (Start, a round's Next and Stop, Go on) on a row of their own, from the left; an application's
+   send buttons (Submit this one, I submitted it myself) at its right end: never where a step's button was a press ago */
+.waiting > span.acts { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.waiting .acts .send { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px 14px; }
 /* a word that something happened (Prep me copied): at the foot of the window, gone after a few seconds */
 .toast { position: fixed; left: calc(50% + 122px); bottom: 24px; transform: translateX(-50%); z-index: 20;
   max-width: calc(100vw - 276px); padding: 9px 14px; border-radius: 10px; background: var(--text); color: var(--bg);
@@ -1969,15 +1973,18 @@ function patch(container, entries) {
     drawn.add(key);
     let el = existing.get(key);
     let refocus = "";  // (a control focused in an entry drawn again: the same control in the new one gets the focus)
+    let refocusElse = "";  // (or, with none such, this one)
     if (el && el.dataset.html !== html) {
       const f = document.activeElement;
       const name = f && f !== el && el.contains(f) ? f.getAttributeNames().find((n) => n.startsWith("data-")) : "";
       if (name) refocus = `[${name}="${CSS.escape(f.getAttribute(name))}"]`;
       // (the review round's line drawn again: the keyboard stays on its "Submit this one" or "I submitted it myself"
       // only while the line is still for the same application; on the next one's line it goes to Next, where an Enter
-      // sends and marks nothing. The first match in the line is taken: the same job's button, else Next)
-      if (/^\[data-act="review-(?:submit|applied)"\]$/.test(refocus))
-        refocus = `${refocus}[data-review="${CSS.escape(f.dataset.review || "")}"], [data-act="review-next"]`;
+      // sends and marks nothing. The same job's button is looked for first, then Next: C4's line draws Next first)
+      if (/^\[data-act="review-(?:submit|applied)"\]$/.test(refocus)) {
+        refocus = `${refocus}[data-review="${CSS.escape(f.dataset.review || "")}"]`;
+        refocusElse = '[data-act="review-next"]';
+      }
       el.remove();
       el = null;
     }
@@ -1997,7 +2004,7 @@ function patch(container, entries) {
       if (held && document.activeElement !== held) held.focus({preventScroll: true});
     }
     if (refocus) {
-      const again = el.querySelector(refocus);
+      const again = el.querySelector(refocus) || (refocusElse ? el.querySelector(refocusElse) : null);
       // (a control inside a <details> had the focus with it open, as a menu's choice: open again, or it can't take it)
       const inside = again && again.closest("details");
       if (inside && again.parentElement !== inside) inside.open = true;
@@ -4030,33 +4037,77 @@ NARROW.addEventListener("change", () => { if (state) renderHeader(); });
 function renderWaits() {
   const s = state.settings, lines = [];
   const waiting = allRuns().find((r) => r.blocking && !reading(r));
+  // the summary of the last Start, until closed (shown even when nothing else waits; said once, in "said" below)
+  if (startDone) lines.push({key: "done", cls: "notice info", html: `${esc(startDone)}
+    <button class="link close" data-act="start-done-close" aria-label="Close" title="Close">\u2715</button>`});
   if (waiting) lines.push({key: "queue", html: `<strong>Waiting for you in the desk's browser window:</strong>
     <span>${esc(waiting.title)} (${esc(waiting.company)}). The other jobs wait until it's done, or until nothing happens in it for 5 minutes.</span>
     <button data-job="${waiting.job_id}" data-job-act="show">Show in browser</button>`});
   // Bot checks wait in their tabs while the queue goes on: one banner, and a round that takes the person to each
   const checks = botChecks();
-  if (checks.length) lines.push({key: "bot", html: `<strong>${checks.length} bot check${checks.length === 1 ? "" : "s"} to solve.</strong>
-    <span>${botRound ? "Solve the one in the desk's browser window; the next comes up by itself (Next leaves this one for later). No other job starts meanwhile." : "The other jobs carry on meanwhile. Solve them in one go when you're ready; each job carries on by itself after."}</span>
-    ${botRound ? `<button data-act="bot-next">Next</button> <button data-act="bot-stop">Stop</button>` : `<button class="primary" data-act="bot-round">Solve them</button>`}
-    ${alertsOn() || !("Notification" in window) ? "" : `<button class="link" data-act="alerts">Alert me when one comes up</button>`}`});
-  // Applications filled to the person's Submit: one banner, and a round that brings each review page up in turn
+  const alerts = checks.length && !alertsOn() && "Notification" in window ? `<button class="link" data-act="alerts">Alert me when one comes up</button>` : "";
+  const resting = !passOn && !botRound && !reviewRound && !startRun;
+  if (resting) {  // (one Start for all of it: the plan says what waits, in the order Start takes it)
+    const plan = startPlan();
+    if (plan) lines.push({key: "plan", html: `<strong>${plan}</strong> <span>Start takes you through them in that order.</span>
+      <span class="acts"><button class="primary" data-act="start-all">Start</button>${alerts}</span>`});
+  }
+  if (botRound) lines.push({key: "bot", html: `<strong>${checks.length} bot check${checks.length === 1 ? "" : "s"} to solve.</strong>
+    <span>Solve the one in the desk's browser window; the next comes up by itself (Next leaves this one for later). No other job starts meanwhile.</span>
+    <span class="acts"><button data-act="bot-next">Next</button> <button data-act="bot-stop">Stop</button>${alerts}</span>`});
+  // Start's hand-over to the review pages: it waits for the person's Go on (no review page comes up before it)
   const toSend = reviewWaiting();
+  if (startRun && startRun.handOver && !botRound && !reviewRound) {
+    const said = handOverSaid(toSend);
+    if (said) lines.push({key: "hand", html: `<strong>${said[0]}</strong> <span>${said[1]}</span>
+      <span class="acts"><button class="primary" data-act="start-go-on">Go on</button> <button data-act="start-stop">Stop</button></span>`});
+    else setTimeout(() => { if (startRun && startRun.handOver && !reviewWaiting().length) finishStart(); }, 0);  // (none left)
+  }
+  // Applications filled to the person's Submit: a round that brings each review page up in turn (its Next and Stop
+  // first, at the left; the buttons that send it, or say it went in, at the right end)
   const shownJob = reviewRound ? toSend.find((r) => r.job_id === reviewShown) : null;
-  if (!botRound && !s.troubleshoot && (toSend.length || reviewRound)) lines.push({key: "review", html: reviewRound && shownJob
-    ? `<strong>Reviewing ${esc(shownJob.title)} (${esc(shownJob.company)}).</strong>
+  if (!botRound && !s.troubleshoot && reviewRound && shownJob) lines.push({key: "review", html: `<strong>Reviewing ${esc(shownJob.title)} (${esc(shownJob.company)}).</strong>
        <span>${shownJob.retry_held ? HELD_SAYS + " " : ""}${shownJob.need === "captcha" && shownJob.status !== "ready" ? "Tick its CAPTCHA in the desk's browser window and check the page, then send it, or leave it for later." : shownJob.status === "ready" ? "Check the page in the desk's browser window, then send it, or leave it for later." : shownJob.need === "check_submit" ? "Its Submit was pressed and no confirmation showed, so it may have gone in: check the page in the desk's browser window, or your email, first. If it went in, press I submitted it myself here; if not, leave it for later and see its card under Needs you." : "This site's Submit is yours: check the page in the desk's browser window, press it there, then press I submitted it myself here."} ${toSend.length - 1} more after this one. No other job starts meanwhile.</span>
-       ${sendable(shownJob) ? `<button class="primary" data-act="review-submit" data-review="${shownJob.job_id}">Submit this one</button>` : ""}
-       <button class="${sendable(shownJob) ? "" : "primary"}" data-act="review-applied" data-review="${shownJob.job_id}">I submitted it myself</button>
-       <button data-act="review-next">Next</button> <button data-act="review-stop">Stop</button>`
-    : `<strong>${roundSaid(toSend)}.</strong>
-       <span>Go through them one by one: each review page comes up in the desk's browser window to check${toSend.some((r) => r.need !== "check_submit") ? " before you send it" : ""}.</span>
-       <button class="primary" data-act="review-round">Review them</button>`});
+       <span class="acts"><button data-act="review-next">Next</button> <button data-act="review-stop">Stop</button>
+       <span class="send">${sendable(shownJob) ? `<button class="primary" data-act="review-submit" data-review="${shownJob.job_id}">Submit this one</button>` : ""}
+       <button class="${sendable(shownJob) ? "" : "primary"}" data-act="review-applied" data-review="${shownJob.job_id}">I submitted it myself</button></span></span>`});
   // (a desk without Claude never holds a job for a resume, C7: the banner is never shown there)
   if (state.tailoring && !state.standalone) lines.push({key: "tailor", html: `<strong>${state.tailoring} job${state.tailoring === 1 ? "" : "s"} waiting for a tailored resume.</strong>
     <span>In your chat with Claude, say \u201ctailor my resumes\u201d. Each job carries on as soon as its resume is ready.</span>`});
-  patch($("waits"), lines.map((l) => ({key: l.key, html: `<p class="waiting">${l.html}</p>`})));
+  // (and, last, an empty live region kept in the strip: Start's summary is put in it once, when Start ends)
+  patch($("waits"), [...lines.map((l) => ({key: l.key, html: `<p class="${l.cls || "waiting"}">${l.html}</p>`})),
+    {key: "said", html: `<div class="vh" role="status" aria-live="polite"></div>`}]);
   $("waits").hidden = !lines.length;
   return lines;
+}
+// "N things" as a part of a line, and a line's parts joined: "a", "a and b", "a, b and c"
+const joinParts = (said) => said.length > 1 ? said.slice(0, -1).join(", ") + " and " + said[said.length - 1] : said[0] || "";
+// What Start would take the person through, in words (counts only), or "" when nothing waits: jobs with questions, the
+// other jobs in Needs you, bot checks, applications to send, applications to check whether they went in (the jobs
+// counted in Needs you's own count: never one only waiting for the desk's own try again)
+function startPlan() {
+  const live = countedNeeds(homeLists().needs).filter((r) => !isBotCheck(r));
+  const q = live.filter((r) => kindOf(r) === KIND_SAID.questions).length, o = live.length - q, b = botChecks().length;
+  const parts = [[q, `${q} job${q === 1 ? "" : "s"} with questions`], [o, `${o} ${q ? "other " : ""}job${o === 1 ? "" : "s"} to look at`],
+    [b, `${b} bot check${b === 1 ? "" : "s"}`]];
+  if (!(state.settings || {}).troubleshoot) {
+    const waiting = reviewWaiting(), c = waiting.filter((r) => r.need === "check_submit").length, n = waiting.length - c;
+    parts.push([n, `${n} to submit`], [c, `${c} to check whether ${c === 1 ? "it" : "they"} went in`]);
+  }
+  const said = parts.filter(([n]) => n);
+  if (!said.length) return "";
+  return joinParts(said.map(([, w]) => w)) + (said.length === 1 && said[0][0] === 1 ? " waits for you." : " wait for you.");
+}
+// The hand-over line's words, [what's done, what's next], or null with no review page left: what Start went through
+// (only what it did), then the review pages to come, counted as the plan counts them
+function handOverSaid(toSend) {
+  const c = toSend.filter((r) => r.need === "check_submit").length, n = toSend.length - c;
+  const ticks = toSend.filter((r) => r.need === "captcha" && r.status !== "ready").length;
+  if (!toSend.length) return null;
+  const done = startRun.pass && startRun.bots ? "That's the questions and bot checks." : startRun.bots ? "That's the bot checks." : "That's the questions.";
+  const next = joinParts([n ? `${n} to submit` : "", c ? `${c} to check whether ${c === 1 ? "it" : "they"} went in` : ""].filter(Boolean));
+  return [done, `${next} next: the desk shows you ${toSend.length === 1 ? "its review page" : "each review page"}.`
+    + (ticks ? ` ${toSend.length === 1 ? "It has" : `${ticks} of them ${ticks === 1 ? "has" : "have"}`} a CAPTCHA to tick first.` : "")];
 }
 function renderHeader() {
   const p = state.profile, s = state.settings;
@@ -4248,20 +4299,10 @@ function botStep() {
   const checks = botChecks().filter((r) => !botPassed.has(r.job_id));
   if (botShown !== null && checks.some((r) => r.job_id === botShown)) return;  // still on this one
   const next = checks[0];
-  if (!next) { endRound(); return; }
+  if (!next) { endRound(); if (startRun) setTimeout(startAfterBots, 0); return; }
   botShown = next.job_id;
+  if (startRun) startRun.ids.add(next.job_id);  // (one that came up meanwhile: Start's summary counts it too)
   api(`/api/job/${next.job_id}/round`, {}).catch(() => { botPassed.add(next.job_id); botStep(); renderHeader(); });
-}
-
-// What the review round holds, in words: the applications ready for the person's Submit (a CAPTCHA to tick first, on
-// some), and the ones whose Submit was pressed with no confirmation, to check whether they went in (never to send again)
-function roundSaid(toSend) {
-  const checks = toSend.filter((r) => r.need === "check_submit").length, sends = toSend.length - checks;
-  const ticks = toSend.filter((r) => r.need === "captcha" && r.status !== "ready").length;
-  const plural = (n) => `application${n === 1 ? "" : "s"}`;
-  return [sends ? `${sends} ${plural(sends)} ready for your Submit${ticks ? ` (${ticks} with a CAPTCHA to tick first)` : ""}` : "",
-          checks ? `${checks} ${sends ? "" : `${plural(checks)} `}to check whether ${checks === 1 ? "it" : "they"} went in` : ""]
-    .filter(Boolean).join(", and ");
 }
 
 // The applications filled to the person's Submit, oldest first; and the round that brings each review page up in turn
@@ -4284,14 +4325,24 @@ function endReview() {
   reviewRound = false; reviewShown = null; reviewPassed.clear();
   api("/api/job/0/round_end", {}).catch(() => {});
 }
+// A reload or close while a round is on: the desk is told it ended, by a request that outlives the page (with the page's
+// key, as api() sends it: a beacon can't carry it)
+addEventListener("pagehide", () => {
+  if (!botRound && !reviewRound) return;
+  try {
+    fetch("/api/job/0/round_end", {method: "POST", keepalive: true, body: "{}",
+      headers: {"x-desk-token": token, "content-type": "application/json"}}).catch(() => {});
+  } catch (e) {}
+});
 function reviewStep() {
   if (!reviewRound) return;
   const left = reviewWaiting().filter((r) => !reviewPassed.has(r.job_id));
   if (reviewShown !== null && left.some((r) => r.job_id === reviewShown)) return;  // still on this one
   const next = left[0];
-  if (!next) { endReview(); return; }
+  if (!next) { endReview(); if (startRun) setTimeout(finishStart, 0); return; }
   reviewShown = next.job_id;
   reviewShownAt = performance.now();
+  if (startRun) startRun.ids.add(next.job_id);
   api(`/api/job/${next.job_id}/round`, {}).catch(() => { reviewPassed.add(next.job_id); reviewStep(); renderHeader(); });
 }
 
@@ -4303,13 +4354,80 @@ let passOn = false;
 let passHeld = false;  // (the pass is waiting for the job it is on to come back with its next page)
 const passPassed = new Set();
 const isBotCheck = (r) => r.status === "needs_you" && r.need === "bot_check";
-// the Solve them button's code, also run by the pass at its end (a review round given way to: its hold is replaced by
-// the bot round's, never ended after it)
+// the code of Openings' Solve them, also run by Start (a review round given way to: its hold is replaced by the bot
+// round's, never ended after it)
 function startBotRound() {
   reviewRound = false; reviewShown = null; reviewPassed.clear(); botRound = true; botShown = null; botPassed.clear();
+  if (startRun) { startRun.bots = true; startRun.handOver = false; }
   botStep(); renderHeader();
+  if (startRun) stripFocus("[data-act=bot-next]");
 }
 function endPass() { passOn = false; passPassed.clear(); }
+// Start (one button for all that waits): the pass through Needs you, then the bot round, then the review round, each
+// the existing one, ending with a summary. It only walks the person through: it never presses Submit or sends anything.
+// While it runs (startRun) a round that runs out hands over to the next, and Stop in any ends it all. The review round
+// never opens by itself: after the pass or the bot round a hand-over line waits for the person's Go on (only Start
+// pressed with nothing but review pages waiting opens it at once: that press was for it)
+// (startRun: ids, the jobs it began with and those it came to; pass and bots, whether it went through them; handOver,
+// the hand-over line is up, drawn at handAt; sent and marked, the jobs the person sent with the desk's Submit or said
+// they submitted themselves, from this page during it)
+let startRun = null;
+let startDone = "";    // its summary, shown in the strip until closed
+function startReviewRound() {  // Start's review stage: Go on, or Start with only review pages waiting
+  botRound = false; reviewRound = true; reviewShown = null; reviewPassed.clear(); reviewStep(); renderHeader(); renderSide();
+  if (startRun) stripFocus("[data-act=review-next]");
+}
+function startAll() {
+  const {needs, done} = homeLists(), counted = countedNeeds(needs);
+  startRun = {ids: new Set([...counted, ...done].map((r) => r.job_id)), pass: false, bots: false, handOver: false,
+    handAt: 0, sent: new Set(), marked: new Set()};
+  startDone = "";
+  saySummary("");
+  if (counted.some((r) => !isBotCheck(r))) { startRun.pass = true; passOn = {at: null}; passPassed.clear(); renderSide(); renderHeader(); }
+  else if (botChecks().length) startBotRound();
+  else if (!(state.settings || {}).troubleshoot && reviewWaiting().length) startReviewRound();
+  else finishStart();
+}
+function startAfterBots() {  // (after the pass or the bot round ran out: the hand-over line, or the summary)
+  if (!startRun || passOn || botRound || reviewRound) return;  // (a pass still on: Openings' Solve them pressed in it)
+  if (!(state.settings || {}).troubleshoot && reviewWaiting().length) {
+    startRun.handOver = true; startRun.handAt = performance.now(); renderHeader(); stripFocus("[data-act=start-go-on]");
+  } else finishStart();
+}
+function finishStart() {
+  if (!startRun) return;
+  const by = {sent: 0, marked: 0, went: 0, skipped: 0, on: 0, still: 0}, listed = new Map(allRuns().map((r) => [r.job_id, r]));
+  for (const id of startRun.ids) {
+    const r = listed.get(id);
+    if (!r) continue;
+    // (marked: their "I submitted it myself", even after a Submit here that didn't go; sent: on the person's Submit
+    // here; went in any other way: Submit for me)
+    if (r.status === "submitted") by[startRun.marked.has(id) ? "marked" : startRun.sent.has(id) ? "sent" : "went"]++;
+    else if (r.status === "skipped") by.skipped++;
+    else if (r.status === "queued" || r.status === "running") by.on++;
+    else if (["needs_you", "ready", "failed"].includes(r.status)) by.still++;
+  }
+  const parts = [by.sent ? `${by.sent} sent` : "", by.marked ? `${by.marked} marked as submitted` : "",
+    by.went ? `${by.went} went in` : "", by.skipped ? `${by.skipped} skipped` : "",
+    by.on ? `${by.on} carrying on` : "", by.still ? `${by.still} still need${by.still === 1 ? "s" : ""} you` : ""].filter(Boolean);
+  startRun = null;
+  startDone = parts.length ? `Done: ${parts.join(", ")}.` : "Done.";
+  renderHeader();
+  saySummary(startDone);
+  stripFocus("[data-act=start-done-close]");
+}
+// Start's summary said to a screen reader once, in the strip's live region ("" empties it, saying nothing)
+function saySummary(words) { const region = $("waits").querySelector('[data-key="said"]'); if (region) region.textContent = words; }
+// The keyboard to one of the strip's buttons at a step of Start (Next, Go on, the summary's close, Start: never one that
+// sends), only from where Start's own steps leave it: nowhere (the button pressed gone), the strip or the pass's header.
+// Never from a box being typed in, nor from a button or link elsewhere (a card's own Submit, its More menu)
+function stripFocus(sel) {
+  const f = document.activeElement;
+  if (f && f !== document.body && f.matches("input, textarea, select, [contenteditable]")) return;
+  if (f && f !== document.body && !$("waits").contains(f) && !$("needs-pass").contains(f)) return;
+  const to = $("waits").querySelector(sel) || (sel === "[data-act=start-all]" ? $("needs-h") : null);
+  if (to) to.focus();
+}
 // the job the pass moves to, when it moves (else null); with none left, the pass ends: in the bot round when bot checks
 // wait, else with a word on what's left for later
 function passStep(needs, going = []) {
@@ -4322,11 +4440,13 @@ function passStep(needs, going = []) {
     const later = needs.filter((r) => passPassed.has(r.job_id)).length;
     endPass();
     if (botChecks().length) startBotRound();
+    else if (startRun) setTimeout(startAfterBots, 0);
     else toast(later ? `Done for now. ${later} left for later.` : "That is everything that needed you.");
     return null;
   }
   if (passOn.at === now.job_id) return null;
   passOn.at = now.job_id;
+  if (startRun) startRun.ids.add(now.job_id);
   for (const r of needs) cardOpen.set(String(r.job_id), r === now);  // (its card open, the others closed)
   return now;
 }
@@ -4438,18 +4558,18 @@ function sheetSave() {
   });
 }
 
-// the headers: Needs you's Go through them (two or more), or the pass's words with Next and Stop; Ready to submit's
-// Review them, the existing review round (two or more, while it isn't on)
+// the headers: Needs you's Answer them all (two or more with questions), or the pass's words with Next and Stop (Start,
+// in the strip above, begins the pass); Ready to submit's is empty (Start takes the person through the review pages too)
 function renderPass(needs, done) {
   const left = needs.filter((r) => !passPassed.has(r.job_id)).length;
   const html = passOn ? `<span class="said" id="pass-said">Going through them · ${passHeld ? "waiting for its next page" : `${left} left`}</span>
       <button class="btn sm" data-act="pass-next" title="Leave this one for later">Next</button>
       <button class="btn sm" data-act="pass-stop">Stop</button>`
     : needs.length >= 2 ? `${needs.filter((r) => r.need === "questions" && r.status === "needs_you").length >= 2
-        ? `<button class="btn sm" data-act="sheet-open">Answer them all</button> ` : ""}<button class="btn primary sm" data-act="pass-start">Go through them<svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg></button>` : "";
+        ? `<button class="btn sm" data-act="sheet-open">Answer them all</button> ` : ""}` : "";
   if ($("needs-pass").dataset.html !== html) { $("needs-pass").innerHTML = html; $("needs-pass").dataset.html = html; }
   if ($("qsheet").open) renderSheet(needs);
-  const review = done.length >= 2 && !reviewRound ? `<button class="btn sm" data-act="review-round">Review them</button>` : "";
+  const review = "";  // (Start, in the strip above, takes the person through the review pages too)
   if ($("done-pass").dataset.html !== review) { $("done-pass").innerHTML = review; $("done-pass").dataset.html = review; }
 }
 
@@ -5501,9 +5621,12 @@ function makeReport(job, again = false) {
 }
 
 // A key held down on one of the review round's buttons presses it once: the repeats of a held Enter, which would go on
-// to the next application's line as it comes up, are dropped before they become presses
+// to the next application's line as it comes up, are dropped before they become presses. So on Start's other steps
+// (Start, Go on, Stop, the summary's close; the bot round's and the pass's Next and Stop): the keyboard is put on the
+// next step's button as each comes up, so a held key would walk the strip on by itself (Next, then Go on, the review)
+const HELD_ONCE = '[data-act^="review-"], [data-act^="start-"], [data-act^="bot-"], [data-act^="pass-"]';
 document.addEventListener("keydown", (e) => {
-  if (e.repeat && (e.key === "Enter" || e.key === " ") && e.target.closest?.('[data-act^="review-"]')) e.preventDefault();
+  if (e.repeat && (e.key === "Enter" || e.key === " ") && e.target.closest?.(HELD_ONCE)) e.preventDefault();
 }, true);
 
 // A link out of the desk's own window (deskWindow "app": it has no tabs for one to open in) opens in the person's usual
@@ -5700,18 +5823,25 @@ document.addEventListener("click", (e) => {
     }
   }
   if (a === "bot-round") startBotRound();
-  if (a === "pass-start") { passOn = {at: null}; passPassed.clear(); renderSide(); }
   if (a === "pass-next" && passOn && passOn.at !== null) { passPassed.add(passOn.at); renderSide(); }
-  if (a === "pass-stop") { endPass(); renderSide(); }
+  if (a === "pass-stop") { endPass(); if (startRun) finishStart(); renderSide(); }
   if (a === "bot-next" && botShown !== null) { botPassed.add(botShown); botStep(); renderHeader(); }
-  if (a === "bot-stop") { endRound(); renderHeader(); }
-  if (a === "review-round") { botRound = false; reviewRound = true; reviewShown = null; reviewPassed.clear(); reviewStep(); renderHeader(); renderSide(); }
+  if (a === "bot-stop") { endRound(); if (startRun) finishStart(); renderHeader(); }
+  if (a === "start-all" && !startRun) startAll();
+  // (Go on: not as the line comes up, nor a double press's second: a press meant for the step before)
+  if (a === "start-go-on" && startRun && startRun.handOver && e.detail <= 1 && performance.now() - startRun.handAt >= REVIEW_SETTLE) {
+    startRun.handOver = false; startReviewRound();
+  }
+  if (a === "start-stop" && startRun) finishStart();
+  if (a === "start-done-close") { startDone = ""; saySummary(""); renderHeader(); stripFocus("[data-act=start-all]"); }
   if (a === "review-next" && reviewShown !== null) { reviewPassed.add(reviewShown); reviewStep(); renderHeader(); }
-  if (a === "review-stop") { endReview(); renderHeader(); }
+  if (a === "review-stop") { endReview(); if (startRun) finishStart(); renderHeader(); }
   // their press, on the application the banner named, still waiting as it showed it: never another one
   const named = Number(t.dataset.review), now = reviewWaiting().find((r) => r.job_id === named);
   const meant = e.detail <= 1 && reviewArmed();  // (not a double press's second, nor one landing as the line came up)
   const asShown = meant && now && named === reviewShown && (a === "review-submit" ? sendable(now) : ["needs_you", "ready"].includes(now.status));
+  if (a === "review-submit" && asShown && startRun) startRun.sent.add(named);
+  if (a === "review-applied" && asShown && startRun) startRun.marked.add(named);
   if (a === "review-submit" && asShown) act(() => api(`/api/job/${named}/submit`, {}));
   if (a === "review-applied" && asShown) act(() => api(`/api/job/${named}/applied`, {}));
   if ((a === "review-submit" || a === "review-applied") && !asShown) renderHeader();
@@ -5843,7 +5973,10 @@ document.addEventListener("click", (e) => {
     (state.listings || []).filter((r) => String(r.job_id) === job).forEach((r) => selected.delete(r.url));
     act(() => api(`/api/job/${job}/unskip`, {}));
   } else if (jobAct === "submit") {
-    if (confirm("Submit this application now?")) act(() => api(`/api/job/${job}/submit`, {}));
+    if (confirm("Submit this application now?")) {
+      if (startRun) startRun.sent.add(Number(job));
+      act(() => api(`/api/job/${job}/submit`, {}));
+    }
   } else if (jobAct === "letter") {  // the job's cover letter, fetched with the page's key and opened in a new tab
     const win = window.open("", "_blank");
     act(async () => {
@@ -5853,6 +5986,7 @@ document.addEventListener("click", (e) => {
       if (win) win.location.href = url; else window.open(url, "_blank");
     });
   } else if (jobAct) {
+    if (jobAct === "applied" && startRun) startRun.marked.add(Number(job));  // (its card's I submitted it myself)
     act(async () => {
       try { await api(`/api/job/${job}/${jobAct}`, {}); } catch (er) {
         // (Show in browser on a closed tab: said with the name of the button that opens it again on this card, in view)

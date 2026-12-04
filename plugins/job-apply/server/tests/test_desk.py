@@ -565,8 +565,8 @@ def test_a_job_the_desk_tried_again_says_to_check_it_didnt_go_in_where_it_is_sen
                                                      reason="Filled and waiting on the review page.", paused_at=1001.0)
                 await page.wait_for_function("window.__shown.length >= 2", timeout=10000)
                 shown = {n["title"]: n["body"] for n in await page.evaluate("window.__shown")}
-                await press_menu(page, "home")  # (the strip with Review them is Home's: C2)
-                await page.click("#waits [data-act=review-round]")
+                await press_menu(page, "home")  # (the strip with Start is Home's: C2)
+                await page.click("#waits [data-act=start-all]")
                 said = {}
                 for _ in range(2):
                     await page.wait_for_selector("#waits [data-act=review-next]")
@@ -3596,8 +3596,8 @@ def test_the_common_questions_are_asked_once_on_the_page_and_kept(srv, job_apply
 
 def test_the_bot_checks_waiting_are_solved_in_one_round(srv):
     """Bot checks wait in their tabs while the queue goes on (the owner's call, Oct 11). The desk says how many wait;
-    "Solve them" brings up the oldest one's tab, and the next one's as soon as it's past its check. The person
-    solves each: the desk only shows them."""
+    Start (with only bot checks waiting, its bot round alone) brings up the oldest one's tab, and the next one's as soon
+    as it's past its check. The person solves each: the desk only shows them."""
     from job_apply.pipeline import Run
 
     desk = Desk(srv)
@@ -3627,9 +3627,9 @@ def test_the_bot_checks_waiting_are_solved_in_one_round(srv):
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.wait_for_selector("#waits [data-act=bot-round]")
-                assert "2 bot checks to solve" in await page.inner_text("#waits")
-                await page.click("#waits [data-act=bot-round]")
+                await page.wait_for_selector("#waits [data-act=start-all]")
+                assert "2 bot checks wait for you." in await page.inner_text("#waits")
+                await page.click("#waits [data-act=start-all]")
                 await page.wait_for_function("document.title !== ''")
                 for _ in range(40):
                     if shown:
@@ -3658,9 +3658,10 @@ def test_the_bot_checks_waiting_are_solved_in_one_round(srv):
 
 
 def test_the_applications_ready_for_the_persons_submit_are_reviewed_in_one_round(srv):
-    """For a batch (the owner's mega apply, Oct 12): "Review them" brings each application filled to the person's
-    Submit up in turn; "Submit this one" sends the one shown (their press), "I submitted it myself" says they pressed
-    the site's own last button, and the next comes up once it's gone. Nothing is sent without the person's press."""
+    """For a batch (the owner's mega apply, Oct 12): Start (with only these waiting, its review round alone) brings each
+    application filled to the person's Submit up in turn; "Submit this one" sends the one shown (their press), "I
+    submitted it myself" says they pressed the site's own last button, and the next comes up once it's gone. Nothing
+    is sent without the person's press."""
     from job_apply.pipeline import Run
 
     desk = Desk(srv)
@@ -3695,10 +3696,10 @@ def test_the_applications_ready_for_the_persons_submit_are_reviewed_in_one_round
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.wait_for_selector("#waits [data-act=review-round]")
-                assert "2 applications ready for your Submit" in await page.inner_text("#waits")
+                await page.wait_for_selector("#waits [data-act=start-all]")
+                assert "2 to submit wait for you." in await page.inner_text("#waits")
                 assert not sent and not said  # (nothing sent before the person's press)
-                await page.click("#waits [data-act=review-round]")
+                await page.click("#waits [data-act=start-all]")
                 await page.wait_for_selector("#waits [data-act=review-submit]")
                 for _ in range(40):
                     if shown:
@@ -3731,8 +3732,8 @@ def test_the_applications_ready_for_the_persons_submit_are_reviewed_in_one_round
 
 def test_jobs_stopped_on_a_bot_check_or_captcha_are_marked_and_a_forms_captcha_is_reviewed_in_the_round(srv):
     """The owner (Oct 12): which jobs stopped on a bot check or CAPTCHA? Each says so on its card, and the
-    filled form with a CAPTCHA before its Submit comes up in the "Review them" round with the others ready
-    to send: the person ticks it and presses "Submit this one" (their press; the desk never solves one)."""
+    filled form with a CAPTCHA before its Submit comes up in the review round (Start's last stage) with the others
+    ready to send: the person ticks it and presses "Submit this one" (their press; the desk never solves one)."""
     from job_apply.pipeline import Run
 
     desk = Desk(srv)
@@ -3775,10 +3776,9 @@ def test_jobs_stopped_on_a_bot_check_or_captcha_are_marked_and_a_forms_captcha_i
                 codes = await page.eval_on_selector_all("#needs .task, #done .task",
                                                         "ts => ts.map((t) => t.dataset.code)")
                 assert sorted(codes) == ["account_captcha", "bot_check", "captcha", "questions"], codes
-                assert ("1 application ready for your Submit (1 with a CAPTCHA to tick "
-                        "first)" in await page.inner_text("#waits"))
+                assert "to submit" in await page.inner_text("#waits")
                 assert not sent
-                await page.click("#waits [data-act=review-round]")
+                await page.evaluate("startReviewRound()")  # (Start's last stage; much waits before it)
                 await page.wait_for_selector("#waits [data-act=review-submit]")
                 assert shown == [jobs[2]["id"]], shown
                 assert "Tick its CAPTCHA" in await page.inner_text("#waits")
@@ -4127,7 +4127,7 @@ def test_a_review_rounds_submit_sends_only_the_application_its_banner_names(srv)
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.click("#waits [data-act=review-round]")
+                await page.click("#waits [data-act=start-all]")
                 await page.wait_for_selector("#waits [data-act=review-submit]")
                 await page.click("#waits [data-act=review-next]")
                 for _ in range(40):
@@ -6205,8 +6205,10 @@ def test_a_problem_is_red_a_tip_is_blue_and_a_wait_is_yellow(srv, job_apply_home
     for cls, text, bg in notices:
         by_class.setdefault(cls, []).append((text, bg))
     waits = by_class.get("waiting", [])
-    assert len(waits) == 1 and "Waiting for you in the desk's browser window" in waits[0][0], notices
-    assert waits[0][1] == colors["--warn-bg"], (waits, colors)
+    # (Home's strip: the job holding the queue, then C4's plan with Start)
+    assert len(waits) == 2 and "Waiting for you in the desk's browser window" in waits[0][0], notices
+    assert waits[1][0].startswith("1 job to look at waits for you."), notices
+    assert all(bg == colors["--warn-bg"] for _, bg in waits), (waits, colors)
     tips = by_class.get("notice info tip", [])
     assert ([t for t, _ in tips if t.startswith("Fewer stops:")]
             and all(bg == colors["--info-bg"] for _, bg in tips)), notices
@@ -6317,13 +6319,13 @@ def test_a_submit_with_no_confirmation_is_one_to_check_never_one_to_press_again(
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.wait_for_selector("#waits [data-act=review-round]")
+                await page.wait_for_selector("#waits [data-act=start-all]")
                 pills = await page.eval_on_selector_all("#done .task h3", """hs => hs.map((h) => [
                     h.innerText, h.querySelector('.pill').innerText])""")
                 rows = await page.eval_on_selector_all("#rows .row", """rs => rs.map((r) => [
                     r.querySelector('.meta').innerText, r.querySelector('.state .pill').innerText])""")
                 summary = await page.inner_text("#waits .waiting")
-                await page.click("#waits [data-act=review-round]")
+                await page.click("#waits [data-act=start-all]")
                 said = {}
                 for _ in range(2):
                     await page.wait_for_selector("#waits [data-act=review-next]")
@@ -6342,7 +6344,7 @@ def test_a_submit_with_no_confirmation_is_one_to_check_never_one_to_press_again(
     words = {"Example Check": "Check if it went in", "Example Own": "Your Submit"}
     assert {next(n for n in words if n in h): w for h, w in pills} == words, pills
     assert {next(n for n in words if n in m): w for m, w in rows} == words, rows
-    assert "1 application ready for your Submit, and 1 to check whether it went in." in summary, summary
+    assert "1 to submit and 1 to check whether it went in wait for you." in summary, summary
     check, own = said["Example Check"], said["Example Own"]
     assert "may have gone in" in check[0] and "your email" in check[0] and check[1] == 0, check
     assert "press it there" not in check[0] and "press Submit" not in check[0], check

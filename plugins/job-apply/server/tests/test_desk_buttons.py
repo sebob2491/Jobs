@@ -288,8 +288,8 @@ def test_clear_unticks_every_opening_and_calls_nothing(srv):
 
 
 def test_stop_ends_the_review_round_and_the_banner_offers_it_again(srv):
-    """Stop in the review round: the desk is told the round is over (round_end), the banner goes back to "Review them",
-    and nothing is sent or marked."""
+    """Stop in the review round: the desk is told the round is over (round_end), the strip offers Start
+    again (with Start's summary), and nothing is sent or marked."""
     desk, jobs = _stopped_desk(srv, {"Example Fab": dict(status="ready"),
                                      "Example Litho": dict(status="needs_you", need="your_submit")})
     a = desk.applier
@@ -305,11 +305,11 @@ def test_stop_ends_the_review_round_and_the_banner_offers_it_again(srv):
 
     async def go():
         async with _desk_page(desk) as (page, calls):
-            await page.click("#waits [data-act=review-round]")
+            await page.click("#waits [data-act=start-all]")
             await page.wait_for_selector("#waits [data-act=review-stop]")
             await _until(lambda: shown, "the round brought the first one up")
             await page.click("#waits [data-act=review-stop]")
-            await page.wait_for_selector("#waits [data-act=review-round]")
+            await page.wait_for_selector("#waits [data-act=start-all]")
             await _until(lambda: ended, "the desk was told the round ended")
             await page.wait_for_timeout(1700)  # (a refresh: the round doesn't start again by itself)
             banner = await page.inner_text("#waits .waiting")
@@ -319,7 +319,7 @@ def test_stop_ends_the_review_round_and_the_banner_offers_it_again(srv):
     first = jobs["Example Fab"]  # (the one stopped first)
     assert calls == [("POST", f"/api/job/{first}/round", {}), ("POST", "/api/job/0/round_end", {})], calls
     assert shown == [first] and ended == [True]
-    assert "Reviewing" not in banner and "2 applications ready for your Submit" in banner and stops == 0, banner
+    assert "Reviewing" not in banner and "2 to submit wait for you." in banner and stops == 0, banner
     assert a.round_job is None  # (the desk's own start_round and end_round: no round held)
 
 
