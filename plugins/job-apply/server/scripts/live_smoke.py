@@ -2008,6 +2008,30 @@ ASSESSMENT_ANSWERED_WAIT = 1500  # ms for a page's way on to be drawn once it's 
 ASSESSMENT_MARKS_WAIT = 500  # ms between a "most likely" mark and its "least likely" (Circle K's, run 64)
 ASSESSMENT_CLICK_WAIT = 1500  # ms for a page to go on after a click on its answer tile or its way on
 _TAKE_ASSESSMENT = re.compile(r"^(?:take|start|begin|launch|continue)\s+(?:the\s+|your\s+)?assessment\b", re.I)
+# (never the tax credit questionnaire, which asks about the person for a hiring credit: not the test identity's to take)
+_TAX_CREDIT = re.compile(r"tax credit|\bwotc\b|work opportunity", re.I)
+
+
+def _is_take_assessment(text: str) -> bool:
+    """Is this button "Take Assessment" (the test identity's to press), and not a tax credit questionnaire's?"""
+    return bool(_TAKE_ASSESSMENT.match(text.strip())) and not _TAX_CREDIT.search(text)
+
+
+async def _all_page_words(page: Any, data: dict[str, Any]) -> str:
+    """The page's words, every frame's in full (not _PAGE_WORDS_JS's first 5,000 characters: a Tax Credits section can
+    sit low on a long page), with the form reader's headings. A page whose main words can't be read gives "tax credit"
+    (unread: taken as the questionnaire's, so never pressed)."""
+    said = [h for h in data.get("headings") or [] if isinstance(h, str)]
+    main = page.main_frame
+    for frame in [main, *(f for f in page.frames if f is not main)]:
+        try:
+            said.append(await frame.evaluate("() => document.body ? (document.body.innerText || '') : ''"))
+        except Exception:
+            if frame is main:
+                return "tax credit (the page's words couldn't be read)"
+    return "\n".join(said)
+
+
 _ASSESSMENT_ON = re.compile(r"^(?:next|continue|start|begin|get started|let'?s (?:begin|start)|proceed|ok|okay|"
                             r"i agree|agree|accept|i accept|i understand|i'?m ready|ready|"
                             r"(?:start|begin|continue|resume)\s+(?:the\s+)?(?:assessment|test|"
@@ -2177,11 +2201,16 @@ async def _take_assessment(run: Any, steps: list[dict[str, Any]], rec: dict[str,
     while take is None:  # (drawn a moment after the page: looked for again for a few seconds, CI's Windows runner)
         data = await server.inspect_form(include_dropdown_options=False)
         take = next((a for a in data.get("actions") or [] if not a.get("disabled")
-                     and _TAKE_ASSESSMENT.match((a.get("text") or "").strip())), None)
+                     and _is_take_assessment(a.get("text") or "")), None)
         if take is None and time.monotonic() - start > TAKE_BUTTON_WAIT:
             return "no Take Assessment button"
         if take is None:
             await asyncio.sleep(ASSESSMENT_LOOK)
+    # a plain "Take the Assessment" under a Tax Credits heading is the tax credit questionnaire all the same: refused
+    # where the page's own words (every frame's, and its headings) say tax credit, WOTC or work opportunity, or can't be
+    # read. Refused too often only costs the check an assessment; taken once is answers made up about a person
+    if _TAX_CREDIT.search(await _all_page_words(run.page, data)):
+        return "not pressed: the page speaks of a tax credit (never the test identity's to take)"
     ctx = run.page.context
     before = {id(p) for p in ctx.pages}
     out = await server.click(take["id"])  # (the desk's own guard)

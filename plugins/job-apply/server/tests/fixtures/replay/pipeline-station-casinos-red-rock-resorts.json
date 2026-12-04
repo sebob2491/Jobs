@@ -1,0 +1,349 @@
+{
+  "file": "pipeline-station-casinos-red-rock-resorts.html",
+  "address": "https://ejfh.fa.us6.oraclecloud.com/hcmUI/CandidateExperience/en/sites/StationCasinos/job/23880/apply/section/1",
+  "applicant": "the live check's test applicant",
+  "refused": 0,
+  "page": "form",
+  "next": null,
+  "captcha": false,
+  "security_asked": false,
+  "account_and_application": false,
+  "job_search": false,
+  "errors": [],
+  "buttons": [
+    "Back to Job Details",
+    "Address",
+    "Tax Credits",
+    "Apply With",
+    "Resume",
+    "Doctor",
+    "Miss",
+    "Mr.",
+    "Mrs.",
+    "Ms.",
+    "Edit email address",
+    "Remove value for the Country code field.",
+    "Open the drop-down list for Country code.",
+    "Remove value for the Country field.",
+    "Open the drop-down list for Country.",
+    "Remove value for the ZIP Code field.",
+    "Open the drop-down list for ZIP Code.",
+    "Remove value for the City field.",
+    "Open the drop-down list for City.",
+    "Remove value for the State field.",
+    "Open the drop-down list for State.",
+    "Remove value for the County field.",
+    "Open the drop-down list for County.",
+    "REDACTED-resume.pdf",
+    "Remove Resume",
+    "REDACTED-cover-letter.pdf",
+    "Remove Cover Letter",
+    "Add Another Link",
+    "Yes",
+    "No",
+    "Yes",
+    "No",
+    "Yes",
+    "No",
+    "Yes",
+    "No",
+    "All",
+    "Day",
+    "Grave",
+    "Relief",
+    "Swing",
+    "Yes",
+    "No",
+    "Yes",
+    "No",
+    "Yes",
+    "No",
+    "Yes",
+    "No",
+    "Yes",
+    "No",
+    "Add Education",
+    "Add Experience",
+    "Add License",
+    "Add Skill",
+    "Add Language",
+    "No",
+    "Yes",
+    "No",
+    "Yes",
+    "Take Tax Credit Assessment",
+    "Show More",
+    "Submit (greyed out)"
+  ],
+  "dialogs": [],
+  "boxes": [
+    {
+      "label": "Import your profile from resume",
+      "kind": "file",
+      "required": false,
+      "plan": "fill",
+      "rule": "documents.resume",
+      "value": "<documents.resume>"
+    },
+    {
+      "label": "Last Name",
+      "kind": "text",
+      "required": true,
+      "plan": "fill",
+      "rule": "last_name",
+      "value": "<last_name>"
+    },
+    {
+      "label": "First Name",
+      "kind": "text",
+      "required": true,
+      "plan": "fill",
+      "rule": "first_name",
+      "value": "<first_name>"
+    },
+    {
+      "label": "Middle Name",
+      "kind": "text",
+      "required": false,
+      "plan": "ask",
+      "why": "no answer in the profile"
+    },
+    {
+      "label": "Email Address",
+      "kind": "text",
+      "required": false,
+      "plan": "left",
+      "why": "read-only"
+    },
+    {
+      "label": "Phone Number",
+      "kind": "combobox",
+      "required": true,
+      "plan": "left",
+      "why": "shows an answer already"
+    },
+    {
+      "label": "Phone Number",
+      "kind": "text",
+      "required": true,
+      "plan": "fill",
+      "rule": "phone",
+      "value": "<phone>"
+    },
+    {
+      "label": "Country *",
+      "kind": "combobox",
+      "required": true,
+      "plan": "fill",
+      "rule": "country",
+      "value": "<country>"
+    },
+    {
+      "label": "Address Line 1 *",
+      "kind": "combobox",
+      "required": true,
+      "plan": "fill",
+      "rule": "address1",
+      "value": "<address1>"
+    },
+    {
+      "label": "Address Line 2",
+      "kind": "text",
+      "required": false,
+      "plan": "ask",
+      "why": "no answer in the profile"
+    },
+    {
+      "label": "ZIP Code *",
+      "kind": "combobox",
+      "required": true,
+      "plan": "fill",
+      "rule": "postal",
+      "value": "<postal>"
+    },
+    {
+      "label": "City *",
+      "kind": "combobox",
+      "required": true,
+      "plan": "fill",
+      "rule": "city",
+      "value": "<city>"
+    },
+    {
+      "label": "State *",
+      "kind": "combobox",
+      "required": true,
+      "plan": "fill",
+      "rule": "state",
+      "value": "<state>"
+    },
+    {
+      "label": "County *",
+      "kind": "combobox",
+      "required": true,
+      "plan": "fill",
+      "rule": "county",
+      "value": "<county>"
+    },
+    {
+      "label": "Link 1",
+      "kind": "text",
+      "required": false,
+      "plan": "ask",
+      "why": "no answer in the profile"
+    },
+    {
+      "label": "How did you learn about our job opening? If Others, please mention.",
+      "kind": "combobox",
+      "required": true,
+      "plan": "fill",
+      "rule": "how_heard",
+      "value": "<how_heard>"
+    },
+    {
+      "label": "Do you have any scheduling limitations? If yes, please list.",
+      "kind": "textarea",
+      "required": true,
+      "plan": "ask",
+      "why": "no answer in the profile"
+    },
+    {
+      "label": "Please list accommodation you are requesting",
+      "kind": "textarea",
+      "required": true,
+      "plan": "ask",
+      "why": "no answer in the profile"
+    },
+    {
+      "label": "Gender",
+      "kind": "combobox",
+      "required": true,
+      "plan": "fill",
+      "rule": "gender",
+      "value": "<gender>"
+    },
+    {
+      "label": "Veteran Status",
+      "kind": "combobox",
+      "required": false,
+      "plan": "fill",
+      "rule": "veteran",
+      "value": "<veteran>"
+    },
+    {
+      "label": "Full Name (Enter First Name and Last Name)",
+      "kind": "text",
+      "required": true,
+      "plan": "fill",
+      "rule": "full_name",
+      "value": "<full_name>"
+    },
+    {
+      "label": "Title",
+      "kind": "radio_group",
+      "required": false,
+      "plan": "ask",
+      "why": "no answer in the profile"
+    },
+    {
+      "label": "Are you 21 years of age or older?",
+      "kind": "radio_group",
+      "required": true,
+      "plan": "left",
+      "why": "shows an answer already"
+    },
+    {
+      "label": "Do you have authorization to work in the United States?",
+      "kind": "radio_group",
+      "required": true,
+      "plan": "left",
+      "why": "shows an answer already"
+    },
+    {
+      "label": "Do you agree to submit to a pre-employment drug REDACTED and background check?",
+      "kind": "radio_group",
+      "required": true,
+      "plan": "left",
+      "why": "shows an answer already"
+    },
+    {
+      "label": "Have you been employed by Ernst & Young LLP or any of its affiliates (“EY”) in the past 5 years?",
+      "kind": "radio_group",
+      "required": true,
+      "plan": "left",
+      "why": "shows an answer already"
+    },
+    {
+      "label": "Preferred shift?",
+      "kind": "checkbox_group",
+      "required": true,
+      "plan": "ask",
+      "why": "no answer in the profile"
+    },
+    {
+      "label": "Are you willing to work nights and weekends?",
+      "kind": "radio_group",
+      "required": true,
+      "plan": "left",
+      "why": "shows an answer already"
+    },
+    {
+      "label": "Have you previously worked at Station Casinos?",
+      "kind": "radio_group",
+      "required": true,
+      "plan": "left",
+      "why": "shows an answer already"
+    },
+    {
+      "label": "Can you perform the essential functions of this job with or without reasonable accommodation?",
+      "kind": "radio_group",
+      "required": true,
+      "plan": "left",
+      "why": "shows an answer already"
+    },
+    {
+      "label": "Do you have a relative working at Station Casinos?",
+      "kind": "radio_group",
+      "required": true,
+      "plan": "left",
+      "why": "shows an answer already"
+    },
+    {
+      "label": "Are you currently a Station Casinos Team Member? If yes, please go to mysclife.net",
+      "kind": "radio_group",
+      "required": true,
+      "plan": "left",
+      "why": "shows an answer already"
+    },
+    {
+      "label": "Consider Temporary Assignment",
+      "kind": "radio_group",
+      "required": false,
+      "plan": "ask",
+      "why": "no answer in the profile"
+    },
+    {
+      "label": "Consider Part Time Work",
+      "kind": "radio_group",
+      "required": false,
+      "plan": "ask",
+      "why": "no answer in the profile"
+    },
+    {
+      "label": "I agree to receive updates about new job opportunities.",
+      "kind": "checkbox",
+      "required": false,
+      "plan": "ask",
+      "why": "no answer in the profile"
+    },
+    {
+      "label": "I agree to receive marketing communications",
+      "kind": "checkbox",
+      "required": false,
+      "plan": "ask",
+      "why": "no answer in the profile"
+    }
+  ],
+  "agreement": null,
+  "notice": null
+}

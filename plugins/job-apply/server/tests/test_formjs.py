@@ -631,6 +631,132 @@ def test_an_oracle_multi_select_is_read_from_its_pills_and_ticked_once(srv):
         assert after.get("value") == "N/A", after
 
 
+def _shift_pills(srv):
+    run(srv.browser.goto(fixture_url("site/oracle-pills.html")))
+    form = run(srv.browser.inspect(include_dropdown_options=False))
+    return next(f for f in form["fields"] if f["label"] == "Preferred shift?"), form["fields"]
+
+
+def test_oracle_pills_for_several_choices_are_read_as_a_group_to_tick_every_one_that_applies(srv):
+    """Station Casinos' "Preferred shift?" (the nightly of Dec 4): its choices are buttons with a plus icon in a
+    list, the question's label above them with a star. They weren't read, so the question was neither answered nor
+    asked, and Submit stayed greyed. Read as a group of check boxes: its label, required, its five choices, nothing
+    chosen; a single-choice list beside it (role=radio) is a radio group, its chosen pill read as its value."""
+    shift, fields = _shift_pills(srv)
+    assert (shift["kind"], shift["required"], shift["value"]) == ("checkbox_group", True, []), shift
+    assert shift["options"] == ["All", "Day", "Grave", "Relief", "Swing"], shift
+    weekends = next(f for f in fields if f["label"] == "Willing to work weekends?")
+    assert (weekends["kind"], weekends["value"]) == ("radio_group", "No"), weekends
+    tab = run(srv.browser.page())
+    for name in ("Day", "Swing"):
+        run(tab.get_by_role("button", name=name).click())
+    after = next(f for f in run(srv.browser.inspect(include_dropdown_options=False))["fields"]
+                 if f["label"] == "Preferred shift?")
+    assert after["value"] == ["Day", "Swing"], after
+
+
+def test_filling_oracle_pills_presses_each_chosen_one_once_and_never_one_already_chosen(srv):
+    """Pressing a pill chosen already unchooses it: the pills asked for are pressed only where they aren't chosen, and
+    read back."""
+    shift, _ = _shift_pills(srv)
+    tab = run(srv.browser.page())
+    run(tab.get_by_role("button", name="Grave").click())
+    run(tab.evaluate("() => { window.presses = []; }"))
+    for _ in range(2):  # (given again, a second try or pass: still chosen, not pressed again)
+        done = run(srv.browser.fill([{"id": shift["id"], "value": ["Grave", "Day"]}]))
+        assert all(r["ok"] for r in done), done
+    assert run(tab.evaluate("() => window.presses")) == ["Day"]
+    after = next(f for f in run(srv.browser.inspect(include_dropdown_options=False))["fields"]
+                 if f["label"] == "Preferred shift?")
+    assert sorted(after["value"]) == ["Day", "Grave"], after
+
+
+def test_filling_a_single_choice_oracle_pill_takes_it_where_the_page_marks_it_by_class_only(srv):
+    _, fields = _shift_pills(srv)
+    weekends = next(f for f in fields if f["label"] == "Willing to work weekends?")
+    done = run(srv.browser.fill([{"id": weekends["id"], "value": "Yes"}]))
+    assert all(r["ok"] for r in done), done
+    after = next(f for f in run(srv.browser.inspect(include_dropdown_options=False))["fields"]
+                 if f["label"] == "Willing to work weekends?")
+    assert after["value"] == "Yes", after
+
+
+def _pill(name: str, cls: str = "", attrs: str = "", icon: str = "") -> str:
+    return (f'<li role="listitem"><button type="button" class="cx-select-pill-section {cls}" {attrs}>'
+            f'<span class="cx-select-pill-name">{name}</span>{icon}</button></li>')
+
+
+_UNCHOSEN_PILLS = {
+    "Svg plus": _pill("Svg plus", icon='<svg class="icon-plus"><path d="M0 0"/></svg>'),
+    "Info": _pill("Info", icon='<span class="cx-select-pill__info-icon"></span>'),
+    "Chevron": _pill("Chevron", icon='<i class="chevron-icon"></i>'),
+    "Pressed false": _pill("Pressed false", attrs='aria-pressed="false"',
+                           icon='<span class="cx-select-pill__check-icon"></span>'),
+    "Active": _pill("Active", cls="cx-select-pill-section--active",
+                    icon='<span class="cx-select-pill__plus-icon"></span>'),
+    "Checkbox icon": _pill("Checkbox icon", icon='<span class="checkbox-icon closest-icon"></span>'),
+    "Plain": _pill("Plain"),
+}
+_CHOSEN_PILLS = {
+    "Selected": _pill("Selected", cls="cx-select-pill-section--selected",
+                      icon='<span class="cx-select-pill__plus-icon"></span>'),
+    "Pressed true": _pill("Pressed true", attrs='aria-pressed="true"'),
+    "Check icon": _pill("Check icon", icon='<span class="cx-select-pill__check-icon"></span>'),
+    "Svg close": _pill("Svg close", icon='<svg class="iconClose"><path d="M0 0"/></svg>'),
+}
+
+
+def test_an_oracle_pill_is_read_chosen_only_by_a_sure_mark(srv, tmp_path):
+    """A pill read as chosen when it isn't is neither answered nor asked, and the browser never presses it (the
+    review of the pills' commit): an SVG plus icon (its className no string), an info or chevron icon, aria-pressed
+    "false" with any icon, a --active class (focus or hover), a class that only holds "checkbox" or "closest": none is
+    chosen. A --selected class, aria-pressed "true", or an icon that says check (or close, SVG too) is."""
+    from job_apply.formjs import CHOICE_ON_JS
+
+    pills = "".join(list(_UNCHOSEN_PILLS.values()) + list(_CHOSEN_PILLS.values()))
+    got = fields_of(srv, tmp_path, '<label>Which apply?</label><ul role="list" aria-label="Which apply?" '
+                                   f'class="cx-select-pills-container">{pills}</ul>')
+    group = next(f for f in got if f["label"] == "Which apply?")
+    assert group["kind"] == "checkbox_group", group
+    assert sorted(group["value"]) == sorted(_CHOSEN_PILLS), group
+    tab = run(srv.browser.page())
+    on = {name: run(tab.get_by_role("button", name=name, exact=True).evaluate(CHOICE_ON_JS))
+          for name in list(_UNCHOSEN_PILLS) + list(_CHOSEN_PILLS)}
+    assert on == {**{n: False for n in _UNCHOSEN_PILLS}, **{n: True for n in _CHOSEN_PILLS}}, on
+
+
+def test_a_single_choice_oracle_pill_marked_false_is_not_chosen_whatever_its_class(srv, tmp_path):
+    """role=radio with aria-checked "false" beside a --selected class: the page's own word wins, not chosen."""
+    radios = ('<label>Willing?</label><ul aria-label="Willing?" class="cx-select-pills-container" role="radiogroup">'
+              '<li><button type="button" role="radio" aria-checked="false" '
+              'class="cx-select-pill-section cx-select-pill-section--selected">Yes</button></li>'
+              '<li><button type="button" role="radio" aria-checked="false" class="cx-select-pill-section">No</button>'
+              '</li></ul>')
+    got = next(f for f in fields_of(srv, tmp_path, radios) if f["label"] == "Willing?")
+    assert (got["kind"], got["value"]) == ("radio_group", ""), got
+
+
+def test_a_list_of_one_oracle_pill_is_still_its_question_with_one_choice(srv, tmp_path):
+    """A pill list with a single pill ("Preferred shift?" offering only "Day") stays the question's group (its label
+    the list's, its choice the pill), never read as a lone check box named after the pill."""
+    got = fields_of(srv, tmp_path, '<label>Preferred shift?</label><ul role="list" aria-label="Preferred shift?" '
+                                   f'class="cx-select-pills-container">{_pill("Day")}</ul>')
+    assert [(f["kind"], f["label"], f.get("options"), f["value"]) for f in got] \
+        == [("checkbox_group", "Preferred shift?", ["Day"], [])], got
+
+
+def test_a_single_choice_oracle_pill_chosen_by_its_class_alone_is_never_pressed_again(srv):
+    """Playwright reads a role=radio pill with no aria-checked as unchecked, and would press it: _set_checked leaves a
+    pill already as wanted alone (a press could unchoose it)."""
+    _, fields = _shift_pills(srv)
+    weekends = next(f for f in fields if f["label"] == "Willing to work weekends?")
+    tab = run(srv.browser.page())
+    run(tab.evaluate("() => { window.presses = []; }"))
+    done = run(srv.browser.fill([{"id": weekends["id"], "value": "No"}]))
+    assert all(r["ok"] for r in done), done
+    assert run(tab.evaluate("() => window.presses")) == []
+
+
 @pytest.mark.parametrize("query", ["?refuse", "?rowonly"])
 def test_an_oracle_multi_select_that_wont_take_a_pick_says_so(srv, query):
     """A pick the box doesn't take (no pill after the click) is said, for the person to tick it, never taken for an

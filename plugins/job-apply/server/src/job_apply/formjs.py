@@ -83,6 +83,30 @@ OPEN_DIALOGS_JS = r"""
   };
 """
 
+# Oracle's pills ("cx-select-pill-section" buttons: a question's choices drawn as buttons): whether one is chosen. An
+# aria-pressed or aria-checked of "false" says not chosen, whatever else; "true" says chosen. Else a class ending in
+# "--selected", "--checked" or "--chosen" (every Oracle page we hold marks a chosen pill so; never "--active", which is
+# often focus or hover), else an icon whose class names a check, tick, remove or close (word by word, so "checkbox"
+# isn't one). A plus, info, chevron or unknown icon says nothing: a pill read as chosen is neither answered nor asked,
+# and never pressed. Put into EXTRACT_JS, and CHOICE_ON_JS for the browser's read-back.
+PILL_ON_JS = r"""
+  const pillOn = (m) => {
+    if (!m.classList || !m.classList.contains('cx-select-pill-section')) return false;
+    const said = ['aria-pressed', 'aria-checked'].map((a) => (m.getAttribute(a) || '').trim().toLowerCase());
+    if (said.includes('false')) return false;
+    if (said.includes('true')) return true;
+    if ([...m.classList].some((c) => /--(?:selected|checked|chosen)$/i.test(c))) return true;
+    // (an icon's class read as an attribute: an SVG's className isn't a string)
+    const words = (el) => (el.getAttribute('class') || '').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase()
+      .split(/[^a-z0-9]+/);
+    return [...m.querySelectorAll('[class]')].some((i) => {
+      const w = words(i);
+      const icon = i.tagName.toLowerCase() === 'svg' || w.some((x) => /^(?:icon|ico|glyph)$|icon$/.test(x));
+      return icon && w.some((x) => /^(?:check|checked|checkmark|tick|ticked|remove|close)$/.test(x));
+    });
+  };
+"""
+
 EXTRACT_JS = r"""
 (prefix) => {
   const W = window;
@@ -517,7 +541,9 @@ EXTRACT_JS = r"""
   // (and a jQuery UI selectmenu's button, a span standing in for its hidden select: BrassRing's security questions,
   // run 67, never read, so the desk could only leave them to the person)
   const sel = 'input, textarea, select, button[aria-haspopup="listbox"], [role="button"][aria-haspopup="listbox"], '
-    + '[role="combobox"], [role="radio"], [role="checkbox"], [role="switch"]';
+    + '[role="combobox"], [role="radio"], [role="checkbox"], [role="switch"], '
+    + '.cx-select-pills-container button.cx-select-pill-section';  // (Oracle's pills: a choice each)
+  /*PILL_ON*/
   for (const el of document.querySelectorAll(sel)) {
     if (seen.has(el)) continue;
     seen.add(el);
@@ -527,7 +553,8 @@ EXTRACT_JS = r"""
     if (tagName === 'input' && ['hidden', 'submit', 'button', 'image', 'reset'].includes(type)) continue;
     // ARIA 1.1 combobox wrappers contain the real input; skip the wrapper.
     if (role === 'combobox' && tagName !== 'input' && el.querySelector('input')) continue;
-    const isChoice = type === 'radio' || type === 'checkbox' || role === 'radio' || role === 'checkbox' || role === 'switch';
+    const pill = tagName === 'button' && !!el.closest('.cx-select-pills-container') && el.classList.contains('cx-select-pill-section');
+    const isChoice = type === 'radio' || type === 'checkbox' || role === 'radio' || role === 'checkbox' || role === 'switch' || pill;
     const shown = visible(el) || (isChoice && visible(labelEl(el))) || type === 'file';
     if (!shown) continue;
     const hiddenBy = el.closest('[aria-hidden="true"]');
@@ -541,6 +568,9 @@ EXTRACT_JS = r"""
     if (isChoice) {
       const isRadio = type === 'radio' || role === 'radio';
       let container = el.closest('fieldset, [role="radiogroup"], [role="group"]');
+      // (Oracle's pills with no radio role: several may be chosen, so a group to tick every one that applies; its
+      // question is the list's aria-label, its choices that list's buttons)
+      if (pill && !isRadio) container = el.closest('.cx-select-pills-container');
       if (!container && isRadio && !el.name) {
         // ARIA radios with no name and no group: one question's options share a wrapper
         for (let n = el.parentElement, d = 0; n && d < 3 && !container; n = n.parentElement, d++) {
@@ -767,8 +797,8 @@ EXTRACT_JS = r"""
 
   for (const g of groups.values()) {
     const first = g.members[0];
-    const checkedOf = (m) => m.checked === true || m.getAttribute('aria-checked') === 'true';
-    if (!g.isRadio && g.members.length === 1) {
+    const checkedOf = (m) => m.checked === true || m.getAttribute('aria-checked') === 'true' || pillOn(m);
+    if (!g.isRadio && g.members.length === 1 && !g.members[0].classList.contains('cx-select-pill-section')) {
       let label = optionLabel(first);
       // "I have a preferred name" [x] Yes: the question is beside the box, not its label
       if (!label || /^(yes|no|y|true|i agree|agree|i accept|accept)$/i.test(label)) {
@@ -1249,7 +1279,7 @@ EXTRACT_JS = r"""
            headings, dialogs, ...(busy ? { busy: true } : {}),
            ...(empty ? { empty_frame: true } : {}) };
 }
-""".replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS).replace("/*OPEN_DIALOGS*/", OPEN_DIALOGS_JS)
+""".replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS).replace("/*OPEN_DIALOGS*/", OPEN_DIALOGS_JS).replace("/*PILL_ON*/", PILL_ON_JS)
 
 # Is a dialog open over the page that the box with this id isn't in (OPEN_DIALOGS_JS)? Its heading
 # (or "a dialog"), else null. Nothing is filled behind one. A cookie banner has its own rule.
@@ -1265,11 +1295,20 @@ NOTICE_OVER_JS = r"""
 # Fallback for custom-styled radios/checkboxes whose input is display:none.
 CLICK_CHOICE_JS = r"""
 (el) => {
+  /*PILL_ON*/
   const l = (el.labels && el.labels[0]) || el.closest('label');
   (l || el).click();
-  return el.checked === true || el.getAttribute('aria-checked') === 'true';
+  return el.checked === true || el.getAttribute('aria-checked') === 'true' || pillOn(el);
 }
-"""
+""".replace("/*PILL_ON*/", PILL_ON_JS)
+
+# Whether a check box, radio or Oracle pill is on now (the browser's read-back after it presses one)
+CHOICE_ON_JS = r"""
+(el) => {
+  /*PILL_ON*/
+  return el.checked === true || el.getAttribute('aria-checked') === 'true' || pillOn(el);
+}
+""".replace("/*PILL_ON*/", PILL_ON_JS)
 
 VISIBLE_TEXT_JS = r"""
 () => (document.body ? document.body.innerText : '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()

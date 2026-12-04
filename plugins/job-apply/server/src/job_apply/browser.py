@@ -42,7 +42,7 @@ from .browser_dates import DatesMixin
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin
 from .browser_uploads import UploadsMixin
-from .formjs import (CHALLENGE_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
+from .formjs import (CHALLENGE_JS, CHOICE_ON_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
                      LOST_BOXES_JS, NOTICE_OVER_JS, PEEK_JS, QUIET_JS, TOUCH_MARK_JS, TOUCHED_JS, TWIN_TICKED_JS,
                      VISIBLE_TEXT_JS, WORKDAY_PROMPT_JS)
 
@@ -1970,12 +1970,17 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         return "filled"
 
     async def _set_checked(self, loc: Locator, want: bool) -> None:
+        # (an Oracle pill is a plain button: never pressed when it is already as wanted, for a press would unchoose it)
+        with contextlib.suppress(PlaywrightError, PlaywrightTimeout):
+            if await loc.evaluate("el => el.classList.contains('cx-select-pill-section')", timeout=1500) \
+                    and await loc.evaluate(CHOICE_ON_JS, timeout=1500) == want:
+                return
         try:
             await loc.set_checked(want, timeout=3000)
             return
         except (PlaywrightError, PlaywrightTimeout):
             pass
-        state = "el => el.checked === true || el.getAttribute('aria-checked') === 'true'"
+        state = CHOICE_ON_JS
         if await loc.evaluate(state) != want:
             await loc.evaluate(CLICK_CHOICE_JS)
             await loc.page.wait_for_timeout(200)

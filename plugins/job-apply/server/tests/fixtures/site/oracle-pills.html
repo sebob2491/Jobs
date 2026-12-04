@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Application Questions - Example Casino Careers</title>
+<style>
+  body { font-family: sans-serif; margin: 24px; }
+  .input-row { margin: 16px 0; }
+  .cx-select-pills-container { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; }
+  .cx-select-pill-section { border: 1px solid #36c; border-radius: 16px; padding: 4px 12px; background: #fff; }
+  .cx-select-pill-section--selected { background: #cde; }
+  .cx-select-pill__plus-icon::before { content: "+"; margin-left: 6px; }
+  .cx-select-pill__check-icon::before { content: "\2713"; margin-left: 6px; }
+</style>
+</head>
+<body>
+<!-- Oracle Recruiting Cloud's pills, made by hand after the live page of an application (Example Casino): "Preferred
+     shift?" is a multi-select (buttons in a role=list, a plus icon that becomes a check once a pill is chosen; the
+     chosen one has the --selected class); "Willing to work weekends?" is a single choice (role=radio). A press on a
+     pill chosen already unchooses it. window.presses counts the presses. -->
+<form onsubmit="return false">
+  <h2>Application Questions</h2>
+  <div class="input-row">
+    <label class="input-row__label input-row__label--required"><span class="input-row__linebreak">Preferred shift?</span>
+      <span aria-hidden="true" class="input-row__label--required-star"></span></label>
+    <div class="input-row__control-container input-row--multiselect cx-multi-select-pills" data-qa="300001">
+      <div><ul role="list" aria-label="Preferred shift?" class="cx-select-pills-container" id="shift">
+        <li role="listitem"><button type="button" aria-disabled="false" class="cx-select-pill-section"><span class="cx-select-pill-name"> All</span><span class="cx-select-pill__plus-icon"></span></button></li>
+        <li role="listitem"><button type="button" aria-disabled="false" class="cx-select-pill-section"><span class="cx-select-pill-name"> Day</span><span class="cx-select-pill__plus-icon"></span></button></li>
+        <li role="listitem"><button type="button" aria-disabled="false" class="cx-select-pill-section"><span class="cx-select-pill-name"> Grave</span><span class="cx-select-pill__plus-icon"></span></button></li>
+        <li role="listitem"><button type="button" aria-disabled="false" class="cx-select-pill-section"><span class="cx-select-pill-name"> Relief</span><span class="cx-select-pill__plus-icon"></span></button></li>
+        <li role="listitem"><button type="button" aria-disabled="false" class="cx-select-pill-section"><span class="cx-select-pill-name"> Swing</span><span class="cx-select-pill__plus-icon"></span></button></li>
+      </ul></div>
+    </div>
+  </div>
+  <div class="input-row">
+    <label class="input-row__label"><span class="input-row__linebreak">Willing to work weekends?</span></label>
+    <div class="input-row__control-container cx-select-pills">
+      <ul aria-label="Willing to work weekends?" class="cx-select-pills-container" role="radiogroup" id="weekends">
+        <li role="presentation"><button type="button" class="cx-select-pill-section" role="radio"><span class="cx-select-pill-name"> Yes</span></button></li>
+        <li role="presentation"><button type="button" class="cx-select-pill-section cx-select-pill-section--selected" role="radio"><span class="cx-select-pill-name"> No</span></button></li>
+      </ul>
+    </div>
+  </div>
+</form>
+<script>
+  window.presses = [];
+  document.querySelectorAll('#shift button').forEach((b) => b.addEventListener('click', () => {
+    window.presses.push(b.textContent.trim());
+    const on = b.classList.toggle('cx-select-pill-section--selected');
+    const icon = b.querySelector('span:last-child');
+    icon.className = on ? 'cx-select-pill__check-icon' : 'cx-select-pill__plus-icon';
+  }));
+  document.querySelectorAll('#weekends button').forEach((b) => b.addEventListener('click', () => {
+    window.presses.push(b.textContent.trim());
+    document.querySelectorAll('#weekends button').forEach((o) => o.classList.toggle('cx-select-pill-section--selected', o === b));
+  }));
+</script>
+</body>
+</html>

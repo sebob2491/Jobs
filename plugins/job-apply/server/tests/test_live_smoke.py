@@ -301,3 +301,85 @@ def test_the_live_checks_answer_for_a_phone_number_asked_in_words_is_the_fake_ap
     got = json.loads(next(line for line in out.stdout.splitlines() if line.startswith("RESULT "))[7:])
     assert re.fullmatch(r"\d{3}-\d{3}-\d{4}", got[0][0]), got
     assert [g[0] for g in got[1:]] == ["0", "0"], got
+
+
+RUN_TAKE = """
+import json, sys
+sys.path.insert(0, "scripts")
+import live_smoke
+print("RESULT " + json.dumps([live_smoke._is_take_assessment(t) for t in json.loads(sys.argv[1])]))
+"""
+
+
+def test_the_test_identity_takes_an_assessment_but_never_a_tax_credit_questionnaire():
+    """A tax credit questionnaire asks about the person for a hiring credit (Station Casinos' "Take Tax Credit
+    Assessment", Dec 4): not the test identity's to take with random answers, whatever its tail says."""
+    texts = ["Take Assessment", "Take the assessment", "Start Assessment", "Take Tax Credit Assessment",
+             "Take Assessment for the Work Opportunity Tax Credit", "Take WOTC Assessment"]
+    out = subprocess.run([sys.executable, "-c", RUN_TAKE, json.dumps(texts)], cwd=SERVER, capture_output=True,
+                         text=True, encoding="utf-8", timeout=120)
+    line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
+    assert line, out.stdout[-2000:] + out.stderr[-3000:]
+    assert json.loads(line[len("RESULT "):]) == [True, True, True, False, False, False]
+
+
+RUN_TAKE_PAGE = """
+import asyncio, json, sys
+from types import SimpleNamespace
+sys.path.insert(0, "scripts")
+import live_smoke
+
+class Frame:
+    def __init__(self, words):
+        self.words = words
+
+    async def evaluate(self, js):
+        if self.words is None:
+            raise RuntimeError("gone")
+        return self.words
+
+async def take(words, heading=""):
+    pressed = []
+
+    async def inspect_form(**_):
+        return {"actions": [{"id": "t1", "text": "Take the Assessment"}], "headings": [heading] if heading else []}
+
+    async def click(id_):
+        pressed.append(id_)
+        return {"clicked": False, "blocked": "stub"}
+
+    live_smoke.server.inspect_form, live_smoke.server.click = inspect_form, click
+    live_smoke.server.browser = SimpleNamespace(use_tab=lambda page: None)
+    frames = [Frame(w) for w in words]
+    page = SimpleNamespace(url="https://jobs.example.com/apply", main_frame=frames[0], frames=frames,
+                           context=SimpleNamespace(pages=[]))
+    run = SimpleNamespace(page=page, url="https://jobs.example.com/apply")
+    end = await live_smoke._take_assessment(run, [], {})
+    return [end, pressed]
+
+async def main():
+    plain = "Application Questions\\n" + "x " * 4000 + "\\nSkills\\nTake the Assessment"
+    return {"plain": await take([plain]),
+            "tax": await take(["Apply\\n" + "x " * 4000 + "\\nTax Credits\\nTo be considered, take the assessment."]),
+            "frame": await take([plain, "Work Opportunity questionnaire"]),
+            "heading": await take([plain], heading="WOTC"),
+            "unread": await take([None])}
+
+print("RESULT " + json.dumps(asyncio.run(main())))
+"""
+
+
+def test_the_test_identity_never_presses_a_plain_take_the_assessment_on_a_tax_credits_page():
+    """A plain "Take the Assessment" under a Tax Credits heading (the review of the pills' commit) is the tax credit
+    questionnaire all the same: the test identity never presses it where the page's words (past its first 5,000
+    characters, in any frame, or its headings) say tax credit, WOTC or work opportunity, nor where its words can't be
+    read; a page that says none of them still has it pressed."""
+    out = subprocess.run([sys.executable, "-c", RUN_TAKE_PAGE], cwd=SERVER, capture_output=True, text=True,
+                         encoding="utf-8", timeout=120)
+    line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
+    assert line, out.stdout[-2000:] + out.stderr[-3000:]
+    got = json.loads(line[len("RESULT "):])
+    assert got["plain"] == ["Take Assessment wasn't pressed: stub", ["t1"]], got
+    for case in ("tax", "frame", "heading", "unread"):
+        end, pressed = got[case]
+        assert pressed == [] and "tax credit" in end, (case, got[case])
