@@ -1717,6 +1717,9 @@ def test_go_on_takes_no_press_meant_for_the_last_bot_checks_next(srv, job_apply_
                 # (a double press at a person's pace: the second as the hand-over line has come up)
                 await page.mouse.click(spot["x"], spot["y"])
                 await page.wait_for_selector("#waits [data-act=start-go-on]")
+                # (the second lands on Go on, wherever this machine's fonts draw it: at the desk's own it is drawn
+                # where Next was)
+                spot = await page.evaluate(_BOX, "#waits [data-act=start-go-on]")
                 under = await page.evaluate(_AT, [spot["x"], spot["y"]])
                 await page.mouse.click(spot["x"], spot["y"], click_count=2)
                 await page.wait_for_timeout(1500)
