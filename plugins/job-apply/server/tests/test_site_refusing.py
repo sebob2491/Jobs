@@ -545,6 +545,11 @@ def test_a_page_that_came_with_403_or_429_is_never_tried_again_whatever_it_says(
     else:
         assert not r.retry_at and r.no_retry and not r.site_gave_up, (r.reason, r.log)
         assert any(f"HTTP {status}" in line for line in r.log), r.log
+    # (a limit is said on the card, in place of "leave it for a while": Workday's 429s, the live check of Dec 4)
+    assert (pipeline._LIMITED_SAYS in r.reason) == (status == 429), r.reason
+    if status == 429:
+        assert r.reason == ("Example Fab's site says \u201cSomething went wrong. Please try again later.\u201d "
+                            + pipeline._LIMITED_SAYS), r.reason
 
 
 @pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
@@ -576,8 +581,26 @@ def test_a_429_on_a_call_the_page_makes_to_its_own_site_is_a_limit(srv, monkeypa
     assert r.code == "try_later", (r.code, r.reason)
     if api == 429:
         assert not r.retry_at and r.no_retry and any("HTTP 429" in line for line in r.log), (r.reason, r.log)
+        assert r.reason.endswith(pipeline._LIMITED_SAYS) and "for a while" not in r.reason, r.reason
     else:
         assert r.retry_at and not r.no_retry, r.log
+        assert pipeline._LIMITED_SAYS not in r.reason, r.reason
+
+
+def test_a_limit_is_said_in_place_of_reload_it_and_never_twice():
+    """Arizona State University's and Taylor Morrison's Workday (the live check of Dec 4): the site answered "too many
+    requests" and the card still said to reload the page, which gets the same. The limit is said in place of that; a
+    card whose own words already say it stays as it is."""
+    says = pipeline._limited_says
+    loading = ("Example Fab's page didn't finish loading: the application never came up between the site's header and "
+               "footer, after a wait and a reload, so there's no way on yet. ")
+    assert says(loading + pipeline._RELOAD_IT) == loading + pipeline._LIMITED_SAYS
+    assert says("Example Fab's site says \u201cTry again later.\u201d" + pipeline._LEAVE_IT) == (
+        "Example Fab's site says \u201cTry again later.\u201d " + pipeline._LIMITED_SAYS)
+    assert says("Example Fab's site had an error.") == "Example Fab's site had an error. " + pipeline._LIMITED_SAYS
+    own = "Example Fab's site says \u201c429 Too Many Requests\u201d" + pipeline._LEAVE_IT
+    assert says(own) == own and says(says(loading + pipeline._RELOAD_IT)) == loading + pipeline._LIMITED_SAYS
+    assert "reload right away" in pipeline._LIMITED_SAYS and "HTTP" not in pipeline._LIMITED_SAYS
 
 
 def _waiting(srv, a, i, company="Example Fab", **more):
