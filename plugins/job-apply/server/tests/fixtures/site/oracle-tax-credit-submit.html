@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply - Example Casino Careers</title>
+<style>
+  .cx-select-pills-container { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; }
+  .cx-select-pill-section--selected { background: #cde; }
+</style></head>
+<body>
+<!-- like Station Casinos' one-page application (Oracle Recruiting Cloud, the nightly of Dec 4), made up: a resume
+     already attached (its file name and a "Remove Resume" button), "Preferred shift?" drawn as pills (only with
+     ?pills), the page's own error (only with ?said), a Tax Credits section whose assessment is taken on a partner's
+     site, and a Submit greyed out until the pills are chosen (?pills) or for ever (the assessment is the person's). -->
+<h1>Cafe Cook</h1>
+<form onsubmit="return false">
+  <h2>Resume</h2>
+  <button type="button" class="attachment-upload-button__download">example-resume.pdf</button>
+  <button type="button" class="attachment-upload-button__bottom-button">Remove Resume</button>
+  <input type="file" id="import" aria-label="Import your profile from resume">
+  <div id="shift-row" hidden>
+    <div class="input-row">
+      <label class="input-row__label input-row__label--required"><span>Preferred shift?</span></label>
+      <div class="input-row__control-container input-row--multiselect cx-multi-select-pills">
+        <ul role="list" aria-label="Preferred shift?" class="cx-select-pills-container" id="shift">
+          <li role="listitem"><button type="button" class="cx-select-pill-section"><span class="cx-select-pill-name"> Day</span><span class="cx-select-pill__plus-icon"></span></button></li>
+          <li role="listitem"><button type="button" class="cx-select-pill-section"><span class="cx-select-pill-name"> Grave</span><span class="cx-select-pill__plus-icon"></span></button></li>
+          <li role="listitem"><button type="button" class="cx-select-pill-section"><span class="cx-select-pill-name"> Swing</span><span class="cx-select-pill__plus-icon"></span></button></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+  <div id="said" role="alert" class="error" hidden>Your application is missing something!</div>
+  <h2>Tax Credits</h2>
+  <p>To be considered for this job, you need to take a tax credit assessment on a partner's site. When you're done,
+     you'll be able to submit your job application.</p>
+  <button type="button" id="tax">Take Tax Credit Assessment</button>
+  <button type="submit" id="submit" disabled>Submit</button>
+</form>
+<script>
+  if (location.search.includes('pills')) document.getElementById('shift-row').hidden = false;
+  if (location.search.includes('said')) document.getElementById('said').hidden = false;
+  document.querySelectorAll('#shift button').forEach((b) => b.addEventListener('click', () => {
+    b.classList.toggle('cx-select-pill-section--selected');
+    b.querySelector('span:last-child').className = b.classList.contains('cx-select-pill-section--selected')
+      ? 'cx-select-pill__check-icon' : 'cx-select-pill__plus-icon';
+  }));
+</script>
+</body>
+</html>

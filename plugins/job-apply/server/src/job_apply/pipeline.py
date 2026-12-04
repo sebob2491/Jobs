@@ -6279,6 +6279,17 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         if greyed:
             said = "; ".join(e for e in data.get("errors") or [] if _errorish(e))[:300] \
                 or _unanswered(data)
+            form = _screening_button(data)
+            if form and not said:
+                # a greyed Submit whose page says why (Station Casinos' Oracle: "you need to take a tax credit
+                # assessment on a partner's site"), nothing else left: the screening
+                await self._screening_pause(run, data, form)
+                return _Then.STOP
+            # (where a box is also left, it is named first, and the screening said beside it: both are true)
+            if form:
+                said = said.rstrip()  # (the page's own "...!" or "...?" kept as it ends, never "!.")
+                said = (said if said.endswith((".", "!", "?")) else said.rstrip(" .") + ".") \
+                    + f" It also wants its tax credit screening (its \u201c{form}\u201d), which only you can fill in."
             self._pause(run, "stuck", f"\u201c{greyed[0]['text']}\u201d is greyed out, so the site still "
                         "wants something" + (f": {said}" if said else ".") +
                         " Fix it in the desk's browser window, then press Carry on.", code="button_greyed")
@@ -6942,14 +6953,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             if form or _SCREENING_SAID.search(" ".join(problems)):
                 # (a step waiting on a questionnaire about the applicant; what else the page says, said too:
                 # the review's)
-                await self._bring_forward(run, ("screening", data))
                 also = "; ".join(p for p in problems if not _SCREENING_SAID.search(p))[:240].rstrip(" .")
-                self._pause(run, "stuck", f"{_cap(_site(run, data))} wants its tax credit screening filled in "
-                            "before the application goes on" + (f" (its \u201c{form}\u201d)" if form else "")
-                            + ": questions about you that only you can answer. Fill it "
-                            "in in the desk's browser window" + (f" (the page also says: {also})" if also else "")
-                            + ", then press Carry on.", code="screening")
-                self._watch(run, data)
+                await self._screening_pause(run, data, form, also)
                 return _Then.STOP
             errors = "; ".join(problems)[:300].rstrip(" .")
             stuck = "The page didn't move on" + (f": {errors}." if errors else ".") \
@@ -7171,6 +7176,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 box = {**box, "words_above": above}  # (what it agrees to, kept with the agreement: Run.agreed)
             kept.append(box)
         return kept
+
+    async def _screening_pause(self, run: Run, data: dict[str, Any], form: str, also: str = "") -> None:
+        """A step waiting on a tax credit screening questionnaire about the applicant: theirs to fill in."""
+        await self._bring_forward(run, ("screening", data))
+        self._pause(run, "stuck", f"{_cap(_site(run, data))} wants its tax credit screening filled in "
+                    "before the application goes on" + (f" (its \u201c{form}\u201d)" if form else "")
+                    + ": questions about you that only you can answer. Fill it "
+                    "in in the desk's browser window" + (f" (the page also says: {also})" if also else "")
+                    + ", then press Carry on.", code="screening")
+        self._watch(run, data)
 
     async def _assessment_pause(self, run: Run, data: dict[str, Any], button: str) -> None:
         """A step that won't go on until the applicant takes the employer's assessment: theirs to take."""
@@ -9133,17 +9148,42 @@ def _account_made_says(site: str, terms: bool, password: bool = True, password_s
             + _manage_hint())
 
 
-def _unanswered(data: dict[str, Any]) -> str:
-    """What a page whose Next is greyed out, and that says nothing itself, still waits on: its
-    required boxes still empty, by name ("I Agree", which is the person's), or else a file."""
+# A resume's own name: a "Remove Resume" button's, or a file box's label ("Resume/CV", "Upload your resume")
+_RESUME = r"(?:r[eé]sum[eé]|cv|curriculum vitae)s?"
+_RESUME_REMOVE = re.compile(rf"^remove\s+(?:the\s+|your\s+|my\s+)?{_RESUME}$", re.I)
+_RESUME_NAMED = re.compile(rf"\b{_RESUME}\b", re.I)
+
+
+def _resume_on_page(data: dict[str, Any]) -> bool:
+    """Does the page show a resume attached: a "Remove Resume" (or "Remove CV") button beside its file name (Oracle's,
+    where the box at the top of the page for importing a profile from a resume stays empty), or a file box whose own
+    label names a resume or CV holding one? Only a resume's own sign: a cover letter or another file attached says
+    nothing of the resume (the review of the pills' commit). Read off the page itself, so it holds for a file the desk
+    sent on this page, one sent in an earlier pass and one the person attached; what the desk did (run.did) says
+    nothing of a file the page has since dropped."""
+    return any(f.get("kind") == "file" and not is_empty_value(f.get("value"))
+               and _RESUME_NAMED.search(clean_label(f.get("label") or "")) for f in data.get("fields") or []) \
+        or any(_RESUME_REMOVE.match(final_text(a.get("text") or "").strip()) for a in data.get("actions") or [])
+
+
+def _left_boxes(data: dict[str, Any]) -> list[str]:
+    """The required boxes still empty, by name (a file box isn't one: _unanswered's last resort)."""
     fields = [f for f in data.get("fields") or [] if not f.get("disabled") and is_empty_value(f.get("value"))]
     left = [clean_label(f["label"]) for f in fields if f.get("required") and f.get("label") and f.get("kind") != "file"]
-    left = [label if len(label) <= 80 else label[:77].rsplit(" ", 1)[0] + "\u2026" for label in left if label]
+    return [label if len(label) <= 80 else label[:77].rsplit(" ", 1)[0] + "\u2026" for label in left if label]
+
+
+def _unanswered(data: dict[str, Any]) -> str:
+    """What a page whose Next is greyed out, and that says nothing itself, still waits on: its
+    required boxes still empty, by name ("I Agree", which is the person's), or else a file (never where
+    the page shows a resume attached)."""
+    left = _left_boxes(data)
     if left:
         names = ", ".join(f"\u201c{label}\u201d" for label in left[:3]) + (" and more" if len(left) > 3 else "")
         return names + (" isn't answered." if len(left) == 1 else " aren't answered.")
     # Phoenix Children's waits on a resume, its box not marked required
-    if any(f.get("kind") == "file" for f in fields):
+    if any(f.get("kind") == "file" and not f.get("disabled") and is_empty_value(f.get("value"))
+           for f in data.get("fields") or []) and not _resume_on_page(data):
         return "nothing is attached yet (your resume, say)."
     return ""
 
@@ -9205,11 +9245,12 @@ _ASSESSMENT = re.compile(r"^(?:take|start|begin|launch|complete|go to)\s+(?:the\
 
 # A step's link to a questionnaire about the applicant for a hiring tax credit (Kforce's Taleo, live run 41, Oct 12:
 # ". Required Complete Tax Credit Screening Questionnaire", and "You must provide the information requested in the
-# following section: Employment Tax Credit Screening"): answers about the person only they can give
+# following section: Employment Tax Credit Screening"; Station Casinos' Oracle, Dec 4: "Take Tax Credit Assessment"):
+# answers about the person only they can give. Never _ASSESSMENT's: not even the live check's test identity takes it
 _SCREENING = re.compile(r"^\W*(?:required\s+)?(?:complete|start|take|begin|launch|go to|"
                         r"open)\s+(?:the\s+|your\s+|an?\s+)?"
-                        r"(?:employment\s+)?(?:tax credit|wotc)(?:\s+screening)?(?:\s+(?:questionnaire|survey|form))?$",
-                        re.I)
+                        r"(?:employment\s+)?(?:(?:work opportunity\s+)?tax credit|wotc)(?:\s+screening)?"
+                        r"(?:\s+(?:questionnaire|survey|form|assessment))?$", re.I)
 
 
 # What a step's errors say when it waits on that questionnaire ("...the following section: Employment Tax Credit

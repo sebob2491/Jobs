@@ -4296,6 +4296,115 @@ def test_a_step_waiting_on_a_tax_credit_screening_says_so_and_leaves_it_to_the_p
     assert "the page also says: Please enter a valid start date for your last job" in r.reason, r.reason
 
 
+def _stop_at(srv, monkeypatch, url):
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(pipeline, "STEP_SAVE_WAIT", 1)
+    job = srv.add_job(url=url, title="Cafe Cook", company="Example Casino")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    return run(go())
+
+
+def test_an_oracle_pill_question_nobody_can_answer_is_asked_on_the_card_with_its_pills_as_choices(srv, monkeypatch):
+    """Station Casinos' "Preferred shift?" (Oracle, the nightly of Dec 4), required and drawn as pills, was neither
+    answered nor asked: Submit stayed greyed and the card never named it. The profile says nothing of a preferred
+    shift, so it is asked, with the pills as its choices, and never guessed ("All")."""
+    r = _stop_at(srv, monkeypatch, fixture_url("site/oracle-tax-credit-submit.html") + "?pills")
+    assert (r.status, r.need) == ("needs_you", "questions"), (r.status, r.need, r.reason, r.log)
+    asked = [q for q in r.questions if q["label"] == "Preferred shift?"]
+    assert len(asked) == 1 and asked[0]["kind"] == "checkbox_group", r.questions
+    assert asked[0]["options"] == ["Day", "Grave", "Swing"], asked
+    assert run(r.page.evaluate("() => document.querySelectorAll('.cx-select-pill-section--selected').length")) == 0
+
+
+def test_a_greyed_submit_beside_a_tax_credit_assessment_stops_for_the_screening_not_the_greyed_words(srv, monkeypatch):
+    """Station Casinos (the nightly of Dec 4): "Take Tax Credit Assessment" on a page whose Submit is greyed, with
+    nothing else unanswered and the resume attached: the stop is the tax credit screening, its words true (it named
+    "nothing is attached yet" before), and the page is left to the person."""
+    r = _stop_at(srv, monkeypatch, fixture_url("site/oracle-tax-credit-submit.html"))
+    assert (r.status, r.need, r.code) == ("needs_you", "stuck", "screening"), (r.status, r.reason, r.log)
+    assert "tax credit screening" in r.reason and "Take Tax Credit Assessment" in r.reason, r.reason
+    assert "nothing is attached" not in r.reason and "greyed" not in r.reason, r.reason
+
+
+def test_a_greyed_submit_beside_the_screening_says_the_pages_own_error_first_and_the_screening_beside_it(
+        srv, monkeypatch):
+    """A greyed Submit beside "Take Tax Credit Assessment" on a page that also shows its own error: the stop is the
+    greyed Submit's, its words the page's error as the page ends it (its "!", never "!.") and then the screening, both
+    true (the review of the pills' commit: no test reached these words)."""
+    r = _stop_at(srv, monkeypatch, fixture_url("site/oracle-tax-credit-submit.html") + "?said")
+    assert (r.status, r.need, r.code) == ("needs_you", "stuck", "button_greyed"), (r.status, r.reason, r.log)
+    assert r.reason == ("“Submit” is greyed out, so the site still wants something: Your application is "
+                        "missing something! It also wants its tax credit screening (its “Take Tax Credit "
+                        "Assessment”), which only you can fill in. Fix it in the desk's browser window, then press "
+                        "Carry on."), r.reason
+
+
+def test_a_greyed_submit_names_what_is_unanswered_first_and_the_screening_button_is_found_too():
+    """Where a required box is also left, the unanswered box is named first and the screening said beside it: both
+    true, the stop the greyed Submit's."""
+    data = {"fields": [{"id": "a", "kind": "checkbox_group", "label": "Preferred shift?", "required": True,
+                        "value": [], "options": ["Day"]}],
+            "actions": [{"text": "Take Tax Credit Assessment"},
+                        {"text": "Submit", "disabled": True, "is_submit": True}]}
+    assert pipeline._unanswered(data) == "\u201cPreferred shift\u201d isn't answered."
+    assert pipeline._screening_button(data) == "Take Tax Credit Assessment"
+
+
+def test_a_resume_on_the_page_is_never_called_missing():
+    """A page's empty "Import your profile" file box beside a resume that is attached (its file name and a Remove
+    Resume button), or a resume box that holds one, never says "nothing is attached yet"; a page with no file
+    anywhere still does."""
+    empty = {"id": "f", "kind": "file", "label": "Import your profile from resume", "value": ""}
+    assert pipeline._unanswered({"fields": [empty], "actions": []}) == "nothing is attached yet (your resume, say)."
+    for remove in ("Remove Resume", "REMOVE RESUME", "Remove CV", "Remove your résumé"):
+        assert pipeline._unanswered({"fields": [empty], "actions": [{"text": remove}]}) == "", remove
+    for label in ("Resume", "Resume/CV", "Upload your CV"):
+        other = {"id": "g", "kind": "file", "label": label, "value": "example-resume.pdf"}
+        assert pipeline._unanswered({"fields": [empty, other], "actions": []}) == "", label
+    # (a button that only names a value to remove isn't a file attached)
+    assert pipeline._unanswered({"fields": [empty], "actions": [{"text": "Remove value for the City field."}]}) \
+        == "nothing is attached yet (your resume, say)."
+
+
+@pytest.mark.parametrize("remove", ["Remove Cover Letter", "Remove file", "Remove attachment", "Remove Transcript",
+                                    "Remove document"])
+def test_another_file_attached_never_hides_an_empty_resume_box(remove):
+    """A cover letter (or a file, an attachment) attached says nothing of the resume: an empty resume box beside a
+    "Remove Cover Letter" still says nothing is attached (the review of the pills' commit: the hint went, and with a
+    tax credit button on the page the stop said only the screening was left)."""
+    resume = {"id": "r", "kind": "file", "label": "Resume", "value": ""}
+    said = "nothing is attached yet (your resume, say)."
+    assert pipeline._unanswered({"fields": [resume], "actions": [{"text": remove}]}) == said, remove
+    letter = {"id": "c", "kind": "file", "label": "Cover Letter", "value": "example-letter.pdf"}
+    assert pipeline._unanswered({"fields": [resume, letter], "actions": []}) == said
+
+
+@pytest.mark.parametrize("text", ["Take Tax Credit Assessment", "Take the Tax Credit Assessment",
+                                  "Start WOTC Assessment", "Complete Tax Credit Assessment",
+                                  "Take Work Opportunity Tax Credit Assessment",
+                                  "Take Tax Credit Screening Assessment"])
+def test_a_tax_credit_assessment_is_the_persons_never_the_desks_not_even_the_test_identitys(text):
+    """The tax credit questionnaire asks about the person (a hiring credit): never the desk's to take, so "Take
+    Assessment"'s rule (which the live check's test identity takes with random answers) never matches it."""
+    data = {"actions": [{"text": text}]}
+    assert pipeline._assessment_button(data) == "", text
+    assert pipeline._screening_button(data), text
+    assert not pipeline._ASSESSMENT.match(text)
+    # (and the plain one is still the assessment's, never the screening's)
+    plain = {"actions": [{"text": "Take Assessment"}]}
+    assert pipeline._assessment_button(plain) == "Take Assessment" and pipeline._screening_button(plain) == ""
+
+
 def test_a_resume_parse_notice_is_not_an_error(srv, monkeypatch):
     """Nikon's UKG Pro (live run 16, Oct 11): its Skills step took a moment to save, with the resume parse's
     notice ("... has been used to pre-fill part of your application. Please verify that all of your information
