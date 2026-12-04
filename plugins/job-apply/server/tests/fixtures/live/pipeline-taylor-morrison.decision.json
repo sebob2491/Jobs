@@ -1,0 +1,13 @@
+{
+  "page": "page",
+  "next": null,
+  "captcha": false,
+  "security_asked": false,
+  "account_and_application": false,
+  "job_search": false,
+  "fields": {},
+  "run": {
+    "need": "stuck",
+    "reason": "I couldn't find the button that moves this application on. Press the page's Next"
+  }
+}

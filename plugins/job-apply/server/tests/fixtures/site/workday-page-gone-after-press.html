@@ -1,0 +1,10 @@
+<html><head><title>Careers | Example Homes</title></head>
+<body>
+<!-- the posting's page with an Apply that, pressed, leaves the page at the same address saying it isn't there (made up) -->
+<h1>Payroll Administrator</h1>
+<button type="button" id="apply">Apply</button>
+<div id="msg"></div>
+<script>document.getElementById('apply').addEventListener('click', () => {
+  document.body.innerHTML = '<header><a href="#">Sign In</a></header><div class="errorMessage" role="alert">The page you are looking for doesn\'t exist.</div>';
+});</script>
+</body></html>

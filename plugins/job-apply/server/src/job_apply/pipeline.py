@@ -479,6 +479,15 @@ _CLOSED = re.compile(
 # expired, ..."), and after them, how it's filled or what it's closed for or to ("filled on a rolling basis", "closed
 # for maintenance", "closed to external applicants")
 _CLOSED_IF = re.compile(r"\b(?:until|till|unless|if|when|whenever|once|after|before|as soon as)\b", re.I)
+# A posting's page that isn't there: Workday's "The page you are looking for doesn't exist." where a posting was (Taylor
+# Morrison's, live check Dec 3 2026). Narrow on purpose: the noun comes right before "you are looking for" / "you
+# requested" (a "that" or "which" between), never a bare "not found" or "a job like the one you're looking for"
+_GONE = re.compile(
+    r"\b(?:page|job|posting|position|requisition|opening)\b(?: (?:that|which))? "
+    r"(?:you(?:['\u2019]re| are| were) looking for|you requested)\b[^.\n]{0,20}?\b(?:does(?:n['\u2019]t| not) exist|"
+    r"no longer exists|(?:could not|couldn['\u2019]t|cannot|can['\u2019]t|can not) be found|"
+    r"was(?:n['\u2019]t| not) found)", re.I)
+_SIGN_IN_WORDS = re.compile(r"\b(?:sign(?:ing)? in|log(?:ging)? in)\b", re.I)
 _CLOSED_HOW = re.compile(r"\s*(?:on (?:a |an )?(?:rolling|ongoing|first)|for (?:maintenance|"
                          r"the (?:day|weekend|holidays?)|"
                          r"today|now)|on weekends|to (?:external|internal|outside)\b|quickly|soon|as soon)", re.I)
@@ -5890,6 +5899,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             ps.stalls = ps.stalled_in_a_row = 0
         return _Then.ON
 
+    def _posting_address(self, run: Run, data: dict[str, Any]) -> bool:
+        """Is the page the posting's own address (the job's link, its query and fragment aside), not where the site
+        sent the job (a search page, the site's home)?"""
+        job = self.srv.tracker().get(run.job_id, with_description=False) or {}
+        page = _bare(str(data.get("url") or "")).rstrip("/").lower()
+        return bool(page) and any(page == _bare(str(u)).rstrip("/").lower()
+                                  for u in (job.get("url"), job.get("apply_url")) if u)
+
     async def _no_way_on(self, run: Run, ps: _Pass, data: dict[str, Any], text: str, *, blank: bool,
                          drawn: tuple[Any, ...], reloadable: bool,
                          may_reload: bool) -> Literal[_Then.AGAIN, _Then.STOP]:
@@ -6140,6 +6157,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             with contextlib.suppress(Exception):
                 await run.page.reload(wait_until="load")
             return _Then.AGAIN
+        if (gone := _gone_notice(data, text)) and not ps.pressed and not run.seen_form and not run.pressed_before \
+                and not _app_fields(data) and self._posting_address(run, data) \
+                and not any(_way_in(final_text(a["text"])) for a in data.get("actions") or []):
+            # the posting's own first page (reloaded once above), with nothing done on it and no way in, saying its page
+            # isn't there (Taylor Morrison's Workday, live check Dec 3 2026): a posting taken down, or the site refusing
+            # its job call. Never skipped by itself: the person looks, and skips it or carries on
+            await self._bring_forward(run)
+            self._pause(run, "stuck", f"{_cap(_site(run, data))} says the page for this job isn't there: "
+                        f"\u201c{gone}\u201d The posting may have been taken down, or the site may be having "
+                        "trouble. Look at it in the desk's browser window: if the job is gone, press Skip job; if it's "
+                        "there after all, press Carry on.", code="posting_closed")
+            return _Then.STOP
         full = ""
         if not run.seen_form:
             with contextlib.suppress(Exception):
@@ -9268,6 +9297,7 @@ def _nothing_drawn(data: dict[str, Any], text: str, job_title: str = "") -> bool
         return False
     said = (text or "")[:3000]
     return not (_BOT_BADGE.search(said) or _BOT_TEXT.search(said) or _ROBOT.search(said) or _closed_notice(data, said)
+                or _gone_notice(data, said)
                 or _maintenance_page(data, job_title) or _ERROR_PAGE.search(said) or _SPENT_PAGE.search(said)
                 or _REFRESH_ASKED.search(said) or _CONTENT_MISSING.search(said) or confirmations(said)
                 or _applied_before(data, said))
@@ -9482,6 +9512,23 @@ def _closed_notice(data: dict[str, Any], text: str) -> str:
                 # (a condition, how a posting is filled, what a board is closed for, or an aside about another)
                 continue
             return " ".join(said[start:end + 1 if end >= 0 else line_end].split())[:200]
+    return ""
+
+
+def _gone_notice(data: dict[str, Any], text: str) -> str:
+    """The page's own words that the page (or the job) being looked for isn't there, or "" when it doesn't say so: the
+    sentence that says it, within its own line, as _closed_notice finds one. Never after a condition in its sentence
+    ("If the page you are looking for doesn't exist, ..."), nor one that also says to sign in."""
+    for said in list(data.get("errors") or []) + [text or ""]:
+        for m in _GONE.finditer(said):
+            line = said.rfind("\n", 0, m.start()) + 1
+            line_end = said.find("\n", m.end())
+            line_end = len(said) if line_end < 0 else line_end
+            start, end = max(said.rfind(".", 0, m.start()) + 1, line), said.find(".", m.end(), line_end)
+            sentence = said[start:end + 1 if end >= 0 else line_end]
+            if _CLOSED_IF.search(said[start:m.end()]) or _SIGN_IN_WORDS.search(sentence):
+                continue
+            return " ".join(sentence.split())[:200]
     return ""
 
 
