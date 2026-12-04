@@ -1329,6 +1329,23 @@ _LEAVE_IT = " Leave this job for a while, then press Carry on."
 # A site's words that it limits how often it's asked (a bare "429 Too Many Requests", Cloudflare's 1015 "You are being
 # rate limited", Oracle's "Too Many Attempts" after its sign-up emails): its defence, never tried again by itself
 _RATE_LIMITED = re.compile(r"\btoo many\b|\brate[- ]limit", re.I)
+# What a page that didn't finish loading says the person does, and what a site-trouble card says in its place (or in
+# _LEAVE_IT's) where the site answered "too many requests" (HTTP 429) during the pass: a reload then gets the same
+# (Arizona State University's and Taylor Morrison's Workday, the live check of Dec 4)
+_RELOAD_IT = "Reload it in the desk's browser window (or try again later), then press Carry on."
+_LIMITED_SAYS = ("The site answered that it has had too many requests for now, so a reload right away gets the same. "
+                 "Leave this job for a few minutes, then press Carry on.")
+
+
+def _limited_says(reason: str) -> str:
+    """A site-trouble card's words where the site limited how often it's asked: the limit said in place of "reload
+    it" or "leave it for a while" (after other words, added); a card whose own words say it already stays as it is."""
+    if _RATE_LIMITED.search(reason):
+        return reason
+    for tail in (_RELOAD_IT, _LEAVE_IT.strip()):
+        if reason.endswith(tail):
+            return reason[:-len(tail)] + _LIMITED_SAYS
+    return f"{reason} {_LIMITED_SAYS}"
 # Why a try is called off, where the job's tab says it went in (its card then offers "I submitted it myself" first)
 _WENT_IN_SAYS = "its tab says the application went in"
 # Said on the review page of a job the desk tried again by itself: Submit for me waits for the person's Submit
@@ -3151,6 +3168,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         429 (REFUSED_STATUS) is never tried by itself, whatever it says."""
         presses, run.pass_presses = run.pass_presses, 0
         run.auto_trying = False  # (its try, if it was one, is over: its employer's next may take its turn)
+        if (run.status == "needs_you" and run.need == "stuck" and run.code in SITE_ERRORS and kind != "submit"
+                and (doc_status(run.page) == 429 or (run.pass_mono and limited_at(run.page) >= run.pass_mono))):
+            # (the site limited how often it's asked, this pass: the card says so, whoever started the pass, in place
+            # of "reload it", which gets the same)
+            run.reason = _limited_says(run.reason)
         if (self._site_error(run, kind) and (status := doc_status(run.page)) in REFUSED_STATUS):
             # (its page came as a refusal of the browser, whatever its words: a block or a limit, never tried by itself)
             run.no_retry = True
@@ -6269,12 +6291,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 self._pause(run, "stuck", f"{_cap(_whose(run, data))} page didn't finish loading: the application "
                     f"never "
                             f"came up between the site's header and footer, after {waited_for}, so there's no way on "
-                            "yet. Reload it in the desk's browser window (or try again later), then press Carry on.",
-                            code="page_not_loaded")
+                            f"yet. {_RELOAD_IT}", code="page_not_loaded")
                 return _Then.STOP
             self._pause(run, "stuck", f"{_cap(_whose(run, data))} page didn't finish loading: parts of it still showed "
-                        f"their loading placeholders after {waited_for}, so there's no way on yet. Reload it in the "
-                        "desk's browser window (or try again later), then press Carry on.", code="page_not_loaded")
+                        f"their loading placeholders after {waited_for}, so there's no way on yet. {_RELOAD_IT}",
+                        code="page_not_loaded")
             return _Then.STOP
         if greyed:
             said = "; ".join(e for e in data.get("errors") or [] if _errorish(e))[:300] \
