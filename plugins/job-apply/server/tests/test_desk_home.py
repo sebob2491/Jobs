@@ -1656,7 +1656,10 @@ def test_a_reload_in_a_round_tells_the_desk_it_ended(srv, job_apply_home):
     desk, jobs, seen = _chain_desk(srv, {"Example Bot": dict(status="needs_you", need="bot_check")})
 
     async def body(page, submits):
-        await page.click("#waits [data-act=start-all]")
+        # (the round's own request answered first: a reload that cuts it off has the page end the round for that
+        # too, and the desk was then told twice: main's CI, Dec 4)
+        async with page.expect_response("**/api/job/*/round"):
+            await page.click("#waits [data-act=start-all]")
         await page.wait_for_selector("#waits [data-act=bot-next]")
         before = len(seen["ended"])
         await page.reload()
