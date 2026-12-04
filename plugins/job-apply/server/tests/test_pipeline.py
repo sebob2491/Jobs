@@ -14962,6 +14962,113 @@ def test_a_closed_postings_words_are_quoted_from_the_element_that_says_so():
         == "This position is closed to new applicants."
 
 
+def test_gone_notice_reads_a_page_that_says_it_is_not_there():
+    """Taylor Morrison's Workday (live check, Dec 3 2026): "The page you are looking for doesn't exist." where a
+    posting taken down was. The sentence alone is quoted, never the header before it, and never a posting's ordinary
+    words."""
+    said = "The page you are looking for doesn't exist."
+    assert pipeline._gone_notice({"errors": [said]}, "") == said
+    header = "Taylor Morrison\nSign In\nSearch for Jobs\nJoin our Talent Community\n"
+    assert pipeline._gone_notice({}, header + said + "\nFacebook") == said
+    assert pipeline._gone_notice({}, "The page you requested does not exist.") \
+        == "The page you requested does not exist."
+    assert pipeline._gone_notice({}, "Sorry, the job you are looking for could not be found. Try a search.") \
+        == "Sorry, the job you are looking for could not be found."
+    assert pipeline._gone_notice({}, "The position you were looking for no longer exists.") \
+        == "The position you were looking for no longer exists."
+    for never in ("If the page you are looking for doesn't exist, search our jobs.",
+                  "The position you are looking for is not found? Search our jobs.",
+                  "Job not found in this category. Page not found elsewhere.",
+                  "Some jobs could not be found by this search.", "", header):
+        assert pipeline._gone_notice({}, never) == "", never
+    assert pipeline._gone_notice({"errors": []}, "") == ""
+    assert pipeline._gone_notice({}, "The page that you are looking for doesn't exist.") \
+        == "The page that you are looking for doesn't exist."
+    assert pipeline._gone_notice({}, "The page you requested cannot be found without signing in.") == ""
+    assert pipeline._gone_notice({}, "A job like the one you're looking for doesn't exist anywhere else.") == ""
+    # a page with nothing else drawn but that sentence isn't "nothing drawn", and a reload wouldn't bring it back
+    assert not pipeline._nothing_drawn({}, said)
+
+
+def _run_gone(srv, monkeypatch, page, *, run_args=None):
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    job = srv.add_job(url=fixture_url(f"site/{page}"), title="Payroll Administrator", company="Example Homes")["job"]
+    applier = Applier(srv)
+    if run_args:
+        applier.runs[job["id"]] = Run(job["id"], "Payroll Administrator", "Example Homes", **run_args)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), timeout=120, about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    return job["id"], run(go())
+
+
+_GONE_STOP = ("Example Homes' site says the page for this job isn't there: “The page you are looking for doesn't "
+              "exist.” The posting may have been taken down, or the site may be having trouble. Look at it in the "
+              "desk's browser window: if the job is gone, press Skip job; if it's there after all, press Carry on.")
+
+
+def test_a_page_that_is_not_there_on_the_postings_own_address_stops_for_the_person_after_one_reload(srv, monkeypatch):
+    """Taylor Morrison's Workday (live check, Dec 3 2026): the posting's address showed the site's header and "The page
+    you are looking for doesn't exist." and the desk said it couldn't find the button. It may be a posting taken down
+    or the site refusing its job call: the page is reloaded once, then the person is told in true words, and the job
+    is never skipped by itself."""
+    job_id, r = _run_gone(srv, monkeypatch, "workday-page-gone.html")
+    assert (r.status, r.need) == ("needs_you", "stuck"), (r.status, r.reason, r.log)
+    assert r.reason == _GONE_STOP, r.reason
+    assert r.start_reloaded and any("so I reloaded it" in line for line in r.log), r.log
+    assert not any("find the button" in line or line.startswith("skipped") for line in r.log), r.log
+    assert srv.get_job(job_id)["job"]["status"] != "skipped"
+
+
+def test_a_page_that_is_not_there_after_the_person_was_at_it_stops_for_them_too(srv, monkeypatch):
+    job_id, r = _run_gone(srv, monkeypatch, "workday-page-gone.html",
+                       run_args={"in_their_hands": True, "hands_on": True})
+    assert (r.status, r.need) == ("needs_you", "stuck") and r.reason == _GONE_STOP, (r.status, r.reason, r.log)
+    assert srv.get_job(job_id)["job"]["status"] != "skipped"
+
+
+@pytest.mark.parametrize("page, run_args", [
+    ("workday-page-gone-form.html", None),  # boxes of an application on the page
+    ("workday-page-gone.html", {"pressed_before": True}),  # reached after a press
+    ("workday-page-gone.html", {"seen_form": True}),  # after a form was seen
+    ("workday-page-gone-redirect.html", None),  # the site sent the job to a search page that says it
+])
+def test_a_page_that_is_not_there_elsewhere_than_the_postings_first_page_is_not_this_stop(
+        srv, monkeypatch, page, run_args):
+    job_id, r = _run_gone(srv, monkeypatch, page, run_args=run_args)
+    assert r.reason != _GONE_STOP and r.status != "skipped", (r.status, r.reason, r.log)
+    assert srv.get_job(job_id)["job"]["status"] != "skipped"
+
+
+def test_a_page_that_is_not_there_after_a_press_in_the_same_pass_is_not_this_stop(srv, monkeypatch):
+    """The posting's page, its Apply pressed (ps.pressed), leading to a page at the same address that says it: what
+    was pressed is the person's to judge, so it stops as it did before, not with these words."""
+    job_id, r = _run_gone(srv, monkeypatch, "workday-page-gone-after-press.html")
+    assert any("clicked" in line for line in r.log), r.log
+    assert r.reason != _GONE_STOP and r.status != "skipped", (r.status, r.reason, r.log)
+
+
+def test_a_page_still_loading_that_shows_the_sentence_is_reloaded_not_stopped_at_once(srv, monkeypatch):
+    job_id, r = _run_gone(srv, monkeypatch, "workday-page-gone-loading.html")
+    assert sum("still loading after" in line and "reloaded it" in line for line in r.log) == 1, r.log
+    assert r.status != "skipped"
+
+
+def test_a_maintenance_page_that_also_says_a_page_is_not_found_is_a_site_down_stop(srv, monkeypatch):
+    job_id, r = _run_gone(srv, monkeypatch, "workday-page-gone-maintenance.html")
+    # (the stop is the site_down one, which the desk then retries by itself: its words are in the log)
+    assert any("is down for maintenance" in line for line in r.log), (r.reason, r.log)
+    assert r.reason != _GONE_STOP and not any("isn't there" in line for line in r.log), (r.reason, r.log)
+
+
 @pytest.mark.parametrize("way_in", ["continue", "submit for me", "apply"])
 def test_a_saved_drafts_continue_application_is_the_way_in_and_its_answers_are_checked(srv, monkeypatch, way_in):
     """Issue #112, note 38: Workday kept a job the desk began on an earlier visit as a draft, and its job page showed
