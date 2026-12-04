@@ -224,6 +224,43 @@ def test_show_me_brings_the_jobs_tab_up_or_says_its_closed(srv):
     assert desk.applier.runs[litho].status == "needs_you"  # (nothing else done to it)
 
 
+def test_show_in_browser_on_a_closed_tab_names_the_cards_own_button_and_brings_it_into_view(srv):
+    """The review of C3: "Press Carry on to open it again" was said on a questions card, whose button is Save and carry
+    on, and on a card waiting to be tried again after the site's error, whose Carry on is under More. The desk's answer
+    says the tab is closed (tab_closed); the page names that card's own button, and draws it in view if it was under
+    More."""
+    desk, jobs = _stopped_desk(srv, {
+        "Example Fab": dict(status="needs_you", need="stuck", code="site_went_wrong", retry_at=time.time() + 3600),
+        "Example Litho": dict(status="needs_you", need="questions", code="questions",
+                              questions=[{"id": "1", "label": "Desired salary", "kind": "text", "required": True}])})
+    fab, litho = jobs["Example Fab"], jobs["Example Litho"]
+
+    async def focus(job_id):  # (every tab closed)
+        return False
+    desk.applier.focus = focus
+    said: list[str] = []
+
+    async def go():
+        async with _desk_page(desk, said) as (page, calls):
+            await page.evaluate(
+                "() => document.querySelectorAll('[data-open][aria-expanded=false]').forEach((b) => b.click())")
+            where = f"#needs .task[data-task='{fab}'] [data-job-act=resume]"
+            before = await page.evaluate(f"() => !!document.querySelector(\"{where}\").closest('.more')")
+            await page.click(f"#needs [data-job='{fab}'][data-job-act=show]")
+            await _until(lambda: said, "the page said the tab is closed")
+            await page.wait_for_timeout(300)
+            after = await page.evaluate(f"""() => {{ const b = document.querySelector("{where}");
+              return !b.closest('.more') && !!b.getClientRects().length; }}""")
+            await page.click(f"#needs [data-job='{litho}'][data-job-act=show]")
+            await _until(lambda: len(said) == 2, "the page said the tab is closed again")
+            return before, after
+
+    before, after = run(go())
+    assert said == ["Its tab is closed. Press Carry on to open it again.",
+                    "Its tab is closed. Press Save and carry on to open it again."], said
+    assert before is True and after is True, (before, after)
+
+
 def test_clear_unticks_every_opening_and_calls_nothing(srv):
     """Clear, in the apply bar: every ticked opening unticked, Apply disabled again (the bar hidden), and nothing sent
     to the desk (ticking is the page's own)."""

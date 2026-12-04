@@ -201,7 +201,7 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   times, opened afresh in its own tab each time: about 20 minutes later, about 2 hours after that, and about 20 hours
   after that or a minute after the desk next starts, whichever comes first (the queue file keeps the count). A try
   that gets further than the step the site refused starts the count again, once a job. Its card says when, and that there's nothing to do, with
-  **Try now** as its main button (Carry on is under More); Pause queue holds the try, and Skip, I submitted it myself, Submit and Carry on end it. If that
+  **Try now** as its main button (Carry on is under More, unless the card's words say to press it); Pause queue holds the try, and Skip, I submitted it myself, Submit and Carry on end it. If that
   tab changed since (another page, boxes filled in, a page drawn), a tab was opened on the site, or it was closed, the
   try is called off and the card says why (where the tab says it went in, I submitted it myself comes first). A try
   the desk made by itself never sends by itself: even with Submit for me on, it stops on the review page for the
@@ -339,7 +339,8 @@ Use the desk's own words when you talk about it, and keep to them when you chang
   shows only Getting started, its next step in the primary colour, until a first job is tried.
   Each job is a row that opens (its chevron); its card has one main button (the one that moves it on: Save and carry
   on on a questions card, Submit on a ready one, Show in browser on a sign-in or bot check), at most one next to it, and
-  the rest (Later, Skip job, I submitted it myself, Cover letter, Report a problem) under its **More** menu; a list of four or more starts closed. **Go through them** takes the
+  the rest (Later, Skip job, I submitted it myself, Cover letter, Report a problem) under its **More** menu, except a button the card's own words name ("press Report a problem"),
+  which is always in view; a list of four or more starts closed. **Go through them** takes the
   user through Needs you one job at a time (Next leaves one for later, Stop ends it; bot checks come last).
 - **A desk run on its own** (the Start menu's Job Desk, no Claude beside it) offers nothing that needs Claude: no
   Tailor my resume (no job ever waits for a resume there), no Prep me or Follow up, and its messages say what to

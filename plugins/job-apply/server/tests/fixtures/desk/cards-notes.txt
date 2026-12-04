@@ -17,6 +17,7 @@ Technician · Example Failed Didn't finish
 Try again
 Example Failed's site didn't answer in time, or the page changed under the desk. Press Try again. If it stops again, press Report a problem.
 Show in browser
+Report a problem
 More
 
 ## done-h

@@ -83,7 +83,7 @@ DONE = frozenset({"applied", "interviewing", "offer", "rejected", "withdrawn", "
 MARKED_STATUSES = ("applied", "interviewing", "offer", "rejected", "withdrawn")
 # and so the only ones a job's status is changed from there: one filled but never sent isn't the menu's
 NOT_SENT_YET = ("That job hasn't been sent yet. If you sent it on the site yourself, press I submitted it myself on "
-                "its card on Home.")
+                "its card on Home (under More, if it isn't in view).")
 # What the password routes say of a name that is never shown, and of a password set in the environment
 # (JOB_APPLY_SECRET_<NAME>), which the desk neither replaces nor forgets
 NEVER_SHOWN = "That one is never shown."
@@ -895,8 +895,10 @@ class Desk:
                 a.submit_now(job_id)
             elif action == "show":
                 if not await a.focus(job_id):
-                    return JSONResponse({"error": "Its tab is closed. Press Carry on to open it again."},
-                                        status_code=409)
+                    # (tab_closed: the page says it with the name of that card's own button that opens it again;
+                    # an older page says this sentence)
+                    return JSONResponse({"error": "Its tab is closed. Press Carry on to open it again.",
+                                         "tab_closed": True}, status_code=409)
             elif action == "round":  # the desk's Bot checks round: this check's tab up, nothing started over it
                 if not await a.focus(job_id):
                     return JSONResponse({"error": "Its tab is closed. Press Carry on to open it again."},

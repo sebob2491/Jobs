@@ -749,7 +749,7 @@ def test_change_status_sets_each_of_the_five_through_the_route_and_closes_as_the
         ("applied", "Applied"))], seen["set"]
     assert posted == [{"status": s} for s in ("interviewing", "offer", "rejected", "withdrawn", "applied", "rejected")]
     assert alerts == ["That job hasn't been sent yet. If you sent it on the site yourself, press I submitted it myself "
-                      "on its card on Home."], alerts
+                      "on its card on Home (under More, if it isn't in view)."], alerts
     assert seen["refused"] == {"pill": "Ready to submit", "menu": None}, seen["refused"]
     assert srv.tracker().get(offer)["status"] == "ready_to_submit"
 

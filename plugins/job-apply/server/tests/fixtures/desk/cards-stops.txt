@@ -31,8 +31,10 @@ Remember for later applications
 Employee ID (if previously employed)
 Leave empty to skip.
 Remember for this employer only
+Ticked and left empty, it isn't asked at Example Questions again either. To be asked there again, forget it on the Your answers page.
 WWID
 Remember for this employer only
+Ticked and left empty, it isn't asked at Example Questions again either. To be asked there again, forget it on the Your answers page.
 Northwind Employee ID
 For this application only.
 Save and carry on
