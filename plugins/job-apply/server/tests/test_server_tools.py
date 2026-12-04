@@ -1103,3 +1103,25 @@ def test_claudes_submit_never_sends_unasked_a_job_the_desk_tried_again_by_itself
     assert out["submitted"] is False and "tried this job again by itself" in out["reason"] and sent == [], out
     out = run(srv.submit_application(job_id=job["id"], user_confirmed=True))  # (the person's go-ahead)
     assert out["submitted"] is True and len(sent) == 1, out
+
+
+@needs_browser
+def test_claudes_submit_never_sends_unasked_a_job_the_desk_carried_on_by_itself(srv, monkeypatch):
+    """The review of B2 (1b): an application the Job Desk carried on by itself after the person's own act in its
+    browser window is the person's to send: submit_application presses nothing for it without user_confirmed."""
+    from types import SimpleNamespace
+
+    from job_apply import desk as job_desk
+    from job_apply.pipeline import Run
+
+    sent = routed(srv)
+    job = srv.add_job(url="https://careers.example.com/a", title="Tech", company="Example Fab")["job"]
+    run(srv.open_application(job_id=job["id"]))
+    monkeypatch.setattr(srv, "_submit_policy", lambda ats: "auto")  # (submit_mode auto, its system listed)
+    held = Run(job["id"], "Tech", "Example Fab", status="ready", carried_held=True)
+    monkeypatch.setattr(job_desk, "_desk", SimpleNamespace(applier=SimpleNamespace(hold_submits=False,
+                                                                                   runs={job["id"]: held})))
+    out = run(srv.submit_application(job_id=job["id"]))
+    assert out["submitted"] is False and "carried this job on by itself" in out["reason"] and sent == [], out
+    out = run(srv.submit_application(job_id=job["id"], user_confirmed=True))  # (the person's go-ahead)
+    assert out["submitted"] is True and len(sent) == 1, out

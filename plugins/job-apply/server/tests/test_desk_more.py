@@ -104,6 +104,8 @@ _STOPS = {
     "Example Twice#0": {"apply_anyway", "skip", "report"},
     "Example Restart#0": {"resume", "skip", "applied", "report"},
     "Example Letter#0": {"letter_ok", "letters_off", "skip", "report"},
+    "Example Looks Sent#0": {"applied", "resume", "show", "skip", "report"},
+    "Example Watching#0": {"show", "resume", "skip", "applied", "report"},
 }
 _READY = {
     "Example Ready#0": {"show", "submit", "skip", "applied", "letter", "report"},
@@ -136,6 +138,12 @@ def test_each_card_has_one_main_button(srv, job_apply_home, monkeypatch):
     assert mains["Example Letter"] == ["Use it"], mains
     assert mains["Example Ready"] == ["Submit"], mains
     assert mains["Example Site Error"] == ["Try now"], mains
+    # (a watched stop whose tab came to say it went in: its main button is the person's own press marking it applied,
+    # and the Carry on its words name for "if not" is in view)
+    assert mains["Example Looks Sent"] == ["Looks sent: mark as applied"], mains
+    looks_sent = {c[0]: c for c in stops["Example Looks Sent#0"]}
+    assert looks_sent["Looks sent: mark as applied"][1] == "applied", looks_sent
+    assert looks_sent["Carry on"][2] != "more", looks_sent
     # (the last card of a site that kept refusing: all its five ways out in view, in their order, none under More)
     refusing = stops["Example Refusing#0"]
     assert [c[0] for c in refusing] == ["Report a problem", "Open the posting", "I submitted it myself", "Skip job",

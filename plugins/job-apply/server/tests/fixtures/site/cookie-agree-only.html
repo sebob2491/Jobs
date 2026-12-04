@@ -8,7 +8,10 @@
 </head>
 <body>
 <!-- like Texas Instruments' Tealium consent prompt over its Oracle application (live, Oct 2026):
-     "Manage Preferences" or "Agree and Proceed" (links, as on TI's), and no way to decline on the banner itself -->
+     "Manage Preferences" or "Agree and Proceed" (links, as on TI's), and no way to decline on the banner itself.
+     ?steps=1: the form is the application's first step, its way on a "Next" to a review page whose own "Submit
+     application" sends it (window.sent counts the sends), and the page keeps a "Cookie Settings" link in its footer
+     once the banner is answered -->
 <h1>Application Form</h1>
 <form id="app" onsubmit="event.preventDefault(); document.body.innerHTML = '<h1>Thank you for applying!</h1>';">
   <label for="fn">First Name *</label><input id="fn" required>
@@ -27,5 +30,24 @@
        onclick="window.accepted = (window.accepted || 0) + 1; document.getElementById('__tealiumGDPRecModal').remove();">AGREE AND PROCEED</a>
   </div>
 </div>
+<script>
+  window.sent = 0;
+  if (new URLSearchParams(location.search).get('steps') === '1') {
+    const app = document.getElementById('app');
+    app.querySelector('button[type=submit]').outerHTML = '<button type="button" id="next">Next</button>';
+    const footer = document.createElement('footer');
+    footer.innerHTML = '<a href="javascript:void(0)" class="optanon-show-settings" id="cookie_settings">Cookie Settings</a>';
+    document.body.appendChild(footer);
+    document.getElementById('next').addEventListener('click', () => {
+      app.outerHTML = '<h2>Review your application</h2><p>Check your answers, then send it.</p>'
+        + '<form id="review"><button type="submit">Submit application</button></form>';
+      document.getElementById('review').addEventListener('submit', (e) => {
+        e.preventDefault();
+        window.sent += 1;
+        document.body.innerHTML = '<h1>Thank you for applying!</h1>';
+      });
+    });
+  }
+</script>
 </body>
 </html>

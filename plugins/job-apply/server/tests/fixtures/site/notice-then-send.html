@@ -1,0 +1,49 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Apply - Example Fab</title>
+<style>
+  .backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.4); display: flex; align-items: center; justify-content: center; }
+  .backdrop[hidden] { display: none; }
+  .box { background: #fff; padding: 20px; max-width: 600px; }
+</style>
+</head>
+<body>
+<!-- like an employer's own application (made-up "Example Fab") with a notice open over its first step on load: a
+     notice that is neither about AI screening nor a privacy notice, so the desk never answers it ("Cancel" and
+     "I Agree"; either closes it). The first step's "Next" draws a review page whose own "Submit application" sends
+     the application at once and draws its thanks: what a person who answers the notice and goes on to the end and
+     presses Submit themselves leaves the tab saying (B2: a tab that says so is never carried on from, nor one that
+     offers a Submit). window.sent counts the sends -->
+<h1>Application Form</h1>
+<form id="app" novalidate>
+  <label for="fn">First name</label><input id="fn">
+  <label for="ln">Last name</label><input id="ln">
+  <label for="em">Email</label><input id="em">
+  <button type="button" id="next">Next</button>
+</form>
+<div aria-labelledby="notice-label" aria-modal="true" role="dialog" class="backdrop" id="notice">
+  <div class="box">
+    <span aria-level="2" id="notice-label" role="heading">Notice about our hiring tools</span>
+    <p>Example Fab will call you about the next steps of your application.</p>
+    <button type="button" id="cancel">Cancel</button>
+    <button type="button" id="agree">I Agree</button>
+  </div>
+</div>
+<script>
+  window.sent = 0;
+  const notice = document.getElementById('notice');
+  for (const id of ['cancel', 'agree']) {
+    document.getElementById(id).addEventListener('click', () => { notice.hidden = true; });
+  }
+  document.getElementById('next').addEventListener('click', () => {
+    document.getElementById('app').outerHTML = '<h2>Review your application</h2><p>Check your answers, then send it.</p>'
+      + '<form id="review"><button type="submit">Submit application</button></form>';
+    document.getElementById('review').addEventListener('submit', (e) => {
+      e.preventDefault();
+      window.sent += 1;
+      document.body.innerHTML = '<h1>Thank you for applying! Your application has been submitted.</h1>';
+    });
+  });
+</script>
+</body>
+</html>

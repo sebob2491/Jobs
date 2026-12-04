@@ -2913,6 +2913,9 @@ function jobMakers(r, row = false, menu = false, main = undefined) {
     report_lead: () => b("report", "Report a problem", "", "", "report_lead"),
     // (first, where its tab says it went in: a try after the site's error called off for that)
     applied_first: () => b("applied", "I submitted it myself", "primary", "", "applied_first"),
+    // (where its tab came to say the application went in after what the person did there: only their press marks it
+    // applied)
+    looks_sent: () => b("applied", "Looks sent: mark as applied", "primary", "", "looks_sent"),
     show: () => b("show", "Show in browser"),
     save: () => b("save", "Save and carry on", "primary"),
     apply_anyway: () => b("apply_anyway", "Apply anyway", "primary"),
@@ -2983,6 +2986,9 @@ function cardActs(r, form) {
   if (r.need === "tailor") return {main: "usual_resume", next: "", more: tail("skip")};
   if (r.need === "cover_letter") return {main: "letter_ok", next: "letters_off", more: tail("skip")};
   if (r.need === "maybe_duplicate") return {main: "apply_anyway", next: "skip", more: tail()};
+  // (its tab came to say the application went in after what the person did there: their press marks it applied; its
+  // words name Carry on for if it didn't, so Carry on is its next)
+  if (r.looks_sent) return {main: "looks_sent", next: "resume", more: tail("show", "skip")};
   if (r.seen_sent) return {main: "applied_first", next: "show", more: tail("resume", "skip")};
   if (r.site_gave_up) return {main: "", next: "", more: [], flat: ["report_lead", "open_posting", "applied_after_posting", "skip", "retry_again", ...letter]};
   const post = OWN_BROWSER.has(r.code) ? ["open_posting"] : [];
@@ -3225,6 +3231,7 @@ function taskCard(r, list) {
   else if (r.need === "cover_letter") [icon, tint, open] = [...ROW_ICON.cover_letter, "Read it"];
   else if (r.need === "maybe_duplicate") [icon, tint, open] = [...ROW_ICON.maybe_duplicate, "Decide"];
   // (a try called off as its tab says it went in: I submitted it myself, its card's first button)
+  else if (r.looks_sent) [icon, tint, act] = ["i-alert", "red", "looks_sent"];
   else if (r.seen_sent) [icon, tint, act] = ["i-alert", "red", "applied_first"];
   // (the last card's row opens the card, where its four buttons are in order: Report a problem first)
   else if (r.site_gave_up) [icon, tint, open] = ["i-alert", "red", "Details"];
@@ -3246,7 +3253,7 @@ function taskCard(r, list) {
     : `<div class="actions">${jobButtons(r, shown, false, false, plan.main)}${moreMenu(r, plan.more)}</div>`;
   const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}</div>`;
   const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}`;
-  return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}" data-task="${id}">${row}${body}</div>`};
+  return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}">${row}${body}</div>`};
 }
 
 // Open or closed (C3): with three or fewer jobs in a list every card starts open; with more they start closed, except
@@ -4471,8 +4478,9 @@ function renderAlerts() {
 }
 
 function announce() {
-  // (not a job the site's error stopped that the desk tries again by itself: alerted if the site fails it again)
-  const due = allRuns().filter((r) => r.status === "needs_you" && !r.retry_at && !r.retry_on_start && !reading(r) || r.status === "ready");
+  // (not a job the site's error stopped that the desk tries again by itself: alerted if the site fails it again; nor a
+  // stop that came back after the desk carried the job on by itself from it: alerted when it first came)
+  const due = allRuns().filter((r) => r.status === "needs_you" && !r.retry_at && !r.retry_on_start && !r.repeat_stop && !reading(r) || r.status === "ready");
   const keys = new Set(due.map((r) => `${r.job_id}:${r.status}:${r.need || ""}`));
   if (announced !== null && alertsOn()) {
     for (const r of due) {

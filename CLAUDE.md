@@ -365,6 +365,15 @@ this file says otherwise, it wins.
   - Never from a stop for a bot check, a CAPTCHA, a sign-in, an emailed code, security questions, a notice, an
     agreement, an assessment or a submit; never anything typed; never a click the desk or Claude's tools made.
     Each learned press is logged on the job's card and can be forgotten there or in Settings, Applying.
+- **Carrying on by itself:** where the desk stops for one thing the person does in its browser window (a cookie
+  banner, a notice or agreement that is theirs, an assessment, a greyed step button, a step it couldn't move on), it
+  watches that tab, only reading it, and carries on as after their Carry on once that thing is done there and the tab
+  has been still a while. It never presses, ticks, types or closes anything to make it so; never for a stop at a
+  Submit or the review page, nor onto a page that offers one; never past a bot check, a CAPTCHA, a sign-in or an
+  emailed code (those keep their own rules: a pass it carries on stops at them as any pass does); never while the
+  person has paused the queue; never more than twice for the same stop of a job; and never from a page that says the
+  application went in: then only the person's press marks it applied. After it, the desk never sends that job by
+  itself, whatever "Submit for me" says: Submit is the person's press, and the hold lasts until they press it.
 - **Suggested answers:** with `settings.suggest_similar` (on unless the person turns it off; never in practice
   mode, with `JOB_APPLY_NEVER_SUBMIT=1` or for the live check's test identity; nothing without a model) a model
   may say that a new question means the same as one the person answered. It is sent only questions' words and

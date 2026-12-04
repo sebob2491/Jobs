@@ -1289,6 +1289,41 @@ _FIX_DATE = re.compile(r"\d{1,4}\s*[/.-]\s*\d{1,2}(?:\s*[/.-]\s*\d{1,4})?|\b(?:j
 # site_blocks, nor a person's stop
 # (never site_unreachable: its card says to apply in the person's own browser, which a try after it could send twice)
 SITE_ERRORS = frozenset({"try_later", "site_error", "site_went_wrong", "site_down", "blank_page", "page_not_loaded"})
+# B2: stops whose tab the desk watches, carrying on by itself once the person has done the one thing it waits on there
+# (_obstacle_gone's condition for each, read from the tab, never by pressing anything); never one it would have to
+# press anything for, never a Submit's
+WATCHED_STOPS = frozenset({"step_not_saved", "no_step_button", "button_greyed", "agreement_stayed", "cookie_banner",
+                           "notice_theirs", "agreement_theirs", "sends_first", "assessment", "screening"})
+# Stops already watched by their need (a bot check: _pause's `left`; a sign-in or emailed code: _tick's blocker, then
+# _pick_up_left), unchanged here. A code also used with need "stuck" is watched only as WATCHED_STOPS says
+WATCHED_BY_NEED = frozenset({"bot_check", "captcha", "account_theirs", "account_form_filled", "account_captcha",
+                             "security_questions", "email_code", "verify_pending", "account_form_more",
+                             "account_step_failed", "sign_in_refused", "reset_failed", "reset_pending"})
+# Never watched: the answers are the person's to type (nothing tells when they're done), or the site's own trouble
+# (SITE_ERRORS: tried again by the desk's own timed tries), or a send's, or no tab to read
+NEVER_WATCHED = STOP_CODES - WATCHED_STOPS - WATCHED_BY_NEED
+# seconds a watched tab must have stood still (no address or box changed: _note_activity) with its obstacle gone,
+# before the desk carries on: the person may still be at work there
+CARRY_ON_SETTLE = 8
+# The most times the desk carries one job on by itself from the same stop (its code) at the same address: after that,
+# the stop's card says to press Carry on and its tab isn't watched (a page that keeps stopping it isn't carried on for
+# ever)
+CARRY_ON_MOST = 2
+# What a watched stop's card says besides its Carry on (put after the sentence that says to press it: Applier._watch),
+# and only while it's watched, as _obstacle_gone reads it done: a step's (no_step_button, step_not_saved: a further
+# step), an assessment's or screening's (on the stop's own page alone), and any other's (there, or a further step).
+# While the person has paused the queue, _BY_ITSELF_PAUSED
+_BY_ITSELF_STEP = " If you go on to a next step with boxes to fill there, the desk carries on by itself."
+_BY_ITSELF_HERE = " The desk also carries on by itself once it sees that done on the page it stopped on."
+_BY_ITSELF = " The desk also carries on by itself once it sees that done, on the page it stopped on or the next step."
+_BY_ITSELF_PAUSED = " The queue is paused, so the desk won't carry on by itself until you carry the queue on."
+# Said instead, where the person's tab came to show a Submit while it was watched: the watch ends there (never carried
+# on onto one by itself, nor from that stop after it)
+_NOT_ONTO_A_SUBMIT = (" The page there now offers its Submit, so the desk no longer carries on by itself from this "
+                      "stop: press Carry on when you're ready.")
+# Said where the desk carries on by itself and then sends nothing by itself (Run.carried_held)
+_CARRIED_HELD_SAYS = ("The desk carried on by itself after what you did in the desk's browser window, so Submit is "
+                      "yours to press: check the page, then press Submit.")
 # What a "try again later" stop says the person does (the card of one tried again by itself says when instead)
 _LEAVE_IT = " Leave this job for a while, then press Carry on."
 # A site's words that it limits how often it's asked (a bare "429 Too Many Requests", Cloudflare's 1015 "You are being
@@ -1534,6 +1569,25 @@ class Run:
     left: bool = False  # paused for the person, and the queue went on without it
     moved_since: float = 0.0  # since when every look has found its paused tab past the pause
     pause_sig: tuple | None = None  # how the paused page looked: the same page is never past itself
+    # B2: what a watched stop waits on (WATCHED_STOPS): {"code", "sig" (_page_sig of the stop's page), "at" (its
+    # address, bare), "said" (the sentence its card got for the watch), "before" (its greyed way-on buttons, as
+    # _came_on reads them), "button", "heading", "buttons" (a cookie banner's own)}: the stop's page words only
+    watch_for: dict[str, Any] | None = None
+    looks_sent: str = ""  # its tab came to say the application went in while it was watched (the card's first button)
+    # B2: the times the desk carried this job on by itself, by its stop's code and address ("<code> <address>": at most
+    # CARRY_ON_MOST each); the stop the pass under way began from (_carried_key: its code and page as read), its card's
+    # words and code then, and its tab's look (_tab_mark) that said so, looked at again as the pass takes the tab
+    carried: dict[str, int] = field(default_factory=dict)
+    carried_from: str = ""
+    carried_stop: tuple[str, str] = ("", "")
+    carried_mark: int | None = None
+    # carried on by itself after the person's act (B2): never sent by Submit for me, nor by Claude's submit_application
+    # unasked, until the person's own Submit (as Run.retry_held)
+    carried_held: bool = False
+    carried_prior: bool = False  # (the hold as it was before the carry on under way: put back if it's called off)
+    # the same stop (code and page as read) that the pass carried on by itself from, come back, watched again: no new
+    # alert while it is (Run.quiet_repeat), its tab not brought up (Applier._bring_forward)
+    repeat_stop: bool = False
     once_page: dict[str, tuple] = field(default_factory=dict)  # where each this-application answer went in
     # optional boxes (placed_key) the site emptied of the person's answer after its second try, each with its label's
     # key: left empty, not filled again while they stay optional and unflagged (_fill_once); the person's answer to the
@@ -1666,6 +1720,15 @@ class Run:
     opened_tabs: list[Any] = field(default_factory=list)  # the tabs _open gave it, still open (Skip's)
     updated: float = field(default_factory=time.time)
 
+    def watched(self) -> bool:
+        """Its tab is watched for the person's one act there (B2: Applier._watch), the desk carrying on by itself."""
+        return bool(self.watch_for) and self.left and self.status == "needs_you"
+
+    def quiet_repeat(self) -> bool:
+        """No new alert for this stop (phone and desk): the same one the desk carried the job on by itself from, come
+        back and watched again. Only while it is watched: a stop it no longer carries on from by itself is alerted."""
+        return self.repeat_stop and self.watched()
+
     def public(self) -> dict[str, Any]:
         return {**{k: v for k, v in self.__dict__.items()
                    if k not in ("page", "tab_mark", "desk_at", "desk_code", "cookies_asked", "resetting", "reset_asked",
@@ -1681,7 +1744,8 @@ class Run:
                                 "fresh_retry", "retry_stop", "retry_mark", "no_retry", "retry_tabs", "email_step",
                                 "seen_sent", "refused_at", "restart_retry", "retry_on_start", "site_gave_up",
                                 "pass_presses", "refused_depth", "count_restarted", "auto_tries", "auto_trying",
-                                "turn_held", "pass_mono",
+                                "turn_held", "pass_mono", "watch_for", "carried", "carried_from",
+                                "carried_stop", "carried_mark", "carried_prior",
                                 "review_retyped", "hand_stop", "hand_press", "hand_heard",
                                 "hand_listening", "hand_bound", "learned_tried", "similar", "stop_boxes",
                                 "offer_n", "mail_told", "mail_theirs",
@@ -1692,6 +1756,11 @@ class Run:
                 "retry_on_start": self.retry_on_start and self.status == "needs_you",
                 "site_gave_up": self.site_gave_up and self.status == "needs_you",
                 "seen_sent": self.seen_sent and self.status == "needs_you",
+                # (B2: its tab is watched, and the desk carries on by itself once the person has done what it waits
+                # on there; or its tab came to say the application went in: Looks sent first)
+                "watching": self.watched(),
+                "repeat_stop": self.quiet_repeat(),
+                "looks_sent": self.looks_sent if self.status == "needs_you" else "",
                 # (the first cover letter's text, on its card alone)
                 "letter_text": self.letter_text if self.status == "needs_you" and self.need == "cover_letter" else "",
                 # (only for the cards that show it: a job queued or under way has none, and 30 of them made the
@@ -2098,6 +2167,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         self.paused = False
         self.pressed: set[int] = set()
         self._letting_go: set[asyncio.Task] = set()  # (DevTools sessions being let go: _let_go_mark)
+        # the jobs whose Carry on the person pressed, their changes being read for offers (corrections): never carried
+        # on by itself meanwhile (B2: _pick_up_left), as their own press takes them
+        self._correcting: set[int] = set()
         # An installed copy's update holds the applier (set with its pause, before the installer starts: the desk is
         # about to quit for it; cleared should the update fail): nothing starts, not a queued job, nor one the person
         # pressed, nor their Submit, nor a round (refuse_while_updating)
@@ -2264,6 +2336,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             return run
         run.status, run.need, run.reason, run.blocking, run.questions = "queued", "", "", False, []
         run.left = run.cut_short = run.left_at_restart = False
+        run.watch_for, run.looks_sent = None, ""  # (its stop is over: nothing is waited on in its tab)
         self._behind.discard(job_id)  # (its pause, waiting to be brought up, is over)
         # a Submit pressed earlier with no confirmation (in this run of the desk or before it was
         # restarted) may have sent the application: Submit for me doesn't press it again
@@ -2314,6 +2387,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # (and a try after the site's error, queued as a card left open still offered Carry on: theirs instead, in
             # their tab, never opened afresh over it; not counted, as it never opened)
             run.fresh_retry = ""
+            run.carried_from = ""  # (their own press: no carry on by itself to look again at, nor a stop it repeats)
         run = self.enqueue(job_id, submit=bool(run and run.submit), front=True)
         run.resumes += 1  # (for its lines in the desk's history)
         self.go_on_for(run)
@@ -2364,6 +2438,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         run.status, run.reason = "queued", "Submitting…"
         # (no try after a site's error: the person's Submit goes, one the desk tried again by itself too)
         run.retry_at, run.fresh_retry, run.retry_held = 0.0, "", False
+        run.carried_held = False  # (nor one carried on by itself after their act: their Submit goes, B2)
         run.retry_on_start = False
         run.submit_pressed, run.submit_unsent = True, False  # (pressed again, after a restart that didn't send it)
         self.tasks.appendleft(("submit", job_id))
@@ -2382,10 +2457,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         are still watched. Kept with the queue: a restarted desk is still paused."""
         self.paused = True
         self._restore_held = False  # (the person's own pause now)
+        self._say_watches()  # (a watched card says it won't carry on by itself now)
         self._save_queue()
 
     def resume_queue(self) -> None:
         self.paused = self._restore_held = False
+        self._say_watches()  # (a watched card says again that it carries on by itself)
         self._restored_ids.clear()  # (the jobs back from before a restart go on: said no more)
         self._letters_next()  # (and their cover letters are written now)
         self._wake.set()
@@ -2708,6 +2785,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         CORRECTIONS_WAIT, and writes nothing. Whatever goes wrong (a tab that hangs, the browser held by another job):
         no offer, and the job carries on as it does."""
         run = self.runs.get(job_id)
+        self._correcting.add(job_id)  # (their own Carry on: _pick_up_left leaves the job to it)
         try:
             if run is None or run.stop_boxes is None or run.page is None or not self._corrections_on() \
                     or run.status != "needs_you" or self.srv.browser.lost(run.page):
@@ -2723,9 +2801,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         except Exception:
             logging.getLogger(__name__).debug("remembering a fix: no offer", exc_info=False)
         finally:
-            if run is not None:  # (read once: its DevTools session let go, cancelled or not)
-                run.stop_boxes = None
-                await self._drop_mark(run)
+            try:
+                if run is not None:  # (read once: its DevTools session let go, cancelled or not)
+                    run.stop_boxes = None
+                    await self._drop_mark(run)
+            finally:
+                self._correcting.discard(job_id)
 
     async def _drop_mark(self, run: Run) -> None:
         """The job's tab no longer listened to for the person's own changes (Browser.unmark): its DevTools session let
@@ -3026,6 +3107,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # (and its last card's: the job goes on, or is left, and that card isn't its own any more)
             self.runs[job_id].retry_on_start = self.runs[job_id].site_gave_up = False
             self.runs[job_id].auto_trying = self.runs[job_id].turn_held = False
+            self.runs[job_id].watch_for = None  # (and what its tab was watched for: Skip, Carry on, an answer)
+            self.runs[job_id].carried_mark = None  # (and a carry on by itself's look to come: a press of theirs)
         if ("submit", job_id) in self.tasks and job_id in self.runs:
             self.runs[job_id].submit_pressed = False  # (the person's Submit, waiting its turn, is gone with its task)
         self.tasks = deque(t for t in self.tasks if t[1] != job_id)
@@ -3220,6 +3303,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         run.questions, run.blocking, run.left = [], False, False
         run.paused_at = run.active_at = time.time()
         run.no_retry = True
+        run.repeat_stop = False  # (a card said again for the person: alerted)
         self._leave_for_person(run, why, person)
 
     async def _retry_due(self) -> None:
@@ -3294,39 +3378,251 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
 
     async def _pick_up_left(self) -> None:
         """Between jobs: carry on with any the queue went on without whose tab the person has
-        since got past its sign-in, check or code. A closed tab waits for Resume."""
+        since got past its sign-in, check or code. A closed tab waits for Resume. A watched stop (B2: Run.watch_for)
+        carries on only where it could start at once (_may_carry_on_now: never while the person has paused the queue),
+        one at a time, and not through a pause as a press of theirs would."""
+        carried_one = False
+        self._say_watches()  # (a paused queue's watched cards say so; carried on, they say again that it carries on)
         for run in [r for r in self.runs.values() if r.left and r.status == "needs_you" and not r.blocking]:
             if self.updating:  # (an update's hold, set before or during a look: nothing typed in or carried on)
                 return
             if run.page is None or self.srv.browser.lost(run.page):
+                if run.watch_for is not None:
+                    self._unwatch(run)  # (no tab to watch: its card says press Carry on, as its Carry on opens one)
+                continue
+            if run.job_id in self._correcting:  # (the person's own Carry on is taking it: never carried on by itself)
                 continue
             if run.job_id in self._slots:  # (its pass isn't over: the page it stopped on is being saved in its tab)
                 continue
             if run.need == "email_code":
                 await self._check_mail_safely(run)  # the code or link came after the queue went on
+            watched = run.watch_for is not None  # (B2: a stop waiting on the person's one act in its tab)
+            if run.need == "stuck" and (not watched or run.retry_at or run.retry_on_start or run.site_gave_up
+                                        or run.auto_trying or run.code != (run.watch_for or {}).get("code")):
+                # (a stuck stop is watched for its one act or not at all: the desk's own timed tries, and any stop
+                # whose watch ended, are left as they are, never read as "past a sign-in" by _looks_past, which
+                # never names a stuck need)
+                self._unwatch(run)
+                continue
             if self._reset_overdue(run):
                 run.reset_no_mail = True  # none it could use: _drive makes an account, or says so
                 moved = True
             else:
                 try:
-                    moved = await self._past_pause(run)
+                    moved = await (self._watched_past(run) if watched else self._past_pause(run))
                 except Exception:  # a tab mid-way through loading: looked at again next time, not holding the rest
                     continue
             if self.updating:
                 return
+            if watched and moved and (carried_one or not self._may_carry_on_now(run)):
+                continue  # (past it, but it couldn't start now: still watched, and looked at again)
             if moved and run.left and run.status == "needs_you":
                 # (carried on by itself: the person may have changed later pages of a saved draft by hand in its tab,
                 # or put a file of their own in its upload)
+                watch = run.watch_for or {}
+                if watched:  # (as the person's Carry on does, but for what it releases: this wasn't their press)
+                    # (nor their Carry on for remembering a fix: no offer, and the stop's boxes and the listening for
+                    # their own changes in its tab are let go, never left open: Applier.corrections)
+                    run.stop_boxes = None
+                    await self._drop_mark(run)
+                    if self.updating or run.status != "needs_you":
+                        return
+                if run.job_id in self._correcting:  # (their own Carry on came during the looks above: it takes it)
+                    continue
+                if watched:
+                    run.hands_on = run.load_reloaded = True
+                    stop = (run.reason.replace(str(watch.get("said") or ""), "", 1), run.code)
+                    run.watch_for = None
+                    self._log(run, "you did that in the desk's browser window, so the desk carried on by itself")
                 self._draft_off(run)
                 run.in_their_hands = True
                 solved = run.job_id == self.round_job  # (its check solved in the desk's round, the person at its tab)
                 try:
                     self.enqueue(run.job_id, submit=run.submit, front=True)
+                    if watched:
+                        # (counted for its stop and page, said once more as its pass takes the tab, and never sent by
+                        # itself after: Run.carried_held)
+                        key = f"{watch.get('code')} {watch.get('at')}"
+                        run.carried[key] = run.carried.get(key, 0) + 1
+                        run.carried_from = _carried_key(str(watch.get("code") or ""), watch.get("sig") or ())
+                        run.carried_stop, run.carried_mark = stop, run.tab_mark
+                        run.carried_prior, run.carried_held = run.carried_held, True
+                        carried_one = True
+                        continue
                     self.pressed.add(run.job_id)  # (it was under way: it carries on, Pause queue or not, as in _tick)
                     if solved:
                         self._first.add(run.job_id)
                 except (KeyError, ValueError):  # gone, or marked applied meanwhile: nothing to watch for
                     run.left = False
+                    if watched:  # (nor said any more on its card)
+                        run.reason = stop[0]
+
+    def _may_carry_on_now(self, run: Run) -> bool:
+        """Could a watched job whose tab is past its stop start at once (B2)? Not while the person has paused the
+        queue, an update holds it, as many jobs as go at once are under way, a job holds the queue for the person, a
+        round is on, a Submit waits its turn, or a job is under way on its site or waits there for a sign-in or code
+        (as _site_free, read without saying anything on its card). Otherwise it stays watched: carried on later, as
+        its pass takes the tab once it can, never queued to wait with its card gone."""
+        if (self.paused or self.updating or self._full() or self._blocker() is not None or self._in_round()
+                or any(t[0] == "submit" for t in self.tasks)):
+            return False
+        # (nor while the jobs about to take a slot first, each carried on by itself or pressed for, fill them)
+        first = {t[1] for t in self.tasks if t[1] != run.job_id and (
+            t[1] in self.pressed or getattr(self.runs.get(t[1]), "carried_mark", None) is not None)}
+        if len(self._slots) + len(first) >= self.at_once():
+            return False
+        if self._left_on_site(run) is not None:
+            return False
+        mine = self._sites(run)
+        return not any(mine & self._sites(other) for other in self._under_way() if other is not run)
+
+    def _unwatch(self, run: Run, instead: str = "") -> None:
+        """End a watch (B2): its card's sentence about carrying on by itself goes (or `instead` takes its place)."""
+        said = str((run.watch_for or {}).get("said") or "")
+        if said and said in run.reason:
+            run.reason = run.reason.replace(said, instead, 1)
+        run.watch_for, run.left, run.moved_since, run.repeat_stop = None, False, 0.0, False
+
+    async def _watched_past(self, run: Run) -> bool:
+        """Has the person done, in a watched stop's tab, the one thing it waits on (B2: _obstacle_gone's condition for
+        its code, on the stop's own page or a further step of this application), and been still there for
+        CARRY_ON_SETTLE seconds, on two looks a poll apart? Read only, as _past_pause: nothing is pressed, typed or
+        agreed to to make it so. Never while the tab loads, is no longer this job's (_own_place), shows a bot check
+        (still watched, the person's) or offers a Submit (still watched; its card then says it won't carry on from
+        there), and never from a page that looks sent: then the watch ends, and the card's first button is Looks
+        sent: mark as applied (only the person marks it)."""
+        watch = run.watch_for or {}
+        data, text = await self.srv.browser.peek(run.page)
+        self._note_activity(run, data)
+        if (data.get("loading") or not self._own_place(run, data.get("url") or "")
+                or classify(data, text) == "bot_check"):
+            run.moved_since = 0.0
+            return False
+        job = self.srv.tracker().get(run.job_id, with_description=False) or {}
+        sent = _sent_already(data, text, _page_sig(data) != watch.get("sig"),
+                             run.title or str(job.get("title") or ""), str(job.get("location") or ""))
+        if sent:
+            self._unwatch(run)
+            run.looks_sent = sent
+            run.reason += _looks_sent_says(sent)
+            self._log(run, f"its page says \u201c{sent}\u201d after what you did there, so the desk didn't carry "
+                      "on")
+            return False
+        if any(isinstance(a, dict) and a.get("is_submit") for a in data.get("actions") or []):
+            # (never carried on onto a page that offers a Submit, greyed or not: the person's to press there. The watch
+            # ends, its card says so: nor carried on by itself if the person goes back from there)
+            self._unwatch(run, _NOT_ONTO_A_SUBMIT)
+            self._log(run, "its page now offers its Submit, so the desk no longer carries on by itself from this stop")
+            return False
+        return (self._twice(run, _obstacle_gone(watch, data, text))
+                and time.time() - run.active_at >= CARRY_ON_SETTLE)
+
+    def _watch(self, run: Run, data: dict[str, Any], **marks: Any) -> bool:
+        """Called right after a _pause for a stop in WATCHED_STOPS, with the page it stopped on: its tab is watched (by
+        _pick_up_left, from _watched_past) for the one thing it waits on, which `marks` name (the page's words only,
+        never a value), and its card says so after its Carry on (_BY_ITSELF). Not the queue's to hold (these stops
+        never held it). Declined (False, the card's words as they were: press Carry on) where the tab is gone, the
+        page offers a Submit (greyed or not), what it waits on can't be seen there, or the desk has carried this job on
+        by itself from the same stop on the same page CARRY_ON_MOST times already."""
+        repeats = self._repeats(run, run.code, data)  # (read before anything declines: never alerted less then)
+        run.carried_from = ""
+        if (run.status != "needs_you" or run.code not in WATCHED_STOPS or run.page is None
+                or self.srv.browser.lost(run.page)):
+            return False
+        at = _bare(str(data.get("url") or ""))
+        actions = [a for a in data.get("actions") or [] if isinstance(a, dict)]
+        if run.carried.get(f"{run.code} {at}", 0) >= CARRY_ON_MOST:
+            self._log(run, f"the desk carried this job on by itself from this stop {CARRY_ON_MOST} times already, so "
+                      "it waits for your Carry on")
+            return False
+        if any(a.get("is_submit") for a in actions):
+            return False  # (never for a stop at a Submit, nor one whose page offers one)
+        watch: dict[str, Any] = {"code": run.code, "sig": _page_sig(data), "at": at, **marks}
+        if run.code == "cookie_banner":
+            # (the banner's own buttons as the stop saw them: gone once it's answered, whatever cookie links stay)
+            watch["buttons"] = sorted({final_text(str(a.get("text") or "")) for a in actions
+                                       if a.get("cookie") and not a.get("disabled")})
+            if not watch["buttons"]:
+                return False
+        if _obstacle_gone(watch, data, ""):
+            return False  # (what it waits on can't be seen going on this page: the person's act can't be told)
+        run.watch_for = watch
+        watch["said"] = self._watch_says(run)
+        run.reason = _after_carry_on(run.reason, watch["said"])
+        run.left, run.moved_since = True, 0.0
+        run.repeat_stop = repeats  # (the same stop it carried on from, back: no new alert while it's watched)
+        return True
+
+    def _repeats(self, run: Run, code: str, data: dict[str, Any]) -> bool:
+        """Is this stop (its code, on this page as read) the very one the desk carried the pass under way on by itself
+        from (Run.carried_from), and will it be watched again (not at CARRY_ON_MOST: that one is the person's press,
+        alerted and brought up)? A single-address site's other step, or another code, is a new stop."""
+        if not run.carried_from or code not in WATCHED_STOPS:
+            return False
+        if run.carried.get(f"{code} {_bare(str(data.get('url') or ''))}", 0) >= CARRY_ON_MOST:
+            return False
+        return run.carried_from == _carried_key(code, data)
+
+    def _watch_says(self, run: Run) -> str:
+        """The sentence a watched stop's card says about carrying on by itself, now (Run.watch_for's "said")."""
+        code = (run.watch_for or {}).get("code")
+        return (_BY_ITSELF_PAUSED if self.paused else _BY_ITSELF_STEP if code in ("no_step_button", "step_not_saved")
+                else _BY_ITSELF_HERE if code in ("assessment", "screening") else _BY_ITSELF)
+
+    def _say_watches(self) -> None:
+        """Each watched card's sentence as it is now: while the person has paused the queue, that the desk won't carry
+        on by itself until they carry the queue on; else that it will."""
+        for run in list(self.runs.values()):
+            watch = run.watch_for
+            if not watch or not run.watched():
+                continue
+            said, want = str(watch.get("said") or ""), self._watch_says(run)
+            if said and said != want and said != _NOT_ONTO_A_SUBMIT and said in run.reason:
+                run.reason = run.reason.replace(said, want, 1)
+                watch["said"] = want
+
+    async def _carried_still(self, run: Run) -> bool:
+        """As the pass of a job carried on by itself takes its tab (B2), the tab looked at once more: still as the look
+        that carried it on saw it (address and boxes: Run.carried_mark)? Where it changed since (the person still at
+        work there) or now looks sent, the job stops for the person instead, its stop's card again (never marked
+        applied by itself: Looks sent first). False when it stopped."""
+        mark, run.carried_mark = run.carried_mark, None
+        if mark is None:
+            return True
+        reason, code = run.carried_stop
+        why, sent = "", ""
+        if run.page is None or self.srv.browser.lost(run.page):
+            why = "its tab was closed"
+        else:
+            try:
+                data, text = await self.srv.browser.peek(run.page)
+            except Exception:
+                data, text = None, ""
+            if data is None:
+                why = "its tab couldn't be read"
+            else:
+                job = self.srv.tracker().get(run.job_id, with_description=False) or {}
+                sent = _sent_already(data, text, True, run.title or str(job.get("title") or ""),
+                                     str(job.get("location") or ""))
+                if not sent and _tab_mark(data) != mark:
+                    why = "the page changed just then"
+        if not why and not sent:
+            return True
+        run.status, run.need, run.code = "needs_you", "stuck", code or run.code
+        run.questions, run.blocking, run.left, run.watch_for = [], False, False, None
+        run.paused_at = run.active_at = time.time()
+        # (it never carried on: no hold on its Submit for that, though one an earlier carry on by itself set stays
+        # till the person's Submit; and its card is a new one, alerted)
+        run.carried_from, run.carried_held, run.repeat_stop = "", run.carried_prior, False
+        if sent:
+            run.looks_sent = sent
+            run.reason = reason + _looks_sent_says(sent)
+            self._log(run, f"its page says \u201c{sent}\u201d after what you did there, so the desk didn't carry on")
+        else:
+            run.reason = (reason + f" The desk was about to carry on by itself, but {why}, so it didn't. Press Carry "
+                          "on when you're done there.")
+            self._log(run, f"the desk didn't carry on by itself after all: {why}")
+        return False
 
     async def _past_pause(self, run: Run) -> bool:
         """Is a job's tab, left waiting for the person, past its sign-in, check or code? Read
@@ -4046,13 +4342,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         mine = self._sites(run)
         return not any(mine & self._sites(other) for other in under_way)
 
-    def _held_at_site(self, run: Run) -> bool:
-        """Does a job the queue went on without wait on this one's site for the person's sign-in or emailed code
-        (_site_free)? Said on its card while it does, and no more once it doesn't."""
+    def _left_on_site(self, run: Run) -> Run | None:
+        """The job the queue went on without that waits on this one's site for the person's sign-in or emailed code
+        (_held_at_site), if any: read only."""
         left = ([r for r in self.runs.values() if r is not run and r.left and r.status == "needs_you"
                  and r.need in HANDS_ON] if run.job_id not in self.pressed and run.job_id not in self._first else [])
         here = {key for key in self._sites(run) if not key.startswith("employer:")} if left else set()
-        holder = next((other for other in left if here & self._sites(other)), None)
+        return next((other for other in left if here & self._sites(other)), None)
+
+    def _held_at_site(self, run: Run) -> bool:
+        """Does a job the queue went on without wait on this one's site for the person's sign-in or emailed code
+        (_site_free)? Said on its card while it does, and no more once it doesn't."""
+        holder = self._left_on_site(run)
         if holder is not None:
             what = "sign-in" if holder.need == "sign_in" else "emailed code"
             run.reason = f"Waiting: {holder.company or 'another job'}'s {what} {_HELD_AT_SITE}"
@@ -4516,6 +4817,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         run.pause_sig = _page_sig(seen) if seen else None
         run.entries_told = {}  # (the card that says a section is short sets it again, after this)
         run.status, run.need, run.reason, run.code = "needs_you", need, reason, code
+        run.watch_for, run.looks_sent = None, ""  # (a stop that is watched says so after this: Applier._watch)
+        # (the pass a watch carried on by itself, stopped again by the same on the same page: said by _watch, which
+        # reads Run.carried_from, as it watches the stop again; any other stop is a new one, alerted)
+        run.repeat_stop = False
+        if code not in WATCHED_STOPS:
+            run.carried_from = ""
         run.no_retry = run.seen_sent = False  # (a stop that's never tried again by itself says so after this)
         run.questions = questions or []
         if not any(q.get("account") for q in run.questions):
@@ -4746,6 +5053,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             _restore_draft_changes(srv, run)
         if not run.asked_once:  # (and the questions its cards asked that the person left empty: never asked again)
             _restore_asked_once(srv, run)
+        # (carried on by itself after the person's act, B2: its tab looked at once more as the pass takes it)
+        if not await self._carried_still(run):
+            return
         run.status, run.need, run.reason = "running", "", "Working on it"
         run.learned_press = None
         await self._drop_mark(run)  # (the stop is over: the person's changes are no longer listened for)
@@ -4837,13 +5147,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 return
             cookies = await self._decline_cookies(run, data, text)
             if cookies is False:
-                await self._bring_forward(run)
-                return self._pause(run, "stuck", f"{_cap(_site(run, data))} shows a cookie banner over the page that "
+                await self._bring_forward(run, ("cookie_banner", data))
+                self._pause(run, "stuck", f"{_cap(_site(run, data))} shows a cookie banner over the page that "
                     f"the "
-                                   "desk can't decline for you. Choose in the banner in the desk's browser window, "
-                                   "then press Carry on." + ("" if _cookie_setting() else " To have the desk accept "
-                                   "banners that have no way to decline, choose that in Settings, under Applying."),
-                                   code="cookie_banner")
+                            "desk can't decline for you. Choose in the banner in the desk's browser window, "
+                            "then press Carry on." + ("" if _cookie_setting() else " To have the desk accept "
+                            "banners that have no way to decline, choose that in Settings, under Applying."),
+                            code="cookie_banner")
+                self._watch(run, data)
+                return
             if cookies:
                 data, text = await self._look()
                 run.page_info = _page_info(data)
@@ -5601,6 +5913,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             if back_page == _step_page(lap.data):
                 # (nothing to fill, tick or ask: pressing again won't do)
                 self._pause(run, "stuck", stuck, code="step_not_saved")
+                self._watch(run, lap.data)
                 return _Then.STOP
         actions = lap.data.get("actions") or []
         lap.entry_here = any(_way_in(final_text(a["text"])) and not a.get("disabled") for a in actions)
@@ -5822,6 +6135,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             self._pause(run, "stuck", "The page didn't move on" + (f": {errors}." if errors else ".")
                         + " Fix it in the desk's browser window, then press Carry on.",
                         code="step_not_saved")
+            self._watch(run, lap.data)
             return _Then.STOP
         if time.monotonic() - ps.began > PASS_SECONDS:
             # (before a press, never after one: a last press that reached the review page goes to it, the review
@@ -5868,6 +6182,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             self._pause(run, "stuck", "A cookie or privacy banner is in the way, and the desk never "
                         "accepts one for you. Choose in the desk's browser window, then press Carry on.",
                         code="cookie_banner")
+            self._watch(run, lap.data)
             return _Then.STOP
         if clicked.get("clicked") is False:  # the guard says it's the final submit
             await self._finish(run, lap.data, lap.text)
@@ -5967,6 +6282,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             self._pause(run, "stuck", f"\u201c{greyed[0]['text']}\u201d is greyed out, so the site still "
                         "wants something" + (f": {said}" if said else ".") +
                         " Fix it in the desk's browser window, then press Carry on.", code="button_greyed")
+            # (never watched where the page has a Submit, a greyed one included: Applier._watch)
+            self._watch(run, data, before={"actions": [{"text": a["text"], "disabled": True} for a in greyed]})
             return _Then.STOP
         # a page with nothing drawn on it after the wait, but the posting's own page opened on this pass with
         # nothing pressed (that one's said below, reloaded once first): Eightfold's apply page after its Apply
@@ -6027,6 +6344,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                             "box "
                             "ticked or a check passed first. Look in the desk's browser window, then press Carry on.",
                             code="agreement_stayed")
+                self._watch(run, data, button=final_text(said))
                 return _Then.STOP
             words = await srv.page_text(GATE_WORDS)  # (what _terms_gate reads, kept with the agreement: Run.agreed)
             # (an employer's privacy notice or terms; or an application's attestation that its information is true, a
@@ -6054,6 +6372,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             self._pause(run, "stuck", f"The way on is \u201c{said}\u201d, which agrees to something in your name, so "
                         "it's yours to press. Read it and press it in the desk's browser window if "
                         "you're happy to, then press Carry on.", code="agreement_theirs")
+            self._watch(run, data, button=final_text(said))
             return _Then.STOP
         if _account_step(data):
             # the person's to do (an account site's steps aren't a Create Account form the desk knows,
@@ -6105,12 +6424,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                             f"is protected by a bot check ({check}), which may want you to show you're not a robot: "
                             "that's yours. Look at it in the desk's browser window, then press Carry on.",
                             code="agreement_stayed")
+                self._watch(run, data, button=final_text(held))
                 return _Then.STOP
             self._pause(run, "stuck", f"I pressed \u201c{held}\u201d for you (Agree to required notices and "
                         "statements for me is on in Settings, Applying), but the page stayed as it was: it may want "
                         "a box "
                         "ticked or a check passed first. Look in the desk's browser window, then press Carry on.",
                         code="agreement_stayed")
+            self._watch(run, data, button=final_text(held))
             return _Then.STOP
         # an agreement's button greyed out on a page a bot check guards, not pressed on this pass (Charles Schwab's
         # iCIMS, run 57, after the person's Resume: read as a page with no way on)
@@ -6123,6 +6444,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                         f"check ({check}), which may want you to show you're not a robot; or the page wants a box "
                         "ticked or its text read to the end first. Those are yours: look at it in the desk's "
                         "browser window, then press Carry on.", code="button_greyed")
+            self._watch(run, data, button=final_text(greyed_agree))
             return _Then.STOP
         if run.reset_from and not run.reopened_elsewhere and _no_sign_in_here(run, data) and _job_search(data):
             # mid sign-in, the site's session gone, on its job search with no way on (Edwards' SuccessFactors
@@ -6248,6 +6570,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                     "I couldn't find the button that moves this application on. Press the page's Next or Continue "
                     "button in the desk's browser window, then press Carry on here.",
                     code="check_submit" if sent else "no_step_button")
+        if not sent:
+            self._watch(run, data)
         if not sent and run.status == "needs_you" and self._learning_on():
             await self._listen_for_hand(run, data)
         return _Then.STOP
@@ -6618,13 +6942,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             if form or _SCREENING_SAID.search(" ".join(problems)):
                 # (a step waiting on a questionnaire about the applicant; what else the page says, said too:
                 # the review's)
-                await self._bring_forward(run)
+                await self._bring_forward(run, ("screening", data))
                 also = "; ".join(p for p in problems if not _SCREENING_SAID.search(p))[:240].rstrip(" .")
                 self._pause(run, "stuck", f"{_cap(_site(run, data))} wants its tax credit screening filled in "
                             "before the application goes on" + (f" (its \u201c{form}\u201d)" if form else "")
                             + ": questions about you that only you can answer. Fill it "
                             "in in the desk's browser window" + (f" (the page also says: {also})" if also else "")
                             + ", then press Carry on.", code="screening")
+                self._watch(run, data)
                 return _Then.STOP
             errors = "; ".join(problems)[:300].rstrip(" .")
             stuck = "The page didn't move on" + (f": {errors}." if errors else ".") \
@@ -6642,6 +6967,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 ps.stalls, ps.fixed_at = 0, len(ps.pressed)
                 return _Then.AGAIN
             self._pause(run, "stuck", stuck, code="step_not_saved")
+            self._watch(run, data)
             return _Then.STOP
         return _Then.ON  # (one stall, nothing said wrong: the lap ends, and the page is looked at again)
 
@@ -6848,10 +7174,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
 
     async def _assessment_pause(self, run: Run, data: dict[str, Any], button: str) -> None:
         """A step that won't go on until the applicant takes the employer's assessment: theirs to take."""
-        await self._bring_forward(run)
+        await self._bring_forward(run, ("assessment", data))
         self._pause(run, "stuck", f"Take {_whose(run, data)} assessment in the desk's browser window: press its "
                     f"\u201c{button}\u201d. The application doesn't go on without it, and an assessment is yours to "
                     "do. When the site brings you back to the application, press Carry on here.", code="assessment")
+        self._watch(run, data)
 
     async def _wait_for_step(self, seconds: float, before: dict[str, Any]) -> bool:
         """Wait for a form still being drawn: its step button enabled, or more boxes to fill, or
@@ -6988,7 +7315,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 return "agreed"
         if not over_form:
             return None
-        await self._bring_forward(run)
+        await self._bring_forward(run, ("notice_theirs", data))
         self._pause(run, "stuck", f"Read the notice “{_short(heading)}” over {_whose(run, data)} form in the desk's "
                     "browser window and press its button there, then press Carry on here. Only you can answer it; "
                     "the desk fills the form in after that." + (
@@ -6998,6 +7325,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                         "Applying.)"
                         if ai and agree is not None
                         and not allowed else ""), code="notice_theirs")
+        self._watch(run, data, heading=heading)
         return "paused"
 
     async def _start_profile(self, run: Run, data: dict[str, Any], notice: dict[str, Any],
@@ -7017,10 +7345,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         heading = _notice_name(notice)
         said = enter["text"].strip()
         if f"{heading}: {said}" in agreed:  # pressed on this pass, and it stayed open
-            await self._bring_forward(run)
+            await self._bring_forward(run, ("agreement_stayed", data))
             self._pause(run, "stuck", f"I pressed “{said}” in the “{_short(heading)}” dialog on {_site(run, data)}, "
                         "and it stayed open. Look at it in the desk's browser window, then press Carry on.",
                         code="agreement_stayed")
+            self._watch(run, data, heading=heading)
             return "paused"
         run.did("pressed", enter)
         try:
@@ -7120,12 +7449,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
     # ----------------------- sign-in: pipeline_accounts.py (AccountsMixin)
 
     # --------------------------------------------------- finish and submit
-    async def _bring_forward(self, run: Run) -> None:
+    async def _bring_forward(self, run: Run, stop: tuple[str, dict[str, Any]] | None = None) -> None:
         """Bring the job's tab to the front for the person: never over another job's tab they're at for the desk (a
         round, a pause that needs their hands, or a sign-in they're still at work in after the queue went on): this one
         is brought up after that (_front_next, or as it holds the queue in turn). Never while an update holds the
-        applier."""
+        applier. `stop`: the watched stop (its code and page) about to be paused for, by the caller: not brought up
+        where it is the very stop the desk carried this pass on by itself from, watched again (_repeats: the person is
+        there). Any other stop, a bot check's or a sign-in's included, is brought up as ever."""
         if self.updating:
+            return
+        if stop is not None and self._repeats(run, *stop):
             return
         if self._person_at(run) is not None:
             self._behind.add(run.job_id)
@@ -7205,7 +7538,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             return self._pause(run, "captcha", "Filled. The form has a CAPTCHA: tick it in the desk's browser window, "
                                "then press Submit here." + (f" {SUBMIT_UNSENT}" if run.submit_unsent else ""),
                                code="captcha")
-        sends = run.submit and self.auto_submit and not self.hold_submits and not run.retry_held
+        sends = (run.submit and self.auto_submit and not self.hold_submits and not run.retry_held
+                 and not run.carried_held)
         # (jobs or schools left off, and a saved draft whose answers the desk changed to the profile's: the person's to
         # check, and to send: issue #112, note 38's review; and an application the desk opened again by itself after
         # the site's error, which may have gone in meanwhile elsewhere: Run.retry_held)
@@ -7240,6 +7574,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             run.reason += f" {SUBMIT_UNSENT}"
         if run.retry_held:
             run.reason += f" {_RETRY_HELD_SAYS}"
+        elif run.carried_held and run.submit and self.auto_submit and not self.hold_submits:
+            run.reason += f" {_CARRIED_HELD_SAYS}"  # (Submit for me would have sent it: said why it didn't)
         self._log(run, "checked the review page: no required box is left empty, and it shows no error")
         self._log(run, "reached the review page")
 
@@ -7293,6 +7629,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             run.reason = f"Filled and waiting on the review page. {_RETRY_HELD_SAYS}"
             self._log(run, run.reason)
             return
+        if not by_person and run.carried_held:  # (carried on by itself after the person's act: theirs to send, B2)
+            run.status, run.need, run.blocking = "ready", "", False
+            run.reason = f"Filled and waiting on the review page. {_CARRIED_HELD_SAYS}"
+            self._log(run, run.reason)
+            return
         if run.page is not None and not run.page.is_closed() and not self._own_place(run, run.page.url):
             # its tab was taken on to another posting: Submit there would send that one as this job
             return self._pause(run, "stuck", "Its tab has gone on to another page, so I didn't press Submit there. "
@@ -7301,6 +7642,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         if not srv.browser.use_tab(run.page):
             # waiting on Resume now, whatever it waited on before (a CAPTCHA's pause has no Resume button)
             run.status, run.need, run.blocking, run.captcha = "needs_you", "stuck", False, False
+            run.repeat_stop = False
             run.reason, run.code = "Its tab was closed. Press Carry on to fill it again first.", "not_submitted"
             self._log(run, run.reason)
             return
@@ -8904,6 +9246,93 @@ def _came_on(before: dict[str, Any], data: dict[str, Any]) -> bool:
               if not a.get("disabled") and way_on(a)})
     return any(not a.get("disabled") and way_on(a) and final_text(a.get("text") or "") in was
                for a in data.get("actions") or [])
+
+
+def _carried_key(code: str, page: dict[str, Any] | tuple) -> str:
+    """A watched stop as Run.carried_from keeps it: its code and its page as read (_page_sig: address, headings and
+    questions), so a single-address site's later step is another stop."""
+    sig = page if isinstance(page, tuple) else _page_sig(page)
+    return f"{code} {sig!r}"
+
+
+def _tab_address(run: Run) -> str:
+    """The address a job's tab is at now, bare ("" for none)."""
+    try:
+        return _bare(str(getattr(run.page, "url", "") or ""))
+    except Exception:  # (a closed tab)
+        return ""
+
+
+def _after_carry_on(reason: str, said: str) -> str:
+    """A stop's words with `said` put after its sentence that says to press Carry on (at the end, where none does)."""
+    found = re.search(r"press Carry on(?: here)?\.", reason)
+    return reason[:found.end()] + said + reason[found.end():] if found else reason + said
+
+
+def _looks_sent_says(sent: str) -> str:
+    """What a watched stop's card says once its tab looks sent (B2): only the person's press marks it applied."""
+    return (f" Its page now says \u201c{sent}\u201d, so it looks like the application went in. If it did, press Looks "
+            "sent: mark as applied; if not, press Carry on.")
+
+
+# A cookie link that stays on a page once its banner is answered (a footer's "Cookie Settings", OneTrust's floating
+# button, often with no words of its own): never the banner itself still waiting
+_COOKIE_LINK = re.compile(r"^(?:(?:manage|change|open|your)\s+)?(?:(?:cookies?|privacy|consent)\s*)?"
+                          r"(?:settings|preferences|policy|notice|choices|statement)?$", re.I)
+
+
+def _obstacle_gone(watch: dict[str, Any], data: dict[str, Any], text: str) -> bool:
+    """Is what a watched stop waited on gone from its tab (B2: watch["code"]'s condition)? Read only: the page as a
+    look at it shows, never anything pressed, typed or agreed to to make it so. `watch`: Applier._watch's marks.
+    Only on the stop's own page (its address, watch["at"]) with what it waited on gone there, or on a page that is a
+    further step of an application (moved, and _further_step: a step's way on beside boxes to fill); a step that
+    didn't go on (no_step_button, step_not_saved) only on the latter, an assessment or a screening only on the former.
+    Anywhere else (a search, another posting, the site's home page, a page mid-way through an assessment) it isn't."""
+    code = str(watch.get("code") or "")
+    actions = [a for a in data.get("actions") or [] if isinstance(a, dict)]
+    dialogs = [d for d in data.get("dialogs") or [] if isinstance(d, dict)]
+    moved = _page_sig(data) != watch.get("sig")
+    here = bool(watch.get("at")) and _bare(str(data.get("url") or "")) == watch.get("at")
+    further = moved and _further_step(data, text)
+
+    def on_offer(button: str) -> bool:  # (an enabled action with the words the stop waited on the person to press)
+        return any(not a.get("disabled") and final_text(a.get("text") or "") == button for a in actions)
+
+    if code in ("step_not_saved", "no_step_button"):
+        return further
+    if code == "cookie_banner":
+        # (the banner's own buttons, as the stop saw them, gone: some of them, with none but a cookie link come since;
+        # a cookie link that stays, a footer's or OneTrust's floating one, is no banner still there)
+        buttons = set(watch.get("buttons") or [])
+        now = {final_text(str(a.get("text") or "")) for a in actions if a.get("cookie") and not a.get("disabled")}
+        return ((here or further) and not any(d.get("cookie") for d in dialogs) and bool(buttons - now)
+                and all(t in buttons or _COOKIE_LINK.match(t) for t in now))
+    if code == "assessment":
+        # (only back on the stop's own page: an assessment's own question pages, on the same site or not, look just
+        # like a further step of an application, and an assessment stays the person's)
+        return here and _assessment_button(data) == ""
+    if code == "screening":
+        return (here and moved and _screening_button(data) == ""
+                and not _SCREENING_SAID.search(" ".join(str(e) for e in data.get("errors") or [])))
+    if further:
+        return True
+    if not here:
+        return False
+    if code == "button_greyed":
+        if watch.get("before") is not None:
+            return _came_on(watch["before"], data) and not any(_errorish(e) for e in data.get("errors") or [])
+        button = str(watch.get("button") or "")
+        return moved and not any(a.get("disabled") and final_text(a.get("text") or "") == button for a in actions)
+    if code == "agreement_stayed":
+        if watch.get("heading"):
+            return not any(_notice_name(d) == watch["heading"] for d in dialogs)
+        return moved and not on_offer(str(watch.get("button") or ""))
+    if code == "notice_theirs":
+        notice = _notice(data)
+        return notice is None or _notice_name(notice) != watch.get("heading")
+    if code in ("agreement_theirs", "sends_first"):
+        return moved and not on_offer(str(watch.get("button") or ""))
+    return False
 
 
 def _boxes(data: dict[str, Any]) -> int:

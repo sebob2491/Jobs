@@ -246,8 +246,13 @@ opens a page on your computer (served by the plugin on `127.0.0.1`):
      fills the same question, worded the same way. An answer about one employer
      ("Why do you want to work here?", "Have you worked for us before?") isn't reused
      for another.
-   - A dialog open over a form. You answer it in the desk's browser window and press **Carry on**, and the
-     desk fills the form in behind it. It agrees for you to an employer's notice about AI
+   - A dialog open over a form. You answer it in the desk's browser window and press **Carry on**, and the desk fills
+     the form in behind it. It also carries on by itself once it sees you've answered it, as it does for a cookie banner
+     it can't decline, an agreement or assessment that is yours and a greyed Next that comes on. It only looks at the
+     tab; never goes on onto a page with a Submit, nor while you've paused the queue, nor more than twice for the same
+     stop; never from a page that says your
+     application went in (that card then leads with **Looks sent: mark as applied**); and a job it carried on by itself
+     waits for your own Submit, "Submit for me" or not. It agrees for you to an employer's notice about AI
      screening of your application (Eightfold's employers show one as your resume goes up)
      and to its privacy notice and terms of use (a privacy agreement's "I Accept", a terms
      box; never a newsletter, job alerts or a talent community, texts or automated calls, a

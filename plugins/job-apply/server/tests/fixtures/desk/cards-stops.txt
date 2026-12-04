@@ -6,7 +6,7 @@ Hide this
 
 ## needs-h
 Needs you
-12
+14
 Go through them
 Equipment Technician · Example Sign In Sign in
 12 min
@@ -78,6 +78,18 @@ Equipment Technician · Example Site Error Stuck
 Show in browser
 Example Site Error's site had an error. Nothing to do: the desk tries again by itself at HH:MM PM.
 Try now
+More
+Equipment Technician · Example Looks Sent Stuck
+12 min
+Looks sent: mark as applied
+Read the notice “Notice about our hiring tools” over Example Looks Sent's form in the desk's browser window and press its button there, then press Carry on here. Only you can answer it; the desk fills the form in after that. Its page now says “Thank you for applying!”, so it looks like the application went in. If it did, press Looks sent: mark as applied; if not, press Carry on.
+Carry on
+More
+Equipment Technician · Example Watching Stuck
+12 min
+Show in browser
+Example Watching shows a cookie banner over the page that the desk can't decline for you. Choose in the banner in the desk's browser window, then press Carry on. The desk also carries on by itself once it sees that done, on the page it stopped on or the next step. To have the desk accept banners that have no way to decline, choose that in Settings, under Applying.
+Carry on
 More
 Equipment Technician · Example Refusing Stuck
 12 min
@@ -183,9 +195,9 @@ interviews
 ## list-h
 Openings
 Recommended
-18
+20
 All
-18
+20
 Select recommended
 Add job links
 Add
@@ -217,11 +229,11 @@ On-site
 A job that doesn't say where it is done always stays.
 More filters
 Status
-Any 18
+Any 20
 Working 1
 Bot checks 1
 Questions and sign-ins 9
-Stuck 4
+Stuck 6
 Ready 3
 Type
 Full-time
@@ -290,6 +302,20 @@ CAPTCHA
 72
 Equipment Technician
 Example Stuck · Phoenix, AZ
+Not listed
+<ago>
+Workday
+Stuck
+72
+Equipment Technician
+Example Looks Sent · Phoenix, AZ
+Not listed
+<ago>
+Workday
+Stuck
+72
+Equipment Technician
+Example Watching · Phoenix, AZ
 Not listed
 <ago>
 Workday

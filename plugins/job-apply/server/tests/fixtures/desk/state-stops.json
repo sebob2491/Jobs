@@ -557,6 +557,118 @@
    "not_interested": null
   },
   {
+   "url": "https://careers.example.com/looks-sent/70",
+   "title": "Equipment Technician",
+   "company": "Example Looks Sent",
+   "location": "Phoenix, AZ",
+   "posted": "2026-10-10",
+   "posted_days": 8,
+   "pay": null,
+   "ats": "workday",
+   "system": {"key": "workday", "name": "Workday"},
+   "fit": {
+    "score": 72,
+    "reasons": [
+     "title matches"
+    ],
+    "concerns": [],
+    "blocked": false,
+    "recommended": true,
+    "parts": [
+     {
+      "why": "start",
+      "points": 50
+     },
+     {
+      "why": "title matches",
+      "points": 22
+     }
+    ]
+   },
+   "notes": [],
+   "job_id": 70,
+   "status": "saved",
+   "run": {
+    "job_id": 70,
+    "title": "Equipment Technician",
+    "company": "Example Looks Sent",
+    "status": "needs_you",
+    "need": "stuck",
+    "reason": "Read the notice \u201cNotice about our hiring tools\u201d over Example Looks Sent's form in the desk's browser window and press its button there, then press Carry on here. Only you can answer it; the desk fills the form in after that. Its page now says \u201cThank you for applying!\u201d, so it looks like the application went in. If it did, press Looks sent: mark as applied; if not, press Carry on.",
+    "code": "notice_theirs",
+    "blocking": false,
+    "paused_at": 1006.0,
+    "captcha": false,
+    "looks_sent": "Thank you for applying!",
+    "left_at_restart": false,
+    "questions": [],
+    "log": [],
+    "log_at": [],
+    "went_in": null
+   },
+   "handled": false,
+   "also_on": [],
+   "saved_at": null,
+   "new": false,
+   "not_interested": null
+  },
+  {
+   "url": "https://careers.example.com/watching/71",
+   "title": "Equipment Technician",
+   "company": "Example Watching",
+   "location": "Phoenix, AZ",
+   "posted": "2026-10-10",
+   "posted_days": 8,
+   "pay": null,
+   "ats": "workday",
+   "system": {"key": "workday", "name": "Workday"},
+   "fit": {
+    "score": 72,
+    "reasons": [
+     "title matches"
+    ],
+    "concerns": [],
+    "blocked": false,
+    "recommended": true,
+    "parts": [
+     {
+      "why": "start",
+      "points": 50
+     },
+     {
+      "why": "title matches",
+      "points": 22
+     }
+    ]
+   },
+   "notes": [],
+   "job_id": 71,
+   "status": "saved",
+   "run": {
+    "job_id": 71,
+    "title": "Equipment Technician",
+    "company": "Example Watching",
+    "status": "needs_you",
+    "need": "stuck",
+    "reason": "Example Watching shows a cookie banner over the page that the desk can't decline for you. Choose in the banner in the desk's browser window, then press Carry on. The desk also carries on by itself once it sees that done, on the page it stopped on or the next step. To have the desk accept banners that have no way to decline, choose that in Settings, under Applying.",
+    "code": "cookie_banner",
+    "blocking": false,
+    "paused_at": 1006.5,
+    "captcha": false,
+    "watching": true,
+    "left_at_restart": false,
+    "questions": [],
+    "log": [],
+    "log_at": [],
+    "went_in": null
+   },
+   "handled": false,
+   "also_on": [],
+   "saved_at": null,
+   "new": false,
+   "not_interested": null
+  },
+  {
    "url": "https://careers.example.com/site-error/15",
    "title": "Equipment Technician",
    "company": "Example Site Error",

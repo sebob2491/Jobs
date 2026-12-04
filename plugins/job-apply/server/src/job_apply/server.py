@@ -1768,6 +1768,12 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
         return {"submitted": False, "reason": "Not pressed: the Job Desk tried this job again by itself after the "
                 "site's error, so it may have gone in meanwhile (in another tab or the person's own browser). Ask "
                 "the person to check, and submit only on their go-ahead (user_confirmed=true)."}
+    # and one it carried on by itself after the person's own act in its browser window (pipeline's Run.carried_held):
+    # its Submit is the person's press
+    if held is not None and held.carried_held and not user_confirmed:
+        return {"submitted": False, "reason": "Not pressed: the Job Desk carried this job on by itself after what the "
+                "person did in the desk's browser window, so its Submit is theirs. Ask the person, and submit only on "
+                "their go-ahead (user_confirmed=true)."}
     empty_required = [f["label"] for f in page["fields"]
                       if f.get("required") and is_empty_value(f.get("value")) and f["kind"] != "password"]
     if empty_required and not user_confirmed:
