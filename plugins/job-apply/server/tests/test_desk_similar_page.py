@@ -114,9 +114,9 @@ def _fill_send(page):
     """The card's own button, with a salary typed so the card has something else to send."""
     async def go():
         await page.fill('form[data-answer="1"] [data-q="Desired salary"]', "50000")
-        await page.click('[data-job="1"][data-job-act="fill"]')
+        await page.click('[data-job="1"][data-job-act="save"]')
         await page.wait_for_function(
-            "() => !document.querySelector('[data-job=\"1\"][data-job-act=\"fill\"]')?.disabled")
+            "() => !document.querySelector('[data-job=\"1\"][data-job-act=\"save\"]')?.disabled")
     return go()
 
 

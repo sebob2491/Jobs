@@ -11,7 +11,7 @@ from pathlib import Path
 import httpx
 import pytest
 import yaml
-from conftest import browser_available, fixture_url, open_desk, open_filter, person_browser, press_menu, run
+from conftest import browser_available, fixture_url, open_desk, open_filter, person_browser, press_menu, press_more, run
 
 import job_apply.desk as desk_module
 import job_apply.pipeline as pipeline
@@ -190,7 +190,7 @@ def test_desk_page_buttons_reach_the_api(srv, tmp_path):
                     "os => os.map((o) => o.value)") == ["Afghanistan", "Albania"]  # no "No Selection"
                 await country.fill("United States")
                 await asyncio.sleep(3.5)  # the page refreshes every 1.5 s: answers being given stay put
-                await page.click(f"button[data-job='{other['id']}'][data-job-act='fill']")
+                await page.click(f"button[data-job='{other['id']}'][data-job-act='save']")
                 for _ in range(50):
                     if len(config.saved_answers()) == 2:
                         break
@@ -1153,13 +1153,13 @@ def test_a_citizenship_status_given_on_the_card_is_for_that_application_only(srv
 
 
 def test_an_id_left_empty_with_remember_ticked_isnt_asked_at_that_employer_again(srv, job_apply_home):
-    """The review's LOW 1: an optional ID box left empty on a questions card with its Remember ticked and Fill these in
-    pressed (the person's own choice) is kept in answers.yaml as left empty at that employer, so it's never asked there
-    again; with Remember unticked, for this job alone. The second review's MEDIUM 1: Carry on, or another stop's card
-    that also lists it (a file to attach), leaves it for this job alone, never for the employer: Remember is ticked by
-    default, and the person may have typed the ID into the page. A text box whose words alone would ask the person's
-    own ID but that is another's ("Employee ID" under References) is answered for this application only, never
-    remembered by its words; a list whose words mention an ID is remembered as any question (MEDIUM 4)."""
+    """The review's LOW 1: an optional ID box left empty on a questions card with its Remember ticked and Save and carry
+    on pressed (the person's own choice) is kept in answers.yaml as left empty at that employer, so it's never asked
+    there again; with Remember unticked, for this job alone. The second review's MEDIUM 1: Carry on, or another stop's
+    card that also lists it (a file to attach), leaves it for this job alone, never for the employer: Remember is
+    ticked by default, and the person may have typed the ID into the page. A text box whose words alone would ask the
+    person's own ID but that is another's ("Employee ID" under References) is answered for this application only,
+    never remembered by its words; a list whose words mention an ID is remembered as any question (MEDIUM 4)."""
     from job_apply.pipeline import Run, question_key
 
     wwid = "If you have previously worked for Example Fab in any capacity, please provide your WWID"
@@ -3055,7 +3055,7 @@ def test_report_a_problem_can_leave_out_which_job_it_was(srv, job_apply_home):
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.click(f"button[data-job='{job['id']}'][data-job-act='report']")
+                await press_more(page, job['id'], 'report')
                 await page.wait_for_selector("#report[open]")
                 named = await page.locator("#report-text").inner_text()
                 await page.check("#report-anonymous")
@@ -3119,7 +3119,7 @@ def test_the_report_box_goes_back_when_the_report_cant_be_made_again(srv, job_ap
                     await dialog.dismiss()
                 page.on("dialog", dismiss)
                 await page.goto(desk.url)
-                await page.click(f"button[data-job='{job['id']}'][data-job-act='report']")
+                await press_more(page, job['id'], 'report')
                 await page.wait_for_selector("#report[open]")
 
                 async def toggle():  # tick or clear the box, and wait for the report it asks for
@@ -3192,7 +3192,7 @@ def test_a_report_that_cant_be_made_doesnt_bring_back_another_jobs(srv, job_appl
                 page.on("dialog", dismiss)
                 await page.goto(desk.url)
                 ready = "() => !document.querySelector('#report-anonymous').disabled"
-                await page.click(f"button[data-job='{a['id']}'][data-job-act='report']")
+                await press_more(page, a['id'], 'report')
                 await page.wait_for_selector("#report[open]")
                 async with page.expect_response(lambda r: r.url.endswith(f"/api/job/{a['id']}/report")):
                     await page.check("#report-anonymous")  # A's report, leaving the job out
@@ -3200,7 +3200,7 @@ def test_a_report_that_cant_be_made_doesnt_bring_back_another_jobs(srv, job_appl
                 a_link = await page.locator("#report-open").get_attribute("href")
                 await page.click("[data-act=report-close]")
                 async with page.expect_response(lambda r: r.url.endswith(f"/api/job/{b['id']}/report")):
-                    await page.click(f"button[data-job='{b['id']}'][data-job-act='report']")
+                    await press_more(page, b['id'], 'report')
                 await page.wait_for_function(ready)
                 after = (await page.locator("#report[open]").count(), await page.is_checked("#report-anonymous"),
                          await page.locator("#report-open").get_attribute("href"),
@@ -3431,7 +3431,7 @@ def test_undo_on_the_page_puts_a_skipped_job_back(srv, width):
             async with person_browser() as browser:
                 page = await browser.new_page(viewport={"width": width, "height": 900})
                 await open_desk(page, desk, "home")
-                await page.click(f"#needs button[data-job='{begun['id']}'][data-job-act=skip]")
+                await press_more(page, begun["id"], "skip")
                 await page.wait_for_selector(f"#finished {undo}[data-job='{begun['id']}']")
                 assert desk.applier.runs[begun["id"]].status == "skipped"
                 assert srv.get_job(begun["id"])["job"]["status"] == "skipped"
@@ -4077,7 +4077,7 @@ def test_every_card_says_i_submitted_it_already(srv):
                     button = page.locator(f"[data-job='{job_id}'][data-job-act=applied]")
                     assert await button.count() == 1, name
                     assert await button.inner_text() == "I submitted it myself", name
-                await page.click(f"[data-job='{jobs['Example Ready']}'][data-job-act=applied]")
+                await press_more(page, jobs["Example Ready"], "applied")
                 for _ in range(40):
                     if desk.applier.runs[jobs["Example Ready"]].status == "submitted":
                         break
@@ -6268,7 +6268,7 @@ def test_the_desks_words_name_its_buttons_and_the_window(srv, job_apply_home):
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await open_desk(page, desk, "home")
-                await page.wait_for_selector("#needs [data-job-act=later]")
+                await page.wait_for_selector("#needs [data-job-act=later]", state="attached")
                 await press_menu(page, "openings")
                 area = await page.inner_text("#area-btn")
                 await press_menu(page, "home")

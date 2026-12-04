@@ -10,13 +10,10 @@ Needs you
 Go through them
 Equipment Technician · Example Sign In Sign in
 12 min
-Show me
+Show in browser
 Sign in on Example Sign In's site in the desk's browser window, then press Carry on.
 Carry on
-Later
-Skip job
-I submitted it myself
-Report a problem
+More
 Equipment Technician · Example Questions Questions
 12 min
 Answer
@@ -32,71 +29,54 @@ Remember for later applications
 Desired salary
 Remember for later applications
 Employee ID (if previously employed)
-Optional: left empty, it isn't asked again for this job. Left empty with Remember ticked and Fill these in, it isn't asked at Example Questions again either (to be asked there again, forget it on the Your answers page).
+Leave empty to skip.
 Remember for this employer only
 WWID
 Remember for this employer only
 Northwind Employee ID
 For this application only.
-Show me
-Fill these in
-Carry on
-Skip job
-I submitted it myself
-Report a problem
+Save and carry on
+Show in browser
+More
 Equipment Technician · Example Code Emailed code
 12 min
-Show me
+Show in browser
 The site emailed a code: type it in the desk's browser window, then press Carry on.
 Claude is looking in your Gmail for the code. You can still enter it yourself: whichever comes first goes in.
 Carry on
-Skip job
-I submitted it myself
-Report a problem
+More
 Process Technician · Example Code Emailed code
 12 min
-Show me
+Show in browser
 The site emailed a code: type it in the desk's browser window, then press Carry on.
 Claude can't tell this job's code from another job's in your Gmail (one sender emails both, and the other began its own email step after this one paused), so it's yours to enter in the desk's browser window.
 Carry on
-Skip job
-I submitted it myself
-Report a problem
+More
 Equipment Technician · Example Late Code Emailed code
 12 min
-Show me
+Show in browser
 The site emailed a code: type it in the desk's browser window, then press Carry on.
 The code hasn't come in 3 minutes. Look for it in your email (its spam folder too) and enter it in the desk's browser window. The desk keeps looking meanwhile.
 Carry on
-Skip job
-I submitted it myself
-Report a problem
+More
 Equipment Technician · Example Bot Bot check
 12 min
-Show me
+Show in browser
 A bot check: solve it in the desk's browser window. The desk never does.
 Carry on
-Skip job
-I submitted it myself
-Report a problem
+More
 Equipment Technician · Example Stuck Stuck
 12 min
-Show me
+Show in browser
 I couldn't find the button that moves this application on. Press the page's Next or Continue button in the desk's browser window, then press Carry on here.
 Carry on
-Skip job
-I submitted it myself
-Report a problem
+More
 Equipment Technician · Example Site Error Stuck
 12 min
-Show me
+Show in browser
 Example Site Error's site had an error. Nothing to do: the desk tries again by itself at HH:MM PM.
-Carry on
 Try now
-Open the posting
-Skip job
-I submitted it myself
-Report a problem
+More
 Equipment Technician · Example Refusing Stuck
 12 min
 Details
@@ -110,8 +90,7 @@ Equipment Technician · Example Tailor Waiting for a resume
 12 min
 Use my usual resume
 Waiting for Claude to write a resume for this job.
-Skip job
-Report a problem
+More
 Equipment Technician · Example Letter Cover letter to check
 12 min
 Read it
@@ -124,22 +103,19 @@ Sincerely,
 Sam Rivera
 Use it
 Turn cover letters off
-Skip job
-Report a problem
+More
 Equipment Technician · Example Twice Already begun?
 12 min
 Decide
 This may be a job you began or applied to on Indeed.
 Apply anyway
 Skip job
-Report a problem
+More
 Equipment Technician · Example Restart Restarted
 12 min
 Carry on
 Begun before the desk restarted.
-Skip job
-I submitted it myself
-Report a problem
+More
 
 ## done-h
 Ready to submit
@@ -149,32 +125,26 @@ Equipment Technician · Example Captcha CAPTCHA
 12 min
 Submit
 A CAPTCHA before Submit: tick it, then press Submit here.
-Show me
-I submitted it myself
-Skip job
-Report a problem
+Show in browser
+More
 Equipment Technician · Example Not Sent Stuck
 12 min
 Submit
 Submit was pressed and the form is still there.
-Show me
-I submitted it myself
-Skip job
-Report a problem
+Show in browser
+More
 Equipment Technician · Example Own Submit Your Submit
 12 min
-Show me
+Show in browser
 Its send button reads Apply: yours to press.
 I submitted it myself
-Skip job
-Report a problem
+More
 Equipment Technician · Example Check Check if it went in
 12 min
-Show me
+Show in browser
 Submit was pressed and no confirmation showed.
 I submitted it myself
-Skip job
-Report a problem
+More
 
 ## finished-h
 (hidden)
@@ -188,7 +158,7 @@ Account
 Form
 Review
 Reading the emailed code from your inbox
-Show me
+Show in browser
 Report a problem
 
 ## thisweek-h

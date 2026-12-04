@@ -9,19 +9,15 @@ Needs you
 2
 Go through them
 Technician · Example Stuck Stuck
-Show me
+Show in browser
 I couldn't find the button that moves this application on. Press the page's Next or Continue button in the desk's browser window, then press Carry on here.
 Carry on
-Skip job
-I submitted it myself
-Report a problem
+More
 Technician · Example Failed Didn't finish
 Try again
 Example Failed's site didn't answer in time, or the page changed under the desk. Press Try again. If it stops again, press Report a problem.
-Show me
-Skip job
-I submitted it myself
-Report a problem
+Show in browser
+More
 
 ## done-h
 (hidden)
