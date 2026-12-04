@@ -17254,7 +17254,8 @@ def test_a_box_the_errors_name_is_gone_back_to_once_and_only_to_be_asked(srv, mo
         also = ".; “Available Start Date” needs fixing" if drawn.startswith("Workday") else ""
         assert (r.need == "stuck"
                 and r.reason == (f"The page didn't move on: Available Start Date is required{also}. Fix "
-                                 "it in the desk's browser window, then press Carry on.")), (r.reason, r.log)
+                                 "it in the desk's browser window, then press Carry on."
+                                 + pipeline._BY_ITSELF_STEP)), (r.reason, r.log)  # (its tab watched: B2)
         assert went_back == (case != "readonly"), r.log
 
 

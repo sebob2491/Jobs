@@ -209,7 +209,7 @@ def test_the_stops_said_in_one_place_say_what_to_do_too():
     """The messages the driver keeps in one place and passes by name (the review of 0.3.189: unread by the audit)."""
     from job_apply import pipeline
 
-    for name in ("_BOT_CHECK_SAYS", "_TAILOR_SAYS"):
+    for name in ("_BOT_CHECK_SAYS", "_TAILOR_SAYS", "_NOT_ONTO_A_SUBMIT", "_CARRIED_HELD_SAYS"):
         assert not _ends_without_action(getattr(pipeline, name)), name
 
 

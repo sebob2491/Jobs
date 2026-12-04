@@ -80,7 +80,14 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
     they say where the file is (references only as the user gives them, never made up), and they
     press Carry on;
   - a dialog open over a form, which the user answers in the desk's browser window before pressing
-    Carry on (the boxes behind it are filled after that). With `settings.accept_notices` (on
+    Carry on (the boxes behind it are filled after that; the desk also watches that tab, and carries on by itself
+    once the user has done the one thing it waits on there, as for a cookie banner it can't decline, an agreement or
+    assessment that is theirs, or a greyed step button: it only reads the tab, never presses anything to make it so,
+    never watches for a Submit nor goes on onto a page that offers one, never while the user has paused the queue nor
+    more than twice for the same stop, and
+    never carries on from a page that says the application went in: that card's first button is **Looks sent: mark as
+    applied**, the user's own press; a job it carried on by itself waits for the user's own Submit, whatever "Submit
+    for me" says). With `settings.accept_notices` (on
     unless the user turns it off; never in practice mode) the desk agrees for the user to an
     employer's notice about AI screening of the application (Eightfold's opens as the resume
     goes up) and to its privacy notice and terms of use (a privacy agreement's "I Accept"

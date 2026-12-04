@@ -110,6 +110,8 @@ class AccountsMixin:
 
         def _log(self, run: Run, text: str) -> None: ...
 
+        def _watch(self, run: Run, data: dict[str, Any], **marks: Any) -> bool: ...
+
         def _pause(self, run: Run, need: str, reason: str, questions: list[dict[str, Any]] | None = None,
                    seen: dict[str, Any] | None = None, *, code: str) -> None: ...
 
@@ -136,7 +138,7 @@ class AccountsMixin:
 
         async def _said_above(self, pending: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
 
-        async def _bring_forward(self, run: Run) -> None: ...
+        async def _bring_forward(self, run: Run, stop: tuple[str, dict[str, Any]] | None = None) -> None: ...
 
     @staticmethod
     def _account_button(actions: list[dict[str, Any]], pattern: re.Pattern[str],
@@ -1048,12 +1050,13 @@ class AccountsMixin:
                     f"{pipeline._site(run, data)} is yours to press.", code="your_submit")
 
     async def _sign_up_pause(self, run: Run, data: dict[str, Any], button: dict[str, Any]) -> None:
-        await self._bring_forward(run)
+        await self._bring_forward(run, ("sends_first", data))
         self._pause(run, "stuck", f"{pipeline._cap(pipeline._site(run, data))} asks for your name and email first, "
             f"and its "
                     f"\u201c{button['text'].strip()}\u201d sends them before the application itself, so it's yours to "
                     "press: press it in the desk's browser window if you're happy to, then press Carry on.",
                     code="sends_first")
+        self._watch(run, data, button=final_text(button["text"]))
 
     # ------------------------------------------------------------- sign-in
     async def _signing_in_still(self) -> bool:

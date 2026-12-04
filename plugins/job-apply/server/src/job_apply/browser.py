@@ -1177,7 +1177,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         the tab the tools act on and without touching what they last read: the Job Desk looks
         in on jobs left waiting for the person this way, while Claude may be using the tools."""
         async with self._lock:
-            data: dict[str, Any] = {"fields": [], "actions": [], "errors": [], "headings": []}
+            data: dict[str, Any] = {"fields": [], "actions": [], "errors": [], "headings": [],
+                                    "dialogs": []}
             urls: dict[str, str] = {}  # (each frame's own address, by its ids' prefix: as _extract's frame_urls)
             parts, challenge = [], False
             for frame in tab.frames:

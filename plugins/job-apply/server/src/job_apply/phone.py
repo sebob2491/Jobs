@@ -155,13 +155,14 @@ class PhoneAlerts:
         """Each job that needs the person now, or is ready for their Submit, by "job:status:need" (the page's alerts'
         key: a job that goes on and stops again is a new stop): {"ready", "kind", "company", "title"}. Not a job the
         desk tries again by itself after a site's error, nor one waiting on Claude (a tailored resume), nor an emailed
-        code the desk is reading itself, for its first 3 minutes."""
+        code the desk is reading itself, for its first 3 minutes, nor a stop that came back after the desk carried the
+        job on by itself from it, watched again (Run.quiet_repeat: said when it first came)."""
         out: dict[str, dict[str, Any]] = {}
         for run in list(self.applier.runs.values()):
             if run.status == "ready":
                 ready = True
             elif (run.status == "needs_you" and not run.retry_at and not run.retry_on_start
-                  and run.need not in NOT_THEIRS):
+                  and run.need not in NOT_THEIRS and not run.quiet_repeat()):
                 ready = run.need in READY_NEEDS
                 if run.need == "email_code" and self._reading(run):
                     continue
