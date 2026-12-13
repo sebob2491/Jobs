@@ -187,7 +187,7 @@ ROLES: dict[str, dict[str, Any]] = {
         # city's hourly job in Arizona is applied to before any job anywhere: Sysco's was a Houston cashier's and
         # Dutch Bros' a marketing specialist's, the run of Dec 13)
         "query_az": "cashier | stocker | sales associate | warehouse associate | store associate | team member | "
-                    "crew member | barista | cook | server | host | dishwasher | package handler | picker | "
+                    "crew member | barista | broista | cook | server | host | dishwasher | package handler | picker | "
                     "material handler | delivery driver | custodian | janitor | maintenance worker | "
                     "security officer | housekeeper | front desk agent",
         "query_any": "cashier | sales associate",

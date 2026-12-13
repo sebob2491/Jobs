@@ -1189,6 +1189,7 @@ def test_a_kind_of_hourly_work_never_counts_for_other_work(kind, title):
     ("food", "Server/Bartender", "Server"), ("food", "Banquet Server", "Server"), ("food", "Hostess", "Host"),
     ("food", "Hostess - Banquet", "Host"), ("food", "Server - Executive Dining Room", "Server"),
     ("food", "Line Cook - Cloud Kitchen", "Cook"), ("food", "Dish Washer", "Dishwasher"),
+    ("food", "Broista - Flagstaff, AZ", "Barista"),  # (Dutch Bros' word for it: the live check, Dec 2026)
     ("hotel", "Housekeeper", "Housekeeper"), ("hotel", "Kitchen Steward", "Steward"),
     ("hotel", "Cage Cashier", "Cage Cashier"), ("hotel", "Housekeeping Aide", "Housekeeper"),
     ("security", "Security Officer - Overnight", "Security Officer"),

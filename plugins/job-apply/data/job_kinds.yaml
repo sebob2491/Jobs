@@ -17,7 +17,7 @@ kinds:
   - id: food
     label: Food and restaurant
     titles: [Crew Member, Team Member, Cook, Line Cook, Dishwasher, Host, Server, Barista, Food Service Worker]
-    also: {Host: [Hostess], Dishwasher: [Dish Washer]}
+    also: {Host: [Hostess], Dishwasher: [Dish Washer], Barista: [Broista]}  # (Broista: Dutch Bros' word)
   - id: warehouse
     label: Warehouse and delivery
     titles: [Warehouse Associate, Package Handler, Picker, Packer, Material Handler, Loader, Driver Helper,
