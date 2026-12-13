@@ -272,6 +272,10 @@ UNSKIP_WAIT = 10  # seconds an Undo waits for the worker to finish the step a jo
 # was pressed for it; and whether the queue was paused. Never an answer, a code, a password or a page's words
 # (Applier._saved_queue). One desk keeps it at a time (QUEUE_LOCK: two Claude sessions share the folder)
 QUEUE_FILE = "desk-queue.json"
+# The person's attention, as the history reckons it (Applier.touched): presses this close together (seconds) count the
+# time between them, and a press alone counts this many seconds
+TOUCH_GAP_SECONDS = 300
+TOUCH_LONE_SECONDS = 30
 QUEUE_LOCK = "desk-queue.lock"
 # A kept queue older than this (days) is said with its age as it comes back (paused, as any)
 QUEUE_STALE_DAYS = 7
@@ -1700,6 +1704,10 @@ class Run:
     pass_steps: set[tuple] = field(default_factory=set)
     rounds: int = 0
     resumes: int = 0
+    # The person's own presses for this job since its last line in the history (Applier.touched), and the seconds of
+    # their attention those are reckoned at; each line carries them, then they start again. Not kept in the saved queue
+    touches: int = 0
+    active_seconds: float = 0.0
     # gone in, but not sent by the desk: the person's "I submitted it", the tracker saying so already, or the site
     # saying it went in (its lines' outcome is "marked_applied", not "submitted")
     marked: bool = False
@@ -2147,6 +2155,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         self._queue_restored = self._restoring = False
         self._queue_said = ""
         self._queue_since: float | None = None  # (when the queue kept now began: its age outlasts the restarts)
+        self._last_touch: float | None = None  # (when the person last pressed something for any job: time.time())
         self._closing = False
         self._restored_ids: set[int] = set()
         self._restored_days = 0
@@ -3879,6 +3888,24 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         return True
 
     # ------------------------------------------------------------- history
+    def touched(self, job_id: int) -> None:
+        """The person pressed something for this job on the desk page: one touch, and a share of their attention
+        (TOUCH_GAP_SECONDS: a press within that many seconds of the last one, for any job, counts the gap since it;
+        a lone press counts TOUCH_LONE_SECONDS). Only counted, for the history's lines: nothing about the job changes.
+        Never raises; a job the desk doesn't know is ignored."""
+        try:
+            run = self.runs.get(job_id)
+            if run is None:
+                return
+            now = time.time()
+            last = self._last_touch
+            run.touches += 1
+            run.active_seconds += (max(now - last, 0.0) if last is not None and now - last <= TOUCH_GAP_SECONDS
+                                   else TOUCH_LONE_SECONDS)
+            self._last_touch = now
+        except Exception:
+            logging.getLogger(__name__).warning("couldn't count a touch for job %s", job_id, exc_info=True)
+
     def _note_history(self, run: Run, outcome: str, began: float | None = None, kind: str = "",
                       at_once: int | None = None, need: str | None = None, reason: str | None = None,
                       code: str | None = None) -> None:
@@ -3910,7 +3937,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             if began is not None and kind != "submit":  # (a Submit's pass presses no step of the form)
                 entry["pages"] = len(run.pass_steps)
             entry.update(rounds=run.rounds, resumes=run.resumes,
-                         jobs_at_once=at_once if at_once is not None else self.at_once())
+                         jobs_at_once=at_once if at_once is not None else self.at_once(),
+                         touches=run.touches, active_seconds=round(run.active_seconds), by="person")
+            run.touches, run.active_seconds = 0, 0.0  # (each line carries the touches since the line before)
+            if (system := detect_ats(url)) and system != "company_site":
+                entry["system"] = system
             history.append(entry)
         except Exception:
             logging.getLogger(__name__).warning("couldn't note job %s in the desk's history", run.job_id, exc_info=True)

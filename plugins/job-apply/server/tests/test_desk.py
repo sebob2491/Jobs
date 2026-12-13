@@ -4993,6 +4993,38 @@ def test_this_week_takes_lines_changed_by_hand(srv, job_apply_home):
         week["recent"]
 
 
+def test_the_persons_presses_count_as_touches_and_reads_do_not(srv):
+    """Package 0: Skip, Resume, an answer and the like are the person's own presses and count a touch for the job;
+    reading the history, the desk's state, a job's tab (Show) and the settings page's calls count none."""
+    desk = Desk(srv)
+    desk.applier.start = lambda: None
+    job = srv.add_job(url=fixture_url("site/posting.html"), title="Technician", company="Example Fab")["job"]
+    desk.applier.runs[job["id"]] = pipeline.Run(job["id"], "Technician", "Example Fab", status="needs_you",
+                                                need="stuck")
+    touched: list[int] = []
+    desk.applier.touched = touched.append  # type: ignore[method-assign]
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with _client(desk) as c:
+                h = {"x-desk-token": desk.token}
+                for path in ("/api/history", "/api/state", "/api/safety"):
+                    assert (await c.get(path, headers=h)).status_code == 200
+                await c.post(f"/api/job/{job['id']}/show", headers=h)
+                await c.post("/api/profile/settings", headers=h, json={"settings": {"accept_cookies": True}})
+                none = list(touched)
+                await c.post(f"/api/job/{job['id']}/later", headers=h)
+                await c.post(f"/api/job/{job['id']}/skip", headers=h)
+                await c.post("/api/answer", headers=h, json={"job_id": job["id"], "answers": []})
+                return none
+        finally:
+            await desk.stop()
+
+    none = run(go())
+    assert none == [] and touched == [job["id"]] * 3, (none, touched)
+
+
 def test_the_desk_page_shows_each_log_lines_time_and_this_week(srv, job_apply_home):
     """Each line of a job's log on the desk shows the time it was logged (HH:MM, this computer's clock), and the desk's
     JSON carries the times beside the lines. The header's This week opens a window that sums up the desk's history,
@@ -5045,6 +5077,53 @@ def test_the_desk_page_shows_each_log_lines_time_and_this_week(srv, job_apply_ho
     assert "Filled up to their review page: 1 job. Sent by the desk: 0 jobs." in week and "Example Fab" in week, week
     assert "Time with the desk (waits included; jobs at once overlap)" in week, week
     assert "at its review page (3.5 min)" in week and "a job took 3.5 minutes" in week, week
+
+
+def test_this_week_says_untouched_sends_the_persons_time_and_bot_checks(srv, job_apply_home):
+    """Package 0: This week's three baseline lines, each only when its numbers exist: how many sent jobs the person
+    never touched, their time and presses, and the jobs that met a bot check with the employers."""
+    desk = Desk(srv)
+    desk.applier.start = lambda: None
+    now = time.time()
+    lines = [
+        _history_line(now, 0.2, 2.0, job_id=1, company="Acme Fab", title="FSE", outcome="needs_you", need="bot_check",
+                      touches=1, active_seconds=30),
+        _history_line(now, 0.1, 1.0, job_id=1, company="Acme Fab", title="FSE", outcome="submitted", touches=2,
+                      active_seconds=60),
+        _history_line(now, 0.1, 1.0, job_id=2, company="Example Stores", title="Tech", outcome="submitted", touches=0,
+                      active_seconds=0),
+    ]
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await page.goto(desk.url)
+                await page.wait_for_selector("#week-btn", state="visible")
+                (job_apply_home / "runs.jsonl").write_text("".join(json.dumps(e) + "\n" for e in lines),
+                                                           encoding="utf-8")
+                await page.click("#week-btn")
+                await page.wait_for_function("document.querySelector('#week-body').innerText.includes('Acme Fab')")
+                full = await page.inner_text("#week-body")
+                await page.click("#week button[data-act=week-close]")
+                (job_apply_home / "runs.jsonl").write_text(json.dumps(_history_line(
+                    now, 0.1, 1.0, job_id=3, company="Old Fab", title="FSE", outcome="ready")) + "\n", encoding="utf-8")
+                await page.click("#week-btn")
+                await page.wait_for_function("document.querySelector('#week-body').innerText.includes('Old Fab')")
+                plain = await page.inner_text("#week-body")
+                await browser.close()
+                return full, plain
+        finally:
+            await desk.stop()
+
+    full, plain = run(go())
+    assert "Sent without you touching them: 1 of 2." in full, full
+    assert "Your time: about 1.5 minutes, in 3 presses." in full, full
+    assert "Bot checks: at 1 of 2 jobs. Acme Fab 1" in full, full
+    # (a line from an older version has none of it: its lines are left out, but the jobs are still counted)
+    assert "Sent without" not in plain and "Your time" not in plain, plain
+    assert "Bot checks: at 0 of 1 jobs." in plain, plain
 
 
 # ------------------------------------------------------------- after submit: My applications

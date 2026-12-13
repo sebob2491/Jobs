@@ -19739,6 +19739,51 @@ def test_a_history_reason_hides_whole_words_and_the_profiles_own(srv, monkeypatc
     assert len(said) <= history.REASON_CHARS
 
 
+def test_touched_counts_the_persons_presses_and_their_attention(srv, monkeypatch):
+    """Package 0: Applier.touched counts one touch for the job, and adds the seconds since the last touch (for any job)
+    if it was at most 5 minutes ago, else a flat 30. An unknown job is ignored, and nothing else about the run
+    changes."""
+    now = [1000.0]
+    monkeypatch.setattr(pipeline.time, "time", lambda: now[0])
+    applier = Applier(srv)
+    r1, r2 = Run(1, "FSE", "Acme Fab", status="needs_you"), Run(2, "FSE", "Example Stores", status="needs_you")
+    applier.runs[1], applier.runs[2] = r1, r2
+    before = dict(vars(r1))
+    applier.touched(1)
+    assert (r1.touches, r1.active_seconds) == (1, 30.0)  # (a lone press: half a minute)
+    now[0] += 20
+    applier.touched(2)  # (another job: the gap since the last press, whichever job it was for)
+    assert (r2.touches, r2.active_seconds) == (1, 20.0) and (r1.touches, r1.active_seconds) == (1, 30.0)
+    now[0] += 600
+    applier.touched(1)
+    assert (r1.touches, r1.active_seconds) == (2, 60.0)
+    applier.touched(999)  # (unknown: ignored, and the clock of the last press stays)
+    now[0] += 5
+    applier.touched(2)
+    assert (r2.touches, r2.active_seconds) == (2, 25.0)
+    assert {k: v for k, v in vars(r1).items() if k not in ("touches", "active_seconds")} == \
+        {k: v for k, v in before.items() if k not in ("touches", "active_seconds")}
+
+
+def test_a_history_line_carries_the_touches_since_the_line_before(srv, monkeypatch):
+    """Package 0: _note_history writes touches, active_seconds (whole seconds), by and the job system's name, then
+    starts the run's counters again."""
+    applier = Applier(srv)
+    r = Run(5, "FSE", "Acme Fab", status="needs_you", need="stuck",
+            url="https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/1")
+    r.touches, r.active_seconds = 3, 74.6
+    applier._note_history(r, "needs_you", time.time() - 60, "apply", 1)
+    applier._note_history(r, "needs_you", time.time() - 30, "apply", 1)
+    first, second = _history_lines()
+    assert (first["touches"], first["active_seconds"], first["by"], first["system"]) == (
+        3, 75, "person", "workday"), first
+    assert (second["touches"], second["active_seconds"]) == (0, 0), second
+    assert (r.touches, r.active_seconds) == (0, 0.0)
+    plain = Run(6, "FSE", "Acme Fab", status="needs_you", need="stuck", url="https://careers.example.com/apply")
+    applier._note_history(plain, "needs_you", time.time() - 30, "apply", 1)
+    assert "system" not in _history_lines()[-1]
+
+
 def test_i_submitted_it_after_the_desks_press_showed_no_confirmation_is_the_desks_send(srv, monkeypatch):
     """The re-check of 4a17a0e: Submit for me pressed Submit and no confirmation showed (check_submit); the person then
     says it went in. The desk's own press sent it: its line is "submitted", not "marked_applied"."""

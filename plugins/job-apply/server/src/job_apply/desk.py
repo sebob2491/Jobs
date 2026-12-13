@@ -67,6 +67,10 @@ WHATS_NEW_MOST = 50  # the openings whats_new lists (it counts them all)
 # a job card's buttons that start something in the browser (a pass, a Submit, a round): refused while an update holds
 # the applier (Applier.updating)
 _STARTS = frozenset({"resume", "retry", "submit", "round", "usual_resume", "letter_ok", "letters_off", "apply_anyway"})
+# The job actions that are the person's own presses for a job (Applier.touched counts each); not Show, a round's tab,
+# or the report, which open or read things and decide nothing
+_TOUCHES = frozenset({"resume", "retry", "later", "skip", "unskip", "submit", "usual_resume", "letter_ok",
+                      "letters_off", "apply_anyway", "applied"})
 OPEN_URL_MOST = 2000  # the longest address /api/open hands to the person's usual browser
 # The desk's own window is started with a one-time code in its address, never the page's key: a program's command
 # line can be read by the computer's other accounts for as long as it runs. A code is good for one use and this many
@@ -863,6 +867,7 @@ class Desk:
                 raise ValueError("job_id should be a job number")
             if not isinstance(answers, list) or not all(isinstance(a, dict) for a in answers):
                 raise ValueError("answers should be a list of questions and answers")
+            self.applier.touched(job_id)  # (the person's own press: counted for the history's baseline)
             note = self.answer(job_id, answers)
         except (KeyError, ValueError) as e:
             return self._bad(e)
@@ -878,6 +883,9 @@ class Desk:
         try:
             if action in _STARTS:  # (refused before anything is done: a round's tab isn't even brought up)
                 a.refuse_while_updating()
+            known = job_id in a.runs
+            if action in _TOUCHES:  # (the person's own press: counted for the history's baseline, before the press
+                a.touched(job_id)  # writes the job's line, so the line carries it)
             if action == "resume":
                 await a.corrections(job_id)  # (what they changed in the browser, offered to remember: before the pass)
                 a.resume(job_id)
@@ -936,6 +944,8 @@ class Desk:
                 return JSONResponse({"error": f"unknown action {action!r}"}, status_code=404)
         except (KeyError, ValueError) as e:
             return self._bad(e)
+        if action in _TOUCHES and not known:
+            a.touched(job_id)  # (a job with no run until this press, a Skip say: counted now it has one)
         return JSONResponse({"ok": True})
 
     async def _remember_fix(self, job_id: int, body: dict[str, Any]) -> Response:
@@ -951,6 +961,7 @@ class Desk:
         if run is None or found is None or not isinstance(keep, bool):
             raise ValueError("That offer is gone.")
         run.remember_offers = [o for o in run.remember_offers if o is not found]  # (taken off, Yes or No)
+        self.applier.touched(job_id)  # (the person's own press, Yes or No: counted for the history's baseline)
         if not keep:
             return JSONResponse({"ok": True, "carried": []})
         label, value = str(found["label"]), found["value"]

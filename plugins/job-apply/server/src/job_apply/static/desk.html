@@ -1942,6 +1942,12 @@ function renderWeek(h) {
       + (h.stopped ? ` Cut short when the desk stopped: ${jobsSaid(h.stopped)}.` : ""),
     h.timed_jobs ? `Time with the desk (waits included; jobs at once overlap): ${h.minutes} minutes in all; a job took `
       + `${h.median_minutes} minutes (the median of ${jobsSaid(h.timed_jobs)}).` : "",
+    h.sent_counted ? `Sent without you touching them: ${h.untouched_sent} of ${h.sent_counted}.` : "",
+    h.touches ? `Your time: about ${h.active_minutes} minute${h.active_minutes === 1 ? "" : "s"}, in ${h.touches} `
+      + `press${h.touches === 1 ? "" : "es"}.` : "",
+    h.bot_checks && h.bot_checks.of ? `Bot checks: at ${h.bot_checks.jobs} of ${h.bot_checks.of} jobs.`
+      + ((h.bot_checks.employers || []).length
+        ? " " + h.bot_checks.employers.map((e) => `${e.company} ${e.times}`).join(", ") : "") : "",
   ].filter(Boolean);
   const stops = (h.stops || []).map((s) => `<li>${esc(s.company)}: ${s.times} time${s.times === 1 ? "" : "s"}, most often
     ${esc(stopWords(s.kind, 1))}</li>`).join("");
