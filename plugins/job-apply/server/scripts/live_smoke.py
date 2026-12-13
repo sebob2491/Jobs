@@ -179,6 +179,25 @@ ROLES: dict[str, dict[str, Any]] = {
                       "degrees_earned": [{"level": "high_school"},
                                          {"level": "bachelor", "field": "Information Technology"}]},
     },
+    # Store and warehouse jobs, the Phoenix hourly list's (live_identity.LIST_ROLES): cashier, then stocker, with a high
+    # school diploma and the hourly answers (pay, hours, transportation, the days and times) a store's form asks
+    "retail": {
+        "query_az": "cashier | stocker | sales associate | warehouse associate",  # (four: the most searched)
+        "query_any": "cashier | sales associate",
+        "preferences": {"desired_hourly": "$18", "hours_per_week": "30", "transportation": True,
+                        "availability": {day: ["morning", "afternoon", "evening"] for day in
+                                         ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+                                          "sunday")}},
+        "work_history": [{"title": "Stocker", "company": "Example Distribution", "location": "Phoenix, AZ",
+                          "start": "2022-05", "end": "present",
+                          "description": "Unloaded trucks, stocked shelves and kept the back room in order."},
+                         {"title": "Cashier", "company": "Example Market", "location": "Tempe, AZ",
+                          "start": "2019-06", "end": "2022-04",
+                          "description": "Ran a register, bagged groceries and helped customers find items."}],
+        "education_history": [{"school": "Example High School", "degree": "High School Diploma",
+                               "start": 2015, "end": 2019}],
+        "education": {"highest_degree": "High School Diploma", "degrees_earned": [{"level": "high_school"}]},
+    },
 }
 
 
@@ -1206,8 +1225,9 @@ async def main() -> int:
     ap.add_argument("--everywhere", action="store_true",
                     help="with --test-identity: at every employer with a search on the lists in "
                          "live_identity.LIST_ROLES, each with its list's role (semiconductor-az: technician jobs, "
-                         "phoenix-metro: HR, las-vegas: IT), not only test_identity_employers.yaml's (the owner's "
-                         "call, Oct 11); the ones with no search are said on LIVE_SKIPPED lines")
+                         "phoenix-metro: HR, las-vegas: IT, phoenix-hourly: store jobs), not only "
+                         "test_identity_employers.yaml's (the owner's call, Oct 11); the ones with no "
+                         "search are said on LIVE_SKIPPED lines")
     ap.add_argument("--machine", default="",
                     help="with --test-identity: M/N, this machine's share of the run on N machines at once (0-based): "
                          "its groups are the M-th of every N of live_identity.arrange's, so a code-sending system's "

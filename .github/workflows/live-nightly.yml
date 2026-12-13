@@ -9,10 +9,10 @@ name: live-nightly
 #     10, "put all finance on the back burner"; its last results stay in the issue as they were);
 #   - the search check on the lists in live_identity.LIST_ROLES: whether each employer's search works (how many
 #     openings it finds changes daily, and is never compared; the semiconductor list since Oct 16, 2026, the Las
-#     Vegas list since the design of Oct 18, A3);
+#     Vegas list since the design of Oct 18, A3, the hourly list since Dec 2026);
 #   - the accounts check: the pipeline as the test identity (a clearly fake applicant with an
 #     inbox of its own; the owner's call, Oct 10) at every employer with a search on the lists in
-#     live_identity.LIST_ROLES, each as its list's role (technician, HR, IT for Las Vegas; --everywhere:
+#     live_identity.LIST_ROLES, each as its list's role (technician, HR, IT for Las Vegas, store jobs for the hourly list; --everywhere:
 #     the owner's call, Oct 11; the ones with no search said on LIVE_SKIPPED lines): it makes their accounts and
 #     reads their emailed codes, and never submits. It runs only once the repository has the test identity's three
 #     secrets (scripts/TEST_IDENTITY.md); until then it says "not set up" and stays green.
@@ -163,7 +163,7 @@ jobs:
           #   args: --pipeline --fake-passwords --parallel 4 --lists phoenix-metro --role finance
           #   minutes: 30
           - check: search  # whether each employer's search works, on the lists in live_identity.LIST_ROLES
-            args: --lists phoenix-metro,semiconductor-az,las-vegas --parallel 4
+            args: --lists phoenix-metro,semiconductor-az,las-vegas,phoenix-hourly --parallel 4
             minutes: 40  # (about 145 employers: 30 held the 107 of the first two lists)
           # (each application goes as far as the rules let it: up to 5 minutes a round, more rounds and one Resume, the
           # owner's call, Oct 13; the minutes leave room for that)

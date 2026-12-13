@@ -33,7 +33,7 @@ EVERYTHING = {"server/tests/conftest.py", "server/pyproject.toml", "server/uv.lo
 STATIC_TESTS = {"tests/test_desk.py", "tests/test_pipeline.py"}
 # A test that reads the plugin's data (data/companies.yaml, data/lists/, question_bank.yaml, desk_handled.yaml)
 DATA_WORDS = re.compile(r"""["'/]data["'/]|\bdata/|companies\.yaml|question_bank|desk_handled|QUESTION_BANK|"""
-                        r"""\bHANDLED\b|las-vegas|phoenix-metro|semiconductor-az""")
+                        r"""\bHANDLED\b|las-vegas|phoenix-hourly|phoenix-metro|semiconductor-az""")
 
 _FROM_PACKAGE = re.compile(r"^[ \t]*from[ \t]+(?:job_apply|\.)[ \t]+import[ \t]+(\([^)]*\)|[^\n#]+)", re.M)
 _FROM_MODULE = re.compile(r"^[ \t]*from[ \t]+(?:job_apply\.|\.)(\w+)[ \t]+import\b", re.M)
