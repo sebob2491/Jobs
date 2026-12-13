@@ -442,3 +442,51 @@ def test_the_test_identity_never_presses_a_plain_take_the_assessment_on_a_tax_cr
     for case in ("tax", "frame", "heading", "unread"):
         end, pressed = got[case]
         assert pressed == [] and "tax credit" in end, (case, got[case])
+
+
+RUN_NO_ANSWER = """
+import asyncio, json, sys
+from types import SimpleNamespace
+sys.path.insert(0, "scripts")
+import live_smoke
+
+class Frame:
+    def __init__(self, answer):
+        self.answer = answer
+
+    async def evaluate(self, js):
+        if self.answer is None:
+            await asyncio.Event().wait()  # (a page that never answers)
+        return self.answer
+
+async def never(**_):
+    await asyncio.Event().wait()
+
+async def main():
+    live_smoke.BAKE_SECONDS = live_smoke.SNAPSHOT_SECONDS = 0.2
+    page = SimpleNamespace(frames=[Frame(2), Frame(None), Frame(3)])
+    try:
+        baked = await asyncio.wait_for(live_smoke.bake_values(page), 10)
+    except asyncio.TimeoutError:
+        baked = "waited"
+    live_smoke.server.debug_snapshot = never
+    try:
+        snap = await asyncio.wait_for(live_smoke.snapshot("a page that never answers"), 10)
+    except asyncio.TimeoutError:
+        snap = "gave up"
+    return [baked, snap]
+
+print("RESULT " + json.dumps(asyncio.run(main())))
+"""
+
+
+def test_a_page_that_never_answers_costs_its_saved_page_not_the_checks_time():
+    """Microchip's page never answered the script that writes the boxes' values into the markup (its site was saying
+    429 to every request), and the accounts check waited there its whole 45 minutes (Dec 13): a frame gets
+    BAKE_SECONDS to answer and is left as it is past them, the other frames' boxes still written; the snapshot gets
+    SNAPSHOT_SECONDS."""
+    out = subprocess.run([sys.executable, "-c", RUN_NO_ANSWER], cwd=SERVER, capture_output=True, text=True,
+                         encoding="utf-8", timeout=120)
+    line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
+    assert line, out.stdout[-2000:] + out.stderr[-3000:]
+    assert json.loads(line[len("RESULT "):]) == [5, "gave up"]

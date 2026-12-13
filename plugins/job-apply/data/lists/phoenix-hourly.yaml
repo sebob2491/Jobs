@@ -4,7 +4,8 @@
 # Same shape as data/companies.yaml. This holds the employers on Workday, Phenom and Oracle Recruiting sites. Each careers
 # site was read off the live pages in Dec 2026, and every entry was added only after its `search`
 # block was run through the plugin's own search (scripts/live_smoke.py --lists phoenix-hourly) from
-# a test machine and came back with postings, each with a title, a place and its text.
+# a test machine and came back with postings, each with a title, a place and its text (Topgolf, Sysco and
+# Chewy, whose hourly jobs aren't store jobs, through the desk's own search by place instead).
 
 companies:
   - name: Lowe's
@@ -67,3 +68,39 @@ companies:
     az_sites: Phoenix, Scottsdale, Chandler
     confidence: high          # live check, Dec 2026: Barista and Guest Service Representative openings in Phoenix and Chandler, a seasonal In-Room Dining Cashier in Scottsdale
     search: {oracle: {host: ejwl.fa.us2.oraclecloud.com, site: CX}}
+  - name: Michaels
+    careers_url: https://careers.michaels.com/us/en/
+    ats: phenom               # careers.michaels.com is a Phenom site (Dec 2026)
+    az_sites: Mesa
+    confidence: medium        # live check, Dec 2026: one opening, a Retail - Seasonal Sales Associate in Mesa
+    search: {phenom: {host: careers.michaels.com, country: us, lang: en_us}}
+  - name: Five Below
+    careers_url: https://careers.fivebelow.com/us/en/
+    ats: phenom               # careers.fivebelow.com is a Phenom site (Dec 2026)
+    az_sites: Buckeye, Chandler, Gilbert
+    confidence: high          # live check, Dec 2026: Receiving Warehouse Associate in Buckeye, Seasonal Sales Associate openings in Chandler and Gilbert
+    search: {phenom: {host: careers.fivebelow.com, country: us, lang: en_us}}
+  - name: Macy's
+    careers_url: https://ebwh.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001
+    ats: oracle_hcm           # macysjobs.com redirects to this Oracle Recruiting site (Dec 2026)
+    az_sites: Glendale, Chandler, Phoenix
+    confidence: high          # live check, Dec 2026: Retail Sales Associate openings in Glendale and Chandler, Seasonal Retail Sales Associate in Phoenix and Chandler
+    search: {oracle: {host: ebwh.fa.us2.oraclecloud.com, site: CX_1001}}
+  - name: Topgolf
+    careers_url: https://topgolf.wd501.myworkdayjobs.com/TopgolfCareers
+    ats: workday              # careers.topgolf.com redirects to this Workday site (Dec 2026)
+    az_sites: Scottsdale, Glendale, Gilbert, Tucson
+    confidence: high          # search by place, Dec 2026: Dishwasher openings in Scottsdale, Glendale, Gilbert and Tucson, a Food Runner/Busser in Glendale
+    search: {workday: https://topgolf.wd501.myworkdayjobs.com/TopgolfCareers}
+  - name: Sysco
+    careers_url: https://wd5.myworkdaysite.com/recruiting/sysco/syscocareers
+    ats: workday              # careers.sysco.com links to this Workday site (Dec 2026)
+    az_sites: Mesa, Flagstaff
+    confidence: high          # search by place, Dec 2026: Warehouse Order Selector, Driver Check-In Associate and delivery driver openings at Sysco Arizona (Mesa, Flagstaff)
+    search: {workday: https://wd5.myworkdaysite.com/recruiting/sysco/syscocareers}
+  - name: Chewy
+    careers_url: https://careers.chewy.com/us/en/
+    ats: phenom               # careers.chewy.com is a Phenom site (Dec 2026)
+    az_sites: Goodyear
+    confidence: medium        # search by place, Dec 2026: one opening, a Fulfillment Specialist in Goodyear
+    search: {phenom: {host: careers.chewy.com, country: us, lang: en_us}}
