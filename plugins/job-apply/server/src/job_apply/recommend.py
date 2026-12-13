@@ -19,7 +19,7 @@ from typing import Any, Awaitable, Callable
 
 from . import pay, workplace
 from .ats import host_of
-from .autofill import _PARTIAL_STUDY, degree_key, entry_dates, norm, school_under_way
+from .autofill import _PARTIAL_STUDY, _availability_grid, degree_key, entry_dates, norm, school_under_way
 from .config import Profile, kind_titles, listed
 from .outcomes import DIMENSIONS, TEST_HITS, TEST_MIN, Learned, Tally
 from .postings import QUESTIONS_HEADING, Posting, fetch_posting
@@ -172,6 +172,82 @@ _YEARS = re.compile(r"(\d{1,2})(?:\s*(?:-|\u2013|to)\s*\d{1,2})?\s*\+?\s*(?:\+|o
 _TRAVEL = re.compile(r"(\d{2,3})\s*%\s*(?:of\s+(?:the\s+)?time\s+)?(?:domestic\s+|international\s+)?travel|"
                      r"travel[^.\n]{0,40}?(\d{2,3})\s*%")
 _SHIFTS = re.compile(r"night shift|nights|weekend|rotating shift|12[- ]hour|on[- ]call")
+# The age a posting asks of the applicant (18 or 21), only where it says so of the applicant: "must be 18 years of
+# age or older", "must be at least 21", "must be 21 to serve alcohol", "at least eighteen (18) years old", "minimum
+# age: 18", "21+ only", a requirement list's "18 years of age or older". Never "18 months", "18 years of experience",
+# "18 or more hours", a range ("ages 18-24"), a sentence about the people served before it ("sell alcohol to
+# customers 21 and over") or about who may join a benefit ("employees 21 or older are eligible to participate in the
+# 401(k)"); "under 18 must have a work permit" asks nothing, and 18 is not asked where the posting says a younger
+# person may apply ("18, or 16 with a work permit").
+_AGE_NUM = r"(18|21|eighteen|twenty[- ]one)\b"
+_AGE_N = _AGE_NUM + r"(?:\s*\((?:18|21)\))?"
+_AGE_NOT = (r"(?!\s*(?:-|to)\s*\d)(?!\s*(?:or\s+(?:more|less|fewer)\s+|and\s+)?(?:months?|hours?|hrs?|weeks?|days?|"
+            r"%|percent|(?:years?|yrs?)\s+(?:of\s+)?(?:experience|exp\b|work|service|in\b|with\b|as\b)))")
+# after a bare "at least 18" or "minimum of 21", the words that make it an age ("at least 21 pounds" is none)
+_AGE_SAID = (r"(?=\s*(?:(?:years?|yrs?)\s+(?:of\s+age|old)|yrs?\.?\s+old|(?:or|and)\s+(?:older|over|above)|"
+             r"to\s+(?:apply|work|serve|sell|be\s+considered)|[.;,)]|$))")
+_AGE_OLDER = r"\s*(?:(?:years?|yrs?)\s+(?:of\s+age\s+|old\s+)?)?(?:or|and)\s+(?:older|over|above)\b"
+_MIN_AGE = [re.compile(p) for p in (
+    rf"\b(?:must|have to|need to|required to|should)\s+be\s+(?:at\s+least\s+)?{_AGE_N}{_AGE_NOT}",
+    rf"\bat\s+least\s+{_AGE_N}{_AGE_SAID}",
+    rf"\bminimum\s+age(?:\s+requirement)?(?:\s+(?:of|is))?\s*:?\s*{_AGE_N}{_AGE_NOT}",
+    rf"\bminimum\s+of\s+{_AGE_N}{_AGE_SAID}",
+    rf"\b{_AGE_NUM}\+\s*(?:only|years?\s+(?:of\s+age|old)|to\s+apply|required)",
+    rf"\b(?:must|required|applicants?|candidates?|employees?|eligible)\b.*?\b{_AGE_NUM}{_AGE_OLDER}",
+    rf"^\W*{_AGE_NUM}\s*\+?\s*(?:years?|yrs?)\s+(?:of\s+age|old)\b(?!\s+(?:children|kids|students|youth))",
+    rf"\bage\s*:?\s*{_AGE_NUM}(?:\+|\s*(?:(?:years?|yrs?)\s+)?(?:or|and)\s+(?:older|over|above)\b)",
+)]
+_AGE_SERVED = re.compile(r"\b(?:customers?|guests?|patrons?|buyers?|shoppers?|purchasers?|clients?|diners?|members?|"
+                         r"residents?|adults?|children|kids|students?|youth|passengers?|visitors?|players?)\b")
+_AGE_BENEFIT = re.compile(r"\b401\s*\(?k|\bretirement\b|\bbenefits?\b|\btuition\b|\binsurance\b|\bsavings\s+plan\b|"
+                          r"\bstock\s+purchase\b|\beligible\s+to\s+(?:participate|enroll|contribute)\b")
+# a younger age the posting takes too ("16 with a work permit", "16-17", "16 and older", "16 years or older")
+_AGE_YOUNGER = re.compile(
+    r"(?<![$\d.,:#])\b(?:1[4-7]|sixteen|seventeen)\b\s*(?:\+|(?:years?|yrs?)\s*(?:of\s+age|old|or\s+older|and\s+older)|"
+    r"(?:or|and)\s+(?:older|over|up|above)\b|with\s+(?:an?\s+)?(?:valid\s+)?(?:work(?:ing)?\s+)?permit|"
+    r"(?:-|to|or|and|&)\s*1[5-7]\b|year[- ]olds?)")
+_AGE_VALUE = {"18": 18, "eighteen": 18, "21": 21, "twenty one": 21}
+
+
+def min_age_asked(text: str) -> int | None:
+    """18 or 21 where the posting plainly says the applicant must be that age, else None (the higher of two)."""
+    low = re.sub(r"\b(18|21)(yrs?|years?)\b", r"\1 \2", (text or "").lower())
+    ages: set[int] = set()
+    for sentence in re.split(r"(?<=[.!?;])\s+|\n+", low):
+        if _AGE_BENEFIT.search(sentence):
+            continue
+        for pattern in _MIN_AGE:
+            for m in pattern.finditer(sentence):
+                if not _AGE_SERVED.search(sentence[:m.start(1)]):
+                    ages.add(_AGE_VALUE[m.group(1).replace("-", " ")])
+    if _AGE_YOUNGER.search(low):
+        ages.discard(18)
+    return max(ages) if ages else None
+
+
+# Full time or part time, and overnight work, as an opening's title and employment type say them (whole words only)
+# ("PT" is also a patient's and a physical therapist's: "PT Care Technician", "PT Aide", "PT/OT"; "Ft" a fort's
+# and feet: "Ft. Worth", "Ft Mohave", "26 ft Truck". Bare "nights" is an evening's too, at a restaurant: not said)
+_PART_TIME = re.compile(
+    r"\bpart[- ]?time\b|(?<!ot/)(?<!slp/)\bpt\b(?!\s*/\s*(?:ot|slp|st)\b|\s+(?:care|access|transport\w*|"
+    r"registration|services?|sitter|escort|aide|tech|technician|assistant|asst|observer|safety|experience|"
+    r"financial|relations|clinic)\b)")
+_NOT_PART_TIME = re.compile(r"therap|rehab")
+_FULL_TIME = re.compile(
+    r"\bfull[- ]?time\b|(?<!\d)(?<!\d\s)(?<!sq\s)(?<!sq\.\s)\bft\b(?!\.\s*[a-z])(?!\s+(?:worth|lauderdale|myers|"
+    r"collins|wayne|smith|pierce|mohave|huachuca|mcdowell|defiance|apache|hood|bragg|knox|bliss|campbell|lewis|"
+    r"carson|belvoir|meade|benning|riley|sill|drum|irwin|dodge|lee|walton|mill|mitchell|wright|washington)\b)")
+# both, said with one "time": "Full/Part Time", "Full & Part Time", "Part or Full-Time"
+_BOTH_TIMES = re.compile(r"\b(?:full\s*(?:/|&|and|or|,)\s*part|part\s*(?:/|&|and|or|,)\s*full)\b")
+_OVERNIGHT = re.compile(r"\bover[- ]?nights?\b|\bnight[- ]?shift\b|\b3rd shift\b|\bthird shift\b|\bgraveyard\b|"
+                        r"\bnight auditor\b")
+# a title that names another shift too offers the choice ("Days/Overnights", "Day Shift or Night Shift", "1st, 2nd or
+# 3rd Shift", "all shifts"): no overnight rule
+_SHIFT_CHOICE = re.compile(
+    r"\bdays?\b|\bday[- ]?shift\b|\b(?:1st|first|2nd|second)\s*(?:,|/|&|or\b|and\b|shift\b)|\bmornings?\b|"
+    r"\bafternoons?\b|\bevenings?\b|\b(?:all|any|multiple|various|flexible)\s+shifts?\b")
+
+
 # The posting's plain word that it won't sponsor a work visa (the design of Oct 18, F7): "We will not sponsor", "unable
 # to sponsor", "no visa sponsorship", "Sponsorship is not available", "not eligible for visa sponsorship", "must be
 # authorized to work in the US without sponsorship", "Visa Sponsorship: No". Never a hedge or the other way ("may
@@ -597,7 +673,8 @@ def requirements(text: str) -> dict[str, Any]:
     required, _ = _split_sections(text)
     out: dict[str, Any] = {"degree": None, "degree_or_equivalent": False, "years": None, "clearance": False,
                            "clearance_later": False, "us_person": False, "travel": None, "shifts": False,
-                           "drivers_license": False, "no_sponsorship": no_sponsorship_said(text)}
+                           "drivers_license": False, "no_sponsorship": no_sponsorship_said(text),
+                           "min_age": min_age_asked(text)}
     degree_levels: list[int] = []
     years: list[int] = []
     sentences = _sentences(required.lower())
@@ -1006,9 +1083,11 @@ def score_listing(listing: dict[str, Any], prof: Profile, description: str = "",
             fit.add(5, said)
             fit.reasons.append(said)
 
+    _score_schedule(fit, listing, prof)
     if description:
         req = requirements(description)
         _score_requirements(fit, req, prof, years)
+        _score_age(fit, req, prof)
         fit.facts = posting_facts(title, req, description)
     kept = max(0, min(100, fit.score))
     if kept != fit.score:  # (said among the parts too: they sum to the score)
@@ -1073,6 +1152,61 @@ def _score_requirements(fit: Fit, req: dict[str, Any], prof: Profile, years: flo
     if req["drivers_license"] and prof.get("personal.drivers_license") is False:
         fit.add(-15, "requires a driver's license")
         fit.concerns.append("requires a driver's license")
+
+
+def _schedule_wanted(value: Any) -> str:
+    """"full" or "part" from `preferences.schedule_type` as people write it ("Full time", "FT", "part-time", "PT"),
+    else "" (either, any, empty or anything else: not said)."""
+    said = re.sub(r"[\s_-]+", " ", str(value or "").strip().lower())
+    return {"full time": "full", "ft": "full", "part time": "part", "pt": "part"}.get(said, "")
+
+
+def _opening_kind(listing: dict[str, Any]) -> str:
+    """"full" or "part" where the listing's title and employment type say exactly one of them, else ""."""
+    said = re.sub(r"_", " ", f"{listing.get('title') or ''} {listing.get('employment_type') or ''}".lower())
+    if _BOTH_TIMES.search(said):
+        return ""
+    part = bool(_PART_TIME.search(said)) and not (_NOT_PART_TIME.search(said) and "part" not in said)
+    full = bool(_FULL_TIME.search(said))
+    return "part" if part and not full else "full" if full and not part else ""
+
+
+def _is_overnight(listing: dict[str, Any]) -> bool:
+    """Whether the title or employment type says plainly that the work is overnight (not as a choice)."""
+    said = re.sub(r"_", " ", f"{listing.get('title') or ''} {listing.get('employment_type') or ''}".lower())
+    return bool(_OVERNIGHT.search(said)) and not _SHIFT_CHOICE.search(said)
+
+
+def _score_schedule(fit: Fit, listing: dict[str, Any], prof: Profile) -> None:
+    """Full time against part time, and overnight work against the availability: each a requirement not met, shown, not
+    preselected. Ranking only: no application's question is answered from it."""
+    wanted = _schedule_wanted(prof.get("preferences.schedule_type"))
+    kind = _opening_kind(listing)
+    if wanted and kind and wanted != kind:
+        said = "full" if wanted == "full" else "part"
+        fit.add(-15, f"{kind} time work")
+        fit.blocked = True
+        fit.concerns.append(f"{kind} time (you want {said} time)")
+    grid = _availability_grid(prof.get("preferences.availability"))
+    if grid is not None and not any("overnight" in times for times in grid.values()) and _is_overnight(listing):
+        fit.add(-15, "overnight work")
+        fit.blocked = True
+        fit.concerns.append("overnight work (your availability has no overnights)")
+
+
+def _score_age(fit: Fit, req: dict[str, Any], prof: Profile) -> None:
+    """An age the posting asks (18 or 21) against what the profile says: not met, shown, not preselected; not said
+    for 21, only a concern. Ranking only."""
+    asked = req.get("min_age")
+    if asked not in (18, 21):
+        return
+    if prof.get("work_authorization.over_18") is False or (
+            asked == 21 and prof.get("work_authorization.over_21") is False):
+        fit.add(-40, f"asks for {asked} or older")
+        fit.blocked = True
+        fit.concerns.append(f"asks for {asked} or older")
+    elif asked == 21 and prof.get("work_authorization.over_21") is None:
+        fit.concerns.append("asks for 21 or older: check that you are")
 
 
 # --------------------------------------------------------------------- whole list
