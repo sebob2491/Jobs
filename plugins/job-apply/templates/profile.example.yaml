@@ -57,6 +57,8 @@ work_authorization:
   us_person: ~                # true/false — US citizen/green card/asylee (ITAR/EAR export-control questions)
   citizenship: ~              # e.g. "United States"
   over_18: true
+  over_21: ~                  # true/false — some jobs ask for 21 or older (serving alcohol): read when
+                              # ranking jobs
   security_clearance: ~       # e.g. "None", "Secret (active)"
 
 experience:
@@ -133,6 +135,7 @@ preferences:
   desired_hourly: ~           # e.g. "$18" or "18.50": the hourly pay you want (never worked out from
                               # desired_salary, and desired_salary never from it) — empty, you are asked
   hours_per_week: ~           # e.g. "30" or "25-35": the hours a week you want — empty, you are asked
+  schedule_type: ~            # full_time, part_time or either (read when ranking jobs) — empty, either
   transportation: ~           # true/false — you have a reliable way to get to work (asked on its own,
                               # never with a license, a vehicle for the job or insurance)
   availability: ~             # the times you can work, a line a day; a time you leave out is a time you

@@ -1271,3 +1271,250 @@ def test_a_kind_makes_its_titles_a_title_match():
     assert "title matches “Cashier”" in chosen.reasons
     assert "not one of your target titles" not in chosen.concerns
     assert "title matches “Cashier”" not in without.reasons
+
+
+# ------------------------------------------------- minimum age, full or part time, overnight (ranking only)
+
+def _fit(title="Equipment Technician", description="", prof=None, **listing):
+    return score_listing({"title": title, "location": "Phoenix, AZ", **listing}, prof or tech(), description, TODAY)
+
+
+@pytest.mark.parametrize("text,age", [
+    ("You must be 18 years of age or older.", 18),
+    ("Applicants must be at least 21.", 21),
+    ("21+ only", 21),
+    ("Candidates must be at least eighteen (18) years old.", 18),
+    ("Minimum age: 18", 18),
+    ("Must be 21 to serve alcohol.", 21),
+    ("Must be 18 and over to apply.", 18),
+    ("Must be 18 or older. Must be 21 to serve alcohol.", 21),
+    ("18 months of retail work", None),
+    ("Must have 18 years of experience.", None),
+    ("At least 18 or more hours a week.", None),
+    ("Ages 18-24 demographic.", None),
+    ("We sell alcohol to customers 21 and over.", None),
+    ("Under 18 must have a work permit.", None),
+    ("Must be 18 months into the program.", None),
+    ("Must be able to lift at least 21 pounds.", None),
+    ("Reach shelves at least 18 inches overhead.", None),
+    ("A minimum of 18 credit hours in accounting.", None),
+    ("Minimum of 21 units completed.", None),
+    ("At least 18 years of age.", 18),
+    ("You are at least 21 years old.", 21),
+    ("Minimum of 18 years of age.", 18),
+    ("Must be at least 18 to apply.", 18),
+    # an age a younger person may also be, with a permit: not 18 and older
+    ("Must be 18 years old (16 with a work permit).", None),
+    ("Must be 18 years of age or 16 with a valid work permit.", None),
+    ("Must be 18 or older, or 16-17 with a work permit.", None),
+    ("Must be 18 or older. Applicants 16 and older may work as baggers.", None),
+    ("Must be 21 to serve alcohol; 16 years or older for other jobs.", 21),
+    ("Must be 18 or older. Pay starts at $16 an hour for 16 hours a week.", 18),
+    # who may join the savings plan, not who may apply
+    ("Employees who are 21 years of age or older are eligible to participate in the 401(k).", None),
+    ("Employees 18 and older are eligible to enroll in the 401(k) plan.", None),
+    ("Must be 18 or older to be eligible for employment.", 18),
+    # the people served
+    ("Must be comfortable serving members 21 and over.", None),
+    ("Candidates must enjoy working with residents 21 and over.", None),
+    ("Must check the ID of customers 21 and over.", None),
+    ("We love our customers. Must be 21 or older.", 21),
+    # as requirement lists say it
+    ("Requirements:\n- 18 years of age or older\n- Reliable transportation", 18),
+    ("21 years of age or older", 21),
+    ("Age 18 or older.", 18),
+    ("Age: 21+", 21),
+    ("Minimum Age Requirement: 18", 18),
+    ("Minimum age requirement is 18 years.", 18),
+    ("Must be 18yrs or older.", 18),
+    ("Must be twenty-one years of age.", 21),
+    ("Applicants 21 and over only.", 21),
+    ("Minimum age: 18 months.", None),
+    ("5 to 18 years of age or older children in our care.", None),
+])
+def test_requirements_read_the_age_a_posting_asks_of_the_applicant(text, age):
+    assert requirements(text)["min_age"] == age
+
+
+def test_an_opening_for_18_and_older_is_not_preselected_for_a_person_who_is_not():
+    text = "Must be 18 years of age or older."
+    under = _fit(description=text, prof=tech(work_authorization={"us_person": True, "over_18": False}))
+    base = _fit(description=text)
+    assert under.blocked and not under.recommended
+    assert under.score == base.score - 40
+    assert {"why": "asks for 18 or older", "points": -40} in under.parts
+    assert "asks for 18 or older" in under.concerns
+    assert not base.blocked and "asks for 18 or older" not in base.concerns
+    assert sum(p["points"] for p in under.parts) == under.score
+
+
+def test_an_opening_for_21_and_older_is_not_preselected_for_a_person_who_is_not():
+    text = "Must be at least 21."
+    wa = {"us_person": True, "over_18": True, "over_21": False}
+    no = _fit(description=text, prof=tech(work_authorization=wa))
+    assert no.blocked and "asks for 21 or older" in no.concerns
+    assert {"why": "asks for 21 or older", "points": -40} in no.parts
+    under_18 = _fit(description=text, prof=tech(work_authorization={"us_person": True, "over_18": False}))
+    assert under_18.blocked and "asks for 21 or older" in under_18.concerns
+    yes = _fit(description=text, prof=tech(work_authorization={**wa, "over_21": True}))
+    assert not yes.blocked and yes.concerns == _fit(description="").concerns
+    assert yes.score == _fit(description="").score  # a yes adds no plus
+
+
+def test_an_opening_for_21_and_older_asks_a_person_who_has_not_said_to_check():
+    fit = _fit(description="Must be 21 to serve alcohol.")
+    plain = _fit(description="")
+    assert not fit.blocked and fit.score == plain.score
+    assert fit.concerns == plain.concerns + ["asks for 21 or older: check that you are"]
+    assert _fit(description="Must be 18 or older.").concerns == plain.concerns  # 18: nothing to check
+
+
+@pytest.mark.parametrize("said,title,blocked", [
+    ("full_time", "Equipment Technician - Part Time", True),
+    ("Full time", "Equipment Technician (Part-Time)", True),
+    ("FT", "Equipment Technician PT", True),
+    ("part_time", "Full-Time Equipment Technician", True),
+    ("part time", "Equipment Technician FT", True),
+    ("full_time", "Full Time Equipment Technician", False),
+    ("part_time", "Part Time Equipment Technician", False),
+    ("full_time", "Equipment Technician - Full time, Part time", False),
+    ("full_time", "Equipment Technician Full-Time/Part-Time", False),
+    ("part_time", "Equipment Technician FT/PT", False),
+    ("either", "Equipment Technician - Part Time", False),
+    ("any", "Equipment Technician - Part Time", False),
+    ("", "Equipment Technician - Part Time", False),
+    ("sometimes", "Equipment Technician - Part Time", False),
+    ("full_time", "Equipment Technician", False),
+    ("full_time", "Equipment Technician - Ptolemy Lab", False),
+    ("part_time", "Equipment Technician - Ft. Worth", False),  # (a fort, not full time)
+    ("part_time", "Equipment Technician Ft Lauderdale", False),
+    ("part_time", "Equipment Technician, Ft Mohave", False),
+    ("part_time", "Driver 26 ft Truck", False),  # (feet)
+    ("part_time", "Equipment Technician 53ft Trailers", False),
+    ("part_time", "FT Equipment Technician", True),
+    ("part_time", "Equipment Technician - FT - Phoenix", True),
+    ("full_time", "PT Care Technician", False),  # (a patient's, a physical therapist's: not part time)
+    ("full_time", "Pt Access Representative", False),
+    ("full_time", "PT Aide", False),
+    ("full_time", "Physical Therapy Technician PT Clinic", False),
+    ("full_time", "Rehab Technician - PT/OT", False),
+    ("full_time", "Technician - PT/OT Clinic", False),
+    ("full_time", "Technician OT/PT", False),
+    ("full_time", "PT Equipment Technician", True),
+    ("full_time", "Equipment Technician - Full/Part Time", False),  # (both)
+    ("full_time", "Equipment Technician: Full & Part Time", False),
+    ("part_time", "Equipment Technician Part/Full-Time", False),
+    ("part_time", "Equipment Technician (Part or Full Time)", False),
+    ("full_time", "Physical Therapist PT", False),
+    ("PT", "Full Time Equipment Technician", True),
+    ("full_time", "Equipment Technician - PT - Phoenix", True),
+])
+def test_a_part_time_opening_is_not_preselected_for_a_person_who_wants_full_time(said, title, blocked):
+    prof = tech(preferences={**tech().data["preferences"], "schedule_type": said})
+    fit = _fit(title=title, prof=prof)
+    assert fit.blocked is blocked
+    assert any("you want" in c for c in fit.concerns) is blocked
+    assert sum(p["points"] for p in fit.parts) == fit.score
+
+
+def test_an_opening_for_18_and_older_is_left_alone_for_a_person_who_has_said_only_not_21():
+    wa = {"us_person": True, "over_18": True, "over_21": False}
+    fit = _fit(description="Must be 18 years of age or older.", prof=tech(work_authorization=wa))
+    assert not fit.blocked and not any("older" in c for c in fit.concerns)
+    assert fit.score == _fit(description="", prof=tech(work_authorization=wa)).score
+
+
+def test_the_employment_type_says_full_time_or_part_time_too():
+    prof = tech(preferences={**tech().data["preferences"], "schedule_type": "full_time"})
+    part = _fit(prof=prof, employment_type="PART_TIME")
+    assert part.blocked and "part time (you want full time)" in part.concerns
+    assert {"why": "part time work", "points": -15} in part.parts
+    assert part.score == _fit(prof=prof).score - 15
+    assert not _fit(prof=prof, employment_type="FULL_TIME").blocked
+    assert not _fit(prof=prof, employment_type="Full time, Part time").blocked
+    assert not _fit(prof=prof, employment_type="Full or part time").blocked
+    full = _fit(prof=tech(preferences={**tech().data["preferences"], "schedule_type": "part_time"}),
+                employment_type="Full-time")
+    assert full.blocked and "full time (you want part time)" in full.concerns
+
+
+NO_NIGHTS = {"monday": ["morning", "afternoon"], "tuesday": ["morning"]}
+
+
+def _nights(grid):
+    return tech(preferences={**tech().data["preferences"], "availability": grid})
+
+
+@pytest.mark.parametrize("title,overnight", [
+    ("Stocker - Overnight", True),
+    ("Overnights Stocker", True),
+    ("Warehouse Associate Night Shift", True),
+    ("Warehouse Associate (Nights)", False),  # (an evening's too, at a restaurant: not said plainly)
+    ("Packer 3rd Shift", True),
+    ("Packer Third Shift", True),
+    ("Graveyard Clerk", True),
+    ("Night Auditor", True),
+    ("Knight Technician", False),
+    ("Nightly Cleaner", False),
+    ("Cashier Days/Nights", False),
+    ("Nightshift Operator", True),
+    ("Night-Shift Operator", True),
+    ("Over Night Stocker", True),
+    ("Over-night Stocker", True),
+    ("Weekend Overnight Stocker", True),
+    ("Days/Overnight Stocker", False),  # (a choice of shifts)
+    ("Packer - Day Shift or Night Shift", False),
+    ("Night Shift / Day Shift Packer", False),
+    ("Packer 1st, 2nd or 3rd Shift", False),
+    ("Packer 2nd/3rd Shift", False),
+    ("3rd Shift or 1st Shift Operator", False),
+    ("Overnight & Day Shift Stocker", False),
+    ("Cashier, Days & Overnights", False),
+    ("Stocker - Evenings or Overnights", False),
+    ("Stocker Overnight - Multiple Shifts", False),
+    ("Cashier Day or Night", False),
+    ("Cashier - All Shifts", False),
+    ("Cashier", False),
+])
+def test_an_overnight_opening_is_not_preselected_when_the_availability_has_no_overnights(title, overnight):
+    fit = _fit(title=title, prof=_nights(NO_NIGHTS))
+    assert fit.blocked is overnight
+    assert ("overnight work (your availability has no overnights)" in fit.concerns) is overnight
+    assert sum(p["points"] for p in fit.parts) == fit.score
+    if overnight:
+        assert {"why": "overnight work", "points": -15} in fit.parts
+
+
+def test_an_overnight_opening_is_left_alone_with_no_grid_or_an_overnight_ticked():
+    title = "Stocker - Overnight"
+    assert not _fit(title=title).blocked
+    assert not _fit(title=title, prof=_nights({})).blocked
+    assert not _fit(title=title, prof=_nights({"monday": ["morning"], "friday": ["overnight"]})).blocked
+    assert _fit(title="Stocker", employment_type="Overnight", prof=_nights(NO_NIGHTS)).blocked
+
+
+def test_a_profile_that_says_none_of_it_ranks_every_opening_as_before(monkeypatch):
+    from job_apply import recommend as rec
+    texts = ["", "Must be 18 years of age or older.", "Minimum age: 18", "Must be 21 to serve alcohol.",
+             "Bachelor's degree required. 3+ years. Up to 50% travel. Night shift. U.S. person.",
+             "Weekend work. Valid driver's license required. Security clearance required.",
+             "18 months of experience; ages 18-24; sell to customers 21 and over."]
+    titles = ["Equipment Technician", "Stocker - Overnight", "Cashier Part Time", "Night Auditor",
+              "Full-Time Field Service Engineer", "Recruiter FT/PT"]
+    profiles = [tech(), tech(work_authorization={"us_person": True, "over_18": True}),
+                tech(preferences={**tech().data["preferences"], "schedule_type": "either"})]
+    seen = 0
+    for prof in profiles:
+        for title in titles:
+            for text in texts:
+                for extra in ({}, {"employment_type": "PART_TIME"}):
+                    got = _fit(title=title, description=text, prof=prof, **extra).to_dict()
+                    with monkeypatch.context() as m:
+                        m.setattr(rec, "_score_schedule", lambda *a: None)
+                        m.setattr(rec, "_score_age", lambda *a: None)
+                        before = _fit(title=title, description=text, prof=prof, **extra).to_dict()
+                    if rec.requirements(text)["min_age"] == 21:
+                        got["concerns"].remove("asks for 21 or older: check that you are")
+                    assert got == before, (title, text, extra)
+                    seen += 1
+    assert seen == 3 * 6 * 7 * 2
