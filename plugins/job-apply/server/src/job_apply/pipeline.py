@@ -1207,7 +1207,8 @@ _FIX_PLACE_NEVER = re.compile(
 # drug screen, the job the person holds now (current, present: an answer that goes out of date), equal opportunity
 # (EEO), and a label that is only "Answer"
 _FIX_LABEL_NEVER = re.compile(
-    r"\bbest times?\b|\bboard of directors\b|\bnumbers?\b|\bno\.|#|\bids?\b|\bssn\b|\bsin\b|social security|passport|licen[cs]e (?:number|no)|\baccounts?\b|"
+    r"\bbest times?\b|\bboard of directors\b|"  # (when the person is reached; a seat held now: 0.4.55's review)
+    r"\bnumbers?\b|\bno\.|#|\bids?\b|\bssn\b|\bsin\b|social security|passport|licen[cs]e (?:number|no)|\baccounts?\b|"
     r"\brouting\b|\bcards?\b|\biban\b|\bswift\b|\bcodes?\b|\bpins?\b|pass ?codes?|password|\botp\b|one[- ]time|"
     r"\bverif|\bsign\b|signat|\binitials?\b|\bnames?\b|\bvisas?\b|immigra|\bpermits?\b|green card|citizen|"
     r"nationalit|\bbirth|\bborn\b|\bdob\b|\bemergency\b|\breferences?\b|\breferees?\b|\bsupervisor|\bmanager\b|"
