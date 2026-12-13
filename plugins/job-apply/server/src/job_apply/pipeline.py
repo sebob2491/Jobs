@@ -815,6 +815,15 @@ _STEP = re.compile(r"^(save (?:and|&) continue|continue|next|next step|review|re
                    r"review application|proceed|go to next step|start|let[\u2019']?s get started)$", re.I)
 _FORWARD = re.compile(r"^(save (?:and|&) continue|continue|next|next step|review|review application|proceed|"
                       r"go to next step)$", re.I)
+
+
+def _forward(a: dict[str, Any]) -> bool:
+    """Is this button a step's way on (_FORWARD: Next, Continue, Review)? Never a progress bar's own entry (the form
+    reader's step_tab: Phenom's "Review" tab names the last step, on every step: Dutch Bros, the live check of
+    Dec 13)."""
+    return not a.get("step_tab") and bool(_FORWARD.match(final_text(str(a.get("text") or ""))))
+
+
 _STEP_OF = re.compile(r"\bstep (\d+) of (\d+)\b", re.I)  # a progress bar's place: "current step 3 of 6"
 # A sign-up for job alerts, a newsletter or a talent community (the form reader's SIDE_BOX), beside an
 # application or on the page that thanks the person for one: its boxes and button are never the application's. What
@@ -1978,7 +1987,9 @@ def classify(data: dict[str, Any], text: str) -> str:
 def pick_next(actions: list[dict[str, Any]], in_form: bool) -> dict[str, Any] | None:
     """The button that moves the application on: a step button inside a form, otherwise
     the way into it ("Apply Manually" before "Apply")."""
-    usable = [a for a in actions if not a.get("disabled") and not a.get("is_submit") and not a.get("same_page")]
+    # (never a progress bar's own entry: its "Review" names a step, and pressing it isn't this step's Next)
+    usable = [a for a in actions if not a.get("disabled") and not a.get("is_submit") and not a.get("same_page")
+              and not a.get("step_tab")]
     steps = [a for a in usable if _STEP.match(final_text(a["text"]))]
     # (never the site's own header or navigation link to its list of jobs: Station Casinos' Oracle, live run 144, has
     # an "Apply Now" there, to <site>/requisitions, before the posting's own)
@@ -5982,7 +5993,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         srv = self.srv
         # a step button beside a Submit (a footer "Submit" on step 1 of 4) means there's more to
         # fill: the review page is only where Submit is the way on
-        forward_here = any(_FORWARD.match(final_text(a["text"])) and not a.get("disabled") and not a.get("is_submit")
+        forward_here = any(_forward(a) and not a.get("disabled") and not a.get("is_submit")
                            for a in lap.data.get("actions") or [])
         if ((lap.kind == "form" or run.seen_form and not lap.entry_here) and not forward_here
                 and (submits := await srv.browser.find_submit())):
@@ -6017,7 +6028,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         # step's resume box for a while, its questions and Save and Continue drawn after, live run 9, Oct 11)
         # (a greyed-out step button, or a page busy loading, is the branch below's)
         bare_form = (lap.kind == "form" and not lap.data.get("busy") and not any(
-                         not a.get("cookie") and _STEPISH.search(final_text(a.get("text") or ""))
+                         not a.get("cookie") and not a.get("step_tab")  # (nor a progress bar's "Review" tab)
+                         and _STEPISH.search(final_text(a.get("text") or ""))
                          for a in lap.data.get("actions") or []) and not _greyed_step(lap.data)
                      # (not one whose stop is explained: an agreement to press, a bot check)
                      and _agreement_button(lap.data) is None and not lap.data.get("captcha")
@@ -8915,7 +8927,7 @@ def _step_beside(data: dict[str, Any]) -> bool:
     actions = data.get("actions") or []
     framed = [bool(a.get("form_submit") or a.get("form_fields")) for a in actions]
     own = any(a.get("aside") or f and _SIDE_BOX.search(a.get("text") or "") for a, f in zip(actions, framed))
-    return any(_FORWARD.match(final_text(a.get("text") or "")) and (f or not own) for a, f in zip(actions, framed))
+    return any(_forward(a) and (f or not own) for a, f in zip(actions, framed))
 
 
 # What a page that has the application asks a person to go on to after it: more jobs ("Please continue
@@ -8948,6 +8960,7 @@ def _mid_application(data: dict[str, Any], text: str) -> bool:
     if _goes_on(text) or any(int(m[1]) < int(m[2]) for h in data.get("headings") or [] for m in _STEP_OF.finditer(h)):
         return True
     boxes = _application_boxes(data)
+    # (a progress bar's own "Review" tab counts here, as any button does: in doubt, partway)
     steps = [final_text(a.get("text") or "") for a in data.get("actions") or [] if not a.get("disabled")]
     return bool(_empty_required({"fields": boxes})) or any(
         _FORWARD.match(t) and (boxes or t.lower().startswith("save")) for t in steps)
@@ -9083,7 +9096,7 @@ def _account_details(data: dict[str, Any], text: str) -> dict[str, Any] | None:
     if not _ACCOUNT_PAGE.search(about):
         return None
     actions = [a for a in data.get("actions") or [] if not a.get("cookie") and not a.get("aside")]
-    if any(not a.get("disabled") and (a.get("is_submit") or _FORWARD.match(final_text(a["text"]))
+    if any(not a.get("disabled") and (a.get("is_submit") or _forward(a)
                                       or _ENTRY.match(final_text(a["text"]))) for a in actions):
         return None  # an application's step (or a posting's Apply) is the way on there
     return next((a for a in actions if _ACCOUNT_BUTTON.match(final_text(a["text"]).strip())
@@ -9328,14 +9341,14 @@ def _assessment_button(data: dict[str, Any]) -> str:
 
 def _greyed_step(data: dict[str, Any]) -> list[dict[str, Any]]:
     """The page's step buttons (Next, Continue) that are greyed out."""
-    return [a for a in data.get("actions") or [] if a.get("disabled") and _FORWARD.match(final_text(a["text"]))]
+    return [a for a in data.get("actions") or [] if a.get("disabled") and _forward(a)]
 
 
 def _came_on(before: dict[str, Any], data: dict[str, Any]) -> bool:
     """Has a Submit or step button greyed out on `before` come on? (Wells Fargo's Workday review page drew its
     Submit greyed for a moment, run 49.) Only those: another button coming on says nothing of the way on."""
     def way_on(a: dict[str, Any]) -> bool:
-        return not a.get("aside") and bool(a.get("is_submit") or _FORWARD.match(final_text(a.get("text") or "")))
+        return not a.get("aside") and bool(a.get("is_submit") or _forward(a))
     # (not a text a button already on had then: a covered Workday twin of a greyed Submit isn't one that came on)
     was = ({final_text(a.get("text") or "") for a in before.get("actions") or [] if a.get("disabled") and way_on(a)}
            - {final_text(a.get("text") or "") for a in before.get("actions") or []
@@ -9596,7 +9609,7 @@ def _step_place(data: dict[str, Any]) -> tuple:
 
 # The reader's facts about a button that keep it from being learned (the person's press at a stop; _may_learn)
 _HAND_FLAGS = ("is_submit", "form_submit", "cookie", "sign_in_form", "account_form", "in_account_form", "site_nav",
-               "aside", "disabled")
+               "aside", "disabled", "step_tab")  # (step_tab: a progress bar's own entry, never a step's way on)
 # Words never learned, whatever else holds: an agreement, a sign-in, an account, a check (only these words are new here:
 # the others are browser.SUBMIT_RE, FINALISH_RE, _SENDS, NAVIGATION_RE, this module's _signs_them_up and
 # never._never_for_them, and browser._accepts_cookies)
@@ -9747,7 +9760,7 @@ def _further_step(data: dict[str, Any], text: str) -> bool:
              if id(f) in ours and f.get("kind") != "search"
              and not re.search(r"\bsearch|\bkeywords?\b", f"{f.get('label') or ''} {f.get('name') or ''}", re.I)]
     ways = [final_text(str(a.get("text") or "")) for a in actions if not a.get("disabled") and not a.get("is_submit")
-            and not a.get("same_page") and not a.get("site_nav") and not a.get("aside")]
+            and not a.get("same_page") and not a.get("site_nav") and not a.get("aside") and not a.get("step_tab")]
     return any(_FORWARD.match(t) and (boxes or t.lower().startswith("save")) for t in ways)
 
 

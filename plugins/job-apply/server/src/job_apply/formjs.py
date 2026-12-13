@@ -991,7 +991,23 @@ EXTRACT_JS = r"""
     const opensApplication = formSubmit && POSTING_PAGE.test(location.href) && /^apply( now)?$/i.test(t)
       && ![...formOf(el).elements].some((e) => /^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName)
         && !/^(hidden|submit|button|image|reset)$/i.test(e.type || '') && e.getClientRects().length > 0);
-    const isSubmit = SUBMIT.test(full) || (formSubmit && FINALISH.test(finalText(t)) && !opensApplication);
+    // A progress bar's own entry: the step the page is on (aria-current="step"), or an item, with no words but its
+    // own, of the very list that step is marked in (Phenom's "My Information, Application questions, Review" tabs:
+    // Dutch Bros, the live check of Dec 13, where the desk pressed the bar's "Review" for the step's own Next). It
+    // names a step: it is never the way on from this one, nor a Submit (a last step named "Review & Submit" is on
+    // show on every step). Not a step's own button drawn inside its item of such a list, nor one in a list the bar
+    // only sits in (a page laid out as a list), nor a Next or Continue, which is no step's name (its review).
+    const BAR = 'ul, ol, [role="tablist"], [role="list"]', BAR_ITEM = 'li, [role="tab"], [role="listitem"]';
+    const barItem = el.closest(BAR_ITEM);
+    const bar = barItem && barItem.parentElement && barItem.parentElement.closest(BAR);
+    const stepTab = el.getAttribute('aria-current') === 'step'
+      || (!!bar && txt(barItem) === txt(el)
+          && !/^(save (and|&) continue|continue|next|next step|proceed|go to next step)\b/i.test(t)
+          && [...bar.querySelectorAll('[aria-current="step"]')].some((cur) => {
+            const item = cur.closest(BAR_ITEM);
+            return !!item && !!item.parentElement && item.parentElement.closest(BAR) === bar;
+          }));
+    const isSubmit = !stepTab && (SUBMIT.test(full) || (formSubmit && FINALISH.test(finalText(t)) && !opensApplication));
     if (actions.length >= 60 && !isSubmit && !formSubmit && !STEP.test(t)) continue;
     const a = { id: idOf(el), text: t };
     if (applyItem) a.menu = true;
@@ -1012,6 +1028,7 @@ EXTRACT_JS = r"""
     if (box && box !== document.body && box !== document.documentElement) a.cookie = true;
     if (formSubmit) a.form_submit = true;
     if (isSubmit) a.is_submit = true;
+    if (stepTab) a.step_tab = true;
     if (covered) a.covered = true;
     // how many boxes the form around a plain button shows: a page's script can send a
     // name-and-email box from its "Apply" too
