@@ -599,9 +599,17 @@ async def search_company_jobs(
     listed = every_employer() if every_list else load_companies()  # once: the person's own file may name several lists
     # (the titles the desk added for the kinds the person chose: an hourly employer's openings are kept by them as
     # scoring counts them, only where the opening is that job)
-    strict = {t.casefold() for t in config.kind_titles(config.Profile.load())}
+    strict: set[str] = set()
+    near = None
+    try:
+        prof = config.Profile.load()
+    except (ValueError, OSError):  # (a profile that can't be read: the search needs nothing of it)
+        pass
+    else:
+        strict = {t.casefold() for t in config.kind_titles(prof)}
+        near = towns.home(prof)[0]  # (their home town, when the profile has one: hourly openings nearest first)
     out = await search_companies(query, companies, location, limit_per_company, companies=listed,
-                                 posted_within_days=posted_within_days, strict_titles=strict)
+                                 posted_within_days=posted_within_days, strict_titles=strict, near=near)
     # Eightfold career sites refuse scripted API calls; let a real page make the call instead.
     by_name = {c["name"]: c for c in listed}
     for name, err in list(out["errors"].items()):

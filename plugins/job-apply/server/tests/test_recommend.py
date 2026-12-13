@@ -1529,3 +1529,122 @@ def test_a_profile_that_says_none_of_it_ranks_every_opening_as_before(monkeypatc
                     assert got == before, (title, text, extra)
                     seen += 1
     assert seen == 3 * 6 * 7 * 2
+
+
+# ---- the postings read after a search keep the pace of the sites it paced
+
+@pytest.fixture
+def site_clock(monkeypatch):
+    """A clock the sleeps move, and not slept: [now, the sleeps]."""
+    import job_apply.search as search_module
+    from types import SimpleNamespace
+
+    state = SimpleNamespace(now=0.0, sleeps=[])
+    real = asyncio.sleep
+    waiting: list[float] = []
+
+    async def sleep(seconds, *a, **kw):
+        # (a virtual clock: time moves to the earliest wake-up once every task has had its turn to ask to sleep)
+        state.sleeps.append(seconds)
+        target = state.now + seconds
+        waiting.append(target)
+        try:
+            for _ in range(20):
+                await real(0)
+            while state.now < target:
+                if target == min(waiting):
+                    state.now = target
+                else:
+                    await real(0)
+        finally:  # (a sleeper stopped while it waits must not hold the clock for the others)
+            waiting.remove(target)
+    monkeypatch.setattr(search_module.asyncio, "sleep", sleep)
+    monkeypatch.setattr(search_module, "_now", lambda: state.now)
+    return state
+
+
+def read_postings_of(hosts: list[str], site_clock, fetch=None):
+    """recommend() over openings on `hosts` (one each); [(host, when its read started)]."""
+    starts: list[tuple[str, float]] = []
+
+    async def search(query, location, limit):
+        return {"results": [{"company": f"Co{i}", "title": "Field Service Engineer", "url": f"https://{h}/job/{i}",
+                             "location": "Chandler, AZ"} for i, h in enumerate(hosts)], "errors": {}}
+
+    async def default(url):
+        starts.append((url.split("/")[2], site_clock.now))
+        return Posting(url=url, description="Maintain tools. " * 30)
+    asyncio.run(recommend(tech(), search, read_postings=10, fetch=fetch or default, today=TODAY))
+    return starts
+
+
+def pace_site(host: str):
+    import job_apply.search as search_module
+
+    async def mark():
+        search_module.PACED.set(True)
+        await search_module.pace(f"https://{host}/x")
+    asyncio.run(mark())
+
+
+def test_postings_read_after_a_search_on_a_paced_site_start_two_seconds_apart_and_others_at_once(site_clock):
+    import job_apply.search as search_module
+
+    pace_site("paced.example.com")
+    starts = read_postings_of(["paced.example.com"] * 4 + ["other.example.com"] * 3, site_clock)
+    paced = sorted(t for h, t in starts if h == "paced.example.com")
+    assert len(paced) == 4 and all(b - a >= search_module.SITE_PAUSE for a, b in zip(paced, paced[1:])), paced
+    assert [t for h, t in starts if h == "other.example.com"] == [0.0] * 3  # (never delayed)
+
+
+def test_postings_waiting_their_turn_on_a_paced_site_hold_up_no_other_sites_reads(site_clock):
+    """(The six reads at once were all taken by one site's postings waiting their turns, two seconds apart, and
+    every other site's waited behind them.)"""
+    starts: list[tuple[str, float]] = []
+
+    async def slow(url):
+        starts.append((url.split("/")[2], site_clock.now))
+        await asyncio.sleep(1)
+        return Posting(url=url, description="Maintain tools. " * 30)
+    pace_site("paced.example.com")
+    read_postings_of(["paced.example.com"] * 8 + ["other.example.com"] * 3, site_clock, slow)
+    assert [t for h, t in starts if h == "other.example.com"] == [0.0] * 3
+    paced = sorted(t for h, t in starts if h == "paced.example.com")
+    assert len(paced) == 8 and all(b - a >= 2.0 for a, b in zip(paced, paced[1:])), paced
+
+
+def test_postings_on_sites_never_paced_are_read_six_at_once_as_before(site_clock):
+    reading = peak = 0
+
+    async def slow(url):
+        nonlocal reading, peak
+        reading += 1
+        peak = max(peak, reading)
+        await asyncio.sleep(1)
+        reading -= 1
+        return Posting(url=url, description="Maintain tools. " * 30)
+    read_postings_of([f"site{i}.example.com" for i in range(10)], site_clock, slow)
+    assert peak == 6
+
+
+def test_a_refusal_on_a_paced_posting_read_is_handled_as_on_any_other(site_clock):
+    import httpx
+
+    from job_apply.postings import fetch_posting
+
+    def run(host, status):
+        asked: list[str] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            asked.append(request.url.host)
+            return httpx.Response(status)
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(answer))
+
+        async def fetch(url):
+            return await fetch_posting(url, client=client)
+        read_postings_of([host], site_clock, fetch)
+        return len(asked)
+    pace_site("paced.example.com")
+    for status in (403, 429):
+        assert run("paced.example.com", status) == run("other.example.com", status) >= 1

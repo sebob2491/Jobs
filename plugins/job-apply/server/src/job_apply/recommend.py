@@ -23,7 +23,7 @@ from .autofill import _PARTIAL_STUDY, _availability_grid, degree_key, entry_date
 from .config import Profile, kind_titles, listed
 from .outcomes import DIMENSIONS, TEST_HITS, TEST_MIN, Learned, Tally
 from .postings import QUESTIONS_HEADING, Posting, fetch_posting
-from .search import (DEFAULT_TITLES, US_STATES, avoided_title, location_matches, location_terms,
+from .search import (DEFAULT_TITLES, US_STATES, avoided_title, location_matches, location_terms, pace,
                      target_hit, title_words)
 
 RECOMMEND_AT = 60  # scores from here up are preselected in the Job Desk
@@ -1216,15 +1216,20 @@ Search = Callable[[str, str | None, int], Awaitable[dict[str, Any]]]
 Fetch = Callable[[str], Awaitable[Posting]]
 
 
-async def _read(item: dict[str, Any], ways: list[tuple[Fetch, str]]) -> Posting | None:
+async def _read(item: dict[str, Any], ways: list[tuple[Fetch, str]],
+                slot: asyncio.Semaphore | None = None) -> Posting | None:
     """A listing's posting by the first of `ways` (a reader and an address) that reads one with
     its text; a page that answers with a menu and no posting (one that builds itself with
     script) only when none does. Read from another address, it's still applied for where the
-    listing links (a Jibe site's page describes an iCIMS posting)."""
+    listing links (a Jibe site's page describes an iCIMS posting). `slot`: the reads at once (recommend's six).
+    A posting on a site a search paced (search.pace) is read in that site's turn, a quick burst drawing a security
+    check, and takes no slot: its turn is its limit, and waiting it must not hold up the other sites' reads."""
     short = None
     for reader, url in ways:
         with contextlib.suppress(Exception):
-            posting = await reader(url)
+            in_turn = await pace(url)
+            async with contextlib.nullcontext() if in_turn or slot is None else slot:
+                posting = await reader(url)
             if url != item["url"]:
                 posting.apply_url = item["url"]
             if _has_text(posting):
@@ -1275,9 +1280,8 @@ async def recommend(prof: Profile, search: Search, limit_per_company: int = 10, 
         item["fit"] = score_listing(item, prof, posting.description, today)
 
     async def read(item: dict[str, Any]) -> None:
-        async with sem:
-            take(item, await _read(item, [(fetch, item["url"]), *([(fetch, item["company_url"])]
-                                                                  if item.get("company_url") else [])]))
+        take(item, await _read(item, [(fetch, item["url"]), *([(fetch, item["company_url"])]
+                                                              if item.get("company_url") else [])], sem))
 
     to_read = list({id(i): i for i in items[:read_postings] + [i for i in items if i["fit"].recommended]}.values())
     to_read = to_read[:READ_AT_MOST]
