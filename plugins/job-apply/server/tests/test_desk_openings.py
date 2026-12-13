@@ -808,3 +808,145 @@ def test_a_desk_without_claude_offers_no_tailoring_prep_me_or_follow_up(srv, job
             "Follow-up due 2026-10-11",
             tip + " Follow up copies a request for Claude to draft a polite follow-up email (saved as a Gmail draft, "
                   "for you to send): paste it to Claude. Nothing is sent anywhere."]]}, seen
+
+
+_STORE_NOTES = """() => Object.fromEntries([...document.querySelectorAll('#rows li.row')].map((r) => [
+  r.querySelector('[data-pick]').dataset.pick.split('/').pop(),
+  (r.querySelector('.same-job') || {}).innerText || null]))"""
+
+
+def _stores(*more):
+    """Three stores of one employer's one job (from Chandler: Gilbert nearest, then Mesa, Tucson) and `more`."""
+    return [_opening(i, "Example Grocer", f"Cashier - {town}", location=f"{town}, AZ", score=score)
+            for i, (town, score) in enumerate([("Tucson", 90), ("Gilbert", 60), ("Mesa", 70)], 1)] + list(more)
+
+
+def _run_stores(srv, desk, steps):
+    """Opens the card with the desk's listings, then `steps(page)` (which returns what it saw)."""
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page(viewport={"width": 1440, "height": 900})
+                await open_desk(page, desk, "openings")
+                await page.wait_for_selector("#rows li.row")
+                seen = await steps(page)
+                await browser.close()
+                return seen
+        finally:
+            await desk.stop()
+
+    return run(go())
+
+
+def _no_home(job_apply_home):
+    import yaml
+    path = job_apply_home / "profile.yaml"
+    profile = yaml.safe_load(path.read_text(encoding="utf-8"))
+    del profile["personal"]["address"]["city"]
+    path.write_text(yaml.safe_dump(profile), encoding="utf-8")
+
+
+async def _ticked(page) -> list:
+    return sorted(t for t, _ in await page.evaluate(_TICKED))
+
+
+def test_select_recommended_ticks_only_the_nearest_store_of_one_job_and_says_so(srv, job_apply_home):
+    """A chain's one job at three stores: Select recommended ticks the nearest only (the others stay shown and can be
+    ticked by hand), and the rows say so in plain words."""
+    desk = _idle_desk(srv)
+    desk.listings = _stores(_opening(9, "Example Fab", "Field Service Engineer", location="Chandler, AZ"))
+
+    async def steps(page):
+        seen = {"notes": await page.evaluate(_STORE_NOTES)}
+        await page.click("[data-act=select-recommended]")
+        await page.wait_for_selector("#rows li.row.sel")
+        seen["ticked"] = await _ticked(page)
+        await page.check("[data-pick='https://careers.example.com/1']")  # (by hand: Tucson too)
+        seen["by hand"] = await _ticked(page)
+        seen["disabled"] = await page.evaluate(
+            "() => [...document.querySelectorAll('[data-pick]')].filter((b) => b.disabled).length")
+        return seen
+
+    seen = _run_stores(srv, desk, steps)
+    assert seen["notes"] == {"1": "Same job nearer you: Gilbert, AZ",
+                             "2": "Same job at 2 other places: this one is nearest you",
+                             "3": "Same job nearer you: Gilbert, AZ", "9": None}, seen
+    assert seen["ticked"] == ["Cashier - Gilbert", "Field Service Engineer"], seen
+    assert seen["by hand"] == ["Cashier - Gilbert", "Cashier - Tucson", "Field Service Engineer"]
+    assert seen["disabled"] == 0
+
+
+def test_when_the_nearest_store_is_held_or_blocked_the_next_one_is_ticked(srv, job_apply_home):
+    desk = _idle_desk(srv)
+    stores = _stores()
+    stores[1]["fit"] = _fit(60, blocked=True, recommended=False)  # (Gilbert, the nearest)
+    desk.listings = stores
+
+    async def steps(page):
+        await page.click("[data-act=select-recommended]")
+        await page.wait_for_selector("#rows li.row.sel")
+        return await _ticked(page)
+
+    assert _run_stores(srv, desk, steps) == ["Cashier - Mesa"]
+
+
+def test_with_one_store_already_sent_select_recommended_ticks_none_of_that_job(srv, job_apply_home):
+    desk = _idle_desk(srv)
+    desk.listings = _stores(_opening(9, "Example Fab", "Field Service Engineer", location="Chandler, AZ"))
+    srv.tracker().upsert({"url": "https://careers.example.com/1", "title": "Cashier - Tucson",
+                          "company": "Example Grocer"}, status="applied")
+
+    async def steps(page):
+        await page.click("[data-act=select-recommended]")
+        await page.wait_for_selector("#rows li.row.sel")
+        return await _ticked(page)
+
+    assert _run_stores(srv, desk, steps) == ["Field Service Engineer"]
+
+
+def test_a_store_ticked_by_hand_is_that_jobs_one_and_so_is_one_under_way(srv, job_apply_home):
+    """The person ticked the Tucson store: Select recommended adds no other store of that job. One store's
+    application under way does the same."""
+    desk = _idle_desk(srv)
+    desk.listings = _stores(_opening(9, "Example Fab", "Field Service Engineer", location="Chandler, AZ"))
+
+    async def steps(page):
+        await page.check("[data-pick='https://careers.example.com/1']")
+        await page.click("[data-act=select-recommended]")
+        await page.wait_for_function("() => document.querySelectorAll('#rows li.row.sel').length >= 2")
+        return await _ticked(page)
+
+    assert _run_stores(srv, desk, steps) == ["Cashier - Tucson", "Field Service Engineer"]
+
+    desk = _idle_desk(srv)
+    desk.listings = _stores(_opening(9, "Example Fab", "Field Service Engineer", location="Chandler, AZ"))
+    from job_apply.pipeline import Run
+    job = srv.add_job(url="https://careers.example.com/3", title="Cashier - Mesa", company="Example Grocer")["job"]
+    desk.applier.runs[job["id"]] = Run(job["id"], "Cashier - Mesa", "Example Grocer", status="needs_you",
+                                       need="stuck", reason="Waiting.")
+
+    async def later(page):
+        await page.click("[data-act=select-recommended]")
+        await page.wait_for_selector("#rows li.row.sel")
+        return await _ticked(page)
+
+    assert _run_stores(srv, desk, later) == ["Field Service Engineer"]
+
+
+def test_with_no_home_town_the_nearest_is_the_best_fit_and_the_line_names_no_place(srv, job_apply_home):
+    _no_home(job_apply_home)
+    desk = _idle_desk(srv)
+    desk.listings = _stores()
+
+    async def steps(page):
+        await page.click("#setup [data-act='setup-close']")  # (no city: Set up your profile opens by itself)
+        seen = {"notes": await page.evaluate(_STORE_NOTES)}
+        await page.click("[data-act=select-recommended]")
+        await page.wait_for_selector("#rows li.row.sel")
+        return {**seen, "ticked": await _ticked(page)}
+
+    seen = _run_stores(srv, desk, steps)
+    assert seen["ticked"] == ["Cashier - Tucson"], seen
+    assert seen["notes"] == {"1": "Same job at 2 other places", "2": "Same job at another place",
+                             "3": "Same job at another place"}, seen

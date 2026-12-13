@@ -43,6 +43,9 @@ CASES = {
     # date, a new one, one where the desk goes all the way, one also on Indeed, one not recommended, one Not interested;
     # the common questions (one answered) and a saved password
     "openings": {"state": "state-openings.json", "golden": "cards-openings.txt"},
+    # a chain's one job at three of its stores (the nearest ticked by Select recommended, the others saying where it
+    # is) beside an opening alone
+    "chain": {"state": "state-chain.json", "golden": "cards-chain.txt"},
     # the same openings' My applications (the Applications page): one due a follow-up, one at the interview stage
     "applications": {"state": "state-openings.json", "golden": "cards-applications.txt", "list": "applications"},
     # the bar's Stuck group picked: its hint offers the Notes; the queue paused with one waiting

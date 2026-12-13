@@ -1,0 +1,706 @@
+{
+ "profile": {
+  "documents": {
+   "resume": "resume.pdf",
+   "cover_letter": null,
+   "transcripts": [],
+   "references": [],
+   "certificates": []
+  },
+  "name": "Sam Rivera",
+  "missing": [],
+  "gaps": [
+   "background: relatives_at_employer, government_employee, military, defense_department, restrictive_agreement, intellectual_property, outside_work, board_member"
+  ],
+  "titles": [],
+  "path": "~/.job-apply/profile.yaml",
+  "degree": "associate",
+  "requires_sponsorship": false,
+  "home": "Tempe, AZ",
+  "home_problem": ""
+ },
+ "settings": {
+  "accept_notices": true,
+  "accept_cookies": false,
+  "email_codes": false,
+  "email_tracking": false,
+  "desk_window": "app",
+  "browser_channel": "chrome",
+  "cover_letter_model": "",
+  "phone_alerts_server": "",
+  "manage_accounts_setting": false,
+  "submit_mode": "review",
+  "dry_run": false,
+  "manage_accounts": false,
+  "manage_accounts_chosen": true,
+  "auto_submit": false,
+  "tailor_resumes": false,
+  "handled_only": false,
+  "troubleshoot": false,
+  "min_pay": null,
+  "posted_within": null,
+  "within_miles": null,
+  "auto_search": false,
+  "jobs_at_once": 1,
+  "follow_up_days": 10,
+  "requirements": [],
+  "workplace": [
+   "remote",
+   "hybrid"
+  ],
+  "job_types": [],
+  "systems": []
+ },
+ "tailoring": 0,
+ "passwords": {
+  "workday": true,
+  "successfactors": false,
+  "icims": false,
+  "applicantstack": false,
+  "ukg": false,
+  "infor": false,
+  "taleo": false,
+  "email": false
+ },
+ "password_systems": [
+  {
+   "value": "workday",
+   "label": "Workday: Applied Materials, KLA, Intel and 12 more"
+  },
+  {
+   "value": "successfactors",
+   "label": "SuccessFactors: TSMC Arizona, Amkor Technology, Edwards Vacuum and 4 more"
+  },
+  {
+   "value": "icims",
+   "label": "iCIMS: Daifuku America, Fujifilm"
+  },
+  {
+   "value": "applicantstack",
+   "label": "ApplicantStack: SCREEN SPE USA"
+  },
+  {
+   "value": "ukg",
+   "label": "UKG Pro: Nikon Precision, Ultra Clean Holdings (UCT)"
+  },
+  {
+   "value": "infor",
+   "label": "Infor: Benchmark Electronics"
+  },
+  {
+   "value": "taleo",
+   "label": "Taleo"
+  }
+ ],
+ "mail_problem": null,
+ "profile_problem": null,
+ "settings_warnings": [],
+ "tracker_problem": null,
+ "tracker_damaged": false,
+ "tracker_path": "~/.job-apply/tracker.db",
+ "version": "0.0.0",
+ "update": {
+  "current": "0.0.0",
+  "latest": "0.0.0",
+  "newer": false,
+  "kind": "plugin",
+  "checked_at": 1792350000.0,
+  "progress": null,
+  "error": null,
+  "commands": [
+   "claude plugin marketplace update sebob-jobs",
+   "claude plugin update job-apply@sebob-jobs"
+  ],
+  "notes": null
+ },
+ "answers_problem": null,
+ "search": {
+  "status": "done",
+  "at": 1792350000.0,
+  "error": null,
+  "query": "",
+  "location": null,
+  "errors": {},
+  "browser_only": [],
+  "auto": false,
+  "stopped": null
+ },
+ "seen": {
+  "since": null,
+  "last": null
+ },
+ "listings": [
+  {
+   "url": "https://careers.example.com/fab/1",
+   "title": "Field Service Engineer",
+   "company": "Example Fab",
+   "location": "Phoenix, AZ; Chandler, AZ; Austin, TX; Hillsboro, OR",
+   "miles": {
+    "miles": 7.9,
+    "place": "Phoenix, AZ",
+    "sure": false,
+    "home": false
+   },
+   "posted": "2026-10-12",
+   "posted_days": 6,
+   "pay": {
+    "shown": "$71k–$107k/yr",
+    "source": "text",
+    "sure": true,
+    "from": "From the posting's pay line",
+    "yearly_min": 71360.0,
+    "top": 107040.0,
+    "sort": 107040.0
+   },
+   "ats": "workday",
+   "system": {
+    "key": "workday",
+    "name": "Workday"
+   },
+   "fit": {
+    "score": 88,
+    "reasons": [
+     "title matches"
+    ],
+    "concerns": [],
+    "blocked": false,
+    "recommended": true,
+    "parts": [
+     {
+      "why": "start",
+      "points": 50
+     },
+     {
+      "why": "title matches",
+      "points": 22
+     }
+    ],
+    "facts": {
+     "level": "",
+     "read": true,
+     "degree": "associate",
+     "degree_or_equivalent": true,
+     "clearance": false,
+     "clearance_later": false,
+     "travel": 25,
+     "travel_sure": true,
+     "shift": "day",
+     "shift_sure": true
+    }
+   },
+   "notes": [],
+   "job_id": null,
+   "status": null,
+   "run": null,
+   "handled": false,
+   "also_on": [],
+   "saved_at": null,
+   "new": true,
+   "not_interested": null,
+   "workplace": {
+    "value": "remote",
+    "sure": true,
+    "shown": "Remote",
+    "from": "Its location says so"
+   },
+   "job_types": {
+    "types": [
+     "full_time"
+    ],
+    "shown": "Full-time",
+    "from": "The job system says “Full time”"
+   }
+  },
+  {
+   "url": "https://careers.example.com/grocer/1",
+   "title": "Customer Service Associate - Mesa, AZ",
+   "company": "Example Grocer",
+   "location": "Mesa, AZ",
+   "miles": {
+    "miles": 6.8,
+    "place": "Mesa, AZ",
+    "sure": true,
+    "home": false
+   },
+   "posted": "",
+   "posted_days": null,
+   "pay": null,
+   "ats": "icims",
+   "system": {
+    "key": "icims",
+    "name": "iCIMS"
+   },
+   "fit": {
+    "score": 84,
+    "reasons": [
+     "title matches"
+    ],
+    "concerns": [],
+    "blocked": false,
+    "recommended": true,
+    "parts": [
+     {
+      "why": "start",
+      "points": 50
+     },
+     {
+      "why": "title matches",
+      "points": 22
+     }
+    ],
+    "facts": {
+     "level": "",
+     "read": true,
+     "clearance": false,
+     "clearance_later": true,
+     "no_sponsorship": true,
+     "clearance_sure": false
+    }
+   },
+   "notes": [],
+   "job_id": null,
+   "status": null,
+   "run": null,
+   "handled": false,
+   "also_on": [],
+   "saved_at": null,
+   "new": false,
+   "not_interested": null,
+   "workplace": {
+    "value": "hybrid",
+    "sure": false,
+    "shown": "likely hybrid",
+    "from": "Read from the posting's text: the Workplace filter never hides this job for it"
+   },
+   "job_types": null,
+   "same_job": {
+    "key": "example grocer|customer service associate|",
+    "place": 1,
+    "of": 3,
+    "nearest": "https://careers.example.com/grocer/2",
+    "where": "Tempe, AZ",
+    "nearer": true
+   }
+  },
+  {
+   "url": "https://careers.example.com/grocer/2",
+   "title": "Customer Service Associate (Store #1234)",
+   "company": "Example Grocer",
+   "location": "Tempe, AZ",
+   "miles": {
+    "miles": 0.4,
+    "place": "Tempe, AZ",
+    "sure": true,
+    "home": false
+   },
+   "posted": "",
+   "posted_days": null,
+   "pay": null,
+   "ats": "icims",
+   "system": {
+    "key": "icims",
+    "name": "iCIMS"
+   },
+   "fit": {
+    "score": 80,
+    "reasons": [
+     "title matches"
+    ],
+    "concerns": [],
+    "blocked": false,
+    "recommended": true,
+    "parts": [
+     {
+      "why": "start",
+      "points": 50
+     },
+     {
+      "why": "title matches",
+      "points": 22
+     }
+    ],
+    "facts": {
+     "level": "",
+     "read": true,
+     "clearance": false,
+     "clearance_later": true,
+     "no_sponsorship": true,
+     "clearance_sure": false
+    }
+   },
+   "notes": [],
+   "job_id": null,
+   "status": null,
+   "run": null,
+   "handled": false,
+   "also_on": [],
+   "saved_at": null,
+   "new": false,
+   "not_interested": null,
+   "workplace": {
+    "value": "hybrid",
+    "sure": false,
+    "shown": "likely hybrid",
+    "from": "Read from the posting's text: the Workplace filter never hides this job for it"
+   },
+   "job_types": null,
+   "same_job": {
+    "key": "example grocer|customer service associate|",
+    "place": 0,
+    "of": 3,
+    "nearest": "https://careers.example.com/grocer/2",
+    "where": "Tempe, AZ",
+    "nearer": false
+   }
+  },
+  {
+   "url": "https://careers.example.com/grocer/3",
+   "title": "Customer Service Associate | 85234",
+   "company": "Example Grocer",
+   "location": "Gilbert, AZ",
+   "miles": {
+    "miles": 9.9,
+    "place": "Gilbert, AZ",
+    "sure": true,
+    "home": false
+   },
+   "posted": "",
+   "posted_days": null,
+   "pay": null,
+   "ats": "icims",
+   "system": {
+    "key": "icims",
+    "name": "iCIMS"
+   },
+   "fit": {
+    "score": 82,
+    "reasons": [
+     "title matches"
+    ],
+    "concerns": [],
+    "blocked": false,
+    "recommended": true,
+    "parts": [
+     {
+      "why": "start",
+      "points": 50
+     },
+     {
+      "why": "title matches",
+      "points": 22
+     }
+    ],
+    "facts": {
+     "level": "",
+     "read": true,
+     "clearance": false,
+     "clearance_later": true,
+     "no_sponsorship": true,
+     "clearance_sure": false
+    }
+   },
+   "notes": [],
+   "job_id": null,
+   "status": null,
+   "run": null,
+   "handled": false,
+   "also_on": [],
+   "saved_at": null,
+   "new": false,
+   "not_interested": null,
+   "workplace": {
+    "value": "hybrid",
+    "sure": false,
+    "shown": "likely hybrid",
+    "from": "Read from the posting's text: the Workplace filter never hides this job for it"
+   },
+   "job_types": null,
+   "same_job": {
+    "key": "example grocer|customer service associate|",
+    "place": 2,
+    "of": 3,
+    "nearest": "https://careers.example.com/grocer/2",
+    "where": "Tempe, AZ",
+    "nearer": true
+   }
+  }
+ ],
+ "others": [],
+ "applications": [
+  {
+   "id": 41,
+   "title": "Equipment Technician",
+   "company": "Example Etch",
+   "url": "https://careers.example.com/etch/41",
+   "status": "applied",
+   "applied_at": "2026-09-30T15:00:00+00:00",
+   "updated_at": "2026-09-30T15:00:00+00:00",
+   "last_heard": null,
+   "emails": 0,
+   "follow_up_due": "2026-10-10",
+   "group": "waiting"
+  },
+  {
+   "id": 42,
+   "title": "Field Service Engineer",
+   "company": "Example Optics",
+   "url": "https://careers.example.com/optics/42",
+   "status": "interviewing",
+   "applied_at": "2026-10-02T15:00:00+00:00",
+   "updated_at": "2026-10-09T15:00:00+00:00",
+   "last_heard": {
+    "category": "interview",
+    "received_at": "2026-10-09T15:00:00+00:00",
+    "day": "2026-10-09",
+    "summary": "Invited to a phone interview."
+   },
+   "emails": 2,
+   "follow_up_due": null,
+   "group": "interviews"
+  }
+ ],
+ "outcomes": {
+  "n": 32,
+  "waiting": 3,
+  "answered": 8,
+  "further": 6,
+  "answered_rate": "25%",
+  "further_rate": "19%",
+  "median_days": 9,
+  "answers_timed": 8,
+  "min_group": 5,
+  "settled_days": 21,
+  "enough": true,
+  "groups": [
+   {
+    "dimension": "system",
+    "heading": "By job system",
+    "rows": [
+     {
+      "label": "iCIMS",
+      "n": 20,
+      "answered": 2,
+      "further": 0,
+      "answered_rate": "10%",
+      "further_rate": "0%",
+      "median_days": null
+     },
+     {
+      "label": "Workday",
+      "n": 12,
+      "answered": 6,
+      "further": 6,
+      "answered_rate": "50%",
+      "further_rate": "50%",
+      "median_days": 7
+     }
+    ]
+   }
+  ],
+  "takeaways": [
+   "Applications through Workday led to an interview or a test more often than those through iCIMS: 6 of 12 (50%), against 0 of 20 (0%)."
+  ],
+  "nudging": true,
+  "cap": 10
+ },
+ "bank": [
+  {
+   "id": "desired_pay",
+   "ask": "What pay are you looking for? Write it as the site would ask, e.g. \"$28 per hour\" or \"$60,000 per year\".",
+   "kind": "text",
+   "answer": "$28 per hour",
+   "seen": 8
+  },
+  {
+   "id": "start_date",
+   "ask": "When could you start after an offer? (e.g. \"Two weeks after an offer\")",
+   "kind": "text",
+   "answer": null,
+   "seen": 2
+  },
+  {
+   "id": "background_check",
+   "ask": "Would you agree to a background check if offered a job?",
+   "kind": "choice",
+   "choices": [
+    "Yes",
+    "No"
+   ],
+   "answer": null,
+   "seen": 3
+  },
+  {
+   "id": "essential_functions",
+   "ask": "Can you do a job's essential functions, with or without reasonable accommodation?",
+   "kind": "choice",
+   "choices": [
+    "Yes",
+    "No"
+   ],
+   "answer": null,
+   "seen": 2
+  },
+  {
+   "id": "terminated",
+   "ask": "Have you ever been fired, or asked to resign, from a job?",
+   "kind": "choice",
+   "choices": [
+    "No",
+    "Yes"
+   ],
+   "answer": null,
+   "seen": 11
+  },
+  {
+   "id": "shift",
+   "ask": "Which shifts would you work?",
+   "kind": "choice",
+   "choices": [
+    "Days",
+    "Evenings",
+    "Nights",
+    "Any shift"
+   ],
+   "answer": null,
+   "seen": 14
+  },
+  {
+   "id": "schedule_type",
+   "ask": "Are you looking for full-time or part-time work?",
+   "kind": "choice",
+   "choices": [
+    "Full Time",
+    "Part Time",
+    "Either"
+   ],
+   "answer": null,
+   "seen": 5
+  },
+  {
+   "id": "language",
+   "ask": "Which language should applications be in?",
+   "kind": "choice",
+   "choices": [
+    "English",
+    "Spanish"
+   ],
+   "answer": null,
+   "seen": 1
+  },
+  {
+   "id": "community_college",
+   "ask": "Have you ever attended a community college or taken classes at one?",
+   "kind": "choice",
+   "choices": [
+    "Yes",
+    "No"
+   ],
+   "answer": null,
+   "seen": 1
+  },
+  {
+   "id": "military_spouse",
+   "ask": "Are you a current or former military spouse or domestic partner?",
+   "kind": "choice",
+   "choices": [
+    "No",
+    "Yes",
+    "I do not wish to provide"
+   ],
+   "answer": null,
+   "seen": 2
+  },
+  {
+   "id": "proof_of_age",
+   "ask": "If hired, could you show proof of your age?",
+   "kind": "choice",
+   "choices": [
+    "Yes",
+    "No"
+   ],
+   "answer": null,
+   "seen": 1
+  },
+  {
+   "id": "non_compete",
+   "ask": "Are you bound by a non-compete, non-solicitation or similar agreement with a current or past employer?",
+   "kind": "choice",
+   "choices": [
+    "No",
+    "Yes"
+   ],
+   "answer": null,
+   "seen": 9
+  }
+ ],
+ "area": {
+  "titles": [],
+  "default_titles": [
+   "field service",
+   "customer service engineer",
+   "customer engineer",
+   "equipment technician"
+  ],
+  "searched_titles": 4,
+  "places": [],
+  "states": [],
+  "lists": [
+   "semiconductor-az"
+  ],
+  "own": 0,
+  "choices": [
+   {
+    "name": "semiconductor-az",
+    "label": "Arizona chip makers and their suppliers",
+    "count": 39
+   },
+   {
+    "name": "las-vegas",
+    "label": "Las Vegas-area employers that hire IT people (casinos, gaming tech, data centers...)",
+    "count": 37
+   },
+   {
+    "name": "phoenix-metro",
+    "label": "Large Phoenix-area employers (health care, finance, government, staffing...)",
+    "count": 68
+   }
+  ],
+  "place_ideas": [
+   "Phoenix, AZ",
+   "Las Vegas, NV",
+   "Remote"
+  ],
+  "title_ideas": {
+   "IT": [
+    "Help Desk Technician",
+    "IT Support Specialist",
+    "Desktop Support Technician",
+    "Systems Administrator",
+    "Network Technician"
+   ],
+   "Equipment": [
+    "Field Service Engineer",
+    "Equipment Technician",
+    "Customer Engineer",
+    "Maintenance Technician"
+   ],
+   "HR": [
+    "HR Generalist",
+    "HR Coordinator",
+    "Recruiter",
+    "HR Assistant"
+   ]
+  }
+ },
+ "current": null,
+ "queued": [],
+ "paused": false,
+ "restored": null,
+ "queue_note": null,
+ "queue_note_problem": false,
+ "counts": {
+  "applied": 1,
+  "interviewing": 1
+ },
+ "notes": 0
+}
