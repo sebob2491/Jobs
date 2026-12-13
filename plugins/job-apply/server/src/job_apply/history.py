@@ -5,7 +5,9 @@ and what some days of it come to (the desk's "This week" window, and Claude's de
 A line holds the job (its number, employer, title and the application's host), when the pass began and ended and how
 many minutes it took (waits for the site and the inbox included), how it ended (and, for a stop, its kind and its code:
 pipeline.STOP_CODES), the desk's own words for why (cut short: short_reason), the steps it pressed through, how many
-times the desk's rounds took the person to the job and they pressed Resume for it, and Jobs at once. Answers, codes
+times the desk's rounds took the person to the job and they pressed Resume for it, and Jobs at once, how many times
+the person pressed something for the job since the line before (touches) and the seconds of their attention those are
+reckoned at (active_seconds: Applier.touched), who did the pass ("person") and the job system's name. Answers, codes
 and passwords are kept out of it as far as the desk can tell: the reason has the run's answers, codes and secrets, the
 profile's words, email addresses, phone numbers, runs of digits and an address's tokens taken out, should a page's
 words it quotes show one.
@@ -41,7 +43,7 @@ REASON_CHARS = 200
 # submitted it", or the tracker saying so already, or the site saying it went in: sent, but not by the desk)
 OUTCOMES = ("ready", "submitted", "needs_you", "failed", "skipped", "stopped", "marked_applied")
 FIELDS = ("job_id", "company", "title", "host", "started", "ended", "minutes", "outcome", "need", "code", "reason",
-          "pages", "rounds", "resumes", "jobs_at_once")
+          "pages", "rounds", "resumes", "jobs_at_once", "touches", "active_seconds", "by", "system")
 HIDE_PREFIX = 40  # an answer too long to be quoted whole is also hidden by its start, this long
 
 _said: set[str] = set()  # (what went wrong with the file, said once in the log)
@@ -189,7 +191,10 @@ def summary(days: int = 7, recent: int = 20, now: float | None = None) -> dict[s
     sent by the desk, marked as applied, failed and skipped; the stops for the person by kind; the passes the desk's
     stopping cut short; the minutes spent on the jobs (in all, and the median of a job's: waits included, and jobs at
     once overlap); the employers it stopped at most (the top 5, with the kind of stop each most often was); and the
-    newest `recent` lines, newest first. `any`: whether there's any history at all."""
+    newest `recent` lines, newest first. `any`: whether there's any history at all. And, for a baseline of how much the
+    person is needed: the jobs sent that the person never touched (untouched_sent, of sent_counted: the sent jobs whose
+    lines all say their touches: a line from an older version doesn't, and unknown is not none), their touches and
+    minutes of attention in all, and the jobs that met a bot check or CAPTCHA, with the employers it was at most."""
     now = time.time() if now is None else now
     since = now - days * 86400
     entries = read()
@@ -216,6 +221,30 @@ def summary(days: int = 7, recent: int = 20, now: float | None = None) -> dict[s
             stops.setdefault(where, Counter())[kind] += 1
         if (m := _number(e.get("minutes"))) is not None:
             minutes[job(i, e)] = minutes.get(job(i, e), 0.0) + m
+    touched: dict[Any, float | None] = {}  # (a job's touches in the window; None once a line of it doesn't say)
+    presses = 0.0
+    sent: set[Any] = set()
+    checks: set[Any] = set()
+    check_at: Counter[str] = Counter()
+    check_system: dict[str, str] = {}
+    seconds = 0.0
+    for i, (_, e) in enumerate(window):
+        key = job(i, e)
+        n = _number(e.get("touches"))
+        before = touched.get(key, 0.0)
+        touched[key] = None if n is None or before is None else before + n
+        presses += n or 0.0
+        seconds += _number(e.get("active_seconds")) or 0.0
+        if e.get("outcome") == "submitted":
+            sent.add(key)
+        if e.get("code") == "account_captcha" or (e.get("outcome") == "needs_you"
+                                                  and e.get("need") in ("bot_check", "captcha")):
+            checks.add(key)
+            where = " ".join(str(e.get("company") or e.get("host") or "").split()) or "(no employer named)"
+            check_at[where] += 1
+            if isinstance(e.get("system"), str) and e["system"] and not check_system.get(where):
+                check_system[where] = e["system"]
+    counted = [k for k in sent if touched.get(k) is not None]
     worked = sorted(m for m in minutes.values() if m > 0)
     top = sorted(stops.items(), key=lambda kv: -sum(kv[1].values()))[:5]  # (ties: the one seen first stays first)
     return {
@@ -226,6 +255,11 @@ def summary(days: int = 7, recent: int = 20, now: float | None = None) -> dict[s
         "pauses": dict(pauses.most_common()),
         "minutes": round(sum(worked), 1), "median_minutes": round(statistics.median(worked), 1) if worked else None,
         "timed_jobs": len(worked),
+        "untouched_sent": sum(1 for k in counted if touched[k] == 0), "sent_counted": len(counted),
+        "touches": int(presses), "active_minutes": round(seconds / 60, 1),
+        "bot_checks": {"jobs": len(checks), "of": len({job(i, e) for i, (_, e) in enumerate(window)}),
+                       "employers": [{"company": w, "times": n, "system": check_system.get(w, "")}
+                                     for w, n in check_at.most_common(10)]},
         "stops": [{"company": where, "times": sum(kinds.values()), "kind": kinds.most_common(1)[0][0],
                    "kinds": dict(kinds.most_common())} for where, kinds in top],
         "recent": [_plain(e) for _, e in reversed(window[-recent:])] if recent > 0 else [],
