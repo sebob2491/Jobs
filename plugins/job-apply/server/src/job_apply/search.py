@@ -110,6 +110,11 @@ def _now() -> float:
     return time.monotonic()
 
 
+def _today() -> float:
+    """The wall clock, seconds (the keep's: it has to mean the same after a restart, which `_now` doesn't)."""
+    return time.time()
+
+
 def is_hourly(company: dict[str, Any]) -> bool:
     """An employer of a list of hourly work (HOURLY_LISTS), as marked when it was loaded."""
     return company.get("hourly") is True
@@ -122,6 +127,73 @@ def by_place(company: dict[str, Any], kind: str, terms: list[str]) -> bool:
     if not terms or kind not in BY_PLACE or not is_hourly(company):
         return False
     return kind != "phenom" or bool(_sf_state(terms))
+
+
+# seconds an hourly employer's answer by place is kept: Find jobs pressed again (other titles) asks its site nothing,
+# and the desk's own search every 12 hours (desk.html's STALE_SEARCH) always asks afresh
+BY_PLACE_KEPT = 6 * 3600
+KEEP_FORM = 1  # raised when a site's answer is read another way: what an older version kept is then not served
+
+
+def _copy(listings: list[Listing]) -> list[Listing]:
+    return [Listing(**{**asdict(item), "notes": list(item.notes)}) for item in listings]
+
+
+class _Keep:
+    """A few hours' keep (BY_PLACE_KEPT) of what an hourly employer's site answered by place (the list of openings,
+    before the person's titles are applied), in one file of the desk's folder. Read once, when first asked for; an
+    unreadable file, one of another shape or an entry that is no longer a Listing is empty (the site is then asked,
+    as without a keep); a failure to write is passed over. Never used with `off` (JOB_APPLY_NEVER_SUBMIT=1: the live
+    check always asks the sites; `fresh`)."""
+
+    def __init__(self, off: bool) -> None:
+        self.off = off
+        self._entries: dict[str, tuple[float, list[Listing]]] | None = None
+
+    @staticmethod
+    def key(kind: str, config_: Any, terms: list[str]) -> str:
+        return json.dumps([KEEP_FORM, kind, json.dumps(config_, sort_keys=True, default=str), sorted(terms)])
+
+    @staticmethod
+    def _fresh(at: Any) -> bool:
+        return isinstance(at, (int, float)) and not isinstance(at, bool) and 0 <= _today() - at <= BY_PLACE_KEPT
+
+    def _load(self) -> dict[str, tuple[float, list[Listing]]]:
+        if self._entries is not None:
+            return self._entries
+        self._entries = {}
+        try:
+            raw = json.loads(config.by_place_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return self._entries
+        if not isinstance(raw, dict):
+            return self._entries
+        for key, entry in raw.items():
+            try:
+                if self._fresh(entry["at"]):
+                    # (copied here, so one that can't be copied, its notes no list, is passed over too)
+                    self._entries[key] = (float(entry["at"]), _copy([Listing(**d) for d in entry["listings"]]))
+            except (TypeError, KeyError, ValueError, AttributeError):
+                continue
+        return self._entries
+
+    def get(self, key: str) -> list[Listing] | None:
+        """A copy of the openings kept for this site and place, or None."""
+        if self.off:
+            return None
+        got = self._load().get(key)
+        return _copy(got[1]) if got is not None and self._fresh(got[0]) else None
+
+    def put(self, key: str, found: list[Listing]) -> None:
+        if self.off:
+            return
+        entries = self._load()
+        entries[key] = (_today(), _copy(found))
+        for old in [k for k, (at, _) in entries.items() if not self._fresh(at)]:
+            del entries[old]
+        with contextlib.suppress(OSError, TypeError, ValueError):  # (all or nothing, each writer's own temp file)
+            config.write_text_atomic(config.by_place_path(), json.dumps(
+                {k: {"at": at, "listings": [asdict(i) for i in items]} for k, (at, items) in entries.items()}))
 
 
 def wordings_for(kind: str, query: str) -> list[str]:
@@ -3280,6 +3352,14 @@ def _site(url: str) -> str:
         return ""
 
 
+def paced_site(url: str) -> None:
+    """Count the site an address is on as paced, with no request made to it and no wait for its next one: an hourly
+    employer's answer came from the keep (_Keep), and the postings read there after it keep the site's pace."""
+    host = _site(url)
+    if host:
+        _SITES.setdefault(host, _now() - SITE_PAUSE)
+
+
 async def pace(url: str) -> bool:
     """Wait, for a request to a paced site (from a paced employer's task, or to a site already paced), until
     SITE_PAUSE has passed since the last request to it started, then count this one as started: True. False, and no
@@ -3450,8 +3530,12 @@ async def search_companies(
     posted_within_days: int | None = None,
     strict_titles: Collection[str] = (),
     near: Place | None = None,
+    *,
+    fresh: bool = False,
 ) -> dict[str, Any]:
-    """`near` (the person's home town): an hourly employer's openings are kept nearest it first (_each_title_in_turn).
+    """`fresh`: ask every site again (an hourly employer's answer by place is otherwise kept a few hours: _Keep;
+    never with JOB_APPLY_NEVER_SUBMIT=1, the live check's).
+    `near` (the person's home town): an hourly employer's openings are kept nearest it first (_each_title_in_turn).
     `strict_titles` (casefolded): the query's titles the desk added for the kinds of hourly work the person chose
     (config.kind_titles), which an hourly employer's openings are kept by only where the opening is that job, as
     scoring counts them (title_in_query)."""
@@ -3464,6 +3548,7 @@ async def search_companies(
     browser_only: list[dict[str, str]] = []
     needs_browser: list[dict[str, Any]] = []
     sem = asyncio.Semaphore(EMPLOYERS_AT_ONCE)
+    keep = _Keep(fresh or config.never_submit())
 
     async def one(company: dict[str, Any]) -> None:
         search = company.get("search") or {}
@@ -3479,7 +3564,9 @@ async def search_companies(
         found: list[Listing] = []
         once = by_place(company, kind, terms)  # (an hourly employer: once, by place, then kept by all the titles)
         so_far: list[Listing] = []
-        if once:
+        kept_key = _Keep.key(kind, search[kind], terms) if once else ""
+        kept = keep.get(kept_key) if once else None  # (the keep: no request, no wait, no time of the cap)
+        if once and kept is None:
             PACED.set(True)  # (this employer's own task: only its requests are paced)
             _ONCE.set(True)
             _SO_FAR.set(so_far)
@@ -3508,9 +3595,18 @@ async def search_companies(
                 except Exception as e:  # an odd response must not sink the other searches
                     failed.append(f"{type(e).__name__}: {str(e)[:200]}")
 
-        async with sem:
-            seconds = HOURLY_SECONDS if once else EMPLOYER_SECONDS
-            in_time = await _within(in_turn(), seconds)
+        seconds = HOURLY_SECONDS if once else EMPLOYER_SECONDS
+        if kept is not None:
+            found, tried, in_time = kept, len(wordings), True
+            for site in {_site(x.url) for x in kept}:  # (its postings are read after: in turn, as after a search)
+                paced_site(f"https://{site}/")
+        else:
+            async with sem:
+                in_time = await _within(in_turn(), seconds)
+            # a whole answer by place, before the titles are applied (an employer with several sites keeps none:
+            # one site down and the other answering reads as no failure, _workday)
+            if once and in_time and not failed and tried == len(wordings) and not isinstance(search[kind], list):
+                keep.put(kept_key, found)
         matches = None
         if once:
             if not in_time and not found:

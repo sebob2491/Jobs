@@ -4387,3 +4387,272 @@ def test_the_search_tool_still_searches_with_a_profile_that_cant_be_read(srv, jo
     monkeypatch.setattr(server.config, "kind_titles", lambda prof: 1 / 0)
     with pytest.raises(ZeroDivisionError):
         asyncio.run(server.search_company_jobs("field service"))
+
+
+# ---- a few hours' keep of what an hourly employer's site answered by place (search._Keep)
+
+@pytest.fixture
+def wall(monkeypatch):
+    """The wall clock the keep reads (search._today), which a test moves."""
+    state = SimpleNamespace(now=1_700_000_000.0)
+    monkeypatch.setattr(search_module, "_today", lambda: state.now)
+    monkeypatch.setattr(search_module, "RETRY_DELAY", 0)
+    return state
+
+
+def run_kept(answer, companies=(HOURLY_WD,), query=SIX, location="AZ", **kw):
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            return await search_companies(query, location=location, client=client, companies=list(companies), **kw)
+    return asyncio.run(go())
+
+
+def recording(titles):
+    """A Workday answer that notes each request as (method, its body), and the list of them."""
+    asked: list[tuple[str, dict | None]] = []
+    inner = hourly_workday_answer([], titles)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append((request.method, json.loads(request.content) if request.content else None))
+        return inner(request)
+    return answer, asked
+
+
+KEPT_TITLES = ["Alpha Wrangler", "Zeta Wrangler", "Unrelated Clerk", "Server - Restaurant"]
+
+
+def kept_file():
+    from job_apply import config
+
+    return config.by_place_path()
+
+
+def assert_kept_file_is_valid():
+    raw = json.loads(kept_file().read_text(encoding="utf-8"))
+    assert isinstance(raw, dict) and raw
+    for entry in raw.values():
+        assert set(entry) == {"at", "listings"}
+        for item in entry["listings"]:
+            search_module.Listing(**item)
+    return raw
+
+
+def test_a_second_search_by_place_within_the_day_asks_the_site_nothing_and_gives_the_same_rows(wall, unpaced):
+    answer, asked = recording(KEPT_TITLES)
+    first = run_kept(answer)
+    assert asked and kept_file().exists()
+    sent = len(asked)
+    wall.now += 3600
+    again = run_kept(answer)
+    assert len(asked) == sent and again == first and first["results"]
+    # (another set of titles is kept from the same answer, by its own titles)
+    other = run_kept(answer, query="Zeta Wrangler | Beta Wrangler")
+    assert len(asked) == sent
+    assert [r["title"] for r in other["results"] if r["title_match"]] == ["Zeta Wrangler"]
+    fresh = run_kept(answer, query="Zeta Wrangler | Beta Wrangler", fresh=True)
+    assert len(asked) > sent and fresh == other
+
+
+def test_the_keep_is_used_for_a_day_and_not_when_it_is_older_or_dated_in_the_future(wall, unpaced):
+    answer, asked = recording(KEPT_TITLES)
+    run_kept(answer)
+    sent = len(asked)
+    wall.now += search_module.BY_PLACE_KEPT - 1
+    run_kept(answer)
+    assert len(asked) == sent
+    wall.now += 2
+    run_kept(answer)
+    assert len(asked) == 2 * sent  # (past the keep's hours: asked again, and kept afresh)
+    wall.now -= 100  # (a clock set back: the entry is dated ahead)
+    run_kept(answer)
+    assert len(asked) == 3 * sent
+    assert_kept_file_is_valid()
+
+
+def _stopped_for_time(monkeypatch):
+    monkeypatch.setattr(search_module, "HOURLY_SECONDS", 0.4)
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if body["offset"]:
+            await asyncio.sleep(30)
+        out = {"jobPostings": [{"title": f"Alpha Wrangler {i}", "externalPath": f"/job/X/R{i}",
+                                "locationsText": "Chandler, AZ"} for i in range(20)], "total": 60}
+        if not body["appliedFacets"]:
+            out["facets"] = WD_FACETS
+        return httpx.Response(200, json=out)
+    return answer
+
+
+def _no_filter(monkeypatch):
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        out = {"jobPostings": [{"title": "Alpha Wrangler", "externalPath": f"/job/X/R{body['offset'] + i}",
+                                "locationsText": "Hillsboro, OR"} for i in range(20)], "total": 300}
+        if body["offset"] == 0:
+            out["facets"] = ELSEWHERE
+        return httpx.Response(200, json=out)
+    return answer
+
+
+@pytest.mark.parametrize("how", ["time", "500", "403", "429", "no filter"])
+def test_a_search_that_was_not_a_whole_answer_by_place_keeps_nothing(how, wall, unpaced, monkeypatch):
+    if how == "time":
+        inner = _stopped_for_time(monkeypatch)
+    elif how == "no filter":
+        inner = _no_filter(monkeypatch)
+    else:
+        inner = lambda request: httpx.Response(int(how))  # noqa: E731
+    seen: list[list[tuple[str, str]]] = []
+
+    async def answer(request: httpx.Request):
+        seen[-1].append((request.method, request.content.decode()))
+        got = inner(request)
+        return await got if asyncio.iscoroutine(got) else got
+    for _ in range(2):
+        seen.append([])
+        run_kept(answer)
+    assert seen[0] and seen[0] == seen[1]  # (the second asked the site all the first did)
+    assert not kept_file().exists()
+
+
+def test_an_answer_with_no_openings_that_finished_cleanly_is_kept(wall, unpaced):
+    asked: list[dict] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(json.loads(request.content))
+        return httpx.Response(200, json={"refineSearch": {"status": 200, "totalHits": 0, "data": {"jobs": []}}})
+    company = {"name": "Hourly Phenom", "hourly": True, "search": {"phenom": {"host": "careers.example.com"}}}
+    assert run_kept(answer, [company])["results"] == []
+    sent = len(asked)
+    assert sent and run_kept(answer, [company])["results"] == [] and len(asked) == sent
+    assert list(assert_kept_file_is_valid().values())[0]["listings"] == []
+
+
+def test_a_keep_that_cannot_be_read_is_passed_over_and_written_again_whole(wall, unpaced):
+    answer, asked = recording(KEPT_TITLES)
+    first = run_kept(answer)
+    good = json.loads(kept_file().read_text(encoding="utf-8"))
+    sent = len(asked)
+    key = next(iter(good))
+    bad_field = json.loads(json.dumps(good))
+    bad_field[key]["listings"][0]["from_an_older_version"] = 1
+    no_notes = json.loads(json.dumps(good))
+    no_notes[key]["listings"][0]["notes"] = None  # (the review: a search then failed outright)
+    for n, damaged in enumerate(["{not json", "￾\x00", json.dumps([1, 2]), json.dumps({key: "x"}),
+                                 json.dumps({key: {"at": "never", "listings": []}}), json.dumps(bad_field),
+                                 json.dumps(no_notes)], 1):
+        kept_file().write_text(damaged, encoding="utf-8")
+        again = run_kept(answer)
+        assert len(asked) == sent * (n + 1) and again == first
+        assert_kept_file_is_valid()
+    kept_file().write_bytes(b"\xff\xfe\x00bad")  # (not UTF-8 at all)
+    assert run_kept(answer) == first and len(asked) == sent * 9
+    assert_kept_file_is_valid()
+    assert not list(kept_file().parent.glob("*.tmp"))
+
+
+def test_the_keep_is_shorter_than_the_desks_own_search_every_twelve_hours():
+    """(Kept a day, the desk's search by itself every 12 hours asked an hourly employer's site nothing every second
+    time, and a new opening at a store took a day to show.)"""
+    page = (Path(search_module.__file__).parent / "static" / "desk.html").read_text(encoding="utf-8")
+    assert "const STALE_SEARCH = 12 * 3600;" in page
+    assert search_module.BY_PLACE_KEPT <= 12 * 3600 / 2
+
+
+def test_the_keep_is_written_through_the_desks_all_or_nothing_write(wall, unpaced, monkeypatch):
+    """(A temp file of one fixed name is shared by the desk and Claude's tool writing at once: one's half file
+    could be moved into place by the other. config.write_text_atomic's is each writer's own.)"""
+    from job_apply import config
+
+    written: list[Path] = []
+    real = config.write_text_atomic
+
+    def write(path, text):
+        written.append(path)
+        real(path, text)
+    monkeypatch.setattr(config, "write_text_atomic", write)
+    run_kept(recording(KEPT_TITLES)[0])
+    assert written == [kept_file()] and not list(kept_file().parent.glob("*.tmp"))
+    assert_kept_file_is_valid()
+
+
+def test_an_employer_with_several_sites_keeps_nothing(wall, unpaced):
+    """(One of its sites down and the other answering reads as an answer with no failure: kept, the half was served
+    for hours after both were back.)"""
+    two = {**HOURLY_WD, "search": {"workday": [HOURLY_WD["search"]["workday"],
+                                               "https://hourlyco.wd1.myworkdayjobs.com/Stores"]}}
+    answer, asked = recording(KEPT_TITLES)
+    first = run_kept(answer, companies=(two,))
+    sent = len(asked)
+    assert sent and run_kept(answer, companies=(two,)) == first and len(asked) == 2 * sent
+    assert not kept_file().exists()
+
+
+def test_two_employers_on_one_site_each_get_their_own_rows_from_the_keep(wall, unpaced):
+    """(What is kept is copied each time it is used: keep_listings writes the employer and its notes on a row.)"""
+    answer, asked = recording(KEPT_TITLES)
+    both = (HOURLY_WD, {**HOURLY_WD, "name": "Hourly Too"})
+    first = run_kept(answer, companies=both)
+    sent = len(asked)
+    for _ in range(2):
+        again = run_kept(answer, companies=both)
+        assert again == first and len(asked) == sent
+    assert {r["company"] for r in again["results"]} == {"Hourly Co", "Hourly Too"}
+    assert len(again["results"]) == 2 * len([r for r in again["results"] if r["company"] == "Hourly Co"])
+
+
+def test_in_practice_mode_and_with_fresh_nothing_is_read_or_written(wall, unpaced, monkeypatch):
+    answer, asked = recording(KEPT_TITLES)
+    run_kept(answer, fresh=True)
+    assert not kept_file().exists()
+    monkeypatch.setenv("JOB_APPLY_NEVER_SUBMIT", "1")
+    run_kept(answer)
+    assert not kept_file().exists()
+    monkeypatch.delenv("JOB_APPLY_NEVER_SUBMIT")
+    run_kept(answer)  # (one that is fresh and exists)
+    before, sent = kept_file().read_bytes(), len(asked)
+    run_kept(answer, fresh=True)
+    assert len(asked) > sent
+    sent = len(asked)
+    monkeypatch.setenv("JOB_APPLY_NEVER_SUBMIT", "1")
+    run_kept(answer)
+    assert len(asked) > sent and kept_file().read_bytes() == before
+
+
+def test_an_ordinary_employer_and_an_hourly_one_given_no_place_keep_nothing(wall, unpaced):
+    answer, asked = recording(KEPT_TITLES)
+    run_kept(answer, [ORDINARY_WD])
+    run_kept(answer, [HOURLY_WD], location=None)
+    assert asked and not kept_file().exists()
+
+
+def test_a_kept_answer_waits_on_no_pace_and_its_postings_are_still_read_in_the_sites_turn(clock, wall):
+    starts: list[tuple[str, float]] = []
+    answer = posting_pages(starts, clock, 3)
+    first = run_kept(answer)
+    assert starts and search_module._SITES
+    sent, slept = len(starts), list(clock.sleeps)
+    search_module._SITES.clear()  # (the desk started again: no site paced yet)
+    again = run_kept(answer)
+    assert len(starts) == sent and clock.sleeps == slept and again == first
+    # the postings read after it (recommend) are read in the site's turn all the same: the first at once, the
+    # second two seconds on (served from the keep, the site was paced by no request, and six were read at once)
+
+    async def reads() -> list[bool]:
+        return [await search_module.pace(r["url"]) for r in again["results"][:2]]
+    assert asyncio.run(reads()) == [True, True] and clock.sleeps == slept + [search_module.SITE_PAUSE]
+
+
+def test_the_keep_holds_only_the_key_the_time_and_the_listings(wall, unpaced):
+    run_kept(recording(KEPT_TITLES)[0])
+    raw = json.loads(kept_file().read_bytes().decode("utf-8"))
+    (key, entry), = raw.items()
+    form, kind, site, terms = json.loads(key)
+    assert form == search_module.KEEP_FORM  # (another version's way of reading a site isn't served from the keep)
+    assert kind == "workday" and json.loads(site) == HOURLY_WD["search"]["workday"]
+    assert terms == sorted(terms) and "az" in terms
+    assert entry["at"] == wall.now and set(entry) == {"at", "listings"}
+    assert "Hourly Co" not in key and "Wrangler" not in key
+    assert {item["title"] for item in entry["listings"]} == set(KEPT_TITLES)
+    assert all(set(item) == set(search_module.asdict(search_module.Listing("", "", ""))) for item in entry["listings"])
