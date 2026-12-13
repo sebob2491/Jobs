@@ -6649,3 +6649,295 @@ def test_a_yes_for_a_time_holds_only_inside_it():
     assert _worked("Have you worked for Micron in the past year?", _at("Micron", "2015-01", old), _MICRON) is None
     assert _worked("Have you worked for Micron in the last two years?", _at("Micron", "2015-01", recent),
                    _MICRON) == "Yes"
+
+
+# Answers hourly jobs' forms ask for (package 1a): the hourly pay wanted, the hours a week wanted, getting to work
+
+
+def _hourly_person(**prefs) -> Profile:
+    """_person with the preferences given, and a yearly salary, a willingness to travel and a flexible schedule as a
+    profile of a salaried applicant has them (so a rule answering from the wrong key would show)."""
+    p = _person()
+    p.data["preferences"] = {"desired_salary": "$85,000", "willing_to_travel": True, "flexible_schedule": True, **prefs}
+    p.data["personal"]["drivers_license"] = True
+    return p
+
+
+@pytest.mark.parametrize("label", [
+    "Desired hourly rate", "What hourly wage are you looking for?", "Expected pay rate per hour",
+    "Desired pay rate (hourly)", "Desired Hourly Rate*", "What is your desired hourly rate?", "Expected hourly wage",
+    "Desired pay per hour", "Desired Pay (Hourly)", "Expected pay (per hour)", "Hourly rate desired",
+    "What's your expected hourly rate?", "What pay are you looking for per hour?", "Desired rate per hr",
+    "What hourly rate are you seeking?",
+])
+def test_the_hourly_pay_wanted_is_answered_from_desired_hourly_alone(label):
+    p = _hourly_person(desired_hourly="$18")
+    ans = resolve_field(f(label), p)
+    assert ans is not None and (ans.value, ans.rule) == ("$18", "hourly_pay"), label
+    assert resolve_field(f(label, "text", input_type="number"), p).value == "18"  # (a number box: the figure alone)
+    # no desired_hourly: asked (a yearly salary is never worked out to an hourly figure)
+    assert _answer(label, _hourly_person()) is None, label
+
+
+@pytest.mark.parametrize("label, kind", [
+    # a past or present job's pay, pay history: never what the person wants
+    ("What is your current hourly rate?", "text"), ("Hourly rate at your last job", "text"),
+    ("Most recent hourly wage", "text"), ("Previous hourly rate", "text"), ("Current pay rate per hour", "text"),
+    ("Hourly pay history", "text"), ("What was your hourly wage at your previous employer?", "text"),
+    # a statement of what the job pays: another question
+    ("This position pays $17 per hour. Is that acceptable?", "text"),
+    ("This position pays $17 per hour. Is that acceptable?", "radio_group"),
+    ("The starting hourly rate is $16.50. Are you willing to accept this rate?", "text"),
+    # a list of ranges, a yes or no
+    ("Desired hourly rate", "select"), ("Desired hourly rate", "radio_group"),
+    ("Desired hourly rate", "textarea"),
+    ("Would you accept an hourly rate of $15?", "radio_group"),
+    # a yearly, monthly or weekly figure, or one that may be either
+    ("Desired hourly rate or annual salary", "text"), ("Expected monthly salary", "text"),
+    ("Desired weekly pay rate per hour worked", "text"),
+])
+def test_hourly_pay_leaves_what_it_was_leaving(label, kind):
+    p = _hourly_person(desired_hourly="$18")
+    options = {"options": ["Yes", "No"]} if kind in ("select", "radio_group") else {}
+    ans = resolve_field(f(label, kind, **options), p)
+    assert ans is None or ans.rule != "hourly_pay", (label, ans)
+    assert ans is None or "18" not in str(ans.value), (label, ans)
+    assert _answer(label, _hourly_person(desired_hourly="$18"), kind=kind) != "$18"
+
+
+def test_the_two_pay_keys_never_answer_for_each_other():
+    only_hourly = _hourly_person(desired_hourly="$18", desired_salary=None)
+    assert _answer("Desired salary", only_hourly) is None
+    assert _answer("What are your salary expectations?", only_hourly) is None
+    assert _answer("Expected pay", only_hourly) is None
+    only_salary = _hourly_person(desired_salary="$85,000")
+    assert _answer("Desired salary", only_salary) == "$85,000"
+    assert _answer("Desired hourly rate", only_salary) is None
+    assert _answer("Expected pay rate per hour", only_salary) is None
+    both = _hourly_person(desired_hourly="$18")
+    assert _answer("Desired salary", both) == "$85,000"
+    assert _answer("Desired hourly rate", both) == "$18"
+
+
+@pytest.mark.parametrize("label", [
+    "How many hours per week are you looking to work?", "How many hours per week would you like to work?",
+    "How many hours per week are you available to work?", "How many hours a week do you want to work?",
+    "Desired hours per week", "Hours per week desired", "Desired Hours Per Week*",
+    "How many hours do you want to work per week?", "Hours per week (desired)",
+])
+def test_the_hours_a_week_wanted_are_answered_from_hours_per_week(label):
+    p = _hourly_person(hours_per_week="25-35")
+    ans = resolve_field(f(label), p)
+    assert ans is not None and (ans.value, ans.rule) == ("25-35", "hours_per_week"), label
+    assert _answer(label, _hourly_person()) is None, label
+
+
+@pytest.mark.parametrize("label, kind", [
+    ("How many hours per week did you work there?", "text"), ("Hours per week", "text"),
+    ("Hours per week", "number"), ("Hours/Week", "text"),
+    ("How many hours per week did you work at this job?", "text"),
+    ("Are you able to work 40 hours per week?", "radio_group"), ("Are you able to work 40 hours per week?", "text"),
+    ("Can you work at least 20 hours a week?", "radio_group"),
+    ("How many hours per week do you work at your current job?", "text"),
+    ("How many hours per week are you looking to work?", "select"),
+    ("How many hours per week are you looking to work?", "radio_group"),
+    ("How many hours per week are you looking to work?", "textarea"),
+])
+def test_hours_per_week_leaves_a_past_jobs_hours_and_yes_or_no_questions(label, kind):
+    options = {"options": ["Yes", "No"]} if kind in ("select", "radio_group") else {}
+    p = _hourly_person(hours_per_week="30")
+    ans = resolve_field(f(label, kind, **options), p)
+    assert ans is None or ans.rule != "hours_per_week", (label, ans)
+    past = resolve_field(f("Hours per week", "text", section="Work Experience 2"), p)
+    assert past is None or past.rule != "hours_per_week", past
+
+
+@pytest.mark.parametrize("label", [
+    "Do you have reliable transportation?", "Do you have reliable transportation to and from work?",
+    "Do you have a reliable means of transportation to get to work?", "Do you have reliable transportation to work?",
+    "Do you have dependable transportation?", "Do you have reliable transportation to get to work?",
+])
+def test_reliable_transportation_is_answered_from_the_profile_alone(label):
+    options = {"options": ["Yes", "No"]}
+    for said, want in ((True, "Yes"), (False, "No")):
+        p = _hourly_person(transportation=said)
+        ans = resolve_field(f(label, "radio_group", **options), p)
+        assert ans is not None and (ans.value, ans.rule) == (want, "transportation"), label
+        assert _answer(label, p, kind="select", options=["Select", "Yes", "No"]) == want
+    assert _answer(label, _hourly_person(), kind="radio_group", options=["Yes", "No"]) is None
+    assert _answer(label, _hourly_person(transportation=True)) is None  # (a text box: asked)
+
+
+@pytest.mark.parametrize("label, other_rule", [
+    # a license, a vehicle for the job, insurance or travel too: not the plain question
+    ("Do you have a valid driver's license and reliable transportation?", None),
+    ("Do you have a valid driver's license and reliable transportation to get to work?", None),
+    ("Do you have your own vehicle to make deliveries?", None),
+    ("Do you have reliable transportation and auto insurance?", None),
+    ("Do you have reliable transportation to travel to work?", None),
+    ("Do you have reliable transportation to travel to the job site?", None),
+    ("Do you have reliable transportation and are you willing to travel?", None),
+    ("Are you willing to travel?", "travel"),
+])
+def test_transportation_leaves_the_combined_questions_as_they_were(label, other_rule):
+    p = _hourly_person(transportation=True, willing_to_travel=True)
+    p.data["preferences"]["willing_to_travel"] = True
+    ans = resolve_field(f(label, "radio_group", options=["Yes", "No"]), p)
+    assert (ans.rule if ans else None) == other_rule, (label, ans)
+    # and the same profile without the key answers them just as it did
+    bare = _hourly_person(willing_to_travel=True)
+    again = resolve_field(f(label, "radio_group", options=["Yes", "No"]), bare)
+    assert (again and (again.value, again.rule)) == (ans and (ans.value, ans.rule)), label
+
+
+@pytest.mark.parametrize("label", [
+    # the least the person would take: the key is what they want, never their floor
+    "Minimum hourly rate you would accept", "Minimum acceptable hourly rate", "Lowest hourly wage you would accept",
+    "What is the minimum hourly rate you are seeking?", "What is the minimum per hour you are looking for?",
+    # a bill or contract rate, overtime, tips, a net or gross figure, another currency, someone else's, a time
+    "Desired hourly bill rate", "Desired hourly rate (1099)", "Desired hourly consulting rate",
+    "Desired hourly rate for overtime", "Desired shift differential per hour", "Expected hourly rate, including tips",
+    "Desired hourly wage excluding tips", "Desired net hourly pay", "Desired hourly rate (gross)",
+    "Expected hourly rate (CAD)", "Expected hourly rate in euros", "Your spouse's desired hourly rate",
+    "Hourly rate desired by your references", "What hourly rate were you expecting when you left?",
+    "Desired hourly rate (if part time)", "Desired hourly rate for night shift", "Expected hourly rate as a trainee",
+    "Desired hourly rate for a second job", "Desired base hourly rate", "Desired hourly rate ending",
+    # (the second review's: anything before, between or after the plain question)
+    "Maximum desired hourly rate", "Highest hourly rate desired", "Max hourly wage expected",
+    "Low end of hourly pay desired", "High end of hourly pay desired", "Not to exceed hourly rate desired",
+    "Employer's expected hourly rate", "Department expected hourly rate", "Market hourly rate expected",
+    "Your child's desired hourly wage", "What hourly rate had you expected", "What hourly wage was desired",
+    "Old job desired hourly rate", "Desired night hourly rate", "Desired part-time hourly rate",
+    "Desired full-time hourly rate", "Desired seasonal hourly rate", "Desired hourly piece rate",
+    "Desired after-tax hourly pay",
+])
+def test_hourly_pay_answers_only_the_plain_question(label):
+    """Never the hourly figure, and never a yearly one in its place: the profile's desired_salary, or the common pay
+    question's answer ("$85,000 per year"). Asked."""
+    from job_apply import config as _config
+    pay = next(q for q in _config.question_bank() if q["id"] == "desired_pay")
+    p = _hourly_person(desired_hourly="$18")
+    p.data["answers"] = [{"match": pay["match"], "answer": "$85,000 per year", "bank": "desired_pay"}]
+    for box in (f(label), f(label, input_type="number"), f(label, "textarea")):
+        assert resolve_field(box, p) is None, (label, box)
+
+
+@pytest.mark.parametrize("label", [
+    "How many hours per week are you available to work on weekends?",
+    "How many hours per week are you available to volunteer?", "How many hours per week would you like to volunteer?",
+    "Hours per week desired by the department", "Desired hours per week (maximum)", "Desired hours per week (minimum)",
+    "Minimum desired hours per week", "How many hours per week are you available to work (maximum)?",
+    "How many hours per week are you available to work during the summer?",
+    "How many hours per week are you available to work remotely?",
+    "How many hours per week are you available to work in total across all jobs?",
+    "How many hours per week are you looking to work on top of your full-time job?",
+    "How many hours per week are you looking to add to your current schedule?",
+    "How many hours per week would you like your spouse to work?", "How many hours per week do you want?",
+    "How many hours per week are you available to work? Please list days and times.",
+])
+def test_hours_per_week_answers_only_the_plain_question(label):
+    ans = resolve_field(f(label), _hourly_person(hours_per_week="30"))
+    assert ans is None or ans.rule != "hours_per_week", (label, ans)
+
+
+@pytest.mark.parametrize("label, section", [
+    ("Desired hourly rate", "Job History"), ("Desired hourly rate", "Career History"),
+    ("Desired hourly rate", "Positions Held"), ("Desired hours per week", "Company 1"),
+    ("Desired hours per week", "Work Experience 2"), ("Expected hourly wage", "Previous Employer"),
+    ("Desired hourly rate", "Work History"), ("Desired hourly rate", "Work Experience 1"),
+    ("Expected pay rate per hour", "Current Position"), ("Desired hourly rate", "Second Job"),
+    ("Desired hourly rate", "Volunteer Experience"), ("Desired hourly rate", "Your Most Recent Job"),
+    ("Desired hours per week", "Second Job"), ("Desired hours per week", "Volunteer Experience"),
+    ("How many hours per week are you available to work?", "School Schedule"),
+    ("How many hours per week are you looking to work?", "Student Information"),
+    ("How many hours per week are you looking to work?", "Internship"),
+    ("Desired hours per week", "Prior Job"),
+])
+def test_another_jobs_or_a_schools_block_keeps_its_own_hours_and_pay(label, section):
+    p = _hourly_person(desired_hourly="$18", hours_per_week="30")
+    assert resolve_field(f(label, section=section), p) is None, (label, section)
+    assert resolve_field(f(label, section="Availability"), p).rule in {"hourly_pay", "hours_per_week"}
+
+
+@pytest.mark.parametrize("section", [
+    "Employment Desired", "Desired Employment", "Employment Preferences", "Employment Information",
+    "Other Information", "Other Questions", "Additional Information", "Availability", "Job Preferences",
+    "Position Applied For", "Last Step",
+])
+def test_the_sections_where_pay_and_hours_are_asked_keep_their_answers(section):
+    p = _hourly_person(desired_hourly="$18", hours_per_week="30")
+    assert (resolve_field(f("Desired hourly rate", section=section), p).value, section) == ("$18", section)
+    assert (resolve_field(f("Desired hours per week", section=section), p).value, section) == ("30", section)
+
+
+def test_a_number_box_gets_one_plain_figure_or_is_asked():
+    def number(label, **prefs):
+        ans = resolve_field(f(label, input_type="number"), _hourly_person(**prefs))
+        return ans and ans.value
+    for said, want in (("$18", "18"), ("18.50", "18.50"), ("$18.50/hr", "18.50"), ("$18 per hour", "18"),
+                       ("18-20", None), ("$18 to $20", None), ("about eighteen", None), ("$18/week", None),
+                       ("18 a week", None), ("30/wk", None), ("$1,500 per month", None), ("0", None), ("-18", None),
+                       ("$750", None)):
+        assert number("Desired hourly rate", desired_hourly=said) == want, said
+        assert _answer("Desired hourly rate", _hourly_person(desired_hourly=said)) == said  # (a text box: as written)
+    for said, want in (("30", "30"), ("30 hours", "30"), ("30 hrs", "30"), ("30 per week", "30"),
+                       ("30 hrs/week", "30"), ("25-35", None), ("0", None), ("168", None), ("30 a month", None)):
+        assert number("Desired hours per week", hours_per_week=said) == want, said
+    numeric = resolve_field(f("Desired hourly rate", numeric=True), _hourly_person(desired_hourly="$18"))
+    assert numeric.value == "18"
+
+
+@pytest.mark.parametrize("label, rule", [
+    ("Do you have reliable transportation? (Note: you must have a vehicle)", "transportation"),
+    ("Desired hourly rate? (Note: this position pays $15 to $17)", "hourly_pay"),
+    ("How many hours per week are you looking to work? (Note: minimum 30)", "hours_per_week"),
+])
+def test_a_note_read_out_of_the_label_leaves_the_hourly_answers_to_the_person(label, rule):
+    p = _hourly_person(desired_hourly="$18", hours_per_week="30", transportation=True)
+    plain = label.split("? (")[0] + "?"
+    kind = "radio_group" if rule == "transportation" else "text"
+    options = {"options": ["Yes", "No"]} if kind == "radio_group" else {}
+    assert resolve_field(f(plain, kind, **options), p).rule == rule
+    assert resolve_field(f(label, kind, **options), p) is None, label
+
+
+def test_your_own_transportation_is_asked():
+    p = _hourly_person(transportation=True)
+    for label in ("Do you have your own reliable transportation?",
+                  "Do you have your own reliable transportation to work?"):
+        assert resolve_field(f(label, "radio_group", options=["Yes", "No"]), p) is None, label
+
+
+def test_a_pay_figure_said_beside_another_question_doesnt_take_that_question():
+    """What the job pays, said before a question of another kind ("Pay rate is $16 an hour. Are you willing to
+    relocate?"): the question keeps the answer it had before the hourly rules (a common question's Yes here), since
+    nothing in it asks what pay the person wants. A pay figure asked for with no such question stays the person's."""
+    from job_apply import config as _config
+    bank = {q["id"]: q for q in _config.question_bank()}
+    p = _hourly_person()
+    p.data["answers"] = [{"match": bank["relocate"]["match"], "answer": "Yes", "bank": "relocate"},
+                         {"match": bank["desired_pay"]["match"], "answer": "$85,000 per year", "bank": "desired_pay"}]
+    plain = resolve_field(f("Are you willing to relocate?", "radio_group", options=["Yes", "No"]), p)
+    assert plain is not None and plain.value == "Yes"
+    for label in ("Pay rate is $16 an hour. Are you willing to relocate?",
+                  "Wages are $17 an hour. Are you able to relocate?"):
+        got = resolve_field(f(label, "radio_group", options=["Yes", "No"]), p)
+        assert got is not None and (got.value, got.rule) == (plain.value, plain.rule), label
+    for label in ("Expected Pay Range: $27.88 - $41.82 per hour", "Desired hourly rate at $18 or more",
+                  "Maximum desired hourly rate"):
+        assert resolve_field(f(label), p) is None, label
+
+
+def test_a_yearly_common_answer_never_goes_in_an_hourly_box():
+    """No desired_hourly: the hourly question is asked, never filled with the common question's pay ("$85,000 per
+    year" kept for "What pay are you looking for?"). The person's own pattern for it still answers."""
+    from job_apply import config as _config
+    pay = next(q for q in _config.question_bank() if q["id"] == "desired_pay")
+    p = _hourly_person()
+    p.data["answers"] = [{"match": pay["match"], "answer": "$85,000 per year", "bank": "desired_pay"}]
+    for label in ("Expected pay rate per hour", "Desired hourly rate", "Desired pay rate (hourly)",
+                  "What is your desired hourly rate?"):
+        assert resolve_field(f(label), p) is None, label
+    assert _answer("What is your desired salary?", p) == "$85,000"  # (the profile's own salary, as before)
+    p.data["answers"].insert(0, {"match": "desired hourly rate", "answer": "$19"})
+    assert _answer("Desired hourly rate", p) == "$19"

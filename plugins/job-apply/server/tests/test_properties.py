@@ -93,7 +93,8 @@ FUZZ_WORDS = ["Master's", "PhD", "Doctorate", "MBA", "Bachelor's", "Associate", 
               "why", "*", "(Required)", "?", "contracted", "agency", "affiliates", "worked for", "previously",
               "predecessors", "parent company", "including", "formerly", "or", "/", "contingent", "third party",
               "staffing firm", "seasonal", "intern", "co-op", "within the past 12 months", "since 2016", "Army",
-              "City of", "employed by"]
+              "City of", "employed by", "hourly", "wage", "rate", "week", "transportation", "reliable", "weekends",
+              "holidays", "pounds", "uniform"]
 LEVELS = ["High School", "Some College", "Associate's Degree", "Bachelor's Degree", "Master's Degree", "Doctorate",
           "MBA"]
 YES_NO = ["Yes", "No"]

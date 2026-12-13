@@ -1700,7 +1700,7 @@ def question_bank() -> list[dict[str, Any]]:
     with the person's answer from answers.yaml where they gave one ("answer"), and how many of the nightly's
     applications asked it ("seen": the desk's card shows the most asked first)."""
     given = {a.get("bank"): a.get("answer") for a in saved_answers() if a.get("bank")}
-    return [{k: e[k] for k in ("id", "ask", "kind", "choices", "match", "example", "seen") if k in e}
+    return [{k: e[k] for k in ("id", "ask", "kind", "choices", "match", "example", "seen", "plain") if k in e}
             | {"answer": given.get(e["id"])} for e in _bank_entries()]
 
 

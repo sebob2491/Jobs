@@ -9,6 +9,8 @@
 # Gathered from the nightly live check's questions (scripts/question_bank.py lists the ones no entry covers yet).
 # `match` is a regular expression, searched in the question's words, ignoring case; `example` is one wording of it:
 # the desk doesn't ask a question the person's profile already answers (tried with that wording).
+# `plain: true`: an entry whose answer goes only to the plain question: never to a label the desk read a note out of,
+# and in a list only to a choice that is the answer itself ("Yes", never "Yes, every weekend"); else it's asked.
 
 questions:
   - id: heard_about
@@ -152,3 +154,55 @@ questions:
     kind: choice
     choices: ["No", "Yes"]
     seen: 6
+
+  # The questions an hourly job's form (retail, a grocery, a restaurant, a warehouse) asks. Each matches only the plain
+  # question, worded one of a few ways, and nothing before or after it (anchored at both ends: a word more, a time, a
+  # place, a condition, a weight or a second question is asked); "do you" never opens one ("Do you need help to lift
+  # 50 pounds?"). A label the desk read a note out of ("(Note: up to 75 lbs occasionally)") is asked too.
+  - id: weekends
+    example: "Are you available to work weekends?"
+    ask: Are you available to work weekends?
+    match: "^\\s*(?:(?:are you|will you be|would you be)\\s+(?:able|available|willing)\\s+to|(?:can|could)\\s+you(?:\\s+be\\s+(?:able|available|willing)\\s+to)?)\\s+work\\s+(?:on\\s+)?(?:weekends|saturdays\\s+and\\s+sundays)\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    seen: 0
+
+  - id: holidays
+    example: "Are you able to work holidays?"
+    ask: Are you able to work holidays?
+    match: "^\\s*(?:(?:are you|will you be|would you be)\\s+(?:able|available|willing)\\s+to|(?:can|could)\\s+you(?:\\s+be\\s+(?:able|available|willing)\\s+to)?)\\s+work\\s+(?:on\\s+)?holidays\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    seen: 0
+
+  - id: stand_long
+    example: "Are you able to stand for long periods of time?"
+    ask: Are you able to stand (or be on your feet) for long periods, such as a whole shift?
+    # (long periods or a whole shift: never a count of hours, which the person didn't answer)
+    match: "^\\s*(?:(?:are you|will you be|would you be)\\s+(?:physically\\s+)?able\\s+to|(?:can|could)\\s+you(?:\\s+be\\s+(?:physically\\s+)?able\\s+to)?)\\s+(?:stand(?:\\s+and\\s+walk)?|be\\s+on\\s+your\\s+feet)\\s+for\\s+(?:(?:long|extended)\\s+periods(?:\\s+of\\s+time)?|(?:an\\s+entire|a\\s+full|the\\s+whole)\\s+shift|the\\s+duration\\s+of\\s+(?:a|your|the)\\s+shift)\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    seen: 0
+
+  - id: lift_50
+    example: "Are you able to lift up to 50 pounds?"
+    ask: Can you lift up to 50 pounds? (Asked again for heavier weights.)
+    # (one weight of 50 pounds or less, by fives, or its words with it, "fifty (50)", and nothing after it: not how
+    # often, how high, how far, or with help)
+    match: "^\\s*(?:(?:are you|will you be|would you be)\\s+(?:physically\\s+)?able\\s+to|(?:can|could)\\s+you(?:\\s+be\\s+(?:physically\\s+)?able\\s+to)?)\\s+lift(?:\\s+and\\s+carry)?\\s+(?:up\\s+to\\s+)?(?:5|10|15|20|25|30|35|40|45|50|five\\s+\\(\\s*5\\s*\\)|ten\\s+\\(\\s*10\\s*\\)|fifteen\\s+\\(\\s*15\\s*\\)|twenty\\s+\\(\\s*20\\s*\\)|twenty-five\\s+\\(\\s*25\\s*\\)|thirty\\s+\\(\\s*30\\s*\\)|thirty-five\\s+\\(\\s*35\\s*\\)|forty\\s+\\(\\s*40\\s*\\)|forty-five\\s+\\(\\s*45\\s*\\)|fifty\\s+\\(\\s*50\\s*\\))\\s*(?:pounds?|lbs?)\\.?\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    seen: 0
+
+  - id: uniform
+    example: "Are you willing to wear a uniform?"
+    ask: Are you willing to wear a uniform and follow a dress code?
+    match: "^\\s*(?:(?:are you|will you be|would you be)\\s+willing\\s+to|(?:can|will|would)\\s+you)\\s+(?:wear\\s+a\\s+uniform(?:\\s+and\\s+follow\\s+(?:the\\s+|our\\s+|a\\s+)?(?:company\\s+)?dress\\s+code)?|follow\\s+(?:the\\s+|our\\s+|a\\s+)?(?:company\\s+)?dress\\s+code|comply\\s+with\\s+(?:the\\s+|our\\s+)?(?:company\\s+)?(?:uniform|dress\\s+code)(?:\\s+policy)?)\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    seen: 0
