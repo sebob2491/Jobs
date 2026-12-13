@@ -3174,6 +3174,55 @@ _WANTS_TO = (r"(?:are you (?:looking|available|hoping|wanting|seeking)|would you
 # An hourly figure's words, and a pay's (hourly_pay)
 _HOURLY = r"(?:hourly|per hour|an hour|per hr|an hr)"
 _PAY = r"(?:pay rate|rate of pay|pay|wage|rate)"
+# A named day or shift asked on its own (availability): the whole plain question, from its first word to its last, with
+# one day, one time of day or one day's time, never two ("Saturdays and Sundays"), a clock time, a night or day shift,
+# a weekend, "every", "any" or "if needed"; and always of work ("Are you available on Monday?" may be an interview's
+# day, "available overnight" a night away: the review). Matched against the normalised label
+_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_TIMES = ("morning", "afternoon", "evening", "overnight")
+_DAY = rf"(?:{'|'.join(_DAYS)})s?"
+_TIME = rf"(?:{'|'.join(_TIMES)})s?"
+_AVAILABILITY = (
+    r"^(?:(?:are you|will you be|would you be) (?:able|available|willing) to work|(?:can|could) you work)"
+    r"(?: (?:on|in the|during the))?"
+    rf" (?:{_DAY}(?: {_TIME})?|{_TIME}|(?:(?:the|a|an) )?{_TIME} shifts?)$")
+
+
+def _availability(prof: Profile, job: dict, label: str = "") -> Any:
+    """The availability grid's answer to a named day or time of day: Yes where every time asked about is ticked,
+    No where none is, and a grid that says part (or none at all, or is malformed) leaves it to the next rule: asked.
+    A day is its morning, afternoon and evening, and No only with nothing ticked on it (a day with its overnight alone
+    is asked); a day's overnight is asked too (the night before it, or the night after?)."""
+    grid = _availability_grid(prof.get("preferences.availability"))
+    asked = norm(label)
+    if grid is None or not re.search(_AVAILABILITY, asked):
+        return _NOT_ASKED
+    day = next((d for d in _DAYS if d in asked), None)  # (the whole question matched: one day and one time at most)
+    time = next((t for t in _TIMES if t in asked), None)
+    if day and time:
+        return _NOT_ASKED if time == "overnight" else "Yes" if time in grid[day] else "No"
+    if day:
+        return "Yes" if grid[day] >= set(_TIMES[:3]) else "No" if not grid[day] else _NOT_ASKED
+    ticked = [time in grid[d] for d in _DAYS]
+    return "Yes" if all(ticked) else "No" if not any(ticked) else _NOT_ASKED
+
+
+_availability.reads_question = True  # type: ignore[attr-defined]
+
+
+def _availability_grid(value: Any) -> dict[str, set[str]] | None:
+    """`preferences.availability` as {day: times}, or None where it is no grid: not a mapping, a day or time it doesn't
+    know, a value that is no list, or no time ticked anywhere."""
+    if not isinstance(value, dict):
+        return None
+    grid: dict[str, set[str]] = {d: set() for d in _DAYS}
+    for day, times in value.items():
+        if day not in grid or not isinstance(times, list) or not all(t in _TIMES for t in times):
+            return None
+        grid[day] = set(times)
+    return grid if any(grid.values()) else None
+
+
 # (rule name, label regex, getter, max label length or None, allowed kinds or None)
 RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     ("how_heard", HOW_HEARD, _p("preferences.how_did_you_hear"), None, None),
@@ -3427,6 +3476,9 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
      r"(?: (?:to|for) (?:get (?:to )?)?(?:and from )?(?:work|the (?:job|workplace|work ?site|store|location)"
      r"|your (?:job|shifts?)))?(?: on time| every day| daily| regularly)?$",
      _yn("preferences.transportation"), 100, _YES_NO_KINDS),
+    # A named day or shift ("Are you available to work Saturday mornings?"): the `availability` grid's, where it says
+    # all or none of it (_availability); never a note read out of the label (_PLAIN_ONLY) nor a list's "Yes, any time"
+    ("availability", _AVAILABILITY, _availability, 100, _YES_NO_KINDS),
     ("travel", r"travel", _travel, None, None),
     # (whole words: "for more information, call ..." in a veteran notice isn't "on call")
     # (work done before is experience, not the willingness flexible_schedule says: "Have you worked shift work before?")
@@ -4668,7 +4720,7 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         return None
     if isinstance(ans.value, bool):
         ans.value = "Yes" if ans.value else "No"
-    if ans.rule == "transportation":
+    if ans.rule in {"transportation", "availability"}:
         return _only_exact(field, ans)  # (the plain question's Yes or No: never "Yes, I have a car")
     if ans.rule in {"state", "home_state"} and re.search(r"\babbreviat", label) and not field.get("options"):
         # ("Please use the state abbreviation format, i.e. AZ")
@@ -4840,7 +4892,7 @@ def _resolve_checkbox(field: dict, prof: Profile, job: dict, raw_label: str) -> 
 # it ("(Note: you must have a vehicle)"), nor the pay or hours of a block about another job, a school or volunteering
 # (_NOT_THIS_JOB: by word pairs, so "Employment Desired", "Other Information" or "Last Step" is still the person's);
 # a number box gets one plain figure (_one_number)
-_PLAIN_ONLY = {"transportation", "hourly_pay", "hours_per_week"}
+_PLAIN_ONLY = {"transportation", "hourly_pay", "hours_per_week", "availability"}
 _NOT_THIS_JOB = re.compile(
     r"\b(?:current|present|most recent|recent|last|prior|previous|former|past) (?:jobs?|employers?|positions?|roles?|"
     r"employment|work)\b|\bsecond job\b|\bother (?:jobs?|employers?|employment)\b|\banother job\b|"

@@ -135,6 +135,12 @@ preferences:
   hours_per_week: ~           # e.g. "30" or "25-35": the hours a week you want — empty, you are asked
   transportation: ~           # true/false — you have a reliable way to get to work (asked on its own,
                               # never with a license, a vehicle for the job or insurance)
+  availability: ~             # the times you can work, a line a day; a time you leave out is a time you
+                              # can't, and so is a whole day you leave out. Empty, a day or shift question
+                              # is asked. Days: monday to sunday; times: morning, afternoon, evening,
+                              # overnight. For example (take the ~ away when you fill it in):
+#    monday: [morning, afternoon, evening]
+#    saturday: [morning]
   earliest_start: ~           # e.g. "2 weeks after offer", "Immediately" or "2026-11-01"; a form's date box
                               # ("Preferred Start Date") gets the day it makes: today and the wait, or that date
   how_did_you_hear: ~         # e.g. LinkedIn, Indeed or Company website; empty, the desk asks you once
