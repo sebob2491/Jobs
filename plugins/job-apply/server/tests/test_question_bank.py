@@ -553,3 +553,23 @@ def test_a_profile_that_answers_one_of_them_still_does_and_the_bank_comes_last(j
 def test_a_second_question_in_the_same_label_is_never_a_common_one(label):
     taken = [q["id"] for q in BANK.values() if q["id"] in HOURLY_IDS and re.search(q["match"], label, re.I)]
     assert not taken, (label, taken)
+
+
+def _availability_cases():
+    data = yaml.safe_load((Path(__file__).parent / "fixtures" / "availability_asked.yaml").read_text(encoding="utf-8"))
+    return data["cases"]
+
+
+def test_a_profile_without_an_availability_grid_is_answered_as_before():
+    """Each schedule and availability wording of the fixture (what the desk gave before the `availability` rule) is
+    answered exactly so by a profile with no `preferences.availability`, whatever the common questions say."""
+    cases = _availability_cases()
+    assert len(cases) >= 150
+    for case in cases:
+        for said in YES_NO:
+            prof = _hourly_profile(said)
+            for kind, extra in (("radio_group", {}), ("select", {"options": ["Select", "Yes", "No"]}), ("text", {})):
+                ans = _resolve(case["label"], prof, kind, **extra)
+                got = f"{ans.value} ({ans.rule.split('[')[0]})" if ans else None
+                assert got == case[f"{said.lower()}_{kind}"], (case["label"], said, kind, got)
+                assert ans is None or ans.rule != "availability", (case["label"], ans)

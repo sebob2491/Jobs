@@ -1,0 +1,1448 @@
+# Schedule and availability wordings, and what the desk gives each at the version before the `availability` rule
+# (test_question_bank.py::test_a_profile_without_an_availability_grid_is_answered_as_before): accepted shapes of the
+# rule, shapes it refuses (nights, shifts, weekends, two days, a clock time, a past job), and neighbours (weekends,
+# holidays, start date, hours, age). A profile without `preferences.availability` gets exactly these. Made up; nothing
+# of anyone's. Per kind (radio_group, select, text) and per the common questions' answer (yes_, no_): "value (rule name)".
+cases:
+- label: Are you available to work Mondays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work on Mondays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work Monday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Could you work Mondays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available on Monday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Will you be able to work Mondays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Would you be willing to work on Monday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Saturdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work on Saturdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work Saturday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Could you work Saturdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available on Saturday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Will you be able to work Saturdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Would you be willing to work on Saturday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Sundays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work on Sundays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work Sunday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Could you work Sundays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available on Sunday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Will you be able to work Sundays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Would you be willing to work on Sunday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Wednesdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work on Wednesdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work Wednesday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Could you work Wednesdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available on Wednesday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Will you be able to work Wednesdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Would you be willing to work on Wednesday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work mornings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work in the morning?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work mornings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available during the morning?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you willing to work the morning shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work a morning shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Will you be able to work morning shifts?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available for mornings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work afternoons?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work in the afternoon?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work afternoons?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available during the afternoon?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you willing to work the afternoon shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work a afternoon shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Will you be able to work afternoon shifts?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available for afternoons?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work evenings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work in the evening?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work evenings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available during the evening?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you willing to work the evening shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work a evening shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Will you be able to work evening shifts?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available for evenings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work overnights?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work in the overnight?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work overnights?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available during the overnight?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you willing to work the overnight shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work a overnight shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Will you be able to work overnight shifts?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available for overnights?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Saturday mornings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work Saturday morning?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available on Saturday mornings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Sunday evenings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work Sunday evening?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available on Sunday evenings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Friday overnights?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work Friday overnight?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available on Friday overnights?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Tuesday afternoons?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work Tuesday afternoon?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available on Tuesday afternoons?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Thursday evenings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work Thursday evening?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available on Thursday evenings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work nights?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work the night shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you willing to work night shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work the day shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work first shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work second shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work third shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work weekends?
+  yes_radio_group: Yes (answers)
+  yes_select: Yes (answers)
+  yes_text: Yes (answers)
+  no_radio_group: No (answers)
+  no_select: No (answers)
+  no_text: No (answers)
+- label: Are you available to work weekdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you willing to work holidays?
+  yes_radio_group: Yes (answers)
+  yes_select: Yes (answers)
+  yes_text: Yes (answers)
+  no_radio_group: No (answers)
+  no_select: No (answers)
+  no_text: No (answers)
+- label: Are you available to work Saturdays and Sundays?
+  yes_radio_group: Yes (answers)
+  yes_select: Yes (answers)
+  yes_text: Yes (answers)
+  no_radio_group: No (answers)
+  no_select: No (answers)
+  no_text: No (answers)
+- label: Are you available to work mornings or evenings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work mornings and afternoons?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work every Saturday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work all Saturdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work any Saturday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work some Saturdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work occasional Saturdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Saturdays as needed?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Saturdays if required?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work after 5pm?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Monday through Friday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Monday to Friday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work overtime?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Saturday overtime?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Saturdays? Please explain.
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Saturdays. Mornings only.
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Do you work Saturdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Do you have availability on Saturdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Did you work Saturdays at your last job?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Have you worked Sundays before?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Were you available to work Saturdays at your previous job?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Saturdays at 6am?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Saturday 8am to noon?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work 12 hour shifts?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work rotating shifts?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Saturdays or Sundays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work on Monday, Tuesday and Wednesday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Saturdays and holidays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Sunday mornings and evenings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work Saturdays with or without accommodation?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Saturday mornings if hired?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work early mornings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work late evenings?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work split shifts?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work the weekend morning shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work morning, afternoon and evening shifts?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work the graveyard shift?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work during the day?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work in the evening hours?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work during the holidays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Sundays only?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work flexible hours?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work during the week?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Which days are you available to work?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: What days of the week are you available?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: What shifts are you available to work?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: What is your availability?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Availability
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Days available
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Mornings
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Saturday
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available Saturdays and Sundays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work a Saturday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work a Saturday morning?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you free on Saturdays?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Is Saturday ok for you?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work any day of the week?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work a flexible schedule?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: 'Can you work Saturdays? (Note: every Saturday)'
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Saturdays (required)?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you willing to work nights and weekends?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work rotating shifts, nights or weekends?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you willing to work on call?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you willing to work weekends?
+  yes_radio_group: Yes (answers)
+  yes_select: Yes (answers)
+  yes_text: Yes (answers)
+  no_radio_group: No (answers)
+  no_select: No (answers)
+  no_text: No (answers)
+- label: Are you available to work on holidays?
+  yes_radio_group: Yes (answers)
+  yes_select: Yes (answers)
+  yes_text: Yes (answers)
+  no_radio_group: No (answers)
+  no_select: No (answers)
+  no_text: No (answers)
+- label: Are you available to work full time?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work part time?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work full-time or part-time?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: What is your earliest start date?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: When are you available to start?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: When can you start?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Date available
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: How many hours per week are you available to work?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: 30 (hours_per_week)
+  no_radio_group: null
+  no_select: null
+  no_text: 30 (hours_per_week)
+- label: How many hours per week do you want to work?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: 30 (hours_per_week)
+  no_radio_group: null
+  no_select: null
+  no_text: 30 (hours_per_week)
+- label: Desired hours per week
+  yes_radio_group: null
+  yes_select: null
+  yes_text: 30 (hours_per_week)
+  no_radio_group: null
+  no_select: null
+  no_text: 30 (hours_per_week)
+- label: Are you able to work 40 hours per week?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work at least 20 hours a week?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you at least 18 years of age?
+  yes_radio_group: Yes (answers)
+  yes_select: Yes (answers)
+  yes_text: Yes (answers)
+  no_radio_group: No (answers)
+  no_select: No (answers)
+  no_text: No (answers)
+- label: Are you at least 16 years old?
+  yes_radio_group: Yes (answers)
+  yes_select: Yes (answers)
+  yes_text: Yes (answers)
+  no_radio_group: No (answers)
+  no_select: No (answers)
+  no_text: No (answers)
+- label: Are you 21 or older?
+  yes_radio_group: Yes (answers)
+  yes_select: Yes (answers)
+  yes_text: Yes (answers)
+  no_radio_group: No (answers)
+  no_select: No (answers)
+  no_text: No (answers)
+- label: Are you willing to work overtime if needed?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work a flexible schedule?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Do you have reliable transportation?
+  yes_radio_group: Yes (transportation)
+  yes_select: Yes (transportation)
+  yes_text: null
+  no_radio_group: Yes (transportation)
+  no_select: Yes (transportation)
+  no_text: null
+- label: Are you willing to work in a warehouse?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to stand for long periods?
+  yes_radio_group: Yes (answers)
+  yes_select: Yes (answers)
+  yes_text: Yes (answers)
+  no_radio_group: No (answers)
+  no_select: No (answers)
+  no_text: No (answers)
+- label: Are you available for an interview?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available for an interview on Monday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to interview this week?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to start immediately?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work in Phoenix?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you willing to work at any location?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to travel?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work remotely?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work onsite?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you willing to work overnight in a hospital?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work a 4 day week?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work with a team?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work independently?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work under pressure?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work in a fast paced environment?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work in the United States?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Can you work legally in the US?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Will you be able to work in the US without sponsorship?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Would you be willing to work in Arizona?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work on a contract basis?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work summers?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work during the school year?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work during breaks?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you willing to work Black Friday?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work on Christmas Day?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work Thanksgiving?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work extra hours during peak season?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you able to work a minimum of 3 shifts a week?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Do you prefer morning or evening shifts?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Which shift do you prefer?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: What is your shift preference?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Do you have any scheduling restrictions?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Do you have any other commitments that limit your availability?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you currently working?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null
+- label: Are you available to work for us as a seasonal employee?
+  yes_radio_group: null
+  yes_select: null
+  yes_text: null
+  no_radio_group: null
+  no_select: null
+  no_text: null

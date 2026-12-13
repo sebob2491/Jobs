@@ -1,4 +1,8 @@
+import re
+
 import pytest
+
+from job_apply import autofill
 
 from job_apply.autofill import (
     choose_option,
@@ -7173,6 +7177,178 @@ def test_reliable_transportation_is_answered_from_the_profile_alone(label):
         assert _answer(label, p, kind="select", options=["Select", "Yes", "No"]) == want
     assert _answer(label, _hourly_person(), kind="radio_group", options=["Yes", "No"]) is None
     assert _answer(label, _hourly_person(transportation=True)) is None  # (a text box: asked)
+
+
+# The availability grid answers a named day or shift (the autopilot plan's package 1b)
+
+
+_GRID = {"monday": ["morning", "afternoon", "evening"], "tuesday": ["morning", "afternoon", "evening"],
+         "wednesday": ["morning", "afternoon", "evening"], "thursday": ["morning", "afternoon", "evening"],
+         "friday": ["morning", "afternoon", "evening"], "saturday": ["morning"], "sunday": []}
+
+
+def _grid_person(grid=_GRID):
+    p = _hourly_person()
+    p.data["preferences"]["availability"] = grid
+    return p
+
+
+def _available(label, p, kind="radio_group", **kw):
+    kw.setdefault("options", ["Yes", "No"])
+    ans = resolve_field(f(label, kind, **kw), p)
+    return ans and (ans.value, ans.rule)
+
+
+@pytest.mark.parametrize("label, want", [
+    # a day: Yes where morning, afternoon and evening are all ticked; No where none; between, asked
+    ("Are you available to work Mondays?", "Yes"), ("Are you able to work on Monday?", "Yes"),
+    ("Can you work Fridays?", "Yes"), ("Could you work Wednesday?", "Yes"),
+    ("Will you be able to work Tuesdays?", "Yes"), ("Would you be willing to work on Thursdays?", "Yes"),
+    ("Can you work on Mondays?", "Yes"), ("Are you available to work Sundays?", "No"),
+    ("Can you work Sunday?", "No"), ("Are you able to work on Sundays?", "No"),
+    ("Are you available to work Saturdays?", None), ("Can you work Saturday?", None),
+    # a time: Yes where ticked on all seven days; No where on none; between, asked
+    ("Are you available to work mornings?", None), ("Are you available to work evenings?", None),
+    ("Can you work afternoons?", None), ("Are you available to work overnight?", "No"),
+    ("Are you available to work overnights?", "No"), ("Are you able to work during the evening?", None),
+    ("Are you willing to work the morning shift?", None), ("Are you available to work an overnight shift?", "No"),
+    ("Will you be able to work evening shifts?", None), ("Can you work the afternoon shift?", None),
+    ("Can you work in the morning?", None),
+    # a day and a time: Yes where that cell is ticked, else No
+    ("Are you available to work Saturday mornings?", "Yes"), ("Can you work Saturday morning?", "Yes"),
+    ("Are you available to work Saturday evenings?", "No"), ("Are you available to work Sunday mornings?", "No"),
+    ("Can you work on Friday evenings?", "Yes"),
+    ("Are you available to work Monday afternoons?", "Yes"), ("Are you available to work Saturday afternoons?", "No"),
+    ("Are you available to work Sunday evenings?", "No"),
+    # (a day's overnight: the night before it or the night after? Asked)
+    ("Can you work Friday overnight?", None), ("Are you available to work Friday overnights?", None),
+])
+def test_a_named_day_or_shift_is_answered_from_the_availability_grid(label, want):
+    for kind, extra in (("radio_group", {}), ("select", {"options": ["Select", "Yes", "No"]}),
+                        ("combobox", {"options": ["Yes", "No"]})):
+        got = _available(label, _grid_person(), kind, **extra)
+        assert got == ((want, "availability") if want else None), (label, kind, got)
+    assert _answer(label, _grid_person()) is None  # (a text box: asked)
+
+
+def test_a_time_ticked_on_every_day_is_yes_and_one_ticked_nowhere_no():
+    every = {d: ["morning", "overnight"] for d in ("monday", "tuesday", "wednesday", "thursday", "friday",
+                                                    "saturday", "sunday")}
+    p = _grid_person(every)
+    assert _available("Are you available to work mornings?", p) == ("Yes", "availability")
+    assert _available("Are you available to work overnights?", p) == ("Yes", "availability")
+    assert _available("Are you available to work afternoons?", p) == ("No", "availability")
+    assert _available("Are you available to work Mondays?", p) is None  # (morning, not all three)
+    full = {"monday": ["morning", "afternoon", "evening"]}
+    q = _grid_person(full)
+    assert _available("Can you work Monday?", q) == ("Yes", "availability")
+    assert _available("Can you work Tuesday?", q) == ("No", "availability")
+    assert _available("Are you available to work Monday overnights?", q) is None  # (which night? asked)
+    assert _available("Are you available to work Monday evenings?", q) == ("Yes", "availability")
+
+
+@pytest.mark.parametrize("label", [
+    "Are you available to work nights?", "Are you able to work the night shift?",
+    "Are you willing to work night shift?",
+    "Are you available to work the day shift?", "Can you work first shift?", "Can you work second shift?",
+    "Are you available to work third shift?", "Are you able to work weekends?", "Are you available to work weekdays?",
+    "Are you willing to work holidays?", "Are you available to work Saturdays and Sundays?",
+    "Are you available to work Saturdays or Sundays?", "Are you available to work mornings or evenings?",
+    "Are you available to work mornings and afternoons?", "Are you available to work every Saturday?",
+    "Are you available to work all Saturdays?", "Are you available to work any Saturday?",
+    "Are you available to work some Saturdays?", "Are you available to work occasional Saturdays?",
+    "Are you available to work Saturdays as needed?", "Are you available to work Saturdays if required?",
+    "Are you available to work after 5pm?", "Are you available to work Monday through Friday?",
+    "Are you available to work Saturdays at 6am?", "Are you available to work Saturday overtime?",
+    "Are you available to work overtime?", "Are you available to work Saturdays? Please explain.",
+    "Are you available to work Saturdays if hired?", "Do you work Saturdays?", "Do you have availability on Mondays?",
+    "Did you work Sundays at your last job?", "Have you worked Sundays before?",
+    "Are you available to work Sunday mornings and evenings?", "Are you available to work early mornings?",
+    "Are you available to work the weekend morning shift?", "Are you available to work Sundays only?",
+    "Are you available to work during the week?", "Are you available to work Monday, Tuesday and Wednesday?",
+    "Are you available to interview on Monday?", "Are you available to work Saturdays and holidays?",
+    # without "work", a day or a time may be one meeting's (an interview, a call), or a night away: the review
+    "Are you available Monday?", "Are you available on Monday?", "Are you available on Mondays?",
+    "Are you available on Sundays?", "Are you available Saturday?", "Are you available for Monday?",
+    "Are you available in the morning?", "Are you available during the evening?", "Are you available for evenings?",
+    "Are you available overnight?", "Are you available for the afternoon shift?",
+    "Are you available on Friday evenings?", "Are you available to work for mornings?",
+])
+def test_the_availability_rule_leaves_every_other_wording_alone(label):
+    everything = {d: ["morning", "afternoon", "evening", "overnight"] for d in (
+        "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")}
+    nothing_on_it = {"sunday": ["overnight"]}
+    for grid in (everything, nothing_on_it):
+        for kind, extra in (("radio_group", {}), ("select", {"options": ["Select", "Yes", "No"]})):
+            got = _available(label, _grid_person(grid), kind, **extra)
+            assert got is None or got[1] != "availability", (label, kind, got)
+    assert not re.search(autofill._AVAILABILITY, autofill.norm(label)), label
+
+
+def test_a_day_with_only_its_overnight_ticked_is_asked_never_no():
+    # (the review: a day question looks at morning, afternoon and evening, but a day with any time ticked is no No)
+    for grid in ({"sunday": ["overnight"]}, {"monday": ["overnight"], "tuesday": ["morning"]}):
+        p = _grid_person(grid)
+        day = "Sunday" if "sunday" in grid else "Monday"
+        for label in (f"Can you work {day}s?", f"Are you available to work {day}s?", f"Are you able to work on {day}?"):
+            assert _available(label, p) is None, (label, grid)
+            assert _available(label, p, "select", options=["Select", "Yes", "No"]) is None, (label, grid)
+    p = _grid_person({"sunday": ["overnight"]})
+    assert _available("Can you work Mondays?", p) == ("No", "availability")  # (nothing ticked that day)
+    assert _available("Are you available to work overnights?", p) is None  # (one day of seven)
+    assert _available("Are you available to work mornings?", p) == ("No", "availability")
+
+
+@pytest.mark.parametrize("grid", [
+    None, {}, [], "monday", ["monday"], 5, {"monday": []}, {"monday": [], "tuesday": []},
+    {"monday": "morning"}, {"monday": None}, {"monday": {"morning": True}}, {"monday": ["night"]},
+    {"monday": ["morning", "dawn"]}, {"mon": ["morning"]}, {"Monday": ["morning"]}, {"weekends": ["morning"]},
+    {"monday": ["morning", "afternoon", "evening"], "tuesday": ["noon"]},
+    {"monday": ["morning", "afternoon", "evening"], "funday": ["morning"]},
+    {"monday": ["morning", "afternoon", "evening"], "tuesday": "all"},
+])
+def test_a_malformed_or_empty_availability_grid_answers_nothing(grid):
+    p = _hourly_person()
+    p.data["preferences"]["availability"] = grid
+    for label in ("Are you available to work Mondays?", "Are you available to work mornings?",
+                  "Are you available to work Saturday mornings?", "Can you work Sunday?"):
+        assert _available(label, p) is None, (label, grid)
+        assert _available(label, p, "select", options=["Select", "Yes", "No"]) is None, (label, grid)
+
+
+def test_a_list_whose_choices_are_not_exactly_yes_or_no_is_asked_the_availability():
+    p = _grid_person()
+    label = "Are you available to work Mondays?"
+    assert _available(label, p, "select", options=["Select", "Yes, any time", "No"]) is None
+    assert _available(label, p, "radio_group", options=["Yes, every Monday", "No"]) is None
+    assert _available(label, p, "select", options=["Yes, any time", "No, never"]) is None
+    assert _available(label, p, "radio_group", options=["Yes", "No, never"]) == ("Yes", "availability")
+    assert _available(label, p, "select", options=[]) is None  # (choices not read)
+    no = "Are you available to work Sundays?"
+    assert _available(no, p, "select", options=["Yes", "No, I am not"]) is None
+
+
+def test_a_label_a_note_was_read_out_of_is_asked_the_availability():
+    p = _grid_person()
+    for label in ("Are you available to work Mondays? (Note: every Monday, 6am to 2pm)",
+                  "Are you available to work Saturday mornings? (Please note: all of them)",
+                  "Are you available to work mornings? (Note: starting at 5am)"):
+        assert _available(label, p) is None, label
+    assert _available("Are you available to work Mondays?", p) == ("Yes", "availability")
+
+
+def test_the_availability_in_another_jobs_or_a_schools_block_is_asked():
+    p = _grid_person()
+    label = "Are you available to work Mondays?"
+    assert _available(label, p, section="Work Experience 2") is None
+    assert _available(label, p, section="Education") is None
+    assert _available(label, p, section="Schedule") == ("Yes", "availability")
+
+
+def test_the_availability_pattern_is_a_closed_whitelist():
+    assert autofill._AVAILABILITY.startswith("^") and autofill._AVAILABILITY.endswith("$")
+    assert ".*" not in autofill._AVAILABILITY and "(?=" not in autofill._AVAILABILITY \
+        and "(?!" not in autofill._AVAILABILITY
 
 
 @pytest.mark.parametrize("label, other_rule", [
