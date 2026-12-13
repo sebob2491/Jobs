@@ -301,9 +301,11 @@ def setup_status() -> dict[str, Any]:
 async def search_area(places: list[str] | None = None, lists: list[str] | None = None,
                       titles: list[str] | None = None, avoid_titles: list[str] | None = None) -> dict[str, Any]:
     """What and where Find jobs (and search_company_jobs) looks: the job titles the person wants (`titles`; the first
-    `searched_titles` are searched, and all of them count toward an opening's fit; none, `default_titles`), the words
-    or titles they leave out (`avoid_titles`), the places they want work in (`places`, each a city and state:
-    ["Phoenix, AZ", "Las Vegas, NV"]; their states are searched) and the plugin's employer lists to search (`lists`;
+    `searched_titles` are searched, and all of them count toward an opening's fit; none, `default_titles`), the
+    titles the kinds of hourly work in their profile add after those (`kind_titles`, from preferences.job_kinds,
+    which this tool never changes), the words or titles they leave out (`avoid_titles`), the places they want work
+    in (`places`, each a city and state: ["Phoenix, AZ", "Las Vegas, NV"]; their states are searched) and the
+    plugin's employer lists to search (`lists`;
     `choices` names them all, with what each covers and how many employers). The Job Desk's What and where to search
     window changes the same. With no arguments it only says what they are now.
 

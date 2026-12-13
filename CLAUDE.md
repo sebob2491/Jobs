@@ -56,6 +56,13 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
 - `data/question_bank.yaml`: the common questions the desk's "Common questions" card asks once (answers go to the
   person's own `answers.yaml` with the entry's pattern). `scripts/question_bank.py <run's artifacts>` lists the
   questions a nightly asked that no entry covers yet. Only questions whose answer is the person's own everywhere.
+- `data/job_kinds.yaml`: the kinds of hourly work (store, grocery, food, warehouse...) and each kind's job titles: the
+  title ideas of the desk's "What and where" window, and the titles added for the kinds a person chose
+  (`preferences.job_kinds`). Shipped with the plugin only, never in a list-updates pack. A title added for a chosen
+  kind counts for a posting only where the posting is that job (`search.hourly_title_matches`: "Server" never
+  recommends a "Windows Server Administrator" or a "Server Technician"; what follows a dash or stands in brackets is
+  where the job is, not what it is), and is never "near" one; `also` gives a title's other spellings ("Janitorial"
+  for Janitor). A title in the person's own list is matched as it always was.
 - `data/desk_handled.yaml`: the employers where the desk goes all the way (the live check's test applicant reached
   the review page there), for the desk's "Only where the desk goes all the way" switch. Refresh it before a release
   from the last full nightly (`scripts/nightly_summary.py --handled`), plus employers a probe since has taken there.

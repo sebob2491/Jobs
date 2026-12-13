@@ -468,3 +468,20 @@ def test_every_search_kind_is_tested():
     assert len(kinds) >= 25
     assert kinds - _mentions(Path(__file__).parent / "test_search.py") == set()
     assert "nosuchkind" not in _mentions(Path(__file__).parent / "test_search.py")
+
+
+def test_job_kinds_file_parses_with_unique_ids_and_text_titles():
+    data = yaml.safe_load((config.PLUGIN_ROOT / "data" / "job_kinds.yaml").read_text(encoding="utf-8"))
+    kinds = data["kinds"]
+    ids = [k["id"] for k in kinds]
+    assert len(ids) == 10 and len(set(ids)) == len(ids)
+    assert len({k["label"] for k in kinds}) == len(kinds)
+    for k in kinds:
+        assert isinstance(k["label"], str) and k["label"].strip()
+        assert k["titles"] and all(isinstance(t, str) and t.strip() for t in k["titles"])
+        # (other ways of writing a title: text, each under one of the kind's own titles, none a title itself)
+        for title, ways in (k.get("also") or {}).items():
+            assert title in k["titles"] and ways and all(isinstance(w, str) and w.strip() for w in ways), (title, ways)
+            assert not {w.casefold() for w in ways} & {t.casefold() for t in k["titles"]}, (title, ways)
+    assert config.job_kinds() == [{"id": k["id"], "label": k["label"], "titles": k["titles"],
+                                   "also": k.get("also") or {}} for k in kinds]

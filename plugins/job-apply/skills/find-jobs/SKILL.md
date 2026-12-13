@@ -10,7 +10,9 @@ The goal is a short, deduplicated list of real openings saved to the tracker
 
 1. **Criteria.** Run `get_profile` and read `preferences.titles`,
    `preferences.locations` and `preferences.avoid_titles` (words or titles the person leaves
-   out, such as "Senior"). Fill gaps from the request, or ask one question. Leave out the
+   out, such as "Senior"). A profile that names kinds of hourly work (`preferences.job_kinds`)
+   also looks for those kinds' titles, after the person's own: `search_area` gives them as
+   `kind_titles`. Fill gaps from the request, or ask one question. Leave out the
    avoided titles everywhere by default: pass them as `exclude=` below, and skip an Indeed
    result whose title has one as whole words, any case. Say in chat how many were left out
    (`excluded_titles`, plus the Indeed ones), unless the user asks to include them.

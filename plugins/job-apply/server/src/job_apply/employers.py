@@ -407,7 +407,8 @@ async def add(link: str, name: str = "", client: httpx.AsyncClient | None = None
         found, tried = 0, d.kind != "icims"
         if tried:
             try:
-                titles = search.search_area()["titles"] or search.DEFAULT_TITLES
+                area = search.search_area()  # (what Find jobs looks for: their titles, then their kinds of work's)
+                titles = area["titles"] + area["kind_titles"] or search.DEFAULT_TITLES
             except ValueError:
                 titles = search.DEFAULT_TITLES
             found = await try_search({"name": name, "search": {d.kind: d.cfg}}, [str(t) for t in titles], client)

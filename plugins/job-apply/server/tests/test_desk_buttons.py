@@ -10,6 +10,7 @@ import time
 from urllib.parse import urlsplit
 
 import pytest
+import yaml
 from conftest import browser_available, open_desk, person_browser, run
 from test_desk import _history_line, _note, _stopped_desk
 
@@ -509,6 +510,72 @@ def test_notes_that_dont_all_fit_say_how_many_the_issue_holds_and_clear_only_tho
     assert report.notes_count() == 12 - n
 
 
+def test_what_and_where_says_the_kinds_of_work_a_profile_names(srv, job_apply_home):
+    """A person with kinds of hourly work in their profile and no titles of their own: the button and the window say
+    the titles Find jobs looks for (the kinds'), never the plugin's equipment roles."""
+    from job_apply import config
+
+    data = yaml.safe_load(config.profile_path().read_text(encoding="utf-8"))
+    data["preferences"] = {**(data.get("preferences") or {}), "titles": [], "job_kinds": ["store"],
+                           "locations": ["Mesa, AZ"]}
+    config.profile_path().write_text(yaml.safe_dump(data), encoding="utf-8")
+    desk = _idle_desk(srv)
+    area = desk.state()["area"]
+    assert area["titles"] == [] and area["kind_titles"][0] == "Cashier", area
+
+    async def go():
+        async with _desk_page(desk, at="openings") as (page, calls):
+            await page.wait_for_function("document.getElementById('area-btn').textContent.includes('Mesa, AZ')")
+            said = await page.inner_text("#area-btn")
+            await page.click("#area-btn")
+            await page.wait_for_selector("#area[open]")
+            note = await page.inner_text("#area-titles-note")
+            ideas = await page.locator("#area-title-ideas .ideas > span").all_inner_texts()
+            # a person who looks for hourly work: the hourly ideas are open, and stay open as one is added
+            opened = await page.eval_on_selector("#area-hourly", "d => d.open")
+            await page.click("#area-hourly [data-value='Bagger']")
+            still = await page.eval_on_selector("#area-hourly", "d => d.open")
+            await page.click("[data-act=area-close]")
+            return said, note, ideas, (opened, still)
+
+    said, note, ideas, hourly = run(go())
+    assert hourly == (True, True), hourly
+    assert said == "What and where: Cashier +6 · Mesa, AZ", said
+    assert note == ("None of your own: Find jobs looks for the kinds of work in your profile (Cashier, Sales "
+                    "Associate, Store Associate, Stocker, Team Member, Customer Service Associate, "
+                    "Merchandiser)."), note
+    assert ideas[:4] == ["IT:", "Equipment:", "HR:", "Store and cashier:"] and len(ideas) == 13, ideas
+
+
+@pytest.mark.parametrize("prefs, opened, ends", [
+    # one of the kinds' titles among the person's own: someone who looks for hourly work
+    ({"titles": ["cashier"]}, True, "scores each opening against them."),
+    ({"titles": ["Lot Attendant"], "job_kinds": ["store"]}, True,
+     "scores each opening against them. The kinds of work in your profile add 7 more after them."),
+])
+def test_what_and_where_opens_the_hourly_ideas_for_hourly_work_and_counts_the_kinds_titles(srv, job_apply_home, prefs,
+                                                                                         opened, ends):
+    from job_apply import config
+
+    data = yaml.safe_load(config.profile_path().read_text(encoding="utf-8"))
+    data["preferences"] = {**(data.get("preferences") or {}), "job_kinds": [], **prefs}
+    config.profile_path().write_text(yaml.safe_dump(data), encoding="utf-8")
+    desk = _idle_desk(srv)
+
+    async def go():
+        async with _desk_page(desk, at="openings") as (page, calls):
+            await page.wait_for_function("document.getElementById('area-btn').textContent.includes('What and where: ')")
+            await page.click("#area-btn")
+            await page.wait_for_selector("#area[open]")
+            got = (await page.eval_on_selector("#area-hourly", "d => d.open"),
+                   await page.inner_text("#area-titles-note"))
+            await page.click("[data-act=area-close]")
+            return got
+
+    was_open, note = run(go())
+    assert was_open is opened and note.endswith(ends), (was_open, note)
+
+
 def test_what_and_where_opens_on_the_profiles_titles_and_places_and_cancel_saves_nothing(srv, job_apply_home):
     """What and where opens its window on what Find jobs searches now (the page's state: no call), and Cancel closes
     it with nothing saved or searched."""
@@ -529,14 +596,27 @@ def test_what_and_where_opens_on_the_profiles_titles_and_places_and_cancel_saves
             places = await page.locator("#area-places .chip").all_inner_texts()
             lists = await page.eval_on_selector_all("[data-area-list]",
                                                     "bs => bs.map((b) => [b.dataset.areaList, b.checked])")
+            # (the ten groups of hourly work wait under one closed line: Places stays in sight for a technician)
+            hourly = await page.eval_on_selector(
+                "#area-hourly", "d => [d.open, d.querySelectorAll('.ideas').length, d.parentElement.id,"
+                                " document.querySelectorAll('#area-title-ideas > .ideas').length]")
+            # opened or closed by the person, it stays so as the window redraws (an idea added)
+            kept = []
+            await page.click("#area-hourly > summary")
+            await page.click("#area-title-ideas > .ideas [data-value='Recruiter']")
+            kept.append(await page.eval_on_selector("#area-hourly", "d => d.open"))
+            await page.click("#area-hourly > summary")
+            await page.click("#area-title-ideas > .ideas [data-value='HR Assistant']")
+            kept.append(await page.eval_on_selector("#area-hourly", "d => d.open"))
             await page.fill("#area-title-new", "Help Desk Technician")  # (typed, then Cancel: not kept)
             await page.click("[data-act=area-close]")
             await page.wait_for_selector("#area[open]", state="detached")
             await page.wait_for_timeout(500)
-            return calls, titles, places, lists
+            return calls, titles, places, lists, hourly, kept
 
-    calls, titles, places, lists = run(go())
+    calls, titles, places, lists, hourly, kept = run(go())
     assert calls == [], calls
+    assert hourly == [False, 10, "area-title-ideas", 3] and kept == [True, False], (hourly, kept)
     assert [t.replace("×", "").strip() for t in titles] == area["titles"], titles
     assert [p.replace("×", "").strip() for p in places] == area["places"], places
     assert [name for name, on in lists if on] == area["lists"] and len(lists) == len(area["choices"]), lists

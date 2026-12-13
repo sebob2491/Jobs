@@ -1549,6 +1549,9 @@ def write_text_atomic(path: Path, text: str) -> None:
 
 QUESTION_BANK = PLUGIN_ROOT / "data" / "question_bank.yaml"
 HANDLED = PLUGIN_ROOT / "data" / "desk_handled.yaml"
+# The kinds of hourly work and their titles: shipped with the plugin only, never a pack member
+# (read from here, not through data_file)
+JOB_KINDS = PLUGIN_ROOT / "data" / "job_kinds.yaml"
 
 
 # The data files a list-updates pack may hold, and where it is kept under home() (datapack.py's: set here so this module
@@ -1673,6 +1676,78 @@ def handled_employers() -> set[str]:
     except (OSError, yaml.YAMLError, AttributeError):
         return set()
     return {str(n).strip().casefold() for n in names if n}
+
+
+_kinds_cache: dict[tuple[str, int, int], list[dict[str, Any]]] = {}
+_KIND_ID = re.compile(r"[a-z_]+")
+
+
+def job_kinds() -> list[dict[str, Any]]:
+    """The kinds of hourly work (data/job_kinds.yaml, the plugin's own file, never the list-updates pack's): each
+    {"id", "label", "titles", "also"}, in the file's order; `also` maps one of the kind's titles to the other ways a
+    posting writes it ("Janitor": ["Janitorial"]). An entry without a lowercase id, a label and a list of titles (all
+    text, at least one) is left out, as is a second one of an id; a title a kind says twice is there once; whatever
+    under `also` isn't text for one of the kind's titles is left out. A file that can't be read names none. Never
+    raises, and hands out copies."""
+    try:
+        stat = JOB_KINDS.stat()
+        key = (str(JOB_KINDS), stat.st_mtime_ns, stat.st_size)
+        kinds = _kinds_cache.get(key)
+        if kinds is None:
+            with JOB_KINDS.open(encoding="utf-8") as f:
+                entries = (yaml.safe_load(f) or {}).get("kinds") or []
+            kinds = []
+            for e in entries if isinstance(entries, list) else []:
+                if not isinstance(e, dict):
+                    continue
+                kid, label, titles = e.get("id"), e.get("label"), e.get("titles")
+                if not (isinstance(kid, str) and _KIND_ID.fullmatch(kid) and isinstance(label, str) and label.strip()
+                        and isinstance(titles, list) and titles
+                        and all(isinstance(t, str) and t.strip() for t in titles)):
+                    continue
+                if any(k["id"] == kid for k in kinds):
+                    continue
+                written: dict[str, str] = {}  # (each title once, as it's first written)
+                for t in titles:
+                    written.setdefault(t.strip().casefold(), t.strip())
+                also: dict[str, list[str]] = {}
+                given = e.get("also")
+                for of, ways in (given.items() if isinstance(given, dict) else ()):
+                    title = written.get(of.strip().casefold()) if isinstance(of, str) else None
+                    ways = [w.strip() for w in ([ways] if isinstance(ways, str) else ways if isinstance(ways, list)
+                                                else []) if isinstance(w, str) and w.strip()]
+                    if title:
+                        also.setdefault(title, []).extend(w for w in ways if w not in also.get(title, []))
+                kinds.append({"id": kid, "label": label.strip(), "titles": list(written.values()),
+                              "also": {t: w for t, w in also.items() if w}})
+            _kinds_cache.clear()
+            _kinds_cache[key] = kinds
+        return [{**k, "titles": list(k["titles"]), "also": {t: list(w) for t, w in k["also"].items()}} for k in kinds]
+    except (OSError, ValueError, yaml.YAMLError, AttributeError, TypeError):
+        return []
+
+
+def kind_titles(prof: Profile) -> list[str]:
+    """The job titles the kinds of hourly work a profile names add (preferences.job_kinds: kinds' ids, in any case,
+    with a space or a dash for the underscore, a lone one too): one title of each kind in turn, in the order the
+    person named the kinds, so the few titles a search sends cover each kind; none a kind before gave or the person's
+    own titles say already. None for a profile that names no kind."""
+    chosen = prof.get("preferences.job_kinds")
+    ids = [re.sub(r"[\s-]+", "_", c.strip().casefold())
+           for c in ([chosen] if isinstance(chosen, str) else chosen if isinstance(chosen, list) else [])
+           if isinstance(c, str)]
+    if not ids:
+        return []
+    by_id = {k["id"]: k["titles"] for k in job_kinds()}
+    rows = [by_id[i] for i in dict.fromkeys(ids) if i in by_id]
+    have = {str(t).strip().casefold() for t in listed(prof.get("preferences.titles"))}
+    out = []
+    for i in range(max(map(len, rows), default=0)):
+        for row in rows:
+            if i < len(row) and row[i].casefold() not in have:
+                have.add(row[i].casefold())
+                out.append(row[i])
+    return out
 
 
 def _bank_entries() -> list[dict[str, Any]]:

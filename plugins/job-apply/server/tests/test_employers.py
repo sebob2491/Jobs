@@ -479,6 +479,24 @@ def test_smartrecruiters_gives_its_name_from_its_first_posting(monkeypatch):
     assert done["added"]["name"] == "Boyd Gaming" and done["added"]["found"] == 1
 
 
+def test_the_check_search_looks_for_the_persons_kinds_of_work(monkeypatch, job_apply_home):
+    """Add an employer checks the site's search with what the person looks for: for one with kinds of hourly work
+    and no titles of their own, those kinds' titles, never the plugin's equipment roles (which a store's site has
+    none of, so a guessed site would be refused as unconfirmed: the review of 0.4.41)."""
+    config.profile_path().write_text("preferences:\n  titles: []\n  job_kinds: [store]\n", encoding="utf-8")
+    asked = []
+
+    async def try_search(company, titles, client):
+        asked.append(titles)
+        return 1
+
+    monkeypatch.setattr(employers, "try_search", try_search)
+    greenhouse(monkeypatch)
+    run(employers.add("https://boards.greenhouse.io/axon"))
+    assert asked == [["Cashier", "Sales Associate", "Store Associate", "Stocker", "Team Member",
+                      "Customer Service Associate", "Merchandiser"]], asked
+
+
 # ---------------------------------------------------------------- other systems
 
 
