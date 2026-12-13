@@ -93,7 +93,7 @@ EMPLOYER_SECONDS = 120  # one employer's searches, all its wordings, at most (th
 # and its openings are kept by all the person's titles here; its requests are paced, for a site answers a quick burst
 # with a security check (a Workday site did, after about 15 requests).
 HOURLY_LISTS = frozenset({"phoenix-hourly"})  # the lists whose employers are hourly (marked at load, not in a file)
-BY_PLACE = frozenset({"workday", "phenom"})  # the searches an hourly employer is asked once, by place
+BY_PLACE = frozenset({"workday", "phenom", "oracle"})  # the searches an hourly employer is asked once, by place
 HOURLY_FETCH = 400  # openings asked for by place
 HOURLY_SECONDS = 180  # an hourly employer's searches, at most (its requests are paced)
 SITE_PAUSE = 2.0  # seconds between the starts of an hourly employer's requests to one site
@@ -122,10 +122,14 @@ def is_hourly(company: dict[str, Any]) -> bool:
 
 def by_place(company: dict[str, Any], kind: str, terms: list[str]) -> bool:
     """Is this employer asked once, by place, with no title? An hourly one, on a site that does that, for a place the
-    site can be asked for: a Phenom site takes one state ("Phoenix" alone would be 400 openings from anywhere); a
-    Workday site says in its first answer whether it has a filter for the place (NoPlaceFilter when it has none)."""
+    site can be asked for: a Phenom site takes one state ("Phoenix" alone would be 400 openings from anywhere); an
+    Oracle site is asked for one state's value of its own places, so the place must name one state, no more; a
+    Workday or an Oracle site says in its first answer whether it has a filter for the place (NoPlaceFilter when it
+    has none)."""
     if not terms or kind not in BY_PLACE or not is_hourly(company):
         return False
+    if kind == "oracle":
+        return len(_area_states(terms)) == 1
     return kind != "phenom" or bool(_sf_state(terms))
 
 
@@ -2992,32 +2996,75 @@ async def _smartrecruiters(client: httpx.AsyncClient, cfg: Any, query: str, limi
 async def _oracle(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, terms: list[str]) -> list[Listing]:
     # The same request the career site's own search makes (copied from a live probe),
     # relevance-ranked; the keyword is ignored if the finder differs. It has no place
-    # filter here, so when the area is filtered afterwards more pages are read.
+    # filter here, so when the area is filtered afterwards more pages are read. An hourly employer asked once,
+    # by place (_ONCE) is the exception: the first answer lists the site's places (locationsFacet), and the
+    # state's is applied (selectedLocationsFacet), with no keyword. Each answer must then say that place is the one
+    # it applied (SelectedLocationsFacet): one that doesn't is never read (the newest openings of the whole country).
     host, site = cfg["host"], cfg["site"]
     keyword = query.replace('"', "").strip()
     facets = "%3B".join(["WORK_LOCATIONS", "WORKPLACE_TYPES", "TITLES", "CATEGORIES", "ORGANIZATIONS",
                          "POSTING_DATES", "FLEX_FIELDS", "LOCATIONS"])
     out: list[Listing] = []
-    if terms:
-        limit = max(limit, AREA_SCAN)
-    for offset in range(0, max(limit, 1), ORACLE_PAGE):  # a page at a time: Arizona's openings can be past the first
+    once = _ONCE.get()
+    place_id = ""
+
+    async def ask(offset: int, narrow: str) -> dict[str, Any]:
         at = f"offset={offset}," if offset else ""  # the first page as the career site asks for it
-        finder = (f"findReqs;siteNumber={site},facetsList={facets},limit={ORACLE_PAGE},{at}"
-                  f"keyword={quote(chr(34) + keyword + chr(34), safe='')},"
-                  f"sortBy={'RELEVANCY' if keyword else 'POSTING_DATES_DESC'}")
+        if once:  # (no keyword at all: the posting dates' order, the place's own facet)
+            rest = f"{narrow}sortBy=POSTING_DATES_DESC"
+        else:
+            rest = (f"keyword={quote(chr(34) + keyword + chr(34), safe='')},"
+                    f"sortBy={'RELEVANCY' if keyword else 'POSTING_DATES_DESC'}")
+        finder = f"findReqs;siteNumber={site},facetsList={facets},limit={ORACLE_PAGE},{at}{rest}"
         api = (f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true"
                "&expand=requisitionList.workLocation,requisitionList.otherWorkLocations,"
                "requisitionList.secondaryLocations,flexFieldsFacet.values,"
                f"requisitionList.requisitionFlexFields&finder={finder}")
         r = await _send(client, "GET", api, headers={"Accept": "application/json"})
         _raise_for(r, api)
-        answer = _json(r, api)
+        return _json(r, api)
+
+    if once:
+        place_id = _oracle_place_id((await ask(0, "")).get("items") or [], terms)
+        if not place_id:
+            raise NoPlaceFilter(f"{host} has no filter for {' or '.join(terms)}")
+    elif terms:
+        limit = max(limit, AREA_SCAN)
+    so_far = _SO_FAR.get() if once else None
+    for offset in range(0, max(limit, 1), ORACLE_PAGE):  # a page at a time: Arizona's openings can be past the first
+        answer = await ask(offset, f"selectedLocationsFacet={quote(place_id, safe='')}," if once else "")
+        if once and not any(isinstance(i, dict) and str(i.get("SelectedLocationsFacet") or "").strip() == place_id
+                            for i in answer.get("items") or []):
+            raise NoPlaceFilter(f"{host} didn't apply its filter for {' or '.join(terms)}")
         page = _oracle_listings(answer, host, site)
         out.extend(page)
+        if so_far is not None:
+            so_far.extend(page)
         total = next((i.get("TotalJobsCount") for i in answer.get("items") or [] if i.get("TotalJobsCount")), None)
         if len(page) < ORACLE_PAGE or total is not None and offset + ORACLE_PAGE >= int(total) or ONE_TRY.get():
             break
     return out[:limit]
+
+
+def _oracle_place_id(items: list[Any], terms: list[str]) -> str:
+    """The id of the site's own value for the one state the terms name ("AZ, United States": the state's code or
+    name and then the country, nothing else: never a town whose name holds the letters, nor Georgia the country), or
+    "" when the terms name no one state or the site's places (the first answer's locationsFacet) have no such
+    value."""
+    states = _area_states(terms)
+    if len(states) != 1:
+        return ""
+    code = next(iter(states))
+    wanted = {code.lower(), norm(US_STATES[code])}
+    for item in items:
+        for value in (item.get("locationsFacet") or []) if isinstance(item, dict) else []:
+            if not isinstance(value, dict) or not value.get("Id"):
+                continue
+            named = re.fullmatch(r"\s*([^,]+?)\s*,\s*united states(?: of america)?\s*",
+                                 str(value.get("Name") or ""), flags=re.I)
+            if named and norm(named.group(1)) in wanted:
+                return str(value["Id"]).strip()
+    return ""
 
 
 ORACLE_PAGE = 25  # the most Oracle's search answers at once
@@ -3336,9 +3383,9 @@ PACED: contextvars.ContextVar[bool] = contextvars.ContextVar("paced", default=Fa
 SITES_KEPT = 3600.0  # a site not asked for this long (seconds) is forgotten: it needs no wait
 _SITES: dict[str, float] = {}
 _WAITING: dict[str, int] = {}  # host -> the requests waiting their turn now
-# The one search by place of an hourly employer (its own task's): the searcher reads more pages, a Workday site with
-# no filter for the place says so (NoPlaceFilter), and each opening read is also put in _SO_FAR, so a search stopped
-# for time keeps what it had read (one search is one call: stopped, its own list is lost).
+# The one search by place of an hourly employer (its own task's): the searcher reads more pages, a Workday or an
+# Oracle site with no filter for the place says so (NoPlaceFilter), and each opening read is also put in _SO_FAR, so
+# a search stopped for time keeps what it had read (one search is one call: stopped, its own list is lost).
 _ONCE: contextvars.ContextVar[bool] = contextvars.ContextVar("once", default=False)
 _SO_FAR: contextvars.ContextVar[list[Listing] | None] = contextvars.ContextVar("so_far", default=None)
 

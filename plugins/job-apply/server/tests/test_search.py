@@ -7,7 +7,7 @@ import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 import pytest
@@ -4656,3 +4656,195 @@ def test_the_keep_holds_only_the_key_the_time_and_the_listings(wall, unpaced):
     assert "Hourly Co" not in key and "Wrangler" not in key
     assert {item["title"] for item in entry["listings"]} == set(KEPT_TITLES)
     assert all(set(item) == set(search_module.asdict(search_module.Listing("", "", ""))) for item in entry["listings"])
+
+
+# ---- an hourly Oracle employer: asked once, by the state's own place value
+
+HOURLY_ORACLE = {"name": "Hourly Oracle Co", "hourly": True,
+                 "search": {"oracle": {"host": "example.fa.us2.oraclecloud.com", "site": "CX_1"}}}
+ORDINARY_ORACLE = {"name": "Plain Oracle Co", "search": {"oracle": {"host": "plain.fa.us2.oraclecloud.com",
+                                                                    "site": "CX_1"}}}
+ORACLE_FACET = [{"Id": 300000000001, "Name": "United States", "TotalCount": 900},
+                {"Id": 300000000002, "Name": "Phoenix, AZ, United States", "TotalCount": 90},
+                {"Id": 300000000003, "Name": "CA, United States", "TotalCount": 200},
+                {"Id": 300000000004, "Name": "AZ, United States", "TotalCount": 620},
+                {"Id": 300000000005, "Name": "Mesa, AZ, United States", "TotalCount": 30}]
+ORACLE_AZ_ID = "300000000004"
+AZ_WHERE = "Chandler, AZ, United States"
+
+
+def hourly_oracle_answer(asked: list[str], titles: list[str], facet=ORACLE_FACET, total: int | None = None,
+                         where: str = "Chandler, AZ, United States", applies: bool = True):
+    """An Oracle site: the first answer lists its places (and an opening of its own, in the place: never one of the
+    answer's); with a place applied, its requisitions (all of `titles`, or `total` of them, 25 a page) and the place
+    it applied (SelectedLocationsFacet, as the real site says it); a site that doesn't apply the place (`applies`
+    off) answers that request with openings from anywhere and names no place."""
+    count = len(titles) if total is None else total
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        asked.append(re.search(r"finder=(.*)", url).group(1))  # type: ignore[union-attr]
+        m = re.search(r"offset=(\d+),", url)
+        start = int(m.group(1)) if m else 0
+        if "selectedLocationsFacet" not in url and "keyword=" not in url:  # (the first: no place, no title)
+            return httpx.Response(200, json={"items": [{"TotalJobsCount": 4000, "locationsFacet": facet,
+                                                        "requisitionList": [{"Id": "9", "Title": "Alpha Wrangler",
+                                                                             "PrimaryLocation": where}]}]})
+        placed = re.search(r"selectedLocationsFacet=([^,]*),", url)
+        if placed and not applies:
+            return httpx.Response(200, json={"items": [{"TotalJobsCount": 4000, "requisitionList": [
+                {"Id": str(5000 + n), "Title": "Alpha Wrangler", "PrimaryLocation": "Austin, TX, United States"}
+                for n in range(25)]}]})
+        reqs = [{"Id": str(1000 + n), "Title": titles[n % len(titles)], "PrimaryLocation": where,
+                 "PostedDate": "2026-12-01"} for n in range(start, min(start + 25, count))]
+        item: dict = {"TotalJobsCount": count, "requisitionList": reqs}
+        if placed:
+            item["SelectedLocationsFacet"] = unquote(placed.group(1))
+        return httpx.Response(200, json={"items": [item]})
+    return answer
+
+
+def test_an_hourly_oracle_employer_is_asked_once_by_the_states_place_and_kept_by_all_the_titles(unpaced):
+    asked: list[str] = []
+    titles = ["Epsilon Wrangler II", "Zeta Wrangler - Nights", "Alpha Wrangler", "Unrelated Clerk"]
+    out = run_companies(hourly_oracle_answer(asked, titles), [HOURLY_ORACLE], SIX)
+    assert not out["errors"]
+    assert len(asked) == 2 and "selectedLocationsFacet" not in asked[0]
+    assert f"limit=25,selectedLocationsFacet={ORACLE_AZ_ID},sortBy=POSTING_DATES_DESC" in asked[1]
+    assert not any("keyword" in a for a in asked)  # (no title asked for: not as a keyword, not as an empty one)
+    assert sorted(r["title"] for r in out["results"]) == ["Alpha Wrangler", "Epsilon Wrangler II",
+                                                          "Zeta Wrangler - Nights"]
+
+
+@pytest.mark.parametrize("location", ["AZ", "Phoenix, AZ", "Phoenix"])
+def test_an_hourly_oracle_employers_place_is_the_states_not_a_towns_or_the_countrys(location, unpaced):
+    asked: list[str] = []
+    run_companies(hourly_oracle_answer(asked, ["Alpha Wrangler"]), [HOURLY_ORACLE], SIX, location=location)
+    placed = [a for a in asked if "selectedLocationsFacet" in a]  # (a town of the place given: its state's value)
+    assert placed and all(f"selectedLocationsFacet={ORACLE_AZ_ID}," in a for a in placed)
+
+
+@pytest.mark.parametrize("facet, location, where", [
+    ([{"Id": 1, "Name": "CA, United States", "TotalCount": 5},
+      {"Id": 2, "Name": "Phoenix, AZ, United States"}], "AZ", AZ_WHERE),
+    ([{"Id": 1, "Name": "United States", "TotalCount": 5}], "AZ", AZ_WHERE),
+    ([{"Id": 1, "Name": "Arizona", "TotalCount": 5}, {"Id": 2, "Name": "AZ", "TotalCount": 5},
+      {"Id": 3, "Name": "AZ, US", "TotalCount": 5}], "AZ", AZ_WHERE),  # (not the state within the United States)
+    (None, "AZ", AZ_WHERE)])
+def test_an_hourly_oracle_site_with_no_value_for_the_place_is_searched_by_title_as_any_other(facet, location, where,
+                                                                                            unpaced):
+    asked: list[str] = []
+    out = run_companies(hourly_oracle_answer(asked, ["Alpha Wrangler"], facet=facet, where=where), [HOURLY_ORACLE],
+                        SIX, location=location)
+    assert not out["errors"] and [r["title"] for r in out["results"]] == ["Alpha Wrangler"]
+    assert "selectedLocationsFacet" not in "".join(asked[1:]) and "keyword=" not in asked[0]
+    assert all("keyword=%22" in a for a in asked[1:]) and len(asked) > 1
+
+
+def test_an_ordinary_oracle_employers_requests_are_as_they_were(unpaced):
+    asked: list[str] = []
+    out = run_companies(hourly_oracle_answer(asked, ["Alpha Wrangler"]), [ORDINARY_ORACLE], "Alpha Wrangler")
+    assert [r["title"] for r in out["results"]] == ["Alpha Wrangler"]
+    assert asked and all("selectedLocationsFacet" not in a and "keyword=%22Alpha%20Wrangler%22,sortBy=RELEVANCY" in a
+                         for a in asked)
+
+
+def test_an_hourly_oracle_employer_stops_at_the_openings_it_was_asked_for_and_at_the_total(monkeypatch, unpaced):
+    monkeypatch.setattr(search_module, "HOURLY_FETCH", 60)
+    asked: list[str] = []
+    run_companies(hourly_oracle_answer(asked, ["Alpha Wrangler"], total=500), [HOURLY_ORACLE], SIX, limit=10)
+    assert len(asked) == 1 + 3  # (the first, then three pages: 75 read for the 60 asked for)
+    assert "offset=50," in asked[-1] and not any("offset=75," in a for a in asked)
+    asked.clear()
+    other = {**HOURLY_ORACLE, "search": {"oracle": {"host": "other.fa.us2.oraclecloud.com", "site": "CX_1"}}}
+    run_companies(hourly_oracle_answer(asked, ["Alpha Wrangler"], total=50), [other], SIX, limit=10)  # (not kept)
+    assert len(asked) == 1 + 2 and "offset=25," in asked[-1]  # (two full pages: the total, 50, ends it, no third)
+
+
+def test_an_hourly_oracle_employers_requests_start_two_seconds_apart(clock):
+    asked: list[str] = []
+    starts: list[float] = []
+    inner = hourly_oracle_answer(asked, ["Alpha Wrangler"], total=60)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        starts.append(clock.now)
+        return inner(request)
+    out = run_companies(answer, [HOURLY_ORACLE], SIX, limit=100)
+    assert len(starts) == 1 + 3 and len(out["results"]) == 60
+    assert all(b - a >= search_module.SITE_PAUSE for a, b in zip(starts, starts[1:])), starts
+
+
+def test_a_second_search_of_an_hourly_oracle_employer_asks_the_site_nothing(wall, unpaced):
+    asked: list[str] = []
+    inner = hourly_oracle_answer(asked, ["Alpha Wrangler", "Zeta Wrangler"])
+    first = run_kept(inner, companies=(HOURLY_ORACLE,))
+    sent = len(asked)
+    assert sent == 2 and first["results"]
+    wall.now += 3600
+    again = run_kept(inner, companies=(HOURLY_ORACLE,))
+    assert len(asked) == sent and again == first
+
+
+def test_an_hourly_oracle_employer_stopped_for_time_keeps_the_openings_read_by_then(monkeypatch, unpaced):
+    monkeypatch.setattr(search_module, "HOURLY_SECONDS", 0.4)
+    inner = hourly_oracle_answer([], ["Alpha Wrangler"], total=60)
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        if "offset=25," in str(request.url):
+            await asyncio.sleep(30)  # (the second page never comes)
+        return inner(request)
+    out = run_companies(answer, [HOURLY_ORACLE], SIX, limit=100)
+    assert len(out["results"]) == 25
+    assert out["errors"] == {"Hourly Oracle Co": "its searches took over 0.4 s, so they were stopped; the results "
+                                                 "found by then are listed"}
+
+
+def test_an_hourly_oracle_site_that_does_not_apply_the_place_is_searched_by_title(wall, unpaced):
+    """Nothing said a site had applied the place it was asked for (the review of the Oracle search by place): one that
+    ignores it answered with the newest openings of the whole country, 400 of them read, none in the place, no
+    search by title after, and that empty answer kept six hours. The answer says which place it applied
+    (SelectedLocationsFacet); one that doesn't say the place asked for is searched by title, and nothing is kept."""
+    asked: list[str] = []
+    inner = hourly_oracle_answer(asked, ["Alpha Wrangler"], applies=False)
+    out = run_kept(inner, companies=(HOURLY_ORACLE,))
+    assert not out["errors"] and [r["title"] for r in out["results"]] == ["Alpha Wrangler"]
+    assert [("selectedLocationsFacet" in a, "keyword=" in a) for a in asked[:3]] == [(False, False), (True, False),
+                                                                                     (False, True)]
+    assert sum("selectedLocationsFacet" in a for a in asked) == 1  # (one page of it, not sixteen)
+    sent = len(asked)
+    run_kept(inner, companies=(HOURLY_ORACLE,))
+    assert len(asked) == 2 * sent  # (not kept: asked again)
+
+
+@pytest.mark.parametrize("location", ["AZ, NV", "Springfield", "Remote"])
+def test_an_hourly_oracle_employer_given_no_one_state_is_searched_by_title_with_no_request_more(location, unpaced):
+    """A place that names two states, or none, has no one value among the site's places: searched by title as any
+    other, without the first request that only reads the places (it would be one request for nothing)."""
+    asked: list[str] = []
+    run_companies(hourly_oracle_answer(asked, ["Alpha Wrangler"]), [HOURLY_ORACLE], SIX, location=location)
+    assert asked and all("keyword=%22" in a and "selectedLocationsFacet" not in a for a in asked)
+
+
+def test_an_hourly_oracle_employers_state_is_the_one_in_the_united_states_and_its_id_goes_in_whole(unpaced):
+    """Georgia the country, listed before Georgia the state, was taken for it; and a site's id was written into the
+    request as it came (an id holding a comma would have been read as another part of the request)."""
+    asked: list[str] = []
+    facet = [{"Id": 1, "Name": "Georgia", "TotalCount": 9}, {"Id": "2,x=y", "Name": "GA, United States"}]
+    out = run_companies(hourly_oracle_answer(asked, ["Alpha Wrangler"], facet=facet,
+                                             where="Atlanta, GA, United States"), [HOURLY_ORACLE], SIX,
+                        location="GA")
+    assert "selectedLocationsFacet=2%2Cx%3Dy,sortBy=" in asked[1] and len(asked) == 2
+    assert [r["title"] for r in out["results"]] == ["Alpha Wrangler"]
+
+
+def test_an_hourly_oracle_employer_searched_by_title_after_all_is_still_paced(clock):
+    asked: list[str] = []
+    starts: list[float] = []
+    inner = hourly_oracle_answer(asked, ["Alpha Wrangler"], facet=None)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        starts.append(clock.now)
+        return inner(request)
+    run_companies(answer, [HOURLY_ORACLE], SIX)
+    assert len(starts) > 2 and "keyword=" in asked[-1]
+    assert all(b - a >= search_module.SITE_PAUSE for a, b in zip(starts, starts[1:])), starts
