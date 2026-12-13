@@ -751,6 +751,29 @@ def test_each_jobs_currently_work_here_box_is_its_own(srv):
                              "document.getElementById('cw-2').checked]")) == [True, False]
 
 
+def test_date_parts_keep_their_blocks_name_past_a_current_value_group(srv):
+    """Workday's My Experience (live, Dec 2026): a group around a date's parts is named "current value is MM/YYYY",
+    and the form reader took that for the box's section, so nothing tied the From and To boxes to the job and the desk
+    asked for dates the profile has. Written both ways Workday could (the wrapper labelled by it; an inner group
+    named by it), the page reads the same sections as the plain one, and the work dates are filled."""
+    def read_page(query):
+        run(srv.browser.goto(fixture_url("site/workday-my-experience.html") + query))
+        run(srv.add_entries("work"))
+        run(srv.add_entries("education"))
+        fields = run(srv.inspect_form(include_dropdown_options=False))["fields"]
+        sections = [(f["label"], f.get("sublabel"), f.get("section")) for f in fields
+                    if f.get("sublabel") in ("Month", "Year")]
+        run(srv.autofill())
+        page = run(srv.browser.page())
+        values = run(page.evaluate("() => [...document.querySelectorAll('[role=spinbutton]')].map((e) => e.value)"))
+        return sections, values
+
+    plain, plain_values = read_page("")
+    assert plain and all(section for _, _, section in plain), plain
+    assert sum(1 for v in plain_values if v) >= 4, plain_values  # (the work dates, from the profile)
+    assert read_page("?valuegroup") == (plain, plain_values)
+
+
 @pytest.mark.slow
 def test_a_covered_add_button_is_left_and_said(srv):
     """Nikon's UKG Pro (live, Oct 2026): after "Add Experience", the press of "Add Education" timed out

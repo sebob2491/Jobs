@@ -41,8 +41,8 @@ from .recommend import avoided_title
 from .render import KINDS, NAMES, PAGES, references_markdown, render_pdf, to_html
 from .search import (ICIMS_FRAME, companies_path, eightfold_page_url, employer_lists, every_employer,
                      icims_search, icims_state, infor_search, keep_listings, load_companies, location_terms,
-                     parse_eightfold, paycom_search, rmk_search, search_companies, set_search_area, sfclassic_search,
-                     sitecore_search, ukg_search, wordings_for)
+                     parse_eightfold, paycom_search, places_read_once, rmk_search, search_companies, set_search_area,
+                     sfclassic_search, sitecore_search, ukg_search, wordings_for)
 from .search import search_area as search_area_now
 from .tracker import APPLICATION_STATUSES, Tracker, standing
 
@@ -631,27 +631,29 @@ async def search_company_jobs(
         name, cfg = item["company"], item["config"]
         found, failures = [], []
         wordings = wordings_for(item["kind"], query)
-        for wording in wordings:
-            try:
-                if item["kind"] == "icims":
-                    await icims_search(functools.partial(browser.frames_html, inner=ICIMS_FRAME), cfg, wording,
-                                       found, icims_state(location_terms(location)))
-                elif item["kind"] == "paycom":
-                    await paycom_search(browser.capture_json, cfg, wording, found)
-                elif item["kind"] == "ukg":
-                    await ukg_search(browser.capture_json, cfg, wording, found)
-                elif item["kind"] == "rmk":
-                    await rmk_search(browser.capture_json, cfg, wording, found)
-                elif item["kind"] == "sfclassic":
-                    await sfclassic_search(browser.listing_pages, cfg, wording, found)
-                elif item["kind"] == "infor":
-                    await infor_search(browser.capture_json, cfg, wording, found)
-                else:
-                    await sitecore_search(browser.capture_json, cfg, wording, found)
-            except SiteDown as e:  # the board itself is down: said plainly
-                failures.append(str(e))
-            except Exception as e:  # one wording failing keeps the others' results
-                failures.append(f"browser search: {type(e).__name__}: {str(e).splitlines()[0][:150] if str(e) else ''}")
+        with places_read_once():  # (a posting read for one wording isn't requested again for the next)
+            for wording in wordings:
+                try:
+                    if item["kind"] == "icims":
+                        await icims_search(functools.partial(browser.frames_html, inner=ICIMS_FRAME), cfg, wording,
+                                           found, icims_state(location_terms(location)))
+                    elif item["kind"] == "paycom":
+                        await paycom_search(browser.capture_json, cfg, wording, found)
+                    elif item["kind"] == "ukg":
+                        await ukg_search(browser.capture_json, cfg, wording, found)
+                    elif item["kind"] == "rmk":
+                        await rmk_search(browser.capture_json, cfg, wording, found)
+                    elif item["kind"] == "sfclassic":
+                        await sfclassic_search(browser.listing_pages, cfg, wording, found)
+                    elif item["kind"] == "infor":
+                        await infor_search(browser.capture_json, cfg, wording, found)
+                    else:
+                        await sitecore_search(browser.capture_json, cfg, wording, found)
+                except SiteDown as e:  # the board itself is down: said plainly
+                    failures.append(str(e))
+                except Exception as e:  # one wording failing keeps the others' results
+                    why = str(e).splitlines()[0][:150] if str(e) else ""
+                    failures.append(f"browser search: {type(e).__name__}: {why}")
         if failures:
             out["errors"][name] = failures[0] + (
                 f" ({len(failures)} of {len(wordings)} searches failed)" if found else "")

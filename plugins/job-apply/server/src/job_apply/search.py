@@ -59,7 +59,7 @@ import math
 import re
 import time
 import unicodedata
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator, Collection, Iterator
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -2592,9 +2592,17 @@ async def rmk_search(capture: Callable[..., Awaitable[Any]], cfg: Any, query: st
         total = data.get("totalJobs") if isinstance(data, dict) else None
         if (page + 1) * RMK_PAGE >= total if isinstance(total, int) else len(batch) < RMK_PAGE:
             break
-    known = {x.url: x.location for x in found if x.location}  # read for an earlier wording
-    for listing in mine:
-        listing.location = listing.location or known.get(listing.url, "")
+    earlier: dict[str, Listing] = {}  # the listings an earlier wording of this search made, by address
+    for x in found:
+        if x.url not in earlier or (x.location and not earlier[x.url].location):
+            earlier[x.url] = x
+    for listing in mine:  # (what an earlier wording's read showed: its place and where it's done)
+        before = earlier.get(listing.url)
+        if before is None:
+            continue
+        listing.location = listing.location or before.location
+        if not listing.workplace and before.workplace:
+            listing.workplace, listing.workplace_source = before.workplace, before.workplace_source
     await rmk_places(mine, read)
     found.extend(mine)
 
@@ -2619,6 +2627,7 @@ async def _within(coro: Awaitable[None], seconds: float) -> bool:
 
 
 RMK_PLACE_PAGES = 30  # postings read for their place, per search
+_RMK_TRIED = "rmk:"  # in _PLACES_READ, before a posting's address: its page was requested (whatever it showed)
 
 
 def _plain_client() -> httpx.AsyncClient:
@@ -2647,13 +2656,34 @@ async def _reader(read: Callable[[str], Awaitable[str]] | None) -> AsyncIterator
         yield lambda url: read_page(url, client)
 
 
+@contextlib.contextmanager
+def places_read_once() -> Iterator[None]:
+    """While this is open, the postings read for their place are remembered (_PLACES_READ), so each is requested
+    once whatever the wording that finds it again. search_companies opens its own; the search tool opens this
+    around the wordings it runs in the browser for one employer, which search_companies hands back unrun."""
+    token = _PLACES_READ.set({})
+    try:
+        yield
+    finally:
+        _PLACES_READ.reset(token)
+
+
 async def rmk_places(listings: list[Listing], read: Callable[[str], Awaitable[str]] | None = None) -> None:
     """Fill in the place of each listing that has none from its posting, whose header names
-    the city and state ("Field Service Engineer · Service · Phoenix AZ · United States")."""
+    the city and state ("Field Service Engineer · Service · Phoenix AZ · United States").
+    Within one employer's search (places_read_once) a posting is requested once, whatever the
+    wording that finds it again: one that showed no place, or couldn't be read, isn't tried again
+    (live, Dec 2026: 83 requests for one employer's few postings). One past the cap, never tried,
+    still is."""
     sem = asyncio.Semaphore(4)
-    todo = [x for x in listings if not x.location][:RMK_PLACE_PAGES]
+    tried = _PLACES_READ.get()  # tried for an earlier wording of this search, if any (else: not known)
+    todo = [x for x in listings if not x.location and (tried is None or _RMK_TRIED + x.url not in tried)]
+    todo = todo[:RMK_PLACE_PAGES]
     if not todo:
         return
+    if tried is not None:
+        for x in todo:
+            tried[_RMK_TRIED + x.url] = []
 
     async def one(listing: Listing, read: Callable[[str], Awaitable[str]]) -> None:
         async with sem:

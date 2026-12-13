@@ -5480,6 +5480,18 @@ def test_the_test_identity_agrees_to_the_notices_a_persons_desk_leaves_to_them()
                                               "Terms By continuing you submit your application and agree", True)
 
 
+def test_the_hourly_oracle_employers_codes_are_read_from_their_own_senders(job_apply_home):
+    """The live check's probe of Dec 13: Safeway's and Macy's Oracle sites mailed their "Confirm your identity" code
+    from the employer's own domain (albertsons.com; macysandbloomingdalesjobs.com), which the hourly list didn't
+    name, so the desk waited out a code the inbox had. Each is read for that employer's job alone."""
+    safeway = pipeline._employer_mail_domains("Safeway (Albertsons)", {"eofd.fa.us6.oraclecloud.com"})
+    macys = pipeline._employer_mail_domains("Macy's", {"ebwh.fa.us2.oraclecloud.com"})
+    assert "albertsons.com" in safeway and "macysandbloomingdalesjobs.com" not in safeway
+    assert "macysandbloomingdalesjobs.com" in macys and "albertsons.com" not in macys
+    assert not {"albertsons.com", "macysandbloomingdalesjobs.com"} \
+        & pipeline._employer_mail_domains("Marriott", {"ejwl.fa.us2.oraclecloud.com"})
+
+
 def test_an_employers_mail_domains_are_only_its_own(job_apply_home):
     """The review of 0.3.137: a site several employers on the lists search (Nikon's, UCT's and Desert Financial's UKG
     Pro, recruiting2.ultipro.com) names none of them, so another employer's job there never reads a credit union's mail;

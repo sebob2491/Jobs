@@ -1320,6 +1320,131 @@ def test_edwards_postings_without_a_state_are_read_for_their_place():
     assert len(reads) == 6  # only the two still unknown are tried again
 
 
+def test_the_search_tool_reads_a_successfactors_posting_once_whatever_the_wording(srv, monkeypatch):
+    """The review of 0.4.53: the search tool runs this search in the browser itself, after search_companies has
+    ended, so what was read for one wording must be remembered there (places_read_once), not only inside a
+    search_companies run. Two wordings find the same three postings; none shows a place, one can't be read."""
+    jobs = [(1, "Field Service Engineer"), (2, "Customer Service Engineer"), (3, "Service Engineer II")]
+    reads = []
+
+    async def fake_capture(url, url_part, timeout=25000, want=None, rewrite=None, rewrite_url=None):
+        rewrite(json.loads(json.dumps(RMK_PAGE_BODY)))
+        return {"totalJobs": len(jobs), "jobSearchResult": [rmk_job(i, t, t.replace(" ", "-")) for i, t in jobs]}
+
+    async def read_page(url, client=None):
+        reads.append(url)
+        if "/3-" in url:
+            raise httpx.ConnectError("unreachable")
+        return edwards_posting("Field Service Engineer", "Service", "United States", "On-Site")  # no city
+
+    monkeypatch.setattr(srv.browser, "capture_json", fake_capture)
+    monkeypatch.setattr(search_module, "read_page", read_page)
+    monkeypatch.setattr(srv, "load_companies", lambda: [
+        {"name": "Example Vacuum", "search": {"rmk": {"url": "https://jobs.example.com/search/?q="}}}])
+    out = asyncio.run(srv.search_company_jobs("field service | service engineer", companies=["Example Vacuum"]))
+    assert len(out["results"]) == 3 and "needs_browser" not in out
+    assert sorted(reads) == sorted(set(reads)) and len(reads) == 3, reads
+    assert search_module._PLACES_READ.get() is None  # (forgotten once the employer's search ends)
+
+
+def _rmk_wordings(jobs, reads, read_of, *, tracked):
+    """Two wordings of one search finding `jobs` (id, title) again: (the listings, the reads made)."""
+    import job_apply.search as search_mod
+    from job_apply.search import Listing, rmk_search
+
+    async def read(url):
+        reads.append(url)
+        return await read_of(url.rsplit("/", 1)[-1].split("-")[0])
+
+    async def capture(url, url_part, timeout=25000, want=None, rewrite=None):
+        rewrite(json.loads(json.dumps(RMK_PAGE_BODY)))
+        return {"totalJobs": len(jobs), "jobSearchResult": [rmk_job(i, t, t.replace(" ", "-")) for i, t in jobs]}
+
+    found: list[Listing] = []
+    site = {"url": "https://jobs.example.com/search/?q="}
+    token = search_mod._PLACES_READ.set({} if tracked else None)  # (as a run of the search sets it, or a direct call)
+    try:
+        asyncio.run(rmk_search(capture, site, "field service", found, read=read))
+        asyncio.run(rmk_search(capture, site, "service engineer", found, read=read))
+    finally:
+        search_mod._PLACES_READ.reset(token)
+    return found
+
+
+def test_a_successfactors_posting_is_requested_once_a_search_whatever_the_wording():
+    """A posting that showed no place, or couldn't be read, isn't read again for the next wording that
+    finds it (live, Oct 2026: 83 requests for one employer, the same postings 3 or 4 times)."""
+    reads = []
+
+    async def read_of(job_id):
+        if job_id == "3":
+            raise httpx.ConnectError("unreachable")
+        return edwards_posting("Field Service Engineer", "Service", "United States", "On-Site")  # no city
+
+    jobs = [("1", "Field Service Engineer"), ("2", "Service Engineer"), ("3", "Field Engineer")]
+    found = _rmk_wordings(jobs, reads, read_of, tracked=True)
+    assert len(found) == 6 and len(reads) == 3 and len(set(reads)) == 3
+    assert {x.location for x in found} == {""}
+
+
+def test_a_successfactors_posting_read_for_one_wording_gives_its_place_and_workplace_to_the_next():
+    reads = []
+
+    async def read_of(job_id):
+        return edwards_posting("Field Service Engineer", "Service", "", "Phoenix AZ", "United States", "On-Site")
+
+    for tracked in (True, False):
+        reads.clear()
+        found = _rmk_wordings([("171942", "Field Service Engineer")], reads, read_of, tracked=tracked)
+        assert len(reads) == 1  # (known from what the first wording found, set or not)
+        assert [(x.location, x.workplace, x.workplace_source) for x in found] == [
+            ("Phoenix, AZ", "onsite", "structured")] * 2
+
+
+def test_a_successfactors_posting_the_first_wording_did_not_find_is_read_for_the_second():
+    import job_apply.search as search_mod
+    from job_apply.search import Listing, rmk_search
+
+    reads = []
+
+    async def read(url):
+        reads.append(url)
+        return edwards_posting("Field Service Engineer", "Service", "", "Phoenix AZ", "United States", "On-Site")
+
+    answers = iter([[("1", "Field Service Engineer")], [("1", "Field Service Engineer"), ("2", "Service Engineer")]])
+
+    async def capture(url, url_part, timeout=25000, want=None, rewrite=None):
+        rewrite(json.loads(json.dumps(RMK_PAGE_BODY)))
+        jobs = next(answers)
+        return {"totalJobs": len(jobs), "jobSearchResult": [rmk_job(i, t, t.replace(" ", "-")) for i, t in jobs]}
+
+    found: list[Listing] = []
+    site = {"url": "https://jobs.example.com/search/?q="}
+    token = search_mod._PLACES_READ.set({})
+    try:
+        asyncio.run(rmk_search(capture, site, "field service", found, read=read))
+        asyncio.run(rmk_search(capture, site, "service engineer", found, read=read))
+    finally:
+        search_mod._PLACES_READ.reset(token)
+    assert [u.rsplit("/", 1)[-1] for u in reads] == ["1-en_US", "2-en_US"]
+    assert [x.location for x in found] == ["Phoenix, AZ"] * 3
+
+
+def test_a_successfactors_posting_past_the_read_cap_is_read_by_a_later_wording(monkeypatch):
+    import job_apply.search as search_mod
+
+    monkeypatch.setattr(search_mod, "RMK_PLACE_PAGES", 1)
+    reads = []
+
+    async def read_of(job_id):
+        return edwards_posting("Field Service Engineer", "Service", "", "Phoenix AZ", "United States")
+
+    jobs = [("1", "Field Service Engineer"), ("2", "Service Engineer")]
+    found = _rmk_wordings(jobs, reads, read_of, tracked=True)
+    assert sorted(u.rsplit("/", 1)[-1] for u in reads) == ["1-en_US", "2-en_US"]  # the cap held each wording to one
+    assert [x.location for x in found if x.external_id == "2"] == ["", "Phoenix, AZ"]
+
+
 # Qorvo's search pages (SuccessFactors), as the live site drew them in Oct 2026
 SF_ROW = """<tr class="data-row"> <td class="colTitle" headers="hdrTitle"> <span class="jobTitle hidden-phone">
  <a class="jobTitle-link" href="{href}">{title}</a> </span> <div class="jobdetail-phone visible-phone">
