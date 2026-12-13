@@ -23,7 +23,7 @@ from .autofill import _PARTIAL_STUDY, _availability_grid, degree_key, entry_date
 from .config import Profile, kind_titles, listed
 from .outcomes import DIMENSIONS, TEST_HITS, TEST_MIN, Learned, Tally
 from .postings import QUESTIONS_HEADING, Posting, fetch_posting
-from .search import (DEFAULT_TITLES, MAX_ALTERNATIVES, US_STATES, avoided_title, location_matches, location_terms,
+from .search import (DEFAULT_TITLES, US_STATES, avoided_title, location_matches, location_terms,
                      target_hit, title_words)
 
 RECOMMEND_AT = 60  # scores from here up are preselected in the Job Desk
@@ -489,7 +489,8 @@ AVOID_POINTS = 25
 
 
 def target_query(prof: Profile) -> str:
-    return " | ".join(target_titles(prof)[:MAX_ALTERNATIVES])
+    # every title (an hourly employer's openings are kept by all of them); alternatives() sends ordinary employers four
+    return " | ".join(target_titles(prof))
 
 
 def target_location(prof: Profile) -> str | None:

@@ -3855,3 +3855,340 @@ def test_the_las_vegas_employers_left_without_a_search_say_what_was_found():
     assert "Dayforce" in said["PlayStudios"] and "403" in said["PlayStudios"]
     assert "sign-in" in said["Insight Global (contract jobs)"]
     assert "can't be narrowed" not in said["Zappos"] and "isn't a system" not in said["PlayStudios"]
+
+
+# ------------------------------------------------- an hourly employer: once, by place, paced (the phoenix-hourly list)
+
+SIX = ("Alpha Wrangler | Beta Wrangler | Gamma Wrangler | Delta Wrangler | Epsilon Wrangler | Zeta Wrangler"
+       " | Server")
+HOURLY_WD = {"name": "Hourly Co", "hourly": True,
+             "search": {"workday": "https://hourlyco.wd1.myworkdayjobs.com/External"}}
+ORDINARY_WD = {"name": "Plain Co", "search": {"workday": "https://plainco.wd1.myworkdayjobs.com/External"}}
+
+
+def hourly_workday_answer(asked: list[dict], titles: list[str], where: str = "Chandler, AZ"):
+    """A Workday site with one page of openings in Chandler (no "N Locations": no place pages)."""
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        asked.append(body)
+        out = {"jobPostings": [{"title": t, "externalPath": f"/job/X/R{i}", "locationsText": where,
+                                "bulletFields": [f"R{i}"]} for i, t in enumerate(titles)],
+               "total": len(titles)}
+        if body["offset"] == 0 and not body["appliedFacets"]:
+            out["facets"] = WD_FACETS
+        return httpx.Response(200, json=out)
+    return answer
+
+
+def run_companies(answer, companies, query, location="AZ", limit=20, strict=()):
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            return await search_companies(query, location=location, client=client, companies=companies, limit=limit,
+                                          strict_titles=strict)
+    return asyncio.run(go())
+
+
+def test_an_hourly_workday_employer_is_asked_once_by_place_and_kept_by_all_the_titles():
+    asked: list[dict] = []
+    titles = ["Epsilon Wrangler II", "Zeta Wrangler - Nights", "Alpha Wrangler", "Unrelated Clerk",
+              "Windows Server Administrator", "Server - Restaurant", "Server Technician"]
+    out = run_companies(hourly_workday_answer(asked, titles), [HOURLY_WD], SIX, strict={"server"})
+    # one request series, no title, the place filter applied (the unfiltered first page reads the facets)
+    assert [(b["searchText"], b["appliedFacets"]) for b in asked] == [("", {}), ("", {"locations": ["loc-chandler"]})]
+    assert not out["errors"]
+    # the 5th and 6th titles keep theirs; none of the titles, and a kind's title ("Server") read loosely, are dropped
+    assert sorted(r["title"] for r in out["results"]) == [
+        "Alpha Wrangler", "Epsilon Wrangler II", "Server - Restaurant", "Zeta Wrangler - Nights"]
+
+
+def test_an_ordinary_workday_employer_is_asked_for_each_of_the_first_four_titles_as_before():
+    asked: list[dict] = []
+    out = run_companies(hourly_workday_answer(asked, ["Alpha Wrangler", "Zeta Wrangler"]), [ORDINARY_WD], SIX)
+    expected = []
+    for alt in ["Alpha Wrangler", "Beta Wrangler", "Gamma Wrangler", "Delta Wrangler"]:
+        expected += [(alt, {}), (alt, {"locations": ["loc-chandler"]})]
+    assert [(b["searchText"], b["appliedFacets"]) for b in asked] == expected
+    assert len(asked) == 8 and len(out["results"]) == 2  # (nothing is filtered here; only four are asked for)
+
+
+def test_an_hourly_employer_with_no_place_given_is_searched_as_any_other():
+    asked: list[dict] = []
+    run_companies(hourly_workday_answer(asked, ["Alpha Wrangler"]), [HOURLY_WD], SIX, location=None)
+    assert [b["searchText"] for b in asked] == ["Alpha Wrangler", "Beta Wrangler", "Gamma Wrangler", "Delta Wrangler"]
+
+
+def test_an_hourly_employer_on_a_system_not_asked_by_place_is_searched_as_any_other():
+    asked: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        return httpx.Response(200, json={"jobs": []})
+    run_companies(answer, [{"name": "GH Hourly", "hourly": True, "search": {"greenhouse": "ghhourly"}}], SIX)
+    assert asked == ["https://boards-api.greenhouse.io/v1/boards/ghhourly/jobs"]
+
+
+def test_an_hourly_phenom_employer_is_read_by_state_with_no_keywords_over_more_pages(monkeypatch):
+    monkeypatch.setattr(search_module, "PHENOM_PAGE", 2)
+    asked: list[dict] = []
+    names = [f"{w} Wrangler" for w in ("Alpha", "Beta", "Gamma", "Delta", "Epsilon", "Zeta")] + ["Unrelated Clerk"] * 6
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        asked.append(body)
+        jobs = [{"jobId": f"J{i}", "reqId": f"J{i}", "title": names[i], "location": "Tempe, Arizona, United States"}
+                for i in range(body["from"], min(body["from"] + 2, len(names)))]
+        return httpx.Response(200, json={"refineSearch": {"status": 200, "totalHits": len(names),
+                                                          "data": {"jobs": jobs}}})
+    company = {"name": "Hourly Phenom", "hourly": True, "search": {"phenom": {"host": "careers.example.com"}}}
+    out = run_companies(answer, [company], SIX)
+    assert len(asked) == 6  # (twelve openings, two a page: more than the four pages an ordinary search reads)
+    assert {(a["keywords"], str(a["selected_fields"])) for a in asked} == {("", "{'state': ['Arizona']}")}
+    assert sorted(r["title"] for r in out["results"]) == [f"{w} Wrangler" for w in (
+        "Alpha", "Beta", "Delta", "Epsilon", "Gamma", "Zeta")]
+    asked.clear()  # an ordinary one reads four pages of a long list at most, as before
+    run_companies(answer, [{**company, "hourly": False}], "Alpha Wrangler")
+    assert len(asked) == 4 and {a["keywords"] for a in asked} == {"Alpha Wrangler"}
+
+
+def test_a_kind_title_is_matched_strictly_and_a_title_of_the_person_as_title_matches():
+    from job_apply.search import title_in_query
+
+    kinds = {"server", "cashier", "stocker"}  # (the titles the desk added for the kinds the person chose)
+    assert title_in_query("Server - Restaurant", "Cashier | Server", kinds)
+    assert not title_in_query("Windows Server Administrator", "Cashier | Server", kinds)
+    assert title_in_query("Windows Server Administrator", "Cashier | Windows Server", kinds)  # (not a kind's title)
+    assert not title_in_query("Anything", "", kinds)
+    # a title the person wrote themselves is read as scoring reads it (target_hit), a kind's own word or not
+    assert title_in_query("Cashier Supervisor", "Cashier | Server") and title_in_query("Server Technician", "Server")
+    assert not title_in_query("Cashier Supervisor", "Cashier | Server", kinds)
+    # a kind's other spelling counts for the kind's title alone ("Stock Associate" is scored as no title of theirs)
+    assert title_in_query("Stock Associate", "Stocker", kinds) and not title_in_query("Stock Associate", "Stocker")
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """A clock the searches' sleeps move, and not slept: [now, the sleeps]."""
+    state = SimpleNamespace(now=0.0, sleeps=[])
+    real = asyncio.sleep
+
+    async def sleep(seconds, *a, **kw):
+        state.sleeps.append(seconds)
+        state.now += seconds
+        await real(0)
+    monkeypatch.setattr(search_module.asyncio, "sleep", sleep)
+    monkeypatch.setattr(search_module, "_now", lambda: state.now)
+    monkeypatch.setattr(search_module, "RETRY_DELAY", 0)
+    return state
+
+
+def posting_pages(starts: list[tuple[str, float]], clock, count: int):
+    """A Workday site whose openings are all "N Locations", so each place is read by its own call."""
+    def answer(request: httpx.Request) -> httpx.Response:
+        starts.append((request.url.host, clock.now))
+        if request.method == "GET":
+            return httpx.Response(200, json={"jobPostingInfo": {"location": "Chandler, AZ"}})
+        body = json.loads(request.content)
+        out = {"jobPostings": [{"title": f"Alpha Wrangler {i}", "externalPath": f"/job/X/R{i}",
+                                "locationsText": "2 Locations"} for i in range(count)], "total": count}
+        if not body["appliedFacets"] and body["offset"] == 0:
+            out["facets"] = WD_FACETS
+        return httpx.Response(200, json=out)
+    return answer
+
+
+def test_an_hourly_employers_requests_to_one_site_start_two_seconds_apart_even_place_reads(clock):
+    starts: list[tuple[str, float]] = []
+    out = run_companies(posting_pages(starts, clock, 6), [HOURLY_WD], SIX)
+    assert len(starts) == 2 + 6 and len(out["results"]) == 6  # (both searches, then each place by its own call)
+    times = [t for _, t in starts]
+    assert all(b - a >= search_module.SITE_PAUSE for a, b in zip(times, times[1:])), times
+
+
+def test_two_sites_dont_delay_each_other_and_an_ordinary_employer_is_never_delayed(clock):
+    starts: list[tuple[str, float]] = []
+    other = {**HOURLY_WD, "name": "Other Hourly", "search": {"workday": "https://otherco.wd1.myworkdayjobs.com/E"}}
+    run_companies(posting_pages(starts, clock, 2), [HOURLY_WD, other], SIX)
+    for host in ("hourlyco.wd1.myworkdayjobs.com", "otherco.wd1.myworkdayjobs.com"):
+        times = [t for h, t in starts if h == host]
+        assert len(times) == 4
+        assert all(b - a >= search_module.SITE_PAUSE for a, b in zip(times, times[1:]))
+    # (the clock is shared: each site waited only for its own last request, never for the other's)
+    assert max(clock.sleeps) <= search_module.SITE_PAUSE and len(clock.sleeps) <= 6
+    starts.clear()
+    clock.sleeps.clear()
+    run_companies(posting_pages(starts, clock, 3), [ORDINARY_WD], "Alpha Wrangler")
+    assert len(starts) == 5 and len({t for _, t in starts}) == 1 and clock.sleeps == []  # (all at once, no sleep)
+
+
+@pytest.mark.parametrize("status", [403, 429])
+def test_a_site_that_says_no_to_a_paced_employer_ends_its_search_as_it_does_for_any_other(clock, status):
+    def run(company, query):
+        asked: list[str] = []
+
+        def answer(request: httpx.Request) -> httpx.Response:
+            asked.append(request.method)
+            return httpx.Response(status)
+        out = run_companies(answer, [company], query)
+        return asked, out["errors"]
+    hourly = run(HOURLY_WD, "Alpha Wrangler | Beta Wrangler")
+    ordinary = run(ORDINARY_WD, "Alpha Wrangler")  # (one wording: as many requests as the one by place)
+    assert hourly[0] == ordinary[0] == ["POST"] * (3 if status == 429 else 1)
+    assert hourly[1]["Hourly Co"].replace("hourlyco", "plainco") == ordinary[1]["Plain Co"]
+    assert hourly[1]["Hourly Co"].startswith(f"SearchError: HTTP {status} from https://hourlyco.wd1.")
+
+
+def test_an_hourly_employer_has_three_minutes_and_the_others_two(monkeypatch):
+    seen: list[float] = []
+    real = search_module._within
+
+    async def within(coro, seconds):
+        seen.append(seconds)
+        return await real(coro, seconds)
+    monkeypatch.setattr(search_module, "_within", within)
+    run_companies(hourly_workday_answer([], ["Alpha Wrangler"]), [HOURLY_WD, ORDINARY_WD], SIX)
+    assert sorted(seen) == [120, 180]
+
+
+# ---- the mark: made when a list is loaded, never in a file
+
+def test_an_employer_of_the_hourly_list_is_hourly_and_one_of_another_list_or_the_persons_own_is_not(tmp_path):
+    from job_apply import config
+    from job_apply.search import employer_lists, every_employer, is_hourly, load_companies
+
+    hourly_names = {c["name"] for c in yaml.safe_load(
+        employer_lists()["phoenix-hourly"].read_text(encoding="utf-8"))["companies"]}
+    mine = {"name": "Mine Co", "hourly": True, "search": {"workday": "https://mine.wd1.myworkdayjobs.com/E"}}
+    (config.home() / "companies.yaml").write_text(
+        yaml.safe_dump({"lists": ["phoenix-hourly", "phoenix-metro"], "companies": [mine]}), encoding="utf-8")
+    loaded = load_companies()
+    marked = {c["name"] for c in loaded if is_hourly(c)}
+    assert marked and marked <= hourly_names  # (the hourly list's)
+    assert not is_hourly(next(c for c in loaded if c["name"] == "Mine Co"))  # (a file's `hourly` is never read)
+    assert any(not is_hourly(c) for c in loaded if c["name"] not in hourly_names and c["name"] != "Mine Co")
+    # the person's own employer of an hourly list's name wins, and is not hourly
+    name = sorted(marked)[0]
+    (config.home() / "companies.yaml").write_text(yaml.safe_dump({"lists": ["phoenix-hourly"], "companies": [
+        {"name": name, "search": {"workday": "https://mine.wd1.myworkdayjobs.com/E"}}]}), encoding="utf-8")
+    assert [is_hourly(c) for c in load_companies() if c["name"] == name] == [False]
+    assert any(is_hourly(c) for c in every_employer())
+
+
+def test_no_list_file_the_plugin_ships_carries_the_mark():
+    from job_apply.search import employer_lists
+
+    for path in employer_lists(shipped=True).values():
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"^\s*-?\s*hourly\s*:", text, re.M), path
+
+
+@pytest.fixture
+def unpaced(monkeypatch):
+    """No wait between an hourly employer's requests (the pace has its own tests, on a clock)."""
+    monkeypatch.setattr(search_module, "SITE_PAUSE", 0)
+
+
+def test_an_opening_of_the_fifth_title_is_kept_past_ten_of_the_first_and_marked_a_title_match(unpaced):
+    """The review of 0.4.48: fifteen of the first title and one of the sixth, ten kept: the ten were all the first,
+    and where few were found the sixth's was marked as matched on its description."""
+    titles = [f"Alpha Wrangler {i}" for i in range(15)] + ["Zeta Wrangler", "Server - Restaurant"]
+    out = run_companies(hourly_workday_answer([], titles), [HOURLY_WD], SIX, limit=10, strict={"server"})
+    kept = [r["title"] for r in out["results"]]
+    assert len(kept) == 10 and "Zeta Wrangler" in kept and "Server - Restaurant" in kept
+    assert all(r["title_match"] for r in out["results"])
+    # an ordinary employer's are cut and marked as they were (by the first four titles)
+    out = run_companies(hourly_workday_answer([], ["Zeta Wrangler", "Alpha Wrangler"]), [ORDINARY_WD], SIX)
+    assert {r["title"]: r["title_match"] for r in out["results"]} == {"Zeta Wrangler": False, "Alpha Wrangler": True}
+
+
+def test_an_hourly_employer_stopped_for_time_keeps_the_openings_read_by_then(monkeypatch, unpaced):
+    """(One search by place is one call: stopped, all it had read was lost, where four searches kept the first's.)"""
+    monkeypatch.setattr(search_module, "HOURLY_SECONDS", 0.4)
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        if body["offset"]:
+            await asyncio.sleep(30)  # (the second page never comes)
+        out = {"jobPostings": [{"title": f"Alpha Wrangler {i}", "externalPath": f"/job/X/R{i}",
+                                "locationsText": "Chandler, AZ"} for i in range(20)], "total": 60}
+        if not body["appliedFacets"]:
+            out["facets"] = WD_FACETS
+        return httpx.Response(200, json=out)
+    out = run_companies(answer, [HOURLY_WD], SIX)
+    assert len(out["results"]) == 20
+    assert out["errors"] == {"Hourly Co": "its searches took over 0.4 s, so they were stopped; the results found by "
+                                          "then are listed"}
+
+
+ELSEWHERE = [{"facetParameter": "locations", "descriptor": "Locations", "values": [
+    {"descriptor": "Hillsboro, OR", "id": "loc-hillsboro", "count": 300}]}]
+
+
+@pytest.mark.parametrize("facets", [ELSEWHERE, None])
+@pytest.mark.parametrize("query, searched", [(SIX, ["Alpha Wrangler", "Beta Wrangler", "Gamma Wrangler",
+                                                    "Delta Wrangler"]), ("", [""])])
+def test_a_workday_site_with_no_filter_for_the_place_is_searched_by_title_as_any_other(facets, query, searched,
+                                                                                       unpaced):
+    """(Asked for everything with no place, a chain's site gives 400 openings from anywhere in the country.)"""
+    asked: list[dict] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        asked.append(body)
+        out = {"jobPostings": [{"title": "Alpha Wrangler", "externalPath": f"/job/X/R{body['offset'] + i}",
+                                "locationsText": "Hillsboro, OR"} for i in range(20)], "total": 300}
+        if facets and body["offset"] == 0:
+            out["facets"] = facets
+        return httpx.Response(200, json=out)
+    out = run_companies(answer, [HOURLY_WD], query)
+    assert not out["errors"] and not out["results"]
+    by_place = [b for b in asked if b["searchText"] == ""]
+    assert len(by_place) == (1 if query else len(asked))  # (one answer said there was no filter: no pages after it)
+    assert list(dict.fromkeys(b["searchText"] for b in asked[1:])) == searched
+    asked_plain: list[dict] = []
+    asked, first = asked_plain, asked  # an ordinary employer's requests there are the same ones, less the first
+    run_companies(answer, [ORDINARY_WD], query)
+    assert [(b["searchText"], b["offset"]) for b in first[1:]] == [(b["searchText"], b["offset"]) for b in asked_plain]
+
+
+def test_an_hourly_phenom_employer_given_no_state_is_searched_by_title_as_any_other():
+    asked: list[dict] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(json.loads(request.content))
+        return httpx.Response(200, json={"refineSearch": {"status": 200, "totalHits": 0, "data": {"jobs": []}}})
+    company = {"name": "Hourly Phenom", "hourly": True, "search": {"phenom": {"host": "careers.example.com"}}}
+    run_companies(answer, [company], SIX, location="Phoenix")
+    assert [a["keywords"] for a in asked] == ["Alpha Wrangler", "Beta Wrangler", "Gamma Wrangler", "Delta Wrangler"]
+
+
+def test_an_ordinary_phenom_employer_asked_for_many_reads_four_pages_as_before(monkeypatch):
+    monkeypatch.setattr(search_module, "PHENOM_PAGE", 2)
+    asked: list[dict] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        asked.append(body)
+        jobs = [{"jobId": f"J{i}", "reqId": f"J{i}", "title": "Alpha Wrangler", "location": "Tempe, Arizona"}
+                for i in range(body["from"], body["from"] + 2)]
+        return httpx.Response(200, json={"refineSearch": {"status": 200, "totalHits": 900, "data": {"jobs": jobs}}})
+    company = {"name": "Plain Phenom", "search": {"phenom": {"host": "careers.example.com"}}}
+    run_companies(answer, [company], "Alpha Wrangler", limit=search_module.HOURLY_FETCH)
+    assert len(asked) == search_module.PHENOM_PAGES
+
+
+def test_the_search_tool_reads_the_titles_of_the_persons_kinds_strictly(monkeypatch, tmp_path):
+    """The desk's search and its scoring agree: the titles added for the kinds the person chose are the strict ones
+    (config.kind_titles), their own titles never."""
+    from job_apply import config, server
+
+    seen: dict = {}
+
+    async def fake(*a, **kw):
+        seen.update(kw)
+        return {"results": [], "errors": {}, "browser_only": [], "needs_browser": []}
+    prof = config.Profile({"preferences": {"job_kinds": ["food"], "target_titles": ["Cashier"]}}, tmp_path / "p.yaml")
+    monkeypatch.setattr(config.Profile, "load", classmethod(lambda cls, *a, **kw: prof))
+    monkeypatch.setattr(server, "search_companies", fake)
+    monkeypatch.setattr(server, "load_companies", lambda: [])
+    asyncio.run(server.search_company_jobs("Cashier | Server"))
+    assert "server" in seen["strict_titles"] and "cashier" not in seen["strict_titles"]
