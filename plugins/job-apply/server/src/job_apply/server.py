@@ -652,8 +652,8 @@ async def search_company_jobs(
                 except SiteDown as e:  # the board itself is down: said plainly
                     failures.append(str(e))
                 except Exception as e:  # one wording failing keeps the others' results
-                    said = str(e).splitlines()[0][:150] if str(e) else ""
-                    failures.append(f"browser search: {type(e).__name__}: {said}")
+                    why = str(e).splitlines()[0][:150] if str(e) else ""
+                    failures.append(f"browser search: {type(e).__name__}: {why}")
         if failures:
             out["errors"][name] = failures[0] + (
                 f" ({len(failures)} of {len(wordings)} searches failed)" if found else "")
