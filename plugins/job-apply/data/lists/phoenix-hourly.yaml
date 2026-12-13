@@ -59,6 +59,7 @@ companies:
   - name: Safeway (Albertsons)
     careers_url: https://eofd.fa.us6.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001
     ats: oracle_hcm           # albertsonscompanies.com/careers redirects to this Oracle Recruiting site (Dec 2026)
+    mail_domains: [albertsons.com]  # its Oracle's "Confirm your identity" code mails from here (live check, Dec 13)
     az_sites: Tucson, Anthem, Surprise, Goodyear
     confidence: high          # live check, Dec 2026: Cashier openings in Tucson, Anthem, Surprise and Goodyear
     search: {oracle: {host: eofd.fa.us6.oraclecloud.com, site: CX_1001}}
@@ -83,6 +84,7 @@ companies:
   - name: Macy's
     careers_url: https://ebwh.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001
     ats: oracle_hcm           # macysjobs.com redirects to this Oracle Recruiting site (Dec 2026)
+    mail_domains: [macysandbloomingdalesjobs.com]  # its Oracle's "Confirm your identity" code mails from here (live check, Dec 13)
     az_sites: Glendale, Chandler, Phoenix
     confidence: high          # live check, Dec 2026: Retail Sales Associate openings in Glendale and Chandler, Seasonal Retail Sales Associate in Phoenix and Chandler
     search: {oracle: {host: ebwh.fa.us2.oraclecloud.com, site: CX_1001}}

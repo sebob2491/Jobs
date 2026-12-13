@@ -2660,7 +2660,7 @@ async def rmk_places(listings: list[Listing], read: Callable[[str], Awaitable[st
     """Fill in the place of each listing that has none from its posting, whose header names
     the city and state ("Field Service Engineer · Service · Phoenix AZ · United States").
     Within a search_companies run a posting is requested once, whatever the wording that finds
-    it again: one that showed no place, or couldn't be read, isn't tried again (live, Oct 2026:
+    it again: one that showed no place, or couldn't be read, isn't tried again (live, Dec 2026:
     83 requests for one employer's few postings). One past the cap, never tried, still is."""
     sem = asyncio.Semaphore(4)
     tried = _PLACES_READ.get()  # tried for an earlier wording of this search, if any (else: not known)
