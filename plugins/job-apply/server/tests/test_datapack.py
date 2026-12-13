@@ -1883,3 +1883,8 @@ def test_a_pack_built_from_the_repositorys_data_with_an_employer_and_a_town_adde
     refresh(Release((out / "job-apply-data.zip").read_bytes()).pack())
     assert any(c["name"] == GOOD["name"] for c in search.every_employer())
     assert "examplewood" in places.known()
+
+
+def test_the_pack_files_never_include_the_kinds_of_work():
+    assert "job_kinds.yaml" not in config.PACK_FIXED and not config.pack_member("job_kinds.yaml")
+    assert not datapack.FILES("job_kinds.yaml") and config.data_file("job_kinds.yaml") == config.JOB_KINDS

@@ -147,6 +147,9 @@ preferences:
   locations: []               # e.g. ["Phoenix, AZ", "Las Vegas, NV"]: Find jobs searches their states
   titles: []                  # e.g. ["Field Service Engineer", "Equipment Engineer"], ["HR Generalist",
                               # "Recruiter"] or ["Staff Accountant", "Financial Analyst"]
+  job_kinds: []               # kinds of hourly work: store, grocery, food, warehouse, hotel, cleaning, security,
+                              # customer_service, care, office. Their job titles are added to the titles searched
+                              # and ranked for, after your own
   avoid_titles: []            # words or titles to leave out, e.g. ["Senior", "Call Center"]: a job whose title
                               # has one (whole words, any case) shows on the desk's All tab, never recommended
 

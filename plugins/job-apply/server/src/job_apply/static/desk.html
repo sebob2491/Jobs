@@ -673,6 +673,7 @@ details.went { padding: 2px 0 8px; border-top: 0; }
 .added-list { list-style: none; margin: 0; padding: 4px 16px 12px; }
 .added-list li { padding: 4px 0; }
 .pw details { padding: 10px 0 0; border-top: 0; }
+#area-title-ideas details { padding: 8px 0 0; border-top: 0; }
 .pw details p { margin: 6px 0 0; }
 .pw ol { padding-left: 20px; }
 .pills { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
@@ -4793,7 +4794,13 @@ async function copyNotes() {
 // changes it. The window works on a copy (areaDraft), saved only by Save and find jobs
 let areaDraft = null;
 let areaWas = null;  // (the window's values as it opened: only what changed is saved)
-const areaTitles = (area) => (area.titles || []).length ? area.titles : (area.default_titles || []);
+let areaHourlyOpen = false;  // (the hourly kinds' title ideas shown: kept while the window redraws)
+// (what Find jobs looks for: the person's own titles, then the titles of the kinds of hourly work their profile names;
+// the plugin's own with neither)
+const areaTitles = (area) => {
+  const mine = [...(area.titles || []), ...(area.kind_titles || [])];
+  return mine.length ? mine : (area.default_titles || []);
+};
 function renderArea() {
   const area = state.area;
   if (!area) return;
@@ -4816,6 +4823,10 @@ function openArea() {
   areaDraft = {titles: [...(area.titles || [])], places: [...(area.places || [])], lists: [...(area.lists || [])],
                avoid_titles: [...(area.avoid_titles || [])]};
   areaWas = JSON.parse(JSON.stringify(areaDraft));
+  // the hourly kinds' ideas open for a person who looks for hourly work (kinds in their profile, or one of the kinds'
+  // titles among their own), closed for anyone else: ten more rows between them and Places
+  const hourlyIdeas = (area.hourly_ideas || []).flatMap((k) => (area.title_ideas || {})[k] || []).map((x) => x.toLowerCase());
+  areaHourlyOpen = (area.kind_titles || []).length > 0 || areaDraft.titles.some((t) => hourlyIdeas.includes(t.toLowerCase()));
   $("area-error").hidden = true;
   $("area-title-new").value = $("area-place-new").value = $("area-avoid-new").value = "";
   renderAreaDraft();
@@ -4826,16 +4837,26 @@ function renderAreaDraft() {
   const pick = (kind, xs, extraFrom) => xs.map((x, i) => `<span class="chip pick${i >= extraFrom ? " extra" : ""}">${esc(x)}
     <button type="button" data-area-drop="${kind}" data-i="${i}" aria-label="Take out ${esc(x)}" title="Take out">×</button></span>`).join("");
   $("area-titles").innerHTML = pick("titles", d.titles, n);
-  $("area-titles-note").textContent = !d.titles.length
-    ? `None: Find jobs looks for the plugin's equipment roles (${(area.default_titles || []).join(", ")}).`
+  const kindTitles = area.kind_titles || [];  // (from the profile's kinds of hourly work, as the window opened)
+  $("area-titles-note").textContent = (!d.titles.length
+    ? (kindTitles.length ? `None of your own: Find jobs looks for the kinds of work in your profile (${kindTitles.join(", ")}).`
+       : `None: Find jobs looks for the plugin's equipment roles (${(area.default_titles || []).join(", ")}).`)
     : d.titles.length > n ? `Find jobs searches for the first ${n}; the others (grey) still count toward each opening's fit.`
-    : "Find jobs searches each employer for these, and scores each opening against them.";
+    : "Find jobs searches each employer for these, and scores each opening against them.")
+    + (d.titles.length && kindTitles.length ? ` The kinds of work in your profile add ${kindTitles.length} more after them.` : "");
   const has = (xs, x) => xs.some((y) => y.toLowerCase() === x.toLowerCase());
-  $("area-title-ideas").innerHTML = Object.entries(area.title_ideas || {}).map(([kind, ideas]) => {
+  const ideaGroup = ([kind, ideas]) => {
     const left = ideas.filter((x) => !has(d.titles, x));
     return left.length ? `<div class="ideas"><span>${esc(kind)}:</span>${left.map((x) =>
       `<button type="button" class="idea" data-area-add="titles" data-value="${esc(x)}">+ ${esc(x)}</button>`).join("")}</div>` : "";
-  }).join("");
+  };
+  // (the groups of hourly work, area.hourly_ideas, under one line that opens them)
+  const groups = Object.entries(area.title_ideas || {}), hourly = area.hourly_ideas || [];
+  const more = groups.filter(([kind]) => hourly.includes(kind)).map(ideaGroup).join("");
+  $("area-title-ideas").innerHTML = groups.filter(([kind]) => !hourly.includes(kind)).map(ideaGroup).join("")
+    + (more ? `<details id="area-hourly"${areaHourlyOpen ? " open" : ""}><summary>Hourly work: stores, food, warehouses and more</summary>${more}</details>` : "");
+  const hourlyBox = $("area-hourly");
+  if (hourlyBox) hourlyBox.addEventListener("toggle", () => { areaHourlyOpen = hourlyBox.open; });
   $("area-places").innerHTML = pick("places", d.places, Infinity);
   $("area-states").textContent = d.places.length ? "Find jobs searches these places' states."
     : "None: Find jobs searches your home state.";

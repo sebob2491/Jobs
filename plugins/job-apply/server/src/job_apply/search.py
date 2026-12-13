@@ -59,7 +59,7 @@ import math
 import re
 import time
 import unicodedata
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -287,7 +287,7 @@ LIST_LABELS = {"semiconductor-az": "Arizona chip makers and their suppliers",
 # What the desk's What and where to search window offers with one click (anything else is typed): the places the
 # plugin's lists cover, and job titles by the kind of work they're for
 PLACE_IDEAS = ["Phoenix, AZ", "Las Vegas, NV", "Remote"]
-TITLE_IDEAS = {
+_TITLE_IDEAS = {
     "IT": ["Help Desk Technician", "IT Support Specialist", "Desktop Support Technician", "Systems Administrator",
            "Network Technician"],
     "Equipment": ["Field Service Engineer", "Equipment Technician", "Customer Engineer", "Maintenance Technician"],
@@ -295,9 +295,23 @@ TITLE_IDEAS = {
 }
 
 
+def title_ideas(kinds: list[dict[str, Any]]) -> dict[str, list[str]]:
+    """The window's groups of title ideas: the three it had, then one per kind of hourly work (data/job_kinds.yaml)
+    under the kind's label; a kind labelled as a group already there adds none."""
+    ideas = dict(_TITLE_IDEAS)
+    for kind in kinds:
+        ideas.setdefault(kind["label"], kind["titles"])
+    return ideas
+
+
+TITLE_IDEAS = title_ideas(config.job_kinds())
+HOURLY_IDEAS = [label for label in TITLE_IDEAS if label not in _TITLE_IDEAS]  # (the groups of hourly work)
+
+
 def search_area() -> dict[str, Any]:
     """What and where Find jobs searches: the profile's job titles (preferences.titles; the first MAX_ALTERNATIVES
-    are searched, and every one counts toward an opening's fit), the titles to leave out (preferences.avoid_titles:
+    are searched, and every one counts toward an opening's fit), the titles its kinds of hourly work add after them
+    (preferences.job_kinds: `kind_titles`), the titles to leave out (preferences.avoid_titles:
     an opening whose title has one is never recommended) and places (preferences.locations), the plugin's lists the
     person's own companies.yaml names (the semiconductor list when they have none), each list's label and size, and
     how many employers of their own they added."""
@@ -306,8 +320,9 @@ def search_area() -> dict[str, Any]:
         places = [str(p) for p in config.listed(prof.get("preferences.locations")) if str(p).strip()]
         titles = [str(t).strip() for t in config.listed(prof.get("preferences.titles")) if str(t).strip()]
         avoid = prof.avoid_titles
+        kinds = config.kind_titles(prof)
     except ValueError:  # (a profile that doesn't read: said elsewhere)
-        places, titles, avoid = [], [], []
+        places, titles, avoid, kinds = [], [], [], []
     from . import employers  # (employers.py reads this module)
 
     own_path = own_companies_path()
@@ -321,12 +336,13 @@ def search_area() -> dict[str, Any]:
             names = []
     lists = employer_lists()
     states = list(dict.fromkeys(s for p in places for s in _place_states(p)))
-    return {"titles": titles, "default_titles": DEFAULT_TITLES, "searched_titles": MAX_ALTERNATIVES,
+    return {"titles": titles, "kind_titles": kinds, "default_titles": DEFAULT_TITLES,
+            "searched_titles": MAX_ALTERNATIVES,
             "avoid_titles": avoid, "places": places, "states": states, "lists": [n for n in names if n in lists],
             "own": len(own), "added": employers.added(own),
             "choices": [{"name": name, "label": LIST_LABELS.get(name, name), "count": _list_size(path)}
                                          for name, path in lists.items()],
-            "place_ideas": PLACE_IDEAS, "title_ideas": TITLE_IDEAS}
+            "place_ideas": PLACE_IDEAS, "title_ideas": TITLE_IDEAS, "hourly_ideas": HOURLY_IDEAS}
 
 
 # (the desk asks every 1.5 s: each list read again only when it changes)
@@ -564,6 +580,105 @@ def title_matches(title: str, query: str) -> bool:
         if all(has(t) or any(has(full) for full in _TITLE_SHORT.get(t, ())) for t in norm(alt).split()):
             return True
     return False
+
+
+# ---- a title of a kind of hourly work (data/job_kinds.yaml: "Server", "Host", "Security Officer", "Cashier")
+# A title the desk adds for a kind the person chose (preferences.job_kinds) is the desk's word for the work, short
+# and plain, not the person's: it counts for a posting only where the posting is that job, never as the start of
+# another word or a word in another job's title ("Windows Server Administrator", "Server Technician", "Chief
+# Information Security Officer", "Custodian of Records": the reviews of 0.4.41, where each was recommended to a person
+# looking for restaurant, guard or cleaning work). A title in the person's own list is read as it always was.
+
+# what parts a posting's title: a dash, a comma, brackets, a slash, "and". Each part is read by itself: the job, a
+# second job ("Server/Bartender"), or where and when it is ("Security Officer - Data Center", "Cashier (Part Time)")
+_TITLE_PARTS = re.compile(r"[\u2013\u2014|:,;()\[\]/&+@#]|\s-+\s*|-+\s|\b(?:and|or)\b", re.I)
+# words that dress a job without changing it: hours, shifts, levels
+_TITLE_DRESS = frozenset(
+    "part time full pt ft seasonal temporary temp overnight night nights day days evening evenings weekend weekends "
+    "shift shifts 1st 2nd 3rd first second third on call per diem hourly entry level i ii iii iv v am pm now hiring "
+    "immediate urgent new senior sr junior jr lead head trainee bilingual".split())
+# another job's own word: a part of the title with one is that job, whatever else it says
+_OTHER_ROLE = frozenset(
+    "engineer engineers developer programmer administrator architect scientist analyst director manager supervisor "
+    "superintendent professor attorney counsel paralegal physician nurse therapist pharmacist consultant accountant "
+    "auditor recruiter designer president executive chief principal vp".split())
+# after the title's own last word, a word that makes the part another job ("Server Technician", "Security Officer
+# Program Specialist", "Cherry Picker Operator", "Custodian of Records", "Assistant to the Director"). Anything else
+# may follow: the kind of place, a town, the pay, "Needed"
+_JOB_AFTER = _OTHER_ROLE | frozenset(
+    "technician specialist operator representative coordinator instructor teacher trainer mechanic installer agent "
+    "officer banker pilot provider editor writer buyer planner estimator inspector advisor adviser broker trader "
+    "underwriter adjuster admin sales marketing software hardware systems of to".split())
+# a word before the title's that makes it another field's ("Information Security Officer", "Podcast Host", "Records
+# Custodian", "Real Estate Sales Associate", "Facility Security Officer"); "data" too, but for a data center's
+_OTHER_FIELD = frozenset(
+    "information cyber cybersecurity infosec network it cloud software application applications system systems web "
+    "mail database records evidence fund podcast tv radio show talk estate insurance financial mortgage inside "
+    "enterprise b2b facility compliance product brand".split())
+_HOURLY_SHORT = {"rep": "representative", "reps": "representatives", "assoc": "associate", "asst": "assistant",
+                 "mgr": "manager", "tech": "technician"}
+
+
+def hourly_titles() -> dict[str, list[str]]:
+    """Each title the kinds of hourly work name, casefolded, with the ways a posting writes it: itself, then the
+    file's `also` for it ("janitor": ["Janitor", "Janitorial"])."""
+    out: dict[str, list[str]] = {}
+    for kind in config.job_kinds():
+        for title in kind["titles"]:
+            ways = out.setdefault(title.casefold(), [title])
+            ways.extend(w for w in kind["also"].get(title, []) if w not in ways)
+    return out
+
+
+def _is_the_job(words: list[str], target: list[str]) -> bool:
+    """One part of a posting's title is the job a kind's title names: the title's words there in their order, each
+    whole (or its plural), no word after the last that makes it another job (_JOB_AFTER), none before or between that
+    makes it another field's, and no other job's own word anywhere in the part."""
+    mine = set(target)
+    words = [w for w in words if w in mine or not (w in _TITLE_DRESS or w.isdigit())]
+    if any(w in _OTHER_ROLE and w not in mine for w in words):
+        return False
+    found: list[int] = []
+    for t in target:
+        forms = {t, f"{t}s", f"{t}es"} | ({t[:-1]} if t.endswith("s") and len(t) > 3 else set())
+        at = next((i for i in range(found[-1] + 1 if found else 0, len(words)) if words[i] in forms), None)
+        if at is None:
+            return False
+        found.append(at)
+    if not found or any(w in _JOB_AFTER and w not in mine for w in words[found[-1] + 1:]):
+        return False
+    for i in range(found[-1]):
+        if i in found or words[i] in mine:
+            continue
+        if words[i] in _OTHER_FIELD or (words[i] == "data" and words[i + 1] not in ("center", "centre", "centers")):
+            return False
+    return True
+
+
+def hourly_title_matches(title: str, ways: list[str]) -> bool:
+    """A posting's title is the job one of these ways of writing a kind's title names (_is_the_job, in one of the
+    title's parts), and no part of it ends as another job ("Engineer - Server Team")."""
+    parts = [[_HOURLY_SHORT.get(w, w) for w in norm(part).split()] for part in _TITLE_PARTS.split(str(title or ""))]
+    targets = [norm(way).split() for way in ways]
+    own = {w for t in targets for w in t}
+    for part in parts:
+        plain = [w for w in part if not (w in _TITLE_DRESS or w.isdigit())]
+        if plain and plain[-1] in _OTHER_ROLE and plain[-1] not in own:
+            return False
+    return any(t and _is_the_job(part, t) for t in targets for part in parts)
+
+
+def target_hit(title: str, targets: list[str], strict: Collection[str] = ()) -> str | None:
+    """The first of a person's target titles a posting's title matches. A title in `strict` (casefolded: the titles
+    the desk added for the kinds of hourly work they chose, config.kind_titles) only as hourly_title_matches reads
+    it, in any of the ways the kinds file writes it; every other as title_matches always has."""
+    ways = hourly_titles() if strict else {}
+    for target in targets:
+        key = str(target).strip().casefold()
+        if (hourly_title_matches(title, ways.get(key) or [target]) if key in strict
+                else title_matches(title, target)):
+            return target
+    return None
 
 
 # Employers often list just the city ("Chandler (Office)"), so a state also matches its

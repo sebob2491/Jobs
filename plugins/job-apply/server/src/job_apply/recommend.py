@@ -20,11 +20,11 @@ from typing import Any, Awaitable, Callable
 from . import pay, workplace
 from .ats import host_of
 from .autofill import _PARTIAL_STUDY, degree_key, entry_dates, norm, school_under_way
-from .config import Profile, listed
+from .config import Profile, kind_titles, listed
 from .outcomes import DIMENSIONS, TEST_HITS, TEST_MIN, Learned, Tally
 from .postings import QUESTIONS_HEADING, Posting, fetch_posting
 from .search import (DEFAULT_TITLES, MAX_ALTERNATIVES, US_STATES, avoided_title, location_matches, location_terms,
-                     title_matches, title_words)
+                     target_hit, title_words)
 
 RECOMMEND_AT = 60  # scores from here up are preselected in the Job Desk
 
@@ -402,8 +402,10 @@ def worked_before(fit: dict[str, Any], learned: Learned, keys: dict[str, tuple[s
 
 
 def target_titles(prof: Profile) -> list[str]:
+    """The job titles Find jobs looks for: the person's own (preferences.titles), then the titles of the kinds of
+    hourly work they chose (preferences.job_kinds: config.kind_titles); the plugin's own with neither."""
     titles = [str(t).strip() for t in listed(prof.get("preferences.titles")) if str(t).strip()]
-    return titles or list(DEFAULT_TITLES)
+    return titles + kind_titles(prof) or list(DEFAULT_TITLES)
 
 
 AVOIDED = "which you leave out"  # (said in each concern and part a title to leave out makes)
@@ -912,11 +914,14 @@ def score_listing(listing: dict[str, Any], prof: Profile, description: str = "",
     title = listing.get("title") or ""
     n = norm(title)
     targets = target_titles(prof)
-    hit = next((t for t in targets if title_matches(title, t)), None)
+    # the titles the desk added for the kinds of hourly work the person chose: its words, not theirs, so each is the
+    # posting's job or it isn't (search.hourly_title_matches), and only the person's own titles can be near one
+    for_kinds = {t.casefold() for t in kind_titles(prof)}
+    hit = target_hit(title, targets, for_kinds)
     if hit:
         fit.add(25, f"title matches “{hit}”")
         fit.reasons.append(f"title matches “{hit}”")
-    elif _near_target(title, targets):
+    elif _near_target(title, [t for t in targets if t.casefold() not in for_kinds]):
         # near one ("Field Engineer" for field service, "Recruiting Coordinator" for Recruiter)
         fit.add(5, "title near one of yours")
     else:  # even fresh, nearby and qualified, not what the person looks for: shown, not preselected

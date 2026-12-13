@@ -1,0 +1,54 @@
+# The kinds of hourly work, each with its job-title words: a starting set, to be added to.
+# Read by the desk's "What and where" window (each kind's label is a group of title ideas) and by Find jobs: a person
+# who chooses kinds (preferences.job_kinds in their profile) gets each kind's titles searched and ranked for, after
+# their own titles. Shipped with the plugin only: never part of a list update.
+# A title added for a kind a person chose counts for a posting only where the posting is that job
+# (search.hourly_title_matches): "Server" is a restaurant's, never a "Windows Server Administrator". `also` names other
+# ways a posting writes one of the kind's titles ("Janitorial Associate" for Janitor): matched the same, never
+# searched or offered.
+kinds:
+  - id: store
+    label: Store and cashier
+    titles: [Cashier, Sales Associate, Store Associate, Stocker, Team Member, Customer Service Associate, Merchandiser]
+    also: {Stocker: [Stocking, Stock], Merchandiser: [Merchandising]}
+  - id: grocery
+    label: Grocery
+    titles: [Courtesy Clerk, Bagger, Deli Clerk, Produce Clerk, Bakery Clerk, Grocery Clerk, Cart Attendant]
+  - id: food
+    label: Food and restaurant
+    titles: [Crew Member, Team Member, Cook, Line Cook, Dishwasher, Host, Server, Barista, Food Service Worker]
+    also: {Host: [Hostess], Dishwasher: [Dish Washer]}
+  - id: warehouse
+    label: Warehouse and delivery
+    titles: [Warehouse Associate, Package Handler, Picker, Packer, Material Handler, Loader, Driver Helper,
+             Delivery Driver, Warehouse Worker]
+    also: {Loader: [Unloader]}
+  - id: hotel
+    label: Hotel and casino
+    titles: [Housekeeper, Room Attendant, Front Desk Agent, Bell Attendant, Steward, Cage Cashier]
+    also: {Housekeeper: [Housekeeping]}
+  - id: cleaning
+    label: Cleaning
+    titles: [Custodian, Janitor, Environmental Services, Environmental Services Technician, Porter]
+    also:
+      Custodian: [Custodial]
+      Janitor: [Janitorial]
+      Environmental Services: [EVS]
+      Environmental Services Technician: [EVS Technician]
+  - id: security
+    label: Security
+    titles: [Security Officer, Security Guard]
+  - id: customer_service
+    label: Customer service
+    titles: [Customer Service Representative, Call Center Representative]
+  - id: care
+    label: Care and hospital support
+    titles: [Patient Transporter, Dietary Aide, Caregiver, Environmental Services Technician]
+    also:
+      Caregiver: [Care Giver]
+      Dietary Aide: [Dietary Aid]
+      Environmental Services Technician: [EVS Technician]
+  - id: office
+    label: Office and front desk
+    titles: [Receptionist, Office Assistant, Data Entry Clerk, Administrative Assistant, Data Entry Specialist]
+    also: {Administrative Assistant: [Admin Assistant], Data Entry Clerk: [Data Entry]}

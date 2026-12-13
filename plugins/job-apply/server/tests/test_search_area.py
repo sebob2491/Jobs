@@ -605,3 +605,51 @@ def test_eightfolds_page_search_isnt_narrowed_to_one_of_several_states():
     cfg = {"host": "careers.example.com", "domain": "example.com"}
     assert parse_qs(urlparse(search.eightfold_page_url(cfg, "technician", "AZ")).query)["location"] == ["Arizona"]
     assert "location" not in parse_qs(urlparse(search.eightfold_page_url(cfg, "technician", "AZ|NV")).query)
+
+
+def test_title_ideas_keep_the_old_groups_first_then_one_group_per_kind():
+    ideas = search.TITLE_IDEAS
+    assert list(ideas)[:3] == ["IT", "Equipment", "HR"]
+    assert ideas["HR"] == ["HR Generalist", "HR Coordinator", "Recruiter", "HR Assistant"]
+    assert ideas["IT"][0] == "Help Desk Technician" and ideas["Equipment"][0] == "Field Service Engineer"
+    kinds = config.job_kinds()
+    assert len(kinds) == 10 and list(ideas)[3:] == [k["label"] for k in kinds]
+    for k in kinds:
+        assert ideas[k["label"]] == k["titles"]
+    area = search.search_area()
+    assert area["title_ideas"] is ideas and area["hourly_ideas"] == [k["label"] for k in kinds]
+
+
+def test_a_kind_never_takes_the_place_of_an_idea_group_or_of_another_kinds():
+    """A kind labelled as an older group ("IT"), or as another kind, adds nothing: the groups a person knows stay
+    theirs (the review of 0.4.41)."""
+    kinds = [{"id": "a", "label": "IT", "titles": ["Nope"]}, {"id": "b", "label": "Store", "titles": ["Cashier"]},
+             {"id": "c", "label": "Store", "titles": ["Other"]}]
+    ideas = search.title_ideas(kinds)
+    assert list(ideas) == ["IT", "Equipment", "HR", "Store"]
+    assert ideas["IT"][0] == "Help Desk Technician" and ideas["Store"] == ["Cashier"]
+    assert search.title_ideas([]) == {k: search.TITLE_IDEAS[k] for k in ("IT", "Equipment", "HR")}
+
+
+KINDS_ONLY = PROFILE.replace("  titles: [Field Service Engineer]\n", "  titles: []\n  job_kinds: [food, store]\n")
+
+
+def test_the_area_says_the_titles_a_persons_kinds_of_work_add(job_apply_home):
+    """What and where says what Find jobs looks for: with kinds of work in the profile (preferences.job_kinds), their
+    titles, never "the plugin's equipment roles" for a person the desk searches cashier jobs for (the review of
+    0.4.41)."""
+    from job_apply.recommend import target_titles
+
+    config.profile_path().write_text(PROFILE, encoding="utf-8")
+    assert search.search_area()["kind_titles"] == []
+    config.profile_path().write_text(KINDS_ONLY, encoding="utf-8")
+    area = search.search_area()
+    assert area["titles"] == [] and area["kind_titles"][:4] == ["Crew Member", "Cashier", "Team Member",
+                                                                 "Sales Associate"]
+    assert area["kind_titles"] == target_titles(config.Profile.load())
+    # beside the person's own titles: only the ones theirs don't already say
+    config.profile_path().write_text(KINDS_ONLY.replace("titles: []", "titles: [cashier, Lot Attendant]"),
+                                     encoding="utf-8")
+    area = search.search_area()
+    assert area["titles"] == ["cashier", "Lot Attendant"] and "Cashier" not in area["kind_titles"]
+    assert area["titles"] + area["kind_titles"] == target_titles(config.Profile.load())

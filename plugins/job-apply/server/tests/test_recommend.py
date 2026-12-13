@@ -885,3 +885,313 @@ def test_a_posting_that_wont_sponsor_blocks_only_a_person_who_needs_sponsorship(
         fit = score_listing(listing, who, WONT_SPONSOR, TODAY)
         assert not fit.blocked and fit.recommended and fit.facts["no_sponsorship"] is True
         assert not any("sponsor" in p["why"] for p in fit.parts) and not any("sponsor" in c for c in fit.concerns)
+
+
+# ------------------------------------------------------------- kinds of hourly work (data/job_kinds.yaml)
+
+
+def _kinds_file(monkeypatch, tmp_path, text):
+    from job_apply import config
+
+    path = tmp_path / "job_kinds.yaml"
+    path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(config, "JOB_KINDS", path)
+
+
+def test_job_kinds_are_the_ten_shipped():
+    from job_apply.config import job_kinds
+
+    kinds = job_kinds()
+    assert [k["id"] for k in kinds] == ["store", "grocery", "food", "warehouse", "hotel", "cleaning", "security",
+                                        "customer_service", "care", "office"]
+    store = kinds[0]
+    assert store["label"] == "Store and cashier" and store["titles"][0] == "Cashier" and len(store["titles"]) == 7
+    assert store["also"] == {"Stocker": ["Stocking", "Stock"], "Merchandiser": ["Merchandising"]}
+
+
+@pytest.mark.parametrize("text, ids", [
+    ("- just\n- a list\n", []),
+    ("kinds: nope\n", []),
+    ("kinds: [1, 2]\n", []),
+    (": : :\n\t[", []),
+    ("kinds:\n  - {id: a, label: A}\n  - {id: b, label: B, titles: []}\n  - {id: c, label: C, titles: [x, 3]}\n", []),
+    ("kinds:\n  - {id: has space, label: A, titles: [x]}\n  - {id: Upper, label: A, titles: [x]}\n"
+     "  - {id: ok_one, label: Fine, titles: [Cashier]}\n  - {id: noLabel, titles: [x]}\n", ["ok_one"]),
+])
+def test_a_malformed_kinds_file_gives_the_valid_entries_only(monkeypatch, tmp_path, text, ids):
+    from job_apply.config import job_kinds
+
+    _kinds_file(monkeypatch, tmp_path, text)
+    assert [k["id"] for k in job_kinds()] == ids
+
+
+def test_a_missing_kinds_file_gives_none(monkeypatch, tmp_path):
+    from job_apply import config
+    from job_apply.config import job_kinds
+
+    monkeypatch.setattr(config, "JOB_KINDS", tmp_path / "nothing.yaml")
+    assert job_kinds() == []
+
+
+def test_chosen_kinds_add_their_titles_after_the_persons_own():
+    from job_apply.recommend import target_titles
+
+    own = ["Field Service Engineer", "cashier"]
+    base = target_titles(tech())
+    assert base == ["Field Service Engineer", "Equipment Technician"]
+    got = target_titles(tech(preferences={"titles": own, "job_kinds": ["store"]}))
+    assert got[:2] == own and got[2:] == ["Sales Associate", "Store Associate", "Stocker", "Team Member",
+                                          "Customer Service Associate", "Merchandiser"]
+    both = target_titles(tech(preferences={"titles": own, "job_kinds": ["warehouse", "store"]}))
+    assert both[:2] == own and len({t.casefold() for t in both}) == len(both)
+    assert set(both[2:]) == set(got[2:]) | {"Warehouse Associate", "Package Handler", "Picker", "Packer",
+                                            "Material Handler", "Loader", "Driver Helper", "Delivery Driver",
+                                            "Warehouse Worker"}
+
+
+def test_the_titles_searched_take_one_of_each_chosen_kind_in_turn():
+    """Only the first few titles are sent to an employer's search (MAX_ALTERNATIVES): with two kinds chosen they
+    are two of each, in the order the person named the kinds, never the first kind in the file alone (the review of
+    0.4.41). A title two kinds share ("Team Member") is there once."""
+    from job_apply.recommend import target_titles
+
+    prof = tech(preferences={"job_kinds": ["food", "store"]})
+    titles = target_titles(prof)
+    assert titles[:4] == ["Crew Member", "Cashier", "Team Member", "Sales Associate"], titles
+    assert target_query(prof) == "Crew Member | Cashier | Team Member | Sales Associate"
+    assert titles.count("Team Member") == 1 and len({t.casefold() for t in titles}) == len(titles) == 15
+    assert target_query(tech(preferences={"job_kinds": ["store", "food"]})) == (
+        "Cashier | Crew Member | Sales Associate | Team Member")
+    # a person's own titles stay first, and fill the search before any kind's
+    own = ["A One", "B Two", "C Three", "D Four"]
+    assert target_query(tech(preferences={"titles": own, "job_kinds": ["food"]})) == " | ".join(own)
+
+
+@pytest.mark.parametrize("chosen", [["STORE"], [" store "], "store", "Store", ["store", "store"], ["nope", "store"]])
+def test_a_kind_is_read_as_a_person_writes_it(chosen):
+    """A kind's id in capitals, with spaces around it, or as a lone value (as `titles: Cashier` is read) is that
+    kind, not silently none (the review of 0.4.41)."""
+    from job_apply.recommend import target_titles
+
+    assert target_titles(tech(preferences={"job_kinds": chosen})) == [
+        "Cashier", "Sales Associate", "Store Associate", "Stocker", "Team Member", "Customer Service Associate",
+        "Merchandiser"]
+
+
+@pytest.mark.parametrize("chosen", ["customer service", "Customer Service", ["customer-service"],
+                                    [" Customer  Service "]])
+def test_a_kind_of_two_words_is_read_with_a_space_or_a_dash(chosen):
+    from job_apply.recommend import target_titles
+
+    assert target_titles(tech(preferences={"job_kinds": chosen})) == [
+        "Customer Service Representative", "Call Center Representative"]
+
+
+@pytest.mark.parametrize("chosen", [["nope"], {"store": 1}, 5, [], None, "", [3, None, ["store"]], True])
+def test_unknown_or_wrong_job_kinds_change_nothing(chosen):
+    from job_apply.recommend import target_titles
+
+    prefs = {"titles": ["Field Service Engineer"], "job_kinds": chosen}
+    assert target_titles(tech(preferences=prefs)) == ["Field Service Engineer"]
+    from job_apply.search import DEFAULT_TITLES
+    assert target_titles(tech(preferences={"job_kinds": chosen})) == list(DEFAULT_TITLES)  # (as today)
+
+
+def test_the_kinds_file_keeps_one_of_a_repeated_id_and_title_and_hands_out_copies(monkeypatch, tmp_path):
+    from job_apply.config import job_kinds
+
+    _kinds_file(monkeypatch, tmp_path, "kinds:\n  - {id: a, label: First, titles: [Xy, xy, ' XY ', Y]}\n"
+                                       "  - {id: a, label: Second, titles: [Z]}\n  - {id: b, label: B, titles: [Z]}\n")
+    kept = [{"id": "a", "label": "First", "titles": ["Xy", "Y"], "also": {}},  # (the first way a title is written)
+            {"id": "b", "label": "B", "titles": ["Z"], "also": {}}]
+    assert job_kinds() == kept
+    got = job_kinds()
+    got[0]["titles"].append("mine")
+    got[0]["label"] = "changed"
+    got.pop()
+    assert job_kinds() == kept
+
+
+def test_a_kinds_other_ways_of_writing_a_title_are_read_and_a_wrong_one_left_out(monkeypatch, tmp_path):
+    """`also` names other ways a posting writes one of the kind's titles ("Janitorial" for Janitor): text, under a
+    title the kind has; anything else there is left out and the kind kept."""
+    from job_apply.config import job_kinds
+    from job_apply.search import target_hit
+
+    _kinds_file(monkeypatch, tmp_path, "kinds:\n  - id: a\n    label: A\n    titles: [Janitor, Host]\n"
+                                       "    also: {Janitor: [Janitorial, 3, ''], host: Hostess, Nobody: [X], 5: [Y],"
+                                       " HOST: [Hostess, Hosts]}\n"
+                                       "  - {id: b, label: B, titles: [Cook], also: [not, a, mapping]}\n")
+    kinds = job_kinds()
+    assert kinds == [{"id": "a", "label": "A", "titles": ["Janitor", "Host"],
+                      "also": {"Janitor": ["Janitorial"], "Host": ["Hostess", "Hosts"]}},
+                     {"id": "b", "label": "B", "titles": ["Cook"], "also": {}}]
+    kinds[0]["also"]["Janitor"].append("mine")
+    assert job_kinds()[0]["also"]["Janitor"] == ["Janitorial"]
+    strict = {"cook", "janitor", "host"}
+    assert target_hit("Janitorial Associate", ["Cook", "Janitor"], strict) == "Janitor"
+    assert target_hit("Hostess", ["host"], strict) == "host" and target_hit("Hostess", ["Cook"], strict) is None
+    assert target_hit("Hosting Engineer", ["Host"], strict) is None
+    assert target_hit("Hosting Engineer", ["Host"]) == "Host"  # (a title of the person's own: as always)
+
+
+def _kind_fit(kinds, title, **prefs):
+    """A posting in the person's own town, posted this week, scored for a person who chose these kinds."""
+    prof = tech(preferences={"job_kinds": kinds, "locations": ["Phoenix, AZ"], **prefs},
+                work_history=[{"title": "Cashier", "company": "Example Market", "start": "2022-01", "end": "present"}])
+    return score_listing({"title": title, "location": "Phoenix, AZ", "posted": "2026-10-03"}, prof, today=TODAY)
+
+
+@pytest.mark.parametrize("kind, title", [
+    ("food", "Windows Server Administrator"), ("food", "SQL Server Developer"), ("food", "Server Administrator"),
+    ("food", "Server Hardware Validation Engineer"), ("food", "Data Center Server Technician"),
+    ("food", "Server Technician"), ("food", "Server Build Technician"), ("food", "Server Operations Technician"),
+    ("food", "Server Support Specialist"), ("food", "Mail Server Specialist"), ("food", "Server Admin"),
+    ("food", "Web Hosting Engineer"), ("food", "Hosting Support Specialist"), ("food", "Host Integration Engineer"),
+    ("food", "Podcast Host"), ("food", "TV Host"), ("food", "Host Relations Specialist"),
+    ("food", "Cookie Decorator"), ("food", "Cook County Analyst"), ("food", "Cook Medical Sales Representative"),
+    ("food", "Food Scientist"), ("food", "Financial Services Representative"), ("food", "Engineer - Server Team"),
+    ("hotel", "Data Steward"), ("hotel", "Clinical Data Steward"), ("hotel", "Stewardship Coordinator"),
+    ("hotel", "Front End Developer"), ("hotel", "Service Desk Analyst"), ("hotel", "Executive Housekeeper"),
+    ("security", "Information Security Officer"), ("security", "Cyber Security Officer"),
+    ("security", "Network Security Officer"), ("security", "Chief Information Security Officer"),
+    ("security", "Principal Security Officer"), ("security", "Cloud Security Architect"),
+    ("security", "Security Engineer"), ("security", "IT Security Officer"), ("security", "Data Security Officer"),
+    ("security", "Security Officer Program Specialist"), ("security", "Security Officer Consultant"),
+    ("security", "Security Sales Representative"),
+    ("cleaning", "Environmental Services Engineer"), ("cleaning", "Porter Novelli Account Executive"),
+    ("cleaning", "Custodian of Records"), ("cleaning", "Records Custodian"), ("cleaning", "Evidence Custodian"),
+    ("cleaning", "Environmental Compliance Specialist"), ("cleaning", "Janitorial Services Manager"),
+    ("warehouse", "Loader Engineer"), ("warehouse", "Packer Engineer"), ("warehouse", "Driver Developer"),
+    ("warehouse", "Software Engineer, Delivery"), ("warehouse", "Packaging Engineer"),
+    ("warehouse", "Materials Scientist"), ("warehouse", "Cherry Picker Operator"),
+    ("office", "Office Assistant Professor"), ("office", "Data Engineer"), ("office", "Data Scientist"),
+    ("office", "Data Steward"),
+    ("store", "Team Member Relations Manager"), ("store", "Real Estate Sales Associate"),
+    ("store", "Insurance Sales Associate"), ("store", "Stock Plan Administrator"), ("store", "Merchandising Analyst"),
+    ("care", "Patient Care Nurse"), ("care", "Registered Nurse (RN)"), ("care", "Pharmacy Technician"),
+    ("care", "Server Technician"),
+    ("security", "Facility Security Officer (FSO)"), ("security", "Security Compliance Officer"),
+    ("store", "Mortgage Sales Associate"), ("store", "Inside Sales Associate"), ("store", "Enterprise Sales Associate"),
+    ("cleaning", "Fund Custodian"), ("food", "Talk Show Host"), ("hotel", "Product Steward"),
+    ("warehouse", "Packer Maintenance Mechanic"), ("warehouse", "Delivery Driver Recruiter"),
+    ("warehouse", "Loader Operator"), ("security", "Security Guard Card Instructor"),
+    ("food", "Host Home Provider"), ("office", "Receptionist Software Trainer"),
+    ("office", "Administrative Assistant to the Director"),
+])
+def test_a_kind_of_hourly_work_never_counts_for_other_work(kind, title):
+    """A kind's title is the desk's word, not the person's: "Server" for a restaurant's is no reason to recommend a
+    "Windows Server Administrator" or a "Server Technician", nor "Security Officer" a "Chief Information Security
+    Officer" (the reviews of 0.4.41: these scored 70 to 90 and were recommended). Such a title counts only where the
+    posting is that job; it is never "near" one."""
+    fit = _kind_fit([kind], title)
+    assert not any(r.startswith("title matches") for r in fit.reasons), fit.reasons
+    assert "not one of your target titles" in fit.concerns and not fit.recommended, (fit.score, fit.parts)
+
+
+@pytest.mark.parametrize("kind, title, hit", [
+    ("store", "Part-Time Cashier Associate", "Cashier"), ("store", "Cashiers", "Cashier"),
+    ("store", "Retail Sales Associate - Seasonal", "Sales Associate"),
+    ("store", "Sales Floor Associate", "Sales Associate"), ("store", "Cashier/Stocker", "Cashier"),
+    ("store", "Lead Cashier", "Cashier"), ("store", "Overnight Stocker", "Stocker"),
+    ("store", "Cashier (Part Time) - #221", "Cashier"), ("store", "Cashier Team Member", "Cashier"),
+    ("store", "Team Member - Store #1234", "Team Member"), ("store", "Stocking Associate", "Stocker"),
+    ("store", "Stock Clerk", "Stocker"), ("store", "Merchandising Associate", "Merchandiser"),
+    ("food", "Server - Breakfast", "Server"), ("food", "Servers and Hosts", "Host"), ("food", "Line Cook II", "Cook"),
+    ("food", "Flight Crew Member", "Crew Member"), ("food", "Barista (Part Time)", "Barista"),
+    ("food", "Server/Bartender", "Server"), ("food", "Banquet Server", "Server"), ("food", "Hostess", "Host"),
+    ("food", "Hostess - Banquet", "Host"), ("food", "Server - Executive Dining Room", "Server"),
+    ("food", "Line Cook - Cloud Kitchen", "Cook"), ("food", "Dish Washer", "Dishwasher"),
+    ("hotel", "Housekeeper", "Housekeeper"), ("hotel", "Kitchen Steward", "Steward"),
+    ("hotel", "Cage Cashier", "Cage Cashier"), ("hotel", "Housekeeping Aide", "Housekeeper"),
+    ("security", "Security Officer - Overnight", "Security Officer"),
+    ("security", "Unarmed Security Guard", "Security Guard"),
+    ("security", "Security Officer - Data Center", "Security Officer"),
+    ("security", "Data Center Security Officer", "Security Officer"),
+    ("security", "Data Center Security Guard", "Security Guard"),
+    ("security", "Security Officer (IT Building)", "Security Officer"),
+    ("security", "Security Officer - Information Desk", "Security Officer"),
+    ("cleaning", "Environmental Services Aide", "Environmental Services"), ("cleaning", "Lot Porter", "Porter"),
+    ("cleaning", "Janitorial Associate", "Janitor"), ("cleaning", "Custodial Worker", "Custodian"),
+    ("cleaning", "Janitor - Data Center", "Janitor"), ("cleaning", "Custodian - Engineering Building", "Custodian"),
+    ("cleaning", "Environmental Services Technician", "Environmental Services Technician"),
+    ("warehouse", "Warehouse Associate I", "Warehouse Associate"), ("warehouse", "Picker & Packer", "Picker"),
+    ("warehouse", "Picker - Windows and Doors", "Picker"),
+    ("warehouse", "Hazardous Materials Handler", "Material Handler"),
+    ("warehouse", "Warehouse Worker", "Warehouse Worker"),
+    ("care", "Environmental Services Technician", "Environmental Services Technician"),
+    ("care", "Dietary Aide", "Dietary Aide"), ("care", "Patient Transporter (RN)", "Patient Transporter"),
+    ("care", "Caregiver - Nurse Assistant", "Caregiver"),
+    ("office", "Data Entry Clerk II", "Data Entry Clerk"), ("office", "Front Office Receptionist", "Receptionist"),
+    ("office", "Medical Receptionist", "Receptionist"), ("office", "Receptionist - Engineering Firm", "Receptionist"),
+    ("office", "Office Admin Assistant", "Office Assistant"),
+    ("customer_service", "Customer Service Representative I", "Customer Service Representative"),
+    ("customer_service", "Customer Service Rep", "Customer Service Representative"),
+    ("customer_service", "Customer Service Representative - Information Desk", "Customer Service Representative"),
+    ("customer_service", "Customer Service Reps", "Customer Service Representative"),
+    # whatever else follows the title, short of another job's word: a kind of place, a town, pay, "needed"
+    ("security", "Security Officer Unarmed", "Security Officer"),
+    ("security", "Security Guard Unarmed - Weekends", "Security Guard"),
+    ("warehouse", "Delivery Driver CDL", "Delivery Driver"), ("care", "Caregiver PRN", "Caregiver"),
+    ("care", "Caregivers Needed - Weekly Pay", "Caregiver"), ("store", "Cashier Needed", "Cashier"),
+    ("store", "Cashier Phoenix AZ", "Cashier"), ("food", "Server Fine Dining", "Server"),
+    ("warehouse", "Warehouse Associate $19.50 per hour", "Warehouse Associate"),
+    ("store", "Cashier|Store 1234", "Cashier"), ("food", "Server\u2014Banquets", "Server"),
+    ("cleaning", "EVS Aide", "Environmental Services"),
+    ("cleaning", "EVS Technician", "Environmental Services Technician"),
+    ("care", "Environmental Services Tech II", "Environmental Services Technician"),
+    ("care", "Dietary Aid", "Dietary Aide"), ("office", "Admin Assistant", "Administrative Assistant"),
+    ("office", "Data Entry Specialist", "Data Entry Specialist"),
+    ("office", "Data Entry - Remote", "Data Entry Clerk"),
+])
+def test_a_kinds_title_still_matches_its_own_postings(kind, title, hit):
+    """The job itself, however the posting dresses it: part time, a level, a shift, a store's number, a second job
+    after a slash, and whatever follows a dash or stands in brackets (where the work is, never what it is: a data
+    center's security officer is a security officer). Another way of writing the title counts as the title (the
+    file's `also`: "Janitorial" for Janitor, "Hostess" for Host)."""
+    fit = _kind_fit([kind], title)
+    assert f"title matches “{hit}”" in fit.reasons, (fit.reasons, fit.parts)
+    assert "not one of your target titles" not in fit.concerns
+
+
+def test_a_kinds_title_is_never_near_a_posting():
+    """"Near one of yours" is for the titles a person wrote: a kind's title either is the posting's job or isn't
+    (the second review of 0.4.41: "technician" made every technician's job near a hospital's, "security" every
+    security consultant's)."""
+    for kind, title in [("security", "Security Specialist"), ("care", "HVAC Technician"),
+                        ("cleaning", "Environmental Specialist"), ("office", "Data Clerk")]:
+        fit = _kind_fit([kind], title)
+        assert "not one of your target titles" in fit.concerns, (title, fit.parts)
+        assert not any(p["why"] == "title near one of yours" for p in fit.parts), title
+    # beside a title of the person's own, theirs is still near what it always was
+    mine = _kind_fit(["security"], "Recruiting Coordinator", titles=["Recruiter"])
+    assert any(p["why"] == "title near one of yours" for p in mine.parts), mine.parts
+
+
+def test_a_title_of_the_persons_own_is_matched_as_it_always_was_even_one_a_kind_names():
+    """The stricter reading is for the titles the desk adds for a kind. A title in the person's own list, typed or
+    added from the window's ideas, is theirs and counts as it always has: the start of a word, and near what shares
+    a word with it (the third review of 0.4.41: people who had typed "Administrative Assistant" or "Security Guard"
+    lost matches and every "near")."""
+    own = _kind_fit([], "Executive Administrative Assistant", titles=["Administrative Assistant"])
+    assert "title matches “Administrative Assistant”" in own.reasons
+    near = _kind_fit([], "Security Officer", titles=["Security Guard"])
+    assert any(p["why"] == "title near one of yours" for p in near.parts), near.parts
+    assert "title matches “Server”" in _kind_fit([], "SQL Server Developer", titles=["Server"]).reasons
+    # and beside a kind that names the same title: the person's own way of matching it wins
+    both = _kind_fit(["security"], "Security Officer", titles=["security guard"])
+    assert any(p["why"] == "title near one of yours" for p in both.parts) or any(
+        r.startswith("title matches") for r in both.reasons), both.parts
+    assert "title matches “security guard”" in _kind_fit(["security"], "Security Guards Wanted",
+                                                         titles=["security guard"]).reasons
+
+
+def test_a_kind_makes_its_titles_a_title_match():
+    listing = {"title": "Cashier", "location": "Phoenix, AZ"}
+    own = {"titles": ["Field Service Engineer"], "locations": ["Phoenix, AZ"]}
+    without = score_listing(listing, tech(preferences=own), today=TODAY)
+    chosen = score_listing(listing, tech(preferences={"job_kinds": ["store"], "locations": ["Phoenix, AZ"]}),
+                           today=TODAY)
+    assert "title matches “Cashier”" in chosen.reasons
+    assert "not one of your target titles" not in chosen.concerns
+    assert "title matches “Cashier”" not in without.reasons
