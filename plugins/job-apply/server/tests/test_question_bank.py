@@ -230,8 +230,9 @@ def test_an_answer_saved_with_an_older_bank_pattern_takes_the_banks_current_one(
 # Package 1a: the common questions an hourly job's form asks (weekends, holidays, standing, lifting, uniform)
 
 HOURLY_IDS = ("weekends", "holidays", "stand_long", "lift_50", "uniform")
-# (drug_test: a first version had one; a drug screen stays the person's, as Remembering a fix keeps it: never again)
-_NOT_BEFORE = set(HOURLY_IDS) | {"drug_test"}
+# (the common questions that came after the hourly answers, and answer a few wordings the hourly fixtures hold: a drug
+# test is one now, the owner's call of Dec 13; their answers are checked by their own tests below)
+_NOT_BEFORE = set(HOURLY_IDS)
 YES_NO = ["Yes", "No"]
 
 
@@ -463,25 +464,6 @@ def test_an_older_common_answer_in_a_list_is_given_as_before():
                 kind, options, ans)
 
 
-@pytest.mark.parametrize("label", [
-    "Are you willing to take a drug test?", "Are you willing to submit to a pre-employment drug screen?",
-    "Do you consent to a drug test?", "If hired, are you willing to undergo random drug testing?",
-    "Will you submit to a drug test?", "Are you willing to take a pre-employment drug test?",
-    "Would you be willing to take a drug screen?", "Are you able to pass a drug test?",
-    "Do you agree to drug testing?",
-])
-def test_a_drug_test_is_never_a_common_question(label):
-    """A drug screen is never remembered for the person (Remembering a fix): no common question answers one, whatever
-    else the person answered; their own pattern in profile.yaml's `answers:` still does."""
-    assert "drug_test" not in BANK
-    assert not [q["id"] for q in BANK.values() if re.search(q["match"], label, re.I)], label
-    for said in YES_NO:
-        assert _resolve(label, _hourly_profile(said)) is None, label
-    own = _hourly_profile("Yes")
-    own.data["answers"] = [{"match": "drug (test|screen)", "answer": "Yes"}, *own.data["answers"]]
-    assert _resolve("Are you willing to take a drug test?", own).value == "Yes"
-
-
 def test_a_common_questions_essential_functions_answer_stays_its_own():
     for said in YES_NO:
         ans = _resolve("Can you perform the essential functions of the job, including lifting 50 lbs?",
@@ -508,7 +490,7 @@ def test_the_hourly_common_questions_ask_a_yes_or_no_and_lift_50_says_it_is_aske
         assert BANK[bank_id]["kind"] == "choice" and BANK[bank_id]["choices"] == ["Yes", "No"], bank_id
         assert BANK[bank_id]["plain"] is True, bank_id
         assert re.search(BANK[bank_id]["match"], BANK[bank_id]["example"], re.I), bank_id
-    assert [q["id"] for q in BANK.values() if q.get("plain")] == list(HOURLY_IDS)
+    assert [q["id"] for q in BANK.values() if q.get("plain")] == ["military_service", *HOURLY_IDS, "travel"]
     assert all("plain" not in q for q in autofill.common_questions(config.Profile({})))  # (the desk's own)
     assert BANK["lift_50"]["ask"] == "Can you lift up to 50 pounds? (Asked again for heavier weights.)"
 
@@ -573,3 +555,356 @@ def test_a_profile_without_an_availability_grid_is_answered_as_before():
                 got = f"{ans.value} ({ans.rule.split('[')[0]})" if ans else None
                 assert got == case[f"{said.lower()}_{kind}"], (case["label"], said, kind, got)
                 assert ans is None or ans.rule != "availability", (case["label"], ans)
+
+
+# Dec 13 (the owner's call: a question that isn't one employer's or one job's own, whose answer is the person's own
+# everywhere, becomes a common question): a drug test, travel, military service, a government job, a board seat,
+# Medicare, the best time to call, and more ways of asking the start date, the kind of work and the shift (run 0455's)
+
+NEW_IDS = ("drug_test", "travel", "military_service", "government_employee", "board_of_directors",
+           "medicare_exclusion", "best_contact_time")
+_MORNING = ["Morning (8:00 am to 12:00 pm)", "Afternoon (12:00 pm to 04:00 pm)", "Evening (04:00 pm to 06:00 pm)",
+            "Anytime"]
+
+
+def _kept(bank_id, answer) -> config.Profile:
+    """A profile holding only the person's answer to one common question, as the desk keeps it."""
+    return config.Profile({"answers": [{"match": BANK[bank_id]["match"], "answer": answer, "bank": bank_id}]})
+
+
+def _all_answered(said: str = "Yes") -> config.Profile:
+    """Every common question with a Yes or No answered `said`, the others with their first choice."""
+    answers = [{"match": q["match"], "bank": q["id"],
+                "answer": said if said in (q.get("choices") or []) else (q.get("choices") or ["x"])[0]}
+               for q in BANK.values() if q.get("kind") == "choice"]
+    return config.Profile({"answers": answers})
+
+
+def _rule(bank_id) -> str:
+    return f"answers[{BANK[bank_id]['match']}]"
+
+
+@pytest.mark.parametrize("bank_id, label", [
+    ("drug_test", "Are you willing to take a drug test?"),
+    ("drug_test", "Are you willing to submit to a pre-employment drug screen?"),
+    ("drug_test", "Do you consent to a drug test?"),
+    ("drug_test", "Will you submit to a drug test?"),
+    ("drug_test", "Would you be willing to take a drug screen?"),
+    ("drug_test", "Are you able to pass a drug test?"),
+    ("drug_test", "Do you agree to drug testing?"),
+    ("drug_test", "If hired, are you willing to undergo a drug screening?*"),
+    ("travel", "Are you willing to travel?"), ("travel", "Are you willing to Travel"),
+    ("travel", "Are you able to travel for work?"), ("travel", "Are you willing to travel for this position?"),
+    ("travel", "Will you travel as needed?"),
+    ("military_service", "Have you ever served in the U.S. military?"),
+    ("military_service", "Have you ever served in the United States Armed Forces?"),
+    ("military_service", "Have you ever served in the U.S. Armed Services?*"),
+    ("military_service", "Please indicate if you currently or have ever served in the United States Armed Services"),
+    ("government_employee",
+     "In the last 5 years, have you been an employee of a U.S. federal, state, or local government?"),
+    ("government_employee", "In the past 3 years, have you been an employee of a federal, state or local government?"),
+    ("government_employee",
+     "Within the last five years, have you been employed by a United States federal, state, and local government?"),
+    ("board_of_directors", "Are you currently serving on the board of directors of any for-profit company?"),
+    ("board_of_directors", "Do you currently serve on the board of directors of any for-profit company?"),
+    ("board_of_directors", "Are you serving on the board of directors of a for profit corporation?"),
+    ("medicare_exclusion", "Have you received notice from any government agency that you are or were unable to "
+                           "participate in Medicare, Medicaid, or any other government program?"),
+    ("medicare_exclusion", "Have you received notice from any government agency that you are or were excluded from "
+                           "Medicare, Medicaid, or any other government program?"),
+    ("medicare_exclusion", "Have you ever received a notice from a government agency that you are unable to "
+                           "participate in Medicare or Medicaid?"),
+    ("best_contact_time", "What is the best time to contact you?"), ("best_contact_time", "Best time to reach you"),
+    ("best_contact_time", "What is the best time to call you?"),
+    ("best_contact_time", "What's the best time to contact you?*"),
+    ("best_contact_time", "Best Time to Contact"),
+    # the older entries, asked more ways
+    ("start_date", "If hired, what is the date you would be able to begin working"),
+    ("start_date", "Date available to begin work"), ("start_date", "What date are you available to begin?"),
+    ("start_date", "Date you are available to start work"),
+    ("schedule_type", "What type of employment are you looking for"),
+    ("schedule_type", "What type of employment are you seeking?"),
+    ("schedule_type", "What type of employment are you interested in?*"),
+    ("shift", "Shift Availability (check all that apply)"), ("shift", "Shift Availability"),
+    ("shift", "Shift availability:*"), ("shift", "Shift Availability (Select all that apply)"),
+])
+def test_each_new_way_of_asking_is_one_entrys(bank_id, label):
+    hits = [q["id"] for q in BANK.values() if re.search(q["match"], label, re.I)]
+    assert hits == [bank_id], (label, hits)
+
+
+@pytest.mark.parametrize("label", [
+    # a drug test: ever failed or refused, a kind of test, who pays, a time, another check or a record in the same label
+    "Have you ever failed a drug test?", "Have you ever refused to take a drug test?",
+    "Have you ever tested positive on a drug test?", "Are you willing to submit to a background check and drug test?",
+    "Are you willing to submit to a drug test and background check?",
+    "Are you willing to take a drug test? Kratom and CBD are tested.",
+    "Are you willing to undergo random drug testing throughout employment?",
+    "If hired, are you willing to undergo random drug testing?",
+    "Do you agree to take a drug test at your own expense?",
+    "Will you submit to a DOT drug test?", "Are you willing to take a drug screen and COVID vaccine?",
+    "Can you take a drug test within 24 hours?", "Do you have a family member who will take a drug test?",
+    "Are you willing to take a drug test and do you have a criminal record?",
+    "Do you agree to a background check and/or a drug screen?",
+    "Our policy requires that if offered a position, you must successfully complete a background and/or a drug test "
+    "prior to starting work. A criminal conviction will not necessarily disqualify you. Do you understand?",
+    # travel: a share of the time, a distance, nights, abroad, a place, more than one thing
+    "Are you willing to travel 25%?", "Are you willing to travel up to 50% of the time?",
+    "Are you willing to travel overnight?", "Are you willing to travel internationally?",
+    "Are you willing to travel to work at this location?", "Are you willing to travel 3 nights a month?",
+    "Are you able to travel more than 100 miles?",
+    "Are you willing to travel if needed to other stores in the district?", "Are you able to travel to the work site?",
+    "Willing to travel? Select percentage", "If hired, are you willing to travel?",
+    # military service: veteran status, a spouse, a discharge, a notice, one more thing, no U.S. named
+    "Are you a protected veteran?", "Please indicate your protected veteran status",
+    "Were you ever discharged from the military?",
+    "Have you ever served in the U.S. military and been discharged under other than honorable conditions?",
+    "Have you ever served in the US Military? Choose",
+    "Have you ever served in the U.S. military? If yes, branch and dates",
+    "Have you ever served in the military?", "Do you have a family member who served in the U.S. military?",
+    "Are you currently serving in the U.S. Armed Forces Reserves?",
+    "In addition to our affirmative action obligations under Section 4212, our company values all forms of military "
+    "service. If you are not a protected veteran but have served in the U.S. military, please indicate",
+    # a government job: a relative, a contractor, a clearance, one level, no time
+    "Are you a relative of a government official?", "Have you been an employee of a government contractor?",
+    "In the last 5 years, have you been an employee of a U.S. federal government contractor?",
+    "Do you hold a government security clearance?",
+    "In the last 5 years, have you been an employee of any state government?",
+    "Have you ever been an employee of a federal, state, or local government?",
+    "In the last 5 years, have you been an employee of a federal, state, or local government and do you have a "
+    "relative who is?",
+    # a board seat: plans to join, a non-profit, a competitor, ever, a follow-up
+    "Do you have any plans to join the board of directors of a for-profit company prior to starting a job with Micron?",
+    "Are you currently serving on the board of directors of any non-profit organization?",
+    "Are you currently serving on the board of directors of a competitor of Example Corp?",
+    "Have you ever served on the board of directors of any for-profit company?",
+    "Are you currently serving on the board of directors of any for-profit company? If yes, please explain.",
+    "Are you a member of a board of directors?",
+    # Medicare: another notice, another subject, a second question
+    "Have you received notice from any government agency in the last 18 months?",
+    "Have you ever been excluded from Medicare?",
+    "Have you received notice from any government agency that you are a veteran?",
+    "Are you currently excluded from participation in federal health care programs?",
+    "Have you received notice from any government agency that you are or were unable to participate in Medicare, and "
+    "do you have a criminal record?",
+    "Have you received notice from any government agency that you are or were unable to participate in Medicare?"
+    " If yes, please explain.",
+    # the best time to be reached: a consent to be called or texted, a best day, a meeting, one more question
+    "By selecting “yes” below, you agree that we may call you at the number you entered above with "
+    "reminders, offers, and other info related to your application. What is the best time to contact you?",
+    "What is the best time to schedule an interview?", "What is the best day to contact you?",
+    "What is the best time to contact you? I consent to be called",
+    "Do you consent to being contacted at the best time to call you?",
+    "Best time to text you via text message", "Best time to contact you by SMS",
+    "What is the best time to contact you? (check all that apply)", "What is the best time to start?",
+    "What is the best way to contact you?",
+    # the start date, the kind of work and the shift: a past job's, another word
+    "Start Date", "End Date", "Date of birth", "What date did you begin working at your last job?",
+    "Are you ready to begin the assessment?", "Date you were hired by your last employer",
+    "Schedule", "Schedule (check all that apply)", "Employment Type", "Type of employment",
+    "What type of employment did you have at your last job?", "What type of employment are you currently in?",
+    "What type of employment are you looking for? Please explain.",
+    "Availability", "Work Availability", "Shift Availability for the holiday season", "Weekend availability",
+    "Please describe your shift availability", "Shift Availability on weekdays?", "Which shift did you work?",
+])
+def test_the_new_wordings_leave_the_near_misses_to_the_person(label):
+    """Near misses: no entry of the bank takes any of these, and a person who answered every common question (Yes,
+    or No) is still asked each. (The older entries' own: Start Date, Employment Type, Which shift did you work?)"""
+    assert not [q["id"] for q in BANK.values() if re.search(q["match"], label, re.I)], label
+    for said in YES_NO:
+        for kind, extra in (("radio_group", {}), ("select", {"options": ["Select", "Yes", "No"]}), ("text", {})):
+            ans = _resolve(label, _all_answered(said), kind, **extra)
+            assert ans is None or ans.rule.split("[")[0] != "answers", (label, kind, ans)
+
+
+def test_a_military_spouse_is_still_the_military_spouse_entrys():
+    assert [q["id"] for q in BANK.values() if re.search(q["match"], "Are you a military spouse?", re.I)] == \
+        ["military_spouse"]
+
+
+@pytest.mark.parametrize("bank_id, label", [
+    ("drug_test", "Are you willing to take a drug test?"), ("drug_test", "Do you consent to a drug test?"),
+    ("drug_test", "Would you be willing to take a pre-employment drug screen?"),
+    ("government_employee", "In the last 5 years, have you been an employee of a U.S. federal, state, or local "
+                            "government?"),
+    ("board_of_directors", "Are you currently serving on the board of directors of any for-profit company?"),
+    ("medicare_exclusion", "Have you received notice from any government agency that you are or were unable to "
+                           "participate in Medicare, Medicaid, or any other government program?"),
+])
+@pytest.mark.parametrize("said", ["Yes", "No"])
+def test_the_new_yes_or_no_questions_are_answered_from_a_kept_answer(bank_id, label, said):
+    """The example wording and real variants: the kept answer goes to the site's Yes or No (its list as the site has it,
+    in either order), and into a box to type in; a list that says more is matched as every older common question is."""
+    assert BANK[bank_id]["choices"] and said in BANK[bank_id]["choices"]
+    prof = _kept(bank_id, said)
+    for kind in ("radio_group", "select", "listbox"):
+        for options in (["Yes", "No"], ["No", "Yes"], ["Select One", "No", "Yes"]):
+            ans = _resolve(label, prof, kind, options=options)
+            assert ans is not None and (ans.value, ans.rule) == (said, _rule(bank_id)), (label, kind, options, ans)
+            assert autofill.choose_option(ans.value, options) == said
+    assert _resolve(label, prof, "text").value == said
+
+
+@pytest.mark.parametrize("label", ["Are you willing to travel?", "Are you able to travel for work?",
+                                   "Will you travel as needed?"])
+@pytest.mark.parametrize("said", ["Yes", "No"])
+def test_travel_is_given_as_a_plain_yes_or_no_and_asked_with_a_share_of_the_time(label, said):
+    prof = _kept("travel", said)
+    for kind in ("radio_group", "select", "listbox", "combobox"):
+        ans = _resolve(label, prof, kind, options=["Yes", "No"])
+        assert ans is not None and (ans.value, ans.rule) == (said, _rule("travel")), (kind, ans)
+        # (the list of shares the Travel question had, and any list that says more: asked, unless a choice is the answer
+        # itself, word for word)
+        for options in (["0%", "10%", "100%", "25%", "50%", "75%"], ["Yes - 25%", "Yes - 50%", "No"],
+                        ["Yes, up to 50%", "No"], ["Occasionally", "Frequently", "Never"], []):
+            exact = [o for o in options if o.strip().lower() == said.lower()]
+            got = _resolve(label, prof, kind, options=options)
+            assert (got and got.value) == (exact[0] if exact else None), (label, kind, options, said, got)
+            if options[:1] == ["0%"]:
+                assert got is None
+    assert _resolve(f"{label} (Note: up to 50% of the time)", prof) is None  # (a note read out of the label: asked)
+
+
+@pytest.mark.parametrize("options", [
+    ["Choose...", "No", "Yes - Active - Discharged in next 12 months", "Yes - Discharged - Over 12 months",
+     "Yes - Recent Discharge - Within last 12 months", "Yes - Reserves/National Guard"],
+    ["Active Military", "No Military Service", "Other Military", "Prefer Not To Disclose", "Retired Military",
+     "Select One"],
+    ["I am either currently serving, or have served, in the U.S. Armed Forces (including the Reserves and the "
+     "National Guard).", "I do not wish to respond.",
+     "I have never served in the U.S. Armed Forces (including the Reserves and the National Guard)."],
+    ["Yes, active duty", "Yes, reserves", "No, never served"], ["Veteran", "Not a veteran"], [],
+])
+@pytest.mark.parametrize("said", ["Yes", "No"])
+def test_military_service_is_asked_where_the_choices_say_more_than_yes_or_no(said, options):
+    """Plain: only a choice that is the answer itself ("No", "Yes", "I do not wish to answer") is picked: "No Military
+    Service" or "Yes - Discharged - Over 12 months" is the person's to choose; a "No" is given only where the list's
+    own choice is that word for word."""
+    prof = _kept("military_service", said)
+    exact = [o for o in options if o.strip().lower() == said.lower()]
+    for label in ("Have you ever served in the U.S. military?",
+                  "Please indicate if you currently or have ever served in the United States Armed Services"):
+        for kind in ("radio_group", "select", "listbox", "combobox"):
+            ans = _resolve(label, prof, kind, options=options)
+            assert (ans and ans.value) == (exact[0] if exact else None), (label, kind, options, said, ans)
+
+
+@pytest.mark.parametrize("said", ["No", "Yes", "I do not wish to answer"])
+def test_military_service_is_given_from_a_plain_list(said):
+    prof = _kept("military_service", said)
+    for options in (["No", "Yes", "I do not wish to answer"], ["Select One", "Yes", "No", "I do not wish to answer"]):
+        ans = _resolve("Have you ever served in the U.S. military?", prof, "select", options=options)
+        assert ans is not None and (ans.value, ans.rule) == (said, _rule("military_service")), (said, ans)
+    # (a list with no such choice, or a note read out of the label: asked)
+    assert _resolve("Have you ever served in the U.S. military? (Note: reserves count)", prof, "select",
+                    options=["No", "Yes"]) is None
+    if said == "I do not wish to answer":
+        assert _resolve("Have you ever served in the U.S. military?", prof, "select", options=["No", "Yes"]) is None
+
+
+@pytest.mark.parametrize("said, picked", [("Morning", "Morning (8:00 am to 12:00 pm)"),
+                                          ("Afternoon", "Afternoon (12:00 pm to 04:00 pm)"),
+                                          ("Evening", "Evening (04:00 pm to 06:00 pm)"), ("Anytime", "Anytime")])
+def test_the_best_time_to_contact_you_is_given_and_picks_the_lists_own_choice(said, picked):
+    """The existing choice mechanics pick "Morning (8:00 am to 12:00 pm)" for "Morning", the answer within the choice's
+    words, with no change to them; Anytime is the list's own."""
+    prof = _kept("best_contact_time", said)
+    for label in ("What is the best time to contact you?", "Best time to reach you"):
+        for kind in ("radio_group", "select", "listbox"):
+            ans = _resolve(label, prof, kind, options=_MORNING)
+            assert ans is not None and (ans.value, ans.rule) == (said, _rule("best_contact_time")), (label, kind, ans)
+            assert autofill.choose_option(ans.value, _MORNING) == picked
+        assert _resolve(label, prof, "text").value == said
+
+
+def test_the_best_time_to_contact_you_never_answers_a_consent_to_be_called():
+    """Sysco's "By selecting yes below, you agree that we may call you at the number you entered above ..." is a
+    consent: the person's each time, whatever they said about the best time (and a "Yes" to it is never given)."""
+    consent = ("“By selecting “yes” below, you agree that we may call you at the number you entered above "
+               "with reminders, offers, and other info related to your application")
+    for said in ("Morning", "Afternoon", "Evening", "Anytime"):
+        prof = _kept("best_contact_time", said)
+        for options in (["No", "Select One", "Yes"], _MORNING, []):
+            for kind in ("radio_group", "select"):
+                assert _resolve(consent, prof, kind, options=options) is None, (said, options)
+    for said in YES_NO:
+        assert _resolve(consent, _all_answered(said), "select", options=["No", "Select One", "Yes"]) is None
+        assert _resolve("SMS Consent - By selecting yes, I consent to Swift Transportation or Knight Transportation "
+                        "contacting me via text message regarding potential job opportunities",
+                        _all_answered(said), "select", options=["No", "Select an option...", "Yes"]) is None
+
+
+def test_the_kind_of_work_and_the_shift_are_answered_as_the_older_ways_of_asking_are():
+    """Full Time and Part Time go to a list's "Full-Time" and "Part-Time"; "Either" has no choice there, so it is
+    asked. The shift: "Days", "Evenings", "Nights" and "Any shift" have no choice in a list of "Day", "Early Morning",
+    "Evening", "Overnight", "Weekend" (the existing choice mechanics, unchanged), so a list like that is asked."""
+    kinds = ["Contract", "Full-Time", "Intern", "Part-Time", "Seasonal"]
+    for said, picked in (("Full Time", "Full-Time"), ("Part Time", "Part-Time"), ("Either", None)):
+        ans = _resolve("What type of employment are you looking for", _kept("schedule_type", said), "select",
+                       options=["Select One", *kinds])
+        assert ans is not None and ans.value == said and autofill.choose_option(ans.value, kinds) == picked, ans
+    shifts = ["Day", "Early Morning", "Evening", "Overnight", "Weekend"]
+    for said in ("Days", "Evenings", "Nights", "Any shift"):
+        ans = _resolve("Shift Availability (check all that apply)", _kept("shift", said), "select", options=shifts)
+        assert ans is not None and ans.value == said and autofill.choose_option(ans.value, shifts) is None, ans
+
+
+def test_a_common_answer_for_the_start_date_goes_into_the_new_wordings_box():
+    ans = _resolve("If hired, what is the date you would be able to begin working",
+                   _kept("start_date", "Two weeks after an offer"), "text")
+    assert ans is not None and (ans.value, ans.rule) == ("Two weeks after an offer", _rule("start_date")), ans
+
+
+def test_a_combined_background_and_drug_test_label_is_never_answered_from_either_entry():
+    """Albertsons' "you must successfully complete a background and/or a drug test ... A criminal conviction will not
+    necessarily disqualify you": neither the background check's answer nor the drug test's is given for it, and the
+    plain background check is answered as before."""
+    combined = [
+        "Our policy requires that if offered a position, you must successfully complete a background and/or a drug "
+        "test prior to starting work. A criminal conviction will not necessarily disqualify you. Do you agree to a "
+        "background check and/or a drug test?",
+        "Are you willing to submit to a background check and drug test?",
+        "Do you agree to a background check and/or a drug screen?",
+        "Do you consent to a background check? A criminal conviction does not automatically disqualify you.",
+        "Are you willing to submit to a background check if you have a felony conviction?",
+    ]
+    for label in combined:
+        assert not [q["id"] for q in BANK.values() if q["id"] in ("background_check", "drug_test")
+                    and re.search(q["match"], label, re.I)], label
+        for said in YES_NO:
+            assert _resolve(label, _all_answered(said)) is None, label
+    for label in ("Are you willing to submit to a background check?", "Do you consent to a criminal background check?",
+                  "Would you be willing to submit to a background check if a job is offered?"):
+        assert [q["id"] for q in BANK.values() if re.search(q["match"], label, re.I)] == ["background_check"], label
+
+
+def test_every_common_questions_example_is_its_own_and_no_other_entry_takes_it():
+    """No entry's example is newly taken by another entry (the older ones' too); each entry's own pattern takes it."""
+    for q in BANK.values():
+        hits = [o["id"] for o in BANK.values() if re.search(o["match"], q["example"], re.I)]
+        assert hits == [q["id"]], (q["id"], hits)
+
+
+def test_the_profile_answers_a_common_question_first_so_the_desk_doesnt_ask_it():
+    """The desk doesn't ask a common question the profile already answers (tried with the entry's example): the tests'
+    profile says it is willing to travel, so the travel question isn't asked of it; a profile that says nothing is
+    asked every new one. The tests' profile holds no answer to the others."""
+    from job_apply import autofill as af
+
+    asked = {q["id"] for q in af.common_questions(config.Profile.load())}
+    assert "travel" not in asked  # (the profile's willing_to_travel)
+    assert set(NEW_IDS) - {"travel"} <= asked, set(NEW_IDS) - asked
+    bare = {q["id"] for q in af.common_questions(config.Profile({}))}
+    assert set(NEW_IDS) <= bare and len(bare) == len(BANK) == 29
+    assert "current_pay" not in BANK  # (a rule leaves one's current pay to the person on purpose: `other_salary`)
+
+
+def test_a_common_answer_to_current_pay_would_never_be_given():
+    """Why there is no `current_pay` entry: `other_salary` (a _LEAVE_IT rule) leaves "current / last drawn" pay to the
+    person on purpose, so an answer kept on the card would be asked for and never used. Checked here with the entry as
+    it would have been written (an answer with the pattern)."""
+    prof = config.Profile({"answers": [{"match": "(?:current|last drawn)\\b.{0,20}\\b(?:salary|compensation|pay)",
+                                        "answer": "$60,000", "bank": "current_pay"}]})
+    for label in ("What is your current salary?", "Current/Last drawn monthly basic salary",
+                  "Please describe your current compensation package"):
+        assert _resolve(label, prof, "text") is None, label

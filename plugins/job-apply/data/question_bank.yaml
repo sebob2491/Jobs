@@ -31,7 +31,9 @@ questions:
   - id: start_date
     example: "When can you start?"
     ask: When could you start after an offer? (e.g. "Two weeks after an offer")
-    match: "(?:desired|earliest|preferred) start|when (?:can|could|would) you (?:start|be available)|available to start|availability to start"
+    # (and "If hired, what is the date you would be able to begin working", "Date available to begin work": run 0455's;
+    # never a past job's "Start Date")
+    match: "(?:desired|earliest|preferred) start|when (?:can|could|would) you (?:start|be available)|available to start|availability to start|\\bdate\\s+(?:(?:(?:that\\s+)?you\\s+(?:are|would\\s+be|will\\s+be|could\\s+be|can\\s+be)|are\\s+you|can\\s+you\\s+be|could\\s+you\\s+be)\\s+)?(?:able|available|ready)\\s+to\\s+(?:begin|start)\\b"
     kind: text
     seen: 2
 
@@ -47,7 +49,9 @@ questions:
     example: "Are you willing to submit to a background check?"
     ask: Would you agree to a background check if offered a job?
     # (not "have you ever refused to consent to / failed a background check?": another question, the review of Oct 15)
-    match: "^(?!.*\\b(?:ever|refus\\w*|declin\\w*|fail\\w*|denied)\\b).*(?:willing|agree|consent)\\b.{0,20}\\b(?:submit to|undergo|complete|to)?\\s*(?:a )?background (?:check|screening|investigation)"
+    # (nor one that asks about a drug test, a conviction or a criminal record in the same label: "background and/or drug test"
+    # is asked, the drug test is its own entry: run 0455's Albertsons)
+    match: "^(?!.*\\b(?:ever|refus\\w*|declin\\w*|fail\\w*|denied|drug|convict\\w*|felon\\w*|misdemeanor\\w*)\\b)(?!.*\\bcriminal (?:record|history|offen[sc]es?)\\b).*(?:willing|agree|consent)\\b.{0,20}\\b(?:submit to|undergo|complete|to)?\\s*(?:a )?background (?:check|screening|investigation)"
     kind: choice
     choices: ["Yes", "No"]
     seen: 1
@@ -102,7 +106,9 @@ questions:
   - id: shift
     example: "What is your shift preference?"
     ask: Which shifts would you work?
-    match: "^(?!.*\\bdid you\\b).*(?:shift preference|preferred shift|which shifts? (?:are you|would you|can you|do you prefer)|shifts? (?:are you|would you) (?:available|willing|able))"
+    # (and "Shift Availability (check all that apply)", run 0455's, whole label only; never the bare "Availability" or
+    # "Work Availability")
+    match: "^(?!.*\\bdid you\\b).*(?:shift preference|preferred shift|which shifts? (?:are you|would you|can you|do you prefer)|shifts? (?:are you|would you) (?:available|willing|able)|^\\s*shift\\s+availability\\s*(?:\\(\\s*(?:check|select)\\s+all\\s+that\\s+apply\\s*\\))?\\s*:?\\s*\\*?\\s*$)"
     kind: choice
     choices: [Days, Evenings, Nights, Any shift]
     seen: 1
@@ -110,7 +116,8 @@ questions:
   - id: schedule_type
     example: "What is your desired schedule type?"
     ask: Are you looking for full-time or part-time work?
-    match: "desired (?:schedule|employment|work) type|(?:seeking|looking for|want) (?:full|part)[- ]time"
+    # (and "What type of employment are you looking for", run 0455's; never the bare "Schedule" or "Employment Type")
+    match: "desired (?:schedule|employment|work) type|(?:seeking|looking for|want) (?:full|part)[- ]time|^\\s*what\\s+type\\s+of\\s+employment\\s+(?:are\\s+you|do\\s+you)\\s+(?:looking\\s+for|seeking|interested\\s+in|want)\\s*\\??\\s*\\*?\\s*$"
     kind: choice
     choices: [Full Time, Part Time, Either]
     seen: 1
@@ -154,6 +161,68 @@ questions:
     kind: choice
     choices: ["No", "Yes"]
     seen: 6
+
+  - id: drug_test
+    example: "Are you willing to take a drug test?"
+    ask: "Would you take a drug test if offered a job?"
+    # (run 0455's; the plain willingness only, in a few wordings: never "have you ever failed or refused a drug test", a
+    # kind of test (hair, DOT, random, nicotine), who pays, a time to take it, or a background check, a criminal record or
+    # a vaccine in the same label: those are asked. A drug screen was kept out of this file before: the owner's call of Dec 13)
+    match: "^\\s*(?:if\\s+(?:hired|offered(?:\\s+(?:a|the)\\s+(?:job|position))?|selected),?\\s+)?(?:(?:are\\s+you|would\\s+you\\s+be|will\\s+you\\s+be)\\s+(?:willing|able)\\s+to|(?:will|would|can|could)\\s+you|do\\s+you\\s+(?:agree|consent)\\s+to)\\s+(?:(?:submit\\s+to|undergo|take|complete|pass|take\\s+and\\s+pass)\\s+)?(?:(?:a|an)\\s+(?:pre-?\\s?employment\\s+)?drug\\s+(?:test|screen|screening)|(?:pre-?\\s?employment\\s+)?drug\\s+(?:testing|screening))\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    seen: 0
+
+  - id: military_service
+    example: "Have you ever served in the U.S. military?"
+    ask: "Have you ever served in the U.S. military (Armed Forces)?"
+    # (run 0455's; `plain`: in a list only a choice that is the answer itself, so "No Military Service", "Yes - Discharged -
+    # Over 12 months" and the like are asked. Never a protected veteran's wording (the profile's, EEO), a military spouse
+    # (its own entry), a discharge, nor the long "Section 4212 ... if you are not a protected veteran but ..." notice)
+    match: "^\\s*(?:(?:have\\s+you\\s+ever|did\\s+you\\s+ever)\\s+serv(?:ed|e)\\s+in|please\\s+indicate\\s+if\\s+you\\s+(?:currently\\s+or\\s+have\\s+ever|have\\s+ever|currently)\\s+served\\s+in)\\s+the\\s+(?:u\\.?\\s?s\\.?|united\\s+states)\\s+(?:military|armed\\s+(?:forces|services))\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["No", "Yes", "I do not wish to answer"]
+    plain: true
+    seen: 1
+
+  - id: government_employee
+    example: "In the last 5 years, have you been an employee of a U.S. federal, state, or local government?"
+    ask: "In the last few years, have you worked for a federal, state or local government?"
+    # (run 0455's; the whole question, anchored: never a government official's relative, a government contractor, a security
+    # clearance, or only one level of government)
+    match: "^\\s*(?:in|within|during)\\s+the\\s+(?:last|past)\\s+(?:\\d+|one|two|three|four|five|six|seven|ten)\\s+years?,?\\s+have\\s+you\\s+(?:been\\s+an\\s+employee\\s+of|been\\s+employed\\s+by|worked\\s+for)\\s+(?:a|the)\\s+(?:u\\.?\\s?s\\.?\\s+|united\\s+states\\s+)?federal,\\s+state,?\\s+(?:or|and)\\s+local\\s+government\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["No", "Yes"]
+    seen: 1
+
+  - id: board_of_directors
+    example: "Are you currently serving on the board of directors of any for-profit company?"
+    ask: "Are you serving on the board of directors of a for-profit company now?"
+    # (run 0455's; never "do you have any plans to join a board ..." (another question), a non-profit's or a competitor's)
+    match: "^\\s*(?:are\\s+you\\s+currently\\s+serving|are\\s+you\\s+serving|do\\s+you\\s+currently\\s+serve|do\\s+you\\s+serve)\\s+on\\s+the\\s+board\\s+of\\s+directors\\s+of\\s+(?:any|a|an)\\s+for[- ]profit\\s+(?:compan(?:y|ies)|corporations?|entit(?:y|ies))\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["No", "Yes"]
+    seen: 1
+
+  - id: medicare_exclusion
+    example: "Have you received notice from any government agency that you are or were unable to participate in Medicare, Medicaid, or any other government program?"
+    ask: "Has a government agency ever told you that you can't take part in Medicare, Medicaid or another government program?"
+    # (run 0455's; only that notice, anchored: never "any government agency in the last 18 months" or another subject)
+    match: "^\\s*have\\s+you\\s+(?:ever\\s+)?received\\s+(?:a\\s+)?notice\\s+from\\s+(?:any|a)\\s+(?:(?:federal|state|government)\\s+)?agenc(?:y|ies)\\s+that\\s+you\\s+(?:are|were)(?:\\s+or\\s+were)?\\s+(?:unable\\s+to\\s+participate\\s+in|excluded\\s+from|ineligible\\s+to\\s+participate\\s+in)\\s+(?:the\\s+)?medicare(?:,?\\s+(?:and\\s+|or\\s+)?(?:medicaid|(?:any\\s+)?other\\s+(?:federal\\s+|state\\s+)?(?:government|health\\s?care)\\s+(?:health\\s?care\\s+)?programs?)){0,3}\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["No", "Yes"]
+    seen: 1
+
+  - id: best_contact_time
+    example: "What is the best time to contact you?"
+    ask: "When is the best time to reach you?"
+    # (run 0455's: a list's "Morning (8:00 am to 12:00 pm)" is picked by its first word; never a consent to be called or
+    # texted ("By selecting yes below, you agree that we may call you ...": a label with consent, agree, "by selecting",
+    # text message or SMS in it is the person's each time), a best day, or the best time for an interview)
+    match: "^(?!.*\\b(?:consent\\w*|agree\\w*|by\\s+(?:selecting|clicking|checking)|text\\s+messag\\w*|sms|opt[- ]in)\\b)\\s*(?:what(?:\\s+is|\\s+s|['’]s)\\s+)?(?:the\\s+|your\\s+)?best\\s+(?:time|times)(?:\\s+of\\s+(?:the\\s+)?day)?\\s+(?:to|for\\s+us\\s+to)\\s+(?:contact|reach|call)(?:\\s+you)?\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: [Morning, Afternoon, Evening, Anytime]
+    seen: 1
 
   # The questions an hourly job's form (retail, a grocery, a restaurant, a warehouse) asks. Each matches only the plain
   # question, worded one of a few ways, and nothing before or after it (anchored at both ends: a word more, a time, a
@@ -206,3 +275,14 @@ questions:
     choices: ["Yes", "No"]
     plain: true
     seen: 0
+
+  - id: travel
+    example: "Are you willing to travel?"
+    ask: "Are you willing to travel for work? (Asked again for a share of the time, a distance or nights.)"
+    # (run 0455's; the plain question only, or "for work", "for this position", "as needed": never a share of the time,
+    # a distance, a number of nights, overseas or a place; a list of "0%", "25%" ... is asked)
+    match: "^\\s*(?:(?:are\\s+you|would\\s+you\\s+be|will\\s+you\\s+be)\\s+(?:willing|able)(?:\\s+(?:and|or)\\s+(?:willing|able))?\\s+to|(?:can|could|will|would)\\s+you)\\s+travel(?:\\s+(?:for\\s+work|for\\s+this\\s+(?:position|job|role)|as\\s+needed|as\\s+required))?\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    seen: 1
