@@ -682,6 +682,82 @@ def test_pay_that_meets_the_desired_salary_adds_five_and_pay_not_listed_takes_no
     assert score_listing(unsure, wants, today=TODAY).score == plain.score
 
 
+HOURLY_LISTING = {"title": "Equipment Technician", "location": "Phoenix, AZ", "posted": "2026-10-01"}
+
+
+def _paid(lo, hi, period="hour", sure=True):
+    return {**HOURLY_LISTING, "pay_min": lo, "pay_max": hi, "pay_period": period, "pay_source": "text",
+            "pay_sure": sure}
+
+
+def _wants(**prefs) -> Profile:
+    return tech(preferences={**tech().get("preferences"), **prefs})
+
+
+def _pay_parts(fit):
+    return [p for p in fit.parts if "pay" in p["why"]]
+
+
+def test_an_hourly_opening_is_compared_with_the_desired_hourly_pay():
+    """+5 "pay meets your desired $18 an hour" when an hourly opening's top figure reaches desired_hourly; the yearly
+    desired_salary isn't also consulted (one plus at most); never a minus."""
+    plain = score_listing(HOURLY_LISTING, _wants(desired_hourly="$18"), today=TODAY)
+    met = score_listing(_paid(16, 20), _wants(desired_hourly="$18"), today=TODAY)
+    assert met.score == plain.score + 5 and "pay meets your desired $18 an hour" in met.reasons
+    assert _pay_parts(met) == [{"why": "pay meets your desired $18 an hour", "points": 5}]
+    # exactly at it, and a figure with no most (its least is its top)
+    assert _pay_parts(score_listing(_paid(18, None), _wants(desired_hourly=18), today=TODAY))
+    # cents are said with two decimals
+    said = score_listing(_paid(19, 20), _wants(desired_hourly="18.50"), today=TODAY)
+    assert _pay_parts(said) == [{"why": "pay meets your desired $18.50 an hour", "points": 5}]
+    # below it: nothing, and not the yearly figure's plus either (28 an hour is about $58,240 a year, over $55,000)
+    below = score_listing(_paid(20, 28), _wants(desired_hourly="$30", desired_salary="$55,000"), today=TODAY)
+    assert _pay_parts(below) == [] and below.score == score_listing(HOURLY_LISTING, _wants(), today=TODAY).score
+    # both set and both met: one plus only, and it's the hourly one
+    both = score_listing(_paid(26, 28), _wants(desired_hourly="$18", desired_salary="$55,000"), today=TODAY)
+    assert _pay_parts(both) == [{"why": "pay meets your desired $18 an hour", "points": 5}]
+    # pay not sure or not listed: nothing
+    assert not _pay_parts(score_listing(_paid(16, 20, sure=False), _wants(desired_hourly="$18"), today=TODAY))
+    assert not _pay_parts(score_listing(HOURLY_LISTING, _wants(desired_hourly="$18"), today=TODAY))
+    # a figure that isn't an hourly rate is no wish
+    assert not _pay_parts(score_listing(_paid(16, 20), _wants(desired_hourly="$85,000"), today=TODAY))
+
+
+def test_an_hourly_opening_without_a_desired_hourly_scores_as_it_did():
+    """With only desired_salary, an hourly opening is compared over a year, byte for byte as before."""
+    wants = _wants(desired_salary="$55,000")
+    met = score_listing(_paid(26, 28), wants, today=TODAY)
+    assert _pay_parts(met) == [{"why": "pay meets your desired $55,000", "points": 5}]
+    assert met.reasons[-1] == "pay meets your desired $55,000"
+    # an unusable desired_hourly is no desired_hourly
+    junk = score_listing(_paid(26, 28), _wants(desired_salary="$55,000", desired_hourly="garbage"), today=TODAY)
+    assert junk.parts == met.parts and junk.reasons == met.reasons and junk.score == met.score
+    # the same profile, a listing paid by the year
+    yearly = score_listing(_paid(60000, 70000, "year"), wants, today=TODAY)
+    assert _pay_parts(yearly) == [{"why": "pay meets your desired $55,000", "points": 5}]
+
+
+def test_an_opening_paid_another_way_is_compared_over_a_year_with_the_desired_hourly_alone():
+    """No desired_salary but a desired_hourly: a yearly opening is compared at 2,080 hours, and the reason says the
+    hourly figure the person gave, never a yearly one."""
+    wants = _wants(desired_hourly="$18")  # (18 × 2,080 = $37,440)
+    # (2,080 hours and no more: a year topping out at $40,000 meets $18 an hour, and misses $20, which is $41,600)
+    assert _pay_parts(score_listing(_paid(35000, 40000, "year"), wants, today=TODAY))
+    assert not _pay_parts(score_listing(_paid(35000, 40000, "year"), _wants(desired_hourly="$20"), today=TODAY))
+    met = score_listing(_paid(40000, 50000, "year"), wants, today=TODAY)
+    assert _pay_parts(met) == [{"why": "pay meets your desired $18 an hour", "points": 5}]
+    assert not _pay_parts(score_listing(_paid(30000, 36000, "year"), wants, today=TODAY))
+    assert _pay_parts(score_listing(_paid(3500, 4000, "month"), wants, today=TODAY))
+    assert not _pay_parts(score_listing(_paid(40000, 50000, "year", sure=False), wants, today=TODAY))
+    # with a desired_salary too, the yearly figure is the one compared and said, as before
+    both = score_listing(_paid(40000, 50000, "year"), _wants(desired_hourly="$18", desired_salary="$45,000"),
+                         today=TODAY)
+    assert _pay_parts(both) == [{"why": "pay meets your desired $45,000", "points": 5}]
+    below = score_listing(_paid(40000, 50000, "year"), _wants(desired_hourly="$18", desired_salary="$90,000"),
+                          today=TODAY)
+    assert not _pay_parts(below)
+
+
 def test_recommend_takes_a_read_postings_pay_onto_the_opening():
     """A read posting's pay goes on its opening (shown on the desk) and in its posting's fields, and is scored."""
     p = tech(preferences={**tech().get("preferences"), "desired_salary": 50000})

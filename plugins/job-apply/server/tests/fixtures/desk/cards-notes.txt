@@ -71,7 +71,9 @@ Last 30 days
 A job whose site gives no date always stays.
 Within: any distance
 Any distance
+5 miles
 10 miles
+15 miles
 25 miles
 50 miles
 100 miles

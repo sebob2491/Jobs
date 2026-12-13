@@ -580,3 +580,27 @@ def desired_yearly(value: Any) -> float | None:
         return None
     lo, hi = yearly(pay)
     return lo if lo is not None else hi
+
+
+_HOURLY_FIGURE = re.compile(
+    r"(?i)(?:at\s+least\s+)?\$?\s*(\d{1,3}(?:\.\d{1,2})?)\s*"
+    r"(?:(?:-|\u2013|\u2014|to)\s*\$?\s*(\d{1,3}(?:\.\d{1,2})?)\s*)?"  # a range: its low figure
+    r"(?:dollars?|usd)?\s*"
+    r"(?:(?:/|per|an|a|p/)?\s*(?:h|hr|hour)\b\.?|hourly)?\s*"            # "/hr", "an hour", "per hr", "p/h", "18hr"
+    r"(?:\+|or\s+more|doe)?")
+
+
+def desired_hourly(value: Any) -> float | None:
+    """preferences.desired_hourly as an hourly figure, to the cent ("$18", "18", 18, "18.50", "$18/hr", "18 an hour",
+    "18+", "at least 18"; a range gives its low figure): None for nothing, a figure of 0 or less, or one that is
+    plainly not an hourly rate (over 300, or said of anything but an hour). Only for ranking an opening's pay: never
+    written anywhere, nor worked out to a yearly answer."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        n: float | None = _number(value)
+    else:
+        m = _HOURLY_FIGURE.fullmatch(str(value).strip()) if isinstance(value, str) else None
+        n = min(float(g) for g in m.groups() if g) if m else None
+    n = round(n, 2) if n is not None else None
+    return n if n is not None and 0 < n <= 300 else None

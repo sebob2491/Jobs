@@ -301,3 +301,14 @@ def test_the_us_file_is_whole_and_sane():
         key = (row["state"], places._key(row["name"]))
         assert key not in seen, key
         seen.add(key)
+
+
+def test_the_within_choices_are_the_six_the_page_shows_in_order():
+    """The desk's "Within N miles" choices are 5, 10, 15, 25, 50, 100; the page has a button for each, in order."""
+    from pathlib import Path
+
+    from job_apply import desk as desk_module
+    assert places.WITHIN_MILES == (5, 10, 15, 25, 50, 100)
+    html = (Path(desk_module.__file__).parent / "static" / "desk.html").read_text(encoding="utf-8")
+    buttons = re.findall(r'<button data-within="(\d*)"[^>]*>([^<]*)</button>', html)
+    assert buttons == [("", "Any distance")] + [(str(n), f"{n} miles") for n in places.WITHIN_MILES]
