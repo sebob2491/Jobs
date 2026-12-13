@@ -278,14 +278,27 @@ BAKE_VALUES_JS = """
 """
 
 
+BAKE_SECONDS = 10  # a frame's answer to BAKE_VALUES_JS
+SNAPSHOT_SECONDS = 90  # the desk's snapshot of the page an employer's check ended on
+
+
 async def bake_values(page: Any) -> int:
     """Each box's value written into the page's markup, in every frame, before a snapshot (BAKE_VALUES_JS): the
-    boxes written. A frame that won't take the script is left as it is."""
+    boxes written. A frame that won't take the script, or gives no answer within BAKE_SECONDS, is left as it is
+    (a page of Microchip's never answered, its site saying 429 to all, and the accounts check waited its whole 45
+    minutes there: Dec 13)."""
     baked = 0
     for frame in list(getattr(page, "frames", None) or []):
         with contextlib.suppress(Exception):
-            baked += int(await frame.evaluate(BAKE_VALUES_JS) or 0)
+            baked += int(await asyncio.wait_for(frame.evaluate(BAKE_VALUES_JS), BAKE_SECONDS) or 0)
     return baked
+
+
+async def snapshot(note: str) -> dict[str, Any]:
+    """The desk's snapshot of the page (server.debug_snapshot), or TimeoutError past SNAPSHOT_SECONDS: a page that
+    never answers costs an employer's record its saved page, not the check its time."""
+    snap: dict[str, Any] = await asyncio.wait_for(server.debug_snapshot(note=note), SNAPSHOT_SECONDS)
+    return snap
 
 
 def profile_values(path: Path | None = None) -> dict[str, Any]:
@@ -2641,7 +2654,7 @@ async def check_pipeline(company: dict[str, Any], out: Path, rec: dict[str, Any]
             if run is not None:  # the job's own tab, not whichever the browser was last on (Benchmark's, run 11: blank)
                 server.browser.use_tab(run.page)
                 await bake_values(run.page)  # (the boxes' values into the saved page: the values audit reads them)
-            snap = await server.debug_snapshot(note=f"live pipeline: {company['name']}")
+            snap = await snapshot(f"live pipeline: {company['name']}")
             dest = out / "pipeline" / slug(company["name"])
             shutil.copytree(snap["saved_to"], dest, dirs_exist_ok=True)
             # the form on the page it ended on, for the compare (a review page that asks something new: live_compare)
