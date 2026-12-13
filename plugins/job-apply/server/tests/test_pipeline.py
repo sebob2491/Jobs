@@ -13609,6 +13609,53 @@ def test_the_page_a_job_stops_on_is_saved_for_its_report_scrubbed(srv, monkeypat
         assert private not in page, private
 
 
+def test_an_identity_number_given_for_one_application_goes_in_as_a_secret(srv, monkeypatch, job_apply_home, tmp_path):
+    """The third review's item 6: an identity number given on the card for one application went into its box as any
+    answer, so the page saved when the job stopped held it (snapshot.json's box value; page.html, where the site
+    writes what's typed into its HTML, as React does). It goes in as a security answer does: in the box on the page,
+    read back "(set)", in no saved page nor a picture of it; never typed again, and the job goes on."""
+    ssn = "000-00-0000"
+    form = tmp_path / "apply.html"
+    form.write_text('<!doctype html><html><body><h1>Questions</h1><form>'
+                    '<label for="s">Social Security Number</label><input id="s" required>'
+                    '<label for="y">Years in a cleanroom</label><input id="y" required>'
+                    '<button type="button">Next</button></form><script>document.addEventListener("input", (e) => '
+                    'e.target.setAttribute("value", e.target.value));</script></body></html>', encoding="utf-8")
+    monkeypatch.setattr(pipeline, "ONCE_SETTLE", 0)
+    job = srv.add_job(url=form.resolve().as_uri(), title="Operator", company="Example Fab")["job"]
+    run(srv.open_application(job_id=job["id"]))
+    applier = Applier(srv)
+    r = Run(job["id"], "Operator", "Example Fab", status="running", page=srv.browser.current_tab)
+    applier.runs[job["id"]] = r
+    r.once = {question_key("Social Security Number"): ssn, question_key("Years in a cleanroom"): "3"}
+    data, _ = run(applier._look(text=False))
+    assert run(applier._fill_once(r, data)) == {}
+    tab = run(srv.browser.page())
+    assert run(tab.evaluate("() => [document.getElementById('s').value, document.getElementById('y').value]")) == [
+        ssn, "3"]
+    read = {f["label"]: f["value"] for f in run(applier._look(text=False))[0]["fields"]}
+    assert read == {"Social Security Number": "(set)", "Years in a cleanroom": "3"}, read
+    # (read again, it's answered: never filled again, nor asked)
+    sent = []
+    fill = srv.fill_form
+
+    async def counted(values):
+        sent.extend(values)
+        return await fill(values)
+    monkeypatch.setattr(srv, "fill_form", counted)
+    assert run(applier._fill_once(r, run(applier._look(text=False))[0])) == {} and sent == []
+    assert ssn not in json.dumps(r.went_in.public() if r.went_in else None)
+    applier._pause(r, "questions", "One more question.", code="questions")
+    run(applier._save_stop(r))
+    [stop] = (Path(job["folder"]) / "debug").glob(f"*-{pipeline.STOP}")
+    boxes = {f["label"]: f["value"] for f in json.loads((stop / "snapshot.json").read_text(encoding="utf-8"))["fields"]}
+    assert boxes["Social Security Number"] == "(set)" and boxes["Years in a cleanroom"] == "3", boxes
+    assert 'value="3"' in (stop / "page.html").read_text(encoding="utf-8")  # (the site's own copy, as it wrote it)
+    for path in stop.iterdir():
+        assert ssn.encode() not in path.read_bytes(), path.name
+    assert not (stop / "screenshot.jpg").exists()
+
+
 def test_the_newest_few_stops_are_kept_and_one_that_cant_be_saved_still_waits(srv, monkeypatch, job_apply_home):
     """Each stop saves its page: only as many as a report holds are kept. A tailored resume is
     waited for before the job's tab opens, so there's no page to save; and whatever goes wrong

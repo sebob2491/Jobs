@@ -351,6 +351,14 @@ this file says otherwise, it wins.
   answers by itself (as automatic as possible: the owner's call, Oct 21; e.g. "Can you provide
   proof of U.S. citizenship?" from `us_citizen`); it asks only what the profile can't say, and
   never overstates.
+- **Remembered answers** (an answer given on a card, kept in the person's `answers.yaml`) stay where they were given:
+  - one from another person's or thing's section (an emergency contact, a reference, a past employer, a school) only
+    under that same section, and none from elsewhere under one; one about one employer's place or one posting's terms
+    ("relocate to this location", "the hours listed") only at that employer;
+  - a job's number and a bare follow-up ("If yes, please explain") are for that application alone, never kept;
+  - an identity number typed in (Social Security, passport, tax, alien registration, EAD, a licence number:
+    `autofill._ID_NUMBER`) is for that application alone: never kept, never given from memory, filled as a secret
+    (never in a saved page, the page's state or "What went in"); one an earlier version kept is hidden until Show.
 - **Learning from the person:** with `settings.learn_from_me` (on unless the person turns it off; never in
   practice mode, with `JOB_APPLY_NEVER_SUBMIT=1` or for the live check's test identity) the desk learns only the
   words of one button the person pressed to move a step on, at a stop where it found none (`no_step_button`), and

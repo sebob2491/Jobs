@@ -46,7 +46,7 @@ from . import learned as learned_buttons
 from .search import every_employer
 from .tracker import city_key, title_key
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board, shared_system
-from .autofill import (_OTHER_DOCUMENT, clean_label, documents_asked, documents_named, entry_list_unloaded,
+from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, clean_label, documents_asked, documents_named, entry_list_unloaded,
                        _CHOICE_KINDS, is_empty_value, kept_documents, norm, phone_digits,
                        profile_entries, resolve_field, unset_choice, polarity, tailored_document,
                        works_there_now)
@@ -1774,7 +1774,10 @@ class Run:
                                 "review_retyped", "hand_stop", "hand_press", "hand_heard",
                                 "hand_listening", "hand_bound", "learned_tried", "similar", "stop_boxes",
                                 "offer_n", "mail_told", "mail_theirs",
-                                "mail_texted", "form_shapes", "rechecked")},
+                                "mail_texted", "form_shapes", "rechecked",
+                                # (the person's answers for this application alone, as typed on its card: never sent
+                                # to the page, which has no use for them, on every poll of the state)
+                                "once", "once_page")},
                 # (its try by itself after the site's error, on its card alone: Try now; and a try called off where its
                 # tab said it went in: I submitted it myself first)
                 "retry_at": self.retry_at if self.status == "needs_you" else 0.0,
@@ -10272,6 +10275,9 @@ def _kept_out(box: dict[str, Any], value: Any, secrets: set[str]) -> bool:
         return True
     words = [_no_clearance(box.get(k)) for k in ("label", "section", "sublabel", "name")]
     if any(_KEPT_OUT.search(w) or _SECURITY_QUESTION.search(w) for w in words):
+        return True
+    # (nor an identity number typed in: a Social Security number's, a passport's, never kept or remembered either)
+    if box.get("kind") not in _CHOSEN and any(_ID_NUMBER.search(str(box.get(k) or "")) for k in ("label", "name")):
         return True
     return _holds_secret(", ".join(str(v) for v in value) if isinstance(value, (list, tuple)) else str(value), secrets)
 

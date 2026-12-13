@@ -1061,6 +1061,31 @@ def test_a_posting_takes_its_employers_name_from_any_of_the_plugins_lists(srv, m
     assert srv.listed_employer(aps) == "Arizona Public Service"
 
 
+def test_get_profile_hands_out_a_remembered_id_without_its_value(srv, job_apply_home):
+    """The second review's item 9: get_profile returned every answers.yaml entry in clear, a remembered ID's among them
+    (an employee ID kept for an employer, a Social Security number kept before this version). An ID leaves the desk only
+    when its Show is pressed on the Your answers page: here it comes without its value, marked private; every other
+    entry and the rest of the profile as they are."""
+    kept = [{"match": config.question_pattern("Employee ID"), "question": "Employee ID", "answer": "WW123456",
+             "from": "Example Fab", "at": "Example Fab"},
+            {"match": config.question_pattern("SS#"), "question": "SS#", "answer": "000-00-0000",
+             "from": "Example Fab"},
+            {"match": config.question_pattern("Are you willing to work weekends?"), "answer": "Yes",
+             "question": "Are you willing to work weekends?"}]
+    config._write_answers({}, [dict(e) for e in kept])
+    got = srv.get_profile()
+    said = json.dumps(got)
+    assert "WW123456" not in said and "000-00-0000" not in said
+    answers = got["profile"]["answers"]
+    by_question = {a.get("question"): a for a in answers if isinstance(a, dict)}
+    assert by_question["Employee ID"]["private"] is True and by_question["SS#"]["private"] is True
+    assert by_question["Employee ID"]["answer"] == by_question["SS#"]["answer"] == srv.PRIVATE_ANSWER
+    assert by_question["Are you willing to work weekends?"] == kept[2]
+    assert {k: v for k, v in by_question["SS#"].items() if k not in ("answer", "private")} == \
+        {k: v for k, v in kept[1].items() if k != "answer"}
+    assert config.Profile.load().data["answers"][1]["answer"] == "000-00-0000"  # (the profile itself, untouched)
+
+
 def test_setup_asks_the_common_questions_the_profile_doesnt_answer(srv):
     """The review of Oct 15 (worth building, 2): the common questions (data/question_bank.yaml) were asked only on the
     desk's card, never in setup. setup_status counts the unanswered, and common_questions lists the ones the desk asks

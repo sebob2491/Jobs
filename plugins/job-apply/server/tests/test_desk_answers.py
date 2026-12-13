@@ -66,6 +66,26 @@ def test_answers_lists_the_remembered_ones_newest_first_ids_marked_and_none_in_t
     assert "answers" not in state
 
 
+@pytest.mark.parametrize("question", ["Social Security Number", "SS#", "Alien Registration Number"])
+def test_an_identity_number_remembered_before_is_hidden_until_show(srv, job_apply_home, question):
+    """The review's fault 4 (and the second review's item 1: "SS#", an alien registration number): a Social Security
+    number remembered from a card before (the desk no longer keeps one) was listed with its value, as any answer. It's
+    an ID: listed without its value, marked private, given on Show alone, and never in /api/state. Nothing is taken out
+    of the person's file by itself."""
+    ssn = {"match": config.question_pattern(question), "answer": "000-00-0000", "question": question,
+           "from": "Example Fab"}
+    _write(job_apply_home, [ssn, ENTRIES[1]])
+    [(status, listed), (_, state), shown] = _calls(_desk(srv), [
+        ("GET", "/api/answers", None), ("GET", "/api/state", None),
+        ("POST", "/api/answers/show", {"id": _id(ssn)})])
+    assert status == 200
+    assert listed["answers"][0] == {"id": _id(ssn), "question": question, "answer": None,
+                                    "empty": False, "at": "", "private": True}
+    assert "000-00-0000" not in json.dumps(listed) and "000-00-0000" not in json.dumps(state)
+    assert shown == (200, {"answer": "000-00-0000"})
+    assert _kept(job_apply_home) == [ssn, ENTRIES[1]]
+
+
 def test_answers_with_none_remembered_and_a_file_that_doesnt_read(srv, job_apply_home):
     """No answers.yaml: an empty list. One that doesn't parse: a 400 saying so, the file left as it is. Without the
     page's key, 403."""
