@@ -294,7 +294,7 @@ def test_use_it_with_remember_saves_the_new_wording_with_matched_and_the_next_ru
     assert r.once == {}
     entries = yaml.safe_load(answers_text(job_apply_home))["answers"]
     assert entries[0] == {"match": config.question_pattern(RELOCATE), "answer": "Yes", "question": RELOCATE,
-                          "from": COMPANY, "matched": RELOCATE_EARLIER}
+                          "from": COMPANY, "matched": RELOCATE_EARLIER, "section": ""}  # (the person's own box)
     assert {a["question"]: a.get("matched") for a in config.remembered_answers()} == {
         RELOCATE: RELOCATE_EARLIER, RELOCATE_EARLIER: None}
     assert all("matched" not in a for a in config.remembered_answers() if a["question"] == RELOCATE_EARLIER)

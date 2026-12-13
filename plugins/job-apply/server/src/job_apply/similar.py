@@ -27,6 +27,9 @@ from .report import report_strings
 from .autofill import (
     _EEO_RULES,
     _EMPLOYER_SPECIFIC,
+    _FOLLOW_UP,
+    _ID_NUMBER,
+    _ONE_JOB,
     _POINTS_AWAY,
     RULES,
     _asks_an_id,
@@ -274,21 +277,8 @@ def may_ask(q: dict[str, Any], company: str, personal: Personal | None = None) -
     return not (personal.holds(label) or any(personal.holds(c) for c in choices))
 
 
-# A question whose answer is one job's, not the person's everywhere: about this job, its place, its schedule or its
-# requisition ("Which location are you applying for?", "Do you meet the qualifications for the position?", "Are you
-# authorized to work in the country where the job is located?"). Never merged on the Questions sheet
-_ONE_JOB = re.compile(
-    r"\b(?:the|this|that)\s+(?:\w+\s+)?(?:job|position|role|posting|opening|vacancy|location|site|shift|schedule|"
-    r"opportunity|requisition|department|team|facility|office|country)s?\b|\bapplying\b|\bapplied for\b|"
-    r"\brequisition\b|\breq\b|\b(?:job|posting|position) (?:id|number|code|no)\b|"
-    r"\bhiring (?:company|organi[sz]ation|firm|employer|manager|team)\b|\bworks? (?:at|for|with|here)\b", re.I)
-# A number of the person's own that isn't asked as an ID by its words (_asks_an_id): never merged either
-_ID_NUMBER = re.compile(r"social security|\bssn\b|\bsin\b|passport|\btax (?:id|number)|national (?:id|insurance)|"
-                        r"licen[sc]e (?:number|no|#)", re.I)
-# A follow-up, whose meaning is the question before it on that employer's form ("If yes, please explain"). Never merged
-_FOLLOW_UP = re.compile(r"^\W*(?:if (?:yes|no|so|other|applicable|not)\b|please (?:explain|specify|describe|elaborate|"
-                        r"list|provide)\b|explain\b|specify\b|describe\b|other\b|comments?\b|details?\b|why\b)",
-                        re.I)
+# (what's never merged on the Questions sheet, by autofill's words, which its remembered answers keep too: a question
+# about one job (_ONE_JOB), a number of the person's own (_ID_NUMBER), a follow-up (_FOLLOW_UP))
 
 
 def sheet_key(q: dict[str, Any], company: str) -> str | None:

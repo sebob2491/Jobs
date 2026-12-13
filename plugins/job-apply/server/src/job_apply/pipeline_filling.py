@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import config
 from .autofill import (classes_only, clean_label, degree_kinds_listed, degree_not_listed, entry_of, is_empty_value,
-                       no_choice_for_no_degree, norm, site_default, unset_choice)
+                       no_choice_for_no_degree, norm, site_default, typed_id, unset_choice)
 from .browser import final_text
 
 if TYPE_CHECKING:
@@ -75,7 +75,9 @@ class FillingMixin:
                         and site_default(fields[fid]) and norm(run.once[key]) == norm(fields[fid].get("value"))]
                 if same:
                     await self.srv.browser.mark_judged(same, [])
-            fills = [{"id": fid, "value": run.once[key]} for fid, key in by_id.items()
+            # (an identity number or an ID typed in goes in as a secret: never read back nor saved, typed_id)
+            fills = [{"id": fid, "value": run.once[key], **({"secret": True} if typed_id(fields[fid]) else {})}
+                     for fid, key in by_id.items()
                      if key in run.once and run.once_page.get(key, here) == here
                      # (never an optional box left empty before, while it still is optional and nothing says it's
                      # wrong: once required, or flagged, it's filled again: the third review of run 147's fixes)

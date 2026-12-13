@@ -3576,6 +3576,154 @@ _EMPLOYER_SPECIFIC = re.compile(
     r"\bthis (opportunity|role|position|job)\b|\bcover letter\b|(?-i:\b(us|our|Our)\b)", re.I)
 
 
+# A question whose answer is one job's, not the person's everywhere: about this job, its place, its schedule or its
+# requisition ("Which location are you applying for?", "Do you meet the qualifications for the position?", "Are you
+# authorized to work in the country where the job is located?"). Never merged on the Questions sheet (similar.py)
+_ONE_JOB = re.compile(
+    r"\b(?:the|this|that)\s+(?:\w+\s+)?(?:job|position|role|posting|opening|vacancy|location|site|shift|schedule|"
+    r"opportunity|requisition|department|team|facility|office|country)s?\b|\bapplying\b|\bapplied for\b|"
+    r"\brequisition\b|\breq\b|\b(?:job|posting|position) (?:id|number|code|no)\b|"
+    r"\bhiring (?:company|organi[sz]ation|firm|employer|manager|team)\b|\bworks? (?:at|for|with|here)\b", re.I)
+# A question about getting to, moving to or being at one job's place ("Are you willing to relocate to this location?",
+# "Can you commute to our facility?", "Do you live within commuting distance?"), its requisition, or what's applied
+# for: a place (or a job) of its own at each employer, so a remembered answer to one is given again at the employer it
+# was given for alone (_answer_bank); so is one about one posting's own terms ("Are you able to work the hours listed
+# in the posting?", "Can you work the schedule described?"). Narrower than _ONE_JOB: "Are you willing to work the night
+# shift?" or "Can you lift 50 pounds as required by the position?" is the person's answer everywhere; a facility named
+# in passing ("wear a bunny suit in the facility") is no question about getting there
+_PLACE = r"(?:location|site|facility|office|store|branch|plant|campus|work ?site|job ?site|area)s?"
+_ONE_PLACE = re.compile(
+    r"\b(?:relocat\w*|commut\w*|travel(?:l?ing)? to|mov(?:e|ing) to|live|living|reside|residing|located|"
+    r"report(?:ing)? to|work(?:ing)? (?:at|in|from|on ?site at))\b(?:\W+[\w']+){0,6}?\W+(?:this|the|our|that)\s+"
+    rf"(?:[\w'-]+\s+)?{_PLACE}\b|\bthis (?:[\w'-]+ )?{_PLACE}\b|\blocation of (?:this|the)\b|\b(?:job|work) location\b|"
+    r"\bcommuting distance\b|\bthe commute\b|\bare you local\b|\brequisition\b|\bapplying\b|\bapplied for\b|"
+    r"\b(?:listed|described|posted|stated|outlined) in (?:the|this) (?:job )?(?:posting|description)\b|"
+    r"\bthe hours listed\b|\bthe schedule (?:described|listed|posted)\b", re.I)
+# A number of the person's own that isn't asked as an ID by its words (_asks_an_id): never merged either, and an answer
+# to one typed in (anything but a list's choice) is never remembered (kept_for_one_application), never on the "What went
+# in" panel (pipeline._kept_out), and one remembered before is an ID (remembered_ids). Written for a label as the page
+# gives it ("SS#", "Soc. Sec. No.", "DL #": its marks kept), and the few bare labels a box asking one has ("Driver's
+# License", "Social", "ID #", "Military ID"); never a question that only mentions one ("Do you require visa
+# sponsorship?", "tin plating", "Passport country", "Military ID holder?", "Social Security Administration experience")
+_ID_NUMBER = re.compile(
+    r"\bsoc(?:ial)?\.? ?sec(?:urity)?\b(?! administration)|\bssn\b|\bss ?(?:#|no\b|num(?:ber)?\b)|\bsin\b|"
+    r"social insurance|\blast (?:four|4)\b(?: digits?)?(?: of)?(?: your)? (?:social|ss)\b|^\W*social\W*$|"
+    r"\bpassport (?:id\b|number|no\b|#)|\btax ?payer (?:id\b|identification|number|no\b|#)|"
+    r"\btax (?:id|number|identification)|"
+    # (an employer's own number for its people is an ID kept at that employer, _asks_an_id's, not an identity number)
+    r"(?<!employee )(?<!associate )(?<!worker )(?<!badge )(?<!staff )(?<!personnel )(?<!member )"
+    r"\bidentification (?:number|no\b|#)|"
+    r"(?:^\W*|\()i?tin\W*(?:$|\)|#|no\b|number)|national (?:id|insurance)|\bnat[’']?l\.? id\b|"
+    r"licen[sc]e (?:number|no\b|#)|^\W*(?:driver[’']?s?[’']? licen[sc]e|dl)\W*$|"
+    r"\bdl ?(?:#|no\b|num(?:ber)?\b)|\balien (?:registration )?(?:number|no\b|#)|\ba-(?:number|no\b|#)|"
+    r"employment authori[sz]ation (?:document|card) (?:number|no\b|#)|\b(?:uscis|green card|permanent resident card|"
+    r"i-? ?94|visa|work permit|ead(?: card)?|photo id|military id|dod id) (?:number|no\b|#)|"
+    r"^\W*(?:id ?(?:#|no\b|number)|military id|dod id)\W*$|\bstate id\b|\bgovernment[- ]?(?:issued )?id\b", re.I)
+# A follow-up, whose meaning is the question before it on that employer's form ("If yes, please explain"). Never merged
+_FOLLOW_UP = re.compile(r"^\W*(?:if (?:yes|no|so|other|applicable|not)\b|please (?:explain|specify|describe|elaborate|"
+                        r"list|provide)\b|explain\b|specify\b|describe\b|other\b|comments?\b|details?\b|why\b)",
+                        re.I)
+# A job's own number (its requisition, its job ID, its vacancy's or opening's): one job's, never another's, even at the
+# same employer
+_JOB_NUMBER = re.compile(r"\brequisition\b|\breq\.? ?(?:id\b|number|no\b|#)|\b(?:job|posting|position) ?(?:id\b|number|"
+                         r"code\b|no\b|#)|\b(?:vacancy|opening) ?(?:id\b|number|no\b|#)|\bjob reference\b|"
+                         r"\breference (?:number|no\b|#) (?:of|for) (?:the|this) (?:position|job|posting|opening)",
+                         re.I)
+# A follow-up whose whole label (as norm() writes it) says nothing of its own: it means what the question before it asks
+# ("If yes, please explain", "Please specify", "If so, when?", "Explanation", "Date(s)"). One that names a subject
+# ("Other certifications", "Please describe your availability", "If applicable, list your professional licenses") asks
+# itself, and is remembered as any question
+_BARE_FOLLOW_UP = re.compile(
+    r"(?:(?:if (?:yes|no|so|other|applicable|not)|if you answered (?:yes|no)(?: (?:above|to (?:the )?(?:above|previous)"
+    r"(?: question)?))?|yes|no|other) )?(?:please )?(?:explain(?: why)?|explanation|specify|specify other|describe|"
+    r"elaborate|(?:give|provide) (?:an |more |additional |the )?(?:explanation|details)|(?:more |additional )?details|"
+    r"list|list them|(?:give|provide) (?:the )?dates?|dates?(?: s)?|(?:give|provide) (?:the )?names?(?: s)?|when|"
+    r"where|why(?: not)?|how many(?: years)?|how long|which ones?(?: s)?|reason|when and where|where and when)"
+    r"(?: (?:your answer|below|here))?")
+# The kinds of box whose answer is a choice of its own list, never typed in (a combobox takes a typed value too)
+_PICKED_KINDS = frozenset({"select", "listbox", "radio_group", "checkbox_group", "checkbox", "radio"})
+
+
+def kept_for_one_application(label: Any, kind: Any = "text") -> str:
+    """Why an answer given on the desk's card to this question is for its application alone, never remembered and never
+    given again from memory (_answer_bank: one remembered before is left in answers.yaml, unused), in a few words for
+    the card; "" for any other question. A job's own number (_JOB_NUMBER); a bare follow-up (_BARE_FOLLOW_UP: "If yes,
+    please explain", "Please specify", "If so, when?"), whose meaning is the question before it, which the box doesn't
+    carry; an identity number typed in (_ID_NUMBER: a Social Security number, its last four, a passport's, an alien
+    registration number), kept no more than a security question's answer is. A yes or no about having one, picked from
+    a list, is a question like any other."""
+    said = _bare_question(str(label or ""))
+    if _JOB_NUMBER.search(said):
+        return "a job's number is that job's alone."
+    if _BARE_FOLLOW_UP.fullmatch(norm(said)):
+        return "a follow-up means what the question before it asks, on that form."
+    if kind not in _PICKED_KINDS and _ID_NUMBER.search(said):
+        return "an identity number is never kept."
+    return ""
+
+
+def typed_id(field: dict) -> bool:
+    """Is this box one an identity number or an ID is typed into (_ID_NUMBER, _asks_an_id; never a list's choice)? The
+    person's answer for this application goes in as a secret (Browser.fill's `secret`, as a security answer does): read
+    back "(set)", never in a saved page or a picture of it."""
+    label = str(field.get("label") or "")
+    return field.get("kind") not in _PICKED_KINDS and bool(_ID_NUMBER.search(_bare_question(label))
+                                                           or _asks_an_id(label))
+
+
+# A section that's another person's or thing's (a reference's, an emergency contact's, an employer's, a school's, an
+# agency's, a dependent's or a beneficiary's): a bare label under it ("Name", "Phone", "Relationship") is theirs, never
+# the person's or another's. Never a block of the employer's questions to the person ("Employer Questions", "Hiring
+# manager questions"): the employer is the one asking there
+_OTHERS_BLOCK = re.compile(r"\b(?:education|college|universit\w*|school|degrees?|dependents?|beneficiar\w*|guardians?|"
+                           r"person to notify|ice contact|witness\w*|co ?signers?)\b")
+_ASKING_SECTION = re.compile(r"\b(?:employer|manager)s?\b(?: \w+){0,2} questions?\b|"
+                             r"\bquestions? (?:from|by) (?:the |our |your )?(?:hiring )?(?:employer|manager)\b")
+# (but a past or present job's employer or manager is another's: "Previous Employer Questions" are about that job)
+_ONE_OF_THEIR_JOBS = re.compile(r"\b(?:previous|prior|former|past|current|present|last|most recent) "
+                                r"(?:employers?|managers?)\b")
+
+
+def anothers_section(section: Any) -> bool:
+    said = norm(section)
+    if _ASKING_SECTION.search(said) and not _ONE_OF_THEIR_JOBS.search(said):
+        return False
+    return bool(_SOMEONE_ELSE.search(said) or _OTHER_PARTY_SECTION.search(said) or _ROLE_SECTION.search(said)
+                or _OTHERS_BLOCK.search(said))
+
+
+# (contact rules whose answer is a place or a kind picked from a list, "Region", "Country", "Phone Type": a remembered
+# answer to one stays the person's, as before: a Kforce "Closest Metropolitan City" Region given on the card is theirs)
+_PLACE_CHOICE_RULES = frozenset({"state", "home_state", "country", "county", "phone_type", "phone_code"})
+
+
+def _profile_answers_contact(prof: Profile, label: str, field: dict | None, job: dict | None) -> bool | None:
+    """Does one of the profile's own contact rules (_CONTACT_RULES: a name, a phone, an email, an address, a city; never
+    _PLACE_CHOICE_RULES') answer this box, from a value the profile holds (True), or with nothing there (False)? None
+    where none is the box's. Where one is, an answer remembered on the desk's card with no section is never given to it
+    where the profile holds the value: the desk asked that bare label ("Phone") on a card only where the profile's rule
+    didn't answer it, in someone else's block, before sections were kept. The profile wins. One kept before every save
+    said its section (no `section` at all) isn't given to it either way: it's asked. Never a box whose words or section
+    are someone else's."""
+    said = norm(clean_label(label))
+    section = norm((field or {}).get("section"))
+    kind = (field or {}).get("kind", "text")
+    if _SOMEONE_ELSE.search(f"{said} {section}") or _OTHER_PARTY_LABEL.search(said) or _ROLE_PARTY.search(said) \
+            or anothers_section(section):
+        return None
+    for name, pattern, getter, max_len, kinds in RULES:
+        if (max_len is not None and len(said) > max_len) or (kinds is not None and kind not in kinds) \
+                or not re.search(pattern, said):
+            continue
+        if name not in _CONTACT_RULES or name in _PLACE_CHOICE_RULES:
+            return None  # (the question is another rule's, or a place picked from a list: "Region" is the person's)
+        value = getter(prof, job or {}, label) if _reads_question(getter) else getter(prof, job or {})  # type: ignore[call-arg]  # these take the question too
+        if value is _NOT_ASKED:
+            continue
+        return value not in (None, "")
+    return None
+
+
 def _bare_question(text: str) -> str:
     return " ".join(re.sub(r"\(required\)|\*", " ", text or "", flags=re.I).strip(" :?.").split()).lower()
 
@@ -3609,7 +3757,6 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
     says there's none ("N/A") where the profile has no ID for it; another employer's takes no ID kept for an employer
     (_kept_id) and no number written for every employer; someone else's (a referrer's) no ID kept for an employer. A
     list or a tick box whose words mention an ID is answered as any other question."""
-    company = norm((job or {}).get("company"))
     box: list[bool | None] = []  # (employer_id_box of the box asked: read once, where an entry fits a box asking an ID)
     added: list[bool] = []  # (pack_added_employer of this job's employer: read once, for an ID kept)
 
@@ -3640,10 +3787,30 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
             # (one that says there's none, where the profile has no ID for this employer: employee_ids comes first)
             return _says_none(item.get("answer")) and not (box[0] and _employee_id(prof, job or {}))
         return not _kept_id(item)  # (another employer's ID box: never one kept for an employer)
+    # (a remembered answer is never given to a job's number, a bare follow-up or an identity number: one kept before
+    # this rule stays in the file, unused; nor, where its section or this box's is another person's or thing's, under
+    # any section but the one it was remembered under: an emergency contact's phone isn't a reference's)
+    once = bool(kept_for_one_application(label, (field or {}).get("kind", "text")))
+    section = norm((field or {}).get("section"))
+    contact: list[bool | None] = []  # (_profile_answers_contact of this box: read once, for an entry with no section)
+
+    def profile_answers() -> bool | None:
+        if not contact:
+            contact.append(_profile_answers_contact(prof, label, field, job))
+        return contact[0]
     for item in _listed(prof.get("answers")):
         if not isinstance(item, dict) or not item.get("match") or item.get("answer") in (None, ""):
             continue
         if bool(item.get("bank")) != common:
+            continue
+        if item.get("question") and (once or norm(item.get("section")) != section
+                                     and (anothers_section(section) or anothers_section(item.get("section")))):
+            continue
+        # (nor one with no section to a box the profile's own contact rule answers from what it holds; nor, kept before
+        # every save said its section, to one that rule is for at all: an emergency contact's "Middle name" isn't the
+        # person's, whatever the profile holds)
+        if item.get("question") and not norm(item.get("section")) and not str(item.get("at") or "").strip() \
+                and (profile_answers() or "section" not in item and profile_answers() is not None):
             continue
         if item.get("question"):
             # answered in the Job Desk: that question, worded the same. "I agree" isn't "I agree
@@ -3664,9 +3831,12 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
                                                   and not _NO.match(str(item.get("answer")).strip())):
                     continue
             # (one kept for an employer alone is told by that: kept_for_here)
+            # (or about getting to one job's place there, or its requisition: _ONE_PLACE, "Are you willing to relocate
+            # to this location?", a place of its own at each employer)
             source = "" if str(item.get("at") or "").strip() else norm(str(item.get("from") or ""))
-            if source and source != company and (_EMPLOYER_SPECIFIC.search(asked) or source in norm(label)
-                                                 or source.split()[0] in norm(item.get("answer")).split()):
+            if source and not same_employer_as(item.get("from"), (job or {}).get("company")) \
+                    and (_EMPLOYER_SPECIFIC.search(asked) or _ONE_PLACE.search(asked) or source in norm(label)
+                         or source.split()[0] in norm(item.get("answer")).split()):
                 continue  # about the company it was given for, or naming it
         else:
             try:
@@ -3713,14 +3883,18 @@ def remembered_ids(prof: Profile) -> list[str]:
     """The IDs among the person's remembered answers (answers.yaml's, profile.yaml's), for the scrubbers to take out
     with the profile's employee_ids: each kept for an employer alone (`at`: a text box's ID there), and each other
     answer to a question asking an ID (its words, or a pattern written by hand: "employee\\s*id") that is one, a word
-    with a figure in it: never a list's choice ("Yes", "Unknown") nor one that says there's none."""
+    with a figure in it: never a list's choice ("Yes", "Unknown") nor one that says there's none. An identity number's
+    (_ID_NUMBER: a Social Security number, a passport's) is one too: the desk no longer keeps one, but a file may hold
+    one kept before."""
     out = []
     for item in _listed(prof.get("answers")):
         said = str(item.get("answer") or "").strip() if isinstance(item, dict) else ""
         if not said or _says_none(said) or polarity(said) is not None:
             continue
         pattern = re.sub(r"\\[sSwWdDbB][*+?]?|[^\w#]+", " ", str(item.get("match") or ""))
-        if str(item.get("at") or "").strip() or _asks_an_id(item.get("question") or pattern) and re.search(r"\d", said):
+        asked = item.get("question") or pattern
+        if str(item.get("at") or "").strip() or (_asks_an_id(asked) or _ID_NUMBER.search(str(asked))) \
+                and re.search(r"\d", said):
             out.append(said)
     return out
 

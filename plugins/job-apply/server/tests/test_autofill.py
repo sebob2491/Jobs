@@ -3107,6 +3107,413 @@ def test_remembered_ids_are_the_answers_that_are_ids():
     assert remembered_ids(person) == ["12345678", "EF-2468", "B-1357", "HAND-5555"]
 
 
+def _kept(question, answer, **more):
+    """An answer as Desk.answer remembers it from a job's card (config.save_answer's entry): made up."""
+    from job_apply.config import question_pattern
+
+    return {"match": question_pattern(question), "question": question, "answer": answer, "from": "Example Fab", **more}
+
+
+@pytest.mark.parametrize("kept,box", [
+    # remembered under one person's block: never another's, nor the person's own box
+    (_kept("Relationship", "Spouse", section="Emergency Contact"), {"label": "Relationship", "section": "Reference 2"}),
+    (_kept("Phone", "480-555-0123", section="Emergency Contact"), {"label": "Phone", "section": "References"}),
+    (_kept("Phone", "480-555-0123", section="Emergency Contact"), {"label": "Phone"}),
+    (_kept("Phone", "480-555-0123", section="Reference 1"), {"label": "Phone", "section": "Reference 2"}),
+    # remembered with no section (or before sections were kept): never under another person's or another employer's
+    (_kept("Relationship", "Spouse"), {"label": "Relationship", "section": "Emergency Contact"}),
+    (_kept("Phone", "480-555-0123"), {"label": "Phone", "section": "Emergency contact information"}),
+    (_kept("Phone", "480-555-0123"), {"label": "Phone", "section": "Previous Employer"}),
+    (_kept("Phone", "480-555-0123", section="Application Questions"), {"label": "Phone", "section": "High School"}),
+])
+def test_a_remembered_answer_never_goes_to_another_persons_or_things_section(kept, box):
+    """The review's fault 1: an answer remembered for a bare label ("Relationship", "Phone") under one section was
+    given to the same label under another: an emergency contact's phone into a reference's, an answer remembered with
+    no section into the emergency contact's. A remembered answer is given only under the section it was remembered
+    under, where either names another person or thing (a reference, an emergency contact, an employer, a school)."""
+    person = Profile({"answers": [kept]})
+    assert resolve_field({**f(box["label"]), **box}, person, {"company": "Other Fab"}) is None, box
+
+
+@pytest.mark.parametrize("kept,box", [
+    (_kept("Relationship", "Spouse", section="Emergency Contact"),
+     {"label": "Relationship", "section": "Emergency contact"}),
+    (_kept("Years in a cleanroom", "3"), {"label": "Years in a cleanroom", "section": "Application Questions"}),
+    (_kept("Years in a cleanroom", "3", section="Questions"), {"label": "Years in a cleanroom"}),
+    (_kept("Years in a cleanroom", "3", section="Questions"),
+     {"label": "Years in a cleanroom", "section": "Screening"}),
+])
+def test_a_remembered_answer_still_goes_under_its_own_section_and_where_none_is_anothers(kept, box):
+    """The good cases beside it: the same section (as norm() reads it) at another employer gets its answer, and an
+    ordinary question under ordinary sections is answered wherever it's asked, as before."""
+    person = Profile({"answers": [kept]})
+    assert resolve_field({**f(box["label"]), **box}, person, {"company": "Other Fab"}).value == kept["answer"]
+
+
+@pytest.mark.parametrize("question", [
+    "Are you willing to relocate to this location?", "Are you able to commute to this location?",
+    "Are you able to commute to this site?", "Can you commute to this office?",
+    "Are you able to commute to this store?", "Are you willing to relocate for this position?",
+    "Are you able to commute to the job location daily?"])
+def test_a_remembered_answer_about_one_jobs_place_stays_at_that_employer(question):
+    """The review's fault 2: a Yes to "Are you willing to relocate to this location?" was given at every employer, where
+    "this location" is another place. An answer about one job or its place (_ONE_JOB) is given again at the employer it
+    was given for alone (same_employer_as), and the profile's own rule still answers a general relocation question."""
+    person = Profile({"answers": [_kept(question, "Yes")]})
+    box = f(question, "radio_group", options=["Yes", "No"])
+    assert resolve_field(box, person, {"company": "Other Fab"}) is None
+    assert resolve_field(box, person, {"company": "Example Fab"}).value == "Yes"
+    assert resolve_field(box, person, {"company": "Example Fab Inc."}).value == "Yes"  # (the same employer's)
+    willing = Profile({"preferences": {"willing_to_relocate": True}, "answers": [_kept(question, "Yes")]})
+    assert resolve_field(f("Are you willing to relocate?", "radio_group", options=["Yes", "No"]), willing,
+                         {"company": "Other Fab"}).value == "Yes"
+
+
+def test_an_ordinary_remembered_answer_still_goes_to_other_employers():
+    """The good case: a question about the person everywhere is answered at another employer from memory."""
+    person = Profile({"answers": [_kept("Are you willing to work weekends?", "Yes")]})
+    box = f("Are you willing to work weekends?", "radio_group", options=["Yes", "No"])
+    assert resolve_field(box, person, {"company": "Other Fab"}).value == "Yes"
+
+
+@pytest.mark.parametrize("question,answer,kind", [
+    ("Requisition number", "R-1234", "text"), ("Job ID", "JR-5678", "text"), ("Position number", "P-0042", "text"),
+    ("Req ID", "R-1234", "text"),
+    ("If yes, please explain", "I was a contractor there", "textarea"), ("Please specify", "Forklift", "text"),
+    ("If so, when?", "2021", "text"), ("If yes, please explain", "Yes", "radio_group"),
+    ("Social Security Number", "000-00-0000", "text"), ("SSN", "000-00-0000", "text"),
+    ("Last 4 of your SSN", "0000", "text"), ("Passport number", "X0000000", "text"),
+    ("Driver's license number", "D0000000", "text"),
+])
+def test_a_jobs_number_a_follow_up_and_an_identity_number_are_never_given_from_memory(question, answer, kind):
+    """The review's faults 3 and 4: a remembered requisition number or job ID (one job's), a bare follow-up ("If yes,
+    please explain": its meaning is the question before it, which the box doesn't carry) and an identity number (a
+    Social Security number's: never an employer's ID either) were given at other employers, under other questions. A
+    remembered answer is never given to them, at that employer or another (asked each time)."""
+    person = Profile({"answers": [_kept(question, answer)]})
+    box = f(question, kind, **({"options": ["Yes", "No"]} if kind == "radio_group" else {}))
+    for company in ("Other Fab", "Example Fab"):
+        assert resolve_field(box, person, {"company": company}) is None, company
+    from job_apply.autofill import kept_for_one_application
+
+    assert kept_for_one_application(question, kind)
+
+
+@pytest.mark.parametrize("question,kind", [
+    ("Are you willing to work weekends?", "radio_group"), ("Describe your experience with PLC programming", "textarea"),
+    ("Do you have a Social Security number?", "radio_group"), ("Do you have a valid driver's license?", "radio_group"),
+    ("Years in a cleanroom", "text"), ("Are you willing to relocate to this location?", "radio_group")])
+def test_an_ordinary_question_may_still_be_remembered(question, kind):
+    """The good cases beside it: a question about the person (a yes or no about having a number among them), and a
+    long one that only starts with a follow-up's word, are remembered as before, and given at another employer from
+    memory; one about this job's place too, given at its own employer (_answer_bank)."""
+    from job_apply.autofill import kept_for_one_application
+
+    assert kept_for_one_application(question, kind) == ""
+    person = Profile({"answers": [_kept(question, "Yes")]})
+    box = f(question, kind, **({"options": ["Yes", "No"]} if kind == "radio_group" else {}))
+    at = "Example Fab" if "this location" in question else "Other Fab"
+    assert resolve_field(box, person, {"company": at}).value == "Yes"
+
+
+def test_an_identity_number_remembered_before_is_an_id():
+    """The review's fault 4: a Social Security number (or its last four, a passport's or a driver's license's number)
+    remembered from a card before this version is an ID: the scrubbers take it out and the Your answers page hides it
+    until Show (config._private reads remembered_ids). A yes or no about having one isn't."""
+    from job_apply.autofill import remembered_ids
+
+    person = Profile({"answers": [
+        _kept("Social Security Number", "000-00-0000"), _kept("Last 4 of your SSN", "0000"),
+        _kept("Passport number", "X0000000"), _kept("Driver's license number", "D0000000"),
+        {"match": "ssn", "answer": "000-00-0001"},
+        _kept("Do you have a Social Security number?", "Yes"), _kept("Years in a cleanroom", "3")]})
+    assert remembered_ids(person) == ["000-00-0000", "0000", "X0000000", "D0000000", "000-00-0001"]
+
+
+_ID_WORDINGS = ["SS#", "SS Number", "Soc. Sec. No.", "Social Insurance Number", "Last four digits of Social",
+                "Last 4 digits of your Social", "ITIN", "TIN", "Taxpayer ID (TIN)", "Alien Registration Number",
+                "A-Number", "USCIS Number", "Green Card Number", "Permanent Resident Card Number", "I-94 Number",
+                "Visa Number", "State ID Number", "Government-issued ID number", "Government ID number", "DL #",
+                "DL Number", "Military ID", "DoD ID", "Tax Identification Number", "Passport #"]
+
+
+@pytest.mark.parametrize("question", _ID_WORDINGS)
+@pytest.mark.parametrize("kind", ["text", "combobox", "number", "textarea"])
+def test_an_identity_number_in_any_wording_is_never_given_from_memory_and_is_an_id(question, kind):
+    """The second review's item 1: "SS#", an alien registration number and the like weren't read as identity numbers,
+    so one remembered was given at another employer and shown without Show. In any box it's typed into (a combobox and
+    a number box too), it's never given from memory, never kept from a card, and one kept before is an ID."""
+    from job_apply.autofill import kept_for_one_application, remembered_ids
+
+    person = Profile({"answers": [_kept(question, "A000-00-0000")]})
+    for company in ("Other Fab", "Example Fab"):
+        assert resolve_field(f(question, kind), person, {"company": company}) is None, company
+    assert remembered_ids(person) == ["A000-00-0000"]
+    assert kept_for_one_application(question, kind)
+
+
+@pytest.mark.parametrize("question,kind", [
+    ("Do you require visa sponsorship?", "radio_group"), ("Do you have a Social Security number?", "select"),
+    ("Years of tin plating experience", "text"), ("Do you have a valid driver's license?", "radio_group"),
+    ("Have you ever held a security clearance?", "radio_group"), ("Do you have a state-issued ID?", "radio_group"),
+    ("Are you a permanent resident?", "radio_group"), ("Enter a number between 1 and 10", "text")])
+def test_a_question_that_only_mentions_a_number_is_ordinary(question, kind):
+    """Its other side: a yes or no about having one, picked from a list, or a question whose words only touch one ("tin
+    plating", "visa sponsorship", "a number"), is remembered and given at another employer as before."""
+    from job_apply.autofill import kept_for_one_application
+
+    assert kept_for_one_application(question, kind) == ""
+    person = Profile({"answers": [_kept(question, "Yes" if kind != "text" else "3")]})
+    box = f(question, kind, **({"options": ["Yes", "No"]} if kind != "text" else {}))
+    assert resolve_field(box, person, {"company": "Other Fab"}) is not None
+
+
+_ADULT = {"personal": {"first_name": "Alex", "last_name": "Sample", "phone": "602-555-0100",
+                       "email": "alex@example.com",
+                       "address": {"line1": "1 Main St", "city": "Phoenix", "state": "AZ", "postal_code": "85001"}}}
+
+
+@pytest.mark.parametrize("label,want", [("Phone", "602-555-0100"), ("Phone Number", "602-555-0100"),
+                                        ("Cell Phone", "602-555-0100"), ("Name", "Alex Sample"),
+                                        ("Email", "alex@example.com"), ("Address", "1 Main St"), ("City", "Phoenix")])
+@pytest.mark.parametrize("section", ["", "Personal Information", "Contact Information"])
+def test_an_old_answer_with_no_section_never_takes_the_persons_own_contact_box(label, want, section):
+    """The second review's item 2: an answers.yaml entry with no section and a bare contact label, saved by an earlier
+    version from an emergency contact's card ("Phone"), filled the person's own Phone, Name, Email or Address box:
+    remembered answers are read before the profile's rules. Where one of the profile's contact rules answers the box
+    from a value the profile holds, the profile wins; the old entry still goes nowhere it shouldn't."""
+    person = Profile({**_ADULT, "answers": [_kept(label, "OTHER-PERSON")]})
+    box = {**f(label), **({"section": section} if section else {})}
+    assert resolve_field(box, person, {"company": "Other Fab"}).value == want
+    # (with no value of the profile's for it, one saved since every save says its section is what there is, as
+    # before; the third review's item 4: one saved before that, with no section at all, is asked)
+    assert resolve_field(box, Profile({"answers": [_kept(label, "OWN", section="")]}),
+                         {"company": "Other Fab"}).value == "OWN"
+    assert resolve_field(box, Profile({"answers": [_kept(label, "OTHER-PERSON")]}), {"company": "Other Fab"}) is None
+
+
+@pytest.mark.parametrize("question", [
+    "Are you willing to relocate to the area?", "Are you able to commute to the worksite?",
+    "Can you commute to the work site daily?", "Are you able to commute to the job site?",
+    "Can you get to the jobsite? Are you able to commute to the jobsite?", "Do you live within commuting distance?",
+    "Are you within commuting distance of this job?", "Do you live within 50 miles of the work location?",
+    "Are you willing to work at our Tempe campus?", "Can you commute to our facility?", "Is this location acceptable?",
+    "Are you willing to relocate to the job's location?", "Are you comfortable with the location of this position?",
+    "Are you willing to report to the plant daily?", "Are you willing to travel to the store?",
+    "Which shift are you applying for?"])
+def test_a_remembered_answer_about_getting_to_one_place_stays_at_that_employer(question):
+    """The second review's items 3 and 7: an answer about getting to, moving to or being at one job's place (the area,
+    a worksite, commuting distance) is given again at the employer it was given for alone (_ONE_PLACE)."""
+    person = Profile({"answers": [_kept(question, "Yes")]})
+    box = f(question, "radio_group", options=["Yes", "No"])
+    assert resolve_field(box, person, {"company": "Other Fab"}) is None
+    assert resolve_field(box, person, {"company": "Example Fab"}).value == "Yes"
+
+
+@pytest.mark.parametrize("question", [
+    "Are you willing to work the night shift?", "Are you willing to work the weekend shift?",
+    "Can you lift 50 pounds as required by the position?",
+    "Can you perform the essential functions of the job with or without accommodation?",
+    "Will you be at least 18 at the time you start the job?", "Are you able to stand for the entire shift?",
+    "Are you comfortable working with the team?", "Are you able to work rotating shifts as the schedule requires?",
+    "Are you willing to wear a bunny suit in the facility?", "Do you have a reliable vehicle to get to the site?",
+    "Are you able to work the 12-hour shift?", "Can you read and write English as required in the role?"])
+def test_a_remembered_answer_about_the_work_still_goes_to_other_employers(question):
+    """Its other side (the second review's item 7): a question that only mentions the job, its shift, its team or a
+    facility is the person's answer everywhere, as it was before the first fix: given at another employer."""
+    person = Profile({"answers": [_kept(question, "Yes")]})
+    box = f(question, "radio_group", options=["Yes", "No"])
+    assert resolve_field(box, person, {"company": "Other Fab"}).value == "Yes"
+
+
+@pytest.mark.parametrize("question,kind", [
+    ("If you answered yes, please explain", "textarea"), ("If you answered yes above, please explain", "textarea"),
+    ("If you answered no, please explain", "textarea"), ("Yes - please explain", "textarea"),
+    ("No - please explain", "textarea"), ("Explanation", "textarea"), ("Explain", "textarea"),
+    ("Please explain", "textarea"), ("Please explain:", "textarea"), ("Provide details", "textarea"),
+    ("Additional details", "textarea"), ("Details", "textarea"), ("When?", "text"), ("Where?", "text"),
+    ("Reason", "text"), ("Date(s)", "text"), ("If yes, explain", "textarea"), ("If so, how many?", "text"),
+    ("If yes, how long?", "text"), ("If yes, when and where?", "text"), ("Other (please specify)", "text"),
+    ("If applicable, provide dates", "text"), ("If yes, please list", "textarea"),
+    ("Vacancy number", "text"), ("Vacancy ID", "text"), ("Opening ID", "text"), ("Opening number", "text"),
+    ("Job reference", "text"), ("Job reference number", "text"), ("Reference number of the position", "text")])
+def test_more_follow_ups_and_job_numbers_are_never_given_from_memory(question, kind):
+    """The second review's item 4: these follow-ups (their whole label says nothing of its own) and a vacancy's or an
+    opening's number were still given at other employers from memory."""
+    from job_apply.autofill import kept_for_one_application
+
+    person = Profile({"answers": [_kept(question, "Something")]})
+    for company in ("Other Fab", "Example Fab"):
+        assert resolve_field(f(question, kind), person, {"company": company}) is None, company
+    assert kept_for_one_application(question, kind)
+
+
+@pytest.mark.parametrize("question", [
+    "Other certifications", "Other languages spoken", "Other skills", "Comments", "Describe your PLC experience",
+    "Please list your certifications", "Please describe your availability", "Specify desired shift",
+    "If applicable, list your professional licenses", "Other"])
+def test_a_label_that_names_its_own_subject_is_no_follow_up(question):
+    """The second review's item 6: a label that starts with a follow-up's word but names its own subject is remembered,
+    and given at another employer, as any question (the first fix asked these again each time)."""
+    from job_apply.autofill import kept_for_one_application
+
+    assert kept_for_one_application(question, "textarea") == ""
+    person = Profile({"answers": [_kept(question, "Something")]})
+    assert resolve_field(f(question, "textarea"), person, {"company": "Other Fab"}).value == "Something"
+
+
+@pytest.mark.parametrize("section", ["Employer Questions", "Questions from the employer",
+                                     "Employer Screening Questions", "Employer-specific questions", "Manager questions",
+                                     "Hiring manager questions"])
+def test_an_ordinary_answer_flows_into_the_employers_own_questions(section):
+    """The second review's item 8 (a): a heading where the employer is the one asking is no other person's or thing's
+    section: an ordinary remembered answer is given there, as it was before the first fix."""
+    from job_apply.autofill import anothers_section
+
+    assert not anothers_section(section)
+    person = Profile({"answers": [_kept("Years in a cleanroom", "3")]})
+    assert resolve_field(f("Years in a cleanroom", section=section), person, {"company": "Other Fab"}).value == "3"
+
+
+@pytest.mark.parametrize("section", ["Education", "College", "University", "School", "High School", "Degree",
+                                     "Dependent", "Beneficiary", "Parent/Guardian", "Person to notify", "ICE contact",
+                                     "Spouse/Partner", "Witness", "Co-signer", "Family Information"])
+def test_a_school_or_another_persons_block_is_anothers_section(section):
+    """The second review's item 8 (b): a school's block and a dependent's, a beneficiary's, a guardian's, a person to
+    notify's, a witness's or a co-signer's are another's section: an answer remembered with none isn't given there, and
+    one remembered there is given under the same section alone."""
+    from job_apply.autofill import anothers_section
+
+    assert anothers_section(section)
+    person = Profile({"answers": [_kept("Phone", "480-555-0199")]})
+    assert resolve_field(f("Phone", section=section), person, {"company": "Other Fab"}) is None
+    there = Profile({"answers": [_kept("Phone", "480-555-0199", section=section)]})
+    assert resolve_field(f("Phone", section=section), there, {"company": "Other Fab"}).value == "480-555-0199"
+    assert resolve_field(f("Phone", section="Reference 2"), there, {"company": "Other Fab"}) is None
+
+
+@pytest.mark.parametrize("question", ["Driver's License", "Drivers License", "DL", "Driver\u2019s License *",
+                                      "Work permit number", "EAD number", "EAD card #",
+                                      "Employment Authorization Document number", "Employment Authorization Card #",
+                                      "Taxpayer ID", "Identification number", "ID #", "ID number", "Photo ID number",
+                                      "Nat'l ID", "Social", "Passport number", "Passport No.", "Military ID number"])
+@pytest.mark.parametrize("kind", ["text", "combobox", "number"])
+def test_the_last_id_wordings_are_never_given_from_memory_and_are_ids(question, kind):
+    """The third review's item 1: a box labelled only "Driver's License" (or "DL", "Social", "ID #") asks for the
+    number, as do a work permit's, an EAD's, a taxpayer ID and a photo ID's: one remembered was given at another
+    employer and shown in clear. Never given from memory, never kept from a card, and one kept before is an ID."""
+    from job_apply.autofill import kept_for_one_application, remembered_ids
+
+    person = Profile({"answers": [_kept(question, "D1234567")]})
+    for company in ("Other Fab", "Example Fab"):
+        assert resolve_field(f(question, kind), person, {"company": company}) is None, company
+    assert remembered_ids(person) == ["D1234567"]
+    assert kept_for_one_application(question, kind)
+    from job_apply.autofill import typed_id  # (and filled as a secret: the third review's item 6)
+
+    assert typed_id(f(question, kind))
+
+
+@pytest.mark.parametrize("question", ["Employee Identification Number", "Associate Identification Number",
+                                      "Badge identification number"])
+def test_an_employers_own_id_number_is_still_kept_at_that_employer(question):
+    """An employer's own number for its people ("Employee Identification Number") is not an identity number: it is kept
+    at that employer as any ID kept there is (given there, never elsewhere, hidden until Show), not refused."""
+    from job_apply.autofill import kept_for_one_application, remembered_ids
+
+    person = Profile({"answers": [{"match": "x", "question": question, "answer": "WW123456", "from": "Example Fab",
+                                   "at": "Example Fab"}]})
+    assert _answer(question, person, job={"company": "Example Fab"}) == "WW123456"
+    assert resolve_field(f(question), person, {"company": "Other Fab"}) is None
+    assert remembered_ids(person) == ["WW123456"]
+    assert kept_for_one_application(question, "text") == ""
+    assert kept_for_one_application("Identification number", "text")  # (the bare one is still an identity number)
+
+
+@pytest.mark.parametrize("question,kind,answer", [
+    ("Do you have a valid driver's license?", "radio_group", "Yes"), ("Do you have a valid driver's license?", "text",
+                                                                      "Yes"),
+    ("Passport country", "text", "United States"), ("Do you have a passport?", "radio_group", "Yes"),
+    ("Do you hold a valid passport? If yes, list countries visited", "textarea", "Canada"),
+    ("Military ID holder?", "text", "No"), ("Social Security Administration experience", "text", "2 years"),
+    ("Driver's License Class", "text", "D"), ("Social media profile", "text", "none"),
+    ("Do you have a valid passport with 6 months left on it?", "text", "Yes")])
+def test_a_question_about_having_one_is_ordinary_again(question, kind, answer):
+    """Its other side: a question about having one, or whose words only touch one ("Passport country", "Military ID
+    holder?", "Social Security Administration experience"), is remembered and given at another employer as before."""
+    from job_apply.autofill import kept_for_one_application, remembered_ids
+
+    assert kept_for_one_application(question, kind) == ""
+    person = Profile({"answers": [_kept(question, answer)]})
+    box = f(question, kind, **({"options": ["Yes", "No"]} if kind == "radio_group" else {}))
+    assert resolve_field(box, person, {"company": "Other Fab"}).value == answer
+    assert remembered_ids(person) == []
+    from job_apply.autofill import typed_id  # (nor filled as a secret)
+
+    assert not typed_id(f(question, kind))
+
+
+@pytest.mark.parametrize("question", [
+    "Is the commute acceptable?", "Are you local?", "Are you able to work the hours listed in the posting?",
+    "Can you work the schedule described?", "Can you work the schedule posted?",
+    "Can you meet the requirements outlined in the job description?",
+    "Are you comfortable with the pay stated in this posting?"])
+def test_a_remembered_answer_about_one_postings_terms_stays_at_that_employer(question):
+    """The third review's item 2: whether the commute suits, whether the person is local, and one posting's own terms
+    (its listed hours, its described schedule) are that job's: given again at the employer it was given for alone."""
+    person = Profile({"answers": [_kept(question, "Yes")]})
+    box = f(question, "radio_group", options=["Yes", "No"])
+    assert resolve_field(box, person, {"company": "Other Fab"}) is None
+    assert resolve_field(box, person, {"company": "Example Fab"}).value == "Yes"
+
+
+@pytest.mark.parametrize("question", ["If no, why not?", "If yes, explain why", "If Yes, please give details",
+                                      "Please provide an explanation", "If yes, which ones?", "If yes, which one(s)?",
+                                      "If yes, how many years?", "If so, please provide the name",
+                                      "If yes, give dates", "Please provide the names"])
+def test_the_last_follow_ups_are_never_given_from_memory(question):
+    """The third review's item 3: more bare follow-ups, whose meaning is the question before them on that form, were
+    remembered and given at another employer's unrelated "If yes, which ones?". For this application only now."""
+    from job_apply.autofill import kept_for_one_application
+
+    assert kept_for_one_application(question, "textarea")
+    person = Profile({"answers": [_kept(question, "Two of them")]})
+    for company in ("Other Fab", "Example Fab"):
+        assert resolve_field(f(question, "textarea"), person, {"company": company}) is None, company
+
+
+@pytest.mark.parametrize("section", ["Previous Employer Questions", "Prior Employer Questions",
+                                     "Former Employer Questions", "Past Employer Questions",
+                                     "Current Employer Questions", "Present Employer Questions",
+                                     "Last Employer Questions", "Most Recent Employer Questions",
+                                     "Previous Manager Questions"])
+def test_a_past_or_present_jobs_employer_questions_are_anothers_section(section):
+    """The third review's item 5: "Previous Employer Questions" read as the employer asking (the second fix's
+    _ASKING_SECTION), so an answer remembered with no section filled them. They're about that job: another's section,
+    whose answers stay there; the employer's own questions still aren't."""
+    from job_apply.autofill import anothers_section
+
+    assert anothers_section(section) and not anothers_section("Employer Questions")
+    q = "Reason for leaving"
+    box = f(q, section=section)
+    assert resolve_field(box, Profile({"answers": [_kept(q, "Moved away")]}), {"company": "Other Fab"}) is None
+    there = Profile({"answers": [_kept(q, "Moved away", section=section)]})
+    assert resolve_field(box, there, {"company": "Other Fab"}).value == "Moved away"
+    assert resolve_field({**box, "section": "Employer Questions"}, there, {"company": "Other Fab"}) is None
+
+
+@pytest.mark.parametrize("label", ["Middle name", "Phone", "Email", "Cell Phone"])
+@pytest.mark.parametrize("section", ["", "Personal Information"])
+def test_an_old_answer_with_no_section_is_asked_where_the_profile_has_nothing_for_it(label, section):
+    """The third review's item 4: an entry saved before every save said its section (none at all) and a bare contact
+    label, an emergency contact's "Middle name", still filled the person's own box where the profile had no value
+    for it. It's asked now. One saved since, for the person's own box (its section ""), is given as any answer."""
+    box = {**f(label), **({"section": section} if section else {})}
+    assert resolve_field(box, Profile({"answers": [_kept(label, "OTHER-PERSON")]}), {"company": "Other Fab"}) is None
+    own = Profile({"answers": [_kept(label, "Their own", section="")]})
+    assert resolve_field(box, own, {"company": "Other Fab"}).value == "Their own"
+
+
 def test_recurring_background_questions_are_answered_from_a_no_in_the_profile():
     """An employer's Application Questions (live, Oct 2026) asked about government and Defense
     employment, agreements, intellectual property, plans to keep another job or sit on a board,

@@ -2104,6 +2104,13 @@ class Desk:
                     continue
                 employer = {"company": run.company}
                 card_box = on_card.get(question_key(label)) or {"label": label}
+                if why := autofill.kept_for_one_application(label, str(card_box.get("kind") or "text")):
+                    # (a job's number, a bare follow-up, an identity number: never given again from memory, so never
+                    # kept, nor listed on the Your answers page as if it were)
+                    said = f'Your answer to "{label}" is used for this application only: {why}'
+                    problem = f"{problem} {said}" if problem else said
+                    run.once[question_key(label)] = value
+                    continue
                 id_box = autofill.employer_id_box(card_box, employer, prof) is True
                 own_id = id_box and autofill.id_names_this_employer(card_box, employer)
                 if id_box and not own_id:
@@ -2127,8 +2134,11 @@ class Desk:
                     run.once[question_key(label)] = value
                     continue
                 try:
+                    # (under another person's or thing's section, with it: given under that section alone)
+                    section = str(card_box.get("section") or "")
                     config.save_answer(label, kept, run.company, at=run.company if own_id else "",
-                                       matched=used.get(question_key(label), {}).get("earlier", ""))
+                                       matched=used.get(question_key(label), {}).get("earlier", ""),
+                                       section=section if autofill.anothers_section(section) else "")
                     if kept_keys is not None:
                         kept_keys.add(question_key(label))
                     if kept == value:

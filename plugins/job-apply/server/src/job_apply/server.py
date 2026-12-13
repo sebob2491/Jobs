@@ -379,7 +379,18 @@ def get_profile() -> dict[str, Any]:
     """Return the applicant profile (~/.job-apply/profile.yaml) used to answer forms.
     Edit that file directly to change answers."""
     prof = config.Profile.load()
-    return {"path": str(prof.path), "profile": prof.data, "missing_required": prof.missing_required()}
+    data = prof.data
+    # (a remembered answer the desk treats as an ID leaves the desk only when its Show is pressed on the Your answers
+    # page: here its entry comes without its value, as /api/answers lists it)
+    answers = data.get("answers")
+    if isinstance(answers, list) and any(isinstance(a, dict) and config._private(a) for a in answers):
+        data = {**data, "answers": [{**a, "answer": PRIVATE_ANSWER, "private": True}
+                                    if isinstance(a, dict) and config._private(a) else a for a in answers]}
+    return {"path": str(prof.path), "profile": data, "missing_required": prof.missing_required()}
+
+
+# What get_profile says in place of a remembered ID's value
+PRIVATE_ANSWER = "(hidden: an ID, shown only with Show on the Job Desk's Your answers page)"
 
 
 # --------------------------------------------------------------------- jobs
@@ -1287,7 +1298,9 @@ async def fill_form(values: list[dict[str, Any]]) -> dict[str, Any]:
     ok = all(r["ok"] for r in results)
     out: dict[str, Any] = {"results": results, "ok": ok}
     if not ok:
-        failed = [{**r, "value": v.get("value")} for r, v in zip(results, values) if not r["ok"]]
+        # (a secret's value, a security answer's or an identity number's, never in the page saved with it)
+        failed = [{**r, "value": "(set)" if v.get("secret") else v.get("value")} for r, v in zip(results, values)
+                  if not r["ok"]]
         if snapshot := await _auto_snapshot("fill_form failures", failed):
             out["debug_snapshot"] = snapshot
     return out

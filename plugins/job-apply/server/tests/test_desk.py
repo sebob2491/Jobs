@@ -1152,6 +1152,199 @@ def test_a_citizenship_status_given_on_the_card_is_for_that_application_only(srv
         assert autofill.resolve_field(box, prof, {"company": company}) is None, company
 
 
+def test_a_jobs_number_a_follow_up_and_an_identity_number_on_the_card_are_for_that_application_only(srv,
+                                                                                                    job_apply_home):
+    """The review's faults 3 and 4: a requisition number, a bare follow-up ("If yes, please explain") and a Social
+    Security number given on the card with Remember ticked were remembered for every employer. Each is used for that
+    application only, and said so: never in answers.yaml (an SSN as a security question's answer is: for that form
+    alone), so the Your answers page never lists one that would never be given again. An ordinary answer beside them
+    is remembered, and one under another person's section is remembered with that section."""
+    from job_apply.pipeline import Run, question_key
+
+    desk = Desk(srv)
+    asked = [{"id": "r", "kind": "text", "label": "Requisition number", "required": True},
+             {"id": "e", "kind": "textarea", "label": "If yes, please explain", "required": True},
+             {"id": "s", "kind": "text", "label": "Social Security Number", "required": True},
+             {"id": "w", "kind": "radio_group", "label": "Are you willing to work weekends?", "required": True,
+              "options": ["Yes", "No"]},
+             {"id": "c", "kind": "text", "label": "Relationship", "section": "Emergency Contact", "required": True}]
+    job = srv.add_job(url="https://example.com/n", title="Operator", company="Example Fab")["job"]
+    run = Run(job["id"], "Operator", "Example Fab", status="needs_you", need="questions", questions=asked)
+    desk.applier.runs[job["id"]] = run
+    given = {"Requisition number": "R-1234", "If yes, please explain": "I was a contractor there",
+             "Social Security Number": "000-00-0000", "Are you willing to work weekends?": "Yes",
+             "Relationship": "Spouse"}
+    note = desk.answer(job["id"], [{"label": k, "value": v, "remember": True} for k, v in given.items()])
+    for label in ("Requisition number", "If yes, please explain", "Social Security Number"):
+        assert note and f'"{label}" is used for this application only' in note, note
+        assert run.once[question_key(label)] == given[label]
+    assert "000-00-0000" not in note
+    assert [(a["question"], a["answer"], a.get("section")) for a in config.saved_answers()] == [
+        ("Relationship", "Spouse", "Emergency Contact"), ("Are you willing to work weekends?", "Yes", "")]
+
+
+def test_more_ids_follow_ups_and_another_persons_block_on_the_card(srv, job_apply_home):
+    """The second review's items 1, 4, 6 and 8: "SS#" and an alien registration number given on the card were saved in
+    clear, not private, and given at another employer; "If you answered yes, please explain" was remembered too. Each
+    is now for that application only. "Other certifications" is remembered as any question (the first fix asked it
+    again each time), and a phone under "Parent/Guardian" is remembered with that section, given there alone."""
+    from job_apply.pipeline import Run, question_key
+
+    desk = Desk(srv)
+    asked = [{"id": "s", "kind": "text", "label": "SS#", "required": True},
+             {"id": "a", "kind": "combobox", "label": "Alien Registration Number", "required": True},
+             {"id": "u", "kind": "textarea", "label": "If you answered yes, please explain", "required": True},
+             {"id": "o", "kind": "text", "label": "Other certifications", "required": True},
+             {"id": "p", "kind": "text", "label": "Phone", "section": "Parent/Guardian", "required": True}]
+    job = srv.add_job(url="https://example.com/s", title="Operator", company="Example Fab")["job"]
+    run = Run(job["id"], "Operator", "Example Fab", status="needs_you", need="questions", questions=asked)
+    desk.applier.runs[job["id"]] = run
+    given = {"SS#": "000-00-0000", "Alien Registration Number": "A000000000",
+             "If you answered yes, please explain": "A contract there", "Other certifications": "OSHA 10",
+             "Phone": "480-555-0199"}
+    note = desk.answer(job["id"], [{"label": k, "value": v, "remember": True} for k, v in given.items()])
+    for label in ("SS#", "Alien Registration Number", "If you answered yes, please explain"):
+        assert note and f'"{label}" is used for this application only' in note, note
+        assert run.once[question_key(label)] == given[label]
+    assert "000-00-0000" not in note and "A000000000" not in note
+    assert [(a["question"], a["answer"], a.get("section")) for a in config.saved_answers()] == [
+        ("Phone", "480-555-0199", "Parent/Guardian"), ("Other certifications", "OSHA 10", "")]
+    prof = config.Profile.load()
+    other = {"company": "Other Fab"}
+    assert autofill.resolve_field({"id": "o", "kind": "text", "label": "Other certifications"}, prof,
+                                  other).value == "OSHA 10"
+    assert autofill.resolve_field({"id": "p", "kind": "text", "label": "Phone", "section": "Parent/Guardian"}, prof,
+                                  other).value == "480-555-0199"
+    assert autofill.resolve_field({"id": "p", "kind": "text", "label": "Phone", "section": "Emergency Contact"}, prof,
+                                  other) is None
+    for label in ("SS#", "Alien Registration Number"):
+        assert autofill.resolve_field({"id": "x", "kind": "text", "label": label}, prof, other) is None
+
+
+@pytest.mark.parametrize("question,kind,value", [
+    ("Are you willing to work weekends?", "radio_group", "Yes"),
+    ("Describe your PLC experience", "textarea", "Five years on the line"),
+    ("Please describe your availability", "textarea", "Days and nights"),
+    ("Specify desired shift", "text", "Days"), ("Are you willing to work the night shift?", "radio_group", "Yes"),
+    ("Do you have a Social Security number?", "radio_group", "Yes"), ("Comments", "textarea", "Ready to start")])
+def test_an_ordinary_answer_on_the_card_is_kept_and_given_at_another_employer(srv, job_apply_home, question, kind,
+                                                                               value):
+    """The good cases through the card itself: the answer is saved, and the fill gives it at another employer."""
+    from job_apply.pipeline import Run
+
+    desk = Desk(srv)
+    box = {"id": "q", "kind": kind, "label": question, "required": True,
+           **({"options": ["Yes", "No"]} if kind == "radio_group" else {})}
+    job = srv.add_job(url="https://example.com/o", title="Operator", company="Example Fab")["job"]
+    desk.applier.runs[job["id"]] = Run(job["id"], "Operator", "Example Fab", status="needs_you", need="questions",
+                                       questions=[box])
+    assert desk.answer(job["id"], [{"label": question, "value": value, "remember": True}]) is None
+    assert [(a["question"], a["answer"]) for a in config.saved_answers()] == [(question, value)]
+    assert autofill.resolve_field(box, config.Profile.load(), {"company": "Other Fab"}).value == value
+
+
+def test_a_typed_id_never_sits_in_the_pages_state_nor_anywhere_the_desk_writes(srv, job_apply_home):
+    """The second review's item 5: an answer given on the card for this application alone stays in the run's `once`,
+    and Run.public() sent it (a Social Security number among them) to the page on every poll of /api/state. It isn't
+    in the state now, nor on the "What went in" panel; and with such a run, the history's line, the saved queue, a
+    problem report and a stop's record (stop.json) hold none of it."""
+    from job_apply import report
+    from job_apply.pipeline import Applier, Run, question_key
+    from test_desk_settings import _calls, _desk
+
+    ssn, alien = "000-00-0000", "A000000000"
+    desk = _desk(srv)
+    asked = [{"id": "s", "kind": "text", "label": "Social Security Number", "required": True},
+             {"id": "a", "kind": "text", "label": "Alien Registration Number", "required": True}]
+    job = srv.add_job(url="https://example.com/t", title="Operator", company="Example Fab")["job"]
+    run = Run(job["id"], "Operator", "Example Fab", status="needs_you", need="questions", questions=asked,
+              url="https://example.com/t")
+    desk.applier.runs[job["id"]] = run
+    desk.answer(job["id"], [{"label": "Social Security Number", "value": ssn, "remember": True},
+                            {"label": "Alien Registration Number", "value": alien, "remember": True}])
+    assert run.once[question_key("Social Security Number")] == ssn
+    # the desk filled them in: never on the panel
+    page = {"url": "https://example.com/t/apply", "headings": ["Questions"],
+            "fields": [{"id": "s", "kind": "text", "label": "SS#", "value": ssn},
+                       {"id": "a", "kind": "text", "label": "Alien Registration Number", "value": alien},
+                       {"id": "n", "kind": "text", "label": "Years in a cleanroom", "value": "3"}]}
+    pipeline._went_in(run, [{"id": "s", "value": ssn}, {"id": "a", "value": alien}, {"id": "n", "value": "3"}], page)
+    panel = json.dumps(run.went_in.public())
+    assert "Years in a cleanroom" in panel and ssn not in panel and alien not in panel
+    [(status, state)] = _calls(desk, [("GET", "/api/state", None)])
+    assert status == 200 and str(job["id"]) in json.dumps(state)
+    assert ssn not in json.dumps(state) and alien not in json.dumps(state)
+    # (and should a page's words echo it back, in a stop's reason or the last action: scrubbed wherever it's written)
+    run.code = "box_refused_answer"
+    run.reason = f"The site refused {ssn} in its box."
+    run.did("typed", ssn)
+    [(status, said)] = _calls(desk, [("POST", f"/api/job/{job['id']}/report", {})])
+    assert status == 200 and ssn not in json.dumps(said) and alien not in json.dumps(said)
+    desk.applier._note_history(run, "needs_you")
+    assert ssn not in json.dumps(desk.applier._saved_queue())
+    folder = Path(srv.tracker().get(job["id"])["folder"])
+    (folder / "debug" / "stop").mkdir(parents=True)
+    (folder / "debug" / "stop" / "snapshot.json").write_text(json.dumps({"errors": [f"{ssn} isn't valid"]}),
+                                                           encoding="utf-8")
+    (folder / "debug" / "stop" / "page.html").write_text(f"<p>Error: {ssn} isn't valid</p>", encoding="utf-8")
+    report.write_stop(folder / "debug" / "stop", report.stop_facts(run), Applier._report_hidden(run))
+    files = [path for home in (job_apply_home, folder) for path in home.rglob("*")
+             if path.is_file() and path.suffix != ".zip"]
+    assert {"stop.json", "runs.jsonl", "desk-queue.json"} <= {path.name for path in files}
+    for path in files:
+        if path.name in ("page.html", "snapshot.json"):
+            continue  # (the page as the site drew it, saved by the browser: written here by the test)
+        held = path.read_bytes()
+        assert ssn.encode() not in held and alien.encode() not in held, path
+
+
+def test_a_drivers_license_or_ead_number_on_the_card_is_for_that_application_alone(srv, job_apply_home):
+    """The third review's item 1 (its test_rev2): "Driver's License" and "EAD number" given on the card with Remember
+    ticked were saved in clear, listed on the Your answers page without Show, and given at another employer. They're
+    for that application alone now: not saved, not listed, not on the "What went in" panel, not given elsewhere."""
+    from job_apply.pipeline import Run, question_key
+    from test_desk_settings import _calls, _desk
+
+    given = {"Driver's License": "D1234567", "EAD number": "EAD9876543"}
+    desk = _desk(srv)
+    asked = [{"id": str(n), "kind": "text", "label": label, "required": True} for n, label in enumerate(given)]
+    job = srv.add_job(url="https://example.com/d", title="Operator", company="Example Fab")["job"]
+    run = Run(job["id"], "Operator", "Example Fab", status="needs_you", need="questions", questions=asked)
+    desk.applier.runs[job["id"]] = run
+    note = desk.answer(job["id"], [{"label": k, "value": v, "remember": True} for k, v in given.items()])
+    for label, value in given.items():
+        assert note and f'"{label}" is used for this application only' in note and value not in note, note
+        assert run.once[question_key(label)] == value
+    assert config.saved_answers() == []
+    pipeline._went_in(run, [{"id": b["id"], "value": given[b["label"]]} for b in asked],
+                      {"url": "https://example.com/d/apply", "fields": [dict(b, value="") for b in asked]})
+    [(status, listed), (_, state)] = _calls(desk, [("GET", "/api/answers", None), ("GET", "/api/state", None)])
+    said = json.dumps([listed, state, run.went_in.public()])
+    assert status == 200 and all(value not in said for value in given.values()), said
+    prof = config.Profile.load()
+    for label in given:
+        assert autofill.resolve_field({"id": "x", "kind": "text", "label": label}, prof, {"company": "Other Fab"}) \
+            is None
+
+
+def test_an_own_contact_answer_on_the_card_is_remembered_and_given_next_time(srv, job_apply_home):
+    """The third review's item 4, its other side: an entry saved before every save said its section is asked where it
+    could be an emergency contact's ("Middle name"), so a new save says its section, "" for the person's own: their
+    own "Middle name" given on a card today is remembered and given the next time, never asked forever."""
+    from job_apply.pipeline import Run
+
+    desk = Desk(srv)
+    asked = [{"id": "m", "kind": "text", "label": "Middle name", "section": "Personal Information", "required": True}]
+    job = srv.add_job(url="https://example.com/m", title="Operator", company="Example Fab")["job"]
+    desk.applier.runs[job["id"]] = Run(job["id"], "Operator", "Example Fab", status="needs_you", need="questions",
+                                       questions=asked)
+    desk.answer(job["id"], [{"label": "Middle name", "value": "Pat", "remember": True}])
+    assert [(a["question"], a["answer"], a.get("section")) for a in config.saved_answers()] == [
+        ("Middle name", "Pat", "")]
+    box = {"id": "m", "kind": "text", "label": "Middle name", "section": "Personal Information"}
+    assert autofill.resolve_field(box, config.Profile.load(), {"company": "Other Fab"}).value == "Pat"
+
+
 def test_an_id_left_empty_with_remember_ticked_isnt_asked_at_that_employer_again(srv, job_apply_home):
     """The review's LOW 1: an optional ID box left empty on a questions card with its Remember ticked and Save and carry
     on pressed (the person's own choice) is kept in answers.yaml as left empty at that employer, so it's never asked
