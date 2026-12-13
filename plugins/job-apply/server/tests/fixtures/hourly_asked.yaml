@@ -1,0 +1,409 @@
+# Questions an hourly job's form may ask that the desk leaves to the person, whatever the profile's hourly keys and the
+# common questions' answers say (test_question_bank.py::test_what_the_hourly_answers_leave_to_the_person): each
+# one the first version of those answers took (a review's adversarial wordings, Dec 13): a condition, a time, a
+# place, a weight, a note, someone else, another job's block, a drug test. Made up; nothing of anyone's.
+labels:
+- Are you a current employee? Our associates work weekends.
+- Are you a forklift operator? Operators lift up to 50 lbs.
+- Are you a smoker? You will be asked to take a drug test.
+- Are you a student? Most of our team members work weekends.
+- Are you a veteran? Applicants must lift 50 lbs.
+- Are you able to lift 50 lbs 200 times a day?
+- Are you able to lift 50 lbs alone?
+- Are you able to lift 50 lbs consistently?
+- Are you able to lift 50 lbs daily?
+- Are you able to lift 50 lbs every few minutes?
+- Are you able to lift 50 lbs for an entire shift?
+- Are you able to lift 50 lbs from floor to waist all day?
+- Are you able to lift 50 lbs in a freezer?
+- Are you able to lift 50 lbs in temperatures of 100 degrees?
+- Are you able to lift 50 lbs often?
+- Are you able to lift 50 lbs on a daily basis?
+- Are you able to lift 50 lbs routinely?
+- Are you able to lift 50 lbs to shoulder height?
+- Are you able to lift 50 lbs while on a ladder?
+- Are you able to lift 50 lbs, 200 times per shift?
+- Are you able to lift 50 pounds from the floor to a truck bed?
+- Are you able to lift 50 pounds unassisted?
+- Are you able to lift 50 pounds while twisting?
+- Are you able to pass a pre-employment physical, including lifting 50 lbs?
+- Are you able to stand and walk on uneven terrain for long periods?
+- Are you able to stand for long periods in extreme heat?
+- Are you able to stand for long periods of time in temperatures below 0 degrees?
+- Are you able to stand for long periods of time outdoors in all weather conditions?
+- Are you able to stand for long periods on a moving vessel?
+- Are you able to stand for long periods while wearing a respirator?
+- Are you able to stand for long periods without a break?
+- 'Are you able to stand for long periods? (Note: up to 12 hours in a freezer)'
+- Are you able to stand for up to 12 hours per shift?
+- Are you able to stand on your feet for an entire 12-hour shift?
+- Are you able to work all holidays?
+- Are you able to work holidays if required? If no, please explain.
+- Are you able to work holidays on a rotating basis?
+- Are you able to work holidays, including Thanksgiving, Christmas Eve and New Year's Eve?
+- Are you able to work major holidays such as Christmas, even if it conflicts with your faith?
+- Are you available for weekend work?
+- Are you available to work all holidays, including Thanksgiving and Christmas?
+- Are you available to work weekend doubles?
+- Are you available to work weekends (Friday through Sunday)?
+- Are you available to work weekends as needed?
+- Are you available to work weekends at any of our locations?
+- Are you available to work weekends at our Tucson location?
+- Are you available to work weekends during the summer season?
+- Are you available to work weekends exclusively?
+- Are you available to work weekends only?
+- Are you available to work weekends without exception?
+- Are you available to work weekends year-round?
+- Are you available to work weekends, Friday 5pm to Monday 5am?
+- 'Are you available to work weekends? (Note: every weekend is required)'
+- Are you available to work weekends? This role requires every Saturday and Sunday.
+- Are you comfortable with our schedule? Store team members work weekends.
+- Are you comfortable with physical work? You will lift up to 50 lbs.
+- Are you currently required to stand for long periods?
+- Are you currently working weekends?
+- Are you looking to work weekends only?
+- Are you okay with a fast-paced environment? You will stand for long periods.
+- Are you only available to work weekends?
+- Are you seeking to work weekends?
+- Are you unable to work weekends?
+- Are you unavailable to work holidays?
+- Are you willing to adhere to a dress code requiring a suit and tie?
+- Are you willing to comply with the dress code (business professional)?
+- Are you willing to follow our dress code, which requires covering your head?
+- Are you willing to submit to a hair follicle drug test?
+- Are you willing to submit to a pre-employment drug screen?
+- Are you willing to take a drug screen and COVID vaccine?
+- Are you willing to take a drug screen and a TB test?
+- Are you willing to take a drug screen and a fingerprint check?
+- Are you willing to take a drug screen and get a flu shot?
+- Are you willing to take a drug test?
+- 'Are you willing to take a drug test? (Note: we test for marijuana)'
+- 'Are you willing to take a drug test? (Please note: a positive THC result disqualifies)'
+- Are you willing to take a drug test? Kratom and CBD are tested.
+- Are you willing to take a pre-employment drug test, including nicotine screening?
+- Are you willing to undergo a drug test administered by a third party?
+- Are you willing to undergo a hair follicle drug test?
+- Are you willing to undergo drug testing if involved in a workplace accident?
+- Are you willing to undergo nicotine testing as part of a drug screen?
+- Are you willing to undergo random drug testing for the duration of your employment, including off-duty testing?
+- Are you willing to undergo random drug testing throughout employment?
+- Are you willing to wear a mask as part of our dress code?
+- Are you willing to wear a uniform and name tag displaying your first name?
+- Are you willing to wear a uniform and shave daily?
+- Are you willing to wear a uniform including a skirt or dress?
+- Are you willing to wear a uniform that includes a skirt?
+- Are you willing to wear a uniform that you must launder yourself?
+- Are you willing to wear a uniform with a body camera?
+- Are you willing to wear a uniform with a hijab exception?
+- Are you willing to wear a uniform, including a hat or hairnet?
+- Are you willing to wear a uniform, including short sleeves?
+- Are you willing to wear a uniform, which will be deducted from your paycheck?
+- 'Are you willing to wear a uniform? (Please note: uniform includes non-slip shoes at your expense)'
+- Are you willing to wear a uniform? Uniform deductions apply.
+- Are you willing to wear the company uniform, including gender-specific attire?
+- Are you willing to work holidays as scheduled?
+- Are you willing to work weekends without additional pay?
+- Are you working holidays this year?
+- Are you working weekends?
+- Can you carry 50 lbs for 100 yards?
+- Can you carry 50 lbs for a distance of 50 feet?
+- Can you lift 50 lbs at a time with one hand?
+- Can you lift 50 lbs to shoulder height?
+- Can you lift 50 lbs with one arm?
+- Can you lift 50 lbs without help?
+- 'Can you lift 50 lbs? (Note: up to 75 lbs occasionally)'
+- 'Can you lift 50 lbs? (Please note: this job requires lifting 100 lbs with help)'
+- Can you lift 50 pound patients?
+- Can you lift 50 pounds (team lift for 70)?
+- Can you lift 50 pounds all day?
+- Can you lift 50 pounds, sometimes 80?
+- 'Can you lift 50 pounds? (Note: frequently, all day)'
+- Can you lift 50-lb sacks of flour all day?
+- Can you lift 50lbs twice per minute?
+- Can you lift a child weighing up to 50 lbs?
+- Can you lift and carry 50 lbs up a flight of stairs?
+- Can you lift and carry 50 lbs up stairs?
+- Can you lift and carry 50 pound tires?
+- Can you lift and transfer patients weighing 50 pounds?
+- Can you lift children up to 50 lbs?
+- Can you stand for 10-12 hours?
+- Can you stand for 12 hours?
+- Can you stand for long periods in a freezer environment?
+- Can you stand for long periods on concrete floors in a cold environment?
+- Can you start Monday? New hires are available weekends during training.
+- Can you take a drug test within 24 hours?
+- Can you take a drug test within 48 hours of an offer?
+- Can you work weekends in the busy season?
+- Can you work weekends, including Saturdays and Sundays?
+- Can you work weekends? Please list any weekends you cannot work.
+- Desired base hourly rate
+- Desired hourly bill rate
+- Desired hourly consulting rate
+- Desired hourly pay (enter a number only)
+- Desired hourly rate (W2)
+- Desired hourly rate (gross)
+- Desired hourly rate (if part time)
+- Desired hourly rate (part-time)
+- Desired hourly rate - full time
+- Desired hourly rate after probation
+- Desired hourly rate during training
+- Desired hourly rate ending
+- Desired hourly rate for a second job
+- Desired hourly rate for contract work
+- Desired hourly rate for each position applied for
+- Desired hourly rate for night shift
+- Desired hourly rate for overtime
+- Desired hourly rate for this location
+- Desired hourly rate per hour worked
+- Desired hourly rate plus tips
+- Desired hourly rate with benefits
+- Desired hourly rate without benefits
+- Desired hourly wage excluding tips
+- Desired hours per week (department)
+- Desired hours per week (max)
+- Desired hours per week (maximum)
+- Desired hours per week (minimum)
+- 'Desired hours per week: maximum'
+- 'Desired hours per week: minimum'
+- Desired net hourly pay
+- Desired overtime rate per hour
+- Do you acknowledge that you must follow the dress code?
+- Do you acknowledge that you will be required to work weekends?
+- Do you agree to submit to random drug testing during your employment?
+- Do you agree to take a drug test at your own expense?
+- Do you agree to wear a uniform? You will be charged $30.
+- Do you consent to a drug test?
+- Do you currently lift 50 pounds at your job?
+- Do you currently stand for long periods at your job?
+- Do you currently wear a uniform at work?
+- Do you currently wear a uniform?
+- Do you currently work holidays?
+- Do you currently work weekends?
+- Do you find it difficult to stand for long periods of time?
+- Do you have a family member who will take a drug test?
+- Do you have a problem working on holidays?
+- Do you have any conditions that would prevent you from standing for long periods?
+- Do you have any issue with working weekends?
+- Do you have any restrictions that would prevent you from working weekends?
+- Do you have food handler card? Staff stand for long periods.
+- 'Do you have reliable transportation? (Note: you must have a vehicle)'
+- 'Do you have reliable transportation? (Please note: you will use your own vehicle for deliveries.)'
+- Do you have your own reliable transportation
+- Do you have your own reliable transportation?
+- Do you know anyone who is willing to work weekends?
+- Do you lift 50 pounds?
+- Do you need assistance to lift 50 pounds?
+- Do you need help lifting 50 lbs?
+- Do you object to working weekends?
+- Do you prefer full-time? Part-time staff work weekends.
+- Do you prefer to stand for long periods?
+- Do you prefer to work weekends?
+- Do you require assistance lifting 25 pounds?
+- Do you understand that all employees must wear a uniform?
+- Do you understand that you will be asked to take a drug test?
+- Do you understand this job requires standing for long periods?
+- Do you understand this role requires you to lift 50 lbs?
+- Do you want to take a drug test now?
+- Do you want to work holidays?
+- Do you want to work weekends?
+- Do you work weekends at your current job?
+- Do you work weekends?
+- Expected hourly bill rate (C2C)
+- Expected hourly rate (CAD)
+- Expected hourly rate (USD)
+- Expected hourly rate as a trainee
+- Expected hourly rate in euros
+- Expected hourly rate, including tips
+- Expected hourly wage before tips
+- Hourly rate desired by your references
+- Hours per week desired by the department
+- How many hours per week are you available to volunteer?
+- How many hours per week are you available to work (maximum)?
+- How many hours per week are you available to work (minimum)?
+- How many hours per week are you available to work as a caregiver for your family?
+- How many hours per week are you available to work at maximum?
+- How many hours per week are you available to work at minimum?
+- How many hours per week are you available to work during summer break?
+- How many hours per week are you available to work during the holiday season?
+- How many hours per week are you available to work during the summer?
+- How many hours per week are you available to work for training?
+- How many hours per week are you available to work in our call center?
+- How many hours per week are you available to work in the next 3 months?
+- How many hours per week are you available to work in total across all jobs?
+- How many hours per week are you available to work on weekends?
+- How many hours per week are you available to work overnight?
+- How many hours per week are you available to work remotely?
+- How many hours per week are you available to work? Please list days and times.
+- How many hours per week are you hoping to commute?
+- How many hours per week are you looking for in your next role and in your current one?
+- How many hours per week are you looking for minimum?
+- How many hours per week are you looking to add to your current schedule?
+- How many hours per week are you looking to reduce to?
+- How many hours per week are you looking to work on top of your full-time job?
+- How many hours per week do you want your schedule to include driving?
+- How many hours per week would you like to volunteer?
+- How many hours per week would you like your spouse to work?
+- How many hours per week would you prefer to sleep?
+- If hired, are you willing to undergo random drug testing?
+- Minimum acceptable hourly rate
+- Minimum hourly rate you would accept
+- What hourly rate were you expecting when you left?
+- What is the minimum hourly rate you are seeking?
+- Will you lift 50 pounds?
+- Will you submit to a DOT drug test?
+- Will you submit to a drug test?
+- Will you work weekends instead of weekdays?
+- Will you work weekends?
+- Would you be unavailable to work weekends?
+- Would you have a problem working weekends?
+- Would you have difficulty standing for long periods?
+- Would you like to wear a uniform?
+- Would you like to work weekends?
+- Would you need help to lift 50 pounds?
+- Would you prefer not to work holidays?
+- Would you prefer to work weekends?
+- Would you rather work weekends?
+- Would you refuse to wear a uniform?
+- Would you take a drug test today?
+- Your spouse's desired hourly rate
+in_sections:
+- label: Desired Hourly Rate
+  section: Current Position
+- label: Desired Hourly Rate
+  section: Employment History
+- label: Desired Hourly Rate
+  section: Last Position Held
+- label: Desired Hourly Rate
+  section: Previous Employer
+- label: Desired Hourly Rate
+  section: Prior Job
+- label: Desired Hourly Rate
+  section: Work History
+- label: Desired Hourly Rate
+  section: Your Most Recent Job
+- label: Desired hourly rate
+  section: Current Position
+- label: Desired hourly rate
+  section: Employment History
+- label: Desired hourly rate
+  section: Last Position Held
+- label: Desired hourly rate
+  section: Previous Employer
+- label: Desired hourly rate
+  section: Prior Job
+- label: Desired hourly rate
+  section: School Schedule
+- label: Desired hourly rate
+  section: Second Job
+- label: Desired hourly rate
+  section: Volunteer Experience
+- label: Desired hourly rate
+  section: Work History
+- label: Desired hourly rate
+  section: Your Most Recent Job
+- label: Desired hours per week
+  section: Current Position
+- label: Desired hours per week
+  section: Employment History
+- label: Desired hours per week
+  section: Internship
+- label: Desired hours per week
+  section: Most Recent Job
+- label: Desired hours per week
+  section: Prior Job
+- label: Desired hours per week
+  section: School Schedule
+- label: Desired hours per week
+  section: Second Job
+- label: Desired hours per week
+  section: Student Information
+- label: Desired hours per week
+  section: Volunteer Experience
+- label: Desired hours per week
+  section: Work History
+- label: Desired hours per week
+  section: Your Current Job
+- label: Desired pay rate (hourly)
+  section: Current Position
+- label: Desired pay rate (hourly)
+  section: Employment History
+- label: Desired pay rate (hourly)
+  section: Last Position Held
+- label: Desired pay rate (hourly)
+  section: Previous Employer
+- label: Desired pay rate (hourly)
+  section: Prior Job
+- label: Desired pay rate (hourly)
+  section: Work History
+- label: Desired pay rate (hourly)
+  section: Your Most Recent Job
+- label: Expected hourly rate
+  section: Current Position
+- label: Expected hourly rate
+  section: Employment History
+- label: Expected hourly rate
+  section: Last Position Held
+- label: Expected hourly rate
+  section: Previous Employer
+- label: Expected hourly rate
+  section: Prior Job
+- label: Expected hourly rate
+  section: Work History
+- label: Expected hourly rate
+  section: Your Most Recent Job
+- label: Expected pay rate per hour
+  section: Current Position
+- label: Expected pay rate per hour
+  section: Employment History
+- label: Expected pay rate per hour
+  section: Last Position Held
+- label: Expected pay rate per hour
+  section: Previous Employer
+- label: Expected pay rate per hour
+  section: Prior Job
+- label: Expected pay rate per hour
+  section: Work History
+- label: Expected pay rate per hour
+  section: Your Most Recent Job
+- label: How many hours per week are you available to work?
+  section: Current Position
+- label: How many hours per week are you available to work?
+  section: Employment History
+- label: How many hours per week are you available to work?
+  section: Internship
+- label: How many hours per week are you available to work?
+  section: Most Recent Job
+- label: How many hours per week are you available to work?
+  section: Prior Job
+- label: How many hours per week are you available to work?
+  section: School Schedule
+- label: How many hours per week are you available to work?
+  section: Second Job
+- label: How many hours per week are you available to work?
+  section: Student Information
+- label: How many hours per week are you available to work?
+  section: Volunteer Experience
+- label: How many hours per week are you available to work?
+  section: Work History
+- label: How many hours per week are you available to work?
+  section: Your Current Job
+- label: How many hours per week are you looking to work?
+  section: Current Position
+- label: How many hours per week are you looking to work?
+  section: Employment History
+- label: How many hours per week are you looking to work?
+  section: Internship
+- label: How many hours per week are you looking to work?
+  section: Most Recent Job
+- label: How many hours per week are you looking to work?
+  section: Prior Job
+- label: How many hours per week are you looking to work?
+  section: School Schedule
+- label: How many hours per week are you looking to work?
+  section: Second Job
+- label: How many hours per week are you looking to work?
+  section: Student Information
+- label: How many hours per week are you looking to work?
+  section: Volunteer Experience
+- label: How many hours per week are you looking to work?
+  section: Your Current Job

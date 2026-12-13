@@ -2,6 +2,7 @@
 the bank's pattern fills that question however an employer words it. Wordings from the nightly live check, Oct 11."""
 
 import re
+from pathlib import Path
 
 import pytest
 import yaml
@@ -224,3 +225,331 @@ def test_an_answer_saved_with_an_older_bank_pattern_takes_the_banks_current_one(
     assert answer("Have you ever refused to consent to a background check?") is None
     kept = yaml.safe_load((job_apply_home / "answers.yaml").read_text(encoding="utf-8"))
     assert kept["answers"][0]["match"] == old  # (the file is the person's: as they saved it)
+
+
+# Package 1a: the common questions an hourly job's form asks (weekends, holidays, standing, lifting, uniform)
+
+HOURLY_IDS = ("weekends", "holidays", "stand_long", "lift_50", "uniform")
+# (drug_test: a first version had one; a drug screen stays the person's, as Remembering a fix keeps it: never again)
+_NOT_BEFORE = set(HOURLY_IDS) | {"drug_test"}
+YES_NO = ["Yes", "No"]
+
+
+def _hourly_profile(said: str, hourly: bool = True, **prefs) -> config.Profile:
+    """A profile with every common question with a Yes or No answered `said`, as the desk keeps them (answers.yaml's
+    entry with the bank's pattern), the common pay question answered with a yearly figure, and the hourly keys set.
+    Without `hourly`: neither the hourly keys nor the plain entries' answers (what the desk answered before them)."""
+    answers = [{"match": q["match"], "answer": said, "bank": q["id"]} for q in BANK.values()
+               if q.get("kind") == "choice" and said in (q.get("choices") or []) and (hourly or not q.get("plain"))]
+    answers.append({"match": BANK["desired_pay"]["match"], "answer": "$85,000 per year", "bank": "desired_pay"})
+    keys = {"desired_hourly": "$18", "hours_per_week": "30", "transportation": True} if hourly else {}
+    return config.Profile({"preferences": {"desired_salary": "$85,000", **keys, **prefs}, "answers": answers})
+
+
+def _new_answer(ans) -> bool:
+    """Was it answered by one of the hourly answers (their rules, or a common question added with them)?"""
+    old = {f"answers[{q['match']}]" for q in BANK.values() if q["id"] not in _NOT_BEFORE}
+    return ans is not None and (ans.rule in {"hourly_pay", "hours_per_week", "transportation"}
+                                or ans.rule.startswith("answers[") and ans.rule not in old)
+
+
+def _resolve(label, prof, kind="radio_group", **kw):
+    field = {"id": "q", "label": label, "kind": kind, "value": "", **kw}
+    if kind in ("radio_group", "select"):
+        field.setdefault("options", YES_NO)
+    return autofill.resolve_field(field, prof, {"company": "Acme"})
+
+
+@pytest.mark.parametrize("bank_id, label", [
+    ("weekends", "Are you available to work weekends?"), ("weekends", "Are you able to work weekends?"),
+    ("weekends", "Are you willing to work on weekends?"), ("weekends", "Would you be willing to work weekends?"),
+    ("weekends", "Are you available to work Saturdays and Sundays?"), ("weekends", "Can you work weekends?*"),
+    ("holidays", "Are you able to work holidays?"), ("holidays", "Are you available to work on holidays?"),
+    ("holidays", "Would you be available to work holidays?"),
+    ("stand_long", "Are you able to stand for long periods of time?"),
+    ("stand_long", "Are you able to stand for an entire shift?"), ("stand_long", "Can you stand for extended periods?"),
+    ("stand_long", "Are you able to stand and walk for the duration of your shift?"),
+    ("stand_long", "Are you physically able to be on your feet for a full shift?"),
+    ("lift_50", "Are you able to lift up to 50 pounds?"), ("lift_50", "Can you lift 50 lbs?"),
+    ("lift_50", "Are you able to lift 25 lbs?"), ("lift_50", "Are you able to lift and carry up to 40 pounds?"),
+    ("lift_50", "Are you physically able to lift fifty (50) pounds?"), ("lift_50", "Can you lift 50 lbs.?"),
+    ("uniform", "Are you willing to wear a uniform?"), ("uniform", "Are you willing to follow the dress code?"),
+    ("uniform", "Are you willing to wear a uniform and follow the company dress code?"),
+    ("uniform", "Will you comply with our uniform policy?"),
+    ("uniform", "Are you willing to comply with the dress code policy?"),
+])
+def test_each_hourly_common_question_covers_its_wordings(bank_id, label):
+    hits = [q["id"] for q in BANK.values() if re.search(q["match"], label, re.I)]
+    assert hits == [bank_id], (label, hits)  # (and no wording is claimed by two entries)
+    for said in YES_NO:
+        ans = _resolve(label, _hourly_profile(said))
+        assert ans is not None and (ans.value, ans.rule) == (said, f"answers[{BANK[bank_id]['match']}]"), (label, ans)
+
+
+@pytest.mark.parametrize("label", [
+    # weekends and holidays: worked before, or with other times in the same question, or a count, or a condition
+    "Have you worked weekends before?", "Are you available to work nights and weekends?",
+    "Are you available to work weekends and holidays?", "Are you willing to work weekends, evenings or overnight?",
+    "Are you able to work 2 weekends a month?", "Do you have experience working weekends?",
+    "Are you available to work weekends, including shifts that start before 6:00 AM?",
+    "Are you able to work holidays and weekends?", "Are you willing to work nights, weekends and holidays?",
+    "Do you observe any religious holidays that would prevent you from working?",
+    "Have you ever worked holidays?", "Are you able to work 3 holidays a year?",
+    "Can you work weekends if needed?", "Are you willing to work major holidays?",
+    # standing: lifting or other physical work in the same question, essential functions, accommodation, hours
+    "Are you able to stand for long periods and lift 50 pounds?", "Are you able to stand, bend and climb ladders?",
+    "Are you able to perform the essential functions, including standing for long periods?",
+    "Have you ever worked a job where you stood for 8 hours?",
+    "Are you able to stand for long periods with or without reasonable accommodation?",
+    "Can you stand for 8 hours?", "Are you able to stand for 8 hours?",
+    # lifting a heavier weight, a range up to one, other words
+    "Are you able to lift 75 pounds?", "Can you lift 100 lbs?", "Are you able to lift up to 75 lbs?",
+    "Are you able to lift 50 to 75 pounds?", "Can you lift 25 lbs frequently and up to 75 lbs occasionally?",
+    "Are you able to lift over 50 pounds?", "Are you able to lift more than 40 pounds?",
+    "Are you able to lift 1,000 pounds?", "Are you able to lift 150 lbs?", "Can you lift 51 pounds?",
+    "Are you able to lift 50+ pounds?", "Do you have any restrictions that prevent you from lifting 50 pounds?",
+    "Are you able to lift 50 pounds with the assistance of a co-worker?",
+    "Are you able to lift 20 lbs with or without reasonable accommodation?",
+    "Can you lift 50 lbs constantly?", "Are you able to lift 25 pounds and stand for 8 hours?",
+    "Have you ever lifted 50 pounds at work?", "Are you able to lift 20 kg?",
+    "Can you lift 10 lbs. without assistance?", "Are you able to lift 35-50 lbs?", "Will you lift 50 pounds?",
+    "Can you lift five (50) pounds?", "Can you lift twenty (50) lbs?", "Can you lift fifty ( 5 ) pounds?",
+    # a uniform: bought, sized, grooming, another question, "if hired"
+    "Are you willing to pay for your uniform?", "What is your uniform size?",
+    "Have you ever worn a uniform at work?",
+    "Are you willing to follow the dress code, including hair and beard rules?",
+    "Do you mind wearing a uniform?", "Are you willing to wear safety shoes?",
+    "If hired, are you able to comply with our uniform policy?",
+])
+def test_the_hourly_common_questions_never_take_what_isnt_theirs(label):
+    taken = [q["id"] for q in BANK.values() if q["id"] in HOURLY_IDS and re.search(q["match"], label, re.I)]
+    assert not taken, (label, taken)
+    for said in YES_NO:
+        assert not _new_answer(_resolve(label, _hourly_profile(said))), label
+
+
+def _asked_cases():
+    data = yaml.safe_load((Path(__file__).parent / "fixtures" / "hourly_asked.yaml").read_text(encoding="utf-8"))
+    return [(label, "") for label in data["labels"]] + [(c["label"], c["section"]) for c in data["in_sections"]]
+
+
+@pytest.mark.parametrize("label, section", _asked_cases())
+def test_what_the_hourly_answers_leave_to_the_person(label, section):
+    """Each wording a first version of the hourly answers took (a condition, a time, a place, a weight, a note read out
+    of the label, someone else, another job's or a school's block, a drug test) is answered exactly as a profile
+    without the hourly keys and the plain common questions' answers has it, whatever those say (all Yes, or all No);
+    and a question about pay gets no figure at all (never the yearly one)."""
+    where = {"section": section} if section else {}
+    pay = re.search(r"(?i)\b(?:hourly|per hour|rate|wage|pay)\b", label)
+    for said in YES_NO:
+        prof, before = _hourly_profile(said), _hourly_profile(said, hourly=False)
+        for kind, extra in (("radio_group", {}), ("select", {"options": ["Select", "Yes", "No"]}), ("text", {}),
+                            ("text", {"input_type": "number"})):
+            ans = _resolve(label, prof, kind, **extra, **where)
+            was = _resolve(label, before, kind, **extra, **where)
+            assert (ans and (ans.value, ans.rule)) == (was and (was.value, was.rule)), (label, section, kind, extra)
+            assert not _new_answer(ans), (label, section, kind, extra, ans)
+            if pay:
+                assert ans is None or not re.search(r"\d", str(ans.value)), (label, section, kind, extra, ans)
+
+
+def test_the_hourly_wordings_tested_include_the_notes_and_the_drug_tests():
+    labels = {label for label, _ in _asked_cases()}
+    assert {"Can you lift 50 lbs? (Note: up to 75 lbs occasionally)",
+            "Do you have reliable transportation? (Note: you must have a vehicle)",
+            "Are you willing to take a drug test?", "Do you have your own reliable transportation?",
+            "Minimum hourly rate you would accept"} <= labels
+
+
+def test_a_plain_common_answer_is_never_given_to_a_label_a_note_was_read_out_of():
+    """The desk reads a "(Note: ...)" out of a label before matching it; what the note says may change a plain
+    question ("up to 75 lbs occasionally"), so a `plain` common question's answer isn't given there: asked."""
+    for said in YES_NO:
+        prof = _hourly_profile(said)
+        assert _resolve("Can you lift 50 lbs?", prof).value == said
+        assert _resolve("Can you lift 50 lbs? (Note: up to 75 lbs occasionally)", prof) is None
+        assert _resolve("Are you able to stand for long periods? (Note: up to 12 hours in a freezer)", prof) is None
+        assert _resolve("Are you available to work weekends? (Please note: every weekend)", prof) is None
+        assert _resolve("Are you able to work holidays? (Note: all of them)", prof) is None
+        assert _resolve("Are you willing to wear a uniform? (Note: at your own expense)", prof) is None
+
+
+@pytest.mark.parametrize("bank_id, answer, plain, noted, kind", [
+    ("heard_about", "Indeed", "How did you hear about us?",
+     "How did you hear about us? (Please note: we ask every applicant)", "text"),
+    ("start_date", "Two weeks after an offer", "When can you start?", "When can you start? (Note: required)", "text"),
+    ("relocate", "Yes", "Are you willing to relocate?", "Are you willing to relocate? We are unable to sponsor visas.",
+     "radio_group"),
+    ("background_check", "Yes", "Are you willing to submit to a background check?",
+     "Are you willing to submit to a background check? (Note: required for all hires)", "radio_group"),
+    ("adult", "Yes", "Are you 18 years of age or older?",
+     "Are you 18 years of age or older? (Note: proof of age is required)", "radio_group"),
+    ("adult_21", "Yes", "Are you 21 years of age or older?",
+     "Are you 21 years of age or older? (Note: we serve alcohol)", "radio_group"),
+    ("shift", "Any shift", "What is your shift preference?", "What is your shift preference? (Note: rotating)", "text"),
+])
+def test_an_older_common_answer_is_given_with_a_note_as_before(bank_id, answer, plain, noted, kind):
+    """The older common questions keep answering a label a note was read out of, as before the plain ones: the owner's
+    "as automatic as possible". Only the `plain` entries are asked there."""
+    assert not BANK[bank_id].get("plain")
+    prof = config.Profile({"answers": [{"match": BANK[bank_id]["match"], "answer": answer, "bank": bank_id}]})
+    want = (answer, f"answers[{BANK[bank_id]['match']}]")
+    for label in (plain, noted):
+        got = _resolve(label, prof, kind)
+        assert got is not None and (got.value, got.rule) == want, (label, got)
+
+
+# A plain Yes or No and a list of choices that say more (the second review's tables): only the choice that is the
+# answer itself is taken, else the question is asked
+_STRONGER = [
+    ["Yes, every weekend", "Some weekends", "No"], ["Yes - every weekend", "Yes - some weekends", "No"],
+    ["Yes, any time", "Only Saturdays", "Only Sundays", "No"], ["Select", "Yes, both days", "Yes, one day", "No"],
+    ["Yes, all holidays", "Some holidays", "No"], ["Yes, including Christmas", "Yes, except religious holidays", "No"],
+    ["Yes", "Yes – with accommodation", "No"], ["Yes, without accommodation", "Yes, with accommodation", "No"],
+    ["Yes, up to 12 hours", "Yes, up to 4 hours", "No"], ["Yes, without assistance", "Yes, with assistance", "No"],
+    ["Yes, frequently", "Yes, occasionally", "No"], ["Yes (more than 50 lbs)", "Yes (up to 50 lbs)", "No"],
+    ["Yes, 75 lbs or more", "Yes, 50 lbs", "No, less than 50 lbs"], ["Yes, and I will purchase it", "Yes", "No"],
+    ["Yes, at my own expense", "Yes, if provided", "No"], ["Yes, I own a car", "Yes, public transit", "No"],
+    ["Yes - personal vehicle", "Yes - other", "No"], ["Yes, my own vehicle", "Yes, I get a ride", "No"],
+    ["Car", "Bus", "None"], ["Yes, my own vehicle", "No"], ["Yes, I have a car", "No"], ["Yes, every weekend", "No"],
+    ["Yes, all holidays", "No"], ["Yes, 12+ hours", "No"], ["Yes, 100 lbs", "No"], ["Yes, at my own expense", "No"],
+    ["Yes, including Saturdays and Sundays all year", "No, but some weekends"],
+    ["I am available every weekend", "I am available some weekends", "I am not available weekends"],
+    ["Available", "Not available"], ["Yes, with or without accommodation", "No"], ["Yes, with accommodation", "No"],
+    ["Yes, without accommodation", "No"], ["No, I cannot", "Yes, with restrictions", "Yes, without restrictions"],
+    ["Yes - 25%", "No"], ["Yes 50", "No"], ["Yes 100", "No 0"], ["Y", "N"],
+]
+_PLAIN_QUESTIONS = ["Are you available to work weekends?", "Are you able to work holidays?",
+                    "Are you able to stand for long periods of time?", "Can you lift 50 lbs?",
+                    "Are you willing to wear a uniform?", "Do you have reliable transportation?"]
+
+
+@pytest.mark.parametrize("options", _STRONGER)
+@pytest.mark.parametrize("label", _PLAIN_QUESTIONS)
+def test_a_plain_yes_or_no_never_picks_a_choice_that_says_more(label, options):
+    for said in YES_NO:
+        prof = _hourly_profile(said, transportation=said == "Yes")
+        exact = [o for o in options if o.strip().lower() == said.lower()]
+        for kind, opts in (("radio_group", options), ("select", ["Select one", *options]),
+                           ("listbox", options), ("combobox", options)):
+            ans = _resolve(label, prof, kind, options=opts)
+            assert (ans and ans.value) == (exact[0] if exact else None), (label, kind, opts, said, ans)
+
+
+@pytest.mark.parametrize("label", _PLAIN_QUESTIONS)
+def test_a_plain_yes_or_no_is_given_in_a_plain_list_and_asked_where_the_choices_are_unknown(label):
+    for said in YES_NO:
+        prof = _hourly_profile(said, transportation=said == "Yes")
+        for kind in ("radio_group", "select", "listbox", "combobox"):
+            for options in (["Yes", "No"], ["Select", "Yes", "No"], ["No", "Yes"], ["YES", "NO"], ["Yes.", "No."]):
+                ans = _resolve(label, prof, kind, options=options)
+                assert ans is not None and ans.value.strip(".").lower() == said.lower(), (label, kind, options, ans)
+            # (a list read closed, its choices unknown: asked, never a "Yes" left to the browser to match loosely)
+            assert _resolve(label, prof, kind, options=[]) is None, (label, kind)
+            field = {"id": "q", "label": label, "kind": kind, "value": ""}
+            assert autofill.resolve_field(field, prof, {"company": "Acme"}) is None, (label, kind)
+        if label != "Do you have reliable transportation?":  # (the rule: a list of choices only)
+            assert _resolve(label, prof, "text").value == said  # (a box to type in: the answer as it is)
+
+
+def test_an_older_common_answer_in_a_list_is_given_as_before():
+    """Only the `plain` entries take the exact path: an older one's Yes is given as it was (the browser matches it to
+    the list), whatever the list says."""
+    prof = config.Profile({"answers": [{"match": BANK["adult"]["match"], "answer": "Yes", "bank": "adult"}]})
+    for kind in ("radio_group", "select", "listbox", "combobox"):
+        for options in (["Yes, I am 18 or older", "No"], [], ["Yes", "No"]):
+            ans = _resolve("Are you 18 years of age or older?", prof, kind, options=options)
+            assert ans is not None and (ans.value, ans.rule) == ("Yes", f"answers[{BANK['adult']['match']}]"), (
+                kind, options, ans)
+
+
+@pytest.mark.parametrize("label", [
+    "Are you willing to take a drug test?", "Are you willing to submit to a pre-employment drug screen?",
+    "Do you consent to a drug test?", "If hired, are you willing to undergo random drug testing?",
+    "Will you submit to a drug test?", "Are you willing to take a pre-employment drug test?",
+    "Would you be willing to take a drug screen?", "Are you able to pass a drug test?",
+    "Do you agree to drug testing?",
+])
+def test_a_drug_test_is_never_a_common_question(label):
+    """A drug screen is never remembered for the person (Remembering a fix): no common question answers one, whatever
+    else the person answered; their own pattern in profile.yaml's `answers:` still does."""
+    assert "drug_test" not in BANK
+    assert not [q["id"] for q in BANK.values() if re.search(q["match"], label, re.I)], label
+    for said in YES_NO:
+        assert _resolve(label, _hourly_profile(said)) is None, label
+    own = _hourly_profile("Yes")
+    own.data["answers"] = [{"match": "drug (test|screen)", "answer": "Yes"}, *own.data["answers"]]
+    assert _resolve("Are you willing to take a drug test?", own).value == "Yes"
+
+
+def test_a_common_questions_essential_functions_answer_stays_its_own():
+    for said in YES_NO:
+        ans = _resolve("Can you perform the essential functions of the job, including lifting 50 lbs?",
+                       _hourly_profile(said))
+        assert ans is not None and (ans.value, ans.rule) == (said, f"answers[{BANK['essential_functions']['match']}]")
+
+
+def test_each_hourly_common_question_is_anchored_at_both_ends():
+    """Only the plain question and its few wordings: nothing before or after it (a later edit can't widen one)."""
+    for bank_id in HOURLY_IDS:
+        match = BANK[bank_id]["match"]
+        assert match.startswith("^\\s*") and match.endswith("\\s*\\??\\s*\\*?\\s*$"), bank_id
+        assert "(?!" not in match and "[^" not in match, bank_id
+        assert not re.search(r"(?<!\\)\.[*+?{]|\\S[*+]", match), bank_id  # (no ".*", ".+", ".{0,40}", "\S+")
+        example = BANK[bank_id]["example"]
+        assert re.search(match, example, re.I), bank_id
+        for more in (f"{example[:-1]} occasionally?", f"{example} If no, please explain.", f"Note: {example}",
+                     f"If hired, {example[0].lower()}{example[1:]}", f"Do you know: {example}"):
+            assert not re.search(match, more, re.I), (bank_id, more)
+
+
+def test_the_hourly_common_questions_ask_a_yes_or_no_and_lift_50_says_it_is_asked_again_for_more():
+    for bank_id in HOURLY_IDS:
+        assert BANK[bank_id]["kind"] == "choice" and BANK[bank_id]["choices"] == ["Yes", "No"], bank_id
+        assert BANK[bank_id]["plain"] is True, bank_id
+        assert re.search(BANK[bank_id]["match"], BANK[bank_id]["example"], re.I), bank_id
+    assert [q["id"] for q in BANK.values() if q.get("plain")] == list(HOURLY_IDS)
+    assert all("plain" not in q for q in autofill.common_questions(config.Profile({})))  # (the desk's own)
+    assert BANK["lift_50"]["ask"] == "Can you lift up to 50 pounds? (Asked again for heavier weights.)"
+
+
+def test_a_profile_that_answers_one_of_them_still_does_and_the_bank_comes_last(job_apply_home):
+    """The profile's own rule (a flexible schedule says weekends) and the person's own answers (profile.yaml's
+    `answers:` for lifting or a drug test) come before a common question's answer: none is changed by the bank."""
+    import yaml as _yaml
+    path = job_apply_home / "profile.yaml"
+    profile = _yaml.safe_load(path.read_text(encoding="utf-8"))
+    profile.setdefault("preferences", {})["flexible_schedule"] = True
+    profile["answers"] = [{"match": "lift .*\\b(25|35|50) ?(lb|pound)", "answer": "No"},
+                          {"match": "drug (test|screen)", "answer": "Yes"}]
+    path.write_text(_yaml.safe_dump(profile), encoding="utf-8")
+    for bank_id in HOURLY_IDS:
+        config.save_bank_answer(bank_id, "No")
+    prof = config.Profile.load()
+
+    def answer(label):
+        got = autofill.resolve_field({"id": "q", "label": label, "kind": "radio_group", "options": ["Yes", "No"],
+                                      "value": ""}, prof, {"company": "X"})
+        return got and (got.value, got.rule.split("[")[0])
+
+    assert answer("Are you able to work weekends?") == ("Yes", "shift")  # (the profile's flexible schedule)
+    assert answer("Are you able to lift up to 50 pounds?") == ("No", "answers")  # (the person's own pattern)
+    assert answer("Are you willing to take a drug test?") == ("Yes", "answers")
+    assert answer("Are you able to lift 75 pounds?") is None  # (a heavier weight: asked)
+    assert answer("Are you able to work holidays?") == ("No", "answers")  # (the bank's: nothing else answers)
+    assert answer("Are you able to stand for long periods of time?") == ("No", "answers")
+    assert answer("Are you able to stand for 8 hours?") is None  # (a count of hours: not what was answered)
+    assert answer("Are you willing to wear a uniform?") == ("No", "answers")
+
+
+@pytest.mark.parametrize("label", [
+    "Are you at least 18 years of age and able to lift 50 lbs?", "Are you 18 or older and can you lift 50 pounds?",
+    "Are you willing to take a drug test and do you have a valid driver's license?",
+    "Are you available to work weekends and do you have reliable transportation?",
+    "Are you able to work holidays, or are you able to work nights?",
+    "Are you able to stand for 8 hours and can you lift 25 pounds?",
+    "Are you willing to wear a uniform and are you at least 18?",
+])
+def test_a_second_question_in_the_same_label_is_never_a_common_one(label):
+    taken = [q["id"] for q in BANK.values() if q["id"] in HOURLY_IDS and re.search(q["match"], label, re.I)]
+    assert not taken, (label, taken)

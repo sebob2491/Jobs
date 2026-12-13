@@ -3168,6 +3168,12 @@ HOW_HEARD = (r"(how|where) did you (first )?(hear|find|learn (about|of|that))|"
 HOW_HEARD_LIST = (r"\bhow you (first )?(heard|found out|learned|learnt) (about|of)\b|"
                   r"^source (type|tracking)$|^(recruitment|referral|applicant|candidate|hiring) source$")
 _SOURCE_LISTS = {"select", "listbox", "radio_group", "combobox"}
+# The words that say the hours a week are the person's wish (hours_per_week): "are you looking", "would you like"
+_WANTS_TO = (r"(?:are you (?:looking|available|hoping|wanting|seeking)|would you (?:like|prefer)|"
+             r"do you (?:want|wish|prefer|hope))")
+# An hourly figure's words, and a pay's (hourly_pay)
+_HOURLY = r"(?:hourly|per hour|an hour|per hr|an hr)"
+_PAY = r"(?:pay rate|rate of pay|pay|wage|rate)"
 # (rule name, label regex, getter, max label length or None, allowed kinds or None)
 RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     ("how_heard", HOW_HEARD, _p("preferences.how_did_you_hear"), None, None),
@@ -3410,6 +3416,17 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # "Do you currently live in Arizona?" / "...in the Phoenix area?": the profile's address
     ("lives_in", r"^(do|are) you (currently |presently )?(live|living|reside|residing|located|based) in ",
      _lives_in, 100, None),
+    # Getting to work, asked on its own ("Do you have reliable transportation to and from work?"): the profile's
+    # `transportation`, asked of a list of choices only. Never one asked with a license, a vehicle for the job,
+    # insurance or travel ("...and a valid driver's license", "Do you have your own vehicle to make deliveries?"),
+    # nor "to travel to work" (the `travel` rule's own exclusion): only the whole plain question, nothing after it. Nor
+    # "your own" transportation (a car, mostly), nor a label with a note read out of it (_PLAIN_ONLY)
+    ("transportation",
+     r"^(?:do you|can you|will you) (?:currently |presently )?(?:have|possess) (?:a |an )?"
+     r"(?:reliable|dependable)(?: means of| form of)? (?:transportation|transport)"
+     r"(?: (?:to|for) (?:get (?:to )?)?(?:and from )?(?:work|the (?:job|workplace|work ?site|store|location)"
+     r"|your (?:job|shifts?)))?(?: on time| every day| daily| regularly)?$",
+     _yn("preferences.transportation"), 100, _YES_NO_KINDS),
     ("travel", r"travel", _travel, None, None),
     # (whole words: "for more information, call ..." in a veteran notice isn't "on call")
     # (work done before is experience, not the willingness flexible_schedule says: "Have you worked shift work before?")
@@ -3427,6 +3444,39 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
                         r"(driver( s|s)?|driving) licen[cs]e( (issued )?in (the u s|"
                         r"the united states|arizona|your state))?$",
      _yn("personal.drivers_license"), 120, None),
+    # The hourly pay the person wants (`desired_hourly`), asked of a text or number box: only the plain question, from
+    # its first word to its last ("Desired hourly rate", "What is your expected pay rate per hour?", "What hourly wage
+    # are you looking for?", "Hourly rate desired"); never worked out from the yearly desired_salary. Anything more or
+    # less ("Maximum desired hourly rate", "...for night shift", a past job's, the least they'd take) is hourly_other's:
+    # the person's. No common question's answer either (_LEAVE_IT: a yearly "desired pay" never goes in it)
+    ("hourly_pay",
+     rf"^(?:(?:what is |what s |whats )?(?:your )?(?:desired|expected) "
+     rf"(?:hourly {_PAY}|{_PAY} {_HOURLY})"
+     rf"|what (?:hourly (?:wage|rate|pay)|(?:wage|rate|pay)(?= .* {_HOURLY}$)) are you "
+     rf"(?:looking for|seeking|expecting)(?: {_HOURLY})?"
+     r"|hourly (?:pay rate|rate|wage|pay) (?:desired|expected))$",
+     _p("preferences.desired_hourly"), 100, {"text", "number"}),
+    # Any other question about an hourly figure ("Maximum desired hourly rate", "Desired hourly rate for night shift"):
+    # the person's. Never the yearly desired_salary, nor a common question's pay (_LEAVE_IT); it answers nothing
+    # (not a figure said beside a question of another kind, "Pay rate is $16 an hour. Are you willing to relocate?":
+    # that question keeps its own answer, as before these rules)
+    ("hourly_other", rf"(?!(?=.*\d).*\b(?:are|do|did|have|will|would|can|could) you\b)"
+                     rf"(?=.*\b{_HOURLY}\b)(?=.*\b(?:rates?|wages?|pay|earnings)\b)",
+     lambda p, j: None, None, None),
+    # The hours a week the person wants (`hours_per_week`), asked as how many or as a desired figure: not the hours of
+    # a past job ("How many hours per week did you work there?", a bare "Hours per week"), nor a yes or no about the
+    # job ("Are you able to work 40 hours per week?"), nor a second job's, a school's or overtime's. Only the whole
+    # question, ending at "to work" (or "per week" after it), or the short "Desired hours per week": never a least or a
+    # most, a department's, volunteering, weekends, nights or summer alone, a total or more hours on top of a job's
+    ("hours_per_week",
+     r"^(?!.*\b(?:other|another|second|previous\w*|last|school|class\w*|study\w*|overtime|did|worked|"
+     r"(?:current|present) (?:job|employer|position|role)|min\w*|max\w*|department|volunteer\w*|weekends?|"
+     r"overnight|summer|remote\w*|training|total|on top|add|reduce|spouse|commut\w*)\b)"
+     rf"(?:how many hours (?:per|a|each|every|in a) (?:work ?)?week {_WANTS_TO} to work"
+     rf"|how many hours {_WANTS_TO} to work (?:per|a|each|every) week"
+     r"|(?:desired|preferred) (?:number of )?(?:work )?hours (?:per|a|each|every) week"
+     r"|hours (?:per|a|each|every) week (?:desired|preferred|wanted))$",
+     _p("preferences.hours_per_week"), 100, {"text", "number"}),
     # desired_salary is one yearly figure: not an answer to "current salary" or a monthly/hourly rate
     ("other_salary",
      r"(current|last|previous|prior|former|present|most recent|drawn) .{0,25}(salary|compensation|pay\b)"
@@ -4288,6 +4338,10 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
             and not _PAST_BLOCK.search(norm(field.get("section"))) \
             and not (kind in ("text", "textarea") and _EXPLAIN.search(norm(label))) and not _left_on_purpose(label):
         ans = _dated(field, _answer_bank(prof, _without_notes(label), job, common=True, field=field))
+        if ans is not None and _plain_entry(ans.rule):
+            # (a `plain` common question's: never where a note was read out of the label, and in a list only the
+            # choice that is the answer itself)
+            ans = _only_exact(field, ans) if norm(_without_notes(label)) == norm(label) else None
         if ans is not None and kind == "textarea" and polarity(str(ans.value)) is not None:
             ans = None  # (a bare yes or no in a text area: a free answer, "Two weeks after an offer", goes in)
     if ans is not None and ans.rule.startswith("answers[") and asks_citizenship_status(label):
@@ -4299,7 +4353,23 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
 
 # Rules that leave a question to the person on purpose (their getter answers None whatever the profile says): the
 # common questions' answers never take it either
-_LEAVE_IT = {"other_salary", "relocation_help", "relocating_now", "shift_before"}
+_LEAVE_IT = {"other_salary", "relocation_help", "relocating_now", "shift_before", "hourly_pay", "hourly_other"}
+
+
+def _plain_entry(rule: str) -> bool:
+    """Is an answer a `plain: true` common question's (question_bank.yaml): one for the plain question alone?"""
+    return rule.startswith("answers[") and any(
+        q.get("plain") and f"answers[{q['match']}]" == rule for q in config.question_bank())
+
+
+def _only_exact(field: dict, ans: Answer) -> Answer | None:
+    """A plain Yes or No in a list: only the choice that is that answer, word for word ("Yes", never "Yes, every
+    weekend" or "Yes - 25%"); none such, or a list whose choices aren't known (a search prompt read closed), and it's
+    asked, so nothing reaches the browser to be matched more loosely. Any other box: the answer as it is."""
+    if field.get("kind", "text") not in _CHOICE_KINDS - {"checkbox"}:
+        return ans
+    same = [o for o in field.get("options") or [] if norm(o) == norm(ans.value)]
+    return Answer(same[0], ans.rule) if len(same) == 1 else None
 
 
 def _left_on_purpose(raw_label: str) -> bool:
@@ -4424,6 +4494,8 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         return None
     if isinstance(ans.value, bool):
         ans.value = "Yes" if ans.value else "No"
+    if ans.rule == "transportation":
+        return _only_exact(field, ans)  # (the plain question's Yes or No: never "Yes, I have a car")
     if ans.rule in {"state", "home_state"} and re.search(r"\babbreviat", label) and not field.get("options"):
         # ("Please use the state abbreviation format, i.e. AZ")
         ans.value = next((k for k, v in US_STATES.items() if norm(v) == norm(ans.value)), ans.value)
@@ -4590,6 +4662,34 @@ def _resolve_checkbox(field: dict, prof: Profile, job: dict, raw_label: str) -> 
     return Answer(pol, ans.rule) if ans is not None and pol is not None else None
 
 
+# Rules for an hourly job's questions that answer only the plain question: never one whose label had a note read out of
+# it ("(Note: you must have a vehicle)"), nor the pay or hours of a block about another job, a school or volunteering
+# (_NOT_THIS_JOB: by word pairs, so "Employment Desired", "Other Information" or "Last Step" is still the person's);
+# a number box gets one plain figure (_one_number)
+_PLAIN_ONLY = {"transportation", "hourly_pay", "hours_per_week"}
+_NOT_THIS_JOB = re.compile(
+    r"\b(?:current|present|most recent|recent|last|prior|previous|former|past) (?:jobs?|employers?|positions?|roles?|"
+    r"employment|work)\b|\bsecond job\b|\bother (?:jobs?|employers?|employment)\b|\banother job\b|"
+    r"\b(?:work|employment|job|career) history\b|\b(?:work|professional|employment) experience\b|\bpositions held\b|"
+    r"\b(?:employer|company|job|position)s? \d+\b|\bvolunteer\w*|\bintern(?:ship)?s?\b|\beducation\b|\bschools?\b|"
+    r"\bcolleges?\b|\buniversit\w*|\bstudents?\b")
+# A figure for a number box: an hourly pay (its unit, if any, an hour's) or the hours a week (its unit, if any, a
+# week's), and the most it can be
+_ONE_NUMBER = {
+    "hourly_pay": (re.compile(r"\s*\$?\s*(\d+(?:\.\d+)?)\s*(?:(?:/|per|an|a)\s*(?:hr|hour)|hourly)?\s*", re.I), 500),
+    "hours_per_week": (re.compile(r"\s*(\d+(?:\.\d+)?)\s*(?:hours?|hrs?)?\s*(?:(?:/|per|a)\s*(?:week|wk))?\s*", re.I),
+                       100)}
+
+
+def _one_number(value: Any, rule: str) -> str | None:
+    """A figure written as one plain number for a number box ("$18.50/hr" is "18.50", "30 hrs/week" is "30"); None
+    for a range ("25-35"), another unit ("$18/week" for an hourly pay), nothing at all or too much (0, over 500 an hour
+    or 100 hours a week), or anything else."""
+    pattern, most = _ONE_NUMBER[rule]
+    m = pattern.fullmatch(str(value))
+    return m[1] if m and 0 < float(m[1]) <= most else None
+
+
 def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, raw_label: str, label: str,
                  someone_else: re.Match[str] | None) -> tuple[bool, Answer | None]:
     """The answer of the first of RULES that takes the question (`asked`: its label or name; `raw_label`: that without
@@ -4635,9 +4735,14 @@ def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, r
                 return True, None  # a Work Phone for a mobile: the profile's number isn't that kind's
             if name == "signature" and (_SIGNING_DATE_NAMED.search(label) or _DATE_TO_ENTER.search(raw_label)):
                 return True, None  # the signing date's box, or one for a date to enter: never the name
+            if name in _PLAIN_ONLY and (norm(raw_label) != norm(asked) or name != "transportation"
+                                        and _NOT_THIS_JOB.search(norm(field.get("section")))):
+                return True, None  # (a note read out of it may change the question; another job's or a school's block)
             value = getter(prof, job, raw_label) if _reads_question(getter) else getter(prof, job)  # type: ignore[call-arg]  # these take the question too
             if value is _NOT_ASKED:
                 continue  # (its words, but another question: the next rule's)
+            if name in _ONE_NUMBER and value and (field.get("numeric") or field.get("input_type") == "number"):
+                value = _one_number(value, name)  # (a number box: the figure alone, or asked)
             if value is None or value == "":
                 return True, None  # recognised but the profile has no answer
             return False, Answer(value, name)
@@ -5115,7 +5220,7 @@ def common_questions(prof: Profile) -> list[dict[str, Any]]:
         except Exception:  # a profile the rules can't read for it: asked, as before
             return False
 
-    return [{k: v for k, v in q.items() if k not in ("match", "example")} for q in config.question_bank()
+    return [{k: v for k, v in q.items() if k not in ("match", "example", "plain")} for q in config.question_bank()
             if q.get("answer") not in (None, "") or not profile_answers(q)]
 
 

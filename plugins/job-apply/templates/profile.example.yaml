@@ -130,6 +130,11 @@ preferences:
   willing_to_travel: ~        # true/false, or text like "Yes, up to 75%"
   flexible_schedule: ~        # true/false — shifts, nights, weekends, on-call
   desired_salary: ~           # e.g. "$85,000" — leave empty to be asked each time
+  desired_hourly: ~           # e.g. "$18" or "18.50": the hourly pay you want (never worked out from
+                              # desired_salary, and desired_salary never from it) — empty, you are asked
+  hours_per_week: ~           # e.g. "30" or "25-35": the hours a week you want — empty, you are asked
+  transportation: ~           # true/false — you have a reliable way to get to work (asked on its own,
+                              # never with a license, a vehicle for the job or insurance)
   earliest_start: ~           # e.g. "2 weeks after offer", "Immediately" or "2026-11-01"; a form's date box
                               # ("Preferred Start Date") gets the day it makes: today and the wait, or that date
   how_did_you_hear: ~         # e.g. LinkedIn, Indeed or Company website; empty, the desk asks you once
