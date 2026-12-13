@@ -3642,6 +3642,28 @@ def test_a_primary_number_choice_is_the_phones_type():
     assert typed is None or typed.rule != "phone_type", typed
 
 
+def test_a_device_type_choice_of_phones_is_the_phones_type():
+    """Dutch Bros' Phenom form (the live check of Dec 13): "Device Type*", a choice of Mobile or Landline beside the
+    phone's country code and number, was asked. It's the phone's type, from personal.phone_type ("Mobile" unless the
+    profile says otherwise; a home phone is a landline). Only as a choice whose answer is one of its own: a device
+    type of other things (a laptop, a tablet), or a box to type in, isn't the phone's."""
+    asked = f("Device Type*", "select", options=["Please Select", "Mobile", "Landline"])
+    got = resolve_field(asked, prof(), {"company": "Dutch Bros"})
+    assert got is not None and (got.rule, got.value) == ("phone_type", "Mobile"), got
+    home = Profile({"personal": {"phone": "480-555-0123", "phone_type": "Home"}})
+    assert resolve_field(asked, home, {}).value == "Landline"
+    assert resolve_field(f("Device Type", "select", options=["Cell Phone", "Home Phone", "Work"]), prof(), {}).value \
+        == "Cell Phone"
+    # (its review: "Mobile" among other devices is a device to work or interview on, not the phone's kind)
+    for other in (f("Device Type*", "select", options=["Please Select", "Laptop", "Tablet", "Desktop"]),
+                  f("Device Type*", "select", options=["Please Select", "Desktop", "Laptop", "Mobile", "Tablet"]),
+                  f("Device Type", "radio_group", options=["Mobile", "Desktop"], section="Video Interview"),
+                  f("Device Type", "select", options=["Please Select"]),
+                  f("Device Type"), f("Preferred Device Type for training", "select", options=["Mobile", "Desktop"])):
+        got = resolve_field(other, prof(), {})
+        assert got is None or got.rule != "phone_type", (other, got)
+
+
 _KFORCE_WORK = "Work Phone Number"
 _KFORCE_HOME = "Home Phone Number"
 _KFORCE_CELL = ("Cellular Number Kforce may send non-marketing, employment-related text messages to any number(s) "

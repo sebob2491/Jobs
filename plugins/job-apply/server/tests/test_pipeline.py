@@ -20128,3 +20128,125 @@ def test_a_linked_job_skipped_or_failed_since_holds_no_maybe_duplicate(srv):
     applier.runs[indeed].status = "failed"
     srv.update_job(indeed, status="in_progress")  # (its page opened before it failed: the tracker says begun)
     assert applier._maybe_done_elsewhere(r) is not None
+
+
+CURRENT_STEP = ' aria-current="step"'
+
+
+def _progress_bar(current: str) -> str:
+    """A Phenom application's progress bar: its steps as tabs the reader takes for buttons, the current one marked."""
+    return '<div role="toolbar"><ul class="progressbarlist" role="presentation">' + "".join(
+        f'<div><li role="button" tabindex="-1"{CURRENT_STEP if name == current else ""}>'
+        f'<a tabindex="-1"><span class="number"></span><span class="title">{name}</span></a></li></div>'
+        for name in ("My Information", "Review")) + "</ul></div>"
+
+
+def test_a_progress_bars_review_tab_isnt_pressed_for_the_steps_next_nor_hides_the_review_page(srv, monkeypatch):
+    """Dutch Bros' Phenom application (the live check of Dec 13): the desk pressed the progress bar's "Review" tab
+    for the step's own NEXT, the page never moved, and the stop blamed the resume. The bar's tabs are never a step's
+    way on: the desk presses NEXT, and the last step (the bar's "Review" still on show, beside its Submit) is the
+    review page."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    url = "https://careers.acme-fab.example/apply/step1"
+    step1 = ('<html><body><main><h1>You are applying for - Technician</h1>' + _progress_bar("My Information")
+             + '<form method="post" action="/step2"><label>First Name* <input name="first" required></label>'
+             '<label>Last Name* <input name="last" required></label>'
+             '<button type="submit" id="next" aria-label="Next">NEXT</button></form></main></body></html>')
+    review = ('<html><body><main><h1>You are applying for - Technician</h1>' + _progress_bar("Review")
+              + '<h2>Review</h2><p>First Name: Sam</p><form method="post" action="/posted">'
+              '<button type="button">Back</button><button type="submit">Submit</button></form></main></body></html>')
+    pages = {url: step1, ("POST", "https://careers.acme-fab.example/step2"): review}
+    posts: list[str] = []
+    job = srv.add_job(url=url, title="Technician", company="Acme Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        await _serve(srv, pages, posts)
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert r.status == "ready", (r.status, r.need, r.reason, r.log)
+    assert posts == ["https://careers.acme-fab.example/step2"], (posts, r.log)
+    assert "clicked “NEXT”" in r.log and not any("“Review”" in line for line in r.log), r.log
+
+
+def test_a_progress_bars_tab_is_never_read_as_a_step_button():
+    """The bar's entries (step_tab, from the form reader) are in none of the desk's reads of a step's way on: not the
+    button to press, not a greyed step button (a later step's tab is greyed until the page gets there), not a step
+    beside the boxes, not a further step after a learned press, not a page partway through."""
+    box = {"label": "First Name", "kind": "text", "required": True, "value": ""}
+    tab = {"id": "t", "text": "Review", "step_tab": True}
+    nxt = {"id": "n", "text": "Next"}
+    assert pipeline.pick_next([tab, nxt], True) == nxt and pipeline.pick_next([tab], True) is None
+    assert pipeline.pick_next([{"id": "a", "text": "Apply"}, tab], False)["text"] == "Apply"
+    assert pipeline.pick_next([tab], False) is None
+    assert pipeline._greyed_step({"actions": [{**tab, "disabled": True}, {**nxt, "disabled": True}]}) == [
+        {**nxt, "disabled": True}]
+    assert not pipeline._step_beside({"actions": [tab]}) and pipeline._step_beside({"actions": [tab, nxt]})
+    assert not pipeline._further_step({"fields": [box], "actions": [tab]}, "")
+    assert pipeline._further_step({"fields": [box], "actions": [tab, nxt]}, "")
+    filled = {**box, "value": "Sam", "required": False}
+    # (but a page that thanks the person with the bar still on show beside its boxes is partway, as it was: in doubt,
+    # partway, since an application taken for sent is never filled in again: the fix's review)
+    assert pipeline._mid_application({"fields": [filled], "actions": [tab]}, "Thank you for applying")
+    assert not pipeline._mid_application({"fields": [filled], "actions": []}, "Thank you for applying")
+    was = {"actions": [{**tab, "disabled": True}]}
+    assert not pipeline._came_on(was, {"actions": [tab]})
+    assert pipeline._came_on({"actions": [{**nxt, "disabled": True}]}, {"actions": [nxt]})
+
+
+def test_a_progress_bars_tab_is_never_learned_nor_an_account_pages_step():
+    """The fix's review: at a stop with no step button, the person's press of the bar's "Review" tab was one the desk
+    could learn, and repeat (a jump past the steps between). And a bar's tab on a Create Account page is no step of
+    an application: the page's own Create Account is still its button."""
+    seen = pipeline._hand_buttons({"actions": [{"id": "t", "text": "Review", "step_tab": True}]})
+    assert seen == [{"text": "Review", "step_tab": True}]
+    assert not pipeline._may_learn("Review", seen)
+    assert pipeline._may_learn("Review", pipeline._hand_buttons({"actions": [{"id": "r", "text": "Review"}]}))
+    page = {"title": "Create Account", "headings": ["Create Account"], "url": "https://careers.acme-fab.example/register",
+            "fields": [{"label": "Email", "kind": "email", "required": True}],
+            "actions": [{"id": "t", "text": "Review", "step_tab": True}, {"id": "c", "text": "Create Account"}]}
+    assert (pipeline._account_details(page, "Create Account") or {}).get("id") == "c"
+    assert pipeline._account_details({**page, "actions": [{"id": "n", "text": "Next"}, page["actions"][1]]},
+                                     "Create Account") is None
+
+
+def test_a_step_whose_next_is_drawn_late_is_waited_for_with_a_progress_bar_on_show(srv, monkeypatch):
+    """The fix's review: a step still being drawn (its boxes there, its Next a moment later) is waited for; with a
+    progress bar on show, the bar's "Review" tab read as a step-like button, so there was no wait and the job stopped
+    for want of a step button."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(pipeline, "STEP_LOAD_WAIT", 12)
+    url = "https://careers.acme-fab.example/apply/late"
+    step1 = ('<html><body><main><h1>You are applying for - Technician</h1>' + _progress_bar("My Information")
+             + '<form method="post" action="/step2"><label>First Name* <input name="first" required></label>'
+             '<label>Last Name* <input name="last" required></label><span id="here"></span></form>'
+             '<script>setTimeout(() => { document.getElementById("here").outerHTML = '
+             "'<button type=\"submit\" id=\"next\">NEXT</button>'; }, 2500);</script></main></body></html>")
+    review = ('<html><body><main><h1>You are applying for - Technician</h1>' + _progress_bar("Review")
+              + '<h2>Review</h2><p>First Name: Sam</p><form method="post" action="/posted">'
+              '<button type="submit">Submit</button></form></main></body></html>')
+    pages = {url: step1, ("POST", "https://careers.acme-fab.example/step2"): review}
+    posts: list[str] = []
+    job = srv.add_job(url=url, title="Technician", company="Acme Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        await _serve(srv, pages, posts)
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), timeout=60, about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert r.status == "ready", (r.status, r.need, r.reason, r.log)
+    assert posts == ["https://careers.acme-fab.example/step2"], posts

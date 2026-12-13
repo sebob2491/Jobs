@@ -3139,6 +3139,15 @@ _CONTACT_RULES = {"email", "first_name", "middle_name", "last_name", "preferred_
                   "phone_code", "phone_ext", "phone", "address1", "address2", "city", "postal_ext", "postal",
                   "county", "state", "home_state", "country", "website", "linkedin"}
 
+_DEVICE_TYPE = r"^device type$"
+
+
+def _phones_to_choose_from(field: dict) -> bool:
+    """Is every choice of this box (its placeholder aside) a kind of phone: Mobile, Cell Phone, Landline, Home, Work?"""
+    choices = [norm(str(o)) for o in field.get("options") or [] if not is_empty_value(str(o))]
+    return bool(choices) and all(_phone_kind_of(re.sub(r" (?:tele)?phone$", "", c)) for c in choices)
+
+
 # Getters that read the question itself, not only the profile
 # A background question's answer is a choice: a text box with its words is a follow-up ("If yes,
 # list the names of relatives employed here", "Branch of military service"), never "No"
@@ -3249,6 +3258,10 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # Kforce's Taleo: "Primary Number", a choice of Home, Work or Cellular Phone (live, Oct 2026)
     ("phone_type", r"^primary (phone )?number$", lambda p, j: p.get("personal.phone_type", "Mobile"), 45,
      _YES_NO_KINDS),
+    # Dutch Bros' Phenom form: "Device Type", a choice of Mobile or Landline beside the phone's code and number (the
+    # live check of Dec 13). Only where every choice is a kind of phone (_phones_to_choose_from): "Mobile" among a
+    # laptop and a tablet is a device to work or interview on
+    ("phone_type", _DEVICE_TYPE, lambda p, j: p.get("personal.phone_type", "Mobile"), 45, _YES_NO_KINDS),
     # (not "Phone Number (including country code)": that's the number, written with its code)
     ("phone_code", r"^(?!.*\b(number|no|incl|including|with)\b).*\b(country|phone|dial(ing)?) (phone )?code\b",
      _phone_code, 45, None),
@@ -4940,6 +4953,8 @@ def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, r
         if kinds is not None and kind not in kinds:
             continue
         if own or re.search(pattern, label):
+            if pattern == _DEVICE_TYPE and not _phones_to_choose_from(field):
+                continue  # a choice of other devices: not the phone's kind
             if name in _WORK_RULES and (_OTHER_COUNTRIES.search(label) or _OTHER_THAN.search(label)):
                 return True, None  # another country's question: the profile's facts are the United States'
             if asked_as and name not in _ASKED_BY[asked_as]:

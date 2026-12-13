@@ -1258,3 +1258,111 @@ def test_an_upload_widgets_emptied_box_in_a_checked_form_isnt_left_empty(srv, tm
                                    '<button type="button">Submit</button></form>')
     assert not _left_empty({"fields": got}), got
     assert not got[0].get("bad") and not got[0].get("missing"), got
+
+
+PROGRESS_BAR = ('<div role="toolbar"><ul class="progressbarlist" role="presentation"><div><div>'
+                '<li role="button" aria-current="step" tabindex="-1"><a tabindex="-1"><span class="number"></span>'
+                '<span class="title">My Information</span></a></li></div><div>'
+                '<li role="button" tabindex="-1"><a tabindex="-1"><span class="title">Application questions</span></a>'
+                '</li></div><div><li role="button" tabindex="-1"><a tabindex="-1"><span class="title">Review</span></a>'
+                '</li></div></div></ul></div>')
+
+
+def test_a_progress_bars_review_tab_is_never_the_steps_next(srv, tmp_path):
+    """Dutch Bros' Phenom application (the live check of Dec 13): its progress bar's tabs are buttons to the reader
+    (My Information, Application questions, Review), and "Review" is a step's word, so the desk pressed the bar's
+    Review for the step's own Next, four times, and the page never moved. A progress bar's entry (one of a list of
+    steps whose current one is marked aria-current="step") names a step; it is not the way on from this one."""
+    from job_apply.pipeline import pick_next
+
+    page = tmp_path / "apply.html"
+    page.write_text('<!doctype html><html><body><main>' + PROGRESS_BAR + '<form action="/apply" method="post">'
+                    '<label>First Name* <input name="first"></label><button type="button">Back</button>'
+                    '<button type="submit" id="next" aria-label="Next">NEXT</button></form></main></body></html>',
+                    encoding="utf-8")
+    run(srv.browser.goto(page.resolve().as_uri()))
+    actions = run(srv.browser.inspect(include_dropdown_options=False))["actions"]
+    tabs = {a["text"]: bool(a.get("step_tab")) for a in actions}
+    assert tabs == {"My Information": True, "Application questions": True, "Review": True, "Back": False,
+                    "NEXT": False}, actions
+    assert pick_next(actions, in_form=True)["text"] == "NEXT"
+
+
+def test_a_step_drawn_inside_its_list_of_steps_keeps_its_own_next(srv, tmp_path):
+    """The other way a list of steps is drawn: each step's whole body inside its item, the open one marked current.
+    Its Continue is the step's own button, not an entry of the bar, with boxes in the step or (a notice to read)
+    without; and a list with no current step marked is no progress bar."""
+    from job_apply.pipeline import pick_next
+
+    page = tmp_path / "steps.html"
+    page.write_text('<!doctype html><html><body><main><ol><li aria-current="step"><h3>1. About you</h3>'
+                    '<p>Please read the notes below before you go on.</p><button type="button">Continue</button></li>'
+                    '<li><h3>2. Your experience</h3></li></ol>'
+                    '<ul><li><button type="button">Review</button></li><li><button type="button">Next</button></li>'
+                    '</ul></main></body></html>', encoding="utf-8")
+    run(srv.browser.goto(page.resolve().as_uri()))
+    actions = run(srv.browser.inspect(include_dropdown_options=False))["actions"]
+    assert [(a["text"], bool(a.get("step_tab"))) for a in actions] == [
+        ("Continue", False), ("Review", False), ("Next", False)], actions
+    assert pick_next(actions, in_form=True)["text"] == "Continue"
+
+
+def test_the_current_steps_own_button_is_a_tab_whatever_holds_it(srv, tmp_path):
+    """A bar drawn as plain buttons, the current one marked (aria-current="step"): pressing the step the page is
+    already on moves nothing, whatever its name."""
+    page = tmp_path / "bar.html"
+    page.write_text('<!doctype html><html><body><main><div><button type="button" aria-current="step">Review</button>'
+                    '</div><form><label>Name <input name="n"></label><button type="button">Next</button></form>'
+                    '</main></body></html>', encoding="utf-8")
+    run(srv.browser.goto(page.resolve().as_uri()))
+    actions = run(srv.browser.inspect(include_dropdown_options=False))["actions"]
+    assert [(a["text"], bool(a.get("step_tab"))) for a in actions] == [("Review", True), ("Next", False)], actions
+
+
+def _actions(srv, tmp_path, body: str) -> list[dict]:
+    page = tmp_path / "page.html"
+    page.write_text(f"<!doctype html><html><body><main>{body}</main></body></html>", encoding="utf-8")
+    run(srv.browser.goto(page.resolve().as_uri()))
+    return run(srv.browser.inspect(include_dropdown_options=False))["actions"]
+
+
+def test_a_progress_bars_submit_tab_is_no_submit(srv, tmp_path):
+    """The review of the Dutch Bros fix: a bar whose last step is named "Review & Submit" shows those words on every
+    step. The tab is no Submit: not to the reader (is_submit), not to find_submit, so a middle step whose own Next is
+    greyed or late is never taken for the review page for it."""
+    actions = _actions(srv, tmp_path, '<ol><li aria-current="step"><button type="button">My Information</button></li>'
+                       '<li><button type="button">Review &amp; Submit</button></li></ol>'
+                       '<form><label>First Name* <input name="first"></label>'
+                       '<button type="button" disabled>Next</button></form>')
+    assert [(a["text"], bool(a.get("step_tab")), bool(a.get("is_submit"))) for a in actions] == [
+        ("My Information", True, False), ("Review & Submit", True, False), ("Next", False, False)], actions
+    assert run(srv.browser.find_submit()) == []
+
+
+@pytest.mark.parametrize("bar", [
+    '<div role="tablist"><button role="tab" aria-current="step">About you</button><button role="tab">Review</button>'
+    '</div>',
+    '<div role="list"><div role="listitem" aria-current="step"><a href="#one">About you</a></div>'
+    '<div role="listitem"><a href="#three" role="button">Review</a></div></div>'])
+def test_a_bar_drawn_with_roles_is_a_bar(srv, tmp_path, bar):
+    """A progress bar drawn as a tab list or a list by its roles, not as ul or ol."""
+    actions = _actions(srv, tmp_path, bar + '<form><label>Name <input name="n"></label>'
+                       '<button type="button">Next</button></form>')
+    marks = {a["text"]: bool(a.get("step_tab")) for a in actions}
+    assert marks.get("Review") is True and marks.get("Next") is False, actions
+
+
+def test_a_steps_own_button_in_a_list_is_never_a_bars_tab(srv, tmp_path):
+    """The review of the Dutch Bros fix: a page laid out as a list (one item the bar, one the form, one the step's
+    Continue alone) made Continue a tab, and so did a Next drawn as the last item of the bar's own list. A bar's tab
+    is an item of the list its current step is marked in, the very list, and Next, Continue, Proceed and Save and
+    Continue are never a step's name."""
+    laid_out = _actions(srv, tmp_path, '<div role="list"><div role="listitem"><ol><li aria-current="step">About you'
+                        '</li><li>Review</li></ol></div><div role="listitem"><p>Please read the notes.</p></div>'
+                        '<div role="listitem"><button type="button">Review</button></div></div>')
+    assert [(a["text"], bool(a.get("step_tab"))) for a in laid_out] == [("Review", False)], laid_out
+    footer = _actions(srv, tmp_path, '<ol><li aria-current="step"><button type="button">About you</button></li>'
+                      '<li><button type="button">Review</button></li><li><button type="button">Next</button></li>'
+                      '<li><button type="button">Save and Continue</button></li></ol>')
+    assert [(a["text"], bool(a.get("step_tab"))) for a in footer] == [
+        ("About you", True), ("Review", True), ("Next", False), ("Save and Continue", False)], footer
