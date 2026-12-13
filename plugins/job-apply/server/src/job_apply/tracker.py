@@ -163,6 +163,8 @@ EMAIL_CATEGORIES = {
 _PIPELINE = ["saved", "in_progress", "ready_to_submit", "applied", "interviewing", "offer"]
 # an employer's answer to an application (outcomes): not a "we received it", nor an email of another kind
 ANSWER_CATEGORIES = ("assessment", "interview", "offer", "rejection")
+# the statuses of a job that was sent in
+SENT_STATUSES = ("applied", "interviewing", "offer", "rejected", "withdrawn")
 _DONE = {"applied", "interviewing", "offer", "rejected", "withdrawn"}
 # a job the person sent in (or is about to): listed under the desk's My applications with where it stands
 APPLICATION_STATUSES = ("ready_to_submit", "applied", "interviewing", "offer", "rejected", "withdrawn")
@@ -1035,6 +1037,15 @@ class Tracker:
     def companies(self) -> builtins.list[str]:
         """Every employer the jobs here name: what a report or a note on one job takes out of it (report.build)."""
         return [str(r[0]) for r in self.conn.execute("SELECT DISTINCT company FROM jobs WHERE company != ''")]
+
+    @_locked
+    def sent_jobs(self) -> list[dict[str, Any]]:
+        """The jobs sent in (a status of SENT_STATUSES, with the time it was marked): only what the desk's same-job
+        marks need, read without each job's folder (the page asks on every refresh)."""
+        marks = ", ".join("?" * len(SENT_STATUSES))
+        return [dict(r) for r in self.conn.execute(
+            "SELECT id, url, company, title, location, employment_type, status, applied_at FROM jobs "
+            f"WHERE status IN ({marks}) AND applied_at != ''", SENT_STATUSES)]
 
     @_locked
     def list(self, status: str | None = None, company: str | None = None, limit: int = 100) -> list[dict[str, Any]]:

@@ -2520,9 +2520,22 @@ const workplaceText = (r) => r.workplace && r.workplace.shown
 const sameJobText = (r) => {
   const j = r.same_job;
   if (!j) return "";
+  if (j.sent_today && !DONE.has(r.status)) return "Same job as one you applied to today: the desk offers this one another day";
+  if (j.of === 1) return "";
   const others = j.of - 1, said = others === 1 ? "1 other place" : `${others} other places`;
-  return j.place === 0 ? `Same job at ${said}${j.where ? ": this one is nearest you" : ""}`
-    : j.nearer && j.where ? `Same job nearer you: ${j.where}` : "Same job at another place";
+  // (the one the desk offers: the nearest, or, with nearer ones applied to already, the nearest of the rest)
+  if (j.nearest ? j.nearest === r.url : j.place === 0) {
+    return `Same job at ${said}${!j.where ? "" : j.place === 0 ? ": this one is nearest you" : ": the nearest you haven't applied to"}`;
+  }
+  return j.nearer && j.where ? `Same job nearer you: ${j.where}` : "Same job at another place";
+};
+// A member of a same-job group the person ticked by hand where that job already has its place today: one was sent
+// today, or another is ticked or under way. The tick stays (their choice); the card says so.
+const twiceToday = (r) => {
+  const j = r.same_job;
+  if (!j || DONE.has(r.status) || !selected.has(r.url) || !selectable(r.url)) return false;
+  return j.sent_today || (state.listings || []).some((o) => o !== r && o.same_job && o.same_job.key === j.key
+    && ((selected.has(o.url) && selectable(o.url)) || (o.run && UNDER_WAY.has(o.run.status) && o.run.status !== "submitted")));
 };
 const milesText = (r) => {
   const m = r.miles, home = state.profile && state.profile.home;
@@ -2671,7 +2684,7 @@ function renderRows() {
         <div class="meta">${[esc(r.company), r.location ? `<span title="${esc(r.location)}">${esc(places(r.location))}</span>` : "",
           milesText(r), workplaceText(r), jobTypesText(r)].filter(Boolean).join(" · ")}</div>
         <div class="chips"${chips ? "" : " hidden"}>${chips}</div>
-        ${r.same_job ? `<div class="meta same-job">${esc(sameJobText(r))}</div>` : ""}
+        ${sameJobText(r) ? `<div class="meta same-job">${esc(sameJobText(r))}</div>` : ""}${twiceToday(r) ? `<div class="meta same-job-twice">You already have this job at another place today</div>` : ""}
         ${also ? `<div class="meta also-on" title="The same posting, saved from a job board too. It's applied for on the employer's site.">${also}</div>` : ""}${sum}</div>
       <div class="c-pay" role="cell">${payText(r)}</div>
       <div class="c-posted" role="cell">${postedText(r)}</div>
@@ -5482,8 +5495,11 @@ function toRecommend() {
     stores.get(r.same_job.key).push(r);
   });
   const store = new Set();
+  const sentEarlier = (r) => r.same_job.sent > 0 && !r.same_job.sent_today && ["applied", "interviewing", "offer", "rejected", "withdrawn"].includes(r.status);
   stores.forEach((rows) => {
-    if (rows.some((r) => (selected.has(r.url) && selectable(r.url)) || r.run || DONE.has(r.status))) return;
+    // (one sent on an earlier day doesn't count: the job is offered again, nearest first)
+    if (rows.some((r) => r.same_job.sent_today || (selected.has(r.url) && selectable(r.url))
+        || (r.run && r.run.status !== "submitted") || (DONE.has(r.status) && !sentEarlier(r)))) return;
     const first = rows.sort((x, y) => x.same_job.place - y.same_job.place).find(wanted);
     if (first) store.add(first.url);
   });

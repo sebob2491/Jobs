@@ -7323,3 +7323,96 @@ def test_the_state_marks_the_openings_of_one_job_at_several_stores_and_no_others
                      opening(5, "Example Fab", "Process Engineer", "Chandler, AZ")]
     rows = {r["url"].rsplit("/", 1)[1]: r for r in desk.state()["listings"]}
     assert [n for n in "12345" if "same_job" in rows[n]] == ["1", "3"]
+
+
+def _grocer_desk(srv, monkeypatch, *openings):
+    """A desk whose openings are Example Grocer's `openings` (i, title, location, more), and whose day is Dec 13."""
+    desk = Desk(srv)
+    desk.listings = [{"company": "Example Grocer", "title": title, "url": f"https://careers.example.com/{i}",
+                      "location": location, "posted": "", "ats": "workday", "fit": _fit(80), **more}
+                     for i, title, location, more in openings]
+    desk.applier.start = lambda: None
+    desk.search.update(status="done", at=time.time())
+    monkeypatch.setattr(desk_module, "_local_day", lambda: datetime(2026, 12, 13).date())
+    return desk
+
+
+def _sent_at(srv, url, applied_at, status="applied", **posting):
+    t = srv.tracker()
+    job, _ = t.upsert({"url": url, "title": "Cashier", "company": "Example Grocer", **posting})
+    t.update(job["id"], status=status)
+    t.conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", (applied_at, job["id"]))
+    t.conn.commit()
+    return job
+
+
+def _same(desk):
+    return {r["url"].rsplit("/", 1)[1]: r.get("same_job") for r in desk.state()["listings"]}
+
+
+def test_the_state_says_how_many_of_a_job_were_sent_and_whether_one_went_today(srv, job_apply_home, monkeypatch):
+    """sent_today / sent come from the tracker, listed or not: one sent for a store no longer in the list counts."""
+    desk = _grocer_desk(srv, monkeypatch, (1, "Cashier", "Tucson, AZ", {}), (2, "Cashier", "Mesa, AZ", {}))
+    gone = _sent_at(srv, "https://careers.example.com/99", "2026-12-13T12:00:00+00:00", location="Yuma, AZ")
+    said = _same(desk)
+    assert [(said[n]["sent"], said[n]["sent_today"]) for n in "12"] == [(1, True), (1, True)]
+    srv.tracker().conn.execute("UPDATE jobs SET applied_at = '2020-01-02T10:00:00+00:00' WHERE id = ?", (gone["id"],))
+    srv.tracker().conn.commit()
+    said = _same(desk)
+    assert [(said[n]["sent"], said[n]["sent_today"]) for n in "12"] == [(1, False), (1, False)]
+
+
+def test_one_place_alone_is_marked_when_the_job_was_sent_for_another_place(srv, job_apply_home, monkeypatch):
+    desk = _grocer_desk(srv, monkeypatch, (1, "Cashier", "Tucson, AZ", {}))
+    assert _same(desk) == {"1": None}
+    _sent_at(srv, "https://careers.example.com/99", "2026-12-13T12:00:00+00:00", location="Yuma, AZ")
+    said = _same(desk)["1"]
+    assert (said["of"], said["sent"], said["sent_today"]) == (1, 1, True)
+
+
+def test_the_state_does_not_read_every_job_to_find_what_was_sent(srv, job_apply_home, monkeypatch):
+    from job_apply.tracker import Tracker
+    desk = _grocer_desk(srv, monkeypatch, (1, "Cashier", "Tucson, AZ", {}))
+    _sent_at(srv, "https://careers.example.com/99", "2026-12-13T12:00:00+00:00", location="Yuma, AZ")
+    limits = []
+    real = Tracker.list
+
+    def counting(self, *a, **k):
+        limits.append(k.get("limit", 100))
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(Tracker, "list", counting)
+    assert _same(desk)["1"]["sent"] == 1
+    assert limits and max(limits) <= 300, limits
+
+
+def test_a_sent_job_takes_its_hours_and_place_from_the_opening_it_was_sent_for(srv, job_apply_home, monkeypatch):
+    """The tracker's job has no employment type and no place; the opening says Part time at Tucson. Without them
+    the sent job's key would be Full time's and never meet the group's."""
+    desk = _grocer_desk(srv, monkeypatch, (1, "Cashier - Tucson", "Tucson, AZ", {"employment_type": "Part time"}),
+                        (2, "Cashier", "Mesa, AZ", {"employment_type": "Part time"}))
+    _sent_at(srv, "https://careers.example.com/1", "2026-12-13T12:00:00+00:00")
+    said = _same(desk)
+    assert (said["1"]["sent"], said["2"]["sent_today"]) == (1, True), said
+
+
+def test_a_job_that_was_skipped_saved_or_is_ready_is_never_counted_as_sent(srv, job_apply_home, monkeypatch):
+    desk = _grocer_desk(srv, monkeypatch, (1, "Cashier", "Tucson, AZ", {}), (2, "Cashier", "Mesa, AZ", {}))
+    for i, status in enumerate(("skipped", "saved", "ready_to_submit"), 90):
+        _sent_at(srv, f"https://careers.example.com/{i}", "2026-12-13T12:00:00+00:00", status=status,
+                 location=f"Yuma {i}, AZ")
+    assert [_same(desk)[n]["sent"] for n in "12"] == [0, 0]
+
+
+def test_a_job_sent_under_other_words_than_its_opening_still_holds_that_openings_job_today(srv, job_apply_home,
+                                                                                         monkeypatch):
+    """The second review of step B: the tracker's job for an opening can say its title otherwise than the opening
+    does (saved from a job board as "Cashier (Part-Time)", then joined to the employer's "Cashier"). Sent today, it
+    keyed as another job, and with an earlier send of the same job the group was offered again the same day. A sent
+    job that is listed counts as its opening says it."""
+    desk = _grocer_desk(srv, monkeypatch, (1, "Cashier", "Tucson, AZ", {}), (2, "Cashier", "Mesa, AZ", {}),
+                        (3, "Cashier", "Yuma, AZ", {}))
+    _sent_at(srv, "https://careers.example.com/1", "2026-12-13T12:00:00+00:00", title="Cashier (Part-Time)")
+    said = _same(desk)
+    assert [said[n]["sent_today"] for n in "123"] == [True, True, True], said
+    assert [said[n]["sent"] for n in "123"] == [1, 1, 1], said

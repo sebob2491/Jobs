@@ -204,6 +204,11 @@ def _free_port(preferred: int) -> int:
     raise OSError("No free local port")
 
 
+def _local_day() -> date:
+    """The person's calendar day: this computer's own."""
+    return datetime.now().astimezone().date()
+
+
 class Desk:
     def __init__(self, srv: Any):
         self.srv = srv
@@ -2498,7 +2503,15 @@ class Desk:
             rows[opened:] = [r for _, r in sorted(enumerate(rows[opened:]), key=lambda x: -moved[opened + x[0]])]
         # the openings of one employer that are the same job (a chain's, at each store): each says where it stands
         by_url = {r["url"]: r for r in rows}
-        for url, said in same_job.group_openings(rows, kinds).items():
+        # (what was sent, as the tracker has it; one that is listed, as its opening says it: its title, place and
+        # hours there are what its group goes by, whatever the tracker's own job says of them)
+        listed = {r["job_id"]: r for r in rows if r.get("job_id")}
+        sent_jobs = [{**j, **({"url": row["url"], "title": row["title"], "company": row["company"],
+                               "location": row.get("location") or j.get("location"),
+                               "employment_type": kinds.get(row["url"]) or j.get("employment_type") or ""}
+                              if (row := listed.get(j["id"])) else {})}
+                     for j in t.sent_jobs()]
+        for url, said in same_job.group_openings(rows, kinds, sent_jobs, _local_day()).items():
             by_url[url]["same_job"] = said
         others = []
         for jid, run in runs.items():
@@ -3002,6 +3015,9 @@ class _NoJobs:
         return NotInterested([])
 
     def outcomes(self) -> list[dict[str, Any]]:
+        return []
+
+    def sent_jobs(self) -> list[dict[str, Any]]:
         return []
 
     def list(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:

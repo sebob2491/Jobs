@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from datetime import date, datetime, tzinfo
 from typing import Any
 
 from .recommend import _is_overnight, _opening_kind
 from .search import _TITLE_DRESS, US_STATES
-from .tracker import company_key
+from .tracker import SENT_STATUSES, _moment, company_key, normalize_url
 from .tracker import title_key as _plain_title_key
+
+SENT = set(SENT_STATUSES)  # (the statuses of a job that was sent in)
 
 # what makes two openings with one title different jobs: the hours and the season
 _SCHEDULE = re.compile(r"\b(seasonal|holiday|temporary|temp|weekends?|days?|evenings?|mornings?|nights?)\b", re.I)
@@ -89,15 +92,46 @@ def _miles(row: Mapping[str, Any]) -> float | None:
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
-def group_openings(rows: Sequence[Mapping[str, Any]],
-                   employment_types: Mapping[str, str] | None = None) -> dict[str, dict[str, Any]]:
+def sent_by_job(jobs: Sequence[Mapping[str, Any]], today: date | None = None,
+                tz: tzinfo | None = None) -> dict[str, list[tuple[str, str, bool]]]:
+    """key -> its sent jobs, each (url, place words, whether it went today), from the tracker's jobs (url, company,
+    title, employment_type, location, status, applied_at), the key as `group_openings` makes it. A job counts when its
+    status says it was sent (`SENT_STATUSES`) and its applied_at reads; today is the person's calendar day in `tz`
+    (None: this computer's own zone), so a time kept in UTC is taken to local time first. A time too near the
+    calendar's edge to convert is left out."""
+    today = today or datetime.now(tz).date()
+    out: dict[str, list[tuple[str, str, bool]]] = {}
+    for job in jobs:
+        at = _moment(job.get("applied_at"))
+        company = company_key(str(job.get("company") or ""))
+        location = str(job.get("location") or "")
+        base, schedule = title_key(str(job.get("title") or ""), str(job.get("employment_type") or ""), location)
+        if job.get("status") not in SENT or at is None or not company or not base:
+            continue
+        try:
+            day = at.astimezone(tz).date()
+        except (OverflowError, OSError, ValueError):
+            continue
+        out.setdefault(f"{company}|{base}|{schedule}", []).append(
+            (normalize_url(str(job.get("url") or "")), " ".join(_words(location)), day == today))
+    return out
+
+
+def group_openings(rows: Sequence[Mapping[str, Any]], employment_types: Mapping[str, str] | None = None,
+                   sent: Sequence[Mapping[str, Any]] = (), today: date | None = None,
+                   tz: tzinfo | None = None) -> dict[str, dict[str, Any]]:
     """url -> {"key", "place" (0 is the nearest), "of" (how many), "nearest" (its url), "where" (the nearest one's
-    town, or ""), "nearer" (whether the nearest is surely nearer than this one)} for rows of one employer with one
-    job and schedule, each at a place of its own (`employment_types`: url -> the opening's employment type words,
-    where the row doesn't say them). Absent: a row alone, with no employer, no title to go by or no place given,
+    town, or ""), "nearer" (whether the nearest is surely nearer than this one),
+    "sent", "sent_today"} for rows of one employer with one job and schedule, each at a place of its own
+    (`employment_types`: url -> the opening's employment type words, where the row doesn't say them).
+    Absent: a row alone, with no employer, no title to go by or no place given,
     added another way or marked Not interested, and rows that share one place's words (two openings at one address
     are two jobs: an employer's two "Process Engineer" openings at one site). Order: miles ascending, rows with none
-    last, then the higher score, then the list's own order."""
+    last, then the higher score, then the list's own order. `sent` (the tracker's jobs: see `sent_by_job`) adds each
+    group's "sent" (applications for this same job sent in all, listed or not) and "sent_today" (one went today, on
+    the person's local day, `today`'s)."""
+    done = sent_by_job(sent, today, tz)
+    eligible: list[tuple[Mapping[str, Any], str, str]] = []  # (row, key, its place's words)
     groups: dict[tuple[str, str, str], list[tuple[int, Mapping[str, Any]]]] = {}
     for i, row in enumerate(rows):
         if row.get("added") or row.get("not_interested"):
@@ -107,6 +141,7 @@ def group_openings(rows: Sequence[Mapping[str, Any]],
         base, schedule = title_key(str(row.get("title") or ""), (employment_types or {}).get(str(row.get("url")), ""),
                                    location)
         if company and base and _words(location):
+            eligible.append((row, f"{company}|{base}|{schedule}", " ".join(_words(location))))
             groups.setdefault((company, base, schedule), []).append((i, row))
 
     out: dict[str, dict[str, Any]] = {}
@@ -119,13 +154,29 @@ def group_openings(rows: Sequence[Mapping[str, Any]],
         if len(members) < 2:
             continue
         members.sort(key=lambda m: (_miles(m[1]) is None, _miles(m[1]) or 0.0, -_score(m[1]), m[0]))
-        best = members[0][1]
+        # (the nearest that isn't sent already: the one the desk offers, and what the others say is nearer)
+        best = next((m[1] for m in members if m[1].get("status") not in SENT), members[0][1])
         near, said = _miles(best), best.get("miles")
         where = str(said.get("place") or "") if isinstance(said, Mapping) and near is not None else ""
         key = f"{company}|{base}|{schedule}"
+        was = done.get(key, [])
+        count, today_ = len(was), any(w[2] for w in was)
         for place, (_, row) in enumerate(members):
             mine = _miles(row)
             out[str(row.get("url"))] = {"key": key, "place": place, "of": len(members),
                                         "nearest": str(best.get("url")), "where": where,
-                                        "nearer": near is not None and mine is not None and mine > near}
+                                        "nearer": near is not None and mine is not None and mine > near,
+                                        "sent": count, "sent_today": today_}
+    # a row alone (or one that shares its place's words with another) is marked only where the job was sent for
+    # another place: a sent one at another url whose place differs or isn't known
+    for row, key, spot in eligible:
+        url = str(row.get("url"))
+        if url in out:
+            continue
+        was = [w for w in done.get(key, []) if w[0] != normalize_url(url) and (not w[1] or w[1] != spot)]
+        if was:
+            # (a key of its own: alone, it is one job with no other row, whatever shares its words: two openings at
+            # one address are two jobs, and neither is the group's)
+            out[url] = {"key": f"{key}|{normalize_url(url)}", "place": 0, "of": 1, "nearest": url, "where": "",
+                        "nearer": False, "sent": len(was), "sent_today": any(w[2] for w in was)}
     return out
