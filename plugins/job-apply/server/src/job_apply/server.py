@@ -597,8 +597,11 @@ async def search_company_jobs(
         raise ToolError(f"posted_within_days is a number of days, 1 or more (7, 14, 30); {posted_within_days} isn't. "
                         "Leave it out for any day.")
     listed = every_employer() if every_list else load_companies()  # once: the person's own file may name several lists
+    # (the titles the desk added for the kinds the person chose: an hourly employer's openings are kept by them as
+    # scoring counts them, only where the opening is that job)
+    strict = {t.casefold() for t in config.kind_titles(config.Profile.load())}
     out = await search_companies(query, companies, location, limit_per_company, companies=listed,
-                                 posted_within_days=posted_within_days)
+                                 posted_within_days=posted_within_days, strict_titles=strict)
     # Eightfold career sites refuse scripted API calls; let a real page make the call instead.
     by_name = {c["name"]: c for c in listed}
     for name, err in list(out["errors"].items()):

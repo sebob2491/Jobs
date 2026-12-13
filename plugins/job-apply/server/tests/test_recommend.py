@@ -7,6 +7,7 @@ import pytest
 
 from job_apply.config import Profile
 from job_apply.postings import Posting
+from job_apply.search import all_alternatives, alternatives
 from job_apply.recommend import (applicant_degree, applicant_years, days_since, recommend, requirements, score_listing,
                                  target_location, target_query, title_level)
 
@@ -1034,13 +1035,23 @@ def test_the_titles_searched_take_one_of_each_chosen_kind_in_turn():
     prof = tech(preferences={"job_kinds": ["food", "store"]})
     titles = target_titles(prof)
     assert titles[:4] == ["Crew Member", "Cashier", "Team Member", "Sales Associate"], titles
-    assert target_query(prof) == "Crew Member | Cashier | Team Member | Sales Associate"
+    assert alternatives(target_query(prof)) == titles[:4]  # (the query carries them all; a search sends four)
+    assert target_query(prof) == " | ".join(titles)
     assert titles.count("Team Member") == 1 and len({t.casefold() for t in titles}) == len(titles) == 15
-    assert target_query(tech(preferences={"job_kinds": ["store", "food"]})) == (
-        "Cashier | Crew Member | Sales Associate | Team Member")
+    assert alternatives(target_query(tech(preferences={"job_kinds": ["store", "food"]}))) == [
+        "Cashier", "Crew Member", "Sales Associate", "Team Member"]
     # a person's own titles stay first, and fill the search before any kind's
     own = ["A One", "B Two", "C Three", "D Four"]
-    assert target_query(tech(preferences={"titles": own, "job_kinds": ["food"]})) == " | ".join(own)
+    assert alternatives(target_query(tech(preferences={"titles": own, "job_kinds": ["food"]}))) == own
+
+
+def test_the_query_carries_every_title_and_a_search_still_sends_four():
+    """An hourly employer is asked once and its openings kept by all the person's titles (search.title_in_query), so
+    the query holds all seven; alternatives() still gives an ordinary employer the first four."""
+    own = [f"Title {n}" for n in range(1, 8)]
+    query = target_query(tech(preferences={"titles": own}))
+    assert query == " | ".join(own)
+    assert all_alternatives(query) == own and alternatives(query) == own[:4]
 
 
 @pytest.mark.parametrize("chosen", [["STORE"], [" store "], "store", "Store", ["store", "store"], ["nope", "store"]])

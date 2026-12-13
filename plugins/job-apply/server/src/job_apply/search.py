@@ -86,6 +86,14 @@ DEFAULT_TITLES = ["field service", "customer service engineer", "customer engine
 FETCH_WHEN_FILTERING = 60  # results to scan per search when filtering by location (or date) ourselves
 EMPLOYERS_AT_ONCE = 8  # employers searched at the same time (each its own site; ~50 s for the Phoenix list, not ~100)
 EMPLOYER_SECONDS = 120  # one employer's searches, all its wordings, at most (the slowest take ~30 s); then they stop
+# An hourly employer (a chain with hundreds of openings under a dozen titles) is asked once, by place, with no title,
+# and its openings are kept by all the person's titles here; its requests are paced, for a site answers a quick burst
+# with a security check (a Workday site did, after about 15 requests).
+HOURLY_LISTS = frozenset({"phoenix-hourly"})  # the lists whose employers are hourly (marked at load, not in a file)
+BY_PLACE = frozenset({"workday", "phenom"})  # the searches an hourly employer is asked once, by place
+HOURLY_FETCH = 400  # openings asked for by place
+HOURLY_SECONDS = 180  # an hourly employer's searches, at most (its requests are paced)
+SITE_PAUSE = 2.0  # seconds between the starts of an hourly employer's requests to one site
 CLIENT_SIDE = {"greenhouse", "lever", "applicantstack", "paycom", "ukg", "sfclassic", "infor", "phoenixchildrens",
                "jobvite", "randstad", "kpmg", "neogov", "paylocity",
                "google_careers"}  # whole board at once; titles filtered here
@@ -93,6 +101,24 @@ CLIENT_SIDE = {"greenhouse", "lever", "applicantstack", "paycom", "ukg", "sfclas
 # site, whose bot check a quick run of requests sets off; Avature portals, which read an
 # opening's places once however many wordings find it)
 OWN_WORDINGS = {"careerpages", "avature"}
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+def is_hourly(company: dict[str, Any]) -> bool:
+    """An employer of a list of hourly work (HOURLY_LISTS), as marked when it was loaded."""
+    return company.get("hourly") is True
+
+
+def by_place(company: dict[str, Any], kind: str, terms: list[str]) -> bool:
+    """Is this employer asked once, by place, with no title? An hourly one, on a site that does that, for a place the
+    site can be asked for: a Phenom site takes one state ("Phoenix" alone would be 400 openings from anywhere); a
+    Workday site says in its first answer whether it has a filter for the place (NoPlaceFilter when it has none)."""
+    if not terms or kind not in BY_PLACE or not is_hourly(company):
+        return False
+    return kind != "phenom" or bool(_sf_state(terms))
 
 
 def wordings_for(kind: str, query: str) -> list[str]:
@@ -163,6 +189,10 @@ class SearchError(Exception):
         self.status = status  # the site's HTTP answer, when it was one (a challenge page is said as a 403)
 
 
+class NoPlaceFilter(SearchError):
+    """A site asked by place, with no title, has no filter of its own for the place: it is asked by title instead."""
+
+
 # One try of each request, never waited on (the Job Desk's "Add an employer" test search: employers.py). A 429 or 5xx
 # answer comes back at once and a transport error is raised at once; Find jobs leaves it False.
 ONE_TRY: contextvars.ContextVar[bool] = contextvars.ContextVar("one_try", default=False)
@@ -210,7 +240,9 @@ def _companies_in(path: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     if not isinstance(data, dict):
         raise ValueError(f"{path} should be written as `lists:` (the plugin's lists to search) and/or `companies:` "
                          "(employers of your own); see the plugin's templates/companies.example.yaml")
-    return [c for c in data.get("companies") or [] if isinstance(c, dict) and c.get("name")], data
+    # (`hourly` is made when a list is loaded, never read from a file)
+    return [{k: v for k, v in c.items() if k != "hourly"} for c in data.get("companies") or []
+            if isinstance(c, dict) and c.get("name")], data
 
 
 def _list_names(data: dict[str, Any], path: Path) -> list[str]:
@@ -269,6 +301,8 @@ def _with_lists(own: list[dict[str, Any]], paths: list[Path]) -> list[dict[str, 
     seen_sites = {_search_key(c) for c in own} - {""}
     for path in paths:
         for company in _companies_in(path)[0]:
+            if path.stem in HOURLY_LISTS:
+                company["hourly"] = True
             key = _search_key(company)
             if norm(company["name"]) in seen_names or _employer_key(company["name"]) in theirs \
                     or key and key in seen_sites:
@@ -508,8 +542,12 @@ def every_employer(shipped: bool = False) -> list[dict[str, Any]]:
 
 def alternatives(query: str) -> list[str]:
     """'field service | equipment engineer' -> ['field service', 'equipment engineer']"""
-    alts = [q.strip() for q in re.split(r"\s*\|\s*|\s+OR\s+", query or "") if q.strip()]
-    return alts[:MAX_ALTERNATIVES] or [""]
+    return all_alternatives(query)[:MAX_ALTERNATIVES] or [""]
+
+
+def all_alternatives(query: str) -> list[str]:
+    """Every title of a query, however many (alternatives keeps the first MAX_ALTERNATIVES)."""
+    return [q.strip() for q in re.split(r"\s*\|\s*|\s+OR\s+", query or "") if q.strip()]
 
 
 # A title's short ways of writing a word ("Equipment Tech II", "Field Service Engr", "Sr. Maint Tech"): a title's short
@@ -679,6 +717,26 @@ def target_hit(title: str, targets: list[str], strict: Collection[str] = ()) -> 
                 else title_matches(title, target)):
             return target
     return None
+
+
+def title_in_query(title: str, query: str, strict: Collection[str] = ()) -> bool:
+    """A posting's title is one of the query's titles, ALL of them (not the first MAX_ALTERNATIVES), each read as
+    scoring reads it (target_hit): one in `strict` (casefolded: the titles the desk added for the kinds of hourly
+    work the person chose) only where the posting is that job, any other as title_matches."""
+    return target_hit(title, all_alternatives(query), strict) is not None
+
+
+def _each_title_in_turn(found: list[Listing], query: str, strict: Collection[str]) -> list[Listing]:
+    """The openings that are one of the query's titles (title_in_query), one of each title in turn, each title's in
+    the site's order: the few an employer keeps (keep_listings' limit) aren't all the title the site lists most of."""
+    titles = list(dict.fromkeys(all_alternatives(query)))
+    rows: dict[str, list[Listing]] = {}
+    for listing in found:
+        hit = target_hit(listing.title, titles, strict)
+        if hit is not None:
+            rows.setdefault(hit, []).append(listing)
+    queues = [rows[t] for t in titles if t in rows]
+    return [queue[i] for i in range(max(map(len, queues), default=0)) for queue in queues if i < len(queue)]
 
 
 # Employers often list just the city ("Chandler (Office)"), so a state also matches its
@@ -922,6 +980,8 @@ async def _workday(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, 
         for site_url in cfg:
             try:
                 found += await _workday(client, site_url, query, limit, terms)
+            except NoPlaceFilter:  # (all its sites are then asked by title)
+                raise
             except Exception as e:  # one site down still leaves the other's openings
                 failed.append(e)
         if failed and not found:
@@ -960,6 +1020,9 @@ async def _workday(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, 
         # The filter lists every place these results are in. If none is in the area,
         # neither is any "3 Locations" job.
         nowhere_near = match == {}
+    if _ONCE.get() and not applied:  # (asked for everything, by place: never read from anywhere in the country)
+        raise NoPlaceFilter(f"{api} has no filter for {' or '.join(terms)}")
+    so_far = _SO_FAR.get()
     total = int(first.get("total") or 0)  # only the first page carries the total
     out: list[Listing] = []
     data, offset = first, 0
@@ -977,6 +1040,8 @@ async def _workday(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, 
                 external_id=(p.get("bulletFields") or [""])[0], ats="workday",
                 **said_workplace(p.get("remoteType")),  # ("Hybrid", "Remote": a tenant's field, where it has it)
             ))
+            if so_far is not None:
+                so_far.append(out[-1])
         offset += WORKDAY_PAGE
         if not postings or len(out) >= limit or offset >= total or ONE_TRY.get():
             break  # (Add an employer's test search reads the first page of each wording only)
@@ -2159,6 +2224,7 @@ def parse_csod(reqs: list[Any], parts: dict[str, str], us_dates: bool = True) ->
 # ----------------------------------------------------------------- Phenom career sites (EMD Electronics)
 PHENOM_PAGE = 50  # openings a request asks for
 PHENOM_PAGES = 4  # pages read per wording, at most
+PHENOM_PAGES_BY_PLACE = 8  # ... for an hourly employer asked once, by place (_ONCE)
 
 
 async def _phenom(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, terms: list[str]) -> list[Listing]:
@@ -2174,7 +2240,8 @@ async def _phenom(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, t
     want = max(limit, AREA_SCAN) if terms and not state else limit
     size = min(PHENOM_PAGE, want)
     out: list[Listing] = []
-    for page in range(PHENOM_PAGES):
+    so_far = _SO_FAR.get()
+    for page in range(PHENOM_PAGES_BY_PLACE if _ONCE.get() else PHENOM_PAGES):
         body = {"lang": lang, "deviceType": "desktop", "country": country, "pageName": "search-results",
                 "ddoKey": "refineSearch", "from": page * size, "size": size, "jobs": True, "counts": True,
                 "all_fields": ["state"], "keywords": query, "global": True,
@@ -2189,7 +2256,10 @@ async def _phenom(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, t
             raise SearchError(f"No job list from {api}") from e
         if refused:
             raise SearchError(f"No job list from {api} (status {found.get('status')})")
-        out += parse_phenom(jobs, f"https://{host}/{country}/{lang.split('_')[0]}")
+        read = parse_phenom(jobs, f"https://{host}/{country}/{lang.split('_')[0]}")
+        out += read
+        if so_far is not None:
+            so_far.extend(read)
         if not jobs or (page + 1) * size >= total or len(out) >= want:
             break
     return out[:want]
@@ -3160,6 +3230,30 @@ def _retry_after(r: httpx.Response) -> float | None:
     return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
 
 
+# An hourly employer's requests are paced: set inside its own task, so only its requests wait. The pace of a run is
+# kept per site (a lock and the last start), made by search_companies.
+PACED: contextvars.ContextVar[bool] = contextvars.ContextVar("paced", default=False)
+_PACER: contextvars.ContextVar[dict[str, list[Any]] | None] = contextvars.ContextVar("pacer", default=None)
+# The one search by place of an hourly employer (its own task's): the searcher reads more pages, a Workday site with
+# no filter for the place says so (NoPlaceFilter), and each opening read is also put in _SO_FAR, so a search stopped
+# for time keeps what it had read (one search is one call: stopped, its own list is lost).
+_ONCE: contextvars.ContextVar[bool] = contextvars.ContextVar("once", default=False)
+_SO_FAR: contextvars.ContextVar[list[Listing] | None] = contextvars.ContextVar("so_far", default=None)
+
+
+async def _pace(url: str) -> None:
+    """Wait, for a paced employer, until SITE_PAUSE has passed since the last request to this site started (any task
+    of the run's), then count this one as started."""
+    sites = _PACER.get()
+    if not PACED.get() or sites is None:
+        return
+    site = sites.setdefault(httpx.URL(url).host, [asyncio.Lock(), None])
+    async with site[0]:
+        if site[1] is not None and (wait := site[1] + SITE_PAUSE - _now()) > 0:
+            await asyncio.sleep(wait)
+        site[1] = _now()
+
+
 async def _send(client: httpx.AsyncClient, method: str, url: str, **kw: Any) -> httpx.Response:
     """The request, tried up to three times while the site reports a passing problem
     (Workday answers the odd search with a 502), after the wait the site asks for when it
@@ -3167,6 +3261,7 @@ async def _send(client: httpx.AsyncClient, method: str, url: str, **kw: Any) -> 
     tries = 1 if ONE_TRY.get() else 3
     for attempt in range(tries):
         wait = RETRY_DELAY * 2 ** attempt
+        await _pace(url)
         try:
             r = await client.request(method, url, **kw)
         except httpx.TransportError:
@@ -3247,17 +3342,21 @@ def _pick(companies: list[dict[str, Any]], names: list[str] | None) -> list[dict
 
 
 def keep_listings(company: str, listings: list[Listing], terms: list[str], limit: int,
-                  query: str = "", posted_within_days: int | None = None) -> list[dict[str, Any]]:
+                  query: str = "", posted_within_days: int | None = None,
+                  matches: Callable[[str], bool] | None = None) -> list[dict[str, Any]]:
     """Deduplicate, apply the location filter, note broad locations, put listings whose
     title matches the query first (others matched on description), cap at `limit`.
+    `matches`: what a title matching the query is here (an hourly employer's: any of the titles, title_in_query),
+    in place of title_matches (the first four).
     `posted_within_days`: leave out those posted longer ago; one whose date isn't given (seven systems give none) or
     can't be read stays (a fact the list doesn't give never hides a job)."""
     from .recommend import days_since  # (recommend reads the search's results: imported here, not at the top)
 
     kept: list[dict[str, Any]] = []
     seen: set[str] = set()
+    matched = matches or (lambda title: title_matches(title, query))
     if query:
-        listings = sorted(listings, key=lambda x: not title_matches(x.title, query))
+        listings = sorted(listings, key=lambda x: not matched(x.title))
     for listing in listings:
         if listing.url in seen:
             continue
@@ -3279,7 +3378,7 @@ def keep_listings(company: str, listings: list[Listing], terms: list[str], limit
                                  else "no location given; check the posting")
         row = listing.to_dict()
         if query:
-            row["title_match"] = title_matches(listing.title, query)
+            row["title_match"] = matched(listing.title)
         kept.append(row)
         if len(kept) >= limit:
             break
@@ -3294,7 +3393,11 @@ async def search_companies(
     client: httpx.AsyncClient | None = None,
     companies: list[dict[str, Any]] | None = None,
     posted_within_days: int | None = None,
+    strict_titles: Collection[str] = (),
 ) -> dict[str, Any]:
+    """`strict_titles` (casefolded): the query's titles the desk added for the kinds of hourly work the person chose
+    (config.kind_titles), which an hourly employer's openings are kept by only where the opening is that job, as
+    scoring counts them (title_in_query)."""
     companies = _pick(companies if companies is not None else load_companies(), names)
     terms = location_terms(location)
     own = client is None
@@ -3317,16 +3420,30 @@ async def search_companies(
             return
         fetch = max(limit, FETCH_WHEN_FILTERING) if terms or posted_within_days is not None else limit
         found: list[Listing] = []
-        wordings = wordings_for(kind, query)
+        once = by_place(company, kind, terms)  # (an hourly employer: once, by place, then kept by all the titles)
+        so_far: list[Listing] = []
+        if once:
+            PACED.set(True)  # (this employer's own task: only its requests are paced)
+            _ONCE.set(True)
+            _SO_FAR.set(so_far)
+        wordings = [""] if once else wordings_for(kind, query)
         failed: list[str] = []
         tried = 0
 
         async def in_turn() -> None:
-            nonlocal tried
-            for wording in wordings:
+            nonlocal tried, once, wordings
+            todo = list(wordings)
+            while todo:
+                wording = todo.pop(0)
                 tried += 1
                 try:
-                    found.extend(await SEARCHERS[kind](client, search[kind], wording, fetch, terms))
+                    found.extend(await SEARCHERS[kind](client, search[kind], wording,
+                                                       max(limit, HOURLY_FETCH) if once else fetch, terms))
+                except NoPlaceFilter:  # the site can't be asked for the place: by title, as any other (still paced)
+                    once, wordings, tried = False, wordings_for(kind, query), 0
+                    todo = list(wordings)
+                    _ONCE.set(False)
+                    so_far.clear()
                 # no site there to answer: nor for its next wordings
                 except (httpx.ConnectError, httpx.ConnectTimeout) as e:
                     failed.append(f"{type(e).__name__}: {str(e)[:200]}")
@@ -3335,9 +3452,17 @@ async def search_companies(
                     failed.append(f"{type(e).__name__}: {str(e)[:200]}")
 
         async with sem:
-            in_time = await _within(in_turn(), EMPLOYER_SECONDS)
+            seconds = HOURLY_SECONDS if once else EMPLOYER_SECONDS
+            in_time = await _within(in_turn(), seconds)
+        matches = None
+        if once:
+            if not in_time and not found:
+                found = list(so_far)  # (what the one search had read when it was stopped)
+            if query.strip():
+                found = _each_title_in_turn(found, query, strict_titles)
+                matches = lambda title: title_in_query(title, query, strict_titles)  # noqa: E731
         if not in_time:
-            errors[company["name"]] = (f"its searches took over {EMPLOYER_SECONDS} s, so they were stopped"
+            errors[company["name"]] = (f"its searches took over {seconds} s, so they were stopped"
                                        + ("; the results found by then are listed" if found else ""))
         elif tried < len(wordings):  # (a site that stopped answering)
             untried = len(wordings) - tried
@@ -3349,13 +3474,15 @@ async def search_companies(
             errors[company["name"]] = failed[0] + (
                 f" ({len(failed)} of {len(wordings)} searches failed; the others' results are listed)"
                 if partial else "")
-        results.extend(keep_listings(company["name"], found, terms, limit, query, posted_within_days))
+        results.extend(keep_listings(company["name"], found, terms, limit, query, posted_within_days, matches))
 
     places_read = _PLACES_READ.set({})  # (the employers' tasks share it: each posting is read once a run)
+    pacer = _PACER.set({})  # (and the pace of their requests to one site)
     try:
         await asyncio.gather(*(one(c) for c in companies))
     finally:
         _PLACES_READ.reset(places_read)
+        _PACER.reset(pacer)
         if own:
             await client.aclose()
     results.sort(key=lambda r: (r["company"], not r.get("title_match", True), r["title"]))
