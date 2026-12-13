@@ -123,6 +123,11 @@ def db_path() -> Path:
     return home() / "tracker.db"
 
 
+def by_place_path() -> Path:
+    """A few hours' keep of what an hourly employer's site answered by place (search._Keep)."""
+    return home() / "by_place_kept.json"
+
+
 def answers_path() -> Path:
     """Answers given in the Job Desk, kept apart so profile.yaml (and its comments) is never rewritten."""
     return home() / "answers.yaml"

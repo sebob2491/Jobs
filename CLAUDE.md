@@ -29,7 +29,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `ats.py`: which job system a link is; `postings.py`: a posting read into a record;
   - `search.py`: employer job searches (an hourly list's employers once by place, kept by every title, nearest home first,
     their requests paced, and the postings read after a search, one pace a site for the process: `HOURLY_LISTS`,
-    `by_place`, `pace`);
+    `by_place`, `pace`; that one answer is kept six hours in `by_place_kept.json`, never with
+    `JOB_APPLY_NEVER_SUBMIT=1`: `_Keep`);
   - `recommend.py`: ranking;
   - `outcomes.py`: what has worked, from the person's own responses (the "What's working" card, the "worked before" score part);
   - `places.py`: miles from the person's home town (the desk's "Within N miles"), from `data/places.yaml`;
