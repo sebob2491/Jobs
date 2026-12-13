@@ -905,6 +905,22 @@ def test_with_one_store_already_sent_select_recommended_ticks_none_of_that_job(s
     assert _run_stores(srv, desk, steps) == ["Field Service Engineer"]
 
 
+def test_with_one_store_sent_today_through_update_select_recommended_ticks_none_of_that_job(srv, job_apply_home):
+    desk = _idle_desk(srv)
+    desk.listings = _stores(_opening(9, "Example Fab", "Field Service Engineer", location="Chandler, AZ"))
+    t = srv.tracker()
+    job, _ = t.upsert({"url": "https://careers.example.com/1", "title": "Cashier - Tucson",
+                       "company": "Example Grocer"})
+    t.update(job["id"], status="applied")  # (sent now: today)
+
+    async def steps(page):
+        await page.click("[data-act=select-recommended]")
+        await page.wait_for_selector("#rows li.row.sel")
+        return await _ticked(page)
+
+    assert _run_stores(srv, desk, steps) == ["Field Service Engineer"]
+
+
 def test_a_store_ticked_by_hand_is_that_jobs_one_and_so_is_one_under_way(srv, job_apply_home):
     """The person ticked the Tucson store: Select recommended adds no other store of that job. One store's
     application under way does the same."""
@@ -950,3 +966,216 @@ def test_with_no_home_town_the_nearest_is_the_best_fit_and_the_line_names_no_pla
     assert seen["ticked"] == ["Cashier - Tucson"], seen
     assert seen["notes"] == {"1": "Same job at 2 other places", "2": "Same job at another place",
                              "3": "Same job at another place"}, seen
+
+
+_TWICE = """() => Object.fromEntries([...document.querySelectorAll('#rows li.row')].map((r) => [
+  r.querySelector('[data-pick]').dataset.pick.split('/').pop(),
+  (r.querySelector('.same-job-twice') || {}).innerText || null]))"""
+
+
+def _sent_store(srv, applied_at=None):
+    """Tucson's store (the first) sent: now, or at `applied_at`."""
+    t = srv.tracker()
+    job, _ = t.upsert({"url": "https://careers.example.com/1", "title": "Cashier - Tucson",
+                       "company": "Example Grocer",
+                       "location": "Tucson, AZ"})
+    t.update(job["id"], status="applied")
+    if applied_at:
+        t.conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", (applied_at, job["id"]))
+        t.conn.commit()
+    return job
+
+
+def test_a_store_of_a_job_sent_today_says_the_desk_offers_it_another_day(srv, job_apply_home):
+    desk = _idle_desk(srv)
+    desk.listings = _stores()
+    _sent_store(srv)
+
+    async def steps(page):
+        return await page.evaluate(_STORE_NOTES)
+
+    seen = _run_stores(srv, desk, steps)
+    assert seen["2"] == seen["3"] == "Same job as one you applied to today: the desk offers this one another day", seen
+    assert "applied to today" not in (seen["1"] or "")  # (the sent one says what it said)
+
+
+def test_with_the_job_sent_on_an_earlier_day_the_nearest_store_not_done_is_ticked(srv, job_apply_home):
+    desk = _idle_desk(srv)
+    desk.listings = _stores()
+    _sent_store(srv, "2020-01-02T10:00:00+00:00")
+
+    async def steps(page):
+        notes = await page.evaluate(_STORE_NOTES)
+        await page.click("[data-act=select-recommended]")
+        await page.wait_for_selector("#rows li.row.sel")
+        return notes, await _ticked(page)
+
+    notes, ticked = _run_stores(srv, desk, steps)
+    assert ticked == ["Cashier - Gilbert"], ticked  # (Tucson is done; Gilbert is the nearest of the others)
+    assert notes["2"] == "Same job at 2 other places: this one is nearest you", notes
+
+
+def test_a_store_ticked_by_hand_where_the_job_has_its_place_today_stays_ticked_with_a_line(srv, job_apply_home):
+    desk = _idle_desk(srv)
+    desk.listings = _stores()
+    _sent_store(srv)
+
+    async def steps(page):
+        seen = {"before": await page.evaluate(_TWICE)}
+        await page.check("[data-pick='https://careers.example.com/3']")
+        seen["after"] = await page.evaluate(_TWICE)
+        seen["ticked"] = await _ticked(page)
+        return seen
+
+    seen = _run_stores(srv, desk, steps)
+    assert set(seen["before"].values()) == {None}, seen
+    assert seen["after"] == {"1": None, "2": None, "3": "You already have this job at another place today"}, seen
+    assert seen["ticked"] == ["Cashier - Mesa"], seen
+
+    # a second store of a job ticked with another ticked already (the one sent is from an earlier day): both say it
+    _sent_store(srv, "2020-01-02T10:00:00+00:00")
+    desk = _idle_desk(srv)
+    desk.listings = _stores()
+
+    async def two(page):
+        await page.check("[data-pick='https://careers.example.com/2']")
+        one = await page.evaluate(_TWICE)
+        await page.check("[data-pick='https://careers.example.com/3']")
+        return one, await page.evaluate(_TWICE)
+
+    one, both = _run_stores(srv, desk, two)
+    assert set(one.values()) == {None}, one
+    assert both["2"] == both["3"] == "You already have this job at another place today" and both["1"] is None, both
+
+
+def test_a_job_sent_today_that_is_no_longer_listed_keeps_select_recommended_off_its_other_places(srv, job_apply_home):
+    desk = _idle_desk(srv)
+    desk.listings = _stores(_opening(9, "Example Fab", "Field Service Engineer", location="Chandler, AZ"))[1:]
+    _sent_store(srv)  # (Tucson, sent now; its opening is not in the list)
+
+    async def steps(page):
+        await page.click("[data-act=select-recommended]")
+        await page.wait_for_selector("#rows li.row.sel")
+        return await _ticked(page)
+
+    assert _run_stores(srv, desk, steps) == ["Field Service Engineer"]
+
+
+def test_one_place_alone_whose_job_was_sent_today_elsewhere_is_not_ticked_and_says_so(srv, job_apply_home):
+    desk = _idle_desk(srv)
+    desk.listings = _stores(_opening(9, "Example Fab", "Field Service Engineer", location="Chandler, AZ"))[2:]
+    _sent_store(srv)
+
+    async def steps(page):
+        notes = await page.evaluate(_STORE_NOTES)
+        await page.click("[data-act=select-recommended]")
+        await page.wait_for_selector("#rows li.row.sel")
+        return notes, await _ticked(page)
+
+    notes, ticked = _run_stores(srv, desk, steps)
+    assert notes == {"3": "Same job as one you applied to today: the desk offers this one another day", "9": None}
+    assert ticked == ["Field Service Engineer"]
+
+
+def test_one_place_alone_whose_job_was_sent_on_an_earlier_day_is_ticked_with_no_line(srv, job_apply_home):
+    desk = _idle_desk(srv)
+    desk.listings = _stores()[2:]
+    _sent_store(srv, "2020-01-02T10:00:00+00:00")
+
+    async def steps(page):
+        notes = await page.evaluate(_STORE_NOTES)
+        await page.click("[data-act=select-recommended]")
+        await page.wait_for_selector("#rows li.row.sel")
+        return notes, await _ticked(page)
+
+    assert _run_stores(srv, desk, steps) == ({"3": None}, ["Cashier - Mesa"])
+
+
+def _submitted_run(srv, desk):
+    """The Tucson store's run, finished (and kept while the desk is open), its job sent on an earlier day."""
+    from job_apply.pipeline import Run
+    job = _sent_store(srv, "2020-01-02T10:00:00+00:00")
+    desk.applier.runs[job["id"]] = Run(job["id"], "Cashier - Tucson", "Example Grocer", status="submitted")
+
+
+def test_a_run_submitted_on_an_earlier_day_does_not_keep_the_job_from_being_offered(srv, job_apply_home):
+    desk = _idle_desk(srv)
+    desk.listings = _stores()
+    _submitted_run(srv, desk)
+
+    async def steps(page):
+        await page.click("[data-act=select-recommended]")
+        await page.wait_for_selector("#rows li.row.sel")
+        return await _ticked(page)
+
+    assert _run_stores(srv, desk, steps) == ["Cashier - Gilbert"]
+
+
+def test_a_store_ticked_by_hand_says_nothing_of_a_run_submitted_on_an_earlier_day(srv, job_apply_home):
+    desk = _idle_desk(srv)
+    desk.listings = _stores()
+    _submitted_run(srv, desk)
+
+    async def steps(page):
+        await page.check("[data-pick='https://careers.example.com/3']")
+        return await page.evaluate(_TWICE), await _ticked(page)
+
+    assert _run_stores(srv, desk, steps) == ({"1": None, "2": None, "3": None}, ["Cashier - Mesa"])
+
+
+def test_a_ticked_store_hidden_by_a_filter_says_nothing_of_another_ticked_one(srv, job_apply_home):
+    desk = _idle_desk(srv)
+    desk.listings = _stores()
+
+    async def steps(page):
+        await page.check("[data-pick='https://careers.example.com/2']")  # (Gilbert)
+        await page.fill("#q", "Mesa")  # (hides Gilbert)
+        await page.wait_for_function("() => document.querySelectorAll('#rows li.row').length === 1")
+        await page.check("[data-pick='https://careers.example.com/3']")
+        return await page.evaluate(_TWICE)
+
+    assert _run_stores(srv, desk, steps) == {"3": None}
+
+
+def test_the_card_that_says_it_is_the_one_offered_is_the_nearest_not_yet_applied_to(srv, job_apply_home):
+    """The second review of step B: with the nearest store (Gilbert) sent on an earlier day, its card went on saying
+    "this one is nearest you" and the store now offered (Mesa) said only "Same job at another place". The words
+    follow the one the desk offers."""
+    t = srv.tracker()
+    job, _ = t.upsert({"url": "https://careers.example.com/2", "title": "Cashier - Gilbert",
+                       "company": "Example Grocer", "location": "Gilbert, AZ"})
+    t.update(job["id"], status="applied")
+    t.conn.execute("UPDATE jobs SET applied_at = ? WHERE id = ?", ("2020-01-02T10:00:00+00:00", job["id"]))
+    t.conn.commit()
+    desk = _idle_desk(srv)
+    desk.listings = _stores()
+
+    async def steps(page):
+        seen = {"notes": await page.evaluate(_STORE_NOTES)}
+        await page.click("[data-act=select-recommended]")
+        await page.wait_for_selector("#rows li.row.sel")
+        return {**seen, "ticked": await _ticked(page)}
+
+    seen = _run_stores(srv, desk, steps)
+    assert seen["ticked"] == ["Cashier - Mesa"], seen
+    assert seen["notes"] == {"1": "Same job nearer you: Mesa, AZ", "2": "Same job at another place",
+                             "3": "Same job at 2 other places: the nearest you haven't applied to"}, seen
+
+
+def test_a_store_ticked_by_hand_while_another_is_under_way_says_so(srv, job_apply_home):
+    """The hand-tick line's other case: another place of the job has its application under way (waiting on the
+    person), nothing sent today."""
+    from job_apply.pipeline import Run
+
+    desk = _idle_desk(srv)
+    desk.listings = _stores()
+    job = srv.add_job(url="https://careers.example.com/3", title="Cashier - Mesa", company="Example Grocer")["job"]
+    desk.applier.runs[job["id"]] = Run(job["id"], "Cashier - Mesa", "Example Grocer", status="needs_you",
+                                       need="stuck", reason="Waiting.")
+
+    async def steps(page):
+        await page.check("[data-pick='https://careers.example.com/2']")
+        return await page.evaluate(_TWICE)
+
+    seen = _run_stores(srv, desk, steps)
+    assert seen["2"] == "You already have this job at another place today" and seen["1"] is None, seen

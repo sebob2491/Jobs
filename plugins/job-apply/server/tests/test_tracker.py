@@ -1015,3 +1015,16 @@ def test_two_copies_made_one_keep_the_better_sourced_pay(job_apply_home):
     assert _pay_of(t.find_by_url("https://careers.lamresearch.com/careers/job/1")) == (30.0, 34.0, "hour", "indeed")
     assert len(t.list()) == 2
     t.close()
+
+
+def test_sent_jobs_reads_only_the_sent_ones_with_a_time_and_only_what_the_desk_marks_need(job_apply_home):
+    t = Tracker()
+    for i, status in enumerate(["applied", "interviewing", "saved", "skipped", "ready_to_submit", "offer"]):
+        job, _ = t.upsert({"url": f"https://jobs.example.com/{i}", "title": "Cashier", "company": "Example Stores"})
+        t.update(job["id"], status="applied" if status in ("interviewing", "offer") else status)
+        t.update(job["id"], status=status)  # (sent first, then moved on: its time stays)
+    none, _ = t.upsert({"url": "https://jobs.example.com/9", "title": "Cashier", "company": "Example Stores"},
+                       status="applied")  # (marked applied with no time)
+    said = t.sent_jobs()
+    assert sorted(j["url"].rsplit("/", 1)[1] for j in said) == ["0", "1", "5"] and none
+    assert set(said[0]) == {"id", "url", "company", "title", "location", "employment_type", "status", "applied_at"}

@@ -31,7 +31,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `recommend.py`: ranking;
   - `outcomes.py`: what has worked, from the person's own responses (the "What's working" card, the "worked before" score part);
   - `places.py`: miles from the person's home town (the desk's "Within N miles"), from `data/places.yaml`;
-  - `same_job.py`: openings of one employer that are the same job (a chain's, at each store), so "Select recommended" ticks the nearest;
+  - `same_job.py`: openings of one employer that are the same job (a chain's, at each store), so "Select recommended" ticks the nearest,
+    and one place of a job a day (what was sent, from the tracker: `Tracker.sent_jobs`);
   - `mailbox.py`: emailed codes, and the confirmation and password-reset links (one message's checks, `pick`, shared
     with the messages Claude reads in Gmail for the desk's mail requests: `pipeline_mail.MailAsk`, `mail_requests`,
     `give_mail`, and `mailwatch.py`, the `job-apply-wait-mail` watch Claude runs in the background);
