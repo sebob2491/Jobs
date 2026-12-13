@@ -115,6 +115,11 @@ def test_the_retail_role_is_a_coherent_hourly_store_applicant_with_the_hourly_an
     assert role["state"] == "AZ"
     for word in ("cashier", "stocker", "sales associate", "warehouse associate"):
         assert word in role["query_az"]
+    # (the first four are what a site searched by title is asked; the rest match an employer asked once by place:
+    # a coffee stand's, a restaurant's, a distributor's or a city's hourly job in Arizona, before any job anywhere)
+    titles = [t.strip() for t in role["query_az"].split("|")]
+    assert titles[:4] == ["cashier", "stocker", "sales associate", "warehouse associate"]
+    assert {"barista", "crew member", "delivery driver", "custodian", "security officer"} <= set(titles)
     profile = role["profile"]
     assert profile["personal"]["first_name"] == "Testy" and profile["personal"]["email"].endswith("@example.com")
     assert re.fullmatch(r"\d{3}-555-01\d\d", profile["personal"]["phone"]), profile["personal"]["phone"]
@@ -180,14 +185,17 @@ def test_the_live_checks_throwaway_answers_fit_the_box_and_never_make_up_an_ssn(
           {"label": "Social Security Number*", "kind": "text"},
           {"label": "SSN (last 4 digits)", "kind": "text", "numeric": True},
           {"label": "Why do you want this job?", "kind": "textarea"},
-          {"label": "Have you ever worked for the Social Security Administration?", "kind": "text"}]
+          {"label": "Have you ever worked for the Social Security Administration?", "kind": "text"},
+          # (Sysco's, the run of Dec 13: emptied again each round)
+          {"label": "Please include the amount. (The amount should be a numeric value and greater than 0)*",
+           "kind": "text"}]
     out = subprocess.run([sys.executable, "-c", RUN_FAKE, json.dumps(qs)], cwd=SERVER, capture_output=True, text=True,
                          encoding="utf-8", timeout=120)
     line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
     assert line, out.stdout[-2000:] + out.stderr[-3000:]
     assert json.loads(line[len("RESULT "):]) == [["5", False], ["10", False], ["1", False], ["1", False],
                                                  [None, True], [None, True], ["Test answer", False],
-                                                 ["Test answer", False]]
+                                                 ["Test answer", False], ["18", False]]
     # (and the rounds end at one, never answering it: live_smoke's question rounds read asks_ssn)
     text = (SCRIPTS / "live_smoke.py").read_text(encoding="utf-8")
     assert "if any(asks_ssn(q) for q in run.questions):" in text

@@ -182,7 +182,14 @@ ROLES: dict[str, dict[str, Any]] = {
     # Store and warehouse jobs, the Phoenix hourly list's (live_identity.LIST_ROLES): cashier, then stocker, with a high
     # school diploma and the hourly answers (pay, hours, transportation, the days and times) a store's form asks
     "retail": {
-        "query_az": "cashier | stocker | sales associate | warehouse associate",  # (four: the most searched)
+        # (the first four are the most searched, and all a site searched by title is asked; an employer asked once by
+        # place (search.BY_PLACE) is matched on every one, so a coffee stand's, a restaurant's, a distributor's or a
+        # city's hourly job in Arizona is applied to before any job anywhere: Sysco's was a Houston cashier's and
+        # Dutch Bros' a marketing specialist's, the run of Dec 13)
+        "query_az": "cashier | stocker | sales associate | warehouse associate | store associate | team member | "
+                    "crew member | barista | cook | server | host | dishwasher | package handler | picker | "
+                    "material handler | delivery driver | custodian | janitor | maintenance worker | "
+                    "security officer | housekeeper | front desk agent",
         "query_any": "cashier | sales associate",
         "preferences": {"desired_hourly": "$18", "hours_per_week": "30", "transportation": True,
                         "availability": {day: ["morning", "afternoon", "evening"] for day in
@@ -1556,6 +1563,11 @@ def fake_answer(q: dict[str, Any]) -> Any:
     # round): the fake applicant's, which is written that way
     if re.search(r"\bphone number\b", label, re.I) and not options:
         return str(FAKE_PROFILE["personal"]["phone"])
+    # an amount the box says must be a number above 0 (Sysco's Workday, after "What is your salary expectation?
+    # Hourly": "Please include the amount. (The amount should be a numeric value and greater than 0)", the run of
+    # Dec 13: "Test answer" was emptied again for five rounds)
+    if re.search(r"\bamount\b.*\b(numeric|number)\b|\bgreater than 0\b", label, re.I):
+        return "18"
     if re.search(r"year|salary|number|how many|zip|postal|\bgpa\b", q.get("label") or "", re.I):
         return "0"
     # a box that keeps only a number (UKG Pro's, the form reader's `numeric`; an <input type="number">): one
