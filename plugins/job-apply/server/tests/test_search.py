@@ -3970,11 +3970,23 @@ def clock(monkeypatch):
     """A clock the searches' sleeps move, and not slept: [now, the sleeps]."""
     state = SimpleNamespace(now=0.0, sleeps=[])
     real = asyncio.sleep
+    waiting: list[float] = []
 
     async def sleep(seconds, *a, **kw):
+        # (a virtual clock: time moves to the earliest wake-up once every task has had its turn to ask to sleep)
         state.sleeps.append(seconds)
-        state.now += seconds
-        await real(0)
+        target = state.now + seconds
+        waiting.append(target)
+        try:
+            for _ in range(20):
+                await real(0)
+            while state.now < target:
+                if target == min(waiting):
+                    state.now = target
+                else:
+                    await real(0)
+        finally:  # (a sleeper stopped while it waits must not hold the clock for the others)
+            waiting.remove(target)
     monkeypatch.setattr(search_module.asyncio, "sleep", sleep)
     monkeypatch.setattr(search_module, "_now", lambda: state.now)
     monkeypatch.setattr(search_module, "RETRY_DELAY", 0)
@@ -4013,7 +4025,7 @@ def test_two_sites_dont_delay_each_other_and_an_ordinary_employer_is_never_delay
         assert len(times) == 4
         assert all(b - a >= search_module.SITE_PAUSE for a, b in zip(times, times[1:]))
     # (the clock is shared: each site waited only for its own last request, never for the other's)
-    assert max(clock.sleeps) <= search_module.SITE_PAUSE and len(clock.sleeps) <= 6
+    assert clock.now <= 4 * search_module.SITE_PAUSE and len(clock.sleeps) <= 6  # (as long as one site alone takes)
     starts.clear()
     clock.sleeps.clear()
     run_companies(posting_pages(starts, clock, 3), [ORDINARY_WD], "Alpha Wrangler")
@@ -4192,3 +4204,186 @@ def test_the_search_tool_reads_the_titles_of_the_persons_kinds_strictly(monkeypa
     monkeypatch.setattr(server, "load_companies", lambda: [])
     asyncio.run(server.search_company_jobs("Cashier | Server"))
     assert "server" in seen["strict_titles"] and "cashier" not in seen["strict_titles"]
+
+
+# ---- one pace for a site, whoever asks
+
+def test_two_searches_at_once_on_one_site_keep_two_seconds_between_all_their_requests(clock):
+    starts: list[tuple[str, float]] = []
+    answer = posting_pages(starts, clock, 3)
+
+    async def both():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            await asyncio.gather(*(search_companies(SIX, location="AZ", client=client, companies=[HOURLY_WD])
+                                   for _ in range(2)))
+    asyncio.run(both())
+    times = sorted(t for _, t in starts)
+    assert len(times) == 2 * (2 + 3)
+    assert all(b - a >= search_module.SITE_PAUSE for a, b in zip(times, times[1:])), times
+
+
+def test_an_ordinary_employers_search_is_never_delayed_even_on_a_site_just_paced(clock):
+    """(Onto Innovation's site is on the host TJX's is: paced with it, its search took a minute where it took
+    seconds, and the two together ran past its two minutes. An ordinary employer is searched as it always was.)"""
+    starts: list[tuple[str, float]] = []
+    run_companies(posting_pages(starts, clock, 1), [HOURLY_WD], SIX)
+    for site in (HOURLY_WD["search"], ORDINARY_WD["search"]):
+        starts.clear()
+        clock.sleeps.clear()
+        run_companies(posting_pages(starts, clock, 3), [{**ORDINARY_WD, "search": site}], "Alpha Wrangler")
+        assert len(starts) == 5 and len({t for _, t in starts}) == 1 and clock.sleeps == []
+
+
+def test_a_request_given_up_while_it_waited_leaves_no_wait_behind(clock):
+    """(A search stopped for time, or Stop search, ends requests that wait their turn: the turns they had taken
+    stayed taken, ten of them twenty seconds, and pressing Find jobs again added to them.)"""
+    url = "https://hourlyco.wd1.myworkdayjobs.com/a"
+
+    async def go() -> float:
+        search_module.PACED.set(True)
+        await search_module.pace(url)
+        for _ in range(3):  # (stopped three times over)
+            waiters = [asyncio.ensure_future(search_module.pace(url)) for _ in range(10)]
+            await asyncio.sleep(0)
+            for w in waiters:
+                w.cancel()
+            await asyncio.gather(*waiters, return_exceptions=True)
+        before = clock.now
+        await search_module.pace(url)
+        return clock.now - before
+    assert asyncio.run(go()) <= search_module.SITE_PAUSE
+    assert not search_module._WAITING
+
+
+def test_the_pace_reads_a_site_from_an_address_however_it_is_written(clock):
+    async def go() -> list:
+        search_module.PACED.set(True)
+        assert await search_module.pace("https://Paced.Example.com:8443/a")
+        search_module.PACED.set(False)
+        return [await search_module.pace(u) for u in (
+            " https://paced.example.com/b\n", "https://paced.example.com:abc/", "", "not an address",
+            "https://other.example.com/c")]
+    assert asyncio.run(go()) == [True, True, False, False, False]  # (none raises; the last was never paced)
+    assert clock.sleeps == [search_module.SITE_PAUSE] * 2  # (the two on the paced site, each in its turn)
+
+
+def test_a_site_not_asked_for_an_hour_is_forgotten(clock):
+    async def ask(url):
+        search_module.PACED.set(True)
+        await search_module.pace(url)
+    asyncio.run(ask("https://old.example.com/a"))
+    clock.now += search_module.SITES_KEPT + 1
+    asyncio.run(ask("https://new.example.com/a"))
+    assert list(search_module._SITES) == ["new.example.com"]
+
+
+# ---- an hourly employer's openings nearest home first
+
+def wrangler_openings(where_by_index: dict[int, str], count: int = 15, default: str = "Glendale, AZ"):
+    def answer(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        out = {"jobPostings": [{"title": f"Alpha Wrangler {i}", "externalPath": f"/job/X/R{i}",
+                                "locationsText": where_by_index.get(i, default)} for i in range(count)],
+               "total": count}
+        if body["offset"] == 0 and not body["appliedFacets"]:
+            out["facets"] = WD_FACETS
+        return httpx.Response(200, json=out)
+    return answer
+
+
+def run_near(answer, companies, near, limit=10, query="Alpha Wrangler"):
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            return await search_companies(query, location="AZ", client=client, companies=companies, limit=limit,
+                                          near=near)
+    return asyncio.run(go())
+
+
+def chandler():
+    from job_apply import places
+
+    return next(t for t in places.known()["chandler"] if t.state == "AZ")
+
+
+def test_an_hourly_employers_nearest_opening_is_kept_though_the_site_lists_it_twelfth(unpaced):
+    answer = wrangler_openings({11: "Chandler, AZ"})
+    kept = {r["title"] for r in run_near(answer, [HOURLY_WD], chandler())["results"]}
+    assert "Alpha Wrangler 11" in kept and len(kept) == 10
+    kept = {r["title"] for r in run_near(answer, [HOURLY_WD], None)["results"]}  # (no home town: the site's order)
+    assert kept == {f"Alpha Wrangler {i}" for i in range(10)}
+
+
+def test_a_home_town_outside_the_place_searched_orders_nothing(unpaced):
+    """(A search of Arizona from a profile in Nevada kept each title's openings on the side nearest Nevada.)"""
+    from job_apply import places
+
+    vegas = places.read("Las Vegas, NV")[0][0]
+    answer = wrangler_openings({11: "Kingman, AZ"}, default="Chandler, AZ")
+    assert places.miles(vegas, places.read("Kingman, AZ")[0][0]) < places.miles(vegas, chandler())
+    kept = {r["title"] for r in run_near(answer, [HOURLY_WD], vegas)["results"]}
+    assert kept == {f"Alpha Wrangler {i}" for i in range(10)}
+
+
+def test_an_opening_whose_place_isnt_known_comes_after_the_known_ones_and_is_kept_when_there_is_room(unpaced):
+    answer = wrangler_openings({0: "Arizona", 1: "Glendale, AZ", 2: "Tempe, AZ", 3: "Chandler, AZ"}, count=4)
+    assert {r["title"] for r in run_near(answer, [HOURLY_WD], chandler(), limit=3)["results"]} == {
+        "Alpha Wrangler 1", "Alpha Wrangler 2", "Alpha Wrangler 3"}
+    assert len(run_near(answer, [HOURLY_WD], chandler(), limit=4)["results"]) == 4
+
+
+def test_each_title_in_turn_is_nearest_first_then_unplaced_and_ties_keep_the_sites_order():
+    from job_apply.search import Listing, _each_title_in_turn
+
+    miles = {"a": 9.0, "b": None, "c": 2.0, "d": 2.0, "e": None}
+    found = [Listing("Co", f"Alpha Wrangler {k}", f"https://x/{k}", location=k) for k in "abcde"]
+    ordered = _each_title_in_turn(found, "Alpha Wrangler", (), lambda x: miles[x.location])
+    assert [x.location for x in ordered] == ["c", "d", "a", "b", "e"]
+    assert [x.location for x in _each_title_in_turn(found, "Alpha Wrangler", ())] == list("abcde")
+
+
+def test_an_ordinary_employers_order_doesnt_change_with_a_home_town_given(unpaced):
+    answer = wrangler_openings({11: "Chandler, AZ"})
+    kept = [r["title"] for r in run_near(answer, [ORDINARY_WD], chandler(), limit=10)["results"]]
+    plain = [r["title"] for r in run_near(answer, [ORDINARY_WD], None, limit=10)["results"]]
+    assert kept == plain and "Alpha Wrangler 11" not in kept
+
+
+def test_the_tool_passes_the_home_town_when_the_profile_has_one_and_none_when_it_has_none(srv, job_apply_home,
+                                                                                         monkeypatch):
+    import job_apply.server as server
+
+    seen: list = []
+
+    async def fake(query, names, location, limit, **kw):
+        seen.append(kw["near"])
+        return {"results": [], "errors": {}, "browser_only": []}
+
+    monkeypatch.setattr(server, "search_companies", fake)
+    asyncio.run(server.search_company_jobs("field service"))
+    assert seen[-1] is not None and seen[-1].name == "Chandler"
+    path = job_apply_home / "profile.yaml"
+    path.write_text(path.read_text(encoding="utf-8").replace("city: Chandler", "city: ''"), encoding="utf-8")
+    asyncio.run(server.search_company_jobs("field service"))
+    assert seen[-1] is None
+
+
+def test_the_search_tool_still_searches_with_a_profile_that_cant_be_read(srv, job_apply_home, monkeypatch):
+    """(0.4.48 read the profile for the kinds' titles: a typo in it then refused every search, where a search with no
+    distance asked for needs nothing of the profile.)"""
+    import job_apply.server as server
+
+    seen: list = []
+
+    async def fake(query, names, location, limit, **kw):
+        seen.append((kw["near"], set(kw["strict_titles"])))
+        return {"results": [], "errors": {}, "browser_only": []}
+
+    monkeypatch.setattr(server, "search_companies", fake)
+    (job_apply_home / "profile.yaml").write_text("personal: [unclosed\n", encoding="utf-8")
+    asyncio.run(server.search_company_jobs("field service"))
+    assert seen == [(None, set())]
+    # only a profile that can't be read: a fault in reading the kinds' titles is never passed over in silence
+    (job_apply_home / "profile.yaml").write_text("personal: {}\n", encoding="utf-8")
+    monkeypatch.setattr(server.config, "kind_titles", lambda prof: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        asyncio.run(server.search_company_jobs("field service"))

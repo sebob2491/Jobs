@@ -27,8 +27,9 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     nothing a person writes reaches it); `ats.py`, `pipeline.PASSWORD_SITES`, `mailbox.ATS_MAIL_DOMAINS`,
     `config.DESK_PASSWORDS` and `desk.SYSTEM_NAMES` are views of it;
   - `ats.py`: which job system a link is; `postings.py`: a posting read into a record;
-  - `search.py`: employer job searches (an hourly list's employers once by place, kept by every title, their
-    requests paced: `HOURLY_LISTS`, `by_place`, `_pace`);
+  - `search.py`: employer job searches (an hourly list's employers once by place, kept by every title, nearest home first,
+    their requests paced, and the postings read after a search, one pace a site for the process: `HOURLY_LISTS`,
+    `by_place`, `pace`);
   - `recommend.py`: ranking;
   - `outcomes.py`: what has worked, from the person's own responses (the "What's working" card, the "worked before" score part);
   - `places.py`: miles from the person's home town (the desk's "Within N miles"), from `data/places.yaml`;

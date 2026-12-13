@@ -102,6 +102,18 @@ class MemoryVault(keyring.backend.KeyringBackend):
 
 
 @pytest.fixture(autouse=True)
+def no_sites_paced():
+    """No site is paced when a test starts, and none stays paced after it (search._SITES is the process's)."""
+    from job_apply import search
+
+    search._SITES.clear()
+    search._WAITING.clear()
+    yield
+    search._SITES.clear()
+    search._WAITING.clear()
+
+
+@pytest.fixture(autouse=True)
 def memory_vault(monkeypatch):
     """Every test's password vault is one in memory (vault.py finds it out afresh); a program a test starts gets
     keyring's null one, which keeps nothing, so it falls back to secrets.yaml."""

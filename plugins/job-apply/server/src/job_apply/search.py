@@ -63,7 +63,7 @@ from collections.abc import AsyncIterator, Collection
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from urllib.parse import quote, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -78,6 +78,9 @@ from .pay import fields as pay_fields
 from .pay import parse_pay
 from .postings import (USER_AGENT, csod_context, csod_place, html_to_text, icims_workplace, place_in_text, posted_date,
                        said_workplace, smartrecruiters_workplace, successfactors_place, successfactors_workplace)
+
+if TYPE_CHECKING:
+    from .places import Place
 
 WORKDAY_PAGE = 20  # Workday rejects larger pages
 MAX_ALTERNATIVES = 4
@@ -726,9 +729,26 @@ def title_in_query(title: str, query: str, strict: Collection[str] = ()) -> bool
     return target_hit(title, all_alternatives(query), strict) is not None
 
 
-def _each_title_in_turn(found: list[Listing], query: str, strict: Collection[str]) -> list[Listing]:
+def _miles_from(near: Place | None, terms: list[str]) -> Callable[[Listing], float | None] | None:
+    """How far an opening is from `near` (the miles of the nearest town its place names, None where none is known),
+    or None without a home town, or with one outside the place searched (`terms`: a search of Nevada from a home in
+    Arizona isn't ordered by the miles to Arizona)."""
+    if near is None or location_matches(near.label, terms) is not True:
+        return None
+    from . import places  # (places reads this module)
+
+    def miles(listing: Listing) -> float | None:
+        said = places.away(near, listing.location)
+        return None if said is None else float(said["miles"])
+    return miles
+
+
+def _each_title_in_turn(found: list[Listing], query: str, strict: Collection[str],
+                        miles: Callable[[Listing], float | None] | None = None) -> list[Listing]:
     """The openings that are one of the query's titles (title_in_query), one of each title in turn, each title's in
-    the site's order: the few an employer keeps (keep_listings' limit) aren't all the title the site lists most of."""
+    the site's order: the few an employer keeps (keep_listings' limit) aren't all the title the site lists most of.
+    With `miles` (how far an opening is from home), each title's nearest first, then those whose place isn't known,
+    each in the site's order."""
     titles = list(dict.fromkeys(all_alternatives(query)))
     rows: dict[str, list[Listing]] = {}
     for listing in found:
@@ -736,6 +756,12 @@ def _each_title_in_turn(found: list[Listing], query: str, strict: Collection[str
         if hit is not None:
             rows.setdefault(hit, []).append(listing)
     queues = [rows[t] for t in titles if t in rows]
+    if miles is not None:
+        def nearest(queue: list[Listing]) -> list[Listing]:
+            far = [miles(x) for x in queue]
+            order = sorted(range(len(queue)), key=lambda i: (far[i] is None, far[i] or 0.0))
+            return [queue[i] for i in order]
+        queues = [nearest(q) for q in queues]
     return [queue[i] for i in range(max(map(len, queues), default=0)) for queue in queues if i < len(queue)]
 
 
@@ -3230,10 +3256,14 @@ def _retry_after(r: httpx.Response) -> float | None:
     return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
 
 
-# An hourly employer's requests are paced: set inside its own task, so only its requests wait. The pace of a run is
-# kept per site (a lock and the last start), made by search_companies.
+# An hourly employer's requests are paced: set inside its own task, so only its searches wait (an ordinary employer
+# on the same site is searched as it always was: Onto Innovation's is on the host TJX's is). The sites paced are kept
+# for the whole process (host -> when its last request started), so a second search of an hourly employer and the
+# postings read after a search (recommend) keep the one pace.
 PACED: contextvars.ContextVar[bool] = contextvars.ContextVar("paced", default=False)
-_PACER: contextvars.ContextVar[dict[str, list[Any]] | None] = contextvars.ContextVar("pacer", default=None)
+SITES_KEPT = 3600.0  # a site not asked for this long (seconds) is forgotten: it needs no wait
+_SITES: dict[str, float] = {}
+_WAITING: dict[str, int] = {}  # host -> the requests waiting their turn now
 # The one search by place of an hourly employer (its own task's): the searcher reads more pages, a Workday site with
 # no filter for the place says so (NoPlaceFilter), and each opening read is also put in _SO_FAR, so a search stopped
 # for time keeps what it had read (one search is one call: stopped, its own list is lost).
@@ -3241,17 +3271,41 @@ _ONCE: contextvars.ContextVar[bool] = contextvars.ContextVar("once", default=Fal
 _SO_FAR: contextvars.ContextVar[list[Listing] | None] = contextvars.ContextVar("so_far", default=None)
 
 
-async def _pace(url: str) -> None:
-    """Wait, for a paced employer, until SITE_PAUSE has passed since the last request to this site started (any task
-    of the run's), then count this one as started."""
-    sites = _PACER.get()
-    if not PACED.get() or sites is None:
-        return
-    site = sites.setdefault(httpx.URL(url).host, [asyncio.Lock(), None])
-    async with site[0]:
-        if site[1] is not None and (wait := site[1] + SITE_PAUSE - _now()) > 0:
+def _site(url: str) -> str:
+    """The host an address is on, lower case, "" where it names none (never an error: a posting's address is read as
+    it was written, a space or a line's end around it)."""
+    try:
+        return urlsplit(str(url).strip()).hostname or ""
+    except ValueError:
+        return ""
+
+
+async def pace(url: str) -> bool:
+    """Wait, for a request to a paced site (from a paced employer's task, or to a site already paced), until
+    SITE_PAUSE has passed since the last request to it started, then count this one as started: True. False, and no
+    wait, for any other. The next start is taken in one step, with no wait between reading and writing, so any
+    number of tasks queue in order. A turn taken by a request that was stopped while it waited (a search out of
+    time, Stop search) is given back once none is waiting: the next request waits one pause at most."""
+    host = _site(url)
+    if not host or not (PACED.get() or host in _SITES):
+        return False
+    now = _now()
+    for old in [h for h, t in _SITES.items() if now - t > SITES_KEPT]:
+        del _SITES[old]
+    last = _SITES.get(host)
+    if last is not None and not _WAITING.get(host):
+        last = min(last, now)  # (a start still ahead that no request waits for was given up)
+    start = now if last is None else max(now, last + SITE_PAUSE)  # (the first request to a site waits for none)
+    _SITES[host] = start
+    if (wait := start - now) > 0:
+        _WAITING[host] = _WAITING.get(host, 0) + 1
+        try:
             await asyncio.sleep(wait)
-        site[1] = _now()
+        finally:
+            _WAITING[host] -= 1
+            if not _WAITING[host]:
+                del _WAITING[host]
+    return True
 
 
 async def _send(client: httpx.AsyncClient, method: str, url: str, **kw: Any) -> httpx.Response:
@@ -3261,7 +3315,8 @@ async def _send(client: httpx.AsyncClient, method: str, url: str, **kw: Any) -> 
     tries = 1 if ONE_TRY.get() else 3
     for attempt in range(tries):
         wait = RETRY_DELAY * 2 ** attempt
-        await _pace(url)
+        if PACED.get():  # (a paced employer's own request: an ordinary employer's is sent as it always was)
+            await pace(url)
         try:
             r = await client.request(method, url, **kw)
         except httpx.TransportError:
@@ -3394,8 +3449,10 @@ async def search_companies(
     companies: list[dict[str, Any]] | None = None,
     posted_within_days: int | None = None,
     strict_titles: Collection[str] = (),
+    near: Place | None = None,
 ) -> dict[str, Any]:
-    """`strict_titles` (casefolded): the query's titles the desk added for the kinds of hourly work the person chose
+    """`near` (the person's home town): an hourly employer's openings are kept nearest it first (_each_title_in_turn).
+    `strict_titles` (casefolded): the query's titles the desk added for the kinds of hourly work the person chose
     (config.kind_titles), which an hourly employer's openings are kept by only where the opening is that job, as
     scoring counts them (title_in_query)."""
     companies = _pick(companies if companies is not None else load_companies(), names)
@@ -3459,7 +3516,7 @@ async def search_companies(
             if not in_time and not found:
                 found = list(so_far)  # (what the one search had read when it was stopped)
             if query.strip():
-                found = _each_title_in_turn(found, query, strict_titles)
+                found = _each_title_in_turn(found, query, strict_titles, _miles_from(near, terms))
                 matches = lambda title: title_in_query(title, query, strict_titles)  # noqa: E731
         if not in_time:
             errors[company["name"]] = (f"its searches took over {seconds} s, so they were stopped"
@@ -3477,12 +3534,10 @@ async def search_companies(
         results.extend(keep_listings(company["name"], found, terms, limit, query, posted_within_days, matches))
 
     places_read = _PLACES_READ.set({})  # (the employers' tasks share it: each posting is read once a run)
-    pacer = _PACER.set({})  # (and the pace of their requests to one site)
     try:
         await asyncio.gather(*(one(c) for c in companies))
     finally:
         _PLACES_READ.reset(places_read)
-        _PACER.reset(pacer)
         if own:
             await client.aclose()
     results.sort(key=lambda r: (r["company"], not r.get("title_match", True), r["title"]))
