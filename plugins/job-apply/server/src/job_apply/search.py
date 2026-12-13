@@ -93,7 +93,9 @@ EMPLOYER_SECONDS = 120  # one employer's searches, all its wordings, at most (th
 # and its openings are kept by all the person's titles here; its requests are paced, for a site answers a quick burst
 # with a security check (a Workday site did, after about 15 requests).
 HOURLY_LISTS = frozenset({"phoenix-hourly"})  # the lists whose employers are hourly (marked at load, not in a file)
-BY_PLACE = frozenset({"workday", "phenom", "oracle"})  # the searches an hourly employer is asked once, by place
+# the searches an hourly employer is asked once, by place (a NEOGOV board is the agency's own, read whole whatever the
+# wording and kept by every title here: City of Scottsdale's, Dec 2026)
+BY_PLACE = frozenset({"workday", "phenom", "oracle", "neogov"})
 HOURLY_FETCH = 400  # openings asked for by place
 HOURLY_SECONDS = 180  # an hourly employer's searches, at most (its requests are paced)
 SITE_PAUSE = 2.0  # seconds between the starts of an hourly employer's requests to one site
@@ -125,7 +127,7 @@ def by_place(company: dict[str, Any], kind: str, terms: list[str]) -> bool:
     site can be asked for: a Phenom site takes one state ("Phoenix" alone would be 400 openings from anywhere); an
     Oracle site is asked for one state's value of its own places, so the place must name one state, no more; a
     Workday or an Oracle site says in its first answer whether it has a filter for the place (NoPlaceFilter when it
-    has none)."""
+    has none); a NEOGOV board is read whole in either case, its places left to the location filter."""
     if not terms or kind not in BY_PLACE or not is_hourly(company):
         return False
     if kind == "oracle":
