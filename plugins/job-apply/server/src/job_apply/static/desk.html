@@ -2515,6 +2515,15 @@ const workplaceText = (r) => r.workplace && r.workplace.shown
   ? `<span class="nowrap workplace" title="${esc(r.workplace.from)}">${esc(r.workplace.shown)}</span>` : "";
 // How far it is from home ("about 12 mi", "in your town"; from where to where in the tooltip); nothing when its place
 // isn't a town the desk knows, the profile has no home town it knows, or the job is remote
+// The same job at the employer's other places (a chain's stores): which one is the nearest (the one Select recommended
+// ticks), or where the nearer one is, said only where it is nearer. Any can still be ticked by hand.
+const sameJobText = (r) => {
+  const j = r.same_job;
+  if (!j) return "";
+  const others = j.of - 1, said = others === 1 ? "1 other place" : `${others} other places`;
+  return j.place === 0 ? `Same job at ${said}${j.where ? ": this one is nearest you" : ""}`
+    : j.nearer && j.where ? `Same job nearer you: ${j.where}` : "Same job at another place";
+};
 const milesText = (r) => {
   const m = r.miles, home = state.profile && state.profile.home;
   if (!m || !home || isRemote(r)) return "";
@@ -2662,6 +2671,7 @@ function renderRows() {
         <div class="meta">${[esc(r.company), r.location ? `<span title="${esc(r.location)}">${esc(places(r.location))}</span>` : "",
           milesText(r), workplaceText(r), jobTypesText(r)].filter(Boolean).join(" · ")}</div>
         <div class="chips"${chips ? "" : " hidden"}>${chips}</div>
+        ${r.same_job ? `<div class="meta same-job">${esc(sameJobText(r))}</div>` : ""}
         ${also ? `<div class="meta also-on" title="The same posting, saved from a job board too. It's applied for on the employer's site.">${also}</div>` : ""}${sum}</div>
       <div class="c-pay" role="cell">${payText(r)}</div>
       <div class="c-posted" role="cell">${postedText(r)}</div>
@@ -5453,17 +5463,34 @@ function renderSettingsRows() {
 const UNDER_WAY = new Set(["submitted", "running", "queued", "ready", "needs_you"]);
 // What Select recommended (and the table's header box) would tick: the recommended openings shown that can be applied
 // to and aren't ticked yet; troubleshooting, one opening per employer (the best fit), since its others most likely stop
-// where it does (an employer with one ticked already, or one tried, has its one)
+// where it does (an employer with one ticked already, or one tried, has its one); the same job at several of an
+// employer's places, the nearest one's alone
 function toRecommend() {
   const s = state.settings || {};
   const employerOf = (r) => String(r.company || "").trim().toLowerCase();
   const picked = new Set((state.listings || []).filter((r) => r.run || (selected.has(r.url) && selectable(r.url)))
     .map(employerOf));
   const rank = (r) => (r.fit || {}).rank ?? (r.fit || {}).score ?? 0;  // (the order what worked before gives)
+  const wanted = (r) => (s.troubleshoot || r.fit && r.fit.recommended) && !DONE.has(r.status) && !r.run && selectable(r.url)
+    && (s.handled_only ? r.handled : s.troubleshoot ? !r.handled : true);
+  // the same job at several places of one employer: the nearest that would be ticked, and none where one of them is
+  // ticked (and shown: nothing hidden counts), tried, under way or finished already (that job has its one, as an
+  // employer has while troubleshooting)
+  const stores = new Map();
+  (state.listings || []).filter((r) => r.same_job).forEach((r) => {
+    if (!stores.has(r.same_job.key)) stores.set(r.same_job.key, []);
+    stores.get(r.same_job.key).push(r);
+  });
+  const store = new Set();
+  stores.forEach((rows) => {
+    if (rows.some((r) => (selected.has(r.url) && selectable(r.url)) || r.run || DONE.has(r.status))) return;
+    const first = rows.sort((x, y) => x.same_job.place - y.same_job.place).find(wanted);
+    if (first) store.add(first.url);
+  });
   const urls = [];
   [...(state.listings || [])].sort((x, y) => rank(y) - rank(x)).forEach((r) => {
-    if (!((s.troubleshoot || r.fit && r.fit.recommended) && !DONE.has(r.status) && !r.run && selectable(r.url)
-          && (s.handled_only ? r.handled : s.troubleshoot ? !r.handled : true))) return;
+    if (!wanted(r)) return;
+    if (r.same_job && !store.has(r.url)) return;
     const employer = employerOf(r);
     if (selected.has(r.url) || (s.troubleshoot && employer && picked.has(employer))) return;
     picked.add(employer);

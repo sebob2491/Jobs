@@ -7291,3 +7291,35 @@ def test_stopping_the_desk_never_waits_on_a_watch_that_is_slow_to_end(srv, monke
                 await asyncio.wait_for(watch, 5)
 
     run(go())
+
+
+def test_the_state_marks_the_openings_of_one_job_at_several_stores_and_no_others(srv, job_apply_home):
+    """A chain's one job at each store: each row carries same_job (its place, nearest first, and where the nearest is);
+    a row alone has no such key at all. Home is Chandler, AZ (made up)."""
+    desk = Desk(srv)
+
+    def opening(i, company, title, location, score=80):
+        return {"company": company, "title": title, "url": f"https://careers.example.com/{i}", "location": location,
+                "posted": "", "ats": "workday", "fit": _fit(score)}
+
+    desk.listings = [opening(1, "Example Grocer", "Cashier - Tucson, AZ", "Tucson, AZ"),
+                     opening(2, "Example Grocer", "Cashier (Store #77)", "Mesa, AZ"),
+                     opening(3, "Example Grocer", "Cashier - Part Time", "Mesa, AZ"),
+                     opening(4, "Example Other", "Cashier", "Mesa, AZ")]
+    desk.applier.start = lambda: None
+    desk.search.update(status="done", at=time.time())
+    rows = {r["url"].rsplit("/", 1)[1]: r for r in desk.state()["listings"]}
+    assert "same_job" not in rows["3"] and "same_job" not in rows["4"]
+    assert rows["2"]["same_job"]["place"] == 0 and rows["1"]["same_job"]["place"] == 1
+    assert rows["1"]["same_job"] == {**rows["2"]["same_job"], "place": 1, "nearer": True}
+    assert rows["2"]["same_job"]["of"] == 2 and rows["2"]["same_job"]["nearest"] == rows["2"]["url"]
+    assert rows["2"]["same_job"]["where"] == "Mesa, AZ" and rows["2"]["same_job"]["nearer"] is False
+    # what the job system says of the hours counts too (the row doesn't carry it), and two openings at one place
+    # are two jobs
+    desk.listings = [{**opening(1, "Example Grocer", "Cashier", "Tucson, AZ"), "employment_type": "Part time"},
+                     {**opening(2, "Example Grocer", "Cashier", "Mesa, AZ"), "employment_type": "Full time"},
+                     {**opening(3, "Example Grocer", "Cashier", "Gilbert, AZ"), "employment_type": "Part time"},
+                     opening(4, "Example Fab", "Process Engineer", "Chandler, AZ"),
+                     opening(5, "Example Fab", "Process Engineer", "Chandler, AZ")]
+    rows = {r["url"].rsplit("/", 1)[1]: r for r in desk.state()["listings"]}
+    assert [n for n in "12345" if "same_job" in rows[n]] == ["1", "3"]

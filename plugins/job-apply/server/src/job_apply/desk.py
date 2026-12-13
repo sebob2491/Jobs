@@ -41,7 +41,7 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Redire
 from starlette.routing import Route
 
 from . import (autofill, config, datapack, employers, employment, history, letters, mailbox, outcomes, pay, phone,
-               places, profile_setup, report, similar, vault, window, workplace)
+               places, profile_setup, report, same_job, similar, vault, window, workplace)
 from . import learned as learned_buttons
 from .browser import _cookie_setting
 from .systems import SYSTEMS
@@ -2419,6 +2419,7 @@ class Desk:
             return first, (since is not None and first is not None and first > since and run is None
                            and (job is None or job.get("status") not in DONE))
 
+        kinds: dict[str, str] = {}  # (each opening's employment type words, for same_job)
         moved: list[int] = []  # (each row's points of order from what worked before: lean)
         for item, job in zip(self.listings, tracked_at):
             copy = next(copies) if job is None else None
@@ -2428,6 +2429,8 @@ class Desk:
             run = runs.get(jid) if jid is not None else None
             said = marks.mark(item["url"], job, also.get(jid, []) if jid is not None else ()) if marks else None
             first, new = news(item["url"], job, run)
+            kinds[item["url"]] = str(item.get("employment_type") or (item.get("posting") or {}).get("employment_type")
+                                     or (job or {}).get("employment_type") or "")
             rows.append({
                 "url": item["url"], "title": item.get("title"), "company": item.get("company"),
                 "location": item.get("location"), "posted": item.get("posted"),
@@ -2493,6 +2496,10 @@ class Desk:
                     for item in self.listings]
             rows[:opened] = [r for _, r in sorted(enumerate(rows[:opened]), key=lambda x: -(base[x[0]] + moved[x[0]]))]
             rows[opened:] = [r for _, r in sorted(enumerate(rows[opened:]), key=lambda x: -moved[opened + x[0]])]
+        # the openings of one employer that are the same job (a chain's, at each store): each says where it stands
+        by_url = {r["url"]: r for r in rows}
+        for url, said in same_job.group_openings(rows, kinds).items():
+            by_url[url]["same_job"] = said
         others = []
         for jid, run in runs.items():
             if jid not in seen:
