@@ -1,7 +1,7 @@
 # Phoenix-area employers that hire for hourly work: store associates, stockers, cashiers, coffee
 # and restaurant crews, and warehouse and distribution people. A person's own ~/.job-apply/companies.yaml
 # names this list (`lists: [phoenix-hourly]`) to search it; see templates/companies.example.yaml.
-# Same shape as data/companies.yaml. This holds the employers on Workday and on Phenom sites. Each careers
+# Same shape as data/companies.yaml. This holds the employers on Workday, Phenom and Oracle Recruiting sites. Each careers
 # site was read off the live pages in Dec 2026, and every entry was added only after its `search`
 # block was run through the plugin's own search (scripts/live_smoke.py --lists phoenix-hourly) from
 # a test machine and came back with postings, each with a title, a place and its text.
@@ -55,3 +55,15 @@ companies:
     az_sites: Phoenix, Glendale, Gilbert, Scottsdale, Tempe, Mesa, Peoria
     confidence: high          # live check, Dec 2026: Line Cook, Dishwasher, Host and Server Assistant openings in Phoenix, Glendale and Gilbert
     search: {phenom: {host: careers.becomearoadie.com, country: us, lang: en_us}}
+  - name: Safeway (Albertsons)
+    careers_url: https://eofd.fa.us6.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001
+    ats: oracle_hcm           # albertsonscompanies.com/careers redirects to this Oracle Recruiting site (Dec 2026)
+    az_sites: Tucson, Anthem, Surprise, Goodyear
+    confidence: high          # live check, Dec 2026: Cashier openings in Tucson, Anthem, Surprise and Goodyear
+    search: {oracle: {host: eofd.fa.us6.oraclecloud.com, site: CX_1001}}
+  - name: Marriott
+    careers_url: https://ejwl.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX
+    ats: oracle_hcm           # careers.marriott.com's "My Job Page" link is on this Oracle Recruiting site (Dec 2026)
+    az_sites: Phoenix, Scottsdale, Chandler
+    confidence: high          # live check, Dec 2026: Barista and Guest Service Representative openings in Phoenix and Chandler, a seasonal In-Room Dining Cashier in Scottsdale
+    search: {oracle: {host: ejwl.fa.us2.oraclecloud.com, site: CX}}
