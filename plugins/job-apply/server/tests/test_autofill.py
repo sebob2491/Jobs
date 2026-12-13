@@ -7546,3 +7546,59 @@ def test_a_yearly_common_answer_never_goes_in_an_hourly_box():
     assert _answer("What is your desired salary?", p) == "$85,000"  # (the profile's own salary, as before)
     p.data["answers"].insert(0, {"match": "desired hourly rate", "answer": "$19"})
     assert _answer("Desired hourly rate", p) == "$19"
+
+
+_MARRIOTT_EMAIL = ("Email Address - Do not use an email address that is used by other individuals to apply to a job "
+                   "at Marriott (e.g., family accounts).")
+
+
+@pytest.mark.parametrize("label,section", [
+    (_MARRIOTT_EMAIL, ""),
+    (_MARRIOTT_EMAIL, "Contact Information"),
+    ("Email Address - used for all communication regarding your application", ""),
+])
+def test_an_email_box_with_a_long_note_is_answered_from_the_profile(label, section):
+    """Marriott's Oracle form, live Dec 2026: "family accounts" in its note and its length kept the desk from the
+    person's own email."""
+    box = f(label, section=section, input_type="email", required=True)
+    ans = resolve_field(box, Profile(_ADULT))
+    assert ans is not None and (ans.value, ans.rule) == ("alex@example.com", "email")
+    assert autofill._profile_answers_contact(Profile(_ADULT), label, box, None) is True
+
+
+@pytest.mark.parametrize("label,section", [
+    ("Email Address - Emergency Contact", ""),
+    ("Reference Email Address - please provide a professional reference", ""),
+    ("Email - your manager's", ""),
+    ("Email (e.g., your supervisor's)", ""),
+    ("Email Address - of a family member we can reach", ""),
+    ("Email Address", "Emergency Contact"),
+    ("Email Address - Do not use a shared account", "References"),
+    ("Email Address - (e.g., family accounts)", "Emergency Contact"),
+    ("Email address of the person who referred you - optional", ""),
+])
+def test_an_email_box_with_a_long_note_about_someone_else_is_asked(label, section):
+    box = f(label, section=section, input_type="email")
+    assert resolve_field(box, Profile(_ADULT)) is None
+    assert autofill._profile_answers_contact(Profile(_ADULT), label, box, None) is not True
+
+
+def test_an_email_note_path_is_for_text_boxes_only():
+    assert resolve_field(f(_MARRIOTT_EMAIL, kind="select", options=["a@b.com"]), Profile(_ADULT)) is None
+
+
+@pytest.mark.parametrize("kind", ["text", "combobox"])
+def test_full_street_address_is_the_street(kind):
+    """Macy's Oracle form, live Dec 2026: "Full Street Address (ex: 123 Main Street) *", a lookup."""
+    box = f("Full Street Address (ex: 123 Main Street) *", kind=kind, section="Address Please enter your home address.")
+    ans = resolve_field(box, Profile(_ADULT))
+    assert ans is not None and (ans.value, ans.rule) == ("1 Main St", "address1")
+
+
+@pytest.mark.parametrize("label,section", [
+    ("Full Street Address", "Emergency Contact"),
+    ("Full Street Address of your current employer", ""),
+    ("Full Street Address - Reference 1", ""),
+])
+def test_full_street_address_of_someone_else_is_asked(label, section):
+    assert resolve_field(f(label, section=section), Profile(_ADULT)) is None
