@@ -145,7 +145,7 @@ soon, with the least answered that it needs:
    `search_area(titles=[...], places=[...], lists=[...])`: its `choices` name the lists and
    what each covers (`semiconductor-az`, Arizona's semiconductor employers, the default,
    who hire HR, finance and IT people too; `phoenix-metro`, large Phoenix-area employers
-   in many fields; `las-vegas`, Las Vegas-area employers that hire IT people). It keeps the places in
+   in many fields; `las-vegas`, Las Vegas-area employers that hire IT people; `phoenix-hourly`, Phoenix-area employers that hire for hourly work). It keeps the places in
    `preferences.locations`, the titles in `preferences.titles` (ranking follows them) and the
    lists in `~/.job-apply/companies.yaml`, whose `companies:` takes employers of their own
    (the shape of the plugin's `templates/companies.example.yaml`). They can change all three

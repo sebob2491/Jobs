@@ -48,7 +48,7 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `formseen.py`: hashes of the forms the desk got through at each employer (`formseen.json`), so a desk-side stop can say the
     form has changed since.
 - `data/companies.yaml` is the default employer list (`semiconductor-az`), and
-  `data/lists/*.yaml` holds the others (`phoenix-metro`, `las-vegas`). A person's own
+  `data/lists/*.yaml` holds the others (`phoenix-metro`, `las-vegas`, `phoenix-hourly`). A person's own
   `~/.job-apply/companies.yaml` names lists under `lists:`.
 - `data/places.yaml`: hand-entered town centres (latitude, longitude) for "Within N miles"; no geocoding. They win
   over `data/us_places.csv`, the Census Bureau's places for the whole US (built by `server/scripts/build_places.py`,
@@ -117,7 +117,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
 - Live checks against real employer sites: `uv run python scripts/live_smoke.py`.
   - Add `--pipeline --fake-passwords --parallel 4` to drive the Job Desk pipeline. The full run takes about 6 minutes.
   - Add `--lists phoenix-metro` to check another list, and `--role hr` (or `--role finance`) to look
-    for HR (or finance) jobs as an applicant with that background (the default is technician jobs).
+    for HR (or finance) jobs, or `--role retail` for store jobs, as an applicant with that background (the default is
+    technician jobs).
   - Add `--profile-shape awkward` (with `--pipeline`; never `--test-identity` or `--fixtures`) to apply with the fake
     profile in an awkward shape (`live_profile.awkward`: its job with no end date, two coursework entries at one school
     with `degree: ""`, a GED, a second phone). The nightly runs it on Sundays as the `awkward` check (artifact

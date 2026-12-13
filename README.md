@@ -44,7 +44,8 @@ each, such as "Las Vegas, NV") and which of the plugin's employer lists to searc
 - `phoenix-metro`, large Phoenix-area employers in health care, education, finance,
   utilities, aerospace, retail and staffing;
 - `las-vegas`, Las Vegas-area employers that hire IT people: casinos' corporate IT, gaming
-  technology, data centers, public agencies and IT staffing firms.
+  technology, data centers, public agencies and IT staffing firms;
+- `phoenix-hourly`, Phoenix-area employers that hire for hourly work: stores and warehouses to start with.
 
 The places go in `profile.yaml` (`preferences.locations`) and the lists in
 `~/.job-apply/companies.yaml`, where you can add employers of your own under

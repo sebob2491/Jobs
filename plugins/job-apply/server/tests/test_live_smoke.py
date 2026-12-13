@@ -54,6 +54,7 @@ def test_every_lists_role_is_a_role_and_finance_stays_paused():
     for role in li.LIST_ROLES.values():
         assert f'    "{role}": {{' in text, role
     assert "finance" not in li.LIST_ROLES.values() and li.LIST_ROLES["las-vegas"] == "it"
+    assert li.LIST_ROLES["phoenix-hourly"] == "retail"
 
 
 def test_the_it_role_is_a_coherent_las_vegas_help_desk_and_sysadmin_applicant():
@@ -87,7 +88,8 @@ def test_the_it_role_is_a_coherent_las_vegas_help_desk_and_sysadmin_applicant():
     assert "Las Vegas, NV" in it["resume"] and "not a real applicant" in it["resume"]
     # what its review pages should show (the values audit's), and the other roles' employers never on them
     assert {w["company"] for w in it["values"]["work"]} == {j["company"] for j in jobs}
-    assert set(it["values"]["others"]) == others
+    retail = {j["company"] for j in got["retail/plain"]["profile"]["work_history"]}
+    assert set(it["values"]["others"]) == others | retail
     for r in ("technician", "hr"):
         assert not {j["company"] for j in jobs} & {w["company"] for w in got[f"{r}/plain"]["values"]["work"]}
     # the awkward shape of it too (Sundays'): its current job with no end date, coursework, no degree claimed
@@ -98,6 +100,63 @@ def test_the_it_role_is_a_coherent_las_vegas_help_desk_and_sysadmin_applicant():
     # the other roles keep the plain profile's Arizona address
     assert got["hr/plain"]["profile"]["personal"]["address"]["state"] == "AZ"
     assert yaml.safe_dump(profile)  # (as the run writes it)
+
+
+def test_the_retail_role_is_a_coherent_hourly_store_applicant_with_the_hourly_answers():
+    """--role retail (the Phoenix hourly list's, live_identity.LIST_ROLES): cashier, stocker, sales and warehouse jobs,
+    searched in Arizona; an applicant with a high school diploma and no college, a cashier's job and then a stocker's
+    at made-up employers no other role uses, and the hourly answers a store's form asks: pay, hours, transportation
+    and the days and times, each read by the desk's own rules from the role's profile."""
+    from job_apply.autofill import resolve_field
+    from job_apply.config import Profile
+    got = _roles()
+    assert "retail" in got["roles"] and li.LIST_ROLES["phoenix-hourly"] == "retail"
+    role = got["retail/plain"]
+    assert role["state"] == "AZ"
+    for word in ("cashier", "stocker", "sales associate", "warehouse associate"):
+        assert word in role["query_az"]
+    profile = role["profile"]
+    assert profile["personal"]["first_name"] == "Testy" and profile["personal"]["email"].endswith("@example.com")
+    assert re.fullmatch(r"\d{3}-555-01\d\d", profile["personal"]["phone"]), profile["personal"]["phone"]
+    jobs = profile["work_history"]
+    assert [j["title"] for j in jobs] == ["Stocker", "Cashier"]
+    assert all(j["company"].startswith("Example ") and j["description"] for j in jobs)
+    assert jobs[0]["end"] == "present" and jobs[1]["end"] < jobs[0]["start"]
+    others = {j["company"] for r in ("technician", "hr", "finance", "it")
+              for j in got[f"{r}/plain"]["profile"]["work_history"]}
+    assert not others & {j["company"] for j in jobs}
+    # a high school diploma and nothing past it: no degree of college level, no coursework
+    assert profile["education"] == {"highest_degree": "High School Diploma",
+                                    "degrees_earned": [{"level": "high_school"}]}
+    assert [s["degree"] for s in profile["education_history"]] == ["High School Diploma"]
+    assert "Cashier, Example Market" in role["resume"] and "not a real applicant" in role["resume"]
+    assert {w["company"] for w in role["values"]["work"]} == {j["company"] for j in jobs}
+    assert set(role["values"]["others"]) == others
+    assert role["values"]["levels"] == ["high_school"]
+    # the hourly answers, read as the desk reads them
+    p = Profile(profile)
+    prefs = profile["preferences"]
+    assert prefs["transportation"] is True and prefs["desired_hourly"] and prefs["hours_per_week"]
+    assert all(set(times) == {"morning", "afternoon", "evening"} for times in prefs["availability"].values())
+    assert len(prefs["availability"]) == 7  # (every day, no overnight)
+
+    def answer(label, kind="text", **kw):
+        got_ = resolve_field({"id": "1", "label": label, "kind": kind, "value": "", **kw}, p)
+        return got_ and (got_.value, got_.rule)
+
+    assert answer("Desired hourly rate") == (prefs["desired_hourly"], "hourly_pay")
+    assert answer("How many hours per week are you available to work?")[0] == prefs["hours_per_week"]
+    assert answer("Do you have reliable transportation to and from work?", "radio_group",
+                  options=["Yes", "No"]) == ("Yes", "transportation")
+    yes_no = {"options": ["Yes", "No"]}
+    assert answer("Are you available to work Saturdays?", "radio_group", **yes_no) == ("Yes", "availability")
+    assert answer("Are you available to work overnight?", "radio_group", **yes_no) != ("Yes", "availability")
+    # the awkward shape of it too (Sundays'): a GED, coursework with no degree, and the hourly answers kept
+    awkward = got["retail/awkward"]["profile"]
+    assert awkward["education"]["degrees_earned"] == [{"level": "ged"}]
+    assert {s["degree"] for s in awkward["education_history"]} == {""}
+    assert awkward["preferences"]["desired_hourly"] == prefs["desired_hourly"]
+    assert yaml.safe_dump(profile)
 
 
 RUN_FAKE = """

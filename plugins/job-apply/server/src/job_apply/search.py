@@ -282,7 +282,8 @@ def _with_lists(own: list[dict[str, Any]], paths: list[Path]) -> list[dict[str, 
 # The plugin's lists by what they cover, for the Job Desk's "What and where" (a list without one shows its name)
 LIST_LABELS = {"semiconductor-az": "Arizona chip makers and their suppliers",
                "phoenix-metro": "Large Phoenix-area employers (health care, finance, government, staffing...)",
-               "las-vegas": "Las Vegas-area employers that hire IT people (casinos, gaming tech, data centers...)"}
+               "las-vegas": "Las Vegas-area employers that hire IT people (casinos, gaming tech, data centers...)",
+               "phoenix-hourly": "Phoenix-area employers that hire for hourly work (stores, warehouses...)"}
 # What the desk's What and where to search window offers with one click (anything else is typed): the places the
 # plugin's lists cover, and job titles by the kind of work they're for
 PLACE_IDEAS = ["Phoenix, AZ", "Las Vegas, NV", "Remote"]

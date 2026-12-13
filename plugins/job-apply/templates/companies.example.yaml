@@ -8,6 +8,7 @@
 #                     utilities, aerospace, retail, staffing firms
 #   las-vegas         Las Vegas-area employers that hire IT people: casino resorts' corporate IT,
 #                     gaming technology, data centers, public agencies, IT staffing, defense contractors
+#   phoenix-hourly    Phoenix-area employers that hire for hourly work: stores and warehouses to start with
 lists: [phoenix-metro, semiconductor-az]
 
 # companies: employers of your own, in the same shape as the plugin's

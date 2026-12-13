@@ -311,8 +311,10 @@ def drop_images(folder: Path) -> int:
 
 
 # --everywhere: each list's employers with the role their jobs are looked for in (finance is paused; the Las Vegas
-# list is IT jobs only). The nightly's accounts and search checks cover these lists, and no others
-LIST_ROLES = {"semiconductor-az": "technician", "phoenix-metro": "hr", "las-vegas": "it"}
+# list is IT jobs only, the Phoenix hourly list's are store jobs). The nightly's accounts and search checks cover
+# these lists, and no others
+LIST_ROLES = {"semiconductor-az": "technician", "phoenix-metro": "hr", "las-vegas": "it",
+              "phoenix-hourly": "retail"}
 # Job systems whose emailed link names the employer's own site, so the desk tells one employer's mail from
 # another's (pipeline.own_link): their employers may wait on mail at the same time. Every other system's
 # employers wait one after another (one inbox; a code from the same sender is anyone's)

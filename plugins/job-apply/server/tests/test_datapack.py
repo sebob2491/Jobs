@@ -1013,7 +1013,7 @@ def test_a_pack_with_new_lists_and_employers_is_used_and_the_shipped_lists_stay(
     tucson = {**GOOD, "name": "Tucson Example Board"}
     install(_of({"companies.yaml": _dump(semiconductor), "lists/tucson.yaml": _dump({"companies": [tucson]})}))
     lists = search.employer_lists()
-    assert list(lists) == ["semiconductor-az", "las-vegas", "phoenix-metro", "tucson"]
+    assert list(lists) == ["semiconductor-az", "las-vegas", "phoenix-hourly", "phoenix-metro", "tucson"]
     folder = datapack.folder() / "2026.1203.153012"
     assert lists["semiconductor-az"] == folder / "companies.yaml"
     assert lists["tucson"] == folder / "lists" / "tucson.yaml"
@@ -1023,6 +1023,7 @@ def test_a_pack_with_new_lists_and_employers_is_used_and_the_shipped_lists_stay(
     assert search.load_companies()[-1]["name"] == "Example Chip Works"
     assert search.employer_lists(shipped=True) == {
         "semiconductor-az": DATA / "companies.yaml", "las-vegas": DATA / "lists" / "las-vegas.yaml",
+        "phoenix-hourly": DATA / "lists" / "phoenix-hourly.yaml",
         "phoenix-metro": DATA / "lists" / "phoenix-metro.yaml"}
     own = {"lists": ["tucson"], "companies": [{"name": "My Own Employer", "careers_url": "https://example.com/jobs"}]}
     (config.home() / "companies.yaml").write_text(yaml.safe_dump(own), encoding="utf-8")
@@ -1817,7 +1818,8 @@ def test_the_live_check_reads_only_the_shipped_lists(job_apply_home, monkeypatch
     assert "tucson" in search.employer_lists()
     monkeypatch.setenv("JOB_APPLY_NEVER_SUBMIT", "1")
     lists = search.employer_lists()
-    assert list(lists) == ["semiconductor-az", "las-vegas", "phoenix-metro"] and config.pack_lists() == {}
+    assert list(lists) == ["semiconductor-az", "las-vegas", "phoenix-hourly", "phoenix-metro"]
+    assert config.pack_lists() == {}
     assert all(p.is_relative_to(config.PLUGIN_ROOT) for p in lists.values()), lists
     assert "examplewood" not in places.known()
     assert len(search.load_companies()) == len(_shipped_yaml("companies.yaml")["companies"])

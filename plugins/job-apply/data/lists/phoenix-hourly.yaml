@@ -1,0 +1,33 @@
+# Phoenix-area employers that hire for hourly work: store associates, stockers, cashiers and
+# warehouse and distribution people. A person's own ~/.job-apply/companies.yaml
+# names this list (`lists: [phoenix-hourly]`) to search it; see templates/companies.example.yaml.
+# Same shape as data/companies.yaml. This first part holds the employers on Workday. Each careers
+# site was read off the live pages in Dec 2026, and every entry was added only after its `search`
+# block was run through the plugin's own search (scripts/live_smoke.py --lists phoenix-hourly) from
+# a test machine and came back with postings, each with a title, a place and its text.
+
+companies:
+  - name: Lowe's
+    careers_url: https://talent.lowes.com/us/en
+    ats: workday              # talent.lowes.com's Apply goes to this Workday site (live check, Dec 2026)
+    az_sites: Goodyear, Scottsdale, Tempe, Phoenix
+    confidence: high          # live check, Dec 2026: Head Cashier (full and part time) openings in Goodyear, Scottsdale and Tempe
+    search: {workday: https://lowes.wd5.myworkdayjobs.com/LWS_External_CS}
+  - name: TJX (TJ Maxx, Marshalls, HomeGoods)
+    careers_url: https://wd1.myworkdaysite.com/recruiting/tjx/TJX_EXTERNAL
+    ats: workday              # (live check, Dec 2026)
+    az_sites: Gilbert, Phoenix
+    confidence: high          # live check, Dec 2026: Assistant Store Manager in Gilbert, Maintenance Mechanic in Phoenix
+    search: {workday: https://wd1.myworkdaysite.com/recruiting/tjx/TJX_EXTERNAL}
+  - name: Petco
+    careers_url: https://petco.wd504.myworkdayjobs.com/External
+    ats: workday              # careers.petco.com links to this Workday site (live check, Dec 2026)
+    az_sites: Gilbert, Maricopa
+    confidence: medium        # live check, Dec 2026: Associate Veterinarian in Gilbert and Maricopa, remote Arizona roles; no hourly store jobs that day
+    search: {workday: https://petco.wd504.myworkdayjobs.com/External}
+  - name: Goodwill of Central and Northern Arizona
+    careers_url: https://goodwillaz.wd1.myworkdayjobs.com/GoodwillAZ
+    ats: workday              # (live check, Dec 2026)
+    az_sites: Phoenix, Peoria
+    confidence: medium        # live check, Dec 2026: two openings in the Phoenix area (Field Service Technician I, Asset Protection and Safety Coordinator)
+    search: {workday: https://goodwillaz.wd1.myworkdayjobs.com/GoodwillAZ}
