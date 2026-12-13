@@ -3291,7 +3291,7 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
      _masked_phone, None, {"text"}),
     ("address2", r"address line 2|^address 2|apartment|suite|^apt|^unit", _p("personal.address.line2"), 45, None),
     # ("Full Street Address (ex: 123 Main Street)": Macy's, live Dec 2026)
-    ("address1", r"address line 1|^address 1|^street|^full street address|^(home |mailing |street )?address$",
+    ("address1", r"address line 1|^address 1|^street|^full street address( ex .*)?$|^(home |mailing |street )?address$",
      _p("personal.address.line1"), 45, None),
     # (not a city of birth, a hometown, or where a passport or license was issued: the review of Oct 15)
     ("city", r"^(?!.*\b(birth|born|hometown|home town|issu\w*|passport|licen[cs]e)\b).*?(?:^city|\btown|location city|"
@@ -3758,33 +3758,48 @@ def anothers_section(section: Any) -> bool:
                 or _OTHERS_BLOCK.search(said))
 
 
-# A narrow note that an email box's label makes about the account being the person's alone: only these phrases are
-# taken out before the rest of its label is read for another person's words (Marriott's, live Dec 2026: "Email Address -
-# Do not use an email address that is used by other individuals to apply to a job at Marriott (e.g., family accounts).")
-_SHARED_ACCOUNT_NOTE = re.compile(
-    r"\bused by (?:other|another) (?:individuals?|persons?|people|applicants?|candidates?)\b|"
-    r"\b(?:you )?share(?:d)? with (?:others|other people|another person|family(?: members?)?)\b|"
-    r"\bshared (?:e ?mail|account)s?\b|\bfamily accounts?\b")
-_BARE_EMAIL = re.compile(r"(your )?(personal )?e ?mail( address)?")
+# What the note after an email box's own name may say for the box still to be the person's own address's, past the
+# email rule's length limit: that the address isn't to be one shared with others (Marriott's, live Dec 2026: "Email
+# Address - Do not use an email address that is used by other individuals to apply to a job at Marriott (e.g., family
+# accounts)."), or that it is where the employer writes about the application. The note is read whole, against these
+# wordings alone, never for a list of refused words: "- of a friend who can vouch for you", "- alternate address we may
+# use", "- sign me up for job alerts" each went past such a list (the review of 0.4.53), and each stays asked.
+_SHARED_ADDRESS = (r"(?:used by (?:other|another) (?:individuals?|persons?|people|applicants?|candidates?)|"
+                   r"(?:that )?you share with (?:others|other people|another person|family(?: members?)?)|"
+                   r"shared with (?:others|other people)|family accounts?|shared (?:e ?mail|account)s?)")
+_SHARED_ACCOUNT_NOTE = re.compile(rf"\b{_SHARED_ADDRESS}\b")
+_OWN_EMAIL_NOTE = re.compile(
+    rf"(?:please )?do not use an? (?:e ?mail(?: address)?|address)(?: that is| which is)? {_SHARED_ADDRESS}"
+    rf"(?: to apply(?: to (?:a job|jobs))?(?: (?:at|with) \w+(?: \w+){{0,3}}?)?)?(?: e g {_SHARED_ADDRESS})?|"
+    r"(?:this (?:is|will be) )?used for (?:all )?(?:communications?|correspondence)"
+    r"(?: (?:regarding|about) (?:your|this) (?:job )?application)?")
+_BARE_EMAIL = re.compile(r"(?:confirm |re ?enter |re ?type |verify )?(?:your )?e ?mail(?: address)?")
+# A section that is someone else's by words the older checks leave ("Friend's details", "Co-applicant", "Contact 2",
+# "Recruiter", "Father's information": the same review): the long-note path stays out of each
+_NOT_THEIR_OWN_SECTION = re.compile(
+    r"\b(?:friend|co ?applicant|contact \d+|recruiter|agency|agent|secondary|alternate|other contact|mother|father|"
+    r"parent|guardian|partner|sponsor|representative|colleague|co ?worker)s?\b")
 
 
 def _plain_email_box(label: str, section: Any, kind: str) -> bool:
-    """Is this a text box for the person's own email whose label's head, before its first dash, bracket, colon, comma
-    or semicolon, is the bare word, though a long note follows it (Marriott's, live Dec 2026)? Its note may say the
-    address is not to be shared (_SHARED_ACCOUNT_NOTE) and nothing about another person; its section is no one
-    else's. The email rule answers it past its length limit and past the words of someone else the note carried."""
+    """Is this a text box for the person's own email whose label, after its name (the part before its first dash,
+    bracket, colon, comma or semicolon: "Email Address", "Confirm Email Address"), carries a note that only says the
+    address is to be the person's alone, or what it's used for (_OWN_EMAIL_NOTE, the whole note: Marriott's, live
+    Dec 2026)? Its section is no one else's, and the employer the note names is no other party. The email rule
+    answers it past its length limit and past the note's "family" or "other individuals"; every other note is as
+    before (a short one the email rule's own, a long one asked)."""
     if kind != "text":
         return False
     head, *rest = re.split(r"\s+[-\u2013\u2014]\s+|[(:,;]", clean_label(label), maxsplit=1)
-    head = norm(head)
-    if not _BARE_EMAIL.fullmatch(head) or len(head) > 45:
+    note = norm(rest[0]) if rest else ""
+    if not _BARE_EMAIL.fullmatch(norm(head)) or not _OWN_EMAIL_NOTE.fullmatch(note):
         return False
     said = norm(section)
     if _SOMEONE_ELSE.search(said) or _OTHER_PARTY_SECTION.search(said) or _ROLE_SECTION.search(said) \
-            or anothers_section(section):
+            or _NOT_THEIR_OWN_SECTION.search(said) or anothers_section(section):
         return False
-    tail = _SHARED_ACCOUNT_NOTE.sub(" ", norm(rest[0]) if rest else "")
-    return not (_SOMEONE_ELSE.search(tail) or _ROLE_PARTY.search(tail) or _OTHER_PARTY_LABEL.search(tail))
+    named = _SHARED_ACCOUNT_NOTE.sub(" ", note)  # (what's left names the employer: "at Marriott", no other party)
+    return not (_SOMEONE_ELSE.search(named) or _ROLE_PARTY.search(named) or _OTHER_PARTY_LABEL.search(named))
 
 
 # (contact rules whose answer is a place or a kind picked from a list, "Region", "Country", "Phone Type": a remembered
@@ -3810,9 +3825,9 @@ def _profile_answers_contact(prof: Profile, label: str, field: dict | None, job:
     for name, pattern, getter, max_len, kinds in RULES:
         if plain_email and name != "email":
             continue  # (a long note's email box is the email rule's alone)
-        if (max_len is not None and len(said) > max_len and not plain_email) \
-                or (kinds is not None and kind not in kinds) or not re.search(pattern, said):
-            continue
+        if not plain_email and (max_len is not None and len(said) > max_len or not re.search(pattern, said)) \
+                or (kinds is not None and kind not in kinds):
+            continue  # (a long note's email box: _plain_email_box has read its name and its note)
         if name not in _CONTACT_RULES or name in _PLACE_CHOICE_RULES:
             return None  # (the question is another rule's, or a place picked from a list: "Region" is the person's)
         value = getter(prof, job or {}, label) if _reads_question(getter) else getter(prof, job or {})  # type: ignore[call-arg]  # these take the question too
@@ -4974,9 +4989,8 @@ def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, r
     plain_email = _plain_email_box(asked, field.get("section"), kind)
     for name, pattern, getter, max_len, kinds in ([own] if own else RULES):
         if name == "email" and plain_email:
-            # (a bare "Email Address" with a long note after it: past the length limit and the note's words)
-            if not re.search(pattern, label):
-                continue
+            # (a bare "Email Address" with a note that it's to be the person's alone: past the length limit and the
+            # note's words; its name and its note are _plain_email_box's to read)
             value = getter(prof, job)
             return (True, None) if value in (None, "") else (False, Answer(value, name))
         if someone_else and (name in _CONTACT_RULES or name == "employee_id"):

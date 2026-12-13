@@ -59,7 +59,7 @@ import math
 import re
 import time
 import unicodedata
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncIterator, Collection, Iterator
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -2656,12 +2656,25 @@ async def _reader(read: Callable[[str], Awaitable[str]] | None) -> AsyncIterator
         yield lambda url: read_page(url, client)
 
 
+@contextlib.contextmanager
+def places_read_once() -> Iterator[None]:
+    """While this is open, the postings read for their place are remembered (_PLACES_READ), so each is requested
+    once whatever the wording that finds it again. search_companies opens its own; the search tool opens this
+    around the wordings it runs in the browser for one employer, which search_companies hands back unrun."""
+    token = _PLACES_READ.set({})
+    try:
+        yield
+    finally:
+        _PLACES_READ.reset(token)
+
+
 async def rmk_places(listings: list[Listing], read: Callable[[str], Awaitable[str]] | None = None) -> None:
     """Fill in the place of each listing that has none from its posting, whose header names
     the city and state ("Field Service Engineer · Service · Phoenix AZ · United States").
-    Within a search_companies run a posting is requested once, whatever the wording that finds
-    it again: one that showed no place, or couldn't be read, isn't tried again (live, Dec 2026:
-    83 requests for one employer's few postings). One past the cap, never tried, still is."""
+    Within one employer's search (places_read_once) a posting is requested once, whatever the
+    wording that finds it again: one that showed no place, or couldn't be read, isn't tried again
+    (live, Dec 2026: 83 requests for one employer's few postings). One past the cap, never tried,
+    still is."""
     sem = asyncio.Semaphore(4)
     tried = _PLACES_READ.get()  # tried for an earlier wording of this search, if any (else: not known)
     todo = [x for x in listings if not x.location and (tried is None or _RMK_TRIED + x.url not in tried)]

@@ -1320,6 +1320,33 @@ def test_edwards_postings_without_a_state_are_read_for_their_place():
     assert len(reads) == 6  # only the two still unknown are tried again
 
 
+def test_the_search_tool_reads_a_successfactors_posting_once_whatever_the_wording(srv, monkeypatch):
+    """The review of 0.4.53: the search tool runs this search in the browser itself, after search_companies has
+    ended, so what was read for one wording must be remembered there (places_read_once), not only inside a
+    search_companies run. Two wordings find the same three postings; none shows a place, one can't be read."""
+    jobs = [(1, "Field Service Engineer"), (2, "Customer Service Engineer"), (3, "Service Engineer II")]
+    reads = []
+
+    async def fake_capture(url, url_part, timeout=25000, want=None, rewrite=None, rewrite_url=None):
+        rewrite(json.loads(json.dumps(RMK_PAGE_BODY)))
+        return {"totalJobs": len(jobs), "jobSearchResult": [rmk_job(i, t, t.replace(" ", "-")) for i, t in jobs]}
+
+    async def read_page(url, client=None):
+        reads.append(url)
+        if "/3-" in url:
+            raise httpx.ConnectError("unreachable")
+        return edwards_posting("Field Service Engineer", "Service", "United States", "On-Site")  # no city
+
+    monkeypatch.setattr(srv.browser, "capture_json", fake_capture)
+    monkeypatch.setattr(search_module, "read_page", read_page)
+    monkeypatch.setattr(srv, "load_companies", lambda: [
+        {"name": "Example Vacuum", "search": {"rmk": {"url": "https://jobs.example.com/search/?q="}}}])
+    out = asyncio.run(srv.search_company_jobs("field service | service engineer", companies=["Example Vacuum"]))
+    assert len(out["results"]) == 3 and "needs_browser" not in out
+    assert sorted(reads) == sorted(set(reads)) and len(reads) == 3, reads
+    assert search_module._PLACES_READ.get() is None  # (forgotten once the employer's search ends)
+
+
 def _rmk_wordings(jobs, reads, read_of, *, tracked):
     """Two wordings of one search finding `jobs` (id, title) again: (the listings, the reads made)."""
     import job_apply.search as search_mod
