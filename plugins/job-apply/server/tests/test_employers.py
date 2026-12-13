@@ -30,7 +30,7 @@ KNOWN_OWN_PAGE = [
     "Mission Support and Test Services (NNSS)", "Booz Allen Hamilton", "Mayo Clinic", "Charles Schwab", "USAA",
     "Capital One", "Vanguard", "Bank of America", "U.S. Bank", "Robert Half", "Grant Thornton", "BDO",
     "CliftonLarsonAllen (CLA)", "Baker Tilly", "Boeing", "GoDaddy", "Carvana", "Axon", "Republic Services", "U-Haul",
-    "Circle K", "Taylor Morrison",
+    "Circle K", "Taylor Morrison", "Lowe's",
 ]
 KNOWN_DIFFERENT.update({name: OWN for name in KNOWN_OWN_PAGE})
 
@@ -67,8 +67,8 @@ def test_each_shipped_entrys_link_gives_its_search():
             assert entry["name"] not in KNOWN_DIFFERENT, f"{entry['name']} now matches: take it off KNOWN_DIFFERENT"
         else:
             assert entry["name"] in KNOWN_DIFFERENT, f"{entry['name']}'s link gives a different search"
-    assert (reproduced, total) == (46, 89)
-    assert len(KNOWN_DIFFERENT) == 43
+    assert (reproduced, total) == (49, 93)
+    assert len(KNOWN_DIFFERENT) == 44
 
 
 def job_link(entry, kind, cfg):
@@ -98,7 +98,7 @@ def test_each_shipped_entrys_job_link_gives_its_search():
             assert d.kind == kind and not d.guessed, (entry["name"], link)
             assert same(kind, d.cfg, cfg) if kind == "workday" else d.cfg == cfg, (entry["name"], link, d.cfg)
         count += 1
-    assert count == 89
+    assert count == 93
 
 
 @pytest.mark.parametrize("link, why", [
