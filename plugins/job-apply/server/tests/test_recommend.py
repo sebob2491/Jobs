@@ -1232,6 +1232,13 @@ def test_a_kind_of_hourly_work_never_counts_for_other_work(kind, title):
     ("care", "Dietary Aid", "Dietary Aide"), ("office", "Admin Assistant", "Administrative Assistant"),
     ("office", "Data Entry Specialist", "Data Entry Specialist"),
     ("office", "Data Entry - Remote", "Data Entry Clerk"),
+    # a driver's word that leaves the job what it is: a forklift's, and a licence the job asks for (the review of
+    # 0.4.54, whose first cut of the refuse-truck rule dropped these)
+    ("warehouse", "Material Handler Forklift Driver", "Material Handler"),
+    ("warehouse", "Warehouse Associate Forklift Driver", "Warehouse Associate"),
+    ("warehouse", "Loader Fork Lift Driver", "Loader"),
+    ("care", "Caregiver with Driver's License", "Caregiver"),
+    ("care", "In-Home Caregiver with Valid Driver License", "Caregiver"),
 ])
 def test_a_kinds_title_still_matches_its_own_postings(kind, title, hit):
     """The job itself, however the posting dresses it: part time, a level, a shift, a store's number, a second job

@@ -6273,15 +6273,23 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         run.page = srv.browser.current_tab or run.page
         if _fingerprint(clicked) == looked and await self._new_tab_soon(run, NEW_TAB_WAIT):
             return _Then.AGAIN  # asml.com's Apply Now opens Workday in a new tab a moment after the click
+        said = set(lap.data.get("errors") or [])  # what the page said before the press
         if (_fingerprint(clicked) == looked and lap.key not in ps.email_waited
                 and _may_email(run, lap.data, lap.kind, lap.view, lap.finish)):
             # Oracle's email step, live Dec 2026: Next drew its "Enter verification code" boxes several seconds late,
             # and the desk, seeing the page as it was, pressed Next again: a second code asked for, and "Something went
             # wrong. Try again later." Given time to answer once (a step) before the press is made again; the site's
             # own "try again later" or a step drawn is looked at as after any press that moved, and where nothing at all
-            # changed (a click the site lost) the press is made again as before
+            # changed (a click the site lost) the press is made again as before. Never where the press has an answer
+            # already, an error the site drew at once (Eightfold's "We don't recognize this email": the review's, a
+            # 20 s wait on what was said), nor past one it draws or a CAPTCHA it shows meanwhile: those are a stall's,
+            # looked at as they always were (_after_a_stall). The step's first such press only: the press made again
+            # after an error is never waited on
             ps.email_waited.add(lap.key)
-            if await self._wait_for_email_step(looked, EMAIL_STEP_WAIT):
+            if (not set(clicked.get("errors") or []) - said
+                    and await self._wait_for_email_step(looked, said, EMAIL_STEP_WAIT)):
+                _note_shape(run, lap.data)
+                ps.stalls = ps.stalled_in_a_row = 0
                 return _Then.AGAIN
         if _fingerprint(clicked) == looked:
             then = await self._after_a_stall(run, ps, lap.data, lap.kind, lap.key, looked, clicked)
@@ -7305,14 +7313,25 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
 
         return await self._until(seconds, 1, gone_on)
 
-    async def _wait_for_email_step(self, looked: tuple[Any, ...], seconds: float) -> bool:
+    async def _wait_for_email_step(self, looked: tuple[Any, ...], said: set[str], seconds: float) -> bool:
         """Wait for a step that may email, just pressed, to answer: its page other than `looked` (a code step drawn in
-        place) or the site saying to try again later. True once either shows."""
-        async def answered() -> bool:
-            data, _ = await self._look(text=False)
-            return _fingerprint(data) != looked or _try_later(data) is not None
+        place) or the site saying to try again later. True once either shows. The wait ends, False, on an error the
+        page didn't show before the press (`said`) or a CAPTCHA: the press is a stall then, and they're its to read."""
+        moved = False
 
-        return await self._until(seconds, 0.5, answered)
+        async def answered() -> bool:
+            nonlocal moved
+            data, _ = await self._look(text=False)
+            if _try_later(data) is not None:
+                moved = True
+            elif data.get("challenge") or set(data.get("errors") or []) - said:
+                return True
+            else:
+                moved = _fingerprint(data) != looked
+            return moved
+
+        await self._until(seconds, 0.5, answered)
+        return moved
 
     async def _wait_for_change(self, before: dict[str, Any], seconds: float) -> bool:
         """Wait for the page to be other than `before` (its address, headings or boxes). True once it is."""

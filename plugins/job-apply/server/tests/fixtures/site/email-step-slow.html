@@ -6,7 +6,9 @@
      are counted for the browser (localStorage's nexts: each asks for another code). With ?late=N the code step
      ("verification code was sent", six digit boxes, VERIFY) is drawn in place, with no page load, N seconds after the
      first NEXT; a second NEXT before that says "Something went wrong. Try again later.". With ?never the first NEXT
-     does nothing at all (a click the site lost) and the second one draws the code step. Made-up site. -->
+     does nothing at all (a click the site lost) and the second one draws the code step. With ?refused=N each NEXT
+     draws "We could not send a code to this address." N seconds after it (0: at once), and nothing else changes.
+     Made-up site. -->
 <div id="page"></div>
 <script>
   const q = new URLSearchParams(location.search);
@@ -35,7 +37,13 @@
       e.preventDefault();
       const n = Number(localStorage.getItem('nexts') || 0) + 1;
       localStorage.setItem('nexts', String(n));
-      if (q.has('never')) {
+      if (q.has('refused')) {
+        const refuse = () => {
+          if (!document.getElementById('refused')) page.insertAdjacentHTML('beforeend',
+            '<div id="refused" role="alert">We could not send a code to this address.</div>');
+        };
+        if (Number(q.get('refused'))) setTimeout(refuse, Number(q.get('refused')) * 1000); else refuse();
+      } else if (q.has('never')) {
         if (n >= 2) codeStep();
       } else if (n === 1) {
         setTimeout(codeStep, Number(q.get('late') || 3) * 1000);

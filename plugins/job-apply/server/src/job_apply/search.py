@@ -724,13 +724,17 @@ _OTHER_ROLE = frozenset(
     "superintendent professor attorney counsel paralegal physician nurse therapist pharmacist consultant accountant "
     "auditor recruiter designer president executive chief principal vp".split())
 # after the title's own last word, a word that makes the part another job ("Server Technician", "Security Officer
-# Program Specialist", "Cherry Picker Operator", "Custodian of Records", "Assistant to the Director", and a city's
-# "Packer Truck Driver", who drives a refuse truck). Anything else may follow: the kind of place, a town, the pay,
-# "Needed"
+# Program Specialist", "Cherry Picker Operator", "Custodian of Records", "Assistant to the Director"). Anything else
+# may follow: the kind of place, a town, the pay, "Needed"
 _JOB_AFTER = _OTHER_ROLE | frozenset(
     "technician specialist operator representative coordinator instructor teacher trainer mechanic installer agent "
     "officer banker pilot provider editor writer buyer planner estimator inspector advisor adviser broker trader "
-    "underwriter adjuster admin sales marketing software hardware systems driver of to".split())
+    "underwriter adjuster admin sales marketing software hardware systems of to".split())
+# ... and "driver", which makes it a driver's job (a city's "Packer Truck Driver" drives a refuse truck, its "Loader
+# Driver" a loader), but for what a warehouse's own people drive, and a licence the job asks for ("Caregiver with
+# Driver's License")
+_DRIVEN_AT_WORK = frozenset({"forklift", "lift", "jack"})
+_A_LICENCE = frozenset({"s", "license", "licence", "licensed"})
 # a word before the title's that makes it another field's ("Information Security Officer", "Podcast Host", "Records
 # Custodian", "Real Estate Sales Associate", "Facility Security Officer"); "data" too, but for a data center's
 _OTHER_FIELD = frozenset(
@@ -767,7 +771,12 @@ def _is_the_job(words: list[str], target: list[str]) -> bool:
         if at is None:
             return False
         found.append(at)
-    if not found or any(w in _JOB_AFTER and w not in mine for w in words[found[-1] + 1:]):
+    after = words[found[-1] + 1:] if found else []
+    if not found or any(w in _JOB_AFTER and w not in mine for w in after):
+        return False
+    if "driver" not in mine and any(
+            w == "driver" and (after[i - 1] if i else "") not in _DRIVEN_AT_WORK
+            and (after[i + 1] if i + 1 < len(after) else "") not in _A_LICENCE for i, w in enumerate(after)):
         return False
     for i in range(found[-1]):
         if i in found or words[i] in mine:

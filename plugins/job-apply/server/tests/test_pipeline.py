@@ -6608,7 +6608,7 @@ def test_a_step_that_may_email_is_given_time_to_answer_before_its_button_is_pres
     in that time there's one press and the job waits on the code; where nothing changed at all (a click the site
     lost) the press is made again, as before."""
     monkeypatch.setattr(pipeline, "NEW_TAB_WAIT", 0.5)
-    monkeypatch.setattr(pipeline, "EMAIL_STEP_WAIT", 8 if query.startswith("late") else 2, raising=False)
+    monkeypatch.setattr(pipeline, "EMAIL_STEP_WAIT", 8 if query.startswith("late") else 2)
     job = srv.add_job(url=fixture_url("site/email-step-slow.html") + "?" + query, title="FSE",
                       company="Example Fab")["job"]
     applier = Applier(srv)
@@ -6625,6 +6625,44 @@ def test_a_step_that_may_email_is_given_time_to_answer_before_its_button_is_pres
     r, nexts = run(go())
     assert (r.code, nexts) == ("email_code", presses), (r.code, r.reason, nexts, r.log)
     assert sum(line.startswith("clicked \u201cNEXT\u201d") for line in r.log) == int(presses), r.log
+
+
+@pytest.mark.parametrize("query, waits", [("refused=0", 0), ("refused=1", 1)])
+def test_a_step_that_may_email_isnt_waited_on_past_what_the_site_said(srv, monkeypatch, job_apply_home, query, waits):
+    """The review of that wait: a step that may email whose press the site answers with an error (Eightfold's "We
+    don't recognize this email", an address it won't take) stood 20 s before the desk read what was said, the inbox
+    held from other jobs meanwhile. An error drawn with the press means no wait at all; one drawn a moment later ends
+    the wait there; either way it's read as it always was, by the stall's own look."""
+    monkeypatch.setattr(pipeline, "NEW_TAB_WAIT", 0.5)
+    monkeypatch.setattr(pipeline, "EMAIL_STEP_WAIT", 300)
+    monkeypatch.setattr(pipeline, "STEP_SAVE_WAIT", 1)
+    waited: list[float] = []
+    real = Applier._wait_for_email_step
+
+    async def timed(self, *a):
+        began = time.monotonic()
+        try:
+            return await real(self, *a)
+        finally:
+            waited.append(time.monotonic() - began)
+
+    monkeypatch.setattr(Applier, "_wait_for_email_step", timed)
+    job = srv.add_job(url=fixture_url("site/email-step-slow.html") + "?" + query, title="FSE",
+                      company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status == "needs_you" and r.job_id not in applier._slots, about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert len(waited) == waits and all(w < 20 for w in waited), (waited, r.code, r.reason, r.log)
+    assert r.need == "stuck", (r.code, r.reason, r.log)  # (the stall's own stop, as before the wait was there)
 
 
 def test_a_sites_error_on_the_applications_steps_after_its_sign_in_is_tried_again_and_held(srv, monkeypatch,
