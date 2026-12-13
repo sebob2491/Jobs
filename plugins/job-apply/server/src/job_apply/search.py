@@ -95,6 +95,8 @@ EMPLOYER_SECONDS = 120  # one employer's searches, all its wordings, at most (th
 HOURLY_LISTS = frozenset({"phoenix-hourly"})  # the lists whose employers are hourly (marked at load, not in a file)
 # the searches an hourly employer is asked once, by place (a NEOGOV board is the agency's own, read whole whatever the
 # wording and kept by every title here: City of Scottsdale's, Dec 2026)
+# NEOGOV's agencies share one host (www.governmentjobs.com), so once an hourly one has been searched, any NEOGOV
+# employer's requests in this process keep the same pace for as long as a site's pace is kept (only slower, never other)
 BY_PLACE = frozenset({"workday", "phenom", "oracle", "neogov"})
 HOURLY_FETCH = 400  # openings asked for by place
 HOURLY_SECONDS = 180  # an hourly employer's searches, at most (its requests are paced)
@@ -722,12 +724,13 @@ _OTHER_ROLE = frozenset(
     "superintendent professor attorney counsel paralegal physician nurse therapist pharmacist consultant accountant "
     "auditor recruiter designer president executive chief principal vp".split())
 # after the title's own last word, a word that makes the part another job ("Server Technician", "Security Officer
-# Program Specialist", "Cherry Picker Operator", "Custodian of Records", "Assistant to the Director"). Anything else
-# may follow: the kind of place, a town, the pay, "Needed"
+# Program Specialist", "Cherry Picker Operator", "Custodian of Records", "Assistant to the Director", and a city's
+# "Packer Truck Driver", who drives a refuse truck). Anything else may follow: the kind of place, a town, the pay,
+# "Needed"
 _JOB_AFTER = _OTHER_ROLE | frozenset(
     "technician specialist operator representative coordinator instructor teacher trainer mechanic installer agent "
     "officer banker pilot provider editor writer buyer planner estimator inspector advisor adviser broker trader "
-    "underwriter adjuster admin sales marketing software hardware systems of to".split())
+    "underwriter adjuster admin sales marketing software hardware systems driver of to".split())
 # a word before the title's that makes it another field's ("Information Security Officer", "Podcast Host", "Records
 # Custodian", "Real Estate Sales Associate", "Facility Security Officer"); "data" too, but for a data center's
 _OTHER_FIELD = frozenset(

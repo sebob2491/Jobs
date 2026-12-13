@@ -1165,6 +1165,7 @@ def _kind_fit(kinds, title, **prefs):
     ("warehouse", "Loader Operator"), ("security", "Security Guard Card Instructor"),
     ("food", "Host Home Provider"), ("office", "Receptionist Software Trainer"),
     ("office", "Administrative Assistant to the Director"),
+    ("warehouse", "Packer Truck Driver"), ("warehouse", "Loader Driver - Solid Waste"),  # a city's refuse trucks
 ])
 def test_a_kind_of_hourly_work_never_counts_for_other_work(kind, title):
     """A kind's title is the desk's word, not the person's: "Server" for a restaurant's is no reason to recommend a
