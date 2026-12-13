@@ -1,0 +1,59 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Job application form</title></head>
+<body>
+<!-- like email-step-try-later.html (Oracle's email step), but the site is only slow to answer NEXT. Its NEXT presses
+     are counted for the browser (localStorage's nexts: each asks for another code). With ?late=N the code step
+     ("verification code was sent", six digit boxes, VERIFY) is drawn in place, with no page load, N seconds after the
+     first NEXT; a second NEXT before that says "Something went wrong. Try again later.". With ?never the first NEXT
+     does nothing at all (a click the site lost) and the second one draws the code step. With ?refused=N each NEXT
+     draws "We could not send a code to this address." N seconds after it (0: at once), and nothing else changes.
+     Made-up site. -->
+<div id="page"></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  const step = q.get('step') || 'posting';
+  const page = document.getElementById('page');
+  const codeStep = () => {
+    page.innerHTML = '<h2>Enter verification code</h2><p>A verification code was sent to your email address.</p>'
+      + '<form id="v" novalidate>'
+      + [1, 2, 3, 4, 5, 6].map((n) => '<input inputmode="numeric" maxlength="1" aria-label="Enter verification code digit '
+                                      + n + ' of six.">').join('')
+      + '<button type="submit">VERIFY</button></form>';
+    document.getElementById('v').addEventListener('submit', (e) => e.preventDefault());
+  };
+  if (step === 'posting') {
+    page.innerHTML = '<h2>JOB INFO</h2><h1>Field Service Engineer</h1><p>Install and repair wafer fab equipment.</p>'
+      + '<button type="button" id="apply">Apply Now</button>';
+    document.getElementById('apply').addEventListener('click', () => {
+      q.set('step', 'email');
+      location.href = location.pathname + '?' + q.toString();
+    });
+  } else {
+    page.innerHTML = '<h2>Authentication screen. You don\'t need to have an account</h2>'
+      + '<form id="f" novalidate><label for="em">Email Address</label><input id="em" type="email" required>'
+      + '<button type="submit">NEXT</button></form>';
+    document.getElementById('f').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const n = Number(localStorage.getItem('nexts') || 0) + 1;
+      localStorage.setItem('nexts', String(n));
+      if (q.has('refused')) {
+        const refuse = () => {
+          if (!document.getElementById('refused')) page.insertAdjacentHTML('beforeend',
+            '<div id="refused" role="alert">We could not send a code to this address.</div>');
+        };
+        if (Number(q.get('refused'))) setTimeout(refuse, Number(q.get('refused')) * 1000); else refuse();
+      } else if (q.has('never')) {
+        if (n >= 2) codeStep();
+      } else if (n === 1) {
+        setTimeout(codeStep, Number(q.get('late') || 3) * 1000);
+      } else if (!document.getElementById('v')) {
+        const old = document.getElementById('late-error');
+        if (!old) page.insertAdjacentHTML('beforeend',
+          '<div id="late-error" role="alert">Something went wrong. Try again later.</div>');
+      }
+    });
+  }
+</script>
+</body>
+</html>

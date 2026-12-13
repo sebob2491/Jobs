@@ -2320,10 +2320,10 @@ NEOGOV_ROW = """<tr><th scope="row" class="job-table-title" data-job-id="{id}">
   <td class="job-table-closing">Continuous</td><td class="job-table-department">Public Works</td>{where}</tr>"""  # noqa: E501
 
 
-def neogov_page(agency, count, rows, where=True):
+def neogov_page(agency, count, rows, where=True, place="Las Vegas, NV"):
     """A NEOGOV board page: its count and its table's rows, (id, title, pay) each; `where`: with a Location column
-    (Clark County's board has none)."""
-    cell = '<td class="job-table-location hidden-sm hidden-xs">Las Vegas, NV</td>' if where else ""
+    (Clark County's board has none); `place`: its Location cell."""
+    cell = f'<td class="job-table-location hidden-sm hidden-xs">{place}</td>' if where else ""
     return (f'<div class="listing-title"><span id="job-postings-number">{count}</span> Job Postings found</div>'
             '<table class="table"><tbody>'
             + "".join(NEOGOV_ROW.format(id=i, agency=agency, slug=t.lower().replace(" ", "-"), title=t, pay=p,
@@ -4973,3 +4973,69 @@ def test_an_hourly_oracle_employer_searched_by_title_after_all_is_still_paced(cl
     run_companies(answer, [HOURLY_ORACLE], SIX)
     assert len(starts) > 2 and "keyword=" in asked[-1]
     assert all(b - a >= search_module.SITE_PAUSE for a, b in zip(starts, starts[1:])), starts
+
+
+# ------------------------------------------ an hourly employer on a NEOGOV board: read once, kept by every title
+
+NEOGOV_TITLES = "Alpha Wrangler | Beta Wrangler | Gamma Wrangler | Delta Wrangler | custodian | maintenance worker"
+HOURLY_NEOGOV = {"name": "City of Example", "hourly": True, "search": {"neogov": "example"}}
+PLAIN_NEOGOV = {"name": "City of Example", "search": {"neogov": "example"}}
+
+
+def neogov_board_answer(asked, rows, place="Scottsdale, AZ"):
+    """A board of one page, `rows` (id, title) each, in `place`; the requests' pages go in `asked`."""
+    page = neogov_page("example", len(rows), [(i, t, "$20.00 Hourly") for i, t in rows], place=place)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.params["page"])
+        return httpx.Response(200, text=page)
+    return answer
+
+
+NEOGOV_ROWS = [("101", "Custodian - Stadium Operations"), ("102", "Maintenance Worker I - Sports Complex"),
+               ("103", "Deputy Director"), ("104", "Librarian")]
+
+
+def test_an_hourly_neogov_employer_is_read_once_and_kept_by_all_the_titles(unpaced):
+    asked: list[str] = []
+    out = run_companies(neogov_board_answer(asked, NEOGOV_ROWS), [HOURLY_NEOGOV], NEOGOV_TITLES)
+    assert not out["errors"] and asked == ["1"]
+    assert sorted(r["title"] for r in out["results"]) == ["Custodian - Stadium Operations",
+                                                          "Maintenance Worker I - Sports Complex"]
+
+
+def test_an_ordinary_neogov_employer_is_still_kept_by_the_first_four_titles_only():
+    asked: list[str] = []
+    out = run_companies(neogov_board_answer(asked, NEOGOV_ROWS), [PLAIN_NEOGOV], NEOGOV_TITLES)
+    assert asked == ["1"] and out["results"] == []
+    out = run_companies(neogov_board_answer(asked, NEOGOV_ROWS), [PLAIN_NEOGOV], "custodian | librarian")
+    assert sorted(r["title"] for r in out["results"]) == ["Custodian - Stadium Operations", "Librarian"]
+
+
+def test_an_hourly_neogov_employer_is_asked_by_place_only_where_a_place_is_searched():
+    assert search_module.by_place(HOURLY_NEOGOV, "neogov", ["AZ"])
+    assert not search_module.by_place(HOURLY_NEOGOV, "neogov", [])
+    assert not search_module.by_place(PLAIN_NEOGOV, "neogov", ["AZ"])
+
+
+def test_a_second_search_of_an_hourly_neogov_employer_asks_the_site_nothing(wall, unpaced, monkeypatch):
+    asked: list[str] = []
+    answer = neogov_board_answer(asked, NEOGOV_ROWS)
+    first = run_kept(answer, companies=(HOURLY_NEOGOV,), query=NEOGOV_TITLES)
+    assert asked == ["1"] and len(first["results"]) == 2
+    wall.now += 3600
+    again = run_kept(answer, companies=(HOURLY_NEOGOV,), query="librarian | custodian")  # (other titles)
+    assert asked == ["1"]
+    assert sorted(r["title"] for r in again["results"]) == ["Custodian - Stadium Operations", "Librarian"]
+    monkeypatch.setenv("JOB_APPLY_NEVER_SUBMIT", "1")  # (the live check always asks)
+    run_kept(answer, companies=(HOURLY_NEOGOV,), query=NEOGOV_TITLES)
+    assert asked == ["1", "1"]
+
+
+def test_an_hourly_neogov_openings_in_another_state_are_left_out(unpaced):
+    asked: list[str] = []
+    out = run_companies(neogov_board_answer(asked, NEOGOV_ROWS, place="Reno, NV"), [HOURLY_NEOGOV], NEOGOV_TITLES)
+    assert out["results"] == []
+    out = run_companies(neogov_board_answer(asked, NEOGOV_ROWS, place="Reno, NV"), [HOURLY_NEOGOV], NEOGOV_TITLES,
+                        location="NV")
+    assert len(out["results"]) == 2

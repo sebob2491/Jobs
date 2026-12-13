@@ -93,7 +93,11 @@ EMPLOYER_SECONDS = 120  # one employer's searches, all its wordings, at most (th
 # and its openings are kept by all the person's titles here; its requests are paced, for a site answers a quick burst
 # with a security check (a Workday site did, after about 15 requests).
 HOURLY_LISTS = frozenset({"phoenix-hourly"})  # the lists whose employers are hourly (marked at load, not in a file)
-BY_PLACE = frozenset({"workday", "phenom", "oracle"})  # the searches an hourly employer is asked once, by place
+# the searches an hourly employer is asked once, by place (a NEOGOV board is the agency's own, read whole whatever the
+# wording and kept by every title here: City of Scottsdale's, Dec 2026)
+# NEOGOV's agencies share one host (www.governmentjobs.com), so once an hourly one has been searched, any NEOGOV
+# employer's requests in this process keep the same pace for as long as a site's pace is kept (only slower, never other)
+BY_PLACE = frozenset({"workday", "phenom", "oracle", "neogov"})
 HOURLY_FETCH = 400  # openings asked for by place
 HOURLY_SECONDS = 180  # an hourly employer's searches, at most (its requests are paced)
 SITE_PAUSE = 2.0  # seconds between the starts of an hourly employer's requests to one site
@@ -125,7 +129,7 @@ def by_place(company: dict[str, Any], kind: str, terms: list[str]) -> bool:
     site can be asked for: a Phenom site takes one state ("Phoenix" alone would be 400 openings from anywhere); an
     Oracle site is asked for one state's value of its own places, so the place must name one state, no more; a
     Workday or an Oracle site says in its first answer whether it has a filter for the place (NoPlaceFilter when it
-    has none)."""
+    has none); a NEOGOV board is read whole in either case, its places left to the location filter."""
     if not terms or kind not in BY_PLACE or not is_hourly(company):
         return False
     if kind == "oracle":
@@ -726,6 +730,11 @@ _JOB_AFTER = _OTHER_ROLE | frozenset(
     "technician specialist operator representative coordinator instructor teacher trainer mechanic installer agent "
     "officer banker pilot provider editor writer buyer planner estimator inspector advisor adviser broker trader "
     "underwriter adjuster admin sales marketing software hardware systems of to".split())
+# ... and "driver", which makes it a driver's job (a city's "Packer Truck Driver" drives a refuse truck, its "Loader
+# Driver" a loader), but for what a warehouse's own people drive, and a licence the job asks for ("Caregiver with
+# Driver's License")
+_DRIVEN_AT_WORK = frozenset({"forklift", "lift", "jack"})
+_A_LICENCE = frozenset({"s", "license", "licence", "licensed"})
 # a word before the title's that makes it another field's ("Information Security Officer", "Podcast Host", "Records
 # Custodian", "Real Estate Sales Associate", "Facility Security Officer"); "data" too, but for a data center's
 _OTHER_FIELD = frozenset(
@@ -762,7 +771,12 @@ def _is_the_job(words: list[str], target: list[str]) -> bool:
         if at is None:
             return False
         found.append(at)
-    if not found or any(w in _JOB_AFTER and w not in mine for w in words[found[-1] + 1:]):
+    after = words[found[-1] + 1:] if found else []
+    if not found or any(w in _JOB_AFTER and w not in mine for w in after):
+        return False
+    if "driver" not in mine and any(
+            w == "driver" and (after[i - 1] if i else "") not in _DRIVEN_AT_WORK
+            and (after[i + 1] if i + 1 < len(after) else "") not in _A_LICENCE for i, w in enumerate(after)):
         return False
     for i in range(found[-1]):
         if i in found or words[i] in mine:

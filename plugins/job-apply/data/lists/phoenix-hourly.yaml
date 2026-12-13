@@ -1,7 +1,9 @@
 # Phoenix-area employers that hire for hourly work: store associates, stockers, cashiers, coffee
-# and restaurant crews, and warehouse and distribution people. A person's own ~/.job-apply/companies.yaml
+# and restaurant crews, warehouse and distribution people, and a city's custodians and maintenance
+# workers. A person's own ~/.job-apply/companies.yaml
 # names this list (`lists: [phoenix-hourly]`) to search it; see templates/companies.example.yaml.
-# Same shape as data/companies.yaml. This holds the employers on Workday, Phenom and Oracle Recruiting sites. Each careers
+# Same shape as data/companies.yaml. This holds the employers on Workday, Phenom and Oracle Recruiting sites, and one
+# city's NEOGOV board (Scottsdale's, checked with custodian, maintenance and recreation titles). Each careers
 # site was read off the live pages in Dec 2026, and every entry was added only after its `search`
 # block was run through the plugin's own search (scripts/live_smoke.py --lists phoenix-hourly) from
 # a test machine and came back with postings, each with a title, a place and its text (Topgolf, Sysco and
@@ -106,3 +108,9 @@ companies:
     az_sites: Goodyear
     confidence: medium        # search by place, Dec 2026: one opening, a Fulfillment Specialist in Goodyear
     search: {phenom: {host: careers.chewy.com, country: us, lang: en_us}}
+  - name: City of Scottsdale
+    careers_url: https://www.governmentjobs.com/careers/scottsdaleaz
+    ats: neogov               # scottsdaleaz.gov/careers links to this NEOGOV board (Dec 2026)
+    az_sites: Scottsdale
+    confidence: high          # live check, Dec 2026 (searched by custodian, maintenance, recreation and pool titles): Custodian - Stadium Operations and Maintenance Worker I - Sports Complex openings in Scottsdale (19 openings in all)
+    search: {neogov: scottsdaleaz}

@@ -1165,6 +1165,7 @@ def _kind_fit(kinds, title, **prefs):
     ("warehouse", "Loader Operator"), ("security", "Security Guard Card Instructor"),
     ("food", "Host Home Provider"), ("office", "Receptionist Software Trainer"),
     ("office", "Administrative Assistant to the Director"),
+    ("warehouse", "Packer Truck Driver"), ("warehouse", "Loader Driver - Solid Waste"),  # a city's refuse trucks
 ])
 def test_a_kind_of_hourly_work_never_counts_for_other_work(kind, title):
     """A kind's title is the desk's word, not the person's: "Server" for a restaurant's is no reason to recommend a
@@ -1189,6 +1190,7 @@ def test_a_kind_of_hourly_work_never_counts_for_other_work(kind, title):
     ("food", "Server/Bartender", "Server"), ("food", "Banquet Server", "Server"), ("food", "Hostess", "Host"),
     ("food", "Hostess - Banquet", "Host"), ("food", "Server - Executive Dining Room", "Server"),
     ("food", "Line Cook - Cloud Kitchen", "Cook"), ("food", "Dish Washer", "Dishwasher"),
+    ("food", "Broista - Flagstaff, AZ", "Barista"),  # (Dutch Bros' word for it: the live check, Dec 2026)
     ("hotel", "Housekeeper", "Housekeeper"), ("hotel", "Kitchen Steward", "Steward"),
     ("hotel", "Cage Cashier", "Cage Cashier"), ("hotel", "Housekeeping Aide", "Housekeeper"),
     ("security", "Security Officer - Overnight", "Security Officer"),
@@ -1230,6 +1232,13 @@ def test_a_kind_of_hourly_work_never_counts_for_other_work(kind, title):
     ("care", "Dietary Aid", "Dietary Aide"), ("office", "Admin Assistant", "Administrative Assistant"),
     ("office", "Data Entry Specialist", "Data Entry Specialist"),
     ("office", "Data Entry - Remote", "Data Entry Clerk"),
+    # a driver's word that leaves the job what it is: a forklift's, and a licence the job asks for (the review of
+    # 0.4.54, whose first cut of the refuse-truck rule dropped these)
+    ("warehouse", "Material Handler Forklift Driver", "Material Handler"),
+    ("warehouse", "Warehouse Associate Forklift Driver", "Warehouse Associate"),
+    ("warehouse", "Loader Fork Lift Driver", "Loader"),
+    ("care", "Caregiver with Driver's License", "Caregiver"),
+    ("care", "In-Home Caregiver with Valid Driver License", "Caregiver"),
 ])
 def test_a_kinds_title_still_matches_its_own_postings(kind, title, hit):
     """The job itself, however the posting dresses it: part time, a level, a shift, a store's number, a second job
