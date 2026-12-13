@@ -906,6 +906,11 @@ def posting_facts(title: str, req: dict[str, Any] | None = None, text: str = "")
     return out
 
 
+def _hourly_said(figure: float) -> str:
+    """"$18 an hour" or "$18.50 an hour"."""
+    return f"${figure:.0f} an hour" if figure == int(figure) else f"${figure:.2f} an hour"
+
+
 def score_listing(listing: dict[str, Any], prof: Profile, description: str = "",
                   today: date | None = None) -> Fit:
     fit = Fit()
@@ -984,11 +989,22 @@ def score_listing(listing: dict[str, Any], prof: Profile, description: str = "",
         fit.concerns.append(note)
     # pay: a plus where it reaches what the person wants; never a minus, and nothing for pay not listed
     desired = pay.desired_yearly(prof.get("preferences.desired_salary"))
+    hourly = pay.desired_hourly(prof.get("preferences.desired_hourly"))
     listed = pay.from_fields(listing)  # (only a sure pay: one read from the words may be wrong)
-    if desired and listed is not None and listed.sure and pay.meets(listed, desired):
-        said = f"pay meets your desired ${desired:,.0f}"
-        fit.add(5, said)
-        fit.reasons.append(said)
+    if listed is not None and listed.sure and listed.listed:
+        said = ""
+        if hourly and listed.period == "hour":  # (an hourly opening against the hourly pay wanted: one plus at most)
+            top = listed.max if listed.max is not None else listed.min
+            if top is not None and top >= hourly:
+                said = f"pay meets your desired {_hourly_said(hourly)}"
+        elif desired:
+            if pay.meets(listed, desired):
+                said = f"pay meets your desired ${desired:,.0f}"
+        elif hourly and pay.meets(listed, hourly * pay.YEARLY["hour"]):  # (over a year, for ranking only)
+            said = f"pay meets your desired {_hourly_said(hourly)}"
+        if said:
+            fit.add(5, said)
+            fit.reasons.append(said)
 
     if description:
         req = requirements(description)

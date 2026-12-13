@@ -2348,9 +2348,10 @@ def test_the_within_setting_refuses_what_isnt_one(srv, job_apply_home):
             async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{desk.port}", timeout=20, trust_env=False) as c:
                 for bad in ({"within_miles": 7}, {"within_miles": "25"}, {"within_miles": -10}):
                     r = await c.post("/api/settings", headers=h, json=bad)
-                    assert r.status_code == 400 and "within_miles should be 10, 25, 50, 100" in r.text, bad
-                r = await c.post("/api/settings", headers=h, json={"within_miles": 25})
-                assert r.json()["within_miles"] == 25 and desk.within_miles == 25
+                    assert r.status_code == 400 and "within_miles should be 5, 10, 15, 25, 50, 100 or" in r.text, bad
+                for ok in (5, 15, 25):
+                    r = await c.post("/api/settings", headers=h, json={"within_miles": ok})
+                    assert r.json()["within_miles"] == ok and desk.within_miles == ok
                 r = await c.post("/api/settings", headers=h, json={"within_miles": None})
                 assert r.json()["within_miles"] is None
         finally:

@@ -31,7 +31,7 @@ from .search import _states_named
 
 PLACES_FILE = config.PLUGIN_ROOT / "data" / "places.yaml"
 US_PLACES_FILE = config.PLUGIN_ROOT / "data" / "us_places.csv"
-WITHIN_MILES = (10, 25, 50, 100)  # the desk's "Within" choices (none: any distance)
+WITHIN_MILES = (5, 10, 15, 25, 50, 100)  # the desk's "Within" choices (none: any distance)
 WITHIN_MOST = 3000  # a within_miles a tool is given past this is a typo (the whole country is under it)
 EARTH_MILES = 3958.8  # the earth's mean radius
 

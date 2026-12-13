@@ -1021,3 +1021,24 @@ def test_a_day_rate_says_how_its_year_is_counted():
     assert (got.min, got.max, got.period, got.sure) == (450, 450, "day", True)
     view = pay.view(pay.fields(got))
     assert view["shown"] == "$450/day (≈$117k/yr)" and "260 days a year" in view["from"]
+
+
+def test_the_desired_hourly_as_an_hourly_figure():
+    for said, want in [("$18", 18), ("18", 18), (18, 18), ("18.50", 18.5), (18.5, 18.5), ("$18/hr", 18),
+                       ("18 an hour", 18), ("$18.00 per hour", 18), ("18-20", 18), ("$18 - $20/hr", 18),
+                       ("", None), ("  ", None), (None, None), (True, None), (False, None), ("negotiable", None),
+                       (0, None), ("0", None), (-5, None), ("-5", None), (301, None), ("$85,000", None),
+                       ("85000", None), (float("nan"), None), (float("inf"), None), ([18], None), ({"a": 1}, None)]:
+        assert pay.desired_hourly(said) == want, said
+    assert pay.desired_hourly(300) == 300
+
+
+def test_the_desired_hourly_is_read_as_people_write_it():
+    """The review of 0.4.42: the common ways of writing an hourly figure that read as none, a range written high to
+    low, and a number with more decimals than money has."""
+    for said, want in [("$18 per hr", 18), ("18 hr", 18), ("18 HR", 18), ("$18hr", 18), ("18+", 18), ("$18/hour+", 18),
+                       ("18 per hour or more", 18), ("at least 18", 18), ("18 dollars", 18), ("18.00 USD/hr", 18),
+                       ("18/h", 18), ("18 p/h", 18), ("17-19/hr DOE", 17), ("20 \u201425", 20), ("20-18", 18),
+                       ("$20 to $18 an hour", 18), (17.999, 18), (18.254, 18.25),
+                       ("18 hours", None), ("18 years", None), ("18k", None), ("1 800", None), ("18/week", None)]:
+        assert pay.desired_hourly(said) == want, said
