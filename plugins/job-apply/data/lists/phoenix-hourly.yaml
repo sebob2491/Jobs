@@ -1,7 +1,7 @@
-# Phoenix-area employers that hire for hourly work: store associates, stockers, cashiers and
-# warehouse and distribution people. A person's own ~/.job-apply/companies.yaml
+# Phoenix-area employers that hire for hourly work: store associates, stockers, cashiers, coffee
+# and restaurant crews, and warehouse and distribution people. A person's own ~/.job-apply/companies.yaml
 # names this list (`lists: [phoenix-hourly]`) to search it; see templates/companies.example.yaml.
-# Same shape as data/companies.yaml. This first part holds the employers on Workday. Each careers
+# Same shape as data/companies.yaml. This holds the employers on Workday and on Phenom sites. Each careers
 # site was read off the live pages in Dec 2026, and every entry was added only after its `search`
 # block was run through the plugin's own search (scripts/live_smoke.py --lists phoenix-hourly) from
 # a test machine and came back with postings, each with a title, a place and its text.
@@ -31,3 +31,27 @@ companies:
     az_sites: Phoenix, Peoria
     confidence: medium        # live check, Dec 2026: two openings in the Phoenix area (Field Service Technician I, Asset Protection and Safety Coordinator)
     search: {workday: https://goodwillaz.wd1.myworkdayjobs.com/GoodwillAZ}
+  - name: Dollar Tree
+    careers_url: https://careers.dollartree.com/us/en/
+    ats: phenom               # careers.dollartree.com is a Phenom site (live check, Dec 2026)
+    az_sites: Mesa, Queen Creek, Apache Junction, Fountain Hills, Litchfield Park (distribution centre)
+    confidence: high          # live check, Dec 2026: Customer Service Associate and Assistant Manager openings in Mesa and Queen Creek, warehouse work in Litchfield Park
+    search: {phenom: {host: careers.dollartree.com, country: us, lang: en_us}}
+  - name: Family Dollar
+    careers_url: https://careers.familydollar.com/us/en/
+    ats: phenom               # (live check, Dec 2026)
+    az_sites: Phoenix, Mesa, Chandler, Tempe
+    confidence: high          # live check, Dec 2026: Customer Service Associate I and Assistant Manager openings in Phoenix and Mesa
+    search: {phenom: {host: careers.familydollar.com, country: us, lang: en_us}}
+  - name: Dutch Bros
+    careers_url: https://careers.dutchbros.com/us/en/
+    ats: phenom               # careers.dutchbros.com is a Phenom site (live check, Dec 2026)
+    az_sites: Tempe, Mesa, Phoenix, Gilbert, Glendale, Scottsdale
+    confidence: high          # live check, Dec 2026: Broista openings in Mesa, Gilbert, Glendale and Scottsdale; headquarters roles in Tempe
+    search: {phenom: {host: careers.dutchbros.com, country: us, lang: en_us}}
+  - name: Texas Roadhouse
+    careers_url: https://careers.becomearoadie.com/us/en/
+    ats: phenom               # texasroadhouse.com's careers link goes to this Phenom site (live check, Dec 2026)
+    az_sites: Phoenix, Glendale, Gilbert, Scottsdale, Tempe, Mesa, Peoria
+    confidence: high          # live check, Dec 2026: Line Cook, Dishwasher, Host and Server Assistant openings in Phoenix, Glendale and Gilbert
+    search: {phenom: {host: careers.becomearoadie.com, country: us, lang: en_us}}
