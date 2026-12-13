@@ -4622,8 +4622,10 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
     # the common question's "No"; a list's "If yes, please explain" is only its hint, and its choice is answered. Nor a
     # question a rule leaves to the person on purpose: a past job's pay, a move under way: the review of 0.3.187)
     if ans is None and kind not in ("checkbox", "file", "password") \
-            and not _PAST_BLOCK.search(norm(field.get("section"))) \
+            and not _PAST_BLOCK.search(norm(field.get("section"))) and not anothers_section(field.get("section")) \
             and not (kind in ("text", "textarea") and _EXPLAIN.search(norm(label))) and not _left_on_purpose(label):
+        # (nor under another person's section: a reference's "Best time to call" isn't the person's own, the review of
+        # 0.4.55)
         ans = _dated(field, _answer_bank(prof, _without_notes(label), job, common=True, field=field))
         if ans is not None and _plain_entry(ans.rule):
             # (a `plain` common question's: never where a note was read out of the label, and in a list only the
@@ -5511,7 +5513,13 @@ def common_questions(prof: Profile) -> list[dict[str, Any]]:
     they answered it anyway. The bank's patterns stay here."""
     def profile_answers(q: dict[str, Any]) -> bool:
         try:
-            return _resolve_field({"kind": "text", "label": q.get("example") or q["ask"]}, prof) is not None
+            label = q.get("example") or q["ask"]
+            # (as a box, and for a question with choices as a list of them too: the profile's background answers
+            # only lists, "Have you ever served in the U.S. military?" from background.military: the review of 0.4.55)
+            asked = [{"kind": "text", "label": label}]
+            if q.get("choices"):
+                asked.append({"kind": "radio_group", "label": label, "options": [str(c) for c in q["choices"]]})
+            return any(_resolve_field(f, prof) is not None for f in asked)
         except Exception:  # a profile the rules can't read for it: asked, as before
             return False
 
