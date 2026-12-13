@@ -391,7 +391,8 @@ EXTRACT_JS = r"""
   };
   // The repeated block a field sits in, e.g. "Work Experience 2" or "Education 1". Not the field's
   // own group: Workday's date is a group labelled by the date's label ("From"), inside the block,
-  // and (live, Oct 2026) a fieldset whose legend is that label.
+  // and (live, Oct 2026) a fieldset whose legend is that label. Nor a group Workday names for the date's value
+  // ("current value is MM/YYYY", around the date's parts: live, Dec 2026): the climb goes on to the block.
   const HEADING = ':scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > legend, :scope > [role="heading"], :scope > div:first-child > h3, :scope > div:first-child > h4';
   const bare = (t) => clean(t).replace(/[\s*:]+$/, '').toLowerCase();
   const BLOCK_NAME = /\b(?:work|experience|employment|education|school|licen[cs]e|certification|reference)/i;
@@ -410,7 +411,7 @@ EXTRACT_JS = r"""
       // Financial's, run 55. Only a block's name: never a whole application's "Step 2 of 3" or its requisition number)
       const region = role === 'form' ? clean(node.getAttribute('aria-label') || '') : '';
       if (!t && BLOCK_NAME.test(region) && /\b\d+\s*$/.test(region)) t = region;
-      if (!t || t.length > 80 || (own && bare(t) === bare(own))) continue;  // (the field's own group)
+      if (!t || t.length > 80 || (own && bare(t) === bare(own)) || /^current value is/i.test(t)) continue;  // (the field's own group)
       if (container || /\b\d+\s*$/.test(t)) return t;
     }
     return '';

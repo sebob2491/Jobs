@@ -41,12 +41,21 @@
 
 <script>
   // like Workday's (live, Oct 2026): each date is a group of its own, labelled by the date's label
+  // ?valuegroup (live, Dec 2026): a group around the date's parts is named "current value is MM/YYYY" (or "YYYY"), not
+  // the date's label: work dates name it by aria-labelledby on the wrapper, education dates by an inner group's aria-label
   let dates = 0;
-  const date = (name, label, parts) => { dates += 1; return `
-    <div data-automation-id="formField-${name}"><label id="dl-${dates}">${label}<abbr title="required">*</abbr></label>
-      <div data-automation-id="dateInputWrapper" role="group" aria-labelledby="dl-${dates}">
+  const valuegroup = new URLSearchParams(location.search).has('valuegroup');
+  const date = (name, label, parts) => { dates += 1;
+    const value = 'current value is ' + (parts.includes('M') ? 'MM/YYYY' : 'YYYY');
+    const byLabel = valuegroup && parts.includes('M');
+    const inner = valuegroup && !byLabel;
+    return `
+    <div data-automation-id="formField-${name}"><label id="dl-${dates}">${label}<abbr title="required">*</abbr></label>${byLabel ? `<span id="dv-${dates}" hidden>${value}</span>` : ''}
+      <div data-automation-id="dateInputWrapper" role="group" aria-labelledby="${byLabel ? 'dv-' : 'dl-'}${dates}">
+        ${inner ? `<div role="group" aria-label="${value}">` : ''}
         ${parts.includes('M') ? '<input type="text" role="spinbutton" data-automation-id="dateSectionMonth-input" aria-label="Month" maxlength="2">' : ''}
         <input type="text" role="spinbutton" data-automation-id="dateSectionYear-input" aria-label="Year" maxlength="4">
+        ${inner ? '</div>' : ''}
       </div>
     </div>`; };
   let we = 0, ed = 0;
