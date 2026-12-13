@@ -6598,6 +6598,35 @@ def test_a_stop_on_a_step_that_may_email_or_one_saying_to_apply_elsewhere_is_nev
         assert (r.code, r.email_step, nexts) == (code, True, "1"), (r.code, r.reason, nexts, r.log)
 
 
+@pytest.mark.parametrize("query, presses", [("late=3", "1"), ("never", "2")])
+def test_a_step_that_may_email_is_given_time_to_answer_before_its_button_is_pressed_again(srv, monkeypatch,
+                                                                                         job_apply_home, query,
+                                                                                         presses):
+    """Oracle's email step, live Dec 2026: Next drew its code boxes a few seconds late, the desk pressed Next again, and
+    the second press asked for a second code (and got "Something went wrong. Try again later."). A step that may email
+    is waited on, once, for its page to change or the site to say to try again later; where the site drew its code step
+    in that time there's one press and the job waits on the code; where nothing changed at all (a click the site
+    lost) the press is made again, as before."""
+    monkeypatch.setattr(pipeline, "NEW_TAB_WAIT", 0.5)
+    monkeypatch.setattr(pipeline, "EMAIL_STEP_WAIT", 8 if query.startswith("late") else 2, raising=False)
+    job = srv.add_job(url=fixture_url("site/email-step-slow.html") + "?" + query, title="FSE",
+                      company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status == "needs_you" and r.job_id not in applier._slots, about=state(r))
+            return r, await r.page.evaluate("localStorage.getItem('nexts')")
+        finally:
+            await applier.stop()
+
+    r, nexts = run(go())
+    assert (r.code, nexts) == ("email_code", presses), (r.code, r.reason, nexts, r.log)
+    assert sum(line.startswith("clicked \u201cNEXT\u201d") for line in r.log) == int(presses), r.log
+
+
 def test_a_sites_error_on_the_applications_steps_after_its_sign_in_is_tried_again_and_held(srv, monkeypatch,
                                                                                          job_apply_home):
     """The coordinator's call on the review's round 2 (item 4, loosened): Workday signs in at the start of nearly every

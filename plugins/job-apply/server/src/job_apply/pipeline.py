@@ -76,6 +76,7 @@ LATE_BUTTONS_WAIT = 10  # seconds for a page's buttons to be drawn
 SIGN_IN_SETTLE = 10  # seconds a sign-in sent, its form still on show, may take before it counts as refused
 REFUSAL_SETTLE = 2  # seconds a refused sign-in's alert may still take to show once it counts as refused (Workday's)
 RESET_SETTLE = 15  # the same for a new password sent: its reset form still on show, no error yet (Workday's)
+EMAIL_STEP_WAIT = 20  # for a step that may email, pressed and unchanged, to answer before its button is pressed again
 STEP_SAVE_WAIT = 20  # for a step pressed three times that's still saving (KLA's Workday), before it counts as stuck
 STEP_LOAD_WAIT = 30  # for a step still loading its questions, its loading dots on show (KLA's Workday)
 INDICATOR_GONE_SETTLE = 3  # seconds more, the indicator gone and nothing to press yet, for the step's button to follow
@@ -1906,6 +1907,7 @@ class _Pass:
     rechecked: set[tuple[Any, ...]] = field(default_factory=set)
     back_from: tuple[tuple[Any, ...], str] | None = None  # the step gone back to, and its stop as it would be said
     saved_waited: set[tuple[Any, ...]] = field(default_factory=set)  # steps waited on as still saving (once a step)
+    email_waited: set[tuple[Any, ...]] = field(default_factory=set)  # steps that may email, waited on once
     # forms with no step button yet, waited on to be drawn (once a page)
     bare_waited: set[tuple[Any, ...]] = field(default_factory=set)
     # steps reloaded for saying what they saved already exists (once a page)
@@ -6271,6 +6273,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         run.page = srv.browser.current_tab or run.page
         if _fingerprint(clicked) == looked and await self._new_tab_soon(run, NEW_TAB_WAIT):
             return _Then.AGAIN  # asml.com's Apply Now opens Workday in a new tab a moment after the click
+        if (_fingerprint(clicked) == looked and lap.key not in ps.email_waited
+                and _may_email(run, lap.data, lap.kind, lap.view, lap.finish)):
+            # Oracle's email step, live Dec 2026: Next drew its "Enter verification code" boxes several seconds late,
+            # and the desk, seeing the page as it was, pressed Next again: a second code asked for, and "Something went
+            # wrong. Try again later." Given time to answer once (a step) before the press is made again; the site's
+            # own "try again later" or a step drawn is looked at as after any press that moved, and where nothing at all
+            # changed (a click the site lost) the press is made again as before
+            ps.email_waited.add(lap.key)
+            if await self._wait_for_email_step(looked, EMAIL_STEP_WAIT):
+                return _Then.AGAIN
         if _fingerprint(clicked) == looked:
             then = await self._after_a_stall(run, ps, lap.data, lap.kind, lap.key, looked, clicked)
             if then is _Then.STOP:
@@ -7292,6 +7304,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             return len(key) > 4 and questions_shown(data.get("fields") or []) != key[4]
 
         return await self._until(seconds, 1, gone_on)
+
+    async def _wait_for_email_step(self, looked: tuple[Any, ...], seconds: float) -> bool:
+        """Wait for a step that may email, just pressed, to answer: its page other than `looked` (a code step drawn in
+        place) or the site saying to try again later. True once either shows."""
+        async def answered() -> bool:
+            data, _ = await self._look(text=False)
+            return _fingerprint(data) != looked or _try_later(data) is not None
+
+        return await self._until(seconds, 0.5, answered)
 
     async def _wait_for_change(self, before: dict[str, Any], seconds: float) -> bool:
         """Wait for the page to be other than `before` (its address, headings or boxes). True once it is."""
