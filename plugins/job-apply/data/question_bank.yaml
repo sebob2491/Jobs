@@ -4,7 +4,11 @@
 #
 # Only questions whose answer is the person's own, the same wherever they apply. Never here: whether they worked at
 # or have relatives at one employer (the desk answers those from the profile's work history and background), a
-# job's own requirements, consents to a talent community, texts or marketing (always the person's, each time).
+# job's own requirements, consents to a talent community, texts, calls or marketing (always the person's, each time),
+# an ID number, a legal waiver.
+# A question that isn't one employer's or one job's own becomes one of these (the owner's call, Dec 13). A new yes or
+# no question is `plain` unless there's a reason it can't be: a kept Yes never picks "Yes, and ..." nor answers a label
+# with a note in it (the review of 0.4.55).
 #
 # Gathered from the nightly live check's questions (scripts/question_bank.py lists the ones no entry covers yet).
 # `match` is a regular expression, searched in the question's words, ignoring case; `example` is one wording of it:
@@ -32,8 +36,8 @@ questions:
     example: "When can you start?"
     ask: When could you start after an offer? (e.g. "Two weeks after an offer")
     # (and "If hired, what is the date you would be able to begin working", "Date available to begin work": run 0455's;
-    # never a past job's "Start Date")
-    match: "(?:desired|earliest|preferred) start|when (?:can|could|would) you (?:start|be available)|available to start|availability to start|\\bdate\\s+(?:(?:(?:that\\s+)?you\\s+(?:are|would\\s+be|will\\s+be|could\\s+be|can\\s+be)|are\\s+you|can\\s+you\\s+be|could\\s+you\\s+be)\\s+)?(?:able|available|ready)\\s+to\\s+(?:begin|start)\\b"
+    # never a past job's "Start Date"; the whole label only: never the date to begin training, an assessment or onboarding)
+    match: "(?:desired|earliest|preferred) start|when (?:can|could|would) you (?:start|be available)|available to start|availability to start|^\\s*(?:if\\s+hired,?\\s+)?(?:what\\s+is\\s+the\\s+|what\\s+)?date\\s+(?:(?:(?:that\\s+)?you\\s+(?:are|would\\s+be|will\\s+be|could\\s+be|can\\s+be)|are\\s+you|can\\s+you\\s+be|could\\s+you\\s+be)\\s+)?(?:able|available|ready)\\s+to\\s+(?:begin|start)(?:\\s+(?:work|working|employment))?\\s*\\??\\s*\\*?\\s*$"
     kind: text
     seen: 2
 
@@ -167,10 +171,13 @@ questions:
     ask: "Would you take a drug test if offered a job?"
     # (run 0455's; the plain willingness only, in a few wordings: never "have you ever failed or refused a drug test", a
     # kind of test (hair, DOT, random, nicotine), who pays, a time to take it, or a background check, a criminal record or
-    # a vaccine in the same label: those are asked. A drug screen was kept out of this file before: the owner's call of Dec 13)
-    match: "^\\s*(?:if\\s+(?:hired|offered(?:\\s+(?:a|the)\\s+(?:job|position))?|selected),?\\s+)?(?:(?:are\\s+you|would\\s+you\\s+be|will\\s+you\\s+be)\\s+(?:willing|able)\\s+to|(?:will|would|can|could)\\s+you|do\\s+you\\s+(?:agree|consent)\\s+to)\\s+(?:(?:submit\\s+to|undergo|take|complete|pass|take\\s+and\\s+pass)\\s+)?(?:(?:a|an)\\s+(?:pre-?\\s?employment\\s+)?drug\\s+(?:test|screen|screening)|(?:pre-?\\s?employment\\s+)?drug\\s+(?:testing|screening))\\s*\\??\\s*\\*?\\s*$"
+    # a vaccine in the same label: those are asked; nor "can you pass a drug test", which is no question of willingness.
+    # `plain`: never a label with a note in it, never a longer "Yes, ..." choice. Here by the owner's call of Dec 13; a
+    # drug screen was kept out of this file before it)
+    match: "^\\s*(?:if\\s+(?:hired|offered(?:\\s+(?:a|the)\\s+(?:job|position))?|selected),?\\s+)?(?:(?:are\\s+you|would\\s+you\\s+be|will\\s+you\\s+be)\\s+(?:willing|able)\\s+to|(?:will|would|can|could)\\s+you|do\\s+you\\s+(?:agree|consent)\\s+to)\\s+(?:(?:submit\\s+to|undergo|take|complete)\\s+)?(?:(?:a|an)\\s+(?:pre-?\\s?employment\\s+)?drug\\s+(?:test|screen|screening)|(?:pre-?\\s?employment\\s+)?drug\\s+(?:testing|screening))\\s*\\??\\s*\\*?\\s*$"
     kind: choice
     choices: ["Yes", "No"]
+    plain: true
     seen: 0
 
   - id: military_service
@@ -179,7 +186,7 @@ questions:
     # (run 0455's; `plain`: in a list only a choice that is the answer itself, so "No Military Service", "Yes - Discharged -
     # Over 12 months" and the like are asked. Never a protected veteran's wording (the profile's, EEO), a military spouse
     # (its own entry), a discharge, nor the long "Section 4212 ... if you are not a protected veteran but ..." notice)
-    match: "^\\s*(?:(?:have\\s+you\\s+ever|did\\s+you\\s+ever)\\s+serv(?:ed|e)\\s+in|please\\s+indicate\\s+if\\s+you\\s+(?:currently\\s+or\\s+have\\s+ever|have\\s+ever|currently)\\s+served\\s+in)\\s+the\\s+(?:u\\.?\\s?s\\.?|united\\s+states)\\s+(?:military|armed\\s+(?:forces|services))\\s*\\??\\s*\\*?\\s*$"
+    match: "^\\s*(?:(?:have\\s+you\\s+ever|did\\s+you\\s+ever)\\s+serv(?:ed|e)\\s+in|please\\s+indicate\\s+if\\s+you\\s+(?:currently\\s+or\\s+have\\s+ever|have\\s+ever)\\s+served\\s+in)\\s+the\\s+(?:u\\.?\\s?s\\.?|united\\s+states)\\s+(?:military|armed\\s+(?:forces|services))\\s*\\??\\s*\\*?\\s*$"
     kind: choice
     choices: ["No", "Yes", "I do not wish to answer"]
     plain: true
@@ -187,12 +194,13 @@ questions:
 
   - id: government_employee
     example: "In the last 5 years, have you been an employee of a U.S. federal, state, or local government?"
-    ask: "In the last few years, have you worked for a federal, state or local government?"
+    ask: "In the last 5 years, have you worked for a federal, state or local government?"
     # (run 0455's; the whole question, anchored: never a government official's relative, a government contractor, a security
-    # clearance, or only one level of government)
-    match: "^\\s*(?:in|within|during)\\s+the\\s+(?:last|past)\\s+(?:\\d+|one|two|three|four|five|six|seven|ten)\\s+years?,?\\s+have\\s+you\\s+(?:been\\s+an\\s+employee\\s+of|been\\s+employed\\s+by|worked\\s+for)\\s+(?:a|the)\\s+(?:u\\.?\\s?s\\.?\\s+|united\\s+states\\s+)?federal,\\s+state,?\\s+(?:or|and)\\s+local\\s+government\\s*\\??\\s*\\*?\\s*$"
+    # clearance, or only one level of government; five years only, the span the person was asked about; `plain`)
+    match: "^\\s*(?:in|within|during)\\s+the\\s+(?:last|past)\\s+(?:5|five|five\\s+\\(\\s*5\\s*\\))\\s+years,?\\s+have\\s+you\\s+(?:been\\s+an\\s+employee\\s+of|been\\s+employed\\s+by|worked\\s+for)\\s+(?:a|the)\\s+(?:u\\.?\\s?s\\.?\\s+|united\\s+states\\s+)?federal,\\s+state,?\\s+(?:or|and)\\s+local\\s+government\\s*\\??\\s*\\*?\\s*$"
     kind: choice
     choices: ["No", "Yes"]
+    plain: true
     seen: 1
 
   - id: board_of_directors
@@ -202,6 +210,7 @@ questions:
     match: "^\\s*(?:are\\s+you\\s+currently\\s+serving|are\\s+you\\s+serving|do\\s+you\\s+currently\\s+serve|do\\s+you\\s+serve)\\s+on\\s+the\\s+board\\s+of\\s+directors\\s+of\\s+(?:any|a|an)\\s+for[- ]profit\\s+(?:compan(?:y|ies)|corporations?|entit(?:y|ies))\\s*\\??\\s*\\*?\\s*$"
     kind: choice
     choices: ["No", "Yes"]
+    plain: true
     seen: 1
 
   - id: medicare_exclusion
@@ -211,6 +220,7 @@ questions:
     match: "^\\s*have\\s+you\\s+(?:ever\\s+)?received\\s+(?:a\\s+)?notice\\s+from\\s+(?:any|a)\\s+(?:(?:federal|state|government)\\s+)?agenc(?:y|ies)\\s+that\\s+you\\s+(?:are|were)(?:\\s+or\\s+were)?\\s+(?:unable\\s+to\\s+participate\\s+in|excluded\\s+from|ineligible\\s+to\\s+participate\\s+in)\\s+(?:the\\s+)?medicare(?:,?\\s+(?:and\\s+|or\\s+)?(?:medicaid|(?:any\\s+)?other\\s+(?:federal\\s+|state\\s+)?(?:government|health\\s?care)\\s+(?:health\\s?care\\s+)?programs?)){0,3}\\s*\\??\\s*\\*?\\s*$"
     kind: choice
     choices: ["No", "Yes"]
+    plain: true
     seen: 1
 
   - id: best_contact_time

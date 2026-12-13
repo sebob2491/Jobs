@@ -230,9 +230,10 @@ def test_an_answer_saved_with_an_older_bank_pattern_takes_the_banks_current_one(
 # Package 1a: the common questions an hourly job's form asks (weekends, holidays, standing, lifting, uniform)
 
 HOURLY_IDS = ("weekends", "holidays", "stand_long", "lift_50", "uniform")
-# (the common questions that came after the hourly answers, and answer a few wordings the hourly fixtures hold: a drug
-# test is one now, the owner's call of Dec 13; their answers are checked by their own tests below)
-_NOT_BEFORE = set(HOURLY_IDS)
+# (the common questions that came with the hourly answers or after them and are `plain` as they are: a drug test is
+# one now, the owner's call of Dec 13, and the fixture's drug-test wordings with a note, a kind of test, a time or who
+# pays are still left to the person: the review of 0.4.55, whose first cut answered them)
+_NOT_BEFORE = set(HOURLY_IDS) | {"drug_test"}
 YES_NO = ["Yes", "No"]
 
 
@@ -358,7 +359,9 @@ def test_the_hourly_wordings_tested_include_the_notes_and_the_drug_tests():
     labels = {label for label, _ in _asked_cases()}
     assert {"Can you lift 50 lbs? (Note: up to 75 lbs occasionally)",
             "Do you have reliable transportation? (Note: you must have a vehicle)",
-            "Are you willing to take a drug test?", "Do you have your own reliable transportation?",
+            "Are you willing to take a drug test? (Note: we test for marijuana)",
+            "Are you willing to undergo random drug testing throughout employment?",
+            "Do you have your own reliable transportation?",
             "Minimum hourly rate you would accept"} <= labels
 
 
@@ -490,7 +493,9 @@ def test_the_hourly_common_questions_ask_a_yes_or_no_and_lift_50_says_it_is_aske
         assert BANK[bank_id]["kind"] == "choice" and BANK[bank_id]["choices"] == ["Yes", "No"], bank_id
         assert BANK[bank_id]["plain"] is True, bank_id
         assert re.search(BANK[bank_id]["match"], BANK[bank_id]["example"], re.I), bank_id
-    assert [q["id"] for q in BANK.values() if q.get("plain")] == ["military_service", *HOURLY_IDS, "travel"]
+    assert {q["id"] for q in BANK.values() if q.get("plain")} == {
+        *HOURLY_IDS, "drug_test", "military_service", "government_employee", "board_of_directors", "medicare_exclusion",
+        "travel"}
     assert all("plain" not in q for q in autofill.common_questions(config.Profile({})))  # (the desk's own)
     assert BANK["lift_50"]["ask"] == "Can you lift up to 50 pounds? (Asked again for heavier weights.)"
 
@@ -590,7 +595,6 @@ def _rule(bank_id) -> str:
     ("drug_test", "Do you consent to a drug test?"),
     ("drug_test", "Will you submit to a drug test?"),
     ("drug_test", "Would you be willing to take a drug screen?"),
-    ("drug_test", "Are you able to pass a drug test?"),
     ("drug_test", "Do you agree to drug testing?"),
     ("drug_test", "If hired, are you willing to undergo a drug screening?*"),
     ("travel", "Are you willing to travel?"), ("travel", "Are you willing to Travel"),
@@ -602,7 +606,7 @@ def _rule(bank_id) -> str:
     ("military_service", "Please indicate if you currently or have ever served in the United States Armed Services"),
     ("government_employee",
      "In the last 5 years, have you been an employee of a U.S. federal, state, or local government?"),
-    ("government_employee", "In the past 3 years, have you been an employee of a federal, state or local government?"),
+    ("government_employee", "In the past five years, have you worked for a federal, state or local government?"),
     ("government_employee",
      "Within the last five years, have you been employed by a United States federal, state, and local government?"),
     ("board_of_directors", "Are you currently serving on the board of directors of any for-profit company?"),
@@ -706,6 +710,19 @@ def test_each_new_way_of_asking_is_one_entrys(bank_id, label):
     "What type of employment are you looking for? Please explain.",
     "Availability", "Work Availability", "Shift Availability for the holiday season", "Weekend availability",
     "Please describe your shift availability", "Shift Availability on weekdays?", "Which shift did you work?",
+    # the review of 0.4.55: passing a test is no question of willingness; a span of years other than the one asked
+    # about; the date to begin something other than the work
+    "Can you pass a drug test?", "Are you able to pass a drug screen?", "Would you be able to pass a drug test?",
+    "Could you pass a pre-employment drug screen?", "Will you be able to pass a drug test?",
+    "Are you willing to take and pass a drug test?",
+    "In the last 10 years, have you worked for the federal, state, or local government?",
+    "In the past seven years, have you been employed by a federal, state and local government",
+    "In the last 2 years, have you been an employee of a federal, state, or local government?",
+    "In the past 3 years, have you been an employee of a federal, state or local government?",
+    "Please indicate if you currently served in the United States Armed Services",
+    "What date are you available to begin training?", "Date you would be able to start the assessment",
+    "Date you are able to begin the onboarding process", "Date you would be able to begin the interview process",
+    "What date are you available to begin the drug test", "Graduation date you are able to start the program",
 ])
 def test_the_new_wordings_leave_the_near_misses_to_the_person(label):
     """Near misses: no entry of the bank takes any of these, and a person who answered every common question (Yes,
@@ -908,3 +925,78 @@ def test_a_common_answer_to_current_pay_would_never_be_given():
     for label in ("What is your current salary?", "Current/Last drawn monthly basic salary",
                   "Please describe your current compensation package"):
         assert _resolve(label, prof, "text") is None, label
+
+
+@pytest.mark.parametrize("bank_id, label, options", [
+    ("drug_test", "Are you willing to take a drug test?",
+     ["Yes, I agree to a drug test and background check", "No"]),
+    ("drug_test", "Are you willing to take a drug test?",
+     ["Yes, I agree to random drug testing during employment", "No, I decline"]),
+    ("drug_test", "Are you willing to take a drug test?", ["Yes, at my own expense", "No"]),
+    ("drug_test", "Are you willing to take a drug test?", ["Yes, including hair testing", "No"]),
+    ("government_employee", "In the last 5 years, have you been an employee of a U.S. federal, state, or local "
+     "government?", ["No, I have not", "Yes, I have been a government employee and was involved in procurement "
+                     "decisions with Example Corp"]),
+    ("board_of_directors", "Are you currently serving on the board of directors of any for-profit company?",
+     ["No, I am not", "Yes, and it is a supplier or customer of Example Corp"]),
+    ("medicare_exclusion", "Have you received notice from any government agency that you are or were unable to "
+     "participate in Medicare, Medicaid, or any other government program?", ["No, never", "Yes, and I was reinstated"]),
+])
+def test_a_kept_yes_never_picks_a_choice_that_says_more(bank_id, label, options):
+    """The review of 0.4.55: a kept Yes picked "Yes, I agree to a drug test and background check", "Yes, at my own
+    expense", "Yes, ... involved in procurement decisions": more than the person said. These are `plain`: in a list
+    only the choice that is the answer itself, so a list that says more is asked."""
+    assert re.search(BANK[bank_id]["match"], label, re.I)
+    for kind in ("radio_group", "select"):
+        assert _resolve(label, _kept(bank_id, "Yes"), kind, options=options) is None, (label, kind)
+        no = _resolve(label, _kept(bank_id, "No"), kind, options=options)  # (the list's own bare "No", or asked)
+        assert no is None or (no.value == "No" and "No" in options), (label, kind, no)
+
+
+@pytest.mark.parametrize("bank_id, label", [
+    ("drug_test", "Are you willing to take a drug test? (Note: this includes a hair follicle test)"),
+    ("drug_test", "Are you willing to take a drug test? (please note the test is at your own expense)"),
+    ("drug_test", "Are you willing to take a drug test? (Note: we test for marijuana)"),
+    ("government_employee", "In the last 5 years, have you been an employee of a U.S. federal, state, or local "
+                            "government? (Note: this includes public schools and universities)"),
+    ("board_of_directors", "Are you currently serving on the board of directors of any for-profit company? (Note: "
+                           "including your own company)"),
+])
+def test_a_note_in_the_label_leaves_these_to_the_person(bank_id, label):
+    for said in YES_NO:
+        assert _resolve(label, _kept(bank_id, said)) is None, (label, said)
+
+
+@pytest.mark.parametrize("section", ["References", "Reference 1", "Emergency Contact Information",
+                                     "Spouse Information"])
+def test_a_common_answer_is_never_given_under_another_persons_section(section):
+    """The review of 0.4.55: a reference's "Best time to contact" took the person's own "Morning". A common answer is
+    the person's about themselves: under another person's section it's asked."""
+    times = ["Morning (8:00 am to 12:00 pm)", "Afternoon (12:00 pm to 04:00 pm)", "Anytime"]
+    prof = _kept("best_contact_time", "Morning")
+    assert _resolve("Best time to contact", prof, options=times).value == "Morning"  # (the person's own: given)
+    assert _resolve("Best time to contact", prof, options=times, section=section) is None
+    assert _resolve("Best time to contact", prof, "text", section=section) is None
+    for bank_id, label, said in (("military_service", "Have you ever served in the U.S. military?", "No"),
+                                 ("schedule_type", "What is your desired schedule type?", "Full Time")):
+        assert _resolve(label, _kept(bank_id, said), "text", section=section) is None, (bank_id, section)
+
+
+def test_the_card_doesnt_ask_what_the_profiles_background_answers():
+    """The review of 0.4.55: the card tried each question as a box to type in, and the profile's background answers
+    only lists, so military service, a board seat and a government job were asked again after setup had them."""
+    asked = {q["id"] for q in autofill.common_questions(config.Profile({}))}
+    assert {"military_service", "board_of_directors"} <= asked
+    told = config.Profile({"background": {"military": False, "board_member": False}})
+    left = {q["id"] for q in autofill.common_questions(told)}
+    assert not {"military_service", "board_of_directors"} & left, sorted(left)
+
+
+@pytest.mark.parametrize("label", ["Are you serving on the board of directors of a for profit corporation?",
+                                   "Best time to reach you", "What is the best time of day to reach you?"])
+def test_a_fix_is_never_offered_for_a_board_seat_or_when_the_person_is_reached(label):
+    """The fix offers take a question of the bank: never an answer that goes out of date (a board seat held now) nor
+    how the person is reached (the review of 0.4.55)."""
+    import job_apply.pipeline as pipeline
+    assert any(re.search(q["match"], label, re.I) for q in BANK.values()), label
+    assert pipeline._FIX_LABEL_NEVER.search(label), label

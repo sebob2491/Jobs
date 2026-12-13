@@ -71,12 +71,10 @@ labels:
 - Are you willing to comply with the dress code (business professional)?
 - Are you willing to follow our dress code, which requires covering your head?
 - Are you willing to submit to a hair follicle drug test?
-- Are you willing to submit to a pre-employment drug screen?
 - Are you willing to take a drug screen and COVID vaccine?
 - Are you willing to take a drug screen and a TB test?
 - Are you willing to take a drug screen and a fingerprint check?
 - Are you willing to take a drug screen and get a flu shot?
-- Are you willing to take a drug test?
 - 'Are you willing to take a drug test? (Note: we test for marijuana)'
 - 'Are you willing to take a drug test? (Please note: a positive THC result disqualifies)'
 - Are you willing to take a drug test? Kratom and CBD are tested.
@@ -172,7 +170,6 @@ labels:
 - Do you agree to submit to random drug testing during your employment?
 - Do you agree to take a drug test at your own expense?
 - Do you agree to wear a uniform? You will be charged $30.
-- Do you consent to a drug test?
 - Do you currently lift 50 pounds at your job?
 - Do you currently stand for long periods at your job?
 - Do you currently wear a uniform at work?
@@ -251,7 +248,6 @@ labels:
 - What is the minimum hourly rate you are seeking?
 - Will you lift 50 pounds?
 - Will you submit to a DOT drug test?
-- Will you submit to a drug test?
 - Will you work weekends instead of weekdays?
 - Will you work weekends?
 - Would you be unavailable to work weekends?

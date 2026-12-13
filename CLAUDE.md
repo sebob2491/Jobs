@@ -61,9 +61,11 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
 - `data/question_bank.yaml`: the common questions the desk's "Common questions" card asks once (answers go to the
   person's own `answers.yaml` with the entry's pattern). `scripts/question_bank.py <run's artifacts>` lists the
   questions a nightly asked that no entry covers yet. Only questions whose answer is the person's own everywhere.
-  A question that isn't one employer's or one job's own, whose answer is the person's own everywhere, becomes a common question (the owner's call, Dec 13); the file's "never
-  here" list (relatives or past work at one employer, a job's own requirements, consents to a talent community, texts,
-  calls or marketing, an ID number, a legal waiver) stays.
+  A question that isn't one employer's or one job's own, whose answer is the person's own everywhere, becomes a
+  common question (the owner's call, Dec 13); the file's "never here" list (relatives or past work at one employer, a
+  job's own requirements, consents to a talent community, texts, calls or marketing, an ID number, a legal waiver)
+  stays. A new yes or no question is `plain` (a kept Yes never picks "Yes, and ...", nor answers a label with a note
+  in it), and a common answer is never given under another person's section.
 - `data/job_kinds.yaml`: the kinds of hourly work (store, grocery, food, warehouse...) and each kind's job titles: the
   title ideas of the desk's "What and where" window, and the titles added for the kinds a person chose
   (`preferences.job_kinds`). Shipped with the plugin only, never in a list-updates pack. A title added for a chosen
