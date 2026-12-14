@@ -19,6 +19,42 @@ from playwright.async_api import Browser, async_playwright
 FIXTURES = Path(__file__).parent / "fixtures"
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
+
+# ---------------------------------------------------------------- yaml.safe_load, once a text
+# PyYAML's pure-Python safe_load takes about 60 ms for one of the shipped employer lists, and the desk reads them all
+# again on each call that needs them (search.every_employer, pipeline._employer_mail_domains, datapack's installed
+# reference): the datapack tests' mail-sender checks made 3,900 such readings, 240 of their 250 s (Dec 14). In tests
+# a text is parsed once: a reading of the same text (or bytes) again is a deep copy of the first one's result, which is
+# what parsing it again returns (safe_load is a pure function of the text), so a caller that changes what it got never
+# changes another's. Text that fails to parse fails every time, as before (nothing is kept for it), and a stream is read
+# and parsed under its own name. Only yaml.safe_load: the data pack's own strict loader (datapack._Strict, through
+# yaml.load) parses every pack file each time, as it does for a person.
+_safe_load = yaml.safe_load
+_parsed: dict[tuple[type, str | bytes], Any] = {}
+
+
+def _safe_load_once(stream: Any) -> Any:
+    import copy
+    import io
+
+    if isinstance(stream, (str, bytes)):
+        text, again = stream, stream
+    elif hasattr(stream, "read"):
+        text = stream.read()
+        again = io.StringIO(text) if isinstance(text, str) else io.BytesIO(text)
+        again.name = getattr(stream, "name", "<file>")  # (as yaml's marks name a stream)
+    else:
+        return _safe_load(stream)
+    key = (type(text), text)
+    if key not in _parsed:
+        if len(_parsed) > 512:
+            _parsed.clear()
+        _parsed[key] = _safe_load(again)
+    return copy.deepcopy(_parsed[key])
+
+
+yaml.safe_load = _safe_load_once
+
 PROFILE = {
     "personal": {
         "first_name": "Sam",

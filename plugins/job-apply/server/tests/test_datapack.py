@@ -890,7 +890,9 @@ PHOENIX = "lists/phoenix-metro.yaml"
 VEGAS = "lists/las-vegas.yaml"
 
 
-class _Plain(yaml.SafeDumper):
+class _Plain(getattr(yaml, "CSafeDumper", yaml.SafeDumper)):
+    # (libyaml's emitter where PyYAML has it: the same data written five times as fast, for the tests that write a
+    # shipped list again for each of its 800 changes; the pack is still read by the desk's own strict loader)
     def ignore_aliases(self, data):  # (the same dict twice is written out twice: the desk refuses a file with an alias)
         return True
 
