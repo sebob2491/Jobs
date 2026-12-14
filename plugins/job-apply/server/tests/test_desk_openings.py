@@ -388,10 +388,10 @@ def test_the_header_box_is_unticked_half_ticked_and_ticked_and_selects_and_clear
                     "select recommended": [True, False]}, seen
 
 
-def test_a_row_where_the_desk_goes_all_the_way_says_so_in_its_applies_on_cell(srv, job_apply_home):
-    """B8's test 8. The Applies on cell says the job system; under it, only where the desk goes all the way (the live
-    check's employers: data/desk_handled.yaml), "Goes all the way" with its tooltip. A row without it has no second
-    line there."""
+def test_a_row_where_the_desk_goes_all_the_way_says_so_in_its_opened_details(srv, job_apply_home):
+    """B8's test 8, as changed: there is no Applies on column (job systems' names mean nothing to most people). The job
+    system is said in the row's opened details (press the score), under it, only where the desk goes all the way (the
+    live check's employers: data/desk_handled.yaml), "Goes all the way" with its tooltip. A row without it has none."""
     from job_apply import config
 
     assert "intel" in config.handled_employers() and "example fab" not in config.handled_employers()
@@ -400,8 +400,8 @@ def test_a_row_where_the_desk_goes_all_the_way_says_so_in_its_applies_on_cell(sr
                      _opening(2, "Example Fab", "Field Service Engineer")]
     systems = {r["title"]: r["system"]["name"] for r in desk.state()["listings"]}
     cells = """() => Object.fromEntries([...document.querySelectorAll('#rows li.row')].map((r) => {
-      const cell = r.querySelector('.c-sys'), handled = cell.querySelector('.handled');
-      return [r.querySelector('a.title').innerText, [cell.getAttribute('role'), cell.innerText.split('\\n'),
+      const line = r.querySelector('.sys-line'), handled = r.querySelector('.handled');
+      return [r.querySelector('a.title').innerText, [r.querySelectorAll('.c-sys').length, line ? line.innerText : null,
               handled ? handled.title : null, r.querySelectorAll('.handled').length]];
     }))"""
 
@@ -412,31 +412,35 @@ def test_a_row_where_the_desk_goes_all_the_way_says_so_in_its_applies_on_cell(sr
                 page = await browser.new_page(viewport={"width": 1440, "height": 900})
                 await open_desk(page, desk, "openings")
                 await _until_titles(page, ["Module Equipment Technician", "Field Service Engineer"])
+                closed = await page.evaluate(cells)
+                for button in await page.query_selector_all("#rows li.row button[data-parts]"):
+                    await button.click()
                 seen = await page.evaluate(cells)
                 await browser.close()
-                return seen
+                return closed, seen
         finally:
             await desk.stop()
 
-    seen = run(go())
+    closed, seen = run(go())
     tip = ("In the plugin's live check, the desk took a test applicant at this employer all the way to the review "
            "page.")
     assert all(systems.values()), systems
     handled, other = "Module Equipment Technician", "Field Service Engineer"
-    assert seen == {handled: ["cell", [systems[handled], "Goes all the way"], tip, 1],
-                    other: ["cell", [systems[other]], None, 0]}, seen
+    assert closed == {handled: [0, None, None, 0], other: [0, None, None, 0]}, closed
+    assert seen == {handled: [0, f"Applies on {systems[handled]}\nGoes all the way", tip, 1],
+                    other: [0, f"Applies on {systems[other]}", None, 0]}, seen
 
 
-# Where each line's cells sit: the six rows' and the header's (the box, Fit, Job, Pay, Posted, Applies on, Status)
+# Where each line's cells sit: the six rows' and the header's (the box, Fit, Job, Pay, Posted, Status)
 _PLACES = """() => {
   const box = (el) => el.getBoundingClientRect();
   const lines = [...document.querySelectorAll('#rows li.row'), document.querySelector('.rows-head')].map((row) => {
     const cells = [...row.children], at = row.getBoundingClientRect();
-    const [pick, fit, job, pay, posted, sys, status] = cells.map(box);
+    const [pick, fit, job, pay, posted, status] = cells.map(box);
     return {cells: cells.length, roles: [...new Set(cells.map((c) => c.getAttribute('role')))],
-            twoLines: [pay, posted, sys].every((c) => c.top >= job.bottom - 1),
+            twoLines: [pay, posted].every((c) => c.top >= job.bottom - 1),
             firstLine: [pick, fit, status].every((c) => c.top < job.bottom && c.bottom > job.top),
-            inOrder: pay.left >= job.left - 1 && pay.right <= posted.left + 1 && posted.right <= sys.left + 1,
+            inOrder: pay.left >= job.left - 1 && pay.right <= posted.left + 1 && posted.right <= status.left + 1,
             inRow: cells.map(box).every((c) => c.left >= at.left - 1 && c.right <= at.right + 1),
             cut: cells.filter((c) => c.scrollWidth > c.clientWidth + 1).map((c) => c.className || c.innerText)};
   });
@@ -448,10 +452,11 @@ _PLACES = """() => {
 }"""
 
 
-def test_at_1000_pixels_pay_posted_and_applies_on_sit_under_the_job_cell(srv, job_apply_home):
-    """B8's test 9. At 1000px wide each row is two lines: the box, Fit, Job and Status on the first, Pay, Posted and
-    Applies on under the Job cell, in that order; the header the same. Nothing is cut off (no cell wider than it shows,
-    no sideways scroll) and nothing is doubled (each cell once). At 1440px they're one line, beside the Job cell."""
+def test_at_1000_pixels_pay_and_posted_sit_under_the_job_cell(srv, job_apply_home):
+    """B8's test 9. At 1000px wide each row is two lines: the box, Fit, Job and Status on the first, Pay and Posted
+    under the Job cell, in that order; the header is one line (Pay and Posted aren't drawn in it). Nothing is cut off
+    (no cell wider than it shows, no sideways scroll) and nothing is doubled (each cell once). At 1440px they're one
+    line, beside the Job cell."""
     desk = _idle_desk(srv)
     long = "Example Semiconductor Equipment and Materials Holdings"
     desk.listings = [_opening(1, long, "Senior Field Service Engineer, Lithography and Metrology Systems",
@@ -466,7 +471,7 @@ def test_at_1000_pixels_pay_posted_and_applies_on_sit_under_the_job_cell(srv, jo
                 for width in (1000, 1440):
                     page = await browser.new_page(viewport={"width": width, "height": 900})
                     await open_desk(page, desk, "openings")
-                    await page.wait_for_selector("#rows li.row .c-sys")
+                    await page.wait_for_selector("#rows li.row .c-posted")
                     seen[width] = await page.evaluate(_PLACES)
                     await page.close()
                 await browser.close()
@@ -477,9 +482,12 @@ def test_at_1000_pixels_pay_posted_and_applies_on_sit_under_the_job_cell(srv, jo
     seen = run(go())
     narrow, wide = seen[1000], seen[1440]
     assert [line["roles"] for line in narrow["lines"]] == [["cell"], ["cell"], ["columnheader"]], narrow
-    for line in narrow["lines"]:
-        assert {**line, "roles": None} == {"cells": 7, "roles": None, "twoLines": True, "firstLine": True,
+    for line in narrow["lines"][:2]:
+        assert {**line, "roles": None} == {"cells": 6, "roles": None, "twoLines": True, "firstLine": True,
                                            "inOrder": True, "inRow": True, "cut": []}, narrow
+    # (the header is one line: Pay and Posted, which sit under the Job cell in a row, aren't drawn in it)
+    head = narrow["lines"][2]
+    assert head["cells"] == 6 and head["firstLine"] and head["cut"] == [], narrow
     assert not narrow["sideways"] and not narrow["content"], narrow
     assert (narrow["title"], narrow["pay"], narrow["when"]) == (1, 1, 1), narrow
     for line in wide["lines"]:

@@ -4155,8 +4155,9 @@ def test_the_desk_page_still_loads_after_a_look_in_the_inbox(srv):
 @pytest.mark.parametrize("width", [1280, 390])
 def test_a_cards_what_went_in_shows_the_answers_as_text_and_nothing_secret(srv, job_apply_home, width):
     """The whole-program review's worth-building list, item 3: a ready job's card (and a stopped one's) has a panel,
-    closed until opened, with what went into the application: its answers by page, the files put up, what was agreed
-    to for the person, the account made and the optional questions left empty, so the person checks them at a glance.
+    open on a ready card (closed on a stopped one's), with what went into the application: its answers by page, the
+    files put up, what was agreed to for the person, the account made and the optional questions left empty, so the
+    person checks them at a glance.
     What's in it is the page's and the profile's words, shown as text, never as HTML. Never a password, a security
     answer or an emailed code; and none of it in a problem report or a note. It fits a phone's width."""
     from job_apply import report
@@ -4202,9 +4203,8 @@ def test_a_cards_what_went_in_shows_the_answers_as_text_and_nothing_secret(srv, 
                 await tab.goto(desk.url)
                 panel = tab.locator(f'#done details[data-went="{jobs[0]["id"]}"]')
                 await panel.wait_for(state="attached")
-                closed = await panel.evaluate("(el) => el.open")
+                closed = not await panel.evaluate("(el) => el.open")  # (a ready job's opens by itself)
                 summary = await panel.locator("summary").inner_text()
-                await panel.locator("summary").click()
                 seen = await panel.inner_text()
                 tags = await panel.evaluate("(el) => el.querySelectorAll('b, img').length")
                 await tab.wait_for_timeout(1200)  # (a refresh or two: the panel stays open, as drawn)
@@ -4223,7 +4223,7 @@ def test_a_cards_what_went_in_shows_the_answers_as_text_and_nothing_secret(srv, 
             await desk.stop()
 
     closed, summary, seen, tags, still, other, html, title, (scroll, client) = run(go())
-    assert closed is False and still is True
+    assert closed is False and still is True  # (open from the start, and open still after a refresh)
     assert summary == ("What went in (3 answers, 1 file, 1 agreement, 1 account made, 1 draft answer changed, "
                        "1 left empty)"), summary
     for words in ("My Information", "First Name", "Sam", marked, "Resume: resume.pdf",
@@ -6463,7 +6463,7 @@ def test_a_problem_is_red_a_tip_is_blue_and_a_wait_is_yellow(srv, job_apply_home
                     { const p = document.createElement('p'); p.style.background = `var(${v})`; document.body.append(p);
                       const c = getComputedStyle(p).backgroundColor; p.remove(); return [v, c]; }))""")  # noqa: E501
                 header = await page.inner_text("#searched")
-                failed_tip = await page.get_attribute("#notices .notice.bad [title]", "title")
+                failed_tip = await page.eval_on_selector("#notices .notice.bad details p", "p => p.textContent")
                 keyless = await browser.new_page()
                 await keyless.goto(f"http://127.0.0.1:{desk.port}/")
                 await keyless.wait_for_selector("#notices .notice")
@@ -6486,9 +6486,9 @@ def test_a_problem_is_red_a_tip_is_blue_and_a_wait_is_yellow(srv, job_apply_home
     assert ([t for t, _ in tips if t.startswith("Fewer stops:")]
             and all(bg == colors["--info-bg"] for _, bg in tips)), notices
     problems = [t for t, bg in by_class.get("notice bad", []) if bg == colors["--bad-bg"]]
-    assert any(t.startswith("Problem: the search failed: the site didn't answer. Press Find jobs") for t in problems), \
-        notices
-    assert failed_tip == "SearchError: HTTP 500", failed_tip
+    assert any(t.startswith("Problem: the search didn't finish. Check your internet connection and press Find jobs "
+                            "again.") for t in problems), notices
+    assert failed_tip == "the site didn't answer: SearchError: HTTP 500", failed_tip
     assert any(t.startswith("Problem: a line in your profile's settings does nothing") for t in problems), notices
     assert len(problems) == len(by_class["notice bad"]) and all(t.startswith("Problem: ") for t in problems), notices
     assert len({colors["--warn-bg"], colors["--info-bg"], colors["--bad-bg"]}) == 3, colors
@@ -6847,7 +6847,8 @@ def test_the_common_questions_show_the_most_asked_four_and_site_passwords_only_t
     assert seen["link"] == f"Show all {len(bank)}", seen
     assert sorted(seen["all"]) == sorted(q["id"] for q in bank) and seen["all"][:4] == most, seen
     assert seen["pills"] == "" and seen["pills_hidden"], seen
-    systems = len(desk.state()["passwords"])
+    # (the job systems' passwords alone: the inbox's app password and the API key aren't in the count)
+    systems = len([n for n in desk.state()["passwords"] if n not in ("email", "anthropic")])
     assert seen["count"] == f"0 of {systems} saved" and seen["count_saved"] == f"1 of {systems} saved", seen
     assert seen["saved"] == ["Workday: saved"], seen
 
