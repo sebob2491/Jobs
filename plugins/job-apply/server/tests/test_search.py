@@ -4057,6 +4057,15 @@ def test_an_openings_title_counts_for_the_ordinary_employer_whichever_of_the_tit
     assert kept[0]["title_match"] is True
 
 
+def test_a_kinds_title_is_read_strictly_among_the_openings_kept_wherever_the_employer_is_searched():
+    """The review of Dec 14: an employer searched by title (not by place) read a kind's title loosely, so "Server"
+    put a "Windows Server Administrator" first among the few kept."""
+    asked: list[dict] = []
+    answer = hourly_workday_answer(asked, ["Windows Server Administrator", "Server - Restaurant"])
+    out = run_companies(answer, [ORDINARY_WD], SIX + " | Server", limit=1, strict={"server"})
+    assert [(r["title"], r["title_match"]) for r in out["results"]] == [("Server - Restaurant", True)]
+
+
 def test_an_ordinary_workday_employer_is_asked_for_each_of_the_first_four_titles_as_before():
     asked: list[dict] = []
     out = run_companies(hourly_workday_answer(asked, ["Alpha Wrangler", "Zeta Wrangler"]), [ORDINARY_WD], SIX)

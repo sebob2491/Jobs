@@ -645,6 +645,11 @@ def hourly_kept(limit: int = HOURLY_KEEP) -> Iterator[None]:
         _HOURLY_LIMIT.reset(token)
 
 
+def kept_limit(company: dict[str, Any], limit: int) -> int:
+    """How many openings one employer's search keeps: `limit`, or within hourly_kept() an hourly employer's forty."""
+    return max(limit, _HOURLY_LIMIT.get()) if is_hourly(company) else limit
+
+
 def alternatives(query: str) -> list[str]:
     """'field service | equipment engineer' -> ['field service', 'equipment engineer']"""
     return all_alternatives(query)[:MAX_ALTERNATIVES] or [""]
@@ -3594,15 +3599,16 @@ def keep_listings(company: str, listings: list[Listing], terms: list[str], limit
                   matches: Callable[[str], bool] | None = None) -> list[dict[str, Any]]:
     """Deduplicate, apply the location filter, note broad locations, put listings whose
     title matches the query first (others matched on description), cap at `limit`.
-    `matches`: what a title matching the query is here (an hourly employer's: any of the titles, title_in_query),
-    in place of title_in_query (every title, each as title_matches reads it).
+    `matches`: what a title matching the query is here, in place of title_in_query (every title of the query, each
+    as title_matches reads it): search_companies passes the same with the kinds' titles read strictly.
     `posted_within_days`: leave out those posted longer ago; one whose date isn't given (seven systems give none) or
     can't be read stays (a fact the list doesn't give never hides a job)."""
     from .recommend import days_since  # (recommend reads the search's results: imported here, not at the top)
 
     kept: list[dict[str, Any]] = []
     seen: set[str] = set()
-    # (ALL the query's titles, as scoring counts them: only the searches sent are limited to MAX_ALTERNATIVES)
+    # (ALL the query's titles, as scoring counts them: the searches sent are limited to MAX_ALTERNATIVES, and a
+    # whole-board reader still keeps by the first four itself: _greenhouse, _lever, _titled and the like)
     matched = matches or (lambda title: title_in_query(title, query))
     if query:
         listings = sorted(listings, key=lambda x: not matched(x.title))
@@ -3721,13 +3727,14 @@ async def search_companies(
             # one site down and the other answering reads as no failure, _workday)
             if once and in_time and not failed and tried == len(wordings) and not isinstance(search[kind], list):
                 keep.put(kept_key, found)
-        matches = None
+        # (a kind's title read strictly wherever the employer is searched: "Server" never puts a "Windows Server
+        # Administrator" among the forty kept)
+        matches = (lambda title: title_in_query(title, query, strict_titles)) if query.strip() else None
         if once:
             if not in_time and not found:
                 found = list(so_far)  # (what the one search had read when it was stopped)
             if query.strip():
                 found = _each_title_in_turn(found, query, strict_titles, _miles_from(near, terms))
-                matches = lambda title: title_in_query(title, query, strict_titles)  # noqa: E731
         if not in_time:
             errors[company["name"]] = (f"its searches took over {seconds} s, so they were stopped"
                                        + ("; the results found by then are listed" if found else ""))
@@ -3741,8 +3748,8 @@ async def search_companies(
             errors[company["name"]] = failed[0] + (
                 f" ({len(failed)} of {len(wordings)} searches failed; the others' results are listed)"
                 if partial else "")
-        kept_most = max(limit, _HOURLY_LIMIT.get()) if is_hourly(company) else limit
-        results.extend(keep_listings(company["name"], found, terms, kept_most, query, posted_within_days, matches))
+        results.extend(keep_listings(company["name"], found, terms, kept_limit(company, limit), query,
+                                     posted_within_days, matches))
 
     places_read = _PLACES_READ.set({})  # (the employers' tasks share it: each posting is read once a run)
     try:
