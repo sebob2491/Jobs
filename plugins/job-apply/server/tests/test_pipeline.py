@@ -6687,8 +6687,14 @@ def test_a_sites_error_on_the_applications_steps_after_its_sign_in_is_tried_agai
             await _until_retry_waits(applier, r)
             first = (r.code, r.email_step, list(r.log))
             await until(lambda: _TRYING in r.log and r.status not in ("queued", "running"), about=state(r))
-            return r, first, await r.page.evaluate("localStorage.getItem('submits')"), \
-                await r.page.evaluate("localStorage.getItem('sww.visits')")
+            # (the sign-in's visits as the page counts them: the larger of its localStorage and its tab's name, as the
+            # page itself reads them. Each document of a file: page has a process of its own, and a quick desk can
+            # read the page after the sign-in's before its localStorage write has reached it: 1 in 10 runs under load,
+            # Dec 14)
+            visits = await r.page.evaluate(
+                "() => String(Math.max(Number(localStorage.getItem('sww.visits') || 0), Number(((window.name || '')"
+                ".split(';').find((p) => p.startsWith('sww=')) || 'sww=0').slice(4))))")
+            return r, first, await r.page.evaluate("localStorage.getItem('submits')"), visits
         finally:
             await applier.stop()
 
