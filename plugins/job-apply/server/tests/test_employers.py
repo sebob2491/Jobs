@@ -20,7 +20,7 @@ ORACLE = "Oracle on its own address"
 # fails when one starts matching: the list stays honest.
 KNOWN_DIFFERENT = {
     "Micron": "search host differs",
-    "Northrop Grumman": "domain differs",
+    "Northrop Grumman": "domain differs", "Starbucks": "domain differs",
     "Texas Instruments": ORACLE, "American Express": ORACLE, "Honeywell Aerospace": ORACLE,
 }
 KNOWN_OWN_PAGE = [
@@ -67,8 +67,8 @@ def test_each_shipped_entrys_link_gives_its_search():
             assert entry["name"] not in KNOWN_DIFFERENT, f"{entry['name']} now matches: take it off KNOWN_DIFFERENT"
         else:
             assert entry["name"] in KNOWN_DIFFERENT, f"{entry['name']}'s link gives a different search"
-    assert (reproduced, total) == (54, 98)
-    assert len(KNOWN_DIFFERENT) == 44
+    assert (reproduced, total) == (59, 104)
+    assert len(KNOWN_DIFFERENT) == 45
 
 
 def job_link(entry, kind, cfg):
@@ -98,7 +98,7 @@ def test_each_shipped_entrys_job_link_gives_its_search():
             assert d.kind == kind and not d.guessed, (entry["name"], link)
             assert same(kind, d.cfg, cfg) if kind == "workday" else d.cfg == cfg, (entry["name"], link, d.cfg)
         count += 1
-    assert count == 98
+    assert count == 104
 
 
 @pytest.mark.parametrize("link, why", [
