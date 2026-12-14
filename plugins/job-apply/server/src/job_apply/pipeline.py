@@ -8164,6 +8164,7 @@ def _terms_gate(button: dict[str, Any], data: dict[str, Any], text: str = "", ow
     said = button.get("text") or ""
     about = _gate_about(button, data)
     if _SENDS_TOO.search(said) or _never_for_them(f"{said} {about}", only=_AGREEMENT_KINDS) \
+            or _never_for_them(str(button.get("lead_words") or ""), only=_AGREEMENT_KINDS) \
             or _never_for_them(text or "", only=GATE_PAGE) \
             or _never_for_them(text if own is None else own, only=GATE_OWN):
         return False
@@ -8171,11 +8172,13 @@ def _terms_gate(button: dict[str, Any], data: dict[str, Any], text: str = "", ow
 
 
 def _gate_about(button: dict[str, Any], data: dict[str, Any]) -> str:
-    """What a gate's page says it is: the headings of the button's own frame (or the page's), and the page's title."""
+    """What a gate's page says it is: the headings of the button's own frame (or the page's), the page's title, and the
+    bold title right above a bare accept (formjs's `lead`: Dutch Bros' "Applicant Privacy Notice", live Dec 14)."""
     framed = data.get("frame_headings")
     frame = re.match(r"f\d+-", str(button.get("id") or ""))
     own = framed.get(frame.group(0) if frame else "") if isinstance(framed, dict) else None
-    return " ".join([*(own if own is not None else data.get("headings") or []), str(data.get("title") or "")])
+    return " ".join([*(own if own is not None else data.get("headings") or []), str(data.get("title") or ""),
+                     str(button.get("lead") or "")])
 
 
 # A page whose way on is an application's attestation that its information is true, named so in its headings or title

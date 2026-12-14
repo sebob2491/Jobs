@@ -213,6 +213,27 @@ questions:
     plain: true
     seen: 1
 
+  - id: prominent_government_position
+    example: "Do you currently hold or have you held a prominent government position in the last 5 years?"
+    ask: "In the last 5 years, have you held a prominent government position (an elected or senior official's)?"
+    # (Dec 14's run; the person's own position only, anchored: never a family member's, a close associate's or anyone
+    # else's in the same label, nor another span of years; `plain`)
+    match: "^\\s*(?:do\\s+you\\s+currently\\s+hold\\s+or\\s+have\\s+you\\s+held|have\\s+you\\s+held|do\\s+you\\s+hold\\s+or\\s+have\\s+you\\s+held)\\s+a\\s+prominent\\s+(?:government|public)\\s+(?:position|office|function)\\s+(?:in|within)\\s+the\\s+(?:last|past)\\s+(?:5|five)\\s+years\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["No", "Yes"]
+    plain: true
+    seen: 1
+
+  - id: work_permit
+    example: "If under age 18, can you furnish a work permit?"
+    ask: "If you were under 18, could you show a work permit if hired?"
+    # (Dec 14's run; the plain question, anchored: never one about another document or a second question; `plain`)
+    match: "^\\s*(?:if\\s+(?:you\\s+are\\s+)?under\\s+(?:the\\s+)?(?:age\\s+(?:of\\s+)?)?18(?:\\s+years(?:\\s+of\\s+age|\\s+old)?)?,?\\s+)(?:can|could|will)\\s+you\\s+(?:furnish|provide|show|present|obtain)\\s+(?:a\\s+)?work\\s+permit\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    seen: 1
+
   - id: medicare_exclusion
     example: "Have you received notice from any government agency that you are or were unable to participate in Medicare, Medicaid, or any other government program?"
     ask: "Has a government agency ever told you that you can't take part in Medicare, Medicaid or another government program?"

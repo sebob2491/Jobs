@@ -1,0 +1,39 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Apply</title></head>
+<body>
+<!-- Panera Bread's Phenom "My experience" step (live, Dec 14), cut down: each job and school a fieldset with no heading of
+     its own and a "Remove experience" (or "Remove education") button; the section's Add button draws one more. A skill's
+     chip has a Remove of its own, which counts no block. -->
+<form>
+  <fieldset id="experienceData"><legend role="heading">Add experience</legend>
+    <div role="heading" aria-level="2">Work experience :</div>
+    <div id="work"></div>
+    <button type="button" aria-label="Add experience" onclick="add('work', 'experience')">+ Add</button>
+  </fieldset>
+  <fieldset id="educationData"><legend role="heading">Add education</legend>
+    <div role="heading" aria-level="2">Education :</div>
+    <div id="education"></div>
+    <button type="button" aria-label="Add education" onclick="add('education', 'education')">+ Add</button>
+  </fieldset>
+  <fieldset><legend role="heading">Skills</legend>
+    <span>Customer Service Experience <button type="button" aria-label="Remove Customer Service Experience">x</button></span>
+    <span>Early Childhood Education <button type="button" aria-label="Remove Early Childhood Education">x</button></span>
+  </fieldset>
+  <button type="button">Next</button>
+</form>
+<script>
+  const counts = { work: 0, education: 0 };
+  function add(where, what) {
+    const n = counts[where]++;
+    const row = document.createElement('div');
+    row.className = 'array-item';
+    const label = where === 'work' ? ['Job title', 'Company'] : ['School or University', 'Degree'];
+    row.innerHTML = `<fieldset id="${where}Data[${n}]">` + label.map((l, i) =>
+        `<label for="${where}${n}-${i}">${l}*</label><input type="text" id="${where}${n}-${i}" required>`).join('')
+      + `</fieldset><button type="button" aria-label="Remove ${what}"><span>-</span></button>`;
+    document.getElementById(where).appendChild(row);
+  }
+  add('work', 'experience');
+  add('work', 'experience');
+</script>
+</body></html>

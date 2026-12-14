@@ -3,6 +3,7 @@
 import pytest
 from conftest import browser_available, fixture_url, run
 
+from job_apply import pipeline
 from job_apply.autofill import is_empty_value
 
 pytestmark = pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
@@ -1366,3 +1367,65 @@ def test_a_steps_own_button_in_a_list_is_never_a_bars_tab(srv, tmp_path):
                       '<li><button type="button">Save and Continue</button></li></ol>')
     assert [(a["text"], bool(a.get("step_tab"))) for a in footer] == [
         ("About you", True), ("Review", True), ("Next", False), ("Save and Continue", False)], footer
+
+
+_DUTCH_GATE = ('<!doctype html><html><head><title>Join us</title></head><body><nav><a href="#">About</a></nav>'
+               '<h3>follow us</h3><main><div class="widget"><div><p><span><strong>{title}</strong></span></p>'
+               '<p><span>By clicking "I Accept" below and proceeding with your application, you acknowledge that you '
+               'have read and understand our </span></p><p><a href="#">Applicant Privacy Policy</a> and consent to the '
+               'collection and use of your personal information as described therein.</p></div>'
+               '<button>I ACCEPT</button></div></main><footer><a href="#">Terms of Service</a> '
+               '<a href="#">Privacy Policy</a></footer></body></html>')
+
+
+@pytest.mark.parametrize("title,agreed", [
+    ("Applicant Privacy Notice", True),
+    ("Join our Talent Community", False),  # (never agreed to, a heading or a bold title)
+    ("Welcome", False),
+])
+def test_a_bare_accepts_bold_title_above_it_is_its_gates_heading(srv, tmp_path, title, agreed):
+    """Dutch Bros' Phenom application, live Dec 14: "Applicant Privacy Notice" in bold above "I ACCEPT", in no heading
+    element, kept the desk from a privacy notice it agrees to (with settings.accept_notices)."""
+    page = tmp_path / "gate.html"
+    page.write_text(_DUTCH_GATE.format(title=title), encoding="utf-8")
+    run(srv.browser.goto(page.resolve().as_uri()))
+    data = run(srv.browser.inspect(include_dropdown_options=False))
+    accept = next(a for a in data["actions"] if a["text"] == "I ACCEPT")
+    assert accept.get("lead") == title
+    words = run(srv.browser.visible_text(40000))
+    assert pipeline._terms_gate(accept, data, words) is agreed
+
+
+def test_a_bold_title_is_read_only_above_a_bare_accept_and_only_as_a_whole_line(srv, tmp_path):
+    page = tmp_path / "gate.html"
+    page.write_text('<!doctype html><html><body><div><p>Read our <strong>Privacy Notice</strong> first.</p>'
+                    '<button>I Accept</button></div><div><p><strong>Privacy Notice</strong></p>'
+                    '<button>Continue</button></div><div><button>I Agree</button><p><strong>Privacy Notice</strong></p>'
+                    '</div></body></html>',
+                    encoding="utf-8")
+    run(srv.browser.goto(page.resolve().as_uri()))
+    actions = run(srv.browser.inspect(include_dropdown_options=False))["actions"]
+    assert all("lead" not in a for a in actions), actions
+
+
+@pytest.mark.parametrize("body", [
+    # the review: every bold line above it is read, not the first alone
+    '<div><p><strong>Privacy</strong></p><p><strong>Talent Community</strong></p><p>Join to get emailed.</p>'
+    '<button>I Agree</button></div>',
+    '<div><div><p><strong>Applicant Privacy Notice</strong></p><p>Read our policy.</p></div><div><p><strong>Text '
+    'Message Consent</strong></p><p>By clicking I Agree you consent to receive recruiting text messages.</p></div>'
+    '<button>I Agree</button></div>',
+    # a bold link is no title
+    '<div><div><p><a href="#"><b>Privacy Policy</b></a></p></div><div><p>Get texts and messages about new things we '
+    'do.</p><button>I Agree</button></div></div>',
+    # the lines that hold a bold title are read for what's never agreed to
+    '<div><p><strong>Privacy Notice</strong></p><p>By clicking I Accept you agree to receive SMS messages and '
+    'marketing calls.</p><button>I Accept</button></div>',
+])
+def test_a_bold_titled_gate_that_holds_what_is_never_agreed_to_is_the_persons(srv, tmp_path, body):
+    page = tmp_path / "gate.html"
+    page.write_text(f"<!doctype html><html><body>{body}</body></html>", encoding="utf-8")
+    run(srv.browser.goto(page.resolve().as_uri()))
+    data = run(srv.browser.inspect(include_dropdown_options=False))
+    accept = next(a for a in data["actions"] if a["text"] in ("I Agree", "I Accept"))
+    assert not pipeline._terms_gate(accept, data, run(srv.browser.visible_text(40000))), accept

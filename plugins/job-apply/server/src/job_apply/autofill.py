@@ -3761,15 +3761,18 @@ def anothers_section(section: Any) -> bool:
 # What the note after an email box's own name may say for the box still to be the person's own address's, past the
 # email rule's length limit: that the address isn't to be one shared with others (Marriott's, live Dec 2026: "Email
 # Address - Do not use an email address that is used by other individuals to apply to a job at Marriott (e.g., family
-# accounts)."), or that it is where the employer writes about the application. The note is read whole, against these
+# accounts)."; Fry's, Dec 14: "Avoid using an email address that is associated with a shared account (e.g. family
+# accounts)"), or that it is where the employer writes about the application. The note is read whole, against these
 # wordings alone, never for a list of refused words: "- of a friend who can vouch for you", "- alternate address we may
 # use", "- sign me up for job alerts" each went past such a list (the review of 0.4.53), and each stays asked.
 _SHARED_ADDRESS = (r"(?:used by (?:other|another) (?:individuals?|persons?|people|applicants?|candidates?)|"
                    r"(?:that )?you share with (?:others|other people|another person|family(?: members?)?)|"
-                   r"shared with (?:others|other people)|family accounts?|shared (?:e ?mail|account)s?)")
+                   r"shared with (?:others|other people)|family accounts?|shared (?:e ?mail|account)s?|"
+                   r"(?:associated|linked) with an? shared (?:e ?mail )?accounts?)")
 _SHARED_ACCOUNT_NOTE = re.compile(rf"\b{_SHARED_ADDRESS}\b")
 _OWN_EMAIL_NOTE = re.compile(
-    rf"(?:please )?do not use an? (?:e ?mail(?: address)?|address)(?: that is| which is)? {_SHARED_ADDRESS}"
+    rf"(?:please )?(?:do not use|avoid using) an? (?:e ?mail(?: address)?|address)(?: that is| which is)? "
+    rf"{_SHARED_ADDRESS}"
     rf"(?: to apply(?: to (?:a job|jobs))?(?: (?:at|with) \w+(?: \w+){{0,3}}?)?)?(?: e g {_SHARED_ADDRESS})?|"
     r"(?:this (?:is|will be) )?used for (?:all )?(?:communications?|correspondence)"
     r"(?: (?:regarding|about) (?:your|this) (?:job )?application)?")
