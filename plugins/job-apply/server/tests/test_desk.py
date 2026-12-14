@@ -7416,3 +7416,20 @@ def test_a_job_sent_under_other_words_than_its_opening_still_holds_that_openings
     said = _same(desk)
     assert [said[n]["sent_today"] for n in "123"] == [True, True, True], said
     assert [said[n]["sent"] for n in "123"] == [1, 1, 1], said
+
+
+def test_find_jobs_keeps_up_to_forty_openings_of_an_hourly_employer_and_ten_of_the_others(srv, monkeypatch):
+    """Dec 14, 2026: Find jobs asked for ten an employer, so a chain's 41 starter-title openings showed as ten. The
+    search runs where an hourly employer keeps HOURLY_KEEP (search.hourly_kept); the limit asked for stays ten."""
+    from job_apply import search as search_module
+
+    seen: list[tuple[int, int]] = []
+
+    async def fake_search(query, companies=None, location=None, limit_per_company=10):
+        seen.append((limit_per_company, search_module._HOURLY_LIMIT.get()))
+        return {"results": [], "errors": {}, "browser_only": []}
+
+    monkeypatch.setattr(srv, "search_company_jobs", fake_search)
+    asyncio.run(Desk(srv).find_jobs())
+    assert seen == [(10, search_module.HOURLY_KEEP)] and search_module.HOURLY_KEEP == 40
+    assert search_module._HOURLY_LIMIT.get() == 0  # (only while the search runs)

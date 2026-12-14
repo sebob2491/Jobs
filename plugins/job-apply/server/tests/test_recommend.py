@@ -983,7 +983,10 @@ def test_job_kinds_are_the_ten_shipped():
                                         "customer_service", "care", "office"]
     store = kinds[0]
     assert store["label"] == "Store and cashier" and store["titles"][0] == "Cashier" and len(store["titles"]) == 7
-    assert store["also"] == {"Stocker": ["Stocking", "Stock"], "Merchandiser": ["Merchandising"]}
+    assert store["also"] == {"Stocker": ["Stocking", "Stock"], "Merchandiser": ["Merchandising"],
+                             "Sales Associate": ["Retail Sales"],
+                             "Store Associate": ["Merchandise Associate", "Retail Merchandise Associate"],
+                             "Cashier": ["Front End Entry Level", "Front End Team Member"]}
 
 
 @pytest.mark.parametrize("text, ids", [
@@ -1130,6 +1133,9 @@ def _kind_fit(kinds, title, **prefs):
 
 
 @pytest.mark.parametrize("kind, title", [
+    ("store", "Customer Service Manager"), ("store", "Retail Sales Manager"), ("store", "Retail Sales Representative"),
+    ("store", "Merchandise Associate Manager"), ("store", "Front End Developer"),
+    ("store", "Front End Entry Level Engineer"), ("store", "Real Estate Retail Sales"),
     ("food", "Windows Server Administrator"), ("food", "SQL Server Developer"), ("food", "Server Administrator"),
     ("food", "Server Hardware Validation Engineer"), ("food", "Data Center Server Technician"),
     ("food", "Server Technician"), ("food", "Server Build Technician"), ("food", "Server Operations Technician"),
@@ -1190,6 +1196,12 @@ def test_a_kind_of_hourly_work_never_counts_for_other_work(kind, title):
     ("food", "Server/Bartender", "Server"), ("food", "Banquet Server", "Server"), ("food", "Hostess", "Host"),
     ("food", "Hostess - Banquet", "Host"), ("food", "Server - Executive Dining Room", "Server"),
     ("food", "Line Cook - Cloud Kitchen", "Cook"), ("food", "Dish Washer", "Dishwasher"),
+    ("store", "Retail Sales \u2013 Part Time", "Sales Associate"),  # (Lowe's, Safeway: Dec 2026, 28 near Phoenix)
+    ("store", "Retail Sales and Store Support", "Sales Associate"),
+    ("store", "Retail Merchandise Associate", "Store Associate"),  # (TJX's: 19 near Phoenix)
+    ("store", "merchandise associate", "Store Associate"),
+    ("store", "Front End Entry Level", "Cashier"), ("store", "Food City Front End Team Member - 48th St", "Cashier"),
+    ("store", "Customer Service Associate I", "Customer Service Associate"),  # (Family Dollar's, Dollar Tree's)
     ("food", "Broista - Flagstaff, AZ", "Barista"),  # (Dutch Bros' word for it: the live check, Dec 2026)
     ("hotel", "Housekeeper", "Housekeeper"), ("hotel", "Kitchen Steward", "Steward"),
     ("hotel", "Cage Cashier", "Cage Cashier"), ("hotel", "Housekeeping Aide", "Housekeeper"),

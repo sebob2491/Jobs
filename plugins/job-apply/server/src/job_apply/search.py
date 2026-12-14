@@ -99,6 +99,10 @@ HOURLY_LISTS = frozenset({"phoenix-hourly"})  # the lists whose employers are ho
 # employer's requests in this process keep the same pace for as long as a site's pace is kept (only slower, never other)
 BY_PLACE = frozenset({"workday", "phenom", "oracle", "neogov"})
 HOURLY_FETCH = 400  # openings asked for by place
+HOURLY_KEEP = 40  # openings kept for an hourly employer (a chain's: Fry's has 41 of the starter titles near Phoenix)
+# how many openings an hourly employer keeps where more than the limit asked for: 0 (as asked) except while the desk's
+# Find jobs runs (hourly_kept), so the tool's own limit_per_company stays what it says
+_HOURLY_LIMIT: contextvars.ContextVar[int] = contextvars.ContextVar("hourly_limit", default=0)
 HOURLY_SECONDS = 180  # an hourly employer's searches, at most (its requests are paced)
 SITE_PAUSE = 2.0  # seconds between the starts of an hourly employer's requests to one site
 CLIENT_SIDE = {"greenhouse", "lever", "applicantstack", "paycom", "ukg", "sfclassic", "infor", "phoenixchildrens",
@@ -628,6 +632,17 @@ def every_employer(shipped: bool = False) -> list[dict[str, Any]]:
     """The person's employers, then every plugin list's (the desk's troubleshooting searches them all). `shipped`: the
     lists that came with this version alone, never a list-updates pack's (employer_lists)."""
     return _with_lists(load_companies(shipped), list(employer_lists(shipped).values()))
+
+
+@contextlib.contextmanager
+def hourly_kept(limit: int = HOURLY_KEEP) -> Iterator[None]:
+    """Within it, an hourly employer's searches keep up to `limit` openings (the others keep what is asked for): the
+    desk's Find jobs, where a chain has dozens of openings of the one starter title (Fry's 41, near Phoenix)."""
+    token = _HOURLY_LIMIT.set(limit)
+    try:
+        yield
+    finally:
+        _HOURLY_LIMIT.reset(token)
 
 
 def alternatives(query: str) -> list[str]:
@@ -3580,14 +3595,15 @@ def keep_listings(company: str, listings: list[Listing], terms: list[str], limit
     """Deduplicate, apply the location filter, note broad locations, put listings whose
     title matches the query first (others matched on description), cap at `limit`.
     `matches`: what a title matching the query is here (an hourly employer's: any of the titles, title_in_query),
-    in place of title_matches (the first four).
+    in place of title_in_query (every title, each as title_matches reads it).
     `posted_within_days`: leave out those posted longer ago; one whose date isn't given (seven systems give none) or
     can't be read stays (a fact the list doesn't give never hides a job)."""
     from .recommend import days_since  # (recommend reads the search's results: imported here, not at the top)
 
     kept: list[dict[str, Any]] = []
     seen: set[str] = set()
-    matched = matches or (lambda title: title_matches(title, query))
+    # (ALL the query's titles, as scoring counts them: only the searches sent are limited to MAX_ALTERNATIVES)
+    matched = matches or (lambda title: title_in_query(title, query))
     if query:
         listings = sorted(listings, key=lambda x: not matched(x.title))
     for listing in listings:
@@ -3725,7 +3741,8 @@ async def search_companies(
             errors[company["name"]] = failed[0] + (
                 f" ({len(failed)} of {len(wordings)} searches failed; the others' results are listed)"
                 if partial else "")
-        results.extend(keep_listings(company["name"], found, terms, limit, query, posted_within_days, matches))
+        kept_most = max(limit, _HOURLY_LIMIT.get()) if is_hourly(company) else limit
+        results.extend(keep_listings(company["name"], found, terms, kept_most, query, posted_within_days, matches))
 
     places_read = _PLACES_READ.set({})  # (the employers' tasks share it: each posting is read once a run)
     try:
