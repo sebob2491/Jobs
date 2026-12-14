@@ -4382,8 +4382,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         brought up (_behind), but the one they're at instead."""
         quiet = _quiet_browser()
         for r in self._persons_tabs():
-            if quiet and r.job_id not in self._shown and r.job_id != self.round_job:
-                continue  # (never brought up by the desk itself: only a tab the person went to is kept in front)
+            if quiet and r.job_id not in self._shown and r.job_id != self.round_job and not self._at_work_in(r):
+                continue  # (never brought up by the desk itself: only a tab the person went to, or is at work in)
             page = r.page if r.job_id not in self._behind else None
             if page is not None and not page.is_closed():
                 return page
