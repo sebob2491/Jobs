@@ -93,7 +93,9 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `uv run python scripts/dev_test.py` runs the tests that import what changed since the branch left
     `origin/main` (`--deep`: and what imports that; `--all`: everything; `--list`: only say which), with
     `-n 8 --ff`; any other argument goes to pytest (`--lf`, `-x`, `-k`).
-  - CI runs it in four parts on separate machines: `JOB_APPLY_TEST_SHARD=1/4` (to `4/4`) runs one part.
+  - CI runs it in four parts on separate machines under Python 3.13: `JOB_APPLY_TEST_SHARD=1/4` (to `4/4`) runs one
+    part. Python 3.10 runs the tests that need no browser, in one part (`JOB_APPLY_NO_BROWSER=1`: a test using `srv`
+    or the event loop is left out, and `browser_available()` says no; the owner's call, Dec 14).
     Each part starts its slow tests first (`JOB_APPLY_SLOW_FIRST=1` with `--maxschedchunk=1`), so none
     is left running alone at the end. A test that takes 20 s or more in a part's `--durations` list
     gets the mark.
