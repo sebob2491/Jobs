@@ -224,7 +224,39 @@ def _wall(srv, need="bot_check", others=True):
     return a, wall, queued, litho, board
 
 
-@pytest.mark.parametrize("need", ["bot_check", "captcha"])
+def test_a_forms_captcha_before_submit_holds_no_other_job_and_a_shared_host_holds_only_its_own_employer(srv):
+    """The review of Dec 14: a filled form's CAPTCHA held every other job there from even being filled, and a bot
+    check on a job system's one host (Lever's, Greenhouse's) held every employer on it."""
+    a, wall, queued, litho, board = _wall(srv, "captcha")
+    assert a._site_free(queued.job_id) and a._site_free(board) and queued.reason == ""
+    b = Applier(srv)
+    ids = [srv.add_job(url=f"https://jobs.lever.co/{who.split()[1].lower()}/{n}", title="Technician",
+                       company=who)["job"]["id"]
+           for n, who in enumerate(("Example Etch", "Example Wafer", "Example Etch"))]
+    first = Run(ids[0], "Technician", "Example Etch", status="running", started=True,
+                url="https://jobs.lever.co/etch/0")
+    b.runs[first.job_id] = first
+    b._pause(first, "bot_check", "A check.", code="bot_check")
+    b.enqueue(ids[1])
+    b.enqueue(ids[2])
+    assert b._site_free(ids[1]) and not b._site_free(ids[2])  # (another employer goes on; its own waits)
+
+
+def test_a_quiet_desk_keeps_in_front_only_a_tab_the_person_went_to(srv, loop, monkeypatch):
+    """The review of Dec 14: a sign-in holding the queue, never brought up, was still the tab put back in front of
+    each new tab another job opened (BrowserSession.keep_front, _refront)."""
+    a = Applier(srv)
+    job = srv.add_job(url="https://careers.examplefab.com/jobs/9", title="Technician", company="Example Fab")["job"]
+    run = Run(job["id"], "Technician", "Example Fab", status="running", started=True, url=job["url"])
+    run.page = _tab([], "fab")
+    monkeypatch.setattr(srv.browser, "lost", lambda tab: "")
+    a.runs[run.job_id] = run
+    a._pause(run, "sign_in", "Sign in.", code="sign_in")
+    assert run.blocking and a._front_tab() is None
+    assert loop.run_until_complete(a.focus(run.job_id)) and a._front_tab() is run.page
+
+
+@pytest.mark.parametrize("need", ["bot_check"])
 def test_while_a_job_waits_on_a_check_no_other_job_of_its_site_or_employer_starts(srv, need):
     a, wall, queued, litho, board = _wall(srv, need)
     assert wall.status == "needs_you" and wall.need == need and not wall.blocking

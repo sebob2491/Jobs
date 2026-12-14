@@ -4661,7 +4661,7 @@ function renderAlerts() {
 // (state.work_going), then one notice for all that wait, or this long after the first began waiting
 const CHECKS_WAIT_MS = 10 * 60 * 1000;
 const checksWaiting = new Map();  // "job:status:need" of a check not yet said -> when it was first seen waiting
-const isCheck = (r) => r.status === "needs_you" && (r.need === "bot_check" || r.need === "captcha" || stopMark(r) === "CAPTCHA");
+const isCheck = (r) => r.status === "needs_you" && (r.need === "bot_check" || r.need === "captcha");
 const checksNotice = (n) => n === 1 ? "1 check is waiting for you: press Start on Home to go through it"
   : `${n} checks are waiting for you: press Start on Home to go through them`;
 

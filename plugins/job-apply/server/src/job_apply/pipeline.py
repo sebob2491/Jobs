@@ -2252,6 +2252,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         self._driving: list[int] = []
         # jobs that paused for the person's hands while they were at another job's: theirs next, its tab brought up then
         self._behind: set[int] = set()
+        self._shown: set[int] = set()  # jobs whose tab the person brought up themselves (focus)
         # the jobs under way waiting between their steps (_hold_for_site, _take_inbox)
         self._waiting: set[int] = set()
         # how many times a job has taken the inbox: a look in it begun before another did isn't used (_check_mail)
@@ -3146,6 +3147,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         run = self.runs.get(job_id)
         if run is None or run.page is None or self.srv.browser.lost(run.page):
             return False
+        self._shown.add(job_id)  # (the person went to it: with a quiet browser, the one tab kept in front of new ones)
         await run.page.bring_to_front()
         return True
 
@@ -4378,7 +4380,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
     def _front_tab(self) -> Any:
         """The tab the person is at for the desk (BrowserSession.keep_front), if any: never one waiting its turn to be
         brought up (_behind), but the one they're at instead."""
+        quiet = _quiet_browser()
         for r in self._persons_tabs():
+            if quiet and r.job_id not in self._shown and r.job_id != self.round_job:
+                continue  # (never brought up by the desk itself: only a tab the person went to is kept in front)
             page = r.page if r.job_id not in self._behind else None
             if page is not None and not page.is_closed():
                 return page
@@ -4436,7 +4441,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
 
     def _left_on_site(self, run: Run) -> Run | None:
         """The job the queue went on without that waits on this one's site for the person's sign-in or emailed code
-        (_held_at_site), or that waits on a bot check or CAPTCHA at this one's site or employer (one wall, one check:
+        (_held_at_site), or that waits on a bot check at this one's employer (one wall, one check:
         another job there would meet the same check, so it waits until that one is past it, skipped or removed), if
         any: read only. A job itself waiting on a check is held only by one that began waiting before it did, so two
         never wait on each other."""
@@ -4448,18 +4453,20 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         holder = next((other for other in sign_ins if here & self._sites(other)), None)
         if holder is not None:
             return holder
-        walls = [r for r in self.runs.values() if r is not run and r.status == "needs_you" and r.need in CHECK_NEEDS
+        # (a bot check alone: a form's CAPTCHA before Submit is already filled, and the others there can be too. By the
+        # employer, never the host: Lever's or Greenhouse's one host is every employer's, the review of Dec 14)
+        walls = [r for r in self.runs.values() if r is not run and r.status == "needs_you" and r.need == "bot_check"
                  and not (run.status == "needs_you" and r.paused_at > run.paused_at)]
         if not walls:
             return None
-        mine = self._sites(run)
+        mine = {key for key in self._sites(run) if key.startswith(("employer:", "posting:"))}
         return next((other for other in walls if mine & self._sites(other)), None)
 
     def _held_at_site(self, run: Run) -> bool:
         """Does a job the queue went on without wait on this one's site for the person's sign-in or emailed code, or on
         a check (_site_free)? Said on its card while it does, and no more once it doesn't."""
         holder = self._left_on_site(run)
-        if holder is not None and holder.need in CHECK_NEEDS:
+        if holder is not None and holder.need == "bot_check":
             who = f"{holder.company}'s site" if holder.company else "The site"
             run.reason = f"Waiting: {who}{_HELD_AT_CHECK}"
         elif holder is not None:

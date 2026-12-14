@@ -284,10 +284,12 @@ this file says otherwise, it wins.
   desk's browser in the background") the desk never brings a tab or its window to the front by itself: no stop's
   `_bring_forward`, `_front_next` or the queue's blocker look raises one (the job still waits on the desk's page as
   theirs: cards, title count, banner). The person's own presses still do: "Show in browser", a bot-check round and
-  its Next. The browser is never hidden, headless or disguised, and its launch is the same either way (the filling
-  browser's options are never changed for this). While a job waits on a bot check or CAPTCHA, no other job at its
-  site or employer starts (its card says so; other employers go on; once that check is passed, or that job skipped
-  or removed, the held ones may start; the person's own Carry on for a held one still goes), the checks'
+  its Next; and a tab they went to that way is kept in front of the new tabs other jobs open (one the desk never
+  brought up isn't). The setting hides and disguises nothing, and the browser's launch is the same either way. While a
+  job waits on a bot check, no other job of that employer starts (by the employer, never a job system's shared host;
+  not for a filled form's CAPTCHA before Submit; its card says so; other employers go on; once that check is passed,
+  or that job skipped or removed, the held ones may start; the person's own Carry on for a held one still goes), the
+  checks'
   desktop and phone notices are gathered into one ("N checks are waiting for you") once nothing else is being filled
   or can start, or 10 minutes after the first began waiting, and a check's card offers "Open the posting" in the
   person's own browser. None of this passes or avoids a check.
