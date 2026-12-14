@@ -1055,6 +1055,22 @@ EXTRACT_JS = r"""
     const ownForm = !formSubmit && a.after_password && (formOf(el) || el.closest('form'));
     if (ownForm && ownForm.querySelectorAll('input[type="password"]').length >= 2) a.in_account_form = true;
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') a.disabled = true;
+    // A bare accept's own titles, in bold above it in the few lines that hold it and in no heading element (Dutch Bros'
+    // Phenom "Applicant Privacy Notice" over its "I ACCEPT", live Dec 14): each bold line's whole words (never a link's,
+    // a button's or a label's), all of them, which the terms gate reads as the gate's headings (pipeline._gate_about),
+    // and the words of the lines that hold them (`lead_words`), read for what's never agreed to
+    if (/^(i )?(accept|agree)$/i.test(t)) {
+      for (let n = el.parentElement, up = 0; n && n !== document.body && up < 4; n = n.parentElement, up++) {
+        if (clean(txt(n)).length > 1500) break;
+        const leads = [...n.querySelectorAll('strong, b')].filter((b) => {
+          const line = b.closest('p, div, li');
+          return line && n.contains(line) && !b.closest('a, button, label, [role="button"]') && visible(b)
+            && clean(txt(line)) === clean(txt(b)) && clean(txt(b)).length < 100
+            && (b.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+        }).map((b) => clean(txt(b)));
+        if (leads.length) { a.lead = leads.join(' | '); a.lead_words = clean(txt(n)).slice(0, 1500); break; }
+      }
+    }
     // A block's own Delete ("Education 2"'s): which block it deletes
     // (and whether it names that block, "Delete Education 2", not a file's or a pill's inside it)
     if (/^(delete|remove)\b/i.test(t)) {
@@ -1431,7 +1447,16 @@ ENTRIES_JS = r"""
         || regions.some((r) => r.contains(b))) continue;  // (a volunteer or military row is no job's)
     items.add(m[2]);
   }
-  const entries = numbered.length + regions.length + items.size;
+  // and blocks with no heading nor region, each with its own "Remove experience" (Panera Bread's Phenom, live Dec 14:
+  // none counted, a block added on every pass): one block a shown Remove or Delete that names its kind and nothing
+  // else (never a skill's "Remove Customer Service Experience" nor a dialog's confirming one), where the counts above
+  // see fewer (Workday's numbered blocks have their own Delete each: never counted twice)
+  const whole = new RegExp('^(?:remove|delete)(?: this)? (?:' + kindPattern + ')(?: \\d+| item)?$', 'i');
+  const removes = Array.from(document.querySelectorAll('button, [role="button"]')).filter((b) => {
+    return whole.test(clean(b.getAttribute('aria-label') || txt(b))) && visible(b)
+      && !b.closest('[role="dialog"], [role="alertdialog"], dialog');
+  }).length;
+  const entries = Math.max(numbered.length + regions.length + items.size, removes);
   // Workday draws a new block's heading first and its boxes a moment later: a block's boxes are
   // the ones after its heading, before the next heading
   const follows = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);

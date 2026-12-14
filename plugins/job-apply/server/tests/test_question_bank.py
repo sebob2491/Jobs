@@ -77,7 +77,6 @@ def test_each_common_question_covers_the_wordings_employers_asked(bank_id, label
     "Do you have 18 years of experience?",
     "Have you completed at least 18 credits?",
     "Over the past 18 months, have you worked for a competitor?",
-    "If under age 18, can you furnish a work permit?",
     "Employment Type",  # a past job's
     "Current/Last drawn monthly basic salary",
     "Do you require relocation assistance?",
@@ -495,7 +494,7 @@ def test_the_hourly_common_questions_ask_a_yes_or_no_and_lift_50_says_it_is_aske
         assert re.search(BANK[bank_id]["match"], BANK[bank_id]["example"], re.I), bank_id
     assert {q["id"] for q in BANK.values() if q.get("plain")} == {
         *HOURLY_IDS, "drug_test", "military_service", "government_employee", "board_of_directors", "medicare_exclusion",
-        "travel"}
+        "travel", "prominent_government_position", "work_permit"}
     assert all("plain" not in q for q in autofill.common_questions(config.Profile({})))  # (the desk's own)
     assert BANK["lift_50"]["ask"] == "Can you lift up to 50 pounds? (Asked again for heavier weights.)"
 
@@ -567,7 +566,7 @@ def test_a_profile_without_an_availability_grid_is_answered_as_before():
 # Medicare, the best time to call, and more ways of asking the start date, the kind of work and the shift (run 0455's)
 
 NEW_IDS = ("drug_test", "travel", "military_service", "government_employee", "board_of_directors",
-           "medicare_exclusion", "best_contact_time")
+           "medicare_exclusion", "best_contact_time", "prominent_government_position", "work_permit")
 _MORNING = ["Morning (8:00 am to 12:00 pm)", "Afternoon (12:00 pm to 04:00 pm)", "Evening (04:00 pm to 06:00 pm)",
             "Anytime"]
 
@@ -618,6 +617,11 @@ def _rule(bank_id) -> str:
                            "Medicare, Medicaid, or any other government program?"),
     ("medicare_exclusion", "Have you ever received a notice from a government agency that you are unable to "
                            "participate in Medicare or Medicaid?"),
+    ("prominent_government_position",
+     "Do you currently hold or have you held a prominent government position in the last 5 years"),
+    ("prominent_government_position", "Have you held a prominent public position in the past five years?"),
+    ("work_permit", "If under age 18, can you furnish a work permit"),
+    ("work_permit", "If you are under 18, can you provide a work permit?*"),
     ("best_contact_time", "What is the best time to contact you?"), ("best_contact_time", "Best time to reach you"),
     ("best_contact_time", "What is the best time to call you?"),
     ("best_contact_time", "What's the best time to contact you?*"),
@@ -693,6 +697,12 @@ def test_each_new_way_of_asking_is_one_entrys(bank_id, label):
     "do you have a criminal record?",
     "Have you received notice from any government agency that you are or were unable to participate in Medicare?"
     " If yes, please explain.",
+    # Dec 14's: anyone else's government post, or another span; a permit with another document
+    "Were you or any members of your Immediate Family or any Close Associate a Prominent Government Official in the "
+    "last 5 years",
+    "Do you or a family member currently hold a prominent government position?",
+    "Have you held a prominent government position in the last 10 years?",
+    "If under age 18, can you furnish a work permit or a parent's consent?",
     # the best time to be reached: a consent to be called or texted, a best day, a meeting, one more question
     "By selecting “yes” below, you agree that we may call you at the number you entered above with "
     "reminders, offers, and other info related to your application. What is the best time to contact you?",
@@ -745,6 +755,9 @@ def test_a_military_spouse_is_still_the_military_spouse_entrys():
     ("government_employee", "In the last 5 years, have you been an employee of a U.S. federal, state, or local "
                             "government?"),
     ("board_of_directors", "Are you currently serving on the board of directors of any for-profit company?"),
+    ("prominent_government_position",
+     "Do you currently hold or have you held a prominent government position in the last 5 years"),
+    ("work_permit", "If under age 18, can you furnish a work permit"),
     ("medicare_exclusion", "Have you received notice from any government agency that you are or were unable to "
                            "participate in Medicare, Medicaid, or any other government program?"),
 ])
@@ -912,7 +925,7 @@ def test_the_profile_answers_a_common_question_first_so_the_desk_doesnt_ask_it()
     assert "travel" not in asked  # (the profile's willing_to_travel)
     assert set(NEW_IDS) - {"travel"} <= asked, set(NEW_IDS) - asked
     bare = {q["id"] for q in af.common_questions(config.Profile({}))}
-    assert set(NEW_IDS) <= bare and len(bare) == len(BANK) == 29
+    assert set(NEW_IDS) <= bare and len(bare) == len(BANK) == 31
     assert "current_pay" not in BANK  # (a rule leaves one's current pay to the person on purpose: `other_salary`)
 
 

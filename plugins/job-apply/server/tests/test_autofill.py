@@ -7558,6 +7558,9 @@ _MARRIOTT_EMAIL = ("Email Address - Do not use an email address that is used by 
     (_MARRIOTT_EMAIL, "Contact Information"),
     ("Email Address - used for all communication regarding your application", ""),
     ("Email Address - Please do not use an email address you share with others", "Job application form"),
+    # Fry's (Kroger's) Oracle form, live Dec 14
+    ("Email Address - Avoid using an email address that is associated with a shared account (e.g. family accounts)",
+     ""),
     ("Confirm Email Address - Do not use an email address that is used by other individuals to apply to a job "
      "at Marriott (e.g., family accounts).", ""),  # (the box beside it: the same address again)
 ])
@@ -7604,6 +7607,7 @@ _NOT_SHARED = "Email Address - Do not use an email address that is used by other
     _MARRIOTT_EMAIL[:-1] + "; enter your guardian's if you are a minor",
     "Email Address - shared with family members such as your spouse's",
     "Email Address - one you share with your reference",
+    "Email Address - avoid using an email address that is associated with a shared account; use your parent's",
     # another address than the person's main one
     "Email Address - alternate address we may use if we cannot reach you at your primary",
     "Email Address - a different one from the one you used to create your account",

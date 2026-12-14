@@ -2705,3 +2705,18 @@ def test_a_date_box_hinted_day_first_takes_its_date_day_first(srv):
     assert [f.get("date") for f in fields] == ["dd/mm/yyyy", "yyyy-mm-dd"], fields
     assert (_as_date("02/11/2026", fields[0]) == date(2026, 11, 2)
             and _as_date("2026-11-02", fields[1]) == date(2026, 11, 2))
+
+
+def test_phenom_blocks_with_no_heading_are_counted_by_their_remove_buttons(srv):
+    """Panera Bread's Phenom (live, Dec 14): its jobs and schools have no heading of their own, only a "Remove
+    experience" button each, so none was counted and a block was added on every pass (five jobs and three schools by
+    the end, the empty ones' titles and dates asked of the person). Each such Remove counts its block."""
+    job = srv.add_job(url=fixture_url("site/phenom-blocks.html"), title="Team Member",
+                      company="Example Bakery")["job"]
+    run(srv.open_application(job_id=job["id"]))
+    work = run(srv.add_entries("work"))
+    assert (work["before"], work["clicks"], work["after"]) == (2, 0, 2), work
+    edu = run(srv.add_entries("education"))
+    assert (edu["before"], edu["clicks"], edu["after"]) == (0, 1, 1), edu
+    again = run(srv.add_entries("work"))
+    assert again["clicks"] == 0, again
