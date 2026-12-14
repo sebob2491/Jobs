@@ -197,7 +197,17 @@ def playwright_browsers() -> Path:
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "ms-playwright"
 
 
+# JOB_APPLY_NO_BROWSER=1: the tests that need no browser alone (CI's Python 3.10 run: the language's differences are
+# the Python code's, which these tests cover; a browser's behaviour is the same under either Python, and 3.13 runs every
+# browser test, as Windows does). The browser tests are skipped (browser_available) or left out (pytest_collection_
+# modifyitems: a test that uses the server's browser, `srv` or the event loop it runs on).
+NO_BROWSER = os.environ.get("JOB_APPLY_NO_BROWSER") == "1"
+BROWSER_FIXTURES = {"srv", "loop", "worker_loop"}
+
+
 def browser_available() -> bool:
+    if NO_BROWSER:
+        return False
     if os.environ.get("JOB_APPLY_CHROMIUM_PATH"):
         return True
     return any(playwright_browsers().glob("chromium-*"))
@@ -634,6 +644,10 @@ def pytest_collection_modifyitems(config, items):
     by default xdist starts each worker on a block of the tests in their order (a quarter of its share, about 28 on
     CI), so the first worker would get every slow test and run them one after another. One at a time, each worker
     starts with two tests and gets the next one in line whenever it finishes one."""
+    if NO_BROWSER:
+        browser = [item for item in items if BROWSER_FIXTURES & set(getattr(item, "fixturenames", ()))]
+        config.hook.pytest_deselected(items=browser)
+        items[:] = [item for item in items if item not in browser]
     shard = os.environ.get("JOB_APPLY_TEST_SHARD")
     if shard:
         part, parts = (int(x) for x in shard.split("/"))
