@@ -504,8 +504,11 @@ plan's limit or can't reach Claude, the desk says so once at the top of the page
 ## Bot checks
 
 When a site shows Cloudflare's "Just a moment…", a CAPTCHA or a "verify you are human"
-page, the desk pauses that job, brings its tab to the front, and waits for the user to
-pass the check. It never tries to get around one: no disguising the browser, no
+page, the desk pauses that job and waits for the user to pass the check (its card says so; the
+tab comes up when they press Show in browser or Start, and by itself only with `quiet_browser`
+off). While one job waits on a check, no other job at that site or employer starts, and the
+desk's notice for checks waits until nothing else is being filled, then says how many wait.
+The card also offers Open the posting, to apply in their own browser if the check keeps coming back. It never tries to get around one: no disguising the browser, no
 CAPTCHA-solving services. The desk's browser window keeps its own profile in
 `~/.job-apply/browser` (`browser-msedge` when Edge stands in for Chrome), so a site
 checked once usually lets it through for a while. If

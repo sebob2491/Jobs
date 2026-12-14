@@ -128,6 +128,8 @@ SITE_RETRIES_KEPT = 20
 # nor a first refusal older than this (seconds), or still to come
 SITE_RETRY_KEPT_FOR = 30 * 24 * 60 * 60
 HANDS_ON = {"sign_in", "email_code"}
+# A bot check or CAPTCHA the person solves: while a job waits on one, no other job at its site or employer begins
+CHECK_NEEDS = {"bot_check", "captcha"}
 # The stops after which a saved draft's answers are still re-checked (Run.draft_off): what the person answers without
 # the application's own boxes (a questions card, an emailed code, a sign-in, a bot check). After any other, or a Resume,
 # what they change in the tab is theirs
@@ -202,6 +204,7 @@ RELEASE_IDLE = 60
 DESK_SETTLE = 30  # seconds a paused tab may go on changing after the desk typed its emailed code or opened its link
 # (a queued job's card, its end, while a job left on its site waits on the person: Applier._site_free)
 _HELD_AT_SITE = "on the same site waits for you on its card. This one goes once that's done."
+_HELD_AT_CHECK = " is asking for a check on another of your applications. This one goes once that's done."
 # A password reset asked for with the inbox watched: when no email has come by then, the email most
 # likely has no account there (most sites won't say), so the desk makes one instead
 RESET_MAIL_WAIT = 3 * 60
@@ -2069,8 +2072,8 @@ _TAILOR_SAYS = ("Waiting for a resume written for this job. In your chat with Cl
                 "resumes\u201d; the desk carries on with this job as soon as its resume is ready. Or press Use my "
                 "usual resume.")
 _BOT_CHECK_SAYS = ("Pass the site's check that you're a person in the desk's browser window (a bot check or CAPTCHA: "
-                   "the desk never does that for you). This job then carries on by itself, and the other jobs go on "
-                   "meanwhile. Start, on Home, takes you to each one waiting.")
+                   "the desk never does that for you). This job then carries on by itself. Other employers' jobs go on "
+                   "meanwhile, but not another at this site. Start, on Home, takes you to each one waiting.")
 # a section's count, not what's wrong: "1 error found", "(2) issues"
 _ERROR_COUNT = re.compile(r"^\(?\d+\)?\s+(?:errors?|issues?|problems?)(?:\s+found)?\.?$", re.I)
 # the page's errors (norm) saying a box isn't written as it takes it: "Invalid Phone Number", "enter a valid phone
@@ -4187,6 +4190,21 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         n = self.at_once()
         return n > 1 and len(self._slots) < n + 1 and (task[0] == "submit" or task[1] in self._first)
 
+    def work_going(self) -> bool:
+        """Is any job being filled, or able to start now? The alerts for bot checks and CAPTCHAs wait for this to be no
+        (phone.py, the desk page's notices): one notice for all that wait, once nothing else is going. Read only."""
+        if self._slots or any(r.status == "running" for r in self.runs.values()):
+            return True
+        if self.updating or self._blocker() is not None or self._in_round():
+            return False
+        for task in self.tasks:
+            run = self.runs.get(task[1])
+            if run is None or self.paused and task[1] not in self.pressed:
+                continue
+            if task[0] == "submit" or not self._held_back(task) and self._left_on_site(run) is None:
+                return True
+        return False
+
     def _may_go_beside(self) -> bool:
         return any(self._goes_beside(t) for t in self.tasks)
 
@@ -4418,20 +4436,36 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
 
     def _left_on_site(self, run: Run) -> Run | None:
         """The job the queue went on without that waits on this one's site for the person's sign-in or emailed code
-        (_held_at_site), if any: read only."""
-        left = ([r for r in self.runs.values() if r is not run and r.left and r.status == "needs_you"
-                 and r.need in HANDS_ON] if run.job_id not in self.pressed and run.job_id not in self._first else [])
-        here = {key for key in self._sites(run) if not key.startswith("employer:")} if left else set()
-        return next((other for other in left if here & self._sites(other)), None)
+        (_held_at_site), or that waits on a bot check or CAPTCHA at this one's site or employer (one wall, one check:
+        another job there would meet the same check, so it waits until that one is past it, skipped or removed), if
+        any: read only. A job itself waiting on a check is held only by one that began waiting before it did, so two
+        never wait on each other."""
+        if run.job_id in self.pressed or run.job_id in self._first:
+            return None
+        sign_ins = [r for r in self.runs.values() if r is not run and r.left and r.status == "needs_you"
+                    and r.need in HANDS_ON]
+        here = {key for key in self._sites(run) if not key.startswith("employer:")} if sign_ins else set()
+        holder = next((other for other in sign_ins if here & self._sites(other)), None)
+        if holder is not None:
+            return holder
+        walls = [r for r in self.runs.values() if r is not run and r.status == "needs_you" and r.need in CHECK_NEEDS
+                 and not (run.status == "needs_you" and r.paused_at > run.paused_at)]
+        if not walls:
+            return None
+        mine = self._sites(run)
+        return next((other for other in walls if mine & self._sites(other)), None)
 
     def _held_at_site(self, run: Run) -> bool:
-        """Does a job the queue went on without wait on this one's site for the person's sign-in or emailed code
-        (_site_free)? Said on its card while it does, and no more once it doesn't."""
+        """Does a job the queue went on without wait on this one's site for the person's sign-in or emailed code, or on
+        a check (_site_free)? Said on its card while it does, and no more once it doesn't."""
         holder = self._left_on_site(run)
-        if holder is not None:
+        if holder is not None and holder.need in CHECK_NEEDS:
+            who = f"{holder.company}'s site" if holder.company else "The site"
+            run.reason = f"Waiting: {who}{_HELD_AT_CHECK}"
+        elif holder is not None:
             what = "sign-in" if holder.need == "sign_in" else "emailed code"
             run.reason = f"Waiting: {holder.company or 'another job'}'s {what} {_HELD_AT_SITE}"
-        elif run.reason.endswith(_HELD_AT_SITE):
+        elif run.reason.endswith((_HELD_AT_SITE, _HELD_AT_CHECK)):
             run.reason = ""
         return holder is not None
 
@@ -4439,7 +4473,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         """Each queued job's "waits for you on its card" (_held_at_site) said again as things stand now, between jobs:
         the job left on its site may be past its stop, skipped or marked applied since, while the jobs under way fill
         every slot (the review of 0.3.240)."""
-        for run in [r for r in self.runs.values() if r.status == "queued" and r.reason.endswith(_HELD_AT_SITE)]:
+        said = (_HELD_AT_SITE, _HELD_AT_CHECK)
+        for run in [r for r in self.runs.values() if r.status == "queued" and r.reason.endswith(said)]:
             self._held_at_site(run)
 
     def _submit_free(self, job_id: int) -> bool:
@@ -7580,9 +7615,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         """Bring the job's tab to the front for the person: never over another job's tab they're at for the desk (a
         round, a pause that needs their hands, or a sign-in they're still at work in after the queue went on): this one
         is brought up after that (_front_next, or as it holds the queue in turn). Never while an update holds the
-        applier. `stop`: the watched stop (its code and page) about to be paused for, by the caller: not brought up
-        where it is the very stop the desk carried this pass on by itself from, watched again (_repeats: the person is
-        there). Any other stop, a bot check's or a sign-in's included, is brought up as ever."""
+        applier. With settings.quiet_browser (on unless the person turns it off) no tab is brought up by the desk at
+        all: the bookkeeping here is the same, only the raise is left out. `stop`: the watched stop (its code and page)
+        about to be paused for, by the caller: not brought up where it is the very stop the desk carried this pass on
+        by itself from, watched again (_repeats: the person is there). Any other stop, a bot check's or a sign-in's
+        included, is brought up as ever (unless quiet)."""
         if self.updating:
             return
         if stop is not None and self._repeats(run, *stop):
@@ -7591,6 +7628,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             self._behind.add(run.job_id)
             return
         self._behind.discard(run.job_id)
+        if _quiet_browser():
+            # (settings.quiet_browser: the desk's browser stays in the background. The job is the person's all the same,
+            # on the desk's card, page title and banner; its tab comes up by their own press: Show in browser, a round)
+            return
         if run.page is not None and not run.page.is_closed():
             try:
                 await run.page.bring_to_front()
@@ -8833,6 +8874,15 @@ def _password_tip(url: str) -> str:
 
 
 # ------------------------------- helpers: settings, the test identity, secrets
+def _quiet_browser() -> bool:
+    """settings.quiet_browser: the desk never brings a tab or its window to the front by itself (the person's own
+    presses still do). On unless the profile turns it off; a profile that can't be read is not quiet (as before)."""
+    try:
+        return config.Profile.load().settings.quiet_browser
+    except ValueError:
+        return False
+
+
 def _may_manage_accounts() -> bool:
     try:
         return config.Profile.load().settings.may_manage_accounts

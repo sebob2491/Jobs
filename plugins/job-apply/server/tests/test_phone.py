@@ -85,11 +85,11 @@ def test_a_new_stop_sends_one_message_with_no_employer_unless_asked(loop):
     alerts, fake = _alerts(applier)
     t0 = 1_000_000.0
     _tick(alerts, _settings(), t0)  # (the first look: what waits already isn't news)
-    applier.runs[1] = _stop(1)
+    applier.runs[1] = _stop(1, "stuck")
     _tick(alerts, _settings(), t0 + 5)
     assert fake.sent == []  # (a moment for others that come with it)
     _tick(alerts, _settings(), t0 + 5 + phone.GATHER)
-    assert fake.sent == [(f"https://ntfy.sh/{TOPIC}", "Job Desk", "A job needs you: a bot check")]
+    assert fake.sent == [(f"https://ntfy.sh/{TOPIC}", "Job Desk", "A job needs you: a stuck page")]
     assert "Example Fab" not in fake.texts[0] and "Technician" not in fake.texts[0]
     # the same stop, looked at again and again: never sent twice
     for i in range(1, 30):
@@ -112,12 +112,12 @@ def test_a_job_that_stops_again_is_a_new_stop_and_close_ones_go_in_one_message(l
     _tick(alerts, _settings(), t0)
     applier.runs[1] = _stop(1, "sign_in")
     _tick(alerts, _settings(), t0 + 1)
-    applier.runs[2] = _stop(2, "bot_check")
-    applier.runs[3] = _stop(3, "bot_check")
+    applier.runs[2] = _stop(2, "stuck")
+    applier.runs[3] = _stop(3, "stuck")
     applier.runs[4] = _stop(4, status="ready")
     _tick(alerts, _settings(), t0 + 6)
     _tick(alerts, _settings(), t0 + 1 + phone.GATHER)
-    assert fake.texts == ["3 jobs need you: a sign-in, 2 bot checks\nAn application is ready for your Submit"]
+    assert fake.texts == ["3 jobs need you: a sign-in, 2 stuck pages\nAn application is ready for your Submit"]
     # one more within the minute after: held for the next message, not sent on its own straight away
     applier.runs[5] = _stop(5, status="ready")
     applier.runs[1].status, applier.runs[1].need = "running", ""  # (the sign-in done: it goes on)
@@ -293,7 +293,7 @@ def test_a_failure_is_said_once_never_raised_and_tried_again_with_the_next_alert
     t0 = 5_000_000.0
     _tick(alerts, _settings(), t0)
     fake.fail = httpx.ConnectError(f"can't reach https://ntfy.sh/{TOPIC}")  # (an error that names the address)
-    applier.runs[1] = _stop(1)
+    applier.runs[1] = _stop(1, "stuck")
     with caplog.at_level(logging.WARNING, logger="job_apply.phone"):
         _tick(alerts, _settings(), t0 + 1)
         _tick(alerts, _settings(), t0 + 1 + phone.GATHER)  # (it fails: never raised)
@@ -309,7 +309,7 @@ def test_a_failure_is_said_once_never_raised_and_tried_again_with_the_next_alert
     _tick(alerts, _settings(), t0 + 300)
     _tick(alerts, _settings(), t0 + 300 + phone.GATHER)
     # the one that failed goes with it
-    assert fake.texts == ["A job needs you: a bot check\nAn application is ready for your Submit"]
+    assert fake.texts == ["A job needs you: a stuck page\nAn application is ready for your Submit"]
     assert alerts.problem is None
     # a refusal (a 4xx) is said the same way
     fake.fail = 403
@@ -329,7 +329,7 @@ def test_a_failed_alert_is_tried_again_by_itself_after_a_growing_wait(loop):
     t0 = 5_500_000.0
     _tick(alerts, _settings(), t0)
     fake.fail = 503
-    applier.runs[1] = _stop(1)
+    applier.runs[1] = _stop(1, "stuck")
     _tick(alerts, _settings(), t0 + 1)
     first = t0 + 1 + phone.GATHER
     _tick(alerts, _settings(), first)
@@ -343,7 +343,7 @@ def test_a_failed_alert_is_tried_again_by_itself_after_a_growing_wait(loop):
     assert tried_at[:5] == [300, 900, 2100, 3900, 5700]  # (300, 600, 1200, 1800, 1800 apart)
     fake.fail = None
     _tick(alerts, _settings(), first + 4 * 3600 + phone.RETRY_MOST)
-    assert fake.texts == ["A job needs you: a bot check"] and alerts.problem is None
+    assert fake.texts == ["A job needs you: a stuck page"] and alerts.problem is None
     assert alerts.retry_wait == phone.RETRY_FIRST  # (gone: the next failure waits the first wait again)
 
 

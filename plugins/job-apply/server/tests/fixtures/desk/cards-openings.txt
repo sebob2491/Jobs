@@ -237,6 +237,8 @@ Cookie banners
 Declined wherever the site lets you. A banner with no way to decline waits for you, unless you choose to accept those.
 Decline
 Accept if there is no other way
+Keep the desk's browser in the background
+The desk never brings the desk's browser window or one of its tabs to the front by itself, so it doesn't take over your computer. A job that needs you waits on the desk's page; press Show in browser to see its tab.
 Jobs at once
 How many applications the desk fills at the same time.
 1

@@ -14,7 +14,7 @@ import yaml
 from conftest import browser_available, fixture_url, run
 
 import job_apply.pipeline as pipeline
-from job_apply import learned
+from job_apply import config, learned
 from job_apply.pipeline import (CARRY_ON_SETTLE, NEVER_WATCHED, SITE_ERRORS, STOP_CODES, WATCHED_BY_NEED,
                                 WATCHED_STOPS, Applier, Run, _obstacle_gone)
 from test_desk_home import _canned_desk, _on_canned_page, _state
@@ -629,6 +629,7 @@ def test_carried_on_by_itself_at_most_twice_from_one_stop_and_page(srv, monkeypa
     """The review of B2 (6): the same stop on the same page after two carry ons by itself: its card says to press
     Carry on, and nothing is watched. A stop that repeats and is watched again isn't alerted again nor its tab brought
     up again; the one at the cap is (the second review: it's the person's press now, so they're told)."""
+    config.set_setting("quiet_browser", False)  # (the tab is brought up: the desk is not quiet)
     from job_apply import phone
     applier, r, fake = stopped_at(srv, monkeypatch, "cookie_banner", COOKIE_PAGE)
     monkeypatch.setattr(applier, "_person_at", lambda run: None)
@@ -692,6 +693,7 @@ def test_another_step_at_the_same_address_after_a_carry_on_by_itself_is_alerted(
     """The second review of B2 (N1): a single-address site (Workday's steps share one) carried on by itself, its pass
     stopping on a later step for the same reason: a new stop, so it's alerted and its tab brought up. Only the very
     page it went on from, watched again, is quiet."""
+    config.set_setting("quiet_browser", False)  # (the tab is brought up: the desk is not quiet)
     from job_apply import phone
     greyed = page(actions=[{"id": "n", "text": "Next", "disabled": True}])
     applier, r, fake = stopped_at(srv, monkeypatch, "button_greyed", greyed,
@@ -717,6 +719,7 @@ def test_another_step_at_the_same_address_after_a_carry_on_by_itself_is_alerted(
 def test_a_bot_check_after_a_carry_on_by_itself_is_brought_up_and_alerted(srv, monkeypatch):
     """The second review of B2 (N5): the pass a carry on by itself began meets a bot check at the same address: brought
     up and alerted as any bot check (only a watched stop that repeats is quiet)."""
+    config.set_setting("quiet_browser", False)  # (the tab is brought up: the desk is not quiet)
     applier, r, fake = stopped_at(srv, monkeypatch, "cookie_banner", COOKIE_PAGE)
     monkeypatch.setattr(applier, "_person_at", lambda run: None)
     carry_by_itself(applier, r, fake)

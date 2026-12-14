@@ -63,6 +63,10 @@ KINDS = {
     "restarted": ("a job begun before a restart", "jobs begun before a restart"),
 }
 OTHER_KIND = ("a stop", "stops")
+# Bot checks and CAPTCHAs are gathered: none goes while other jobs are being filled or can start, then one message says
+# how many wait, or CHECKS_WAIT after the first began waiting, whichever comes first
+CHECK_KINDS = ("bot_check", "captcha")
+CHECKS_WAIT = 10 * 60.0
 # the needs that are the person's Submit (an application at the step they send): said as ready, not as a need
 READY_NEEDS = {"your_submit"}
 # needs_you that aren't the person's to act on: a tailored resume (Claude writes it)
@@ -175,8 +179,9 @@ class PhoneAlerts:
 
     # ------------------------------------------------------------- the words
     @staticmethod
-    def message(items: list[dict[str, Any]], details: bool, letters: str | None = None) -> str:
-        """What a batch says. Only counts and kinds, unless `details` (then each job's employer and title too)."""
+    def message(items: list[dict[str, Any]], details: bool, letters: str | None = None, checks: int = 0) -> str:
+        """What a batch says. Only counts and kinds, unless `details` (then each job's employer and title too).
+        `checks`: how many bot checks and CAPTCHAs wait, said once, as one line (the items hold none of them)."""
         lines: list[str] = []
         needs = [i for i in items if not i["ready"]]
         ready = [i for i in items if i["ready"]]
@@ -189,6 +194,9 @@ class PhoneAlerts:
         if ready:
             lines.append("An application is ready for your Submit" if len(ready) == 1
                          else f"{len(ready)} applications are ready for your Submit")
+        if checks:
+            lines.append("1 check is waiting for you: press Start on Home to go through it" if checks == 1 else
+                         f"{checks} checks are waiting for you: press Start on Home to go through them")
         if details:
             for i in needs + ready:
                 what = "ready for your Submit" if i["ready"] else KINDS.get(i["kind"], OTHER_KIND)[0]
@@ -318,14 +326,31 @@ class PhoneAlerts:
             else:
                 self.summary_failed = today
             return
-        if self.waiting_retry or not (self.pending or self.letters_pending):
+        # (bot checks and CAPTCHAs wait for the rest: one notice for all, once nothing else goes or CHECKS_WAIT is up)
+        checks = {k: v for k, v in self.pending.items() if v[1]["kind"] in CHECK_KINDS and not v[1]["ready"]}
+        sendable = {k: v for k, v in self.pending.items() if k not in checks}
+        if checks and (not self._others_going() or now - min(at for at, _ in checks.values()) >= CHECKS_WAIT):
+            sendable.update(checks)
+        else:
+            checks = {}
+        if self.waiting_retry or not (sendable or self.letters_pending):
             return
-        oldest = min((at for at, _ in self.pending.values()), default=now - GATHER)
+        oldest = min((at for at, _ in sendable.values()), default=now - GATHER)
         if now - oldest < GATHER or now - self.last_sent < BATCH_GAP:
             return
-        items = [item for _, item in sorted(self.pending.values(), key=lambda v: v[0])]
-        if await self._send(self.message(items, settings.phone_alert_details, self.letters_pending), settings, now):
-            self.pending, self.letters_pending = {}, None
+        items = [item for k, (_, item) in sorted(sendable.items(), key=lambda kv: kv[1][0]) if k not in checks]
+        waiting = sum(1 for v in due.values() if v["kind"] in CHECK_KINDS and not v["ready"]) if checks else 0
+        if await self._send(self.message(items, settings.phone_alert_details, self.letters_pending, waiting), settings,
+                            now):
+            self.pending = {k: v for k, v in self.pending.items() if k not in sendable}
+            self.letters_pending = None
+
+    def _others_going(self) -> bool:
+        """Is any job being filled, or able to start (Applier.work_going)? No, from an applier that can't say."""
+        try:
+            return bool(self.applier.work_going())
+        except Exception:
+            return False
 
     def _summary_due(self, settings: config.Settings, now: float) -> bool:
         """Is the daily summary due now? At its time, or up to SUMMARY_LATE after it, once a day; one that failed, again

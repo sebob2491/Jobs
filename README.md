@@ -509,7 +509,7 @@ Without Claude Code, run `uv run --project <plugin>/server job-apply-desk`.
 
 **Bot checks.** The desk never tries to get around Cloudflare, CAPTCHAs or other bot
 checks: no disguised browser, no CAPTCHA-solving services. When a site shows one, it
-pauses that job and brings its tab to the front for you. The desk's browser window keeps
+pauses that job and waits for you: the job's card says so, and Show in browser (or Start, on Home) brings its tab up. The desk never brings its browser to the front by itself unless you turn **Keep the desk's browser in the background** off (`quiet_browser`). While one job waits on a check, no other job at that site or employer starts, and its card offers Open the posting if the check keeps coming back. The desk's browser window keeps
 its own profile, so once you've passed a site's check, that site usually lets it
 through for a while. TSMC's careers site turns automated browsers away entirely, so
 apply there in your everyday browser, or through the same posting on Indeed.
@@ -566,6 +566,7 @@ Settings in `profile.yaml` (most are switches on the Job Desk too: where, in eac
 | `desk_window` | `app` | How the Job Desk opens: `app`, in a window of its own (in Edge or Chrome, whichever it finds; without either, in a tab), or `tab`, in a tab of your usual browser. On the desk: **Open the desk in** (Settings, Updates and about). |
 | `browser_channel` | `chrome` | The browser the desk drives: `chrome`, `msedge`, or `chromium` (Playwright's bundled browser). `headless: true` hides its window (set here only). On the desk: **The browser the desk fills forms in** (Settings, Updates and about). |
 | `learn_from_responses` | `true` | Once enough of your applications have had an answer, openings like the ones that got answers are listed higher; a job's fit number doesn't change. On the desk: **Learn from what worked** (Settings, Job search). |
+| `quiet_browser` | `true` | The desk never brings its browser window or a tab to the front by itself; a job that needs you waits on the desk's page, and your own Show in browser or Start brings its tab up. The browser is never hidden either way. On the desk: **Keep the desk's browser in the background** (Settings, Applying). |
 
 ## What's inside
 

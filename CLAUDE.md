@@ -280,6 +280,17 @@ this file says otherwise, it wins.
   Practice mode (`submit_mode: dry_run`, `JOB_APPLY_NEVER_SUBMIT=1`) never sends anything.
 - **Bot checks:** never get around them, and never solve CAPTCHAs. The desk pauses for the
   person.
+- **Quiet browser and one wall:** with `settings.quiet_browser` (on unless the person turns it off; the page's "Keep the
+  desk's browser in the background") the desk never brings a tab or its window to the front by itself: no stop's
+  `_bring_forward`, `_front_next` or the queue's blocker look raises one (the job still waits on the desk's page as
+  theirs: cards, title count, banner). The person's own presses still do: "Show in browser", a bot-check round and
+  its Next. The browser is never hidden, headless or disguised, and its launch is the same either way (the filling
+  browser's options are never changed for this). While a job waits on a bot check or CAPTCHA, no other job at its
+  site or employer starts (its card says so; other employers go on; once that check is passed, or that job skipped
+  or removed, the held ones may start; the person's own Carry on for a held one still goes), the checks'
+  desktop and phone notices are gathered into one ("N checks are waiting for you") once nothing else is being filled
+  or can start, or 10 minutes after the first began waiting, and a check's card offers "Open the posting" in the
+  person's own browser. None of this passes or avoids a check.
 - **Cookie banners** are declined or left to the person, never accepted, unless the person
   turned on `settings.accept_cookies` (off by default): then a banner with no way to decline
   is accepted for them.
