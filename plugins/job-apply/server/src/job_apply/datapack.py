@@ -78,7 +78,7 @@ ARCHIVE = updates.DATA_ARCHIVE
 CHECKSUM = updates.DATA_CHECKSUM
 FORMAT = 1
 # the first version whose code reads this format and these files (raised by hand only when a schema changes)
-MIN_PLUGIN = "0.4.60"  # (0.4.60: a Phenom search's country may be "global")
+MIN_PLUGIN = "0.4.24"
 FILES = config.pack_member  # the check of the data files a pack may hold
 MAX_ARCHIVE = 2 * 1024 * 1024  # bytes
 MAX_MEMBER = 1024 * 1024  # bytes, each member as stored
@@ -209,7 +209,9 @@ _FIELD_TEXT = {
     "mcloud": re.compile(r"companies/[A-Za-z0-9-]{1,64}"),
     "digits": re.compile(r"[0-9]{1,20}"),
     "radius": re.compile(r"[0-9]{1,4}(?:km|mi)"),
-    "country": re.compile(r"[a-z]{2}|global"),  # (Phenom's site for every country: Panera's, Dec 2026)
+    # (or Phenom's site for every country, Panera's, Dec 2026: from 0.4.60 on; an older version refuses such a pack,
+    # and its shipped lists stay)
+    "country": re.compile(r"[a-z]{2}|global"),
     "lang": re.compile(r"[a-z]{2}(?:_[a-z]{2})?"),
     "path": re.compile(r"/(?:[A-Za-z0-9_-]+/)*(?:[A-Za-z0-9_-]+)?"),
 }

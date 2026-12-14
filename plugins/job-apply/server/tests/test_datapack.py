@@ -1892,9 +1892,8 @@ def test_the_pack_files_never_include_the_kinds_of_work():
 
 def test_a_phenom_search_may_name_the_global_site_and_nothing_else_wider():
     """Panera's Phenom site serves every country under /global/ (a job's link under /us/ falls back to its home page,
-    Dec 2026); a pack may say so, and from 0.4.60 on, which reads it."""
+    Dec 2026); a pack may say so (an older version refuses that pack, and its shipped lists stay)."""
     rule = datapack._FIELD_TEXT["country"]
     assert rule.fullmatch("global") and rule.fullmatch("us")
     for bad in ("globa", "globals", "global/", "../us", "US", "usa"):
         assert not rule.fullmatch(bad), bad
-    assert not updates.newer(datapack.MIN_PLUGIN, "0.4.60") and updates.newer(datapack.MIN_PLUGIN, "0.4.59")
