@@ -735,6 +735,7 @@ dialog .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
   font-size: 14px; line-height: 1; color: inherit; }
 button.idea { height: 24px; font-size: 12px; padding: 0 9px; border-radius: 999px; box-shadow: none; }
 .ideas { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.ideas-all { margin-top: 8px; font-size: 13px; }
 #area-error { color: var(--bad); }
 /* Set up your profile: a step at a time */
 #setup h3 { font-size: 14px; margin: 16px 0 4px; }
@@ -4875,7 +4876,12 @@ function renderAreaDraft() {
   };
   // (the groups of hourly work, area.hourly_ideas, under one line that opens them)
   const groups = Object.entries(area.title_ideas || {}), hourly = area.hourly_ideas || [];
-  const more = groups.filter(([kind]) => hourly.includes(kind)).map(ideaGroup).join("");
+  // (one press for a person who'll take any starter work: the hourly titles that ask for no licence, card,
+  // experience or driving, area.starter_titles; gone once they're all in)
+  const starters = (area.starter_titles || []).filter((x) => !has(d.titles, x));
+  const more = (starters.length > 1 ? `<div class="ideas-all"><button type="button" class="idea" data-area-starters="1"
+      title="Adds ${esc(starters.join(", "))}">+ All starter work: no experience, licence or driving needed (${starters.length})</button></div>` : "")
+    + groups.filter(([kind]) => hourly.includes(kind)).map(ideaGroup).join("");
   $("area-title-ideas").innerHTML = groups.filter(([kind]) => !hourly.includes(kind)).map(ideaGroup).join("")
     + (more ? `<details id="area-hourly"${areaHourlyOpen ? " open" : ""}><summary>Hourly work: stores, food, warehouses and more</summary>${more}</details>` : "");
   const hourlyBox = $("area-hourly");
@@ -5727,6 +5733,13 @@ document.addEventListener("click", (e) => {
   if (t.dataset.setupDrop && setupForm) {  // Remove this job, Remove this school, in Set up your profile
     setupForm[t.dataset.setupDrop].splice(Number(t.dataset.i), 1);
     renderSetupRows();
+    return;
+  }
+  if (t.dataset.areaStarters && areaDraft) {  // every starter title at once
+    for (const x of (state.area || {}).starter_titles || []) {
+      if (!areaDraft.titles.some((y) => y.toLowerCase() === x.toLowerCase())) areaDraft.titles.push(x);
+    }
+    renderAreaDraft();
     return;
   }
   if (t.dataset.areaAdd && areaDraft) {  // one of the window's ideas

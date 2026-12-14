@@ -821,3 +821,32 @@ def test_open_the_posting_opens_a_web_address_and_nothing_else(srv):
     assert not desk_module._web_address(addresses["Example File"])
     assert not desk_module._web_address(addresses["Example Script"])
     assert desk_module._web_address(addresses["Example Plain"])
+
+
+def test_what_and_where_adds_all_the_starter_work_at_one_press_and_none_that_asks_for_more(srv, job_apply_home):
+    """One press for a person who'll take any starter work (the owner, Dec 13): every hourly title that asks for no
+    licence, card, experience or driving, and none of the file's `needs_more`; they save together."""
+    from job_apply import config, search
+
+    search.set_search_area(titles=["Cashier"])
+    starters = config.starter_titles()
+    assert "Stocker" in starters and "Dishwasher" in starters and len(starters) > 30
+    for more in ("Delivery Driver", "Security Guard", "Line Cook", "Cage Cashier", "Caregiver"):
+        assert more not in starters
+    desk = _idle_desk(srv)
+    assert desk.state()["area"]["starter_titles"] == starters
+
+    async def go():
+        async with _desk_page(desk, at="openings") as (page, calls):
+            await page.wait_for_function("document.getElementById('area-btn').textContent.includes('Cashier')")
+            await page.click("#area-btn")
+            await page.wait_for_selector("#area[open]")
+            await page.eval_on_selector("#area-hourly", "d => { d.open = true; }")
+            await page.click("[data-area-starters]")
+            chips = await page.locator("#area-titles .chip").all_inner_texts()
+            return [c.split("\n")[0].strip() for c in chips], await page.locator("[data-area-starters]").count()
+
+    chips, button = run(go())
+    assert sorted(chips) == sorted(starters) and chips[0] == "Cashier" and button == 0, chips
+    search.set_search_area(titles=chips)
+    assert search.search_area()["titles"] == chips

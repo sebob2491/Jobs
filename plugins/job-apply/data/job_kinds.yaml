@@ -52,3 +52,9 @@ kinds:
     label: Office and front desk
     titles: [Receptionist, Office Assistant, Data Entry Clerk, Administrative Assistant, Data Entry Specialist]
     also: {Administrative Assistant: [Admin Assistant], Data Entry Clerk: [Data Entry]}
+
+# The titles above that usually ask for more than turning up: a licence or card (a guard card, a gaming licence, a
+# food or alcohol card and time on a line), a certificate, office experience, or driving (the employer's vehicle, or
+# the person's own between stores). The window's "all starter work" button adds every title above but these.
+needs_more: [Delivery Driver, Merchandiser, Cook, Line Cook, Server, Cage Cashier, Security Officer, Security Guard,
+             Patient Transporter, Caregiver, Administrative Assistant, Data Entry Specialist]
