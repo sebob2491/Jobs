@@ -3,6 +3,7 @@
 import os
 import sys
 
+import conftest
 from conftest import browser_available, run
 
 from job_apply import config, server
@@ -91,6 +92,7 @@ def test_the_tests_find_playwrights_chromium_on_windows(monkeypatch, tmp_path):
     ~/.cache alone, and skipped every browser test there."""
     for var in ("JOB_APPLY_CHROMIUM_PATH", "PLAYWRIGHT_BROWSERS_PATH"):
         monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(conftest, "NO_BROWSER", False)  # (the lookup itself, under CI's run without the browser too)
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(config.Path, "home", lambda: tmp_path / "home")
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "AppData" / "Local"))
