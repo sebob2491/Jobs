@@ -17588,6 +17588,7 @@ def test_a_refusal_for_want_of_verification_drawn_after_the_look_is_still_the_wa
     again. A refusal is read as it stands when it's judged: for want of the account's verification, it's the
     wait and the site's resend, never a reset."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(pipeline, "SIGN_IN_SETTLE", 7)  # (the desk waits out the refusal drawn 5 s after the press)
     monkeypatch.setattr(pipeline, "MAIL_POLL_SECONDS", 0)
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
@@ -17636,6 +17637,7 @@ def test_a_new_accounts_refusal_drawn_after_the_look_is_still_the_wait(srv, monk
     owner's note 46), the desk waits for the link, asks for no reset and presses no second Create Account; the link
     opened, it signs in once."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(pipeline, "SIGN_IN_SETTLE", 7)  # (the desk waits out the refusal drawn 5 s after the press)
     monkeypatch.setattr(pipeline, "RESET_MAIL_WAIT", 4)
     monkeypatch.setattr(pipeline, "MAIL_POLL_SECONDS", 0)
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")

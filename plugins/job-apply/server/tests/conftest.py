@@ -103,10 +103,10 @@ def job_apply_home(tmp_path, monkeypatch):
     (home / "profile.yaml").write_text(yaml.safe_dump(profile), encoding="utf-8")
     monkeypatch.setenv("JOB_APPLY_HOME", str(home))
     monkeypatch.setenv("JOB_APPLY_HEADLESS", "1")
-    # a page read with no form is read again a moment later (Oracle's draw theirs late): in tests, 50 ms apart,
+    # a page read with no form is read again a moment later (Oracle's draw theirs late): in tests, 20 ms apart,
     # not 500 (about a minute of the suite); test_inspect_waits_for_a_form_drawn_late keeps the real wait
     from job_apply import browser
-    monkeypatch.setattr(browser, "FORM_DRAW_WAIT", 50)
+    monkeypatch.setattr(browser, "FORM_DRAW_WAIT", 20)
     monkeypatch.setenv("JOB_APPLY_NO_UPDATE_CHECK", "1")  # no look at GitHub for a newer version
     # a developer's own phone alerts topic never gets a test's alerts (phone.py; its post refuses too, in a test without
     # a transport of its own)
@@ -205,20 +205,20 @@ def browser_available() -> bool:
 
 # The desk's waits for pages that draw late (their production values in pipeline.py and browser.py), shortened for the
 # tests: a mock site here draws at once or within a few seconds (the longest, 5 s, is workday-account.html's &slow
-# refusal), and a test that sits out the production 10 to 30 seconds for a button that never comes spends them for
-# nothing (the whole-program review of Oct 15: 87 wait-heavy tests, 562 s of worker time). A test that sets a wait
-# itself keeps its own value (its setattr comes after this one), and one timed against the real waits on purpose opts
-# out with @pytest.mark.real_waits.
+# refusal: its tests set the sign-in's settle to 7 s), and a test that sits out the production 10 to 30 seconds for a
+# button that never comes spends them for nothing (the whole-program review of Oct 15: 87 wait-heavy tests, 562 s of
+# worker time). A test that sets a wait itself keeps its own value (its setattr comes after this one), and one timed
+# against the real waits on purpose opts out with @pytest.mark.real_waits.
 # (Dec 14, the second pass: the looks of the desk's waits (WAIT_STEP) four times as often, a page settled on its load
 # event and 120 ms with nothing drawn (SETTLE_STATE, SETTLE_QUIET: the network-idle wait alone is 500 ms a settle, and
 # a mock site's pages come from files), a submit's first look and its later looks sooner, and the waits for a tab or
 # an application that never comes on a mock site shorter: test_pipeline's tests took half the time. A test whose page
 # draws later than these sets its own, as test_follows_an_application_that_opens_in_a_new_tab_late does.)
 FAST_WAITS = {
-    "pipeline": {"LATE_BUTTONS_WAIT": 5, "SIGN_IN_SETTLE": 7, "RESET_SETTLE": 7, "STEP_SAVE_WAIT": 3,
+    "pipeline": {"LATE_BUTTONS_WAIT": 5, "SIGN_IN_SETTLE": 3, "RESET_SETTLE": 3, "STEP_SAVE_WAIT": 3,
                  "STEP_LOAD_WAIT": 8, "BLANK_PAGE_WAIT": 8, "SIGN_IN_STEP_WAIT": 8, "ACCOUNT_WAIT": 7,
                  "ACCOUNT_STEP_WAIT": 5, "NOTICE_WAIT": 3, "NEW_TAB_WAIT": 0.75, "ACCOUNT_DRAW_WAIT": 0.5,
-                 "WAIT_STEP": 0.25,
+                 "WAIT_STEP": 0.25, "DESK_SETTLE": 5,
                  # (the Applier's poll and its settles: a mock site answers at once)
                  "POLL_SECONDS": 0.3, "ONCE_SETTLE": 0.2, "REFUSAL_SETTLE": 0.5, "INDICATOR_GONE_SETTLE": 0.5,
                  "LEFT_SIGN_IN_SETTLE": 0.5},
