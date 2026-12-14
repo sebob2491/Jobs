@@ -384,7 +384,51 @@ def _inner_choice(value: Any, picked: str, inner: list[str], names: bool = False
     if len(same) == 1:
         return same[0]
     alike = [o for o in inner if picked_name and picked_name in norm(_bare_choice(o))]
-    return alike[0] if len(inner) == 1 and alike else None
+    if len(inner) == 1 and alike:
+        return alike[0]
+    return _general_heard_entry(value, inner)
+
+
+# Setup's common question about how the person hears of jobs gives a general answer ("Job board", "Friend or family",
+# "Company website", "Other": question_bank.yaml's heard_about). Inside a site's group, the one entry that says the
+# same in other words: never a named board for "Job board", never an employee's referral for a friend
+_GENERAL_HEARD = {
+    "job board": re.compile(r"^(?:other(?: online)? job ?boards?|(?:online |internet |general )?job ?boards?"
+                            r"(?: ?[-/(].*)?|online job (?:board|search|site).*|job (?:search )?(?:site|engine)s?"
+                            r"|internet(?: search)?|other)$"),
+    "friend or family": re.compile(r"^(?:friends?|family)(?: (?:and |or )?(?:friends?|family)(?: members?)?)?$"
+                                   r"|^(?:personal|friend) referral$"),
+    "company website": re.compile(r"\b(?:careers? (?:site|page|web ?site|portal)|company (?:web ?site|careers?)"
+                                  r"|our (?:web ?site|careers))\b"),
+    "other": re.compile(r"^other$"),
+}
+
+
+# (and the one group of a list's top level that holds such an entry, where the answer names none: "Job Boards ›",
+# "Referral ›"; its entries are then read as above, and asked about where none is the answer)
+_GENERAL_HEARD_GROUP = {
+    "job board": re.compile(r"\bjob ?boards?\b|^online$|^internet$"),
+    "friend or family": re.compile(r"\b(?:friends?|family|word of mouth)\b|^(?:personal )?referrals?$"),
+    "company website": re.compile(r"\b(?:company |our |career |careers )?web ?sites?\b|^online$|^internet$"),
+}
+
+
+def _general_heard_group(value: Any, options: list[str]) -> str | None:
+    """The one group of a list's top level that a general how-heard answer belongs in."""
+    rule = _GENERAL_HEARD_GROUP.get(norm(value))
+    if rule is None:
+        return None
+    hits = [o for o in options if rule.search(norm(_bare_choice(o)))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _general_heard_entry(value: Any, inner: list[str]) -> str | None:
+    """The entry of a group that is the person's general how-heard answer, where exactly one is."""
+    rule = _GENERAL_HEARD.get(norm(value))
+    if rule is None:
+        return None
+    hits = [o for o in inner if rule.search(norm(_bare_choice(o)))]
+    return hits[0] if len(hits) == 1 else None
 
 
 async def _covered(loc: Locator) -> bool:

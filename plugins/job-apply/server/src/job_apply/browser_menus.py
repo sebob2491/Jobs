@@ -429,6 +429,10 @@ class MenusMixin:
         groups_key = browser._groups_key(page.url, field)
         group = self._groups.get(groups_key, {}).get(norm(text)) if choice is None and options and groups_key else None
         top = choose_option(group, options, exact_only=True) if group is not None else None
+        if top is None and group is None and choice is None and options:
+            # (setup's general how-heard answer, "Job board", named by no choice: the one group it belongs in,
+            # "Job Boards ›", whose entries are read for it below)
+            top = browser._general_heard_group(text, options)
         if group is not None and top is None:
             # the group isn't among the entries its list opened on (a Workday list of countries shows its first dozen,
             # U.S. Bank's "Citizenship Status", run of Nov 13): searched for by its name, and picked from what's found
@@ -451,7 +455,7 @@ class MenusMixin:
             await self._click_option(page, field["id"], top)
             inner = await self._new_options(page, field["id"], loc, options, browser.LIST_NEW_WAIT)
             if inner and inner != options:
-                entry = choose_option(text, inner, exact_only=True)
+                entry = choose_option(text, inner, exact_only=True) or browser._general_heard_entry(text, inner)
                 if entry is not None:
                     await self._click_option(page, field["id"], entry)
                     await self._confirm_choice(page, loc, entry)

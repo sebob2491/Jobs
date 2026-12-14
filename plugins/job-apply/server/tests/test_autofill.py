@@ -7669,3 +7669,32 @@ def test_full_street_address_is_the_street(kind):
 ])
 def test_full_street_address_of_someone_else_is_asked(label, section):
     assert resolve_field(f(label, section=section), Profile(_ADULT)) is None
+
+
+def test_setups_general_how_heard_answers_pick_their_entry_inside_a_group():
+    """The owner's Workday stop (Dec 13): the answer setup's common question gives ("Job board", "Friend or family",
+    "Company website", "Other") picked a group of the site's list, whose entries name it otherwise, and the desk
+    stopped for the person. The entry that says the same is picked, where exactly one does; never a named board
+    (Indeed for "Job board"), never an employee's referral for a friend, never one of two alike."""
+    from job_apply.browser import _inner_choice
+
+    boards = ["Indeed", "LinkedIn", "ZipRecruiter", "Other Job Board"]
+    assert _inner_choice("Job board", "Job Boards ›", boards) == "Other Job Board"
+    assert _inner_choice("Job board", "Online ›", ["Indeed", "Online Job Board/Search Engine"]) == \
+        "Online Job Board/Search Engine"
+    assert _inner_choice("Job board", "Job Board ›", ["Indeed", "LinkedIn", "Other"]) == "Other"
+    assert _inner_choice("Job board", "Job Board ›", ["Indeed", "LinkedIn"]) is None
+    referral = ["Employee Referral", "Friend/Family", "Former Employee"]
+    assert _inner_choice("Friend or family", "Referral ›", referral) == "Friend/Family"
+    assert _inner_choice("Friend or family", "Referral ›", ["Employee Referral", "Former Employee"]) is None
+    assert _inner_choice("Friend or family", "Word of Mouth ›", ["Friend and Family", "Radio"]) == "Friend and Family"
+    site = ["Acme Careers Site", "Indeed", "LinkedIn"]
+    assert _inner_choice("Company website", "Online ›", site) == "Acme Careers Site"
+    assert _inner_choice("Other", "Other ›", ["Other", "Radio"]) == "Other"
+    assert _inner_choice("Other", "Other ›", ["Radio", "Billboard"]) is None
+    from job_apply.browser import _general_heard_group
+    assert _general_heard_group("Job board", ["Job Boards ›", "Referral ›"]) == "Job Boards ›"
+    assert _general_heard_group("Friend or family", ["Job Boards ›", "Referral ›"]) == "Referral ›"
+    assert _general_heard_group("Friend or family", ["Employee Referral", "Personal Referral"]) == "Personal Referral"
+    assert _general_heard_group("Indeed", ["Job Boards ›"]) is None
+    assert _general_heard_group("Job board", ["Job Board - Online", "Job Board - Print"]) is None
