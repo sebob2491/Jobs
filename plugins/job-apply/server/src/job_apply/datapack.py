@@ -209,7 +209,9 @@ _FIELD_TEXT = {
     "mcloud": re.compile(r"companies/[A-Za-z0-9-]{1,64}"),
     "digits": re.compile(r"[0-9]{1,20}"),
     "radius": re.compile(r"[0-9]{1,4}(?:km|mi)"),
-    "country": re.compile(r"[a-z]{2}"),
+    # (or Phenom's site for every country, Panera's, Dec 2026: from 0.4.60 on; an older version refuses such a pack,
+    # and its shipped lists stay)
+    "country": re.compile(r"[a-z]{2}|global"),
     "lang": re.compile(r"[a-z]{2}(?:_[a-z]{2})?"),
     "path": re.compile(r"/(?:[A-Za-z0-9_-]+/)*(?:[A-Za-z0-9_-]+)?"),
 }

@@ -1888,3 +1888,12 @@ def test_a_pack_built_from_the_repositorys_data_with_an_employer_and_a_town_adde
 def test_the_pack_files_never_include_the_kinds_of_work():
     assert "job_kinds.yaml" not in config.PACK_FIXED and not config.pack_member("job_kinds.yaml")
     assert not datapack.FILES("job_kinds.yaml") and config.data_file("job_kinds.yaml") == config.JOB_KINDS
+
+
+def test_a_phenom_search_may_name_the_global_site_and_nothing_else_wider():
+    """Panera's Phenom site serves every country under /global/ (a job's link under /us/ falls back to its home page,
+    Dec 2026); a pack may say so (an older version refuses that pack, and its shipped lists stay)."""
+    rule = datapack._FIELD_TEXT["country"]
+    assert rule.fullmatch("global") and rule.fullmatch("us")
+    for bad in ("globa", "globals", "global/", "../us", "US", "usa"):
+        assert not rule.fullmatch(bad), bad

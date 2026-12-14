@@ -144,9 +144,21 @@ companies:
     az_sites: Chandler
     confidence: medium        # live check, Dec 2026: one opening in the Phoenix area, an Assistant Store Manager in Chandler
     search: {oracle: {host: egud.fa.us2.oraclecloud.com, site: CX_1}}
+  - name: Panera Bread
+    careers_url: https://careers.panerabread.com/global/en
+    ats: phenom               # careers.panerabread.com is a Phenom site (live check, Dec 2026)
+    az_sites: Mesa, Scottsdale, Queen Creek, San Tan Valley
+    confidence: high          # live check, Dec 2026: 33 Arizona openings, Restaurant Team Member in Mesa, Queen Creek, San Tan Valley and Scottsdale
+    search: {phenom: {host: careers.panerabread.com, country: global, lang: en_us}}
   - name: Starbucks
     careers_url: https://starbucks.eightfold.ai/careers
     ats: eightfold            # careers.starbucks.com links to this Eightfold site (live check, Dec 2026)
     az_sites: Phoenix, Mesa, Queen Creek
     confidence: medium        # live check, Dec 2026: barista openings in Phoenix, Mesa and Queen Creek (and Yuma)
     search: {eightfold: {host: starbucks.eightfold.ai, domain: starbucks.com}}
+  - name: Five Guys
+    careers_url: https://careers.fiveguys.com/us/en/
+    ats: phenom               # careers.fiveguys.com is a Phenom site (live check, Dec 2026)
+    az_sites: Mesa, Scottsdale, Gilbert
+    confidence: high          # live check, Dec 2026: 40 Arizona openings, Crew Member and Shift Lead in Mesa, Scottsdale and Gilbert
+    search: {phenom: {host: careers.fiveguys.com, country: us, lang: en_us}}
