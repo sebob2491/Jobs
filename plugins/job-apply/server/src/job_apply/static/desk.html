@@ -1217,6 +1217,11 @@ body.stopped > :not(#stopped) { display: none; }
                   <button data-value="false" aria-pressed="false">Decline</button><button data-value="true" aria-pressed="false">Accept if there is no other way</button></span>
               </div>
               <div class="setrow">
+                <div><p class="t" id="set-quiet-name">Keep the desk's browser in the background</p>
+                  <p class="s" id="set-quiet-said">The desk never brings the desk's browser window or one of its tabs to the front by itself, so it doesn't take over your computer. A job that needs you waits on the desk's page; press Show in browser to see its tab.</p></div>
+                <input type="checkbox" class="switch" id="set-quiet" data-setting="quiet_browser" aria-labelledby="set-quiet-name" aria-describedby="set-quiet-said">
+              </div>
+              <div class="setrow">
                 <div><p class="t" id="at-once-name">Jobs at once</p>
                   <p class="s" id="at-once-said">How many applications the desk fills at the same time.</p></div>
                 <span class="seg" role="group" aria-labelledby="at-once-name" aria-describedby="at-once-said" title="Each in its own tab of the desk's browser window. Never two at one employer's site, and one at a time signs in, makes an account or waits on an emailed code. While a sign-in or code needs you, no other job starts and no other tab comes to the front, unless Keep other jobs going while one waits for me is on (then only while the desk reads a code from your inbox, or Claude from your Gmail).">
@@ -3304,7 +3309,10 @@ function taskCard(r, list) {
   const shown = [plan.main, plan.next, ...plan.also].filter((a) => a && a !== act);
   const actions = plan.flat ? jobButtons(r, plan.flat, false, false, "") : plan.plain ? jobButtons(r, plan.plain, false, false, "")
     : `<div class="actions">${jobButtons(r, shown, false, false, plan.main)}${moreMenu(r, plan.more)}</div>`;
-  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}</div>`;
+  // (a bot check's or CAPTCHA's card: the way out if the check keeps coming back, the posting in the person's own browser)
+  const wayOut = r.status === "needs_you" && (r.need === "bot_check" || r.need === "captcha") && webUrl(r.posting)
+    ? `<p class="small" data-own-browser>If the check keeps coming back here, apply in your own browser: ${link(r.posting, "Open the posting", "link")}</p>` : "";
+  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}</div>`;
   const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}`;
   return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}">${row}${body}</div>`};
 }
@@ -4649,15 +4657,30 @@ function renderAlerts() {
   b.setAttribute("aria-pressed", String(alertsOn()));
 }
 
+// Bot checks and CAPTCHAs are said together, not one by one: none while another job is being filled or can start
+// (state.work_going), then one notice for all that wait, or this long after the first began waiting
+const CHECKS_WAIT_MS = 10 * 60 * 1000;
+const checksWaiting = new Map();  // "job:status:need" of a check not yet said -> when it was first seen waiting
+const isCheck = (r) => r.status === "needs_you" && (r.need === "bot_check" || r.need === "captcha");
+const checksNotice = (n) => n === 1 ? "1 check is waiting for you: press Start on Home to go through it"
+  : `${n} checks are waiting for you: press Start on Home to go through them`;
+
 function announce() {
   // (not a job the site's error stopped that the desk tries again by itself: alerted if the site fails it again; nor a
   // stop that came back after the desk carried the job on by itself from it: alerted when it first came)
   const due = allRuns().filter((r) => r.status === "needs_you" && !r.retry_at && !r.retry_on_start && !r.repeat_stop && !reading(r) || r.status === "ready");
-  const keys = new Set(due.map((r) => `${r.job_id}:${r.status}:${r.need || ""}`));
+  const keyOf = (r) => `${r.job_id}:${r.status}:${r.need || ""}`;
+  const keys = new Set(due.map(keyOf));
+  const waitingChecks = due.filter(isCheck);
+  for (const k of [...checksWaiting.keys()]) if (!keys.has(k)) checksWaiting.delete(k);  // (seen to meanwhile)
   if (announced !== null && alertsOn()) {
     for (const r of due) {
-      if (announced.has(`${r.job_id}:${r.status}:${r.need || ""}`)) continue;
-      const head = r.status === "ready" ? "ready to submit" : r.need === "bot_check" ? "has a bot check to solve" : stopMark(r) ? "has a CAPTCHA to solve" : "needs you";
+      if (announced.has(keyOf(r))) continue;
+      if (isCheck(r)) {  // (gathered: said below, once)
+        if (!checksWaiting.has(keyOf(r))) checksWaiting.set(keyOf(r), Date.now());
+        continue;
+      }
+      const head = r.status === "ready" ? "ready to submit" : "needs you";
       // (one the desk tried again by itself: its "check it didn't go in" first, as the cut at 180 would drop it)
       const body = r.status === "ready" && r.retry_held ? `${r.title.slice(0, 178 - HELD_SAYS.length)}: ${HELD_SAYS}` : `${r.title}: ${r.reason || ""}`;
       try {
@@ -4665,6 +4688,13 @@ function announce() {
                                                                      tag: `jobdesk-${r.job_id}`});
         n.onclick = () => { window.focus(); n.close(); };
       } catch (e) { /* some browsers only allow notifications from a service worker */ }
+    }
+    if (checksWaiting.size && (!state.work_going || Date.now() - Math.min(...checksWaiting.values()) >= CHECKS_WAIT_MS)) {
+      checksWaiting.clear();
+      try {
+        const n = new Notification("Job Desk", {body: checksNotice(waitingChecks.length), tag: "jobdesk-checks"});
+        n.onclick = () => { window.focus(); n.close(); };
+      } catch (e) { /* as above */ }
     }
   }
   announced = keys;

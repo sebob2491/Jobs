@@ -134,8 +134,8 @@ def test_the_settings_menu_marks_the_panel_pressed_and_back_returns_to_the_one_b
 def test_the_keyboard_goes_through_settings_menu_and_into_the_panel_in_reading_order(srv):
     """Tab goes down Settings' menu, its eight links in order, and from the last into the panel shown: its first
     control, then the next, as they read (the Applying panel: Submit for me, Practice mode, Make my accounts, Agree to
-    required notices, Cookie banners' two choices, Jobs at once's 1 to 5, Don't wait for me, the Safety window's
-    button, For fixing the desk). Enter on a link opens its panel."""
+    required notices, Cookie banners' two choices, Keep the browser in the background, Jobs at once's 1 to 5,
+    Don't wait for me, the Safety window's button, For fixing the desk). Enter on a link opens its panel."""
     desk = _idle_desk(srv)
 
     async def go():
@@ -149,7 +149,7 @@ def test_the_keyboard_goes_through_settings_menu_and_into_the_panel_in_reading_o
                       || el.textContent.trim(); }"""
                 await page.focus(".snav a[href='#settings/profile']")
                 order = []
-                for _ in range(len(PANELS) + 16):  # (two switches more: Learn, Suggest)
+                for _ in range(len(PANELS) + 17):  # (three switches more: Quiet browser, Learn, Suggest)
                     order.append(await page.evaluate(focused))
                     await page.keyboard.press("Tab")
                 # (Shift+Tab back up to Accounts and passwords, the menu's fourth link; Enter: its panel shows, and
@@ -172,8 +172,8 @@ def test_the_keyboard_goes_through_settings_menu_and_into_the_panel_in_reading_o
 
     order, pressed, ring, then = run(go())
     assert order == [*(f"#settings/{panel}" for panel in PANELS), "set-auto", "set-practice", "set-accounts",
-                     "set-notices", "Decline", "Accept if there is no other way", "at-once-1", "at-once-2", "at-once-3",
-                     "at-once-4", "at-once-5", "dont-wait", "learn-me", "similar-me", "safety-btn",
+                     "set-notices", "Decline", "Accept if there is no other way", "set-quiet", "at-once-1", "at-once-2",
+                     "at-once-3", "at-once-4", "at-once-5", "dont-wait", "learn-me", "similar-me", "safety-btn",
                      "For fixing the desk"], order
     assert pressed == "#settings/passwords", pressed
     assert ring == "solid", ring  # (the focus ring shows on a menu link reached by the keyboard)

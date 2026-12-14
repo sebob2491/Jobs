@@ -242,6 +242,9 @@ ACCEPT_NOTICES_DEFAULT = True
 LEARN_FROM_RESPONSES_DEFAULT = True
 # And the list updates between versions (settings.data_updates: datapack.py), fetched from the plugin's own Release
 DATA_UPDATES_DEFAULT = True
+# And the desk's own browser staying in the background: it never brings a tab or its window to the front by itself
+# (settings.quiet_browser; on unless the profile turns it off). The person's own presses still do.
+QUIET_BROWSER_DEFAULT = True
 
 
 def _on_unless_off(raw: Any, malformed: bool, default: bool) -> bool:
@@ -391,7 +394,7 @@ def _desk_window(raw: Any) -> tuple[str, str]:
 KNOWN_SETTINGS = ("submit_mode", "auto_submit_ats", "browser_channel", "headless", "email_codes", "email_tracking",
                   "accept_cookies", "manage_accounts", "accept_notices", "jobs_at_once", "follow_up_days",
                   "cover_letter_model", "phone_alert_details", "phone_summary_at", "phone_alerts_server",
-                  "learn_from_responses", "desk_window", "similar_model", "data_updates")
+                  "learn_from_responses", "desk_window", "similar_model", "data_updates", "quiet_browser")
 
 
 @dataclass
@@ -436,6 +439,10 @@ class Settings:
     # may the desk get the employer lists' updates between versions, once a day, from this repository's own `data-pack`
     # Release (datapack.py; on unless the profile turns it off)
     data_updates: bool = DATA_UPDATES_DEFAULT
+    # does the desk keep its browser in the background: no tab and not its window is brought to the front by the desk
+    # itself (its "Show in browser" and a round's presses still bring one up; on unless the profile turns it off).
+    # The browser is never hidden or headless either way
+    quiet_browser: bool = QUIET_BROWSER_DEFAULT
     # how the Job Desk's page opens: "app", in a window of its own (the person's own browser, with no tabs and no
     # address bar: window.py), or "tab", in a tab of their usual browser
     desk_window: str = DESK_WINDOW_DEFAULT
@@ -498,6 +505,7 @@ class Settings:
             learn_from_responses=_on_unless_off(d.get("learn_from_responses"), malformed,
                                                 LEARN_FROM_RESPONSES_DEFAULT),
             data_updates=_on_unless_off(d.get("data_updates"), malformed, DATA_UPDATES_DEFAULT),
+            quiet_browser=_on_unless_off(d.get("quiet_browser"), malformed, QUIET_BROWSER_DEFAULT),
             desk_window=desk_window,
         )
         if os.environ.get("JOB_APPLY_HEADLESS") == "1":

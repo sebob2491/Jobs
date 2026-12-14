@@ -18129,6 +18129,7 @@ def test_in_one_of_the_desks_rounds_the_jobs_under_way_go_on_and_none_comes_to_t
     its own tab (the review of jobs at once: held at its next step, it kept its place, and one in a step that may email
     the person could miss its code), and its tab is never brought up over the round's, which is the one kept in front;
     once the round is over, a stop of its that waited is brought up."""
+    config.set_setting("quiet_browser", False)  # (the tab is brought up: the desk is not quiet)
     from types import SimpleNamespace
 
     fronted: list = []
@@ -18246,6 +18247,7 @@ def test_a_pause_that_needs_the_person_holds_new_jobs_and_brings_no_other_tab_ov
     """A sign-in that needs the person holds the queue, as ever: no job starts while they're at it. A job already under
     way in another tab goes on in it (the review of jobs at once: held, it kept its place), and when it stops for the
     person too, its tab isn't brought over the sign-in they're at: it comes up once they're done there."""
+    config.set_setting("quiet_browser", False)  # (the tab is brought up: the desk is not quiet)
     from playwright.async_api import Page
 
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
@@ -18327,6 +18329,7 @@ def test_a_job_that_pauses_for_the_persons_hands_behind_another_is_brought_up_af
     """Filled at once, two jobs can come to a pause that needs the person's hands: the first's tab is brought to the
     front, the second's isn't (it would come up over the tab they're at), and its turn comes once the first is done:
     its tab is brought up then, and its wait for them begins then."""
+    config.set_setting("quiet_browser", False)  # (the tab is brought up: the desk is not quiet)
     from types import SimpleNamespace
 
     applier = Applier(srv)
@@ -18943,6 +18946,7 @@ def test_a_stop_isnt_brought_over_a_sign_in_the_person_is_still_at_after_the_que
     """The review of jobs at once (LOW): a sign-in the queue went on without (Later, or five idle minutes), that the
     person is at work in again: another job's stop (a bot check, a stuck page) brought its tab over it as they typed.
     It comes up once they've left that tab be."""
+    config.set_setting("quiet_browser", False)  # (the tab is brought up: the desk is not quiet)
     from types import SimpleNamespace
 
     fronted: list = []
@@ -19127,6 +19131,7 @@ def test_a_wait_on_an_email_the_desk_reads_itself_isnt_the_person_at_its_tab(srv
     verification) email that the desk reads from the inbox itself has nothing for the person in its tab; yet for a
     minute after it paused it was taken for the tab they're at: another job's sign-in wasn't brought up, and stayed
     behind it."""
+    config.set_setting("quiet_browser", False)  # (the tab is brought up: the desk is not quiet)
     from types import SimpleNamespace
 
     fronted: list = []
@@ -19246,6 +19251,7 @@ def test_a_pause_waiting_its_turn_behind_the_persons_tab_isnt_let_go_as_idle(srv
     """The re-check of jobs at once (LOW): a sign-in that came up while the person was at another job's tab waits its
     turn to be brought up; its five idle minutes were counted from its pause, so a long turn let the queue go on
     without it before its tab was ever brought up. Its idle wait begins as its tab is brought up."""
+    config.set_setting("quiet_browser", False)  # (the tab is brought up: the desk is not quiet)
     fronted: list = []
     applier, signing, b = _person_at_a_left_sign_in(srv, fronted)
     b.paused_at = b.active_at = time.time() - pipeline.HANDS_ON_IDLE - 10  # (the person at the other for a while)
@@ -19293,6 +19299,7 @@ def test_two_pauses_waiting_their_turn_come_up_one_after_the_other(srv, monkeypa
     waiting its turn to be brought up. Once that one was done each kept the other down (a pause holding the queue
     counted as the tab the person is at even while it waited its turn), and neither came up for 45 minutes. The first
     to pause comes up first and the next once it's done; one that pauses meanwhile waits its turn behind them."""
+    config.set_setting("quiet_browser", False)  # (the tab is brought up: the desk is not quiet)
     from types import SimpleNamespace
 
     fronted: list = []

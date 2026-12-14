@@ -64,6 +64,7 @@ Equipment Technician · Example Bot Bot check
 12 min
 Show in browser
 A bot check: solve it in the desk's browser window. The desk never does.
+If the check keeps coming back here, apply in your own browser: Open the posting
 Carry on
 More
 Equipment Technician · Example Stuck Stuck
@@ -137,6 +138,7 @@ Equipment Technician · Example Captcha CAPTCHA
 12 min
 Submit
 A CAPTCHA before Submit: tick it, then press Submit here.
+If the check keeps coming back here, apply in your own browser: Open the posting
 Show in browser
 More
 Equipment Technician · Example Not Sent Stuck
@@ -457,6 +459,8 @@ Cookie banners
 Declined wherever the site lets you. A banner with no way to decline waits for you, unless you choose to accept those.
 Decline
 Accept if there is no other way
+Keep the desk's browser in the background
+The desk never brings the desk's browser window or one of its tabs to the front by itself, so it doesn't take over your computer. A job that needs you waits on the desk's page; press Show in browser to see its tab.
 Jobs at once
 How many applications the desk fills at the same time.
 1

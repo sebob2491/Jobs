@@ -2553,7 +2553,7 @@ class Desk:
                          "jobs_at_once": self.applier.at_once(),
                          "follow_up_days": settings.follow_up_days,
                          "learn_from_responses": settings.learn_from_responses,
-                         "data_updates": settings.data_updates,
+                         "data_updates": settings.data_updates, "quiet_browser": settings.quiet_browser,
                          # (the Settings page's switches and choices kept in the profile, as written there: Version D)
                          "accept_notices": settings.accept_notices, "accept_cookies": settings.accept_cookies,
                          "email_codes": settings.email_codes, "email_tracking": settings.email_tracking,
@@ -2604,6 +2604,7 @@ class Desk:
             "area": search_area(),  # where Find jobs searches
             "current": self.applier.current,
             "queued": [jid for kind, jid in self.applier.tasks if kind == "apply"],
+            "work_going": self.applier.work_going(),  # (a job filling or able to start: check notices wait)
             "paused": self.applier.paused,  # (Pause queue: nothing new starts until Resume queue)
             # the jobs back in the queue after a restart, waiting for Resume queue; and why the queue isn't kept here,
             # if it isn't (another desk keeps it, or the folder allows no lock)
@@ -2864,8 +2865,9 @@ class Desk:
                  "No cover letter is written for you: your usual one (Settings, Resume and documents), if you have "
                  "one, goes with every application that asks.", letters_box)
         line("bot_checks", "Bot checks and CAPTCHAs", "always yours",
-             "The desk never gets around a bot check and never solves a CAPTCHA: it pauses the job and brings its tab "
-             "up for you.", "Not a setting: always so")
+             "The desk never gets around a bot check and never solves a CAPTCHA: it pauses the job and waits for you. "
+             "You open its tab from the job's card (Show in browser) or from Start on Home.",
+             "Not a setting: always so")
         line("passwords", "Passwords", "always kept to their own sites",
              "A password saved on the desk is typed only into its own job system's sites, stays on this computer, and "
              "Claude never sees it. Never type one into the chat." if with_claude else
@@ -2885,9 +2887,11 @@ _UNREAD = object()  # (a profile.yaml that doesn't read just now)
 # The profile's settings the Settings page changes (POST /api/profile/settings: Version D's table), and no other: never
 # auto_submit_ats, headless or jobs_at_once, nor the phone alerts' two (their own route, /api/phone/settings)
 PROFILE_SETTINGS = ("submit_mode", "manage_accounts", "accept_notices", "accept_cookies", "learn_from_responses",
-                    "data_updates", "email_codes", "email_tracking", "follow_up_days", "desk_window", "browser_channel",
+                    "data_updates", "quiet_browser", "email_codes", "email_tracking", "follow_up_days", "desk_window",
+                    "browser_channel",
                     "cover_letter_model", "phone_alerts_server")
 _SWITCHES = ("manage_accounts", "accept_notices", "accept_cookies", "learn_from_responses", "data_updates",
+             "quiet_browser",
              "email_codes", "email_tracking")
 # a model's name as the page's box takes it: 1 to 80 of letters, digits and . _ : [ ] -
 _MODEL_BOX = re.compile(r"[A-Za-z0-9._:\[\]-]{1,80}")
