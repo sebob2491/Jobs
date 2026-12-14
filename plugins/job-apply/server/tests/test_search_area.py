@@ -653,3 +653,14 @@ def test_the_area_says_the_titles_a_persons_kinds_of_work_add(job_apply_home):
     area = search.search_area()
     assert area["titles"] == ["cashier", "Lot Attendant"] and "Cashier" not in area["kind_titles"]
     assert area["titles"] + area["kind_titles"] == target_titles(config.Profile.load())
+
+
+def test_every_title_the_window_offers_can_be_saved_with_a_few_of_the_persons_own():
+    """A person looking for any hourly work pressed most of the window's ideas (about 66 titles) and Save refused
+    them: "A few job titles..." (the owner, Dec 13)."""
+    offered = list(dict.fromkeys(t for ideas in search.TITLE_IDEAS.values() for t in ideas))
+    assert len(offered) > 40
+    search.set_search_area(titles=[*offered, "Dog Walker"])
+    assert search.search_area()["titles"] == [*offered, "Dog Walker"]
+    with pytest.raises(ValueError, match="of your own wording"):
+        search.set_search_area(titles=[*offered, *(f"Title {n}" for n in range(13))])

@@ -565,8 +565,13 @@ def _set_search_area(places: list[str] | None = None, lists: list[str] | None = 
         for title in (" ".join(str(t).split()) for t in titles):
             if title and title.casefold() not in {t.casefold() for t in named}:
                 named.append(title)
-        if len(named) > 12 or any(len(t) > 80 for t in named):
+        # (a dozen of the person's own wording; the window's own ideas, the kinds of hourly work among them, as many
+        # as they press: a person looking for any hourly work adds most of them)
+        offered = {t.casefold() for ideas in TITLE_IDEAS.values() for t in ideas}
+        if any(len(t) > 80 for t in named):
             raise ValueError("A few job titles, each a few words such as Help Desk Technician")
+        if sum(t.casefold() not in offered for t in named) > 12:
+            raise ValueError("At most 12 job titles of your own wording, besides the ones offered here: take a few out")
         if any(re.search(r"\||\sOR\s", t) for t in named):  # (the search reads either as two titles)
             raise ValueError("One job title each: add the others one at a time")
     if avoid_titles is not None:
