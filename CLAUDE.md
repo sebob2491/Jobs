@@ -84,12 +84,12 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
 - Tests: `JOB_APPLY_CHROMIUM_PATH=/opt/pw-browsers/chromium uv run pytest -q -n 12 tests`.
   - 12 workers on a 4-core machine (CI's too): the suite waits on pages more than it computes.
   - The full suite takes about 10 minutes on a 4-core session (16 at `-n 6`; Dec 14), so about 3 per part on CI.
+    Locally, run the affected test files, ruff and mypy; the PR's required checks run the full suite.
+    Add `-m "not slow"` for a quicker run: it leaves out the tests marked `@pytest.mark.slow`.
   - The desk's waits are shortened for the tests in conftest's `FAST_WAITS` (polls, settles, waits for what a mock
     site never draws: `test_suite_order.py` checks each is only shorter than the person's); a test whose page draws
     later than those sets the desk's own wait itself, or opts out with `@pytest.mark.real_waits`. A wait added to the
     desk that the mock sites sit out belongs there too. In tests, `yaml.safe_load` parses each text once (conftest).
-    Locally, run the affected test files, ruff and mypy; the PR's required checks run the full suite.
-    Add `-m "not slow"` for a quicker run: it leaves out the tests marked `@pytest.mark.slow`.
   - `uv run python scripts/dev_test.py` runs the tests that import what changed since the branch left
     `origin/main` (`--deep`: and what imports that; `--all`: everything; `--list`: only say which), with
     `-n 8 --ff`; any other argument goes to pytest (`--lf`, `-x`, `-k`).
