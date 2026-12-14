@@ -4026,6 +4026,46 @@ def test_an_hourly_workday_employer_is_asked_once_by_place_and_kept_by_all_the_t
         "Alpha Wrangler", "Epsilon Wrangler II", "Server - Restaurant", "Zeta Wrangler - Nights"]
 
 
+def test_an_hourly_employer_keeps_forty_openings_in_the_desks_search_and_any_other_employer_the_limit_asked():
+    """Dec 14, 2026, near Phoenix: a grocery chain had 41 openings of the starter titles and the desk kept ten of
+    them. In the desk's search (hourly_kept) an hourly employer's are kept up to HOURLY_KEEP, nearest first as ever;
+    another employer's by the limit; outside it, the limit asked for (limit_per_company says what it says)."""
+    titles = [f"Cashier {i}" for i in range(45)]
+    ordinary = {**ORDINARY_WD, "name": "Plain Co 2"}
+    plain = run_companies(hourly_workday_answer([], titles), [HOURLY_WD], "Cashier", limit=10)
+    assert len(plain["results"]) == 10
+    with search_module.hourly_kept():
+        out = run_companies(hourly_workday_answer([], titles), [HOURLY_WD, ordinary], "Cashier", limit=10)
+        big = run_companies(hourly_workday_answer([], titles), [HOURLY_WD], "Cashier", limit=45)
+    kept = {name: [r for r in out["results"] if r["company"] == name] for name in ("Hourly Co", "Plain Co 2")}
+    assert len(kept["Hourly Co"]) == search_module.HOURLY_KEEP == 40
+    assert len(kept["Plain Co 2"]) == 10
+    assert len(big["results"]) == 45  # (a larger limit asked for still holds)
+
+
+def test_an_openings_title_counts_for_the_ordinary_employer_whichever_of_the_titles_it_is():
+    """Dec 14, 2026: Starbucks' and AutoZone's openings that were the person's 5th and 8th titles came back marked
+    as no title match, so the few an employer keeps were the first four titles' alone. Only the searches sent are
+    limited to MAX_ALTERNATIVES: no further request, and the 5th title's opening is kept first."""
+    asked: list[dict] = []
+    answer = hourly_workday_answer(asked, ["Unrelated Clerk", "Other Clerk", "Zeta Wrangler"])
+    out = run_companies(answer, [ORDINARY_WD], SIX, limit=1)
+    assert [r["title"] for r in out["results"]] == ["Zeta Wrangler"] and out["results"][0]["title_match"] is True
+    assert len(asked) == 8  # (the first four titles asked for, as ever: two requests each)
+    kept = search_module.keep_listings("Plain Co", [search_module.Listing("Plain Co", "Zeta Wrangler", "https://x/1")],
+                                       [], 5, SIX)
+    assert kept[0]["title_match"] is True
+
+
+def test_a_kinds_title_is_read_strictly_among_the_openings_kept_wherever_the_employer_is_searched():
+    """The review of Dec 14: an employer searched by title (not by place) read a kind's title loosely, so "Server"
+    put a "Windows Server Administrator" first among the few kept."""
+    asked: list[dict] = []
+    answer = hourly_workday_answer(asked, ["Windows Server Administrator", "Server - Restaurant"])
+    out = run_companies(answer, [ORDINARY_WD], SIX + " | Server", limit=1, strict={"server"})
+    assert [(r["title"], r["title_match"]) for r in out["results"]] == [("Server - Restaurant", True)]
+
+
 def test_an_ordinary_workday_employer_is_asked_for_each_of_the_first_four_titles_as_before():
     asked: list[dict] = []
     out = run_companies(hourly_workday_answer(asked, ["Alpha Wrangler", "Zeta Wrangler"]), [ORDINARY_WD], SIX)
@@ -4232,9 +4272,10 @@ def test_an_opening_of_the_fifth_title_is_kept_past_ten_of_the_first_and_marked_
     kept = [r["title"] for r in out["results"]]
     assert len(kept) == 10 and "Zeta Wrangler" in kept and "Server - Restaurant" in kept
     assert all(r["title_match"] for r in out["results"])
-    # an ordinary employer's are cut and marked as they were (by the first four titles)
+    # an ordinary employer's are asked for by the first four titles only, but marked by all of them (Dec 14, 2026:
+    # the 5th title's opening was marked as no match, so a few kept were the first four's alone)
     out = run_companies(hourly_workday_answer([], ["Zeta Wrangler", "Alpha Wrangler"]), [ORDINARY_WD], SIX)
-    assert {r["title"]: r["title_match"] for r in out["results"]} == {"Zeta Wrangler": False, "Alpha Wrangler": True}
+    assert {r["title"]: r["title_match"] for r in out["results"]} == {"Zeta Wrangler": True, "Alpha Wrangler": True}
 
 
 def test_an_hourly_employer_stopped_for_time_keeps_the_openings_read_by_then(monkeypatch, unpaced):

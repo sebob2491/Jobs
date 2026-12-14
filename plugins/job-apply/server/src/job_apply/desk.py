@@ -51,8 +51,8 @@ from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, job_board
 from .postings import FetchError, Posting, fetch_posting, finalize, parse_html
 from .recommend import (applicant_degree, days_since, not_interested_in, recommend, score_listing, target_titles,
                         WORKED_BEFORE_CAP, worked_before)
-from .search import (MAX_ALTERNATIVES, alternatives, every_employer, load_companies, own_companies_path, search_area,
-                     set_search_area)
+from .search import (MAX_ALTERNATIVES, alternatives, every_employer, hourly_kept, load_companies,
+                     own_companies_path, search_area, set_search_area)
 from .tracker import APPLICATION_STATUSES, NotInterested, company_key, damaged, normalize_url, standing
 from .updates import UpdateCheck
 
@@ -1795,8 +1795,9 @@ class Desk:
                                                               limit_per_company=limit, every_list=True)
                 return await self.srv.search_company_jobs(query, location=location, limit_per_company=limit)
 
-            out = await recommend(config.Profile.load(), run_search, limit_per_company=10, read_postings=40,
-                                  fetch=self.fetch, fetch_hard=self.read_in_browser)
+            with hourly_kept():  # (a chain's dozens of one starter title: ten of them were all a person saw)
+                out = await recommend(config.Profile.load(), run_search, limit_per_company=10, read_postings=40,
+                                      fetch=self.fetch, fetch_hard=self.read_in_browser)
             if searching != self._searches:
                 return
             self.listings = out["results"]

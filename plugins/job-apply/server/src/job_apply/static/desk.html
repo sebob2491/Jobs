@@ -124,11 +124,15 @@ button.me:hover { background: var(--hover); }
 .main { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); min-width: 0;
   min-height: 0; }
 /* the top bar: the page's name and What and where at the left, the rest at the right, on one line 64px high. Short
-   of room, What and where gives way first (cut short, down to a left column of 270px: its tooltip has it whole);
-   then the right-hand group takes a second line (a search's words and its two buttons) */
+   of room, the right-hand group takes a second line (a search's words and its two buttons) before What and where
+   is cut short (its tooltip has it whole) */
 .top { display: grid; grid-template-columns: minmax(min-content, 1fr) auto; align-items: center; gap: 8px 12px;
   min-height: 64px; padding: 14px 28px; background: var(--panel); border-bottom: 1px solid var(--line); }
-body[data-page="openings"] .top, body[data-page="applications"] .top { grid-template-columns: minmax(270px, 1fr) auto; }
+/* (on these two pages the bar wraps: What and where keeps its full words, and the right-hand group drops to a second
+   line when the two don't fit side by side) */
+body[data-page="openings"] .top, body[data-page="applications"] .top { display: flex; flex-wrap: wrap; }
+body[data-page="openings"] .top-l, body[data-page="applications"] .top-l { flex: 1 1 auto; }
+body[data-page="openings"] .top-r, body[data-page="applications"] .top-r { flex: 1 1 auto; }
 .top-l { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .top-r { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 12px; min-width: 0; }
 .top h1 { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; }
@@ -136,7 +140,7 @@ body[data-page="openings"] .top, body[data-page="applications"] .top { grid-temp
 /* (each control's wrapper is shown by its pages, the control by its own rule: the wrapper takes no room itself) */
 .top [data-pages] { display: contents; }
 #searched:empty, #mode:empty { display: none; }
-#area-btn { display: inline-block; line-height: 32px; flex: 0 1 auto; min-width: 0; max-width: 340px;
+#area-btn { display: inline-block; line-height: 32px; flex: 0 1 auto; min-width: min(100%, 150px); max-width: 340px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .content { padding: 22px 28px 24px; min-height: 0; overflow-y: auto; }
 .page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-content: start; }
@@ -419,8 +423,8 @@ ul.rows { list-style: none; margin: 0; padding: 0; }
 /* the openings' table: the header row and each opening on one column template (CSS grid on the list's own rows, so
    patch() and the tests keep the elements they know); a cell per column, each in its named area */
 .rows-head, .row { display: grid; align-items: center; column-gap: 12px;
-  grid-template-columns: 46px 62px minmax(0, 1fr) 150px 104px 168px 170px;
-  grid-template-areas: "pick fit job pay posted sys state"; padding: 0 18px 0 4px; }
+  grid-template-columns: 46px 62px minmax(0, 1fr) 150px 104px 170px;
+  grid-template-areas: "pick fit job pay posted state"; padding: 0 18px 0 4px; }
 .rows-head { position: sticky; top: 0; z-index: 2; min-height: 40px; background: var(--side);
   border-top: 1px solid var(--line-2); border-bottom: 1px solid var(--line); font-size: 12px; font-weight: 600;
   color: var(--muted); }
@@ -431,24 +435,27 @@ ul.rows { list-style: none; margin: 0; padding: 0; }
 .rows-head > :nth-child(3), .row > .c-job { grid-area: job; min-width: 0; }
 .rows-head > :nth-child(4), .row > .c-pay { grid-area: pay; }
 .rows-head > :nth-child(5), .row > .c-posted { grid-area: posted; }
-.rows-head > :nth-child(6), .row > .c-sys { grid-area: sys; min-width: 0; }
-.rows-head > :nth-child(7), .row > .state { grid-area: state; }
+.rows-head > :nth-child(6), .row > .state { grid-area: state; }
 .row > .c-pay, .row > .c-posted { font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .row .dim { color: var(--muted); }
-.c-sys b { display: block; font-weight: 500; font-size: 13.5px; overflow-wrap: anywhere; }
-.c-sys .chip.handled { display: flex; align-items: center; gap: 4px; padding: 0; border-radius: 0; background: none;
-  color: var(--good); font-size: 12px; font-weight: 500; }
-.c-sys .chip.handled .ico { width: 13px; height: 13px; stroke-width: 2.4; }
-/* at 1100px and below: two lines, Pay, Posted and Applies on under the Job cell (the header the same) */
+/* the job system an opening applies on: inside its opened details (press the score) */
+.sys-line { margin-top: 6px; font-size: 13px; color: var(--body); }
+.sys-line .chip.handled { display: inline-flex; align-items: center; gap: 4px; padding: 0; border-radius: 0; background: none;
+  color: var(--good); font-size: 12px; font-weight: 500; margin-left: 8px; }
+.sys-line .chip.handled .ico { width: 13px; height: 13px; stroke-width: 2.4; }
+/* at 1100px and below: two lines, Pay and Posted under the Job cell; the header is one line (Fit, Job, Status) */
 @media (max-width: 1100px) {
-  .rows-head, .row { grid-template-columns: 46px 62px repeat(3, minmax(0, 1fr)) 150px; row-gap: 6px;
-    grid-template-areas: "pick fit job job job state" ". . pay posted sys sys"; }
-  .rows-head { padding-top: 6px; padding-bottom: 6px; }
+  .rows-head, .row { grid-template-columns: 46px 62px repeat(2, minmax(0, 1fr)) 150px; row-gap: 6px;
+    grid-template-areas: "pick fit job job state" ". . pay posted ."; }
+  .rows-head { grid-template-areas: "pick fit job job state"; }
+  .rows-head > :nth-child(4), .rows-head > :nth-child(5) { display: none; }
 }
-/* a phone's width: the Status under the Job cell too, and Applies on under Pay and Posted */
+/* a phone's width: the Status under the Job cell too (and out of the header) */
 @media (max-width: 600px) {
-  .rows-head, .row { grid-template-columns: 34px 46px minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px; padding-right: 12px;
-    grid-template-areas: "pick fit job job" ". . state state" ". . pay posted" ". . sys sys"; }
+  .rows-head, .row { grid-template-columns: 34px 46px minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px; padding-right: 12px; }
+  .row { grid-template-areas: "pick fit job job" ". . state state" ". . pay posted"; }
+  .rows-head { grid-template-areas: "pick fit job job"; }
+  .rows-head > :nth-child(6) { display: none; }
 }
 .row.done { opacity: .6; }
 .row.sel { background: var(--row-sel); }
@@ -758,9 +765,11 @@ label.consent input { margin-top: 3px; }
   overflow-wrap: anywhere; }
 .notice.bad { background: var(--bad-bg); border: 1px solid var(--bad); border-color: color-mix(in srgb, var(--bad) 55%, transparent); }
 .notice code { font-size: 13px; }
+.notice details.notice-details { padding: 4px 0 0; border-top: 0; font-size: 13px; color: var(--body); }
+.notice details.notice-details p { margin: 4px 0 0; }
 .notice.tip { display: flex; align-items: flex-start; gap: 12px; }
 .notice.tip > span { flex: 1; }
-.notice .close { color: var(--muted); font-size: 16px; line-height: 1.3; }
+.notice .close { color: var(--body); font-size: 16px; line-height: 1.3; }
 .waiting { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 0; padding: 10px 14px;
   border-radius: 10px; background: var(--warn-bg); border: 1px solid var(--warn);
   border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
@@ -1034,7 +1043,7 @@ body.stopped > :not(#stopped) { display: none; }
             <div class="rows-head" role="row">
               <div role="columnheader"><input type="checkbox" id="pick-all" aria-label="Select the recommended openings shown"></div>
               <div role="columnheader">Fit</div><div role="columnheader">Job</div><div role="columnheader">Pay</div>
-              <div role="columnheader">Posted</div><div role="columnheader">Applies on</div><div role="columnheader">Status</div>
+              <div role="columnheader">Posted</div><div role="columnheader">Status</div>
             </div>
             <ul class="rows" id="rows" role="rowgroup"></ul>
           </div>
@@ -2662,20 +2671,22 @@ function renderRows() {
     // once the score is pressed. A score saved before scores had parts has none
     const parts = (fit.parts || []).map((p) => `${p.why} ${points(p.points, p.why === "start")}`);
     const reasons = fit.reasons || [];
-    const tip = `How well it fits your profile, out of 100 (${RECOMMEND_AT} or more is recommended).`
+    const tip = `${Number(fit.score) || 0} out of 100: how well this job matches what you asked for (${RECOMMEND_AT} or more is recommended).`
       + (parts.length ? ` ${parts.join(", ")} = ${fit.score}. Press to see it under the job.` : reasons.length ? " Press to see why." : "")
       + (fit.placed ? ` ${fit.placed}.` : "");  // (what worked before: its place in the list, not its score)
-    const ring = `class="score ${scoreClass(fit.score)}" style="--p: ${Math.max(0, Math.min(100, Number(fit.score) || 0))}" title="${esc(tip)}"`;
+    const ring = `class="score ${scoreClass(fit.score)}" style="--p: ${Math.max(0, Math.min(100, Number(fit.score) || 0))}" title="${esc(tip)}" aria-label="${esc(`${Number(fit.score) || 0} out of 100: how well this job matches what you asked for`)}"`;
     const score = parts.length || reasons.length
       ? `<button ${ring} data-parts="${esc(r.url)}" aria-expanded="${partsOpen.has(r.url)}">${esc(fit.score)}</button>`
-      : `<span ${ring}>${esc(fit.score)}</span>`;
+      : `<span ${ring} role="img">${esc(fit.score)}</span>`;
     // pressed: the green reasons, then how the score adds up
     const sum = !partsOpen.has(r.url) ? "" : (reasons.length ? `<div class="reasons">${reasons.map((x) => `<span class="chip plus">${esc(x)}</span>`).join("")}</div>` : "")
       + (parts.length ? `<div class="parts">${(fit.parts || []).map((p) =>
       `<span class="pt">${esc(p.why)} <span class="n">${esc(points(p.points, p.why === "start"))}</span></span>`).join(" · ")}
       = <span class="n">${esc(fit.score)}</span></div>${fit.placed ? `<div class="parts placed">${esc(fit.placed)}.</div>` : ""}` : "");
-    // Applies on: the job system, and under it whether the desk goes all the way there
-    const system = `<b>${esc((r.system && r.system.name) || "")}</b>${r.handled ? `<span class="chip handled" title="In the plugin's live check, the desk took a test applicant at this employer all the way to the review page."><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Goes all the way</span>` : ""}`;
+    // the job system, and whether the desk goes all the way there: in the opened details, not a column of names
+    // that mean nothing to most people (a score with nothing to open says it at once)
+    const sysName = (r.system && r.system.name) || "";
+    const system = sysName || r.handled ? `<div class="sys-line">${sysName ? `Applies on ${esc(sysName)}` : ""}${r.handled ? `<span class="chip handled" title="In the plugin's live check, the desk took a test applicant at this employer all the way to the review page."><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Goes all the way</span>` : ""}</div>` : "";
     const pill = statusPill(r) || (isNew(r) ? `<span class="pill new chip">New</span>` : "");
     const rowClass = ["row", DONE.has(r.status) || unwanted ? "done" : "", checked ? "sel" : ""].filter(Boolean).join(" ");
     return {key: r.url, html: `<li class="${rowClass}" role="row">
@@ -2686,10 +2697,9 @@ function renderRows() {
           milesText(r), workplaceText(r), jobTypesText(r)].filter(Boolean).join(" · ")}</div>
         <div class="chips"${chips ? "" : " hidden"}>${chips}</div>
         ${sameJobText(r) ? `<div class="meta same-job">${esc(sameJobText(r))}</div>` : ""}${twiceToday(r) ? `<div class="meta same-job-twice">You already have this job at another place today</div>` : ""}
-        ${also ? `<div class="meta also-on" title="The same posting, saved from a job board too. It's applied for on the employer's site.">${also}</div>` : ""}${sum}</div>
+        ${also ? `<div class="meta also-on" title="The same posting, saved from a job board too. It's applied for on the employer's site.">${also}</div>` : ""}${sum}${partsOpen.has(r.url) || !(parts.length || reasons.length) ? system : ""}</div>
       <div class="c-pay" role="cell">${payText(r)}</div>
       <div class="c-posted" role="cell">${postedText(r)}</div>
-      <div class="c-sys" role="cell">${system}</div>
       <div class="state" role="cell">${pill}${undo}${ni}</div></li>`};
   });
   if (!entries.length) {
@@ -3084,22 +3094,27 @@ function wentPanel(r) {
   if (!w) return "";
   const said = WENT_PARTS.map(([k, one, more]) => [(w[k] || []).length, one, more]).filter(([n]) => n)
     .map(([n, one, more]) => `${Number(n)} ${n === 1 ? one : more}`).join(", ");
-  return `<details class="went" data-went="${Number(r.job_id)}"><summary>What went in${said ? ` (${said})` : ""}</summary></details>`;
+  // a job ready to submit starts with it open: the person sees what will be sent before pressing Submit
+  const ready = r.status === "ready" || (r.status === "needs_you" && SEND_NEEDS.has(r.need));
+  return `<details class="went" data-went="${Number(r.job_id)}"${ready ? " data-went-ready" : ""}><summary>What went in${said ? ` (${said})` : ""}</summary></details>`;
 }
 
 const wentDrawn = new WeakMap();  // each panel, and what it was last drawn from
 // the jobs whose panel the person opened: still open once its card is drawn again (its reason changed, say)
 const wentOpen = new Set();
+// the ready jobs whose panel the person closed (it opens by itself until they do)
+const wentShut = new Set();
 document.addEventListener("toggle", (e) => {
   const panel = e.target;
   if (!(panel instanceof HTMLDetailsElement) || !panel.dataset.went) return;
-  if (panel.open) wentOpen.add(panel.dataset.went);
-  else wentOpen.delete(panel.dataset.went);
+  if (panel.open) { wentOpen.add(panel.dataset.went); wentShut.delete(panel.dataset.went); }
+  else { wentOpen.delete(panel.dataset.went); if ("wentReady" in panel.dataset) wentShut.add(panel.dataset.went); }
 }, true);  // (a toggle doesn't bubble: heard on its way down)
 function wentFill(runs) {
   const byJob = new Map(runs.map((r) => [String(r.job_id), r.went_in]));
   for (const panel of document.querySelectorAll("details[data-went]")) {
-    if (wentOpen.has(panel.dataset.went) && !panel.open) panel.open = true;
+    if ((wentOpen.has(panel.dataset.went) || ("wentReady" in panel.dataset && !wentShut.has(panel.dataset.went))) && !panel.open)
+      panel.open = true;
     const w = byJob.get(panel.dataset.went);
     const drawn = JSON.stringify(w || null);
     if (!w || wentDrawn.get(panel) === drawn) continue;
@@ -3554,17 +3569,21 @@ function factQuestion(f) {
 const unanswered = (q) => q.answer == null || q.answer === "";
 const common = () => [...(state.bank || []), ...(state.facts || [])];
 const bankSaid = () => { const all = common(); return `${all.filter((q) => !unanswered(q)).length} of ${all.length} answered`; };
-const pwSaid = () => { const pws = Object.values(state.passwords || {}); return `${pws.filter(Boolean).length} of ${pws.length} saved`; };
+// The job systems' passwords, the ones the desk makes and keeps: the one count Home's line and Settings' card both say
+// (state.passwords also holds the inbox's app password and the API key, which are their own settings, not counted)
+const OWN_PASSWORDS = new Set(["email", "anthropic"]);
+const pwSystems = () => Object.entries(state.passwords || {}).filter(([site]) => !OWN_PASSWORDS.has(site));
+const pwSaid = () => { const pws = pwSystems(); return `${pws.filter(([, saved]) => saved).length} of ${pws.length} saved`; };
 
 // Getting started (C6), at the top of Home: seven lines, each done by its rule, until lines 1, 2, 6 and 7 are done
 // (then gone for good, kept as Hide this keeps it) or Hide this is pressed
-const START_TIP = "checklist", START_FOLD = "desk-start-fold", OWN_PASSWORDS = new Set(["email", "anthropic"]);
+const START_TIP = "checklist", START_FOLD = "desk-start-fold";
 function startLines() {
   const p = state.profile || {}, area = state.area || {}, pws = state.passwords || {}, sr = state.search || {};
   // (to the Settings panel that holds them: the job systems' passwords are under Accounts and passwords, the inbox's
   // app password under Email codes)
   const settings = {href: "#settings/passwords", button: "Open Settings"};
-  const systems = Object.entries(pws).filter(([site]) => !OWN_PASSWORDS.has(site));
+  const systems = pwSystems();
   return [
     {name: "Set up your profile", said: "Your details, your work history and your resume.",
       act: "setup", button: "Set up", done: !(p.missing || []).length},
@@ -3573,7 +3592,7 @@ function startLines() {
     // (counted, and done, by the job systems' passwords alone: not the inbox's nor the API key, Settings' count has
     // those. Done once every job system has one: E4. Make my passwords makes them here, but while the password vault
     // isn't answering, which the panel's notice explains: there, Open Settings)
-    {name: "Make your site passwords", said: `One strong password for each job system, made and kept by the desk. ${systems.filter(([, saved]) => saved).length} of ${systems.length} saved.`,
+    {name: "Make your site passwords", said: `One strong password for each job system, made and kept by the desk. ${pwSaid()}.`,
       ...(state.vault_problem ? settings : {act: "pw-make-all", button: "Make my passwords"}),
       done: systems.length > 0 && systems.every(([, saved]) => saved)},
     {name: "Let the desk read emailed codes",
@@ -3862,7 +3881,7 @@ function renderPasswords() {
   const s = state.settings || {}, own = !!state.standalone, systems = state.password_systems || [];
   const pws = state.passwords || {}, vaultDown = !!state.vault_problem;
   $("pw-count").textContent = pwSaid();
-  $("pw-count").className = "pill " + (Object.values(pws).some(Boolean) ? "good" : "");
+  $("pw-count").className = "pill " + (pwSystems().some(([, saved]) => saved) ? "good" : "");
   // E1: the bargain (its "You can see any of them here." only where Show is), and the sentence that fits Make my
   // accounts; inside Claude, why there's no Show
   $("pw-see").hidden = !own;
@@ -4283,8 +4302,10 @@ function renderHeader() {
   if (up && up.newer && !UPDATING.includes(up.progress) && up.progress !== "done") notes.push({cls: "notice info",
     html: `Version ${esc(up.latest)} is ready (you have ${esc(up.current)}). <a href="#settings/about">Update</a>`});
   // problems: red, each said "Problem: ..." (yellow is only for what waits for you now)
-  if (sr.status === "failed") notes.push({cls: "notice bad", html: `Problem: the search failed: <span title="${esc(sr.error || "")}">`
-    + `${esc(searchWords(sr.error, "something went wrong in it"))}</span>. Press Find jobs to try again.`});
+  // (a sentence for the person; the program's own text, a Python error's name and all, only under Details)
+  if (sr.status === "failed") notes.push({cls: "notice bad", block: true, html: `Problem: the search didn't finish. Check your internet connection and press Find jobs again.`
+    + `<details class="notice-details"><summary>Details</summary><p>${esc(searchWords(sr.error, "something went wrong in it"))}`
+    + `${sr.error ? `: <code>${esc(sr.error)}</code>` : ""}</p></details>`});
   if (state.profile_problem) notes.push({cls: "notice bad", html: `Problem: your profile can't be read: ${esc(state.profile_problem)} Fix it and the desk picks it up again by itself.`});
   if (state.mail_problem) notes.push({cls: "notice bad", html: problemSaid(esc(state.mail_problem))});
   if (state.vault_problem) notes.push({cls: "notice bad", html: problemSaid(esc(state.vault_problem))});
@@ -4302,7 +4323,7 @@ function renderHeader() {
   const closed = dismissed();
   patch($("notices"), notes.filter((n) => !closed.has(n.tip) && !(n.home && document.body.dataset.page !== "home")).map((n) => ({key: n.cls + ":" + n.html, html: n.tip
     ? `<p class="${n.cls} tip"><span>${n.html}</span><button class="link close" data-act="dismiss" data-tip="${esc(n.tip)}" title="Close this tip" aria-label="Close this tip">✕</button></p>`
-    : `<p class="${n.cls}">${n.html}</p>`})));
+    : n.block ? `<div class="${n.cls}">${n.html}</div>` : `<p class="${n.cls}">${n.html}</p>`})));  // (a block: holds a Details, not allowed in a p)
   const skipped = sr.browser_only || [], errs = Object.entries(sr.errors || {});
   const sites = skipped.length || errs.length ? `<details><summary>Not searched automatically (${skipped.length + errs.length})</summary>
     ${skipped.map((b) => `<div>${esc(b.company)}: ${link(b.careers_url, "search their site")}</div>`).join("")}

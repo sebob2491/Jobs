@@ -40,7 +40,8 @@ from .postings import FetchError, Posting, fetch_posting, finalize, parse_html
 from .recommend import avoided_title
 from .render import KINDS, NAMES, PAGES, references_markdown, render_pdf, to_html
 from .search import (ICIMS_FRAME, companies_path, eightfold_page_url, employer_lists, every_employer,
-                     icims_search, icims_state, infor_search, keep_listings, load_companies, location_terms,
+                     icims_search, icims_state, infor_search, keep_listings, kept_limit, load_companies,
+                     location_terms, title_in_query,
                      parse_eightfold, paycom_search, places_read_once, rmk_search, search_companies, set_search_area,
                      sfclassic_search, sitecore_search, ukg_search, wordings_for)
 from .search import search_area as search_area_now
@@ -622,8 +623,9 @@ async def search_company_jobs(
             out["errors"][name] = f"{err}; browser fallback: {type(e).__name__}: {str(e).splitlines()[0][:150]}"
             continue
         found = parse_eightfold(data, cfg["host"])
-        out["results"].extend(keep_listings(name, found, location_terms(location), limit_per_company, query,
-                                            posted_within_days))
+        out["results"].extend(keep_listings(
+            name, found, location_terms(location), kept_limit(by_name.get(name, {}), limit_per_company), query,
+            posted_within_days, (lambda title: title_in_query(title, query, strict)) if query.strip() else None))
         del out["errors"][name]
     # Sites whose search only answers in the browser (ASML, iCIMS, Paycom, Amkor, Benchmark): one background tab
     # per wording, or one for the whole board when titles are matched here.
@@ -657,8 +659,9 @@ async def search_company_jobs(
         if failures:
             out["errors"][name] = failures[0] + (
                 f" ({len(failures)} of {len(wordings)} searches failed)" if found else "")
-        out["results"].extend(keep_listings(name, found, location_terms(location), limit_per_company, query,
-                                            posted_within_days))
+        out["results"].extend(keep_listings(
+            name, found, location_terms(location), kept_limit(by_name.get(name, {}), limit_per_company), query,
+            posted_within_days, (lambda title: title_in_query(title, query, strict)) if query.strip() else None))
     avoid = [w for w in config.avoid_list(exclude or []) if norm(w)]  # ("Senior, Call Center": two)
     t = tracker()
     kept, below, elsewhere, other_types, avoided, farther = [], 0, 0, 0, 0, 0

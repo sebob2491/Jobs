@@ -204,7 +204,7 @@ For getting the desk going at more employers. It searches every list and shows o
 
 ## pw-h
 Accounts and passwords
-1 of 8 saved
+1 of 7 saved
 One strong password for each job system. The desk makes them on this computer and keeps them in your computer's password vault, or in a file only you can read where it has none.
 If you already have an account at an employer with a different password, the desk can't sign in there until you set this password at the site yourself.
 Passwords are shown only when the Job Desk is opened on its own, not inside Claude.

@@ -146,35 +146,30 @@ Fit
 Job
 Pay
 Posted
-Applies on
 Status
 72
 Field Service Engineer
 Example Ready · Phoenix, AZ
 Not listed
 <ago>
-Workday
 Ready to submit
 72
 Technician
 Example Failed · Phoenix, AZ
 Not listed
 <ago>
-Workday
 Didn't finish
 72
 Technician
 Example Sent · Phoenix, AZ
 Not listed
 <ago>
-Workday
 Submitted
 72
 Technician
 Example Skipped · Phoenix, AZ
 Not listed
 <ago>
-Workday
 Skipped
 Undo
 72
@@ -182,21 +177,18 @@ Process Technician
 Example Running · Phoenix, AZ
 Not listed
 <ago>
-Workday
 Working…
 72
 Technician
 Example Queued · Phoenix, AZ
 Not listed
 <ago>
-Workday
 Queued
 72
 Technician
 Example Queued Too · Phoenix, AZ
 Not listed
 <ago>
-Workday
 Queued
 
 ## apps-h
@@ -303,7 +295,7 @@ For getting the desk going at more employers. It searches every list and shows o
 
 ## pw-h
 Accounts and passwords
-0 of 8 saved
+0 of 7 saved
 One strong password for each job system. The desk makes them on this computer and keeps them in your computer's password vault, or in a file only you can read where it has none.
 If you already have an account at an employer with a different password, the desk can't sign in there until you set this password at the site yourself.
 Passwords are shown only when the Job Desk is opened on its own, not inside Claude.
