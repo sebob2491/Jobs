@@ -606,3 +606,13 @@ def test_the_workflow_tries_an_update_started_as_the_desk_starts_one(iss):
     assert "$how = (Get-Content -Raw -LiteralPath $starterSaid).Trim()" in run
     assert run.rstrip().endswith('and the starter ($id) is gone. $how"')
     assert "Get-Process -Id $id" in run and "if ($missing.Count -gt 0) { throw ($missing -join '. ') }" in run
+
+
+def test_the_installer_leaves_redirection_guard_off_so_uv_can_use_its_own_python_links(iss):
+    """A person's first install, Dec 2026: "error: Failed to create Python minor version link directory ... The path
+    cannot be traversed because it contains an untrusted mount point. (os error 448)". Inno Setup 6.7 turns Windows'
+    RedirectionGuard on for Setup and what it starts, and uv keeps its Python behind a link it makes itself, as the
+    person (CI's runner is an administrator, whose links are trusted: it never saw this). Setup here is per-user and
+    never elevated, which is what the guard is for."""
+    assert iss["setup"].get("RedirectionGuard") == "no"
+    assert iss["setup"]["PrivilegesRequired"] == "lowest"

@@ -51,6 +51,10 @@ CloseApplications=no
 ; UV_PYTHON_INSTALL_DIR, set for the person: programs started after setup see it
 ChangesEnvironment=yes
 SetupLogging=yes
+; Windows' RedirectionGuard (on by default since Inno Setup 6.7, and inherited by what Setup starts) refuses links a
+; non-administrator made: uv keeps its Python behind one it makes itself, as the person, and stopped with "untrusted
+; mount point (os error 448)" on a first install (Dec 2026). This Setup is per-user and never elevated.
+RedirectionGuard=no
 UninstallDisplayName=Job Desk
 
 [Languages]
@@ -214,7 +218,7 @@ begin
     if not RunUv('Getting Python and the Job Desk''s packages (a few minutes the first time)...',
         'sync --frozen --managed-python --python {#Python} ' + Project) then
       Problems := Problems + #13#10 + '- Python and the Job Desk''s packages didn''t install. Check the internet ' +
-        'connection and run this installer again.';
+        'connection and run this installer again. (Why is in the newest "Setup Log" file in your Temp folder.)';
     if HasBrowser() then
       Log('Browser: Chrome or Edge is here')
     else if not RunUv('Getting a browser for the Job Desk (there''s no Chrome or Edge here)...',
