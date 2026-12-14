@@ -15,11 +15,12 @@ concurrency:
 
 jobs:
   tests:
-    # the suite in six parts on separate machines (tests/conftest.py splits it by test id): two parts took
-    # 10 to 15 minutes each by Oct 2026, the wait on every pull request, and four took 5 to 6 (the review of Oct 18).
-    # 12 jobs here, 4 on Windows (off the merge's path, so still four parts), the manifests' and the three install
-    # checks make 20, the jobs the free plan runs at once.
-    name: tests (Python ${{ matrix.python }}, part ${{ matrix.part }}/6)
+    # the suite in parts on separate machines (tests/conftest.py splits it by test id): two parts took 10 to 15
+    # minutes each by Oct 2026, the wait on every pull request, and four took 5 to 6 (the review of Oct 18). Six parts
+    # took 4 to 5 minutes each by Dec 14; the tests' shorter waits (conftest's FAST_WAITS) and 12 workers a machine
+    # (below) made the whole suite about 10 minutes of one 4-core machine's time, so four parts of about 2.5 (Dec 14).
+    # 8 jobs here, 4 on Windows (off the merge's path), the manifests' and the three install checks make 16.
+    name: tests (Python ${{ matrix.python }}, part ${{ matrix.part }}/4)
     runs-on: ubuntu-latest
     # (each part takes a few minutes; a browser that hangs would otherwise hold the runner for the six hours
     # GitHub allows, with the merge waiting on it)
@@ -28,7 +29,7 @@ jobs:
       fail-fast: false
       matrix:
         python: ["3.10", "3.13"]
-        part: [1, 2, 3, 4, 5, 6]
+        part: [1, 2, 3, 4]
     defaults:
       run:
         working-directory: plugins/job-apply/server
@@ -59,11 +60,13 @@ jobs:
       # (the 25 slowest tests named at the end of each part, so a test that grows slow shows: one of 20 s or more
       # gets @pytest.mark.slow. The part's slow tests start first and xdist hands out the tests one at a time, so
       # none is left to run on alone at the end: see pytest_collection_modifyitems in tests/conftest.py)
-      # (-n 8 on the runner's 4 cores: the suite waits on pages far more than it computes, 7 to 15% of the CPU time
-      # its workers' wall time allows, so more workers than cores finish sooner: the review of Oct 18)
-      - run: uv run --frozen pytest -q -n 8 --maxschedchunk=1 --durations=25
+      # (-n 12 on the runner's 4 cores: the suite waits on pages more than it computes, so more workers than cores
+      # finish sooner: the review of Oct 18 chose 8 at 7 to 15% of the CPU. With the tests' waits shortened, on a
+      # 4-core session test_pipeline took 427 s at -n 6 (47% of the CPU), 283 s at -n 12 (80%), 248 s at -n 16 (91%),
+      # and the whole suite 594 s at -n 12: Dec 14. 12 leaves the cores some room for the tests timed against a clock)
+      - run: uv run --frozen pytest -q -n 12 --maxschedchunk=1 --durations=25
         env:
-          JOB_APPLY_TEST_SHARD: ${{ matrix.part }}/6
+          JOB_APPLY_TEST_SHARD: ${{ matrix.part }}/4
           JOB_APPLY_SLOW_FIRST: "1"
 
   windows:
