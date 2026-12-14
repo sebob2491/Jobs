@@ -156,3 +156,9 @@ companies:
     az_sites: Phoenix, Mesa, Queen Creek
     confidence: medium        # live check, Dec 2026: barista openings in Phoenix, Mesa and Queen Creek (and Yuma)
     search: {eightfold: {host: starbucks.eightfold.ai, domain: starbucks.com}}
+  - name: Five Guys
+    careers_url: https://careers.fiveguys.com/us/en/
+    ats: phenom               # careers.fiveguys.com is a Phenom site (live check, Dec 2026)
+    az_sites: Mesa, Scottsdale, Gilbert
+    confidence: high          # live check, Dec 2026: 40 Arizona openings, Crew Member and Shift Lead in Mesa, Scottsdale and Gilbert
+    search: {phenom: {host: careers.fiveguys.com, country: us, lang: en_us}}
