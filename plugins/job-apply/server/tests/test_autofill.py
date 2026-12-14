@@ -7694,7 +7694,17 @@ def test_setups_general_how_heard_answers_pick_their_entry_inside_a_group():
     assert _inner_choice("Other", "Other ›", ["Radio", "Billboard"]) is None
     from job_apply.browser import _general_heard_group
     assert _general_heard_group("Job board", ["Job Boards ›", "Referral ›"]) == "Job Boards ›"
-    assert _general_heard_group("Friend or family", ["Job Boards ›", "Referral ›"]) == "Referral ›"
-    assert _general_heard_group("Friend or family", ["Employee Referral", "Personal Referral"]) == "Personal Referral"
+    assert _general_heard_group("Friend or family", ["Employee Referral", "Friends and Family"]) == "Friends and Family"
+    # (the review's: a leaf the rule would pick must itself be the answer; never another site, a named board or an
+    # employee's referral)
+    many = ["Advertisement", "Career Fair", "Indeed", "LinkedIn", "University Website", "Employee Referral"]
+    assert _general_heard_group("Company website", many) is None
+    assert _general_heard_group("Job board", ["Advertisement", "Indeed Job Board", "LinkedIn"]) is None
+    assert _general_heard_group("Friend or family", ["Employee Referral - Friend/Family", "Family member works here"]) \
+        is None
+    assert _general_heard_group("Friend or family", ["Referral ›", "Job Boards ›"]) is None
+    assert _inner_choice("Company website", "Online ›", ["Indeed Career Site", "LinkedIn"]) is None
+    assert _inner_choice("Company website", "Events ›", ["Company Career Fair", "Radio"]) is None
+    assert _inner_choice("Job board", "Diversity Job Boards ›", ["Diversity Jobs", "Other"]) is None
+    assert _inner_choice("Job board", "Online ›", ["Facebook", "Other"]) is None
     assert _general_heard_group("Indeed", ["Job Boards ›"]) is None
-    assert _general_heard_group("Job board", ["Job Board - Online", "Job Board - Print"]) is None

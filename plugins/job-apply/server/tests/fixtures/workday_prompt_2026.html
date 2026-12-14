@@ -59,12 +59,12 @@
     ? Number(new URLSearchParams(location.search).get('slow')) || 1500 : 150;
   const board = ['CareerBuilder', 'Company Career Site', 'DICE', 'Glassdoor', 'Indeed', 'LinkedIn'];
   const groups = hourly ? {'Job Boards': ['Indeed', 'LinkedIn', 'Other'],
-                           'Referral': ['Employee Referral', 'Friend/Family']}
+                           'Friends & Family': ['Employee Referral', 'Friend/Family']}
     : staffing ? {'Website / Job Board Posting': board}
     : employer ? {'Job Board': ['Indeed', 'LinkedIn'], 'Acme website': ['Acme website']}
     : {'Job Board': ['Indeed', 'LinkedIn'], 'Social Media': ['Facebook', 'X'],
        'Company Website': ['Company Website']};  // Onto's "ONTO Website" holds "ONTO Website"
-  const topLevel = hourly ? ['Job Boards', 'Referral'] : staffing ? ['Agency', 'Employee Referral', 'Website / Job Board Posting']
+  const topLevel = hourly ? ['Job Boards', 'Friends & Family'] : staffing ? ['Agency', 'Employee Referral', 'Website / Job Board Posting']
     : employer ? ['Advertisement', 'Acme website', 'Job Board']
     : ['Advertisement', 'Company Website', 'Job Board', 'Social Media'];
   const sources = hourly ? ['Indeed', 'LinkedIn', 'Other', 'Employee Referral', 'Friend/Family']
