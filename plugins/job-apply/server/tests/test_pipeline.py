@@ -9217,6 +9217,7 @@ def test_with_manage_accounts_a_create_account_with_a_picture_code_is_left_to_th
 def test_follows_an_application_that_opens_in_a_new_tab_late(srv, monkeypatch):
     """asml.com: Apply Now opens the application system in a new tab a few seconds after the click."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(pipeline, "NEW_TAB_WAIT", 4)  # (the desk's own: the page opens its tab 2.5 s after the click)
     job = srv.add_job(url=fixture_url("site/popup-posting.html"), title="Sr. Field Application Engineering",
                       company="Example Litho")["job"]
     applier = Applier(srv)

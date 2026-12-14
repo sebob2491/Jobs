@@ -411,7 +411,7 @@ class AccountsMixin:
             return (now.get("url") != form.get("url") or (now.get("errors") or []) != (form.get("errors") or [])
                     or not any(a.get("text", "").strip() == button for a in now.get("actions") or []))
 
-        await self._until(pipeline.ACCOUNT_WAIT, 1, done)
+        await self._until(pipeline.ACCOUNT_WAIT, pipeline.WAIT_STEP, done)
 
     async def _wait_for_account(self, form: dict[str, Any]) -> None:
         """After Create Account: until the site has done with the form (gone on, or said something
@@ -426,7 +426,7 @@ class AccountsMixin:
             return (now.get("url") != form.get("url") or passwords < 2
                     or (now.get("errors") or []) != (form.get("errors") or []))
 
-        await self._until(pipeline.ACCOUNT_WAIT, 1, done)
+        await self._until(pipeline.ACCOUNT_WAIT, pipeline.WAIT_STEP, done)
 
     async def _make_email_account(self, run: Run, data: dict[str, Any], create: dict[str, Any]) -> bool:
         """settings.manage_accounts, on an email-first sign-in that has no account for the email (an
@@ -1065,7 +1065,7 @@ class AccountsMixin:
         password box goes within SIGN_IN_SETTLE seconds: the sign-in went through."""
         deadline = time.monotonic() + pipeline.SIGN_IN_SETTLE
         while time.monotonic() < deadline:
-            await asyncio.sleep(1)
+            await asyncio.sleep(pipeline.WAIT_STEP)
             data, _ = await self._look(text=False)
             if data.get("errors"):
                 return False

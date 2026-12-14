@@ -607,10 +607,11 @@ def test_auto_mode_refuses_incomplete_form(srv, job_apply_home):
     assert srv.get_job(job["id"])["job"]["status"] == "in_progress"
 
 
-def test_saved_blocks_drawn_late_are_counted_before_any_is_added(srv):
+def test_saved_blocks_drawn_late_are_counted_before_any_is_added(srv, monkeypatch):
     """Workday's My Experience opened again (Baker Tilly's and U.S. Bank's, run 52, Oct 13) draws the account's saved
     job a moment after the page: the desk counted none, added a block, and the saved one came beside it ("The page has
     more blocks than your profile has entries"). Blocks are looked for again a moment before any is added."""
+    monkeypatch.setattr(browser_module, "SAVED_DRAW_WAIT", 2500)  # (the production wait: 1 s late is within it)
     job = srv.add_job(url=fixture_url("workday_experience.html") + "?saved=1000", title="FSE",
                       company="Example Litho")["job"]
     run(srv.open_application(job_id=job["id"]))
@@ -802,6 +803,9 @@ def test_a_covered_add_button_is_left_and_said(srv):
     assert work["clicks"] == 1 and not work.get("add_button_covered"), work
 
 
+# (the page's own waits: the toast goes 8 s after the page loads, timed against the presses that follow the page's
+# production settle; the tests' shorter settle would start them sooner)
+@pytest.mark.real_waits
 def test_an_add_button_a_toast_covers_for_a_moment_is_pressed_once_it_clears(srv):
     """Workday's My Experience (issue #112, note 32): "added 1 work block(s)", then the work section's Add button
     was "covered" and its other blocks were left off (the page reached the form with 2 of 5 jobs). A cover that

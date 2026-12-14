@@ -19,7 +19,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 from urllib.parse import urlparse
 
 from playwright.async_api import (
@@ -279,6 +279,11 @@ _ROW_TICKED_JS = ("el => !!(el.closest('li.checked') "
 POPUP_FOLLOW = 15  # seconds after a click of ours in which a tab it opens is followed
 FRAME_WAIT = 8  # seconds for a job board's frame (iCIMS's openings) to load its page, all told
 SETTLE_WAIT = 8  # seconds for a job board's page to stop loading things, at most
+# A page settles once the network is idle (Playwright's networkidle: no request for 500 ms), then once nothing on it has
+# been drawn for SETTLE_QUIET ms, SETTLE_QUIET_MOST at most. (The tests settle on the load event and a shorter quiet:
+# conftest's FAST_WAITS. Their mock sites draw from files, not the network.)
+SETTLE_STATE: Literal["load", "domcontentloaded", "networkidle"] = "networkidle"
+SETTLE_QUIET, SETTLE_QUIET_MOST = 350, 2000
 LOST_FILL_WAIT = 0.5  # seconds after filling for a page to mark the boxes whose answers it lost
 LOST_FILL_TRIES = 3  # times a box is typed again on a page, at most (one the page refuses stays marked)
 BLOCK_DRAW_WAIT = 6000  # ms for blocks just added (Workday's Education 2) to draw their boxes, at most
@@ -299,6 +304,8 @@ UPLOAD_SHOWN_WAIT = 15  # seconds for a file given through a site's own upload t
 UPLOAD_RELOAD_START = 0.5
 UPLOAD_RELOAD_WAIT = 30
 CONFIRM_WAIT = 12  # seconds a submit's confirmation is watched for after its page goes quiet
+SUBMIT_SETTLE = 1500  # ms after a submit's page has settled before its confirmation is first looked for
+CONFIRM_LOOK = 1.0  # seconds between the looks for it
 # How long a box under an overlay (or being drawn again) may take to take the focus, in ms: not
 # Playwright's 30 s for each of Workday's 16 date parts on My Experience
 FOCUS_TIMEOUT = 5000
@@ -962,13 +969,13 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
 
     async def _settle(self, page: Page, timeout: int = 6000) -> None:
         try:
-            await page.wait_for_load_state("networkidle", timeout=timeout)
+            await page.wait_for_load_state(SETTLE_STATE, timeout=timeout)
         except PlaywrightTimeout:
             pass
         try:
             # Oracle and Workday keep drawing the next step after the network goes quiet (its watch ends by 2 s: one
             # that answers nothing is a page that hangs)
-            await _bounded(page.evaluate(QUIET_JS, [350, 2000]), 5)
+            await _bounded(page.evaluate(QUIET_JS, [SETTLE_QUIET, SETTLE_QUIET_MOST]), 5)
         except _Hung:
             pass
         except PlaywrightError:
@@ -2283,10 +2290,10 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             self._follow_until = time.monotonic() + POPUP_FOLLOW  # a confirmation in a new tab
             await button.click(timeout=8000)
             try:
-                await page.wait_for_load_state("networkidle", timeout=15000)
+                await page.wait_for_load_state(SETTLE_STATE, timeout=15000)
             except PlaywrightTimeout:
                 pass
-            await page.wait_for_timeout(1500)
+            await page.wait_for_timeout(SUBMIT_SETTLE)
             # A thank-you that wasn't there before, on a page that doesn't say what's wrong with the form. Watched
             # for a while: Workday draws its "Application Submitted" dialog over the candidate home a few seconds
             # after the page has gone quiet (live test 2, issue #112, note 19)
@@ -2299,8 +2306,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 sent_back = any(_FORM_ERROR.search(e or "") for e in data["errors"])
                 if new or sent_back or waited >= CONFIRM_WAIT:
                     break
-                await page.wait_for_timeout(1000)
-                waited += 1
+                await page.wait_for_timeout(CONFIRM_LOOK * 1000)
+                waited += CONFIRM_LOOK
             return {
                 "url": page.url,
                 "confirmed": bool(new) and not sent_back,

@@ -88,6 +88,10 @@ BLANK_RELOADS = 2
 SIGN_IN_STEP_WAIT = 25  # Workday's sign-in step can take longer to draw its buttons (Applied's)
 LEFT_SIGN_IN_SETTLE = 3  # seconds before a sign-in page that led elsewhere is taken for one with no sign-in
 ACCOUNT_DRAW_WAIT = 4  # for the application below a Create Account form to be drawn (Qorvo's)
+# seconds between the looks of the waits above (a page's change, its step, a sign-in settling, an account made: half
+# this for a change and an emailing step's answer, a quarter for a new tab). The tests look more often (conftest's
+# FAST_WAITS): their mock sites answer at once
+WAIT_STEP = 1.0
 # A job stopped by the site's own passing trouble (SITE_ERRORS: its error page, "Something went wrong" again after its
 # reload, "try again later", a page that never loaded) is tried again by itself this many seconds later, opened afresh
 # in its own tab; its card says when, with Try now (Applier._retry_later, the owner's call of Oct 24); then again
@@ -7227,7 +7231,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 run.page = tab
                 self._log(run, "followed the application into a new tab")
                 return True
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(WAIT_STEP / 4)
         return False
 
     @staticmethod
@@ -7246,7 +7250,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         async def drawn() -> bool:
             return _account_and_application((await self._look(text=False))[0])
 
-        await self._until(ACCOUNT_DRAW_WAIT, 1, drawn)
+        await self._until(ACCOUNT_DRAW_WAIT, WAIT_STEP, drawn)
 
     async def _said_terms(self, boxes: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """A Create Account form's terms boxes, less a bare one ("I agree", "I consent") or one agreeing to "the
@@ -7292,7 +7296,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         deadline = time.monotonic() + seconds
         gone_at: float | None = None
         while time.monotonic() < deadline:
-            await asyncio.sleep(1)
+            await asyncio.sleep(WAIT_STEP)
             data = await self.srv.inspect_form(include_dropdown_options=False)
             if pick_next(data.get("actions") or [], in_form=True) or _boxes(data) > had or _came_on(before, data):
                 return True
@@ -7312,7 +7316,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # 0.3.189)
             return len(key) > 4 and questions_shown(data.get("fields") or []) != key[4]
 
-        return await self._until(seconds, 1, gone_on)
+        return await self._until(seconds, WAIT_STEP, gone_on)
 
     async def _wait_for_email_step(self, looked: tuple[Any, ...], said: set[str], seconds: float) -> bool:
         """Wait for a step that may email, just pressed, to answer: its page other than `looked` (a code step drawn in
@@ -7331,7 +7335,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 moved = _fingerprint(data) != looked
             return moved
 
-        await self._until(seconds, 0.5, answered)
+        await self._until(seconds, WAIT_STEP / 2, answered)
         return moved
 
     async def _wait_for_change(self, before: dict[str, Any], seconds: float) -> bool:
@@ -7340,7 +7344,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             now, _ = await self._look(text=False)
             return _page_sig(now) != _page_sig(before)
 
-        return await self._until(seconds, 0.5, changed)
+        return await self._until(seconds, WAIT_STEP / 2, changed)
 
     async def _wait_for_progress(self, seconds: float, before: dict[str, Any] | None = None) -> bool:
         """Wait for a form, a sign-in, a bot check or a button that moves things on to appear
@@ -7351,7 +7355,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             return bool(classify(data, text) != "page" or pick_next(data.get("actions") or [], in_form=False)
                         or before is not None and _came_on(before, data))
 
-        return await self._until(seconds, 1, progress)
+        return await self._until(seconds, WAIT_STEP, progress)
 
     # ------------------------- filling: pipeline_filling.py (FillingMixin)
     # -------------------- accounts, password resets: pipeline_accounts.py (AccountsMixin)

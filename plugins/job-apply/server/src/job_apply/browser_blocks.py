@@ -134,7 +134,8 @@ class BlocksMixin:
                     await self._settle(page, timeout=2000)  # the rest of their boxes
                     if framed:  # (the frame's own drawing: _settle watches the page around it)
                         with contextlib.suppress(PlaywrightError, browser._Hung):
-                            await browser._bounded(frame.evaluate(browser.QUIET_JS, [350, 2000]), 5)
+                            quiet = [browser.SETTLE_QUIET, browser.SETTLE_QUIET_MOST]
+                            await browser._bounded(frame.evaluate(browser.QUIET_JS, quiet), 5)
             except PlaywrightError:
                 if not framed or not frame.is_detached():
                     raise

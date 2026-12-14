@@ -209,15 +209,23 @@ def browser_available() -> bool:
 # nothing (the whole-program review of Oct 15: 87 wait-heavy tests, 562 s of worker time). A test that sets a wait
 # itself keeps its own value (its setattr comes after this one), and one timed against the real waits on purpose opts
 # out with @pytest.mark.real_waits.
+# (Dec 14, the second pass: the looks of the desk's waits (WAIT_STEP) four times as often, a page settled on its load
+# event and 120 ms with nothing drawn (SETTLE_STATE, SETTLE_QUIET: the network-idle wait alone is 500 ms a settle, and
+# a mock site's pages come from files), a submit's first look and its later looks sooner, and the waits for a tab or
+# an application that never comes on a mock site shorter: test_pipeline's tests took half the time. A test whose page
+# draws later than these sets its own, as test_follows_an_application_that_opens_in_a_new_tab_late does.)
 FAST_WAITS = {
-    "pipeline": {"LATE_BUTTONS_WAIT": 5, "SIGN_IN_SETTLE": 7, "RESET_SETTLE": 7, "STEP_SAVE_WAIT": 6,
+    "pipeline": {"LATE_BUTTONS_WAIT": 5, "SIGN_IN_SETTLE": 7, "RESET_SETTLE": 7, "STEP_SAVE_WAIT": 3,
                  "STEP_LOAD_WAIT": 8, "BLANK_PAGE_WAIT": 8, "SIGN_IN_STEP_WAIT": 8, "ACCOUNT_WAIT": 7,
-                 "ACCOUNT_STEP_WAIT": 5, "NOTICE_WAIT": 3, "NEW_TAB_WAIT": 3, "ACCOUNT_DRAW_WAIT": 3,
+                 "ACCOUNT_STEP_WAIT": 5, "NOTICE_WAIT": 3, "NEW_TAB_WAIT": 0.75, "ACCOUNT_DRAW_WAIT": 0.5,
+                 "WAIT_STEP": 0.25,
                  # (the Applier's poll and its settles: a mock site answers at once)
                  "POLL_SECONDS": 0.3, "ONCE_SETTLE": 0.2, "REFUSAL_SETTLE": 0.5, "INDICATOR_GONE_SETTLE": 0.5,
                  "LEFT_SIGN_IN_SETTLE": 0.5},
     "browser": {"SETTLE_WAIT": 4, "CONFIRM_WAIT": 5, "UPLOAD_SHOWN_WAIT": 6, "UPLOAD_RELOAD_START": 0.3,
-                "FRAME_WAIT": 4, "LOST_FILL_WAIT": 0.3, "SAVED_DRAW_WAIT": 500, "BLOCK_DRAW_WAIT": 1500,
+                "FRAME_WAIT": 4, "LOST_FILL_WAIT": 0.15, "SAVED_DRAW_WAIT": 500,
+                "BLOCK_DRAW_WAIT": 1500, "SETTLE_STATE": "load", "SETTLE_QUIET": 120, "SUBMIT_SETTLE": 300,
+                "CONFIRM_LOOK": 0.25,
                 # (the menu reader's, in ms: a mock's list shows its choices at once, or the test sets its own wait)
                 "LIST_OPEN_WAIT": 600, "COMBO_OPEN_WAIT": 300, "LIST_PLACEHOLDER_WAIT": 1200, "PICK_OPEN_WAIT": 600,
                 "LIST_REOPEN_WAIT": 900, "LIST_JUMP_WAIT": 500, "LIST_FILTER_WAIT": 800, "LIST_SEARCH_WAIT": 900,
