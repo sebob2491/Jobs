@@ -6687,8 +6687,14 @@ def test_a_sites_error_on_the_applications_steps_after_its_sign_in_is_tried_agai
             await _until_retry_waits(applier, r)
             first = (r.code, r.email_step, list(r.log))
             await until(lambda: _TRYING in r.log and r.status not in ("queued", "running"), about=state(r))
-            return r, first, await r.page.evaluate("localStorage.getItem('submits')"), \
-                await r.page.evaluate("localStorage.getItem('sww.visits')")
+            # (the sign-in's visits as the page counts them: the larger of its localStorage and its tab's name, as the
+            # page itself reads them. Each document of a file: page has a process of its own, and a quick desk can
+            # read the page after the sign-in's before its localStorage write has reached it: 1 in 10 runs under load,
+            # Dec 14)
+            visits = await r.page.evaluate(
+                "() => String(Math.max(Number(localStorage.getItem('sww.visits') || 0), Number(((window.name || '')"
+                ".split(';').find((p) => p.startsWith('sww=')) || 'sww=0').slice(4))))")
+            return r, first, await r.page.evaluate("localStorage.getItem('submits')"), visits
         finally:
             await applier.stop()
 
@@ -9217,6 +9223,7 @@ def test_with_manage_accounts_a_create_account_with_a_picture_code_is_left_to_th
 def test_follows_an_application_that_opens_in_a_new_tab_late(srv, monkeypatch):
     """asml.com: Apply Now opens the application system in a new tab a few seconds after the click."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(pipeline, "NEW_TAB_WAIT", 4)  # (the desk's own: the page opens its tab 2.5 s after the click)
     job = srv.add_job(url=fixture_url("site/popup-posting.html"), title="Sr. Field Application Engineering",
                       company="Example Litho")["job"]
     applier = Applier(srv)
@@ -17587,6 +17594,7 @@ def test_a_refusal_for_want_of_verification_drawn_after_the_look_is_still_the_wa
     again. A refusal is read as it stands when it's judged: for want of the account's verification, it's the
     wait and the site's resend, never a reset."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(pipeline, "SIGN_IN_SETTLE", 7)  # (the desk waits out the refusal drawn 5 s after the press)
     monkeypatch.setattr(pipeline, "MAIL_POLL_SECONDS", 0)
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
@@ -17635,6 +17643,7 @@ def test_a_new_accounts_refusal_drawn_after_the_look_is_still_the_wait(srv, monk
     owner's note 46), the desk waits for the link, asks for no reset and presses no second Create Account; the link
     opened, it signs in once."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(pipeline, "SIGN_IN_SETTLE", 7)  # (the desk waits out the refusal drawn 5 s after the press)
     monkeypatch.setattr(pipeline, "RESET_MAIL_WAIT", 4)
     monkeypatch.setattr(pipeline, "MAIL_POLL_SECONDS", 0)
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")

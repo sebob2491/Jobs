@@ -19,6 +19,42 @@ from playwright.async_api import Browser, async_playwright
 FIXTURES = Path(__file__).parent / "fixtures"
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
+
+# ---------------------------------------------------------------- yaml.safe_load, once a text
+# PyYAML's pure-Python safe_load takes about 60 ms for one of the shipped employer lists, and the desk reads them all
+# again on each call that needs them (search.every_employer, pipeline._employer_mail_domains, datapack's installed
+# reference): the datapack tests' mail-sender checks made 3,900 such readings, 240 of their 250 s (Dec 14). In tests
+# a text is parsed once: a reading of the same text (or bytes) again is a deep copy of the first one's result, which is
+# what parsing it again returns (safe_load is a pure function of the text), so a caller that changes what it got never
+# changes another's. Text that fails to parse fails every time, as before (nothing is kept for it), and a stream is read
+# and parsed under its own name. Only yaml.safe_load: the data pack's own strict loader (datapack._Strict, through
+# yaml.load) parses every pack file each time, as it does for a person.
+_safe_load = yaml.safe_load
+_parsed: dict[tuple[type, str | bytes], Any] = {}
+
+
+def _safe_load_once(stream: Any) -> Any:
+    import copy
+    import io
+
+    if isinstance(stream, (str, bytes)):
+        text, again = stream, stream
+    elif hasattr(stream, "read"):
+        text = stream.read()
+        again = io.StringIO(text) if isinstance(text, str) else io.BytesIO(text)
+        again.name = getattr(stream, "name", "<file>")  # (as yaml's marks name a stream)
+    else:
+        return _safe_load(stream)
+    key = (type(text), text)
+    if key not in _parsed:
+        if len(_parsed) > 512:
+            _parsed.clear()
+        _parsed[key] = _safe_load(again)
+    return copy.deepcopy(_parsed[key])
+
+
+yaml.safe_load = _safe_load_once
+
 PROFILE = {
     "personal": {
         "first_name": "Sam",
@@ -67,10 +103,10 @@ def job_apply_home(tmp_path, monkeypatch):
     (home / "profile.yaml").write_text(yaml.safe_dump(profile), encoding="utf-8")
     monkeypatch.setenv("JOB_APPLY_HOME", str(home))
     monkeypatch.setenv("JOB_APPLY_HEADLESS", "1")
-    # a page read with no form is read again a moment later (Oracle's draw theirs late): in tests, 50 ms apart,
+    # a page read with no form is read again a moment later (Oracle's draw theirs late): in tests, 20 ms apart,
     # not 500 (about a minute of the suite); test_inspect_waits_for_a_form_drawn_late keeps the real wait
     from job_apply import browser
-    monkeypatch.setattr(browser, "FORM_DRAW_WAIT", 50)
+    monkeypatch.setattr(browser, "FORM_DRAW_WAIT", 20)
     monkeypatch.setenv("JOB_APPLY_NO_UPDATE_CHECK", "1")  # no look at GitHub for a newer version
     # a developer's own phone alerts topic never gets a test's alerts (phone.py; its post refuses too, in a test without
     # a transport of its own)
@@ -169,19 +205,27 @@ def browser_available() -> bool:
 
 # The desk's waits for pages that draw late (their production values in pipeline.py and browser.py), shortened for the
 # tests: a mock site here draws at once or within a few seconds (the longest, 5 s, is workday-account.html's &slow
-# refusal), and a test that sits out the production 10 to 30 seconds for a button that never comes spends them for
-# nothing (the whole-program review of Oct 15: 87 wait-heavy tests, 562 s of worker time). A test that sets a wait
-# itself keeps its own value (its setattr comes after this one), and one timed against the real waits on purpose opts
-# out with @pytest.mark.real_waits.
+# refusal: its tests set the sign-in's settle to 7 s), and a test that sits out the production 10 to 30 seconds for a
+# button that never comes spends them for nothing (the whole-program review of Oct 15: 87 wait-heavy tests, 562 s of
+# worker time). A test that sets a wait itself keeps its own value (its setattr comes after this one), and one timed
+# against the real waits on purpose opts out with @pytest.mark.real_waits.
+# (Dec 14, the second pass: the looks of the desk's waits (WAIT_STEP) four times as often, a page settled on its load
+# event and 120 ms with nothing drawn (SETTLE_STATE, SETTLE_QUIET: the network-idle wait alone is 500 ms a settle, and
+# a mock site's pages come from files), a submit's first look and its later looks sooner, and the waits for a tab or
+# an application that never comes on a mock site shorter: test_pipeline's tests took half the time. A test whose page
+# draws later than these sets its own, as test_follows_an_application_that_opens_in_a_new_tab_late does.)
 FAST_WAITS = {
-    "pipeline": {"LATE_BUTTONS_WAIT": 5, "SIGN_IN_SETTLE": 7, "RESET_SETTLE": 7, "STEP_SAVE_WAIT": 6,
+    "pipeline": {"LATE_BUTTONS_WAIT": 5, "SIGN_IN_SETTLE": 3, "RESET_SETTLE": 3, "STEP_SAVE_WAIT": 3,
                  "STEP_LOAD_WAIT": 8, "BLANK_PAGE_WAIT": 8, "SIGN_IN_STEP_WAIT": 8, "ACCOUNT_WAIT": 7,
-                 "ACCOUNT_STEP_WAIT": 5, "NOTICE_WAIT": 3, "NEW_TAB_WAIT": 3, "ACCOUNT_DRAW_WAIT": 3,
+                 "ACCOUNT_STEP_WAIT": 5, "NOTICE_WAIT": 3, "NEW_TAB_WAIT": 0.75, "ACCOUNT_DRAW_WAIT": 0.5,
+                 "WAIT_STEP": 0.25, "DESK_SETTLE": 5,
                  # (the Applier's poll and its settles: a mock site answers at once)
                  "POLL_SECONDS": 0.3, "ONCE_SETTLE": 0.2, "REFUSAL_SETTLE": 0.5, "INDICATOR_GONE_SETTLE": 0.5,
                  "LEFT_SIGN_IN_SETTLE": 0.5},
     "browser": {"SETTLE_WAIT": 4, "CONFIRM_WAIT": 5, "UPLOAD_SHOWN_WAIT": 6, "UPLOAD_RELOAD_START": 0.3,
-                "FRAME_WAIT": 4, "LOST_FILL_WAIT": 0.3, "SAVED_DRAW_WAIT": 500, "BLOCK_DRAW_WAIT": 1500,
+                "FRAME_WAIT": 4, "LOST_FILL_WAIT": 0.15, "SAVED_DRAW_WAIT": 500,
+                "BLOCK_DRAW_WAIT": 1500, "SETTLE_STATE": "load", "SETTLE_QUIET": 120, "SUBMIT_SETTLE": 300,
+                "CONFIRM_LOOK": 0.25,
                 # (the menu reader's, in ms: a mock's list shows its choices at once, or the test sets its own wait)
                 "LIST_OPEN_WAIT": 600, "COMBO_OPEN_WAIT": 300, "LIST_PLACEHOLDER_WAIT": 1200, "PICK_OPEN_WAIT": 600,
                 "LIST_REOPEN_WAIT": 900, "LIST_JUMP_WAIT": 500, "LIST_FILTER_WAIT": 800, "LIST_SEARCH_WAIT": 900,

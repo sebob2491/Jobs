@@ -83,10 +83,15 @@ def test_every_shortened_wait_is_one_its_module_has_and_only_shortened():
     """conftest's FAST_WAITS sets each name on its module: each is a wait its module has (a wait renamed in the code
     is said here by name, not as every test's setup error), a number, and only ever shorter in the tests than it is
     for the person (a fast value that grew past the code's would slow the tests, or hide a wait cut in the code)."""
+    states = ["domcontentloaded", "load", "networkidle"]  # (a page's load states, the soonest first: SETTLE_STATE)
     for module, waits in FAST_WAITS.items():
         mod = importlib.import_module(f"job_apply.{module}")
         for name, fast in waits.items():
             assert hasattr(mod, name), f"{module}.{name} is in FAST_WAITS but not in {module}.py"
             real = getattr(mod, name)
+            if isinstance(real, str):
+                assert fast in states and real in states, (module, name, fast, real)
+                assert states.index(fast) < states.index(real), (module, name, fast, real)
+                continue
             assert isinstance(real, (int, float)) and isinstance(fast, (int, float)), (module, name, real)
             assert 0 < fast < real, (module, name, fast, real)
