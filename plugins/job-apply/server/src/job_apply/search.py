@@ -423,6 +423,7 @@ def title_ideas(kinds: list[dict[str, Any]]) -> dict[str, list[str]]:
 
 TITLE_IDEAS = title_ideas(config.job_kinds())
 HOURLY_IDEAS = [label for label in TITLE_IDEAS if label not in _TITLE_IDEAS]  # (the groups of hourly work)
+STARTER_TITLES = config.starter_titles()  # (the hourly titles that ask for little: the window's one button for them)
 
 
 def search_area() -> dict[str, Any]:
@@ -459,7 +460,8 @@ def search_area() -> dict[str, Any]:
             "own": len(own), "added": employers.added(own),
             "choices": [{"name": name, "label": LIST_LABELS.get(name, name), "count": _list_size(path)}
                                          for name, path in lists.items()],
-            "place_ideas": PLACE_IDEAS, "title_ideas": TITLE_IDEAS, "hourly_ideas": HOURLY_IDEAS}
+            "place_ideas": PLACE_IDEAS, "title_ideas": TITLE_IDEAS, "hourly_ideas": HOURLY_IDEAS,
+            "starter_titles": STARTER_TITLES}
 
 
 # (the desk asks every 1.5 s: each list read again only when it changes)

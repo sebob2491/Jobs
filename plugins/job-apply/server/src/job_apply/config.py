@@ -1687,6 +1687,23 @@ _kinds_cache: dict[tuple[str, int, int], list[dict[str, Any]]] = {}
 _KIND_ID = re.compile(r"[a-z_]+")
 
 
+def starter_titles() -> list[str]:
+    """The kinds of hourly work's titles that ask for little: every kind's, in the file's order, each once, but the
+    file's `needs_more` (a licence or card, a certificate, experience, or driving). Never raises."""
+    try:
+        with JOB_KINDS.open(encoding="utf-8") as f:
+            more = (yaml.safe_load(f) or {}).get("needs_more") or []
+    except (OSError, ValueError, AttributeError):
+        more = []
+    left = {t.strip().casefold() for t in (more if isinstance(more, list) else []) if isinstance(t, str)}
+    out: dict[str, str] = {}
+    for kind in job_kinds():
+        for title in kind["titles"]:
+            if title.casefold() not in left:
+                out.setdefault(title.casefold(), title)
+    return list(out.values())
+
+
 def job_kinds() -> list[dict[str, Any]]:
     """The kinds of hourly work (data/job_kinds.yaml, the plugin's own file, never the list-updates pack's): each
     {"id", "label", "titles", "also"}, in the file's order; `also` maps one of the kind's titles to the other ways a
