@@ -270,12 +270,16 @@ def test_resolve_field_never_claims_more_than_the_profile_says():
     import time
 
     oracle, profile = _oracle_and_profile()
-    start = time.monotonic()
+    start = time.process_time()
     answered, wrong = _fuzz(oracle, profile)
-    took = time.monotonic() - start
+    took = time.process_time() - start
     assert not wrong, "\n".join(map(repr, wrong[:20]))
     assert answered > FUZZ_LABELS // 10  # (the fuzz reaches the rules: about one label in six is answered)
-    assert took < 5, took
+    # (A rule gone slow, such as a pattern that backtracks on some label, is this process's own work: its CPU time,
+    # never the wall clock, which also counts the time the suite's other workers had the cores. It took 5.2 s by the
+    # wall clock on a Windows runner with 8 workers on 4 cores, Dec 14; about 1.2 s of CPU on a Linux session. 10 s
+    # still catches a rule eight times slower, and a backtracking pattern is far worse than that.)
+    assert took < 10, took
 
 
 def test_the_fuzz_fails_a_planted_rule_that_claims_a_masters(monkeypatch):
