@@ -384,7 +384,59 @@ def _inner_choice(value: Any, picked: str, inner: list[str], names: bool = False
     if len(same) == 1:
         return same[0]
     alike = [o for o in inner if picked_name and picked_name in norm(_bare_choice(o))]
-    return alike[0] if len(inner) == 1 and alike else None
+    if len(inner) == 1 and alike:
+        return alike[0]
+    return _general_heard_entry(value, inner, picked)
+
+
+# Setup's common question about how the person hears of jobs gives a general answer ("Job board", "Friend or family",
+# "Company website", "Other": question_bank.yaml's heard_about). Inside a site's group, the one entry that says the
+# same in other words, read whole: never a named board for "Job board" ("Job Board - Indeed"), never an employee's
+# referral for a friend, never another site's careers page for the company's own
+_BOARDS = re.compile(r"\b(?:indeed|linkedin|glassdoor|ziprecruiter|monster|handshake|careerbuilder|dice|snagajob|"
+                     r"simplyhired|craigslist|facebook|twitter|instagram|tiktok|google|university|college|school|"
+                     r"diversity|veteran|military|employee|staff|recruiter|agency|fair)\b")
+_GENERAL_HEARD = {
+    "job board": re.compile(r"^(?:other |online |internet |general )?job ?boards?(?: online| site| website)?$"
+                            r"|^online job (?:board|search|site)s?(?: search engine)?$"
+                            r"|^job (?:search )?(?:site|engine)s?$"),
+    "friend or family": re.compile(r"^(?:friends?(?: and| or)? family(?: members?)?|family(?: and| or)? friends?"
+                                   r"|(?:personal|friend) referral)$"),
+    "company website": re.compile(r"^(?:[a-z0-9]+ ){0,3}(?:careers? (?:site|page|website|portal)|company (?:web ?site"
+                                  r"|careers? (?:site|page|website))|(?:company|our) web ?site)$"),
+    "other": re.compile(r"^other$"),
+}
+# (and the one group of a list's top level such an answer belongs in, where no choice names the answer: a label
+# that is the answer itself in other words, so a leaf picked by it, opening nothing, is the answer too)
+_GENERAL_HEARD_GROUP = {
+    "job board": _GENERAL_HEARD["job board"],
+    "friend or family": re.compile(r"^(?:friends?(?: and| or)? family(?: members?)?|family(?: and| or)? friends?"
+                                   r"|word of mouth)$"),
+    "company website": _GENERAL_HEARD["company website"],
+}
+
+
+def _general_heard_group(value: Any, options: list[str]) -> str | None:
+    """The one group of a list's top level that a general how-heard answer belongs in."""
+    rule = _GENERAL_HEARD_GROUP.get(norm(value))
+    if rule is None:
+        return None
+    hits = [o for o in options if rule.search(norm(_bare_choice(o))) and not _BOARDS.search(norm(_bare_choice(o)))]
+    return hits[0] if len(hits) == 1 else None
+
+
+def _general_heard_entry(value: Any, inner: list[str], picked: str = "") -> str | None:
+    """The entry of a group that is the person's general how-heard answer, where exactly one is: a bare "Other" for
+    "Job board" only inside a group that is itself a plain job board's."""
+    key = norm(value)
+    rule = _GENERAL_HEARD.get(key)
+    if rule is None:
+        return None
+    hits = [o for o in inner if rule.search(norm(_bare_choice(o))) and not _BOARDS.search(norm(_bare_choice(o)))]
+    if not hits and key == "job board" and _GENERAL_HEARD["job board"].search(norm(_bare_choice(picked))) \
+            and not _BOARDS.search(norm(_bare_choice(picked))):
+        hits = [o for o in inner if norm(_bare_choice(o)) == "other"]
+    return hits[0] if len(hits) == 1 else None
 
 
 async def _covered(loc: Locator) -> bool:

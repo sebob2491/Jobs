@@ -48,21 +48,27 @@
   // ?groups=employer: no "Company Website", but the employer's own "Acme website", a group holding the entry
   // of its name (issue #112, note 27)
   // ?slow[=ms]: the list is drawn that long after the prompt is opened (it comes from the server)
+  // ?groups=hourly: setup's general answers ("Job board", "Friend or family") are said otherwise inside its groups
+  // (the owner's Workday stop, Dec 13)
   // &topsearch: a search finds the top level's names only, never an entry inside a group (Hitachi's, run 112)
   const staffing = location.search.includes('groups=staffing');
   const employer = location.search.includes('groups=employer');
+  const hourly = location.search.includes('groups=hourly');
   const topsearch = location.search.includes('topsearch');
   const slow = new URLSearchParams(location.search).has('slow')
     ? Number(new URLSearchParams(location.search).get('slow')) || 1500 : 150;
   const board = ['CareerBuilder', 'Company Career Site', 'DICE', 'Glassdoor', 'Indeed', 'LinkedIn'];
-  const groups = staffing ? {'Website / Job Board Posting': board}
+  const groups = hourly ? {'Job Boards': ['Indeed', 'LinkedIn', 'Other'],
+                           'Friends & Family': ['Employee Referral', 'Friend/Family']}
+    : staffing ? {'Website / Job Board Posting': board}
     : employer ? {'Job Board': ['Indeed', 'LinkedIn'], 'Acme website': ['Acme website']}
     : {'Job Board': ['Indeed', 'LinkedIn'], 'Social Media': ['Facebook', 'X'],
        'Company Website': ['Company Website']};  // Onto's "ONTO Website" holds "ONTO Website"
-  const topLevel = staffing ? ['Agency', 'Employee Referral', 'Website / Job Board Posting']
+  const topLevel = hourly ? ['Job Boards', 'Friends & Family'] : staffing ? ['Agency', 'Employee Referral', 'Website / Job Board Posting']
     : employer ? ['Advertisement', 'Acme website', 'Job Board']
     : ['Advertisement', 'Company Website', 'Job Board', 'Social Media'];
-  const sources = staffing ? ['Agency', 'Employee Referral', ...board]
+  const sources = hourly ? ['Indeed', 'LinkedIn', 'Other', 'Employee Referral', 'Friend/Family']
+    : staffing ? ['Agency', 'Employee Referral', ...board]
     : employer ? ['Advertisement', 'Acme website', 'Indeed', 'LinkedIn']
     : ['Advertisement', 'Company Website', 'Indeed', 'LinkedIn', 'Facebook', 'X'];
   const input = document.getElementById('source--source');

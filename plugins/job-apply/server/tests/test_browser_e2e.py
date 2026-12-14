@@ -289,6 +289,21 @@ def test_an_answer_that_picks_a_group_is_chosen_again_among_its_entries(srv, job
     assert heard["value"] == "Company Career Site"
 
 
+@pytest.mark.parametrize("answer, entry", [("Job board", "Other"), ("Friend or family", "Friend/Family")])
+def test_setups_general_how_heard_answer_is_picked_inside_the_sites_group(srv, job_apply_home, answer, entry):
+    """The owner's Workday stop (Dec 13): setup's general answer picked a group ("Job Boards", "Referral") whose
+    entries say it otherwise, and the desk stopped for the person. The entry that says the same goes in."""
+    profile = job_apply_home / "profile.yaml"
+    profile.write_text(profile.read_text(encoding="utf-8").replace("how_did_you_hear: LinkedIn",
+                                                                   f"how_did_you_hear: {answer}"),
+                       encoding="utf-8")
+    run(srv.browser.goto(fixture_url("workday_prompt_2026.html") + "?groups=hourly"))
+    result = run(srv.autofill())
+    assert not [f for f in result["failed"] if "hear" in (f["label"] or "").lower()], result["failed"]
+    heard = by_label(run(srv.inspect_form(include_dropdown_options=False))["fields"], "how did you hear")
+    assert heard["value"] == entry
+
+
 def test_the_persons_pick_from_a_groups_entries_is_picked_inside_the_group(srv):
     """Hitachi's Workday (run 112): the profile's answer picked the group "Career Website", which opened its own
     entries, and the person (the card) picked one of them, "Hitachi Digital Career Site (…)". The desk typed it into

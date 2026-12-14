@@ -429,6 +429,11 @@ class MenusMixin:
         groups_key = browser._groups_key(page.url, field)
         group = self._groups.get(groups_key, {}).get(norm(text)) if choice is None and options and groups_key else None
         top = choose_option(group, options, exact_only=True) if group is not None else None
+        general = None
+        if top is None and group is None and choice is None and options:
+            # (setup's general how-heard answer, "Job board", named by no choice: the one choice that says it in other
+            # words, "Job Boards ›", whose entries are read for it below; a leaf, opening nothing, is the answer)
+            top = general = browser._general_heard_group(text, options)
         if group is not None and top is None:
             # the group isn't among the entries its list opened on (a Workday list of countries shows its first dozen,
             # U.S. Bank's "Citizenship Status", run of Nov 13): searched for by its name, and picked from what's found
@@ -451,13 +456,16 @@ class MenusMixin:
             await self._click_option(page, field["id"], top)
             inner = await self._new_options(page, field["id"], loc, options, browser.LIST_NEW_WAIT)
             if inner and inner != options:
-                entry = choose_option(text, inner, exact_only=True)
+                entry = choose_option(text, inner, exact_only=True) or browser._general_heard_entry(text, inner, top)
                 if entry is not None:
                     await self._click_option(page, field["id"], entry)
                     await self._confirm_choice(page, loc, entry)
                     return f"selected {top} > {entry}"
                 await self._close_menus(page)
                 raise browser.PickedAGroup(top, inner)  # (its entries now, to ask about)
+            if general is not None:  # (a leaf that says the answer: picked, as any choice is)
+                await self._confirm_choice(page, loc, top)
+                return f"selected {top}"
             # (the group no longer opens a list of its own: whatever it did is said, never taken for the answer)
             await self._close_menus(page)
             raise ValueError(f"{top!r} no longer opens its entries, so {text!r} wasn't picked; check this list")
