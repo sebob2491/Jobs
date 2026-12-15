@@ -162,3 +162,22 @@ companies:
     az_sites: Mesa, Scottsdale, Gilbert
     confidence: high          # live check, Dec 2026: 40 Arizona openings, Crew Member and Shift Lead in Mesa, Scottsdale and Gilbert
     search: {phenom: {host: careers.fiveguys.com, country: us, lang: en_us}}
+  - name: Target
+    careers_url: https://target.wd5.myworkdayjobs.com/targetcareers
+    ats: workday              # corporate.target.com's careers links go to this Workday site (live check, Dec 2026)
+    az_sites: Phoenix, Mesa, Tempe, Scottsdale, Peoria, Glendale, Gilbert, Chandler
+    confidence: high          # search by place, Dec 2026: 70 openings within 25 miles of Phoenix, Guest Advocate (cashier, front of store) at stores in Phoenix, Mesa, Tempe, Scottsdale and Peoria
+    search: {workday: https://target.wd5.myworkdayjobs.com/targetcareers}
+  - name: Hilton
+    careers_url: https://efet.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1
+    ats: oracle_hcm           # jobs.hilton.com is served from this Oracle Recruiting site (Dec 2026)
+    az_sites: Phoenix
+    confidence: medium        # search by place, Dec 2026: one opening near Phoenix, a Bartender at an Embassy Suites in Phoenix (and a Restaurant Supervisor in Sedona)
+    search: {oracle: {host: efet.fa.us2.oraclecloud.com, site: CX_1}}
+  - name: Circle K
+    careers_url: https://workwithus.circlek.com/global/en/
+    ats: workday              # also on phoenix-metro (its Tempe head office): the same entry, so its store openings
+                              # are kept as an hourly employer's whichever list is read first
+    az_sites: Tempe (US HQ), Phoenix
+    confidence: high          # live check, Dec 2026: 6 store openings within 25 miles of Phoenix (Team Member, Stocker)
+    search: {workday: https://circlek.wd3.myworkdayjobs.com/CircleKStoreJobs}

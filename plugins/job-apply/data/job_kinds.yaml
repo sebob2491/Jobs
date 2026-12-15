@@ -17,7 +17,7 @@ kinds:
       Merchandiser: [Merchandising]
       Sales Associate: [Retail Sales]
       Store Associate: [Merchandise Associate, Retail Merchandise Associate]
-      Cashier: [Front End Entry Level, Front End Team Member]
+      Cashier: [Front End Entry Level, Front End Team Member, Guest Advocate]  # (Guest Advocate: Target's cashiers)
   - id: grocery
     label: Grocery
     titles: [Courtesy Clerk, Bagger, Deli Clerk, Produce Clerk, Bakery Clerk, Grocery Clerk, Cart Attendant]

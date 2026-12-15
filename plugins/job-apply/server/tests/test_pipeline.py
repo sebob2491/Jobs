@@ -10584,9 +10584,19 @@ def test_skip_closes_every_tab_of_the_job_and_no_other_jobs(srv, monkeypatch):
     applier = Applier(srv)
 
     async def opened_by(tab):
-        async with tab.expect_popup() as info:
-            await tab.evaluate("window.open('about:blank', '_blank')")
-        return await info.value
+        # (the tab the page's own window.open made, found among the browser's tabs: waiting on the "popup" event timed
+        # out twice on CI, 15 s with no event, Dec 14 and 15. An open the page says it didn't make is made again, and
+        # a failure says which it was)
+        before = set(tab.context.pages)
+        opened = None
+        for _ in range(3):
+            opened = await tab.evaluate("!!window.open('about:blank', '_blank')")
+            for _ in range(100 if opened else 5):
+                new = [p for p in tab.context.pages if p not in before]
+                if new:
+                    return new[0]
+                await asyncio.sleep(0.1)
+        raise AssertionError(f"window.open answered {opened} and no new tab came: {[p.url for p in tab.context.pages]}")
 
     async def go():
         applier.start()

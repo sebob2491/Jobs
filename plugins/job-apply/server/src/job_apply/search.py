@@ -386,6 +386,7 @@ def _with_lists(own: list[dict[str, Any]], paths: list[Path]) -> list[dict[str, 
     seen_names = {norm(c["name"]) for c in own}
     theirs = {_employer_key(c["name"]) for c in own} - {""}
     seen_sites = {_search_key(c) for c in own} - {""}
+    listed: dict[str, dict[str, Any]] = {}  # (the lists' own employers kept, by name: never the person's)
     for path in paths:
         for company in _companies_in(path)[0]:
             if path.stem in HOURLY_LISTS:
@@ -393,9 +394,14 @@ def _with_lists(own: list[dict[str, Any]], paths: list[Path]) -> list[dict[str, 
             key = _search_key(company)
             if norm(company["name"]) in seen_names or _employer_key(company["name"]) in theirs \
                     or key and key in seen_sites:
+                # an employer on an hourly list and on another (Circle K: its head office, and its stores) is hourly
+                # whichever list was read first; the entry kept is the first's
+                if company.get("hourly") and norm(company["name"]) in listed:
+                    listed[norm(company["name"])]["hourly"] = True
                 continue
             seen_names.add(norm(company["name"]))
             seen_sites.add(key)
+            listed[norm(company["name"])] = company
             out.append(company)
     return out
 
