@@ -3241,10 +3241,13 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     ("email", r"^(confirm |re ?enter |re ?type |verify )?e ?mail( address)?( again)?$|"
               r"^(your )?email\b|^enter (your )?e ?mail\b",
      _p("personal.email"), 45, None),  # "Enter email to start application process" (Qorvo)
-    ("first_name", r"^(legal )?(first|given)( name)?$|^(legal )?first name|^given name|^forename",
+    # ("Enter your first name": Dutch Bros' Phenom quick apply, read by its placeholders, live Dec 15; the whole label)
+    ("first_name", r"^(legal )?(first|given)( name)?$|^(legal )?first name|^given name|^forename|"
+                   r"^enter (your )?(legal )?(first|given) name$",
      _p("personal.first_name"), 45, None),
     ("middle_name", r"^middle (name|initial)", _p("personal.middle_name"), 45, None),
-    ("last_name", r"^(legal )?(last|family|sur)( ?name)?$|^(legal )?(last|family) name|^surname",
+    ("last_name", r"^(legal )?(last|family|sur)( ?name)?$|^(legal )?(last|family) name|^surname|"
+                  r"^enter (your )?(legal )?(last|family|sur) ?name$",
      _p("personal.last_name"), 45, None),
     # American Express's Oracle form: "Preferred Full Name", the name the person goes by and their last name
     ("preferred_full_name", r"^preferred full name", _preferred_full_name, 45, None),
@@ -3782,6 +3785,11 @@ _BARE_EMAIL = re.compile(r"(?:confirm |re ?enter |re ?type |verify )?(?:your )?e
 _NOT_THEIR_OWN_SECTION = re.compile(
     r"\b(?:friend|co ?applicant|contact \d+|recruiter|agency|agent|secondary|alternate|other contact|mother|father|"
     r"parent|guardian|partner|sponsor|representative|colleague|co ?worker)s?\b")
+
+
+# (and a dependent's, a beneficiary's, a witness's or a co-signer's: their own block's contact boxes, the review of
+# 0.4.64. With _NOT_THEIR_OWN_SECTION, what the contact rules read as someone else's section too)
+_ANOTHERS_DETAILS = re.compile(r"\b(?:dependents?|beneficiar\w*|witness\w*|co ?signers?)\b")
 
 
 def _plain_email_box(label: str, section: Any, kind: str) -> bool:
@@ -4735,7 +4743,8 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         return Answer(_today_for(field), "signed_date")
     someone_else = _SOMEONE_ELSE.search(f"{label} {section}") or _OTHER_PARTY_LABEL.search(label) \
         or _OTHER_PARTY_SECTION.search(section) or _ROLE_PARTY.search(norm(re.sub(r"\([^)]*\)", " ", raw_label))) \
-        or _ROLE_SECTION.search(section)
+        or _ROLE_SECTION.search(section) or _NOT_THEIR_OWN_SECTION.search(section) \
+        or _ANOTHERS_DETAILS.search(section)
     if ans is None and _METRO_SECTION.search(section) and _METRO_PART.fullmatch(label) and not someone_else \
             and not re.search(r"\b(prefer|desired|willing|like to work|relocat)", f"{section} {label}"):
         # Taleo's "Closest Metropolitan City": its Region list is cities (Kforce's, live run 12, Oct 2026: Anthem,
