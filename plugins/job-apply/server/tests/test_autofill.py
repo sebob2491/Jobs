@@ -7731,3 +7731,19 @@ def test_a_name_box_named_only_by_its_placeholder_is_answered(label, value, rule
 def test_a_placeholder_that_asks_for_more_than_the_name_is_not_the_name(label):
     ans = resolve_field(f(label), Profile(_ADULT))
     assert ans is None or ans.rule not in ("first_name", "last_name"), (label, ans)
+
+
+@pytest.mark.parametrize("section", ["Parent/Guardian information", "Parent or Guardian", "Dependent", "Beneficiary",
+                                     "Recruiter", "Co-applicant", "Mother", "Witness"])
+@pytest.mark.parametrize("label", ["First name", "Last name", "Phone", "Email", "Enter your first name"])
+def test_the_persons_own_details_never_go_under_another_persons_section(section, label):
+    """The review of 0.4.64: "First name" under "Parent/Guardian information", "Dependent", "Beneficiary" or
+    "Recruiter" took the applicant's own name (the contact rules read fewer sections as someone else's than the
+    email note's path does)."""
+    assert resolve_field(f(label, section=section), Profile(_ADULT)) is None, (section, label)
+
+
+@pytest.mark.parametrize("section", ["My Information", "Contact Information", "Personal Details", "Your details"])
+def test_the_persons_own_sections_still_take_their_details(section):
+    ans = resolve_field(f("First name", section=section), Profile(_ADULT))
+    assert ans is not None and ans.value == "Alex"

@@ -3787,6 +3787,11 @@ _NOT_THEIR_OWN_SECTION = re.compile(
     r"parent|guardian|partner|sponsor|representative|colleague|co ?worker)s?\b")
 
 
+# (and a dependent's, a beneficiary's, a witness's or a co-signer's: their own block's contact boxes, the review of
+# 0.4.64. With _NOT_THEIR_OWN_SECTION, what the contact rules read as someone else's section too)
+_ANOTHERS_DETAILS = re.compile(r"\b(?:dependents?|beneficiar\w*|witness\w*|co ?signers?)\b")
+
+
 def _plain_email_box(label: str, section: Any, kind: str) -> bool:
     """Is this a text box for the person's own email whose label, after its name (the part before its first dash,
     bracket, colon, comma or semicolon: "Email Address", "Confirm Email Address"), carries a note that only says the
@@ -4738,7 +4743,8 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         return Answer(_today_for(field), "signed_date")
     someone_else = _SOMEONE_ELSE.search(f"{label} {section}") or _OTHER_PARTY_LABEL.search(label) \
         or _OTHER_PARTY_SECTION.search(section) or _ROLE_PARTY.search(norm(re.sub(r"\([^)]*\)", " ", raw_label))) \
-        or _ROLE_SECTION.search(section)
+        or _ROLE_SECTION.search(section) or _NOT_THEIR_OWN_SECTION.search(section) \
+        or _ANOTHERS_DETAILS.search(section)
     if ans is None and _METRO_SECTION.search(section) and _METRO_PART.fullmatch(label) and not someone_else \
             and not re.search(r"\b(prefer|desired|willing|like to work|relocat)", f"{section} {label}"):
         # Taleo's "Closest Metropolitan City": its Region list is cities (Kforce's, live run 12, Oct 2026: Anthem,
