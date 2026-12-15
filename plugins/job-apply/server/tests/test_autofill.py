@@ -7712,3 +7712,22 @@ def test_setups_general_how_heard_answers_pick_their_entry_inside_a_group():
     assert _inner_choice("Job board", "Diversity Job Boards ›", ["Diversity Jobs", "Other"]) is None
     assert _inner_choice("Job board", "Online ›", ["Facebook", "Other"]) is None
     assert _general_heard_group("Indeed", ["Job Boards ›"]) is None
+
+
+@pytest.mark.parametrize("label,value,rule", [
+    ("Enter your first name", "Alex", "first_name"), ("Enter your last name", "Sample", "last_name"),
+    ("Enter first name", "Alex", "first_name"), ("Enter your legal last name", "Sample", "last_name"),
+])
+def test_a_name_box_named_only_by_its_placeholder_is_answered(label, value, rule):
+    """Dutch Bros' Phenom quick apply, live Dec 15: its boxes are read by their placeholders ("Enter your first
+    name"), and the desk left both names empty: "First name is required"."""
+    ans = resolve_field(f(label), Profile(_ADULT))
+    assert ans is not None and (ans.value, ans.rule) == (value, rule)
+
+
+@pytest.mark.parametrize("label", ["Enter your first name as it appears on your passport and your date of birth",
+                                   "Enter your first job's title", "Enter your last name change, if any",
+                                   "Enter your last employer's name"])
+def test_a_placeholder_that_asks_for_more_than_the_name_is_not_the_name(label):
+    ans = resolve_field(f(label), Profile(_ADULT))
+    assert ans is None or ans.rule not in ("first_name", "last_name"), (label, ans)
