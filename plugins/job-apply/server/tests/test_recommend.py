@@ -986,7 +986,7 @@ def test_job_kinds_are_the_ten_shipped():
     assert store["also"] == {"Stocker": ["Stocking", "Stock"], "Merchandiser": ["Merchandising"],
                              "Sales Associate": ["Retail Sales"],
                              "Store Associate": ["Merchandise Associate", "Retail Merchandise Associate"],
-                             "Cashier": ["Front End Entry Level", "Front End Team Member"]}
+                             "Cashier": ["Front End Entry Level", "Front End Team Member", "Guest Advocate"]}
 
 
 @pytest.mark.parametrize("text, ids", [
@@ -1200,6 +1200,7 @@ def test_a_kind_of_hourly_work_never_counts_for_other_work(kind, title):
     ("store", "Retail Sales and Store Support", "Sales Associate"),
     ("store", "Retail Merchandise Associate", "Store Associate"),  # (TJX's: 19 near Phoenix)
     ("store", "merchandise associate", "Store Associate"),
+    ("store", "Guest Advocate (Cashier or Front of Store Attendant/Cart Attendant)", "Cashier"),
     ("store", "Front End Entry Level", "Cashier"), ("store", "Food City Front End Team Member - 48th St", "Cashier"),
     ("store", "Customer Service Associate I", "Customer Service Associate"),  # (Family Dollar's, Dollar Tree's)
     ("food", "Broista - Flagstaff, AZ", "Barista"),  # (Dutch Bros' word for it: the live check, Dec 2026)

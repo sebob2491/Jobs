@@ -4250,6 +4250,22 @@ def test_an_employer_of_the_hourly_list_is_hourly_and_one_of_another_list_or_the
     assert any(is_hourly(c) for c in every_employer())
 
 
+@pytest.mark.parametrize("lists,hourly", [(["phoenix-metro", "phoenix-hourly"], True),
+                                          (["phoenix-hourly", "phoenix-metro"], True), (["phoenix-metro"], False)])
+def test_an_employer_on_an_hourly_list_and_another_is_hourly_whichever_is_read_first(lists, hourly):
+    """Dec 15: Circle K is on the large-employers list (its head office) and has store openings; the first list read
+    kept its entry, so with that list first it was never hourly (ten openings kept, searched by title). The person's
+    own employer of that name is still theirs, and not hourly."""
+    from job_apply import config
+    from job_apply.search import is_hourly, load_companies
+
+    (config.home() / "companies.yaml").write_text(yaml.safe_dump({"lists": lists}), encoding="utf-8")
+    assert [is_hourly(c) for c in load_companies() if c["name"] == "Circle K"] == [hourly]
+    (config.home() / "companies.yaml").write_text(yaml.safe_dump({"lists": lists, "companies": [
+        {"name": "Circle K", "search": {"workday": "https://mine.wd1.myworkdayjobs.com/E"}}]}), encoding="utf-8")
+    assert [is_hourly(c) for c in load_companies() if c["name"] == "Circle K"] == [False]
+
+
 def test_no_list_file_the_plugin_ships_carries_the_mark():
     from job_apply.search import employer_lists
 
