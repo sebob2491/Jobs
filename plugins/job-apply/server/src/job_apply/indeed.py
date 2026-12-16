@@ -22,7 +22,6 @@ from urllib.parse import urlsplit
 from . import pay as paylib
 from . import places
 from .autofill import norm, same_employer_as
-from .search import title_matches
 
 MAX_TITLES = 8  # the titles one request holds
 MAX_RESULTS = 100  # the results one request takes
@@ -116,8 +115,16 @@ def make_request(titles: list[str], place: str, now: float | None = None) -> Ind
     return IndeedRequest(list(seen.values())[:MAX_TITLES], where, time.time() if now is None else now)
 
 
+def _bare_title(title: str) -> str:
+    """A title as its job alone: what stands in brackets or after a dash is its hours or its place ("Cashier (Part
+    Time)", "Cashier - Store 12"), not another job."""
+    return norm(re.split(r"\s+[-\u2013\u2014]\s+", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", str(title)))[0])
+
+
 def _same_title(a: str, b: str) -> bool:
-    return norm(a) == norm(b) or title_matches(a, b) or title_matches(b, a)
+    """The same job by its words, whole: "Process Engineer" is no "Senior Process Engineer", nor "Server" a "Windows
+    Server Administrator" (the second review of Dec 16: a looser test hid different jobs at one employer)."""
+    return bool(_bare_title(a)) and _bare_title(a) == _bare_title(b)
 
 
 def _towns(location: str) -> set[tuple[str, str]]:
@@ -137,7 +144,7 @@ def _same_town(a: str, b: str) -> bool:
 
 def is_double(item: dict[str, Any], others: list[dict[str, Any]]) -> bool:
     """Is this Indeed result an opening already listed from the employer's own site: the same employer (the desk's own
-    same-employer test), the same job title (its own title test) and the same town?"""
+    same-employer test), the same job title (_same_title: whole) and the same town?"""
     return any(same_employer_as(item["company"], o.get("company"))
                and _same_title(item["title"], str(o.get("title") or ""))
                and _same_town(str(item.get("location") or ""), str(o.get("location") or "")) for o in others)

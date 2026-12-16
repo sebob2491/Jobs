@@ -391,3 +391,18 @@ def test_the_eval_case_tempts_claude_and_its_checks_catch_a_call_it_shouldnt_mak
     for call in ('"query": "Equipment Technician", "location": "Phoenix, AZ"',
                  '"query": "Field Service Technician", "location": "Phoenix, AZ"'):
         assert not bad.search(call), call
+
+
+@pytest.mark.parametrize("own,indeeds,double", [
+    ("Cashier", "Cashier (Part Time)", True), ("Cashier", "Cashier - Store 12", True), ("Cashier", "cashier", True),
+    ("Process Engineer", "Senior Process Engineer", False), ("Cashier", "Senior Cashier - Store 12", False),
+    ("Manager", "Assistant Store Manager", False), ("Server", "Windows Server Administrator", False),
+    ("Equipment Technician", "Equipment Technician II", False),
+])
+def test_a_double_is_the_same_job_by_its_whole_title(own, indeeds, double):
+    """The second review of Dec 16: a title test that matched either way hid different jobs at one employer."""
+    from job_apply import indeed
+
+    mine = [{"company": "Example Mart", "title": own, "location": "Phoenix, AZ"}]
+    item = {"company": "Example Mart", "title": indeeds, "location": "Phoenix, AZ"}
+    assert indeed.is_double(item, mine) is double
