@@ -20,8 +20,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from . import pay as paylib
+from . import places
 from .autofill import norm, same_employer_as
-from .search import title_words
+from .search import title_matches
 
 MAX_TITLES = 8  # the titles one request holds
 MAX_RESULTS = 100  # the results one request takes
@@ -32,7 +33,10 @@ INDEED_HOSTS = ("indeed.com",)  # these and their subdomains (to.indeed.com, uk.
 TAG = "On Indeed"
 
 _MARKUP = re.compile(r"<[^>]*>")
-_BAD_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]")
+_BAD_CHARS = re.compile("[\x00-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff"
+                        "\U000e0000-\U000e007f\ud800-\udfff]")
+PRIVATE_TITLE = re.compile(r"@|\d{4}")  # (a title holding an email or a run of digits is never sent)
+TITLE_ASKED_LONGEST = 60
 
 
 def indeed_url(url: Any) -> str | None:
@@ -80,7 +84,8 @@ class IndeedRequest:
     titles: list[str]
     place: str
     made_at: float
-    answered: bool = False
+    listed: int = 0  # results taken so far (hand-backs add up within a request)
+    replaced: bool = False  # the rows of the request before were replaced (by its first valid result)
 
     def public(self, now: float | None = None) -> dict[str, Any]:
         now = time.time() if now is None else now
@@ -89,29 +94,53 @@ class IndeedRequest:
                 "expires_in": max(0, int(self.made_at + REQUEST_LIFE - now))}
 
 
+def town_of(place: str) -> str:
+    """The town and state a place names ("Chandler, AZ" from "123 W Main St, Chandler, AZ 85224"), read as the desk
+    reads any place (places.read), or "" when it names none it knows."""
+    found, _ = places.read(plain(place, LONGEST["location"]))
+    return found[0].label if found else ""
+
+
 def make_request(titles: list[str], place: str, now: float | None = None) -> IndeedRequest | None:
-    """The request for these titles and this place: their own words cleaned, each once, at most MAX_TITLES. None
-    with no title or no place to look in."""
+    """The request for these titles and this place: each title cleaned, once, and left out when it holds an @, a run
+    of 4 digits or more, or is over TITLE_ASKED_LONGEST characters; the place as its town and state alone. At most
+    MAX_TITLES. None with no title or no town to look in."""
     seen: dict[str, str] = {}
     for t in titles:
-        said = plain(t, LONGEST["title"])
-        if said and norm(said) not in seen:
+        said = plain(t, 1000)
+        if said and len(said) <= TITLE_ASKED_LONGEST and not PRIVATE_TITLE.search(said) and norm(said) not in seen:
             seen[norm(said)] = said
-    where = plain(place, LONGEST["location"])
+    where = town_of(place)
     if not seen or not where:
         return None
     return IndeedRequest(list(seen.values())[:MAX_TITLES], where, time.time() if now is None else now)
 
 
 def _same_title(a: str, b: str) -> bool:
-    return norm(a) == norm(b) or set(title_words(a).split()) == set(title_words(b).split())
+    return norm(a) == norm(b) or title_matches(a, b) or title_matches(b, a)
+
+
+def _towns(location: str) -> set[tuple[str, str]]:
+    found, _ = places.read(location)
+    if found:
+        return {(norm(t.name), t.state) for t in found}
+    city = norm(str(location).split(",")[0])
+    state = re.search(r",\s*([A-Za-z]{2})\b", str(location))  # (a town the desk doesn't know, with its state if said)
+    return {(city, state.group(1).upper() if state else "")} if city else set()
+
+
+def _same_town(a: str, b: str) -> bool:
+    """Both name a town and it's one: states must agree where both give one. A place missing on either side is no
+    match (a result that can't be placed is kept)."""
+    return any(x == y and (sa == sb or not sa or not sb) for x, sa in _towns(a) for y, sb in _towns(b))
 
 
 def is_double(item: dict[str, Any], others: list[dict[str, Any]]) -> bool:
     """Is this Indeed result an opening already listed from the employer's own site: the same employer (the desk's own
-    same-employer test) and the same job title?"""
+    same-employer test), the same job title (its own title test) and the same town?"""
     return any(same_employer_as(item["company"], o.get("company"))
-               and _same_title(item["title"], str(o.get("title") or "")) for o in others)
+               and _same_title(item["title"], str(o.get("title") or ""))
+               and _same_town(str(item.get("location") or ""), str(o.get("location") or "")) for o in others)
 
 
 def clean_result(raw: Any) -> dict[str, Any] | None:
@@ -140,20 +169,22 @@ class IndeedBoard:
 
     def ask(self, titles: list[str], place: str, now: float | None = None) -> IndeedRequest | None:
         """A new request (Find jobs ran): the one before it is replaced. The results already listed stay until the new
-        ones come."""
+        request's first valid result comes."""
         self.request = make_request(titles, place, now)
         return self.request
 
-    def pending(self, now: float | None = None) -> IndeedRequest | None:
-        """The request still waiting for Claude: not answered, not older than REQUEST_LIFE (one that is is dropped)."""
+    def open(self, now: float | None = None) -> IndeedRequest | None:
+        """The request that still takes hand-backs: not older than REQUEST_LIFE (one that is is dropped)."""
         now = time.time() if now is None else now
         r = self.request
-        if r is None:
-            return None
-        if now - r.made_at > REQUEST_LIFE:
-            self.request = None
-            return None
-        return None if r.answered else r
+        if r is not None and now - r.made_at > REQUEST_LIFE:
+            self.request = r = None
+        return r
+
+    def pending(self, now: float | None = None) -> IndeedRequest | None:
+        """The request still waiting for Claude's first hand-back (the one indeed_requests shows)."""
+        r = self.open(now)
+        return r if r is not None and not r.listed else None
 
     def waiting(self, now: float | None = None) -> bool:
         return self.pending(now) is not None
@@ -162,39 +193,44 @@ class IndeedBoard:
         self.request, self.items, self.at = None, [], None
 
     def give(self, results: Any, listed: list[dict[str, Any]], score: Any, now: float | None = None) -> dict[str, Any]:
-        """Check what Claude read on Indeed and list it. `listed`: the openings from the employers' own sites (a result
-        that is one of them is left out as a double); `score(item)`: its fit. Answers how many were listed, left out
-        as doubles, or refused, in words."""
+        """Check what Claude read on Indeed and add it to the request's results. Hand-backs add up within one request
+        (at most MAX_RESULTS in all, one per address); an empty or wholly refused one changes nothing; the rows of the
+        request before are replaced when the first valid result of this one comes. `listed`: the openings from the
+        employers' own sites, for the count of doubles said now (the rows judge them again as the page is drawn);
+        `score(item)`: its fit. Answers how many were listed, left out as doubles, or refused, in words."""
         now = time.time() if now is None else now
-        if self.pending(now) is None:
+        request = self.open(now)
+        if request is None:
             return {"listed": 0, "doubles": 0, "refused": 0,
-                    "said": "Nothing listed: the desk has no Indeed request waiting (none was made, it was answered "
-                            "already, or it waited too long). Ask for one with indeed_requests() after Find jobs."}
-        assert self.request is not None
-        self.request.answered = True
+                    "said": "Nothing listed: the desk has no Indeed request waiting (none was made, or it waited too "
+                            "long). Ask for one with indeed_requests() after Find jobs."}
         rows = results if isinstance(results, list) else []
-        refused = (0 if isinstance(results, list) else 1) + max(0, len(rows) - MAX_RESULTS)
-        kept: list[dict[str, Any]] = []
-        doubles = 0
-        keys: set[tuple[str, str, str]] = set()
-        for raw in rows[:MAX_RESULTS]:
+        refused = 0 if isinstance(results, list) else 1
+        taken = [] if not request.replaced else list(self.items)
+        urls = {i["url"] for i in taken}
+        fresh: list[dict[str, Any]] = []
+        for raw in rows:
             item = clean_result(raw)
             if item is None:
                 refused += 1
-                continue
-            key = (norm(item["company"]), norm(item["title"]), norm(item["location"]))
-            if key in keys or any(k["url"] == item["url"] for k in kept) or is_double(item, listed):
-                doubles += 1
-                continue
-            keys.add(key)
-            item["fit"] = score(item)
-            kept.append(item)
-        kept.sort(key=lambda i: -int((i["fit"] or {}).get("score") or 0))
-        self.items, self.at = kept, now
-        parts = [f"{len(kept)} listed under Openings, tagged {TAG}"]
+            elif item["url"] in urls:
+                continue  # (the same address again: one opening)
+            elif len(taken) + len(fresh) >= MAX_RESULTS:
+                refused += 1
+            else:
+                urls.add(item["url"])
+                item["fit"] = score(item)
+                fresh.append(item)
+        if fresh:
+            request.replaced = True
+            self.items = [*taken, *fresh]
+            request.listed = len(self.items)
+            self.at = now
+        doubles = sum(1 for i in fresh if is_double(i, listed))
+        parts = [f"{len(fresh) - doubles} listed under Openings, tagged {TAG}"]
         if doubles:
             parts.append(f"{doubles} left out as already listed from the employer's own site")
         if refused:
             parts.append(f"{refused} refused (not an Indeed address, no title or company, or past {MAX_RESULTS})")
-        return {"listed": len(kept), "doubles": doubles, "refused": refused,
+        return {"listed": len(fresh) - doubles, "doubles": doubles, "refused": refused,
                 "said": "; ".join(parts) + ". The person opens and applies to these on Indeed themselves."}

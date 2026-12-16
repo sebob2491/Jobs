@@ -46,6 +46,7 @@ def test_indeed_rows_are_tagged_open_on_indeed_and_never_ticked_by_select_recomm
                 await open_desk(page, desk, "openings")
                 await page.wait_for_function("document.querySelectorAll('#rows li.row').length === 2")
                 before = await page.evaluate(_ROWS)
+                tab = await page.inner_text("[data-filter=recommended]")
                 await page.click("[data-act=select-recommended]")
                 await page.wait_for_selector("#rows li.row.sel")
                 ticked = await page.evaluate(_ROWS)
@@ -58,11 +59,12 @@ def test_indeed_rows_are_tagged_open_on_indeed_and_never_ticked_by_select_recomm
                 said = await page.evaluate("document.getElementById('set-indeed-said').textContent")
                 box = await page.evaluate("document.getElementById('set-indeed').dataset.setting")
                 await browser.close()
-                return before, ticked, count, hidden, said, box
+                return before, ticked, count, hidden, said, box, tab
         finally:
             await desk.stop()
 
-    before, ticked, count, hidden, said, box = run(go())
+    before, ticked, count, hidden, said, box, tab = run(go())
+    assert "1" in tab and "2" not in tab, tab  # (the Indeed row isn't counted: it can't be selected)
     [mine, theirs] = sorted(before, key=lambda r: r["tag"] is not None)
     assert theirs["tag"] == "On Indeed" and theirs["open"] == "https://to.indeed.com/aaa"
     assert theirs["openText"] == "Open on Indeed" and theirs["disabled"] is True and theirs["ni"] is False

@@ -220,6 +220,7 @@ class Desk:
         self._window_codes: dict[str, float] = {}  # one-time codes for the desk's window, each with when it was made
         self.port: int | None = None
         self.listings: list[dict[str, Any]] = []
+        self.indeed_why = ""  # (why no Indeed request was made, in words)
         self.indeed = indeed.IndeedBoard()  # (what Claude found on Indeed: never applied to here)
         self.handled_only = False  # the page shows only openings where the desk goes all the way (desk_handled.yaml)
         # the page's filters (the design of Oct 18, Part 7): "Pay at least $__/yr" hides an opening whose pay is listed
@@ -1828,22 +1829,29 @@ class Desk:
         """Find jobs ran: keep the Indeed request for Claude (indeed.py), if the person's setting is on and the desk is
         opened from Claude (a desk run on its own can't reach the connector): the titles being looked for and the
         town, nothing else of the profile. With the setting off, none is kept."""
+        self.indeed_why = ""
         try:
-            on = config.Profile.load().settings.indeed_search and not self.standalone
+            on = config.Profile.load().settings.indeed_search
         except ValueError:
             on = False
         if not on:
+            self.indeed.clear()  # (off means off: what was listed goes too)
+            return
+        if self.standalone or config.never_submit():  # (no connector here; the live check asks nothing of anyone)
             self.indeed.request = None
             return
         area = search_area()
         titles = [*area["titles"], *area["kind_titles"]] or list(area["default_titles"])
-        self.indeed.ask(titles, area["places"][0] if area["places"] else "")
+        town = next((t for t in map(indeed.town_of, area["places"]) if t), "")
+        if self.indeed.ask(titles, town) is None:
+            self.indeed_why = ("No request made: the desk needs a town it knows in Settings, Job search, What and "
+                               "where (such as Phoenix, AZ), and a job title to look for.")
 
     def indeed_request(self) -> dict[str, Any] | None:
         """The request waiting for Claude (indeed_requests), or None: none made, answered, too old or off."""
         try:
             if not config.Profile.load().settings.indeed_search:
-                self.indeed.request = None
+                self.indeed.clear()
         except ValueError:
             return None
         pending = self.indeed.pending()
@@ -1857,16 +1865,23 @@ class Desk:
         except ValueError:
             prof = None
         if prof is None or not prof.settings.indeed_search:
-            self.indeed.request = None
+            self.indeed.clear()
             return {"listed": 0, "doubles": 0, "refused": 0,
                     "said": "Nothing listed: looking on Indeed is off in the desk's Settings, under Job search."}
         return self.indeed.give(results, self.listings, lambda item: score_listing(item, prof).to_dict())
 
-    def indeed_rows(self, prof: config.Profile, home: Any) -> list[dict[str, Any]]:
+    def indeed_rows(self, prof: config.Profile, home: Any, own: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The Indeed results as Openings rows: scored as the desk's own are, tagged, with an address to open on Indeed
         and no job, so nothing selects, queues or sends one (apply refuses them too)."""
+        if not prof.settings.indeed_search:
+            self.indeed.clear()
         rows = []
-        for item in self.indeed.items:
+        # (an opening listed from the employer's own site, as the listings are now, is not shown twice; nor is one the
+        # person has as a job of their own: the tracked one shows)
+        mine = {normalize_url(r["url"]) for r in own}
+        for item in sorted(self.indeed.items, key=lambda i: -int((i["fit"] or {}).get("score") or 0)):
+            if normalize_url(item["url"]) in mine or indeed.is_double(item, self.listings):
+                continue
             rows.append({
                 "url": item["url"], "title": item["title"], "company": item["company"],
                 "location": item.get("location"), "posted": item.get("posted"),
@@ -1988,9 +2003,12 @@ class Desk:
         t = self.srv.tracker()
         left_out: list[str] = []
         ids = [int(j) for j in job_ids]
-        theirs = {i["url"]: i["title"] for i in self.indeed.items}  # (Indeed's: the person's to apply on)
-        if notes is not None and any(str(u) in theirs for u in urls):
-            notes["indeed"] = [theirs[str(u)] for u in urls if str(u) in theirs]
+        # (an Indeed address the person has no job for is theirs to open and apply on there, whether listed or not: a
+        # job they added themselves is a tracked job, and goes as it always did)
+        titles = {i["url"]: i["title"] for i in self.indeed.items}
+        theirs = [str(u) for u in urls if indeed.indeed_url(str(u)) and t.find_by_url(str(u)) is None]
+        if notes is not None and theirs:
+            notes["indeed"] = [titles.get(u, "an opening on Indeed") for u in theirs]
         urls = [u for u in urls if str(u) not in theirs]
         rows = self._row_jobs() if any(self._listing(str(url)) is not None for url in urls) else {}
         for url in urls:
@@ -2580,7 +2598,7 @@ class Desk:
                      for j in t.sent_jobs()]
         for url, said in same_job.group_openings(rows, kinds, sent_jobs, _local_day()).items():
             by_url[url]["same_job"] = said
-        rows.extend(self.indeed_rows(prof, home))  # (after the rest: nothing above treats one as a job)
+        rows.extend(self.indeed_rows(prof, home, rows))  # (after the rest: nothing above treats one as a job)
         others = []
         for jid, run in runs.items():
             if jid not in seen:
@@ -2660,7 +2678,8 @@ class Desk:
             "data_pack": self.datapack.state(),
             "answers_problem": config.answers_problem(),
             "search": self.search,
-            "indeed": {"waiting": self.indeed.waiting(), "listed": len(self.indeed.items), "at": self.indeed.at},
+            "indeed": {"waiting": self.indeed.waiting(), "listed": len(self.indeed.items), "at": self.indeed.at,
+                       "why": self.indeed_why},
             # the person's last look at the openings, and the one before this visit (New is what came after that)
             "seen": {"since": self.seen_since, "last": self.last_seen},
             "listings": rows,

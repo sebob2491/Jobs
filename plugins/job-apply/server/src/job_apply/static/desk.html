@@ -2438,6 +2438,8 @@ async function applyTicked(urls, auto) {
   if (out.ordered) toast(`Queued ${out.queued.length}, the ones likely to go all the way first.`);
   if ((out.already_applied || []).length) alert("Already applied or skipped, so not queued: " + out.already_applied.join(", ")
     + ". Undo on a skipped job puts it back.");
+  if ((out.indeed || []).length) alert((out.indeed_said || "Openings tagged On Indeed are yours to open and apply to on Indeed.")
+    + " Not queued: " + out.indeed.join(", ") + ".");
   if ((out.not_interested || []).length) alert("You said you're not interested, so not queued: "
     + out.not_interested.join(", ") + ". Undo on it (under Not interested) brings it back.");
 }
@@ -2649,7 +2651,7 @@ function renderRows() {
   const everyOne = all.filter((r) => !r.not_interested);
   const unwanted = all.filter((r) => r.not_interested && typed(r));
   if (filter === "unwanted" && !all.some((r) => r.not_interested)) filter = "recommended";  // (none left: back)
-  renderTabs({recommended: recommended.filter(shown).length, all: everyOne.filter(shown).length, unwanted: unwanted.length});
+  renderTabs({recommended: recommended.filter(shown).filter((r) => !r.indeed).length, all: everyOne.filter(shown).length, unwanted: unwanted.length});
   const listed = filter === "unwanted" ? unwanted : filter === "all" ? everyOne : recommended;
   renderStops((filter === "unwanted" ? recommended : listed).filter(shown));
   const rows = filter === "unwanted" ? unwanted : sorted(listed.filter(shown).filter(inStop));
@@ -5495,7 +5497,8 @@ function renderSettingsRows() {
   $("show-indeed-label").hidden = !anyIndeed;
   $("show-indeed").checked = showIndeed;
   $("set-indeed-said").textContent = "Claude searches Indeed for your job titles and town; you open and apply to those on Indeed yourself. "
-    + (state.standalone ? "Looking on Indeed needs the desk to be opened from Claude: this desk was opened on its own." : "Needs the desk to be opened from Claude.");
+    + (state.standalone ? "Looking on Indeed needs the desk to be opened from Claude: this desk was opened on its own." : "Needs the desk to be opened from Claude.")
+    + ((state.indeed || {}).why ? ` ${state.indeed.why}` : "");
   $("set-email-tracking-row").hidden = !!state.standalone;  // (only Claude reads the person's email: C7)
   // Email codes: whether the app password is saved (never what it is: the box is never drawn from the state), Test it
   // only with one saved, and Claude's Gmail only inside Claude

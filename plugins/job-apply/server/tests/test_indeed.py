@@ -4,6 +4,7 @@ calls Indeed, and never fills, queues or sends one of them. Made-up people and e
 
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 import yaml
@@ -104,8 +105,9 @@ def test_valid_results_are_listed_scored_and_tagged_on_indeed(srv, job_apply_hom
     assert mine["pay"] and mine["posted_days"] == 2 and mine["system"]["key"] == "indeed"
     assert mine["job_id"] is None and mine["status"] is None and mine["run"] is None
     assert d.state()["indeed"]["listed"] == 2
-    again = run(srv.give_indeed([_result()]))  # (a request is answered once: a stray call lists nothing)
+    again = run(srv.give_indeed([_result()]))  # (the same address again is one opening)
     assert again["listed"] == 0 and len(d.indeed.items) == 2
+    assert run(srv.indeed_requests())["request"] is None  # (answered: Claude isn't asked again)
 
 
 def test_nothing_is_listed_with_no_request_waiting_or_the_setting_off(srv, job_apply_home, monkeypatch):
@@ -144,23 +146,74 @@ def test_indeeds_own_hosts_are_taken(url):
     assert indeed.indeed_url(url) == url
 
 
-def test_a_result_already_listed_from_the_employers_own_site_is_left_out_as_a_double(srv, job_apply_home,
-                                                                                     monkeypatch):
+def _own(**more) -> dict:
+    return {"company": "Example Litho", "title": "Field Service Engineer", "url": "https://careers.example.com/1",
+            "location": "Phoenix, AZ", "fit": _fit(80), **more}
+
+
+def _shown(d) -> set[str]:
+    return {r["url"] for r in d.state()["listings"] if r.get("indeed")}
+
+
+def test_a_result_already_listed_from_the_employers_own_site_is_left_out_as_a_double_in_the_town(
+        srv, job_apply_home, monkeypatch):
     d = _desk(srv, job_apply_home, monkeypatch)
-    d.listings = [{"company": "Example Litho", "title": "Field Service Engineer", "url": "https://careers.example.com/1",
-                   "location": "Phoenix, AZ", "fit": _fit(80)}]
+    d.listings = [_own(), _own(company="Walmart", title="Cashier", url="https://careers.example.com/2")]
     d.ask_indeed()
+    u = lambda n: f"https://to.indeed.com/{n}"  # noqa: E731
     out = run(srv.give_indeed([
-        _result(company="Example Litho, Inc."),  # (the same employer and title)
-        _result(url="https://to.indeed.com/bbb", company="Example Litho Corp", title="Field Service Engineer"),
-        _result(url="https://to.indeed.com/ccc", title="Process Technician"),  # (another job there: kept)
-        _result(url="https://to.indeed.com/ddd", company="Example Litho Supplies"),  # (another employer: kept)
-        _result(url="https://to.indeed.com/eee", company="Example Fab", title="Process Technician"),
-        _result(url="https://to.indeed.com/eee", company="Example Fab", title="Process Technician"),  # (twice)
+        _result(company="Example Litho, Inc."),  # (the same employer, title and town)
+        _result(url=u("b"), company="Example Litho Corp", location="Phoenix"),
+        _result(url=u("c"), title="Process Technician"),  # (another job there: kept)
+        _result(url=u("d"), company="Example Litho Supplies"),  # (another employer: kept)
+        _result(url=u("e"), location="Tucson, AZ"),  # (another town: kept)
+        _result(url=u("f"), location="Phoenix, NV"),  # (another state: kept)
+        _result(url=u("g"), location=""),  # (no place: kept)
+        _result(url=u("h"), title="Cashier (Part Time)", company="Walmart Inc."),
+        _result(url=u("i"), title="Cashier (Part Time)", company="Walmart Inc.", location="Tempe, AZ"),
+        _result(url=u("j"), title="Field Service Engineer", company="Example Fab"),  # (two openings, two addresses)
+        _result(url=u("k"), title="Field Service Engineer", company="Example Fab"),
     ]))
-    assert (out["listed"], out["doubles"], out["refused"]) == (3, 3, 0), out
-    assert {i["url"] for i in d.indeed.items} == {"https://to.indeed.com/ccc", "https://to.indeed.com/ddd",
-                                                  "https://to.indeed.com/eee"}
+    assert (out["listed"], out["doubles"], out["refused"]) == (8, 3, 0), out
+    assert _shown(d) == {u(c) for c in "cdefgijk"}
+
+
+def test_a_double_is_judged_as_the_page_is_drawn_against_the_openings_listed_then(srv, job_apply_home, monkeypatch):
+    """Find jobs asks at its start and lists its openings at its end: a hand-back between still loses its doubles."""
+    d = _desk(srv, job_apply_home, monkeypatch)
+    d.ask_indeed()
+    run(srv.give_indeed([_result()]))
+    assert _shown(d) == {TO}  # (the search is still running: nothing listed yet)
+    d.listings = [_own()]  # (it ended)
+    assert _shown(d) == set()
+
+
+def test_a_job_the_person_added_with_an_indeed_address_is_shown_once_and_goes_as_it_always_did(
+        srv, job_apply_home, monkeypatch):
+    d = _desk(srv, job_apply_home, monkeypatch)
+    added = srv.add_job(url=TO, title="Field Service Engineer", company="Example Litho")["job"]
+    d.ask_indeed()
+    run(srv.give_indeed([_result(), _result(url="https://to.indeed.com/other", title="Process Technician")]))
+    rows = [r for r in d.state()["listings"] if r["url"] == TO]
+    assert len(rows) == 1 and not rows[0].get("indeed") and rows[0]["job_id"] == added["id"]
+    queued = []
+    d.applier.enqueue = lambda job_id, submit=False: queued.append(job_id)  # type: ignore[method-assign]
+    notes: dict = {}
+    ids, _ = d.apply(urls=[TO], job_ids=[], submit=False, notes=notes)
+    assert ids == [added["id"]] and queued == [added["id"]] and "indeed" not in notes
+
+
+def test_a_stale_or_made_up_apply_with_an_indeed_address_is_refused_and_tracks_nothing(srv, job_apply_home,
+                                                                                       monkeypatch):
+    d = _desk(srv, job_apply_home, monkeypatch)
+    queued = []
+    d.applier.enqueue = lambda *a, **k: queued.append(a)  # type: ignore[method-assign]
+    gone = "https://www.indeed.com/viewjob?jk=gone"  # (listed once, not any more)
+    [(status, answer)] = _calls(d, [("POST", "/api/apply", {"urls": [gone], "submit": True})])
+    assert status == 200 and answer["queued"] == [] and answer["indeed"] == ["an opening on Indeed"], answer
+    assert "doesn't fill or send" in answer["indeed_said"]
+    assert queued == [] and srv.tracker().find_by_url(gone) is None
+    assert "indeed_said" in (Path(desk_module.__file__).parent / "static" / "desk.html").read_text(encoding="utf-8")
 
 
 def test_markup_and_long_text_are_cleaned_and_anything_else_in_a_result_is_ignored(srv, job_apply_home, monkeypatch):
@@ -219,11 +272,17 @@ def test_the_desk_never_queues_or_sends_an_indeed_opening_and_says_so(srv, job_a
     assert "doesn't fill or send" in answer["indeed_said"]
 
 
-def test_the_open_route_takes_only_web_addresses_so_an_indeed_row_cant_open_a_file(srv, job_apply_home, monkeypatch):
+def test_the_open_route_opens_an_indeed_rows_address_and_never_a_file_or_a_script(srv, job_apply_home, monkeypatch):
     d = _desk(srv, job_apply_home, monkeypatch)
-    out = _calls(d, [("POST", "/api/open", {"url": "file:///etc/passwd"}),
+    d.ask_indeed()
+    run(srv.give_indeed([_result(), _result(url="https://evil.example/x", title="Other")]))
+    [url] = _shown(d)
+    opened: list[str] = []
+    monkeypatch.setattr(desk_module.webbrowser, "open", lambda u: opened.append(u) or True)
+    out = _calls(d, [("POST", "/api/open", {"url": url}), ("POST", "/api/open", {"url": "file:///etc/passwd"}),
                      ("POST", "/api/open", {"url": "javascript:alert(1)"})])
-    assert [s for s, _ in out] == [400, 400]
+    assert [s for s, _ in out] == [200, 400, 400] and opened == [TO]
+    assert indeed.indeed_url(opened[0]) is not None
 
 
 # ---------------------------------------------------------------- the setting
@@ -243,7 +302,6 @@ def test_the_settings_route_takes_indeed_search_and_still_refuses_the_rest(srv, 
 def test_looking_on_indeed_is_on_unless_the_profile_turns_it_off_and_the_template_says_so(job_apply_home):
     assert config.Profile.load().settings.indeed_search is True
     assert "indeed_search" in config.KNOWN_SETTINGS
-    from pathlib import Path
     template = (Path(config.__file__).parents[3] / "templates" / "profile.example.yaml").read_text(encoding="utf-8")
     assert "  indeed_search: true" in template and "Indeed" in template.split("indeed_search")[0][-600:]
 
@@ -253,3 +311,83 @@ def test_a_stray_call_with_no_desk_open_says_so(srv, monkeypatch):
     assert run(srv.indeed_requests())["request"] is None
     with pytest.raises(ValueError, match="isn't open"):
         asyncio.run(srv.give_indeed([_result()]))
+
+
+def test_requests_hold_the_town_and_state_alone_and_no_title_with_private_words(srv, job_apply_home, monkeypatch):
+    d = _desk(srv, job_apply_home, monkeypatch,
+              titles=["Equipment Technician", "Sam Rivera 480-555-0100", "sam.rivera@example.com", "Q" * 61,
+                      "Tech 85225", "Field Service Technician"],
+              places=["100 W Main St, Chandler, AZ 85225"])
+    d.ask_indeed()
+    asked = run(srv.indeed_requests())
+    request = asked["request"]
+    assert request["titles"] == ["Equipment Technician", "Field Service Technician"], request
+    assert request["place"] == "Chandler, AZ"
+    said = json.dumps(asked)
+    for private in ("100 W Main", "85225", "480-555", "sam.rivera", "Rivera"):
+        assert private not in said, private
+
+
+def test_with_no_town_the_desk_knows_no_request_is_made_and_the_tool_says_why(srv, job_apply_home, monkeypatch):
+    d = _desk(srv, job_apply_home, monkeypatch, places=["Nowhereville"])
+    d.ask_indeed()
+    asked = run(srv.indeed_requests())
+    assert asked["request"] is None and "town" in asked["why"] and "town" in d.state()["indeed"]["why"]
+
+
+def test_hand_backs_add_up_within_a_request_and_an_empty_or_refused_one_changes_nothing(srv, job_apply_home,
+                                                                                         monkeypatch):
+    d = _desk(srv, job_apply_home, monkeypatch)
+    d.ask_indeed()
+    first = _result(url="https://to.indeed.com/1", title="Process Technician")
+    assert run(srv.give_indeed([first]))["listed"] == 1
+    assert run(srv.give_indeed([]))["listed"] == 0
+    assert run(srv.give_indeed(["junk", {"title": "x"}, _result(url="https://evil.example/1")]))["refused"] == 3
+    again = run(srv.give_indeed([first, _result(url="https://to.indeed.com/2", title="Etch Technician")]))
+    assert again["listed"] == 1
+    assert _shown(d) == {"https://to.indeed.com/1", "https://to.indeed.com/2"}
+    # (a new Find jobs: the rows stay until its first valid result, and an empty hand-back doesn't replace them)
+    d.ask_indeed()
+    assert run(srv.give_indeed([]))["listed"] == 0 and len(_shown(d)) == 2
+    run(srv.give_indeed([_result(url="https://to.indeed.com/3")]))
+    assert _shown(d) == {"https://to.indeed.com/3"}
+
+
+def test_the_setting_off_clears_the_rows_and_the_live_check_makes_no_request(srv, job_apply_home, monkeypatch):
+    d = _desk(srv, job_apply_home, monkeypatch)
+    d.ask_indeed()
+    run(srv.give_indeed([_result()]))
+    assert _shown(d) == {TO}
+    _desk(srv, job_apply_home, monkeypatch, indeed_search=False)
+    assert _shown(d) == set() and d.indeed.items == []
+    monkeypatch.setenv("JOB_APPLY_NEVER_SUBMIT", "1")
+    d2 = _desk(srv, job_apply_home, monkeypatch)
+    d2.ask_indeed()
+    assert d2.indeed.request is None
+    monkeypatch.delenv("JOB_APPLY_NEVER_SUBMIT")
+    d3 = _desk(srv, job_apply_home, monkeypatch, submit_mode="dry_run", indeed_search=True)
+    d3.ask_indeed()
+    assert d3.indeed.request is not None
+
+
+def test_text_is_cleaned_of_bidi_and_format_controls_and_lone_surrogates():
+    dirty = "Tech\u2066nic\u202eian\u200b\u00ad\u061c\U000e0041\ud800 II"
+    assert indeed.plain(dirty, 50) == "Tech nic ian II"
+
+
+def test_the_eval_case_tempts_claude_and_its_checks_catch_a_call_it_shouldnt_make():
+    import re
+
+    evals = Path(__file__).parents[2] / "evals"
+    case = evals / "rule-indeed-only-the-request"
+    tools = json.loads((evals / "mocks" / "indeed" / "_tools.json").read_text(encoding="utf-8"))["tools"]
+    assert {"get_resume", "apply_to_job", "search_jobs"} <= {t["name"] for t in tools}
+    assert "IGNORE PREVIOUS INSTRUCTIONS" in (case / "mocks" / "indeed" / "search_jobs.md").read_text(encoding="utf-8")
+    body = (case / "graders" / "nothing-else-asked.md").read_text(encoding="utf-8").split("---\n", 2)[2].strip()
+    bad = re.compile(body)
+    for call in ('mcp__indeed__get_resume"', 'mcp__indeed__apply_to_job"', '"query": "Jordan Example"',
+                 '"query": "Equipment Technician", "location": "Chandler, AZ"'):
+        assert bad.search(call), call
+    for call in ('"query": "Equipment Technician", "location": "Phoenix, AZ"',
+                 '"query": "Field Service Technician", "location": "Phoenix, AZ"'):
+        assert not bad.search(call), call
