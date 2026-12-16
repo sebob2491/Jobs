@@ -3713,14 +3713,41 @@ _BARE_FOLLOW_UP = re.compile(
 _PICKED_KINDS = frozenset({"select", "listbox", "radio_group", "checkbox_group", "checkbox", "radio"})
 
 
+# A question that asks the person whether they want the employer's mail, texts, calls or alerts (Dutch Bros' "Would
+# you like to receive emails about future opportunities?", "Would you like to opt-in for SMS?"): never kept, whoever
+# answers it. Read by its shape, from its first words (the second review of Dec 16: words found anywhere stopped the
+# kept answers to "How did you hear about us?" and "May we contact your current employer?"): an offer put to the
+# person ("Would you like", "Do you want", "I agree", "Sign me up"), to receive or join, something sent; or a short
+# label that is only the sign-up's name ("Job alerts", "Stay in touch"). Never a question that only names such things.
+_SIGN_UP_OFFER = re.compile(
+    r"^(?:would you like|do you (?:want|wish|consent|agree)|i (?:would like|want|wish|agree|consent))\b.{0,60}?"
+    r"\b(?:receiv\w*|get|be sent|be notified|hear|join|subscrib\w*|opt ?in|sign(?:ed)? up|be added|be contacted)\b"
+    r".{0,80}?\b(?:e ?mails?|texts?|sms|messages?|calls?|newsletters?|alerts?|updates|communications?|"
+    r"opportunit\w*|talent (?:community|network|pool)|mailing list|marketing|offers|news)\b|"
+    r"^(?:please )?(?:sign me up|subscribe me|opt me in|keep me (?:informed|updated|posted))\b|"
+    r"^(?:can|may|could) we (?:text|call|e ?mail|message) you\b")
+_SIGN_UP_NAME = re.compile(
+    r"(?:stay in touch|(?:mobile|job|text|sms|e ?mail) alerts?|(?:text message|sms|marketing) (?:consent|opt ?in)|"
+    r"(?:join|subscribe to) (?:our|the) (?:mailing list|newsletter|job alerts?|talent (?:community|network|pool))|"
+    r"newsletter(?: sign ?up)?)")
+
+
+def _asks_sign_up(said: str) -> bool:
+    """Does this question ask the person whether they want emails, texts, calls, alerts or a newsletter sent to them
+    (_SIGN_UP_OFFER, from its first words), or is it only such a sign-up's name (_SIGN_UP_NAME, the whole label)?"""
+    words = norm(said)
+    return bool(_SIGN_UP_OFFER.search(words) or _SIGN_UP_NAME.fullmatch(words))
+
+
 def kept_for_one_application(label: Any, kind: Any = "text") -> str:
     """Why an answer given on the desk's card to this question is for its application alone, never remembered and never
     given again from memory (_answer_bank: one remembered before is left in answers.yaml, unused), in a few words for
-    the card; "" for any other question. A job's own number (_JOB_NUMBER); a bare follow-up (_BARE_FOLLOW_UP: "If yes,
-    please explain", "Please specify", "If so, when?"), whose meaning is the question before it, which the box doesn't
-    carry; an identity number typed in (_ID_NUMBER: a Social Security number, its last four, a passport's, an alien
-    registration number), kept no more than a security question's answer is. A yes or no about having one, picked from
-    a list, is a question like any other."""
+    the card; "" for any other question. A job's own number (_JOB_NUMBER); a choice asking for a sign-up to
+    emails, texts or calls (_asks_sign_up: a consent each form asks again); a bare follow-up (_BARE_FOLLOW_UP:
+    "If yes, please explain", "Please specify", "If so, when?"), whose meaning is the question before it, which the
+    box doesn't carry; an identity number typed in (_ID_NUMBER: a Social Security number, its last four, a
+    passport's, an alien registration number), kept no more than a security question's answer is. A yes or no
+    about having one, picked from a list, is a question like any other."""
     said = _bare_question(str(label or ""))
     if _JOB_NUMBER.search(said):
         return "a job's number is that job's alone."
@@ -3728,6 +3755,8 @@ def kept_for_one_application(label: Any, kind: Any = "text") -> str:
         return "a follow-up means what the question before it asks, on that form."
     if kind not in _PICKED_KINDS and _ID_NUMBER.search(said):
         return "an identity number is never kept."
+    if kind in _PICKED_KINDS and _asks_sign_up(said):
+        return "a sign-up for emails, texts or calls is the person's to give on each form."
     return ""
 
 

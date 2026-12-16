@@ -248,14 +248,16 @@ def test_roads_and_schools_still_arent_towns():
 def test_lookups_are_quick():
     import time
 
+    # (by this process's own time, not the clock: with 12 workers on CI's 4 cores the clock ran to 1.07 s for the
+    # lookups' 1.0, Dec 16, as the answer rules' fuzz did on Windows. What it checks is the work done)
     places._national.cache_clear()
-    start = time.perf_counter()
+    start = time.process_time()
     assert len(places.national()) > 30000
-    assert time.perf_counter() - start < 1.5
-    start = time.perf_counter()
+    assert time.process_time() - start < 1.5
+    start = time.process_time()
     for i in range(2000):
         places.read(f"Town{i}, TX" if i % 2 else f"Dallas, TX ({i})")
-    assert time.perf_counter() - start < 1.0
+    assert time.process_time() - start < 1.0
 
 
 def test_a_lookup_asks_the_disk_which_file_is_in_use_now_and_then_not_each_time(monkeypatch):

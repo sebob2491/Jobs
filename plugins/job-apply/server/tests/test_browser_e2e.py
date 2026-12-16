@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 import pytest
-from conftest import browser_available, by_label, fixture_url, run
+from conftest import FIXTURES, browser_available, by_label, fixture_url, run
 
 from job_apply import browser as browser_module
 from job_apply import config
@@ -2720,3 +2720,153 @@ def test_phenom_blocks_with_no_heading_are_counted_by_their_remove_buttons(srv):
     assert (edu["before"], edu["clicks"], edu["after"]) == (0, 1, 1), edu
     again = run(srv.add_entries("work"))
     assert again["clicks"] == 0, again
+
+
+def test_a_check_box_drawn_as_a_square_with_its_input_hidden_keeps_the_answer(srv):
+    """Hilton's Oracle consent (Knockout): the real input is hidden, the visible square turns the page's model over,
+    and a press on the input or the label's words is drawn back a moment later ("the site didn't keep your answer,
+    and emptied the box again", the Dec 16 live check). The person's Yes goes in on the square and stays; a link in
+    the words is never pressed."""
+    run(srv.browser.goto(fixture_url("site/oracle-knockout-consent.html")))
+    box = next(f for f in run(srv.inspect_form())["fields"] if f["kind"] == "checkbox")
+    assert box["value"] is False and box["required"]
+    out = run(srv.fill_form([{"id": box["id"], "value": "Yes"}]))
+    assert out["ok"], out
+
+    async def state():
+        await (await srv.browser.page()).wait_for_timeout(900)  # (long enough for the page to draw it back)
+        page = await srv.browser.page()
+        return await page.evaluate("[window.model.accepted, document.getElementById('legal-disclaimer-checkbox')"
+                                   ".checked, window.linkClicks || 0, !!window.tipOpened]")
+    assert run(state()) == [True, True, 0, False]
+    now = next(f for f in run(srv.inspect_form())["fields"] if f["kind"] == "checkbox")
+    assert now["value"] is True
+    # and a No unticks it the same way
+    assert run(srv.fill_form([{"id": now["id"], "value": False}]))["ok"]
+    assert run(state()) == [False, False, 0, False]
+
+
+def _marked_square(srv, html):
+    """What MARK_SQUARE_JS gives for the first check box of this page: the square's class, or None."""
+    from job_apply.formjs import MARK_SQUARE_JS
+
+    async def go():
+        page = await srv.browser.page()
+        await page.set_content(html)
+        box = await page.query_selector("input[type=checkbox]")
+        return await page.evaluate(
+            f"(el) => {{ const s = ({MARK_SQUARE_JS})(el); return s ? s.className : null; }}", box)
+    return run(go())
+
+
+_HILTON_LABEL = """<style>.input-row__hidden-control{position:absolute;opacity:0;width:1px;height:1px}
+.apply-flow-input-checkbox{display:flex;gap:12px}.apply-flow-input-checkbox__button{display:inline-block;width:22px;height:22px;
+border:2px solid #555}.apply-flow-input-checkbox__label--required-star{display:inline-block;width:10px;height:16px}
+.tip{display:inline-block;width:16px;height:16px;padding:0}</style>
+<label class="input-row legal-disclaimer-container" for="c">
+<input type="checkbox" class="input-row__hidden-control" id="c" required>
+<span class="apply-flow-input-checkbox" id="c-label">
+<span class="apply-flow-input-checkbox__button"></span>
+<span class="apply-flow-input-checkbox__label">I understand and agree that Example Hotels
+will process my personal data as described in <a href="#p"> Applicant Privacy Notice</a>.
+<span class="apply-flow-input-checkbox__label--required-star" aria-hidden="true"></span></span></span>
+@@EXTRA@@</label>"""
+
+
+def test_the_square_is_found_on_hiltons_real_label_beside_its_required_star(srv):
+    """The review of 1d9dbf8: Hilton's label holds the square (22x22) and the required star (10x16), both wordless and
+    both named for a check box. The square is the one that is roughly square and not inside the words."""
+    assert _marked_square(srv, _HILTON_LABEL.replace("@@EXTRA@@", "")) == "apply-flow-input-checkbox__button"
+
+
+def test_the_square_is_found_where_the_whole_page_sits_in_a_focusable_main(srv):
+    """The second review of Dec 16: Oracle's page is one <main id="main" tabindex="-1">, and "inside something
+    focusable" was read up the whole page, so no square was ever found on the live page. Read within the label alone.
+    A wordless icon in the label that says what it is for, or presses something of its own, is still never taken."""
+    inside = f'<main id="main" tabindex="-1"><div>{_HILTON_LABEL.replace("@@EXTRA@@", "")}</div></main>'
+    assert _marked_square(srv, inside) == "apply-flow-input-checkbox__button"
+    icon = '<span class="ico tip" onclick="window.tipped = 1"></span>'
+    only = _HILTON_LABEL.replace('<span class="apply-flow-input-checkbox__button"></span>', "")
+    assert _marked_square(srv, only.replace("@@EXTRA@@", icon)) is None
+    assert _marked_square(srv, only.replace("@@EXTRA@@", '<span class="tip" title="More information"></span>')) is None
+
+
+@pytest.mark.parametrize("extra", ['<button type="button" class="tip" aria-label="More information"></button>',
+                                   '<span role="button" class="tip" tabindex="0"></span>',
+                                   '<span class="tip" aria-haspopup="dialog"></span>'])
+def test_something_else_pressable_in_the_label_is_never_taken_for_the_square(srv, extra):
+    """A wordless tooltip button in the label (16x16) was marked and pressed, opening a dialog. With the real square
+    beside it the square is still the one; with nothing else but it, nothing is."""
+    assert _marked_square(srv, _HILTON_LABEL.replace("@@EXTRA@@", extra)) == "apply-flow-input-checkbox__button"
+    only = _HILTON_LABEL.replace('<span class="apply-flow-input-checkbox__button"></span>', "")
+    only = only.replace("@@EXTRA@@", extra)
+    assert _marked_square(srv, only) is None
+
+
+def test_the_square_of_a_box_in_a_frame_is_pressed_in_its_own_frame(srv, tmp_path):
+    """A hidden-input box inside an iframe: the square is looked for in the box's own frame, not the main page's (the
+    press waited its 3 seconds and fell back)."""
+    import time
+
+    inner = tmp_path / "inner.html"
+    inner.write_text((FIXTURES / "site" / "oracle-knockout-consent.html").read_text(encoding="utf-8"), encoding="utf-8")
+    host = tmp_path / "host.html"
+    host.write_text(f'<html><body><h1>Job application form</h1><iframe src="{inner.as_uri()}" width="700" height="400">'
+                    "</iframe></body></html>", encoding="utf-8")
+    run(srv.browser.goto(host.as_uri()))
+    box = next(f for f in run(srv.inspect_form())["fields"] if f["kind"] == "checkbox")
+    began = time.monotonic()
+    assert run(srv.fill_form([{"id": box["id"], "value": "Yes"}]))["ok"]
+    assert time.monotonic() - began < 2.5
+    frame = next(fr for fr in run(srv.browser.page()).frames if fr.url.endswith("inner.html"))
+    assert run(frame.evaluate("() => window.model.accepted")) is True
+
+
+def _invalid_boxes(srv, body):
+    async def go():
+        page = await srv.browser.page()
+        await page.set_content("<html><body><h1>Job application form</h1><form>" + body + "</form></body></html>")
+    run(go())
+    return {f["label"]: bool(f.get("invalid")) for f in run(srv.inspect_form())["fields"]}
+
+
+_ERR = '<span class="phw-error-color">Field is required </span>'
+
+
+def _group(name, label, extra="", chosen=""):
+    return (f'<div class="form-field"><label>{label}</label><fieldset>'
+            f'<label><input type="radio" name="{name}" value="1" {chosen}> Yes</label>'
+            f'<label><input type="radio" name="{name}" value="0"> No</label></fieldset>{extra}</div>')
+
+
+def test_an_error_beside_a_choice_marks_it_only_while_nothing_is_chosen_and_never_a_required_mark(srv):
+    """The review of 1d9dbf8: an answered group with a "* Required" mark in a danger-coloured span was read as marked
+    invalid and a finished job wasn't called ready. Only an error message, only while nothing is chosen."""
+    mark = '<span class="text-danger">* Required</span>'
+    got = _invalid_boxes(srv, _group("a", "Shift?", _ERR) + _group("b", "Texts?", _ERR, "checked")
+                         + _group("c", "Weekends?", mark) + _group("d", "Travel?", mark, "checked"))
+    assert got == {"Shift?": True, "Texts?": False, "Weekends?": False, "Travel?": False}, got
+
+
+def test_a_box_sharing_a_wrapper_with_another_fields_error_is_not_marked(srv):
+    """A newsletter box under a resume dropzone whose "Resume is required" sits in the same wrapper isn't the box's
+    error: the wrapper holds another control, and the words name another field."""
+    body = ('<div class="wrap"><div class="dropzone">Drop your file here</div>'
+            '<input type="text" aria-hidden="true" tabindex="-1" class="dz">'
+            '<span class="error">Resume is required</span>'
+            '<label><input type="checkbox"> Send me the newsletter</label></div>')
+    assert not _invalid_boxes(srv, body)["Send me the newsletter"]
+
+
+def test_a_choices_words_beside_it_are_joined_with_spaces(srv):
+    """<span>Day</span><small>6am - 2pm</small> reads "Day 6am - 2pm", not "Day6am - 2pm"."""
+    body = ('<fieldset><legend>Shift</legend>'
+            '<div><input type="radio" name="s" value="1"><span>Day</span><small>6am - 2pm</small></div>'
+            '<div><input type="radio" name="s" value="2"><span>Night</span><small>10pm - 6am</small></div></fieldset>')
+
+    async def go():
+        page = await srv.browser.page()
+        await page.set_content("<html><body><h1>Form</h1><form>" + body + "</form></body></html>")
+    run(go())
+    group = next(f for f in run(srv.inspect_form())["fields"] if f["kind"] == "radio_group")
+    assert group["options"] == ["Day 6am - 2pm", "Night 10pm - 6am"], group

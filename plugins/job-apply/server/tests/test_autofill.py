@@ -3221,6 +3221,53 @@ def test_an_ordinary_question_may_still_be_remembered(question, kind):
     assert resolve_field(box, person, {"company": at}).value == "Yes"
 
 
+@pytest.mark.parametrize("question", [
+    "Would you like to receive emails about future opportunities at Dutch Bros?", "Would you like to opt-in for SMS?",
+    "Do you consent to receive text messages from Example Fab?", "Sign me up for the newsletter and job alerts"])
+@pytest.mark.parametrize("kind", ["radio_group", "select", "checkbox"])
+def test_a_sign_up_for_emails_texts_or_calls_is_for_one_application_and_never_given_from_memory(question, kind):
+    """Dutch Bros' Phenom opt-in questions (the live check of Dec 16), asked on the card: the person's Yes or No is for
+    that application alone, never remembered, and one remembered before (by an older version) is never given again, at
+    that employer or another: each form asks its own sign-up."""
+    from job_apply.autofill import kept_for_one_application
+
+    assert kept_for_one_application(question, kind)
+    person = Profile({"answers": [_kept(question, "Yes")]})
+    box = f(question, kind, **({"options": ["Yes", "No"]} if kind != "checkbox" else {}))
+    for company in ("Other Fab", "Example Fab"):
+        assert resolve_field(box, person, {"company": company}) is None, company
+
+
+@pytest.mark.parametrize("question", [
+    "Do you have experience with email marketing?", "Years of marketing experience",
+    "Have you worked in telemarketing or cold calls?", "Are you comfortable texting customers?",
+    "Do you have experience handling inbound calls or text messages?", "Preferred contact method",
+    "Did you receive an email invitation to apply?", "Are you able to send and receive emails?",
+    "Would you like to be considered for other positions?",
+    # the second review: read by its shape, never by words found anywhere
+    "How did you hear about us?", "May we contact your current employer?", "Can we contact your references?",
+    "May we contact your previous employers?", "Did you sign up for our careers newsletter before applying?",
+    "Do you have a subscription to LinkedIn Premium?",
+    "Are you willing to receive calls from customers during night shifts?",
+    "Will you get updates to your certification before your start date?",
+    "Would you like to work with our marketing team?", "Do you want to handle customer calls?"])
+def test_an_ordinary_question_naming_emails_texts_or_calls_may_still_be_remembered(question):
+    """The review of 1d9dbf8: experience, ability and preference questions that only name these words are no
+    sign-ups."""
+    from job_apply.autofill import kept_for_one_application
+
+    assert kept_for_one_application(question, "radio_group") == ""
+
+
+@pytest.mark.parametrize("question", ["Stay in touch", "Mobile alerts", "I want to hear about events and news",
+                                      "Can we text you at this number?", "Subscribe to our talent community",
+                                      "Text message consent", "Join our mailing list", "Job alerts"])
+def test_a_bare_sign_up_is_for_one_application_too(question):
+    from job_apply.autofill import kept_for_one_application
+
+    assert kept_for_one_application(question, "checkbox")
+
+
 def test_an_identity_number_remembered_before_is_an_id():
     """The review's fault 4: a Social Security number (or its last four, a passport's or a driver's license's number)
     remembered from a card before this version is an ID: the scrubbers take it out and the Your answers page hides it

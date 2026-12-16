@@ -364,7 +364,15 @@ EXTRACT_JS = r"""
   const optionLabel = (el) => {
     const l = labelEl(el);
     if (l && txt(l)) return txt(l);
-    return clean(el.getAttribute('aria-label') || labelledBy(el) || el.value || txt(el));
+    const named = clean(el.getAttribute('aria-label') || labelledBy(el));
+    if (named) return named;
+    // (a choice whose words are a label beside it that names nothing, Phenom's "<label>Yes</label><input type=radio
+    // value=true>": the words, never the value "true")
+    if (el.type === 'radio' || el.type === 'checkbox') {
+      const beside = besideText(el, true);
+      if (beside && beside.length <= 60) return beside;
+    }
+    return clean(el.value || txt(el));
   };
   // The words beside a check box with no label of its own: the text of its own wrapper, up to the
   // first one that holds another box (UKG Pro's Create Account consent, live, Oct 2026: "By checking
@@ -379,11 +387,12 @@ EXTRACT_JS = r"""
     }
     return '';
   };
-  const besideText = (el) => {
+  const besideText = (el, spaced = false) => {
     for (let n = el.parentElement, d = 0; n && n !== document.body && d < 3; n = n.parentElement, d++) {
       if ([...n.querySelectorAll(CHOICE)].some((x) => x !== el && !el.contains(x))) return '';
       const copy = n.cloneNode(true);
       copy.querySelectorAll('button, [role="button"], input, select, textarea, script, style').forEach((x) => x.remove());
+      if (spaced) copy.querySelectorAll('*').forEach((x) => x.insertAdjacentText('afterend', ' '));  // (<span>Day</span><small>6am</small>)
       const t = clean(copy.textContent);
       if (t) return t.length < 300 ? t : t.slice(0, 297).replace(/\s+\S*$/, '') + '…';
     }
@@ -1183,6 +1192,36 @@ EXTRACT_JS = r"""
       if (visible(el) && !errors.includes(t)) errors.push(t);
     }
   }
+  // A choice question the page marks with a message of its own: an error element in the same wrapper as the question
+  // and no other (Phenom's `<div class="form-field"><label>..</label><fieldset type="radio-group">..</fieldset>
+  // <span class="phw-error-color">Field is required</span></div>`, Dutch Bros' "Would you like to receive emails..."):
+  // read as the box marked invalid, which the desk asks (a page's own error over several boxes is never one's)
+  const OWN_ERROR = '[role="alert"], [aria-live="assertive"], [class*="error" i], [class*="invalid" i], [class*="danger" i]';
+  const MARKER = /^[\s*(]*(?:\*\s*)?(?:required|mandatory)[\s*).:]*$/i;  // (a required mark, never an error message)
+  const FIELD_BOX = 'input:not([type="hidden"]), select, textarea, [role="combobox"], [role="listbox"]';
+  for (const [f, rep] of fieldEls) {
+    if (f.invalid || !['radio_group', 'checkbox_group', 'checkbox'].includes(f.kind)) continue;
+    // (only while nothing's chosen: an answered question with a "* Required" beside it is no error)
+    if (Array.isArray(f.value) ? f.value.length : f.value) continue;
+    const own = f.kind === 'checkbox' ? [rep] : [...document.querySelectorAll('[data-ja-gid-member="' + CSS.escape(f.id) + '"]')];
+    const others = [...fieldEls].filter(([o]) => o !== f).map(([o]) => clean(o.label || '').toLowerCase()).filter((l) => l.length >= 4);
+    let marked = false;
+    for (let n = (f.kind === 'checkbox' ? rep : (rep.closest('fieldset, [role="radiogroup"], [role="group"]') || rep)).parentElement, d = 0;
+         n && d < 3 && n !== document.body && !marked; n = n.parentElement, d++) {
+      // (the wrapper of several boxes, or of any other control: a file input, a dropzone's, is another field's)
+      if (n.tagName === 'FORM' || [...n.querySelectorAll(FIELD_BOX)].some((c) => !own.includes(c))) break;
+      for (const el of n.querySelectorAll(OWN_ERROR)) {
+        if (el.contains(rep) || rep.contains(el) || el.matches('input, select, textarea, button, a, label')) continue;
+        if (el.querySelector('input, select, textarea, button')) continue;
+        const t = txt(el).replace(/[\uE000-\uF8FF]/g, '').trim();
+        if (!t || t.length >= 300 || MARKER.test(t) || !SAYS_WANTED.test(t) || A_NOTE.test(t) || !visible(el)) continue;
+        if (others.some((l) => t.toLowerCase().includes(l))) continue;  // (it names another box)
+        const r = el.getBoundingClientRect();
+        if (r.width > 1 && r.height > 1) { marked = true; break; }
+      }
+    }
+    if (marked) f.invalid = true;
+  }
   // The page's own notices: its alerts, status and live regions, banners, messages and headings, never one inside a list of
   // postings (a "Similar jobs" card's "You have already applied" is that job's, not this one's: the review of note 49).
   // A card of its own, the page's main content in one (Bootstrap's), isn't a list: one beside others like it is
@@ -1335,6 +1374,47 @@ CLICK_CHOICE_JS = r"""
   return el.checked === true || el.getAttribute('aria-checked') === 'true' || pillOn(el);
 }
 """.replace("/*PILL_ON*/", PILL_ON_JS)
+
+# A check box drawn by the site: the real input is visually hidden (no size, clear, or clipped) and a square beside its
+# words in the same label is what the person sees and presses, which turns the page's own model over (Hilton's Oracle
+# legal-disclaimer: Knockout's `click: toggleAccepted`); a press on the hidden input or on the label's words reaches
+# the input alone, and the page puts it back when it draws again. Gives that square (no words of its own, nothing
+# pressable, roughly square, drawn, not inside the words) or null
+# (any plain check box, or none or several to choose from).
+MARK_SQUARE_JS = r"""
+(el) => {
+  if (el.tagName !== 'INPUT' || el.type !== 'checkbox') return null;
+  const r = el.getBoundingClientRect();
+  const cs = getComputedStyle(el);
+  const hidden = r.width < 3 || r.height < 3 || parseFloat(cs.opacity) === 0 || cs.visibility === 'hidden'
+    || cs.clipPath !== 'none' || /rect\(\s*0(px)?[ ,]+0(px)?[ ,]+0(px)?[ ,]+0(px)?\s*\)/.test(cs.clip || '');
+  if (!hidden) return null;
+  const label = (el.labels && el.labels[0]) || el.closest('label');
+  if (!label) return null;
+  const named = /(?:^|[\s_-])(?:check|checkbox|checkmark|tick)(?:[\s_-]|$|__)|__(?:button|box|square|mark)\b/i;
+  // anything else the person could press, or a control of its own: never the square
+  const OTHER = 'a, button, input, select, textarea, [role="button"], [role="link"], [aria-haspopup], [tabindex]';
+  let squares = [...label.querySelectorAll('*')].filter((n) => {
+    if (n === el || n.contains(el) || n.querySelector(OTHER)) return false;
+    // (within the label alone: Oracle's whole page sits in a <main tabindex="-1">, the second review of Dec 16)
+    for (let up = n; up && up !== label; up = up.parentElement) if (up.matches(OTHER)) return false;
+    if ((n.textContent || '').trim()) return false;
+    // (a wordless icon that says what it is for, or presses something of its own, is a tooltip's: never the square)
+    if (!named.test((n.getAttribute('class') || '') + ' ' + (n.id || ''))
+        && (n.hasAttribute('onclick') || n.getAttribute('title') || n.getAttribute('aria-label'))) return false;
+    // (nor a mark inside the words: the required star sits in the span that holds the text itself)
+    for (let up = n.parentElement; up && up !== label; up = up.parentElement) {
+      if ([...up.childNodes].some((c) => c.nodeType === Node.TEXT_NODE && c.textContent.trim())) return false;
+    }
+    const b = n.getBoundingClientRect();
+    if (b.width < 12 || b.height < 12 || b.width > 40 || b.height > 40 || Math.abs(b.width - b.height) > 4) return false;
+    const st = getComputedStyle(n);
+    return st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity) !== 0;
+  });
+  if (squares.length > 1) squares = squares.filter((n) => named.test((n.getAttribute('class') || '') + ' ' + (n.id || '')));
+  return squares.length === 1 ? squares[0] : null;
+}
+"""
 
 # Whether a check box, radio or Oracle pill is on now (the browser's read-back after it presses one)
 CHOICE_ON_JS = r"""

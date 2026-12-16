@@ -1,0 +1,37 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Apply - Example Coffee</title>
+<style>.hide{display:none}.phw-error-color{color:#b00020}</style></head>
+<body>
+<h1 id="h">Great! Let's get started right away.</h1>
+<form id="f" onsubmit="return false">
+<div class="phw-mb-2 form-field"><label class="phw-g-mf-label form-label">First name</label>
+  <input type="text" placeholder="Enter your first name" form-field="firstName"></div>
+<div class="phw-mb-2 form-field"><label class="phw-g-mf-label form-label">Last name</label>
+  <input type="text" placeholder="Enter your last name" form-field="lastName"></div>
+<div class="phw-mb-2 form-field"><label class="phw-g-mf-label form-label">Email address</label>
+  <input type="text" placeholder="Enter your email address" form-field="email"></div>
+<div class="phw-mb-2 form-field"><label class="phw-g-mf-label form-label">Would you like to receive emails about future opportunities at Example Coffee?</label>
+  <fieldset type="radio-group" form-field="email-optin">
+    <div class="row"><label class="phw-g-mf-control-label">Yes</label><input type="radio" value="true" name="email-optin"></div>
+    <div class="row"><label class="phw-g-mf-control-label">No</label><input type="radio" value="false" name="email-optin"></div>
+  </fieldset><span class="phw-error-color hide" id="e1">Field is required </span></div>
+<div class="phw-mb-2 form-field"><label class="phw-g-mf-label form-label">Would you like to opt-in for SMS?</label>
+  <fieldset type="radio-group" form-field="sms-optin">
+    <div class="row"><label class="phw-g-mf-control-label">Yes</label><input type="radio" value="true" name="sms-optin"></div>
+    <div class="row"><label class="phw-g-mf-control-label">No</label><input type="radio" value="false" name="sms-optin"></div>
+  </fieldset><span class="phw-error-color hide" id="e2">Field is required </span></div>
+<button type="submit" id="next" class="phw-btn">Next</button>
+</form>
+<script>
+const val = (n) => { const c = document.querySelector('input[name="' + n + '"]:checked'); return c ? c.value : null; };
+document.getElementById('next').addEventListener('click', () => {
+  const a = val('email-optin'), b = val('sms-optin');
+  document.getElementById('e1').classList.toggle('hide', a !== null);
+  document.getElementById('e2').classList.toggle('hide', b !== null);
+  if (a === null || b === null) return;
+  sessionStorage.setItem('optin', a + ',' + b);
+  document.getElementById('f').innerHTML = '<p>Your answers were saved.</p><button type="button" id="submit">Submit application</button>';
+  document.getElementById('h').textContent = 'Review your application';
+});
+</script>
+</body></html>
