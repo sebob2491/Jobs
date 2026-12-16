@@ -369,7 +369,7 @@ EXTRACT_JS = r"""
     // (a choice whose words are a label beside it that names nothing, Phenom's "<label>Yes</label><input type=radio
     // value=true>": the words, never the value "true")
     if (el.type === 'radio' || el.type === 'checkbox') {
-      const beside = besideText(el);
+      const beside = besideText(el, true);
       if (beside && beside.length <= 60) return beside;
     }
     return clean(el.value || txt(el));
@@ -387,11 +387,12 @@ EXTRACT_JS = r"""
     }
     return '';
   };
-  const besideText = (el) => {
+  const besideText = (el, spaced = false) => {
     for (let n = el.parentElement, d = 0; n && n !== document.body && d < 3; n = n.parentElement, d++) {
       if ([...n.querySelectorAll(CHOICE)].some((x) => x !== el && !el.contains(x))) return '';
       const copy = n.cloneNode(true);
       copy.querySelectorAll('button, [role="button"], input, select, textarea, script, style').forEach((x) => x.remove());
+      if (spaced) copy.querySelectorAll('*').forEach((x) => x.insertAdjacentText('afterend', ' '));  // (<span>Day</span><small>6am</small>)
       const t = clean(copy.textContent);
       if (t) return t.length < 300 ? t : t.slice(0, 297).replace(/\s+\S*$/, '') + '…';
     }
@@ -1196,18 +1197,25 @@ EXTRACT_JS = r"""
   // <span class="phw-error-color">Field is required</span></div>`, Dutch Bros' "Would you like to receive emails..."):
   // read as the box marked invalid, which the desk asks (a page's own error over several boxes is never one's)
   const OWN_ERROR = '[role="alert"], [aria-live="assertive"], [class*="error" i], [class*="invalid" i], [class*="danger" i]';
-  const reps = [...fieldEls.values()];
+  const MARKER = /^[\s*(]*(?:\*\s*)?(?:required|mandatory)[\s*).:]*$/i;  // (a required mark, never an error message)
+  const FIELD_BOX = 'input:not([type="hidden"]), select, textarea, [role="combobox"], [role="listbox"]';
   for (const [f, rep] of fieldEls) {
     if (f.invalid || !['radio_group', 'checkbox_group', 'checkbox'].includes(f.kind)) continue;
+    // (only while nothing's chosen: an answered question with a "* Required" beside it is no error)
+    if (Array.isArray(f.value) ? f.value.length : f.value) continue;
+    const own = f.kind === 'checkbox' ? [rep] : [...document.querySelectorAll('[data-ja-gid-member="' + CSS.escape(f.id) + '"]')];
+    const others = [...fieldEls].filter(([o]) => o !== f).map(([o]) => clean(o.label || '').toLowerCase()).filter((l) => l.length >= 4);
     let marked = false;
     for (let n = (f.kind === 'checkbox' ? rep : (rep.closest('fieldset, [role="radiogroup"], [role="group"]') || rep)).parentElement, d = 0;
          n && d < 3 && n !== document.body && !marked; n = n.parentElement, d++) {
-      if (n.tagName === 'FORM' || reps.some((o) => o !== rep && n.contains(o))) break;  // (the wrapper of several boxes)
+      // (the wrapper of several boxes, or of any other control: a file input, a dropzone's, is another field's)
+      if (n.tagName === 'FORM' || [...n.querySelectorAll(FIELD_BOX)].some((c) => !own.includes(c))) break;
       for (const el of n.querySelectorAll(OWN_ERROR)) {
         if (el.contains(rep) || rep.contains(el) || el.matches('input, select, textarea, button, a, label')) continue;
         if (el.querySelector('input, select, textarea, button')) continue;
-        const t = txt(el).replace(/[\uE000-\uF8FF]/g, '').trim();
-        if (!t || t.length >= 300 || !SAYS_WANTED.test(t) || A_NOTE.test(t) || !visible(el)) continue;
+        const t = txt(el).replace(/[-]/g, '').trim();
+        if (!t || t.length >= 300 || MARKER.test(t) || !SAYS_WANTED.test(t) || A_NOTE.test(t) || !visible(el)) continue;
+        if (others.some((l) => t.toLowerCase().includes(l))) continue;  // (it names another box)
         const r = el.getBoundingClientRect();
         if (r.width > 1 && r.height > 1) { marked = true; break; }
       }
@@ -1370,33 +1378,36 @@ CLICK_CHOICE_JS = r"""
 # A check box drawn by the site: the real input is visually hidden (no size, clear, or clipped) and a square beside its
 # words in the same label is what the person sees and presses, which turns the page's own model over (Hilton's Oracle
 # legal-disclaimer: Knockout's `click: toggleAccepted`); a press on the hidden input or on the label's words reaches
-# the input alone, and the page puts it back when it draws again. Marks that square (no words of its own, no link or
-# button, drawn, named for a check box) with data-ja-square and says so; false for any plain check box.
+# the input alone, and the page puts it back when it draws again. Gives that square (no words of its own, nothing
+# pressable, roughly square, drawn, not inside the words) or null
+# (any plain check box, or none or several to choose from).
 MARK_SQUARE_JS = r"""
 (el) => {
-  if (el.tagName !== 'INPUT' || el.type !== 'checkbox') return false;
-  for (const old of document.querySelectorAll('[data-ja-square]')) old.removeAttribute('data-ja-square');
+  if (el.tagName !== 'INPUT' || el.type !== 'checkbox') return null;
   const r = el.getBoundingClientRect();
   const cs = getComputedStyle(el);
   const hidden = r.width < 3 || r.height < 3 || parseFloat(cs.opacity) === 0 || cs.visibility === 'hidden'
     || cs.clipPath !== 'none' || /rect\(\s*0(px)?[ ,]+0(px)?[ ,]+0(px)?[ ,]+0(px)?\s*\)/.test(cs.clip || '');
-  if (!hidden) return false;
+  if (!hidden) return null;
   const label = (el.labels && el.labels[0]) || el.closest('label');
-  if (!label) return false;
+  if (!label) return null;
   const named = /(?:^|[\s_-])(?:check|checkbox|checkmark|tick)(?:[\s_-]|$|__)|__(?:button|box|square|mark)\b/i;
-  const squares = [...label.querySelectorAll('*')].filter((n) => {
-    if (n === el || n.contains(el)) return false;
-    if (n.closest('a, [role="link"]') || n.querySelector('a, input, button')) return false;
+  // anything else the person could press, or a control of its own: never the square
+  const OTHER = 'a, button, input, select, textarea, [role="button"], [role="link"], [aria-haspopup], [tabindex]';
+  let squares = [...label.querySelectorAll('*')].filter((n) => {
+    if (n === el || n.contains(el) || n.closest(OTHER) || n.querySelector(OTHER)) return false;
     if ((n.textContent || '').trim()) return false;
+    // (nor a mark inside the words: the required star sits in the span that holds the text itself)
+    for (let up = n.parentElement; up && up !== label; up = up.parentElement) {
+      if ([...up.childNodes].some((c) => c.nodeType === Node.TEXT_NODE && c.textContent.trim())) return false;
+    }
     const b = n.getBoundingClientRect();
-    if (b.width < 6 || b.height < 6 || b.width > 80 || b.height > 80) return false;
-    const s = getComputedStyle(n);
-    if (s.visibility === 'hidden' || s.display === 'none' || parseFloat(s.opacity) === 0) return false;
-    return named.test((n.getAttribute('class') || '') + ' ' + (n.id || ''));
+    if (b.width < 12 || b.height < 12 || b.width > 40 || b.height > 40 || Math.abs(b.width - b.height) > 4) return false;
+    const st = getComputedStyle(n);
+    return st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity) !== 0;
   });
-  if (squares.length !== 1) return false;
-  squares[0].setAttribute('data-ja-square', '1');
-  return true;
+  if (squares.length > 1) squares = squares.filter((n) => named.test((n.getAttribute('class') || '') + ' ' + (n.id || '')));
+  return squares.length === 1 ? squares[0] : null;
 }
 """
 

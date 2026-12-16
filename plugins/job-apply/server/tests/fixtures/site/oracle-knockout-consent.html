@@ -6,6 +6,8 @@
 .apply-flow-input-checkbox { display: flex; align-items: flex-start; gap: 12px; }
 .apply-flow-input-checkbox__button { display: inline-block; width: 22px; height: 22px; border: 2px solid #555; flex: none; }
 .apply-flow-input-checkbox__button--checked { background: #06c; }
+.apply-flow-input-checkbox__label--required-star { display: inline-block; width: 10px; height: 16px; }
+.tooltip__button { display: inline-block; width: 16px; height: 16px; padding: 0; }
 </style></head>
 <body>
 <h1>Job application form</h1>
@@ -17,8 +19,10 @@
     <span class="apply-flow-input-checkbox__button" id="sq"></span>
     <span class="apply-flow-input-checkbox__label">I understand and agree that Example Hotels will collect and process my
       personal data as described in <a href="#privacy" id="plink">Applicant Privacy Notice</a>, and I consent to the use
-      of my electronic signature as set forth in the <a href="#esign">Electronic Notice and Consent Policy</a>.</span>
+      of my electronic signature as set forth in the <a href="#esign">Electronic Notice and Consent Policy</a>.
+      <span class="apply-flow-input-checkbox__label--required-star" aria-hidden="true"></span></span>
   </span>
+  <button type="button" class="tooltip__button" aria-label="More information" id="tip"></button>
 </label>
 <button type="button" id="next">NEXT</button>
 </form>
@@ -38,6 +42,7 @@ function render() {
 input.addEventListener('change', () => setTimeout(render, 300));
 sq.addEventListener('click', (e) => { e.preventDefault(); model.accepted = !model.accepted; render(); });
 document.getElementById('plink').addEventListener('click', (e) => { e.preventDefault(); window.linkClicks = (window.linkClicks || 0) + 1; });
+document.getElementById('tip').addEventListener('click', (e) => { e.preventDefault(); window.tipOpened = true; });
 window.model = model;
 </script>
 </body></html>

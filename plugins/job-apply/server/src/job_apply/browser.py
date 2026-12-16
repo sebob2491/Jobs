@@ -2033,14 +2033,14 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         wanted a moment later (the page may draw again and put it back). False when it has none, was already as
         wanted, or the press changed nothing: the caller goes on its other ways."""
         try:
-            if not await loc.evaluate(MARK_SQUARE_JS, timeout=1500):
+            square = (await loc.evaluate_handle(MARK_SQUARE_JS, timeout=1500)).as_element()
+            if square is None:
                 return False
             before = await loc.evaluate(CHOICE_ON_JS, timeout=1500)
             if before == want:
                 return False
-            page = loc.page
-            await page.locator("[data-ja-square]").first.click(timeout=3000)
-            await page.wait_for_timeout(500)
+            await square.click(timeout=3000)
+            await loc.page.wait_for_timeout(500)
             return await loc.evaluate(CHOICE_ON_JS, timeout=1500) == want
         except (PlaywrightError, PlaywrightTimeout):
             return False

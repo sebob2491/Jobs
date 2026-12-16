@@ -21,7 +21,7 @@ from typing import Any, Callable, NamedTuple
 from . import config
 from .ats import ATS_NAMES
 from .config import Profile, expand, question_core
-from .never import EMAILS, FUTURE_ROLES, JOB_NEWS, MAIL, _never_for_them
+from .never import JOB_NEWS, _never_for_them
 
 US_STATES = {
     "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
@@ -3713,17 +3713,38 @@ _BARE_FOLLOW_UP = re.compile(
 _PICKED_KINDS = frozenset({"select", "listbox", "radio_group", "checkbox_group", "checkbox", "radio"})
 
 
-# A question that asks for a sign-up to the employer's mail, texts or calls (Dutch Bros' "Would you like to receive
-# emails about future opportunities?", "Would you like to opt-in for SMS?"): never kept, whoever answers it
-_SIGN_UP_QUESTION = frozenset({"texts or calls", "marketing", "newsletter", "job alerts", JOB_NEWS, "signs up",
-                               "talent community", "being contacted", "other roles", FUTURE_ROLES, EMAILS, MAIL})
+# A question that asks the person to receive, be sent or sign up for the employer's mail, texts or calls (Dutch Bros'
+# "Would you like to receive emails about future opportunities?", "Would you like to opt-in for SMS?", "Stay in
+# touch"): never kept, whoever answers it. Not a question that only names them: experience, ability or a preference
+# ("Do you have experience with email marketing?", "Are you able to send and receive emails?", "Preferred contact
+# method", "Did you receive an email invitation?")
+_SIGN_UP_STRONG = re.compile(
+    r"\bopt[- ]?(?:in|into|me)\b|\bsign(?:ing)? (?:me )?up\b|\bsubscri(?:be|ption)\b|"
+    r"\bstay (?:in touch|connected|informed)\b|"
+    r"\bkeep me (?:posted|informed|updated|in the loop)\b|\bmobile alerts?\b|\bjob alerts?\b|\bbe texted\b|"
+    r"\b(?:can|may|could) we (?:text|call|e-?mail|contact|send)\b|\btalent (?:community|network|pool)\b|"
+    r"\bhear (?:about|from)\b.{0,40}\b(?:events?|news|us|opportunities|updates|offers)\b", re.I)
+_SIGN_UP_WEAK = re.compile(
+    r"\b(?:receiv\w*|be sent|get|send(?:ing)? me|text(?:ing)? (?:me|you)|e-?mail(?:ing)? (?:me|you)|call(?:ing)? "
+    r"(?:me|you)|contact(?:ing)? (?:me|you)|message (?:me|you))\b.{0,60}\b(?:e-?mails?|text messages?|texts?|sms|"
+    r"calls?|messages|newsletters?|marketing|updates|news|notifications?|alerts?|offers|opportunities|promotions?)\b",
+    re.I)
+_NOT_A_SIGN_UP = re.compile(
+    r"\b(?:able to|ability|comfortable|experience|years?|did you|have you|do you have|invitation|skills?|handl\w*|"
+    r"inbound|telemarketing|worked|proficien\w*)\b", re.I)
+
+
+def _asks_sign_up(said: str) -> bool:
+    """Does this question ask the person to receive, be sent or sign up for emails, texts, calls, alerts or a
+    newsletter? (_SIGN_UP_STRONG, _SIGN_UP_WEAK, _NOT_A_SIGN_UP)"""
+    return bool(_SIGN_UP_STRONG.search(said) or _SIGN_UP_WEAK.search(said) and not _NOT_A_SIGN_UP.search(said))
 
 
 def kept_for_one_application(label: Any, kind: Any = "text") -> str:
     """Why an answer given on the desk's card to this question is for its application alone, never remembered and never
     given again from memory (_answer_bank: one remembered before is left in answers.yaml, unused), in a few words for
     the card; "" for any other question. A job's own number (_JOB_NUMBER); a choice asking for a sign-up to
-    emails, texts or calls (_SIGN_UP_QUESTION: a consent each form asks again); a bare follow-up (_BARE_FOLLOW_UP:
+    emails, texts or calls (_asks_sign_up: a consent each form asks again); a bare follow-up (_BARE_FOLLOW_UP:
     "If yes, please explain", "Please specify", "If so, when?"), whose meaning is the question before it, which the
     box doesn't carry; an identity number typed in (_ID_NUMBER: a Social Security number, its last four, a
     passport's, an alien registration number), kept no more than a security question's answer is. A yes or no
@@ -3735,7 +3756,7 @@ def kept_for_one_application(label: Any, kind: Any = "text") -> str:
         return "a follow-up means what the question before it asks, on that form."
     if kind not in _PICKED_KINDS and _ID_NUMBER.search(said):
         return "an identity number is never kept."
-    if kind in _PICKED_KINDS and _never_for_them(said, only=_SIGN_UP_QUESTION):
+    if kind in _PICKED_KINDS and _asks_sign_up(said):
         return "a sign-up for emails, texts or calls is the person's to give on each form."
     return ""
 
