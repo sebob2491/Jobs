@@ -40,8 +40,8 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import (autofill, config, datapack, employers, employment, history, letters, mailbox, outcomes, pay, phone,
-               places, profile_setup, report, same_job, similar, vault, window, workplace)
+from . import (autofill, config, datapack, employers, employment, history, indeed, letters, mailbox, outcomes, pay,
+               phone, places, profile_setup, report, same_job, similar, vault, window, workplace)
 from . import learned as learned_buttons
 from .browser import _cookie_setting
 from .systems import SYSTEMS
@@ -220,6 +220,7 @@ class Desk:
         self._window_codes: dict[str, float] = {}  # one-time codes for the desk's window, each with when it was made
         self.port: int | None = None
         self.listings: list[dict[str, Any]] = []
+        self.indeed = indeed.IndeedBoard()  # (what Claude found on Indeed: never applied to here)
         self.handled_only = False  # the page shows only openings where the desk goes all the way (desk_handled.yaml)
         # the page's filters (the design of Oct 18, Part 7): "Pay at least $__/yr" hides an opening whose pay is listed
         # and below it, and "Posted" one posted more days ago than it; neither hides one that doesn't say (None: off)
@@ -847,6 +848,9 @@ class Desk:
                                      submit=body.get("submit") is True and not self.troubleshoot,
                                      notes=notes)
         return JSONResponse({"queued": queued, "already_applied": refused,
+                             **({"indeed": notes["indeed"],
+                                 "indeed_said": "Openings tagged On Indeed are yours to open and apply to on Indeed: "
+                                                "the desk doesn't fill or send them."} if notes.get("indeed") else {}),
                              **({"not_interested": notes["not_interested"]} if notes.get("not_interested") else {}),
                              **({"ordered": True} if notes.get("ordered") else {})})
 
@@ -1145,6 +1149,7 @@ class Desk:
             self._search_task.add_done_callback(self._left_searches.discard)
         self._search_task = None
         self.listings = []
+        self.indeed.clear()
         self.search.update(status="idle", at=None, auto=False, stopped=None)
         with contextlib.suppress(OSError):
             _recommendations_path().unlink()
@@ -1785,6 +1790,7 @@ class Desk:
         """Every employer's career site searched for the profile's titles and places (`auto`: the page's own search
         of openings 12 hours old, said as such while it runs). Stopped (Stop search), the openings before it stay."""
         self.search.update(status="running", error=None, started=time.time(), auto=auto, stopped=None)
+        self.ask_indeed()  # (Claude looks while the desk searches: the desk's own openings never wait on it)
         searching = self._searches  # (a search started before the openings were cleared keeps none it finds)
         try:
             every = self.troubleshoot  # (as it was when Find jobs was pressed)
@@ -1817,6 +1823,62 @@ class Desk:
         except Exception as e:
             if searching == self._searches:
                 self.search.update(status="failed", error=f"{type(e).__name__}: {str(e)[:300]}")
+
+    def ask_indeed(self) -> None:
+        """Find jobs ran: keep the Indeed request for Claude (indeed.py), if the person's setting is on and the desk is
+        opened from Claude (a desk run on its own can't reach the connector): the titles being looked for and the
+        town, nothing else of the profile. With the setting off, none is kept."""
+        try:
+            on = config.Profile.load().settings.indeed_search and not self.standalone
+        except ValueError:
+            on = False
+        if not on:
+            self.indeed.request = None
+            return
+        area = search_area()
+        titles = [*area["titles"], *area["kind_titles"]] or list(area["default_titles"])
+        self.indeed.ask(titles, area["places"][0] if area["places"] else "")
+
+    def indeed_request(self) -> dict[str, Any] | None:
+        """The request waiting for Claude (indeed_requests), or None: none made, answered, too old or off."""
+        try:
+            if not config.Profile.load().settings.indeed_search:
+                self.indeed.request = None
+        except ValueError:
+            return None
+        pending = self.indeed.pending()
+        return pending.public() if pending else None
+
+    def give_indeed(self, results: Any) -> dict[str, Any]:
+        """What Claude read on Indeed for the request (give_indeed): checked and listed (indeed.IndeedBoard.give), never
+        with the setting off or with no request waiting."""
+        try:
+            prof = config.Profile.load()
+        except ValueError:
+            prof = None
+        if prof is None or not prof.settings.indeed_search:
+            self.indeed.request = None
+            return {"listed": 0, "doubles": 0, "refused": 0,
+                    "said": "Nothing listed: looking on Indeed is off in the desk's Settings, under Job search."}
+        return self.indeed.give(results, self.listings, lambda item: score_listing(item, prof).to_dict())
+
+    def indeed_rows(self, prof: config.Profile, home: Any) -> list[dict[str, Any]]:
+        """The Indeed results as Openings rows: scored as the desk's own are, tagged, with an address to open on Indeed
+        and no job, so nothing selects, queues or sends one (apply refuses them too)."""
+        rows = []
+        for item in self.indeed.items:
+            rows.append({
+                "url": item["url"], "title": item["title"], "company": item["company"],
+                "location": item.get("location"), "posted": item.get("posted"),
+                "posted_days": days_since(str(item.get("posted") or "")),
+                "pay": pay_of(item, None), "ats": "indeed", "system": system_of(item, None),
+                "workplace": None, "job_types": job_types_of(item, None),
+                "miles": places.away(home, item.get("location")) if home else None,
+                "fit": item["fit"], "notes": [], "job_id": None, "status": None, "desk_saved": False, "run": None,
+                "handled": False, "also_on": [], "saved_at": self.indeed.at, "new": False, "not_interested": None,
+                "indeed": True, "indeed_tag": indeed.TAG,
+            })
+        return rows
 
     def preflight(self, urls: list[str]) -> list[str]:
         """What will stop these jobs, said before Apply sends them off (the review of Oct 15: a batch of 30 found it
@@ -1926,6 +1988,10 @@ class Desk:
         t = self.srv.tracker()
         left_out: list[str] = []
         ids = [int(j) for j in job_ids]
+        theirs = {i["url"]: i["title"] for i in self.indeed.items}  # (Indeed's: the person's to apply on)
+        if notes is not None and any(str(u) in theirs for u in urls):
+            notes["indeed"] = [theirs[str(u)] for u in urls if str(u) in theirs]
+        urls = [u for u in urls if str(u) not in theirs]
         rows = self._row_jobs() if any(self._listing(str(url)) is not None for url in urls) else {}
         for url in urls:
             if not re.match(r"(?i)^(https?|file)://", str(url)) or config.own_file(str(url)):
@@ -2514,6 +2580,7 @@ class Desk:
                      for j in t.sent_jobs()]
         for url, said in same_job.group_openings(rows, kinds, sent_jobs, _local_day()).items():
             by_url[url]["same_job"] = said
+        rows.extend(self.indeed_rows(prof, home))  # (after the rest: nothing above treats one as a job)
         others = []
         for jid, run in runs.items():
             if jid not in seen:
@@ -2554,6 +2621,7 @@ class Desk:
                          "follow_up_days": settings.follow_up_days,
                          "learn_from_responses": settings.learn_from_responses,
                          "data_updates": settings.data_updates, "quiet_browser": settings.quiet_browser,
+                         "indeed_search": settings.indeed_search,
                          # (the Settings page's switches and choices kept in the profile, as written there: Version D)
                          "accept_notices": settings.accept_notices, "accept_cookies": settings.accept_cookies,
                          "email_codes": settings.email_codes, "email_tracking": settings.email_tracking,
@@ -2592,6 +2660,7 @@ class Desk:
             "data_pack": self.datapack.state(),
             "answers_problem": config.answers_problem(),
             "search": self.search,
+            "indeed": {"waiting": self.indeed.waiting(), "listed": len(self.indeed.items), "at": self.indeed.at},
             # the person's last look at the openings, and the one before this visit (New is what came after that)
             "seen": {"since": self.seen_since, "last": self.last_seen},
             "listings": rows,
@@ -2887,11 +2956,12 @@ _UNREAD = object()  # (a profile.yaml that doesn't read just now)
 # The profile's settings the Settings page changes (POST /api/profile/settings: Version D's table), and no other: never
 # auto_submit_ats, headless or jobs_at_once, nor the phone alerts' two (their own route, /api/phone/settings)
 PROFILE_SETTINGS = ("submit_mode", "manage_accounts", "accept_notices", "accept_cookies", "learn_from_responses",
-                    "data_updates", "quiet_browser", "email_codes", "email_tracking", "follow_up_days", "desk_window",
+                    "data_updates", "quiet_browser", "indeed_search", "email_codes", "email_tracking", "follow_up_days",
+                    "desk_window",
                     "browser_channel",
                     "cover_letter_model", "phone_alerts_server")
 _SWITCHES = ("manage_accounts", "accept_notices", "accept_cookies", "learn_from_responses", "data_updates",
-             "quiet_browser",
+             "quiet_browser", "indeed_search",
              "email_codes", "email_tracking")
 # a model's name as the page's box takes it: 1 to 80 of letters, digits and . _ : [ ] -
 _MODEL_BOX = re.compile(r"[A-Za-z0-9._:\[\]-]{1,80}")

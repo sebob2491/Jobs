@@ -1550,6 +1550,50 @@ async def give_mail(job_id: int, messages: list[dict[str, Any]]) -> dict[str, An
 
 
 @tool()
+async def indeed_requests() -> dict[str, Any]:
+    """The Job Desk's request to look on Indeed (settings.indeed_search on; the desk skill's "Looking on Indeed"),
+    or none. Use it after Find jobs, and when the user asks to look on Indeed, only while the Indeed connector's tools
+    (search_jobs, get_job_details) are available. For each of its `searches` run ONE Indeed search_jobs with that
+    `title` in that `where`, and nothing else of the user's: no name, email, phone, resume or address. Read only the
+    search results (and a job's details if a result lacks something); never apply, save, message or change anything
+    on Indeed, and never get around a refusal or limit of Indeed's: a search that is refused or fails ends that
+    title's search. Then hand every result to give_indeed(results). The desk checks them before listing: they are
+    the user's to open and apply to on Indeed themselves. The request is dropped after 15 minutes unanswered."""
+    from . import desk
+
+    d = desk._desk
+    if d is None:
+        return {"request": None, "why": "The Job Desk isn't open: open it with open_job_desk()."}
+    ask = d.indeed_request()
+    if ask is None:
+        return {"request": None, "why": "No Indeed request is waiting (Find jobs makes one while looking on Indeed is "
+                                        "on in Settings, Job search)."}
+    return {"request": ask,
+            "note": ("One Indeed search per title in `searches`, with that title and place. Hand back each result as "
+                     "{title, company, location, url, pay?, posted?, job_type?} with give_indeed(results). Never "
+                     "apply, save or message on Indeed; never send anything of the user's but these titles and "
+                     "the town.")}
+
+
+@tool()
+async def give_indeed(results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Hand the Job Desk what indeed_requests()'s searches found on Indeed: a list (at most 100) of {title, company,
+    location, url, pay?, posted?, job_type?}, each as the search result gave it (`url` its to.indeed.com or
+    indeed.com link, `pay` its pay words, `posted` its date, `job_type` its type). Nothing else of a result is read.
+    The desk checks every one (an https address on Indeed's own hosts, short plain text), leaves out ones already
+    listed from the employer's own site, scores the rest as its own openings and lists them under Openings tagged
+    On Indeed, for the user to open and apply to on Indeed themselves: the desk never fills or sends them. Answers
+    how many were listed, left out as doubles, or refused, in `said`. Works once for a waiting request: with none
+    waiting (or looking on Indeed off), nothing is listed."""
+    from . import desk
+
+    d = desk._desk
+    if d is None:
+        raise ValueError("The Job Desk isn't open, so no Indeed request is waiting.")
+    return d.give_indeed(results)
+
+
+@tool()
 async def desk_history(days: int = 7, recent: int = 20) -> dict[str, Any]:
     """How the Job Desk's last `days` days went (its "This week" window), from the line it
     writes in ~/.job-apply/runs.jsonl each time it's done with a job for now (the desk
