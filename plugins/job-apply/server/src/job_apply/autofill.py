@@ -3713,31 +3713,30 @@ _BARE_FOLLOW_UP = re.compile(
 _PICKED_KINDS = frozenset({"select", "listbox", "radio_group", "checkbox_group", "checkbox", "radio"})
 
 
-# A question that asks the person to receive, be sent or sign up for the employer's mail, texts or calls (Dutch Bros'
-# "Would you like to receive emails about future opportunities?", "Would you like to opt-in for SMS?", "Stay in
-# touch"): never kept, whoever answers it. Not a question that only names them: experience, ability or a preference
-# ("Do you have experience with email marketing?", "Are you able to send and receive emails?", "Preferred contact
-# method", "Did you receive an email invitation?")
-_SIGN_UP_STRONG = re.compile(
-    r"\bopt[- ]?(?:in|into|me)\b|\bsign(?:ing)? (?:me )?up\b|\bsubscri(?:be|ption)\b|"
-    r"\bstay (?:in touch|connected|informed)\b|"
-    r"\bkeep me (?:posted|informed|updated|in the loop)\b|\bmobile alerts?\b|\bjob alerts?\b|\bbe texted\b|"
-    r"\b(?:can|may|could) we (?:text|call|e-?mail|contact|send)\b|\btalent (?:community|network|pool)\b|"
-    r"\bhear (?:about|from)\b.{0,40}\b(?:events?|news|us|opportunities|updates|offers)\b", re.I)
-_SIGN_UP_WEAK = re.compile(
-    r"\b(?:receiv\w*|be sent|get|send(?:ing)? me|text(?:ing)? (?:me|you)|e-?mail(?:ing)? (?:me|you)|call(?:ing)? "
-    r"(?:me|you)|contact(?:ing)? (?:me|you)|message (?:me|you))\b.{0,60}\b(?:e-?mails?|text messages?|texts?|sms|"
-    r"calls?|messages|newsletters?|marketing|updates|news|notifications?|alerts?|offers|opportunities|promotions?)\b",
-    re.I)
-_NOT_A_SIGN_UP = re.compile(
-    r"\b(?:able to|ability|comfortable|experience|years?|did you|have you|do you have|invitation|skills?|handl\w*|"
-    r"inbound|telemarketing|worked|proficien\w*)\b", re.I)
+# A question that asks the person whether they want the employer's mail, texts, calls or alerts (Dutch Bros' "Would
+# you like to receive emails about future opportunities?", "Would you like to opt-in for SMS?"): never kept, whoever
+# answers it. Read by its shape, from its first words (the second review of Dec 16: words found anywhere stopped the
+# kept answers to "How did you hear about us?" and "May we contact your current employer?"): an offer put to the
+# person ("Would you like", "Do you want", "I agree", "Sign me up"), to receive or join, something sent; or a short
+# label that is only the sign-up's name ("Job alerts", "Stay in touch"). Never a question that only names such things.
+_SIGN_UP_OFFER = re.compile(
+    r"^(?:would you like|do you (?:want|wish|consent|agree)|i (?:would like|want|wish|agree|consent))\b.{0,60}?"
+    r"\b(?:receiv\w*|get|be sent|be notified|hear|join|subscrib\w*|opt ?in|sign(?:ed)? up|be added|be contacted)\b"
+    r".{0,80}?\b(?:e ?mails?|texts?|sms|messages?|calls?|newsletters?|alerts?|updates|communications?|"
+    r"opportunit\w*|talent (?:community|network|pool)|mailing list|marketing|offers|news)\b|"
+    r"^(?:please )?(?:sign me up|subscribe me|opt me in|keep me (?:informed|updated|posted))\b|"
+    r"^(?:can|may|could) we (?:text|call|e ?mail|message) you\b")
+_SIGN_UP_NAME = re.compile(
+    r"(?:stay in touch|(?:mobile|job|text|sms|e ?mail) alerts?|(?:text message|sms|marketing) (?:consent|opt ?in)|"
+    r"(?:join|subscribe to) (?:our|the) (?:mailing list|newsletter|job alerts?|talent (?:community|network|pool))|"
+    r"newsletter(?: sign ?up)?)")
 
 
 def _asks_sign_up(said: str) -> bool:
-    """Does this question ask the person to receive, be sent or sign up for emails, texts, calls, alerts or a
-    newsletter? (_SIGN_UP_STRONG, _SIGN_UP_WEAK, _NOT_A_SIGN_UP)"""
-    return bool(_SIGN_UP_STRONG.search(said) or _SIGN_UP_WEAK.search(said) and not _NOT_A_SIGN_UP.search(said))
+    """Does this question ask the person whether they want emails, texts, calls, alerts or a newsletter sent to them
+    (_SIGN_UP_OFFER, from its first words), or is it only such a sign-up's name (_SIGN_UP_NAME, the whole label)?"""
+    words = norm(said)
+    return bool(_SIGN_UP_OFFER.search(words) or _SIGN_UP_NAME.fullmatch(words))
 
 
 def kept_for_one_application(label: Any, kind: Any = "text") -> str:

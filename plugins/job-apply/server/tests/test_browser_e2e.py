@@ -2779,6 +2779,18 @@ def test_the_square_is_found_on_hiltons_real_label_beside_its_required_star(srv)
     assert _marked_square(srv, _HILTON_LABEL.replace("@@EXTRA@@", "")) == "apply-flow-input-checkbox__button"
 
 
+def test_the_square_is_found_where_the_whole_page_sits_in_a_focusable_main(srv):
+    """The second review of Dec 16: Oracle's page is one <main id="main" tabindex="-1">, and "inside something
+    focusable" was read up the whole page, so no square was ever found on the live page. Read within the label alone.
+    A wordless icon in the label that says what it is for, or presses something of its own, is still never taken."""
+    inside = f'<main id="main" tabindex="-1"><div>{_HILTON_LABEL.replace("@@EXTRA@@", "")}</div></main>'
+    assert _marked_square(srv, inside) == "apply-flow-input-checkbox__button"
+    icon = '<span class="ico tip" onclick="window.tipped = 1"></span>'
+    only = _HILTON_LABEL.replace('<span class="apply-flow-input-checkbox__button"></span>', "")
+    assert _marked_square(srv, only.replace("@@EXTRA@@", icon)) is None
+    assert _marked_square(srv, only.replace("@@EXTRA@@", '<span class="tip" title="More information"></span>')) is None
+
+
 @pytest.mark.parametrize("extra", ['<button type="button" class="tip" aria-label="More information"></button>',
                                    '<span role="button" class="tip" tabindex="0"></span>',
                                    '<span class="tip" aria-haspopup="dialog"></span>'])

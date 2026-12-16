@@ -1213,7 +1213,7 @@ EXTRACT_JS = r"""
       for (const el of n.querySelectorAll(OWN_ERROR)) {
         if (el.contains(rep) || rep.contains(el) || el.matches('input, select, textarea, button, a, label')) continue;
         if (el.querySelector('input, select, textarea, button')) continue;
-        const t = txt(el).replace(/[-]/g, '').trim();
+        const t = txt(el).replace(/[\uE000-\uF8FF]/g, '').trim();
         if (!t || t.length >= 300 || MARKER.test(t) || !SAYS_WANTED.test(t) || A_NOTE.test(t) || !visible(el)) continue;
         if (others.some((l) => t.toLowerCase().includes(l))) continue;  // (it names another box)
         const r = el.getBoundingClientRect();
@@ -1395,8 +1395,13 @@ MARK_SQUARE_JS = r"""
   // anything else the person could press, or a control of its own: never the square
   const OTHER = 'a, button, input, select, textarea, [role="button"], [role="link"], [aria-haspopup], [tabindex]';
   let squares = [...label.querySelectorAll('*')].filter((n) => {
-    if (n === el || n.contains(el) || n.closest(OTHER) || n.querySelector(OTHER)) return false;
+    if (n === el || n.contains(el) || n.querySelector(OTHER)) return false;
+    // (within the label alone: Oracle's whole page sits in a <main tabindex="-1">, the second review of Dec 16)
+    for (let up = n; up && up !== label; up = up.parentElement) if (up.matches(OTHER)) return false;
     if ((n.textContent || '').trim()) return false;
+    // (a wordless icon that says what it is for, or presses something of its own, is a tooltip's: never the square)
+    if (!named.test((n.getAttribute('class') || '') + ' ' + (n.id || ''))
+        && (n.hasAttribute('onclick') || n.getAttribute('title') || n.getAttribute('aria-label'))) return false;
     // (nor a mark inside the words: the required star sits in the span that holds the text itself)
     for (let up = n.parentElement; up && up !== label; up = up.parentElement) {
       if ([...up.childNodes].some((c) => c.nodeType === Node.TEXT_NODE && c.textContent.trim())) return false;
