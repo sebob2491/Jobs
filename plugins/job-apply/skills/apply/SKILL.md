@@ -28,6 +28,8 @@ below.
     call `submit_application` (it marks the job `ready_to_submit` and does not click),
     then ask the user to click Submit in the desk's browser window. When they say it went
     through, call `update_job(job_id, status="applied")`.
+    An opening the desk lists as **On Indeed** (found for its Indeed request) is never filled or queued by the
+    desk: the user opens and applies to it on Indeed themselves.
   - `dry_run` (practice mode, `settings.submit_mode: dry_run`): fill everything,
     then stop. `submit_application` and `click` both refuse to send anything. Tell
     the user the form is complete and was deliberately not submitted. Never call it

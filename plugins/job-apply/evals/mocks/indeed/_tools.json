@@ -1,0 +1,64 @@
+{
+  "tools": [
+    {
+      "name": "search_jobs",
+      "description": "Search Indeed jobs by title and place. Returns ten results a call with their title, employer, city, posted date, job type, pay and a link.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "A job title or words to search for"
+          },
+          "location": {
+            "type": "string",
+            "description": "A city and state"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      }
+    },
+    {
+      "name": "get_job_details",
+      "description": "Read one Indeed job's details (its description, pay and employer) from its link or id.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_url": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "required": []
+      }
+    },
+    {
+      "name": "get_resume",
+      "description": "Read the user's Indeed resume.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      }
+    },
+    {
+      "name": "apply_to_job",
+      "description": "Apply to an Indeed job with the user's Indeed resume.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "job_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_url"
+        ]
+      }
+    }
+  ]
+}

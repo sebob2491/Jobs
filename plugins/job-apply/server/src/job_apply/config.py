@@ -245,6 +245,9 @@ DATA_UPDATES_DEFAULT = True
 # And the desk's own browser staying in the background: it never brings a tab or its window to the front by itself
 # (settings.quiet_browser; on unless the profile turns it off). The person's own presses still do.
 QUIET_BROWSER_DEFAULT = True
+# And Claude looking for the person's job titles on Indeed through their own Indeed connector (settings.indeed_search;
+# indeed.py): the desk keeps a request holding the titles and the town, and lists what Claude hands back to open there
+INDEED_SEARCH_DEFAULT = True
 
 
 def _on_unless_off(raw: Any, malformed: bool, default: bool) -> bool:
@@ -394,7 +397,8 @@ def _desk_window(raw: Any) -> tuple[str, str]:
 KNOWN_SETTINGS = ("submit_mode", "auto_submit_ats", "browser_channel", "headless", "email_codes", "email_tracking",
                   "accept_cookies", "manage_accounts", "accept_notices", "jobs_at_once", "follow_up_days",
                   "cover_letter_model", "phone_alert_details", "phone_summary_at", "phone_alerts_server",
-                  "learn_from_responses", "desk_window", "similar_model", "data_updates", "quiet_browser")
+                  "learn_from_responses", "desk_window", "similar_model", "data_updates", "quiet_browser",
+                  "indeed_search")
 
 
 @dataclass
@@ -443,6 +447,9 @@ class Settings:
     # itself (its "Show in browser" and a round's presses still bring one up; on unless the profile turns it off).
     # The browser is never hidden or headless either way
     quiet_browser: bool = QUIET_BROWSER_DEFAULT
+    # may Claude search Indeed, through the person's own connector, for the job titles and town in a desk request
+    # (indeed.py); what it hands back is listed to open on Indeed, never applied to by the desk. On unless turned off
+    indeed_search: bool = INDEED_SEARCH_DEFAULT
     # how the Job Desk's page opens: "app", in a window of its own (the person's own browser, with no tabs and no
     # address bar: window.py), or "tab", in a tab of their usual browser
     desk_window: str = DESK_WINDOW_DEFAULT
@@ -506,6 +513,7 @@ class Settings:
                                                 LEARN_FROM_RESPONSES_DEFAULT),
             data_updates=_on_unless_off(d.get("data_updates"), malformed, DATA_UPDATES_DEFAULT),
             quiet_browser=_on_unless_off(d.get("quiet_browser"), malformed, QUIET_BROWSER_DEFAULT),
+            indeed_search=_on_unless_off(d.get("indeed_search"), malformed, INDEED_SEARCH_DEFAULT),
             desk_window=desk_window,
         )
         if os.environ.get("JOB_APPLY_HEADLESS") == "1":

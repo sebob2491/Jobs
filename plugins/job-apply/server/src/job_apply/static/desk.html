@@ -1033,6 +1033,7 @@ body.stopped > :not(#stopped) { display: none; }
               </div>
               </div></details>
             <label class="sw-label" title="Only the employers where, in the plugin's live check, the desk took a test applicant all the way to the application's review page. Bot checks, CAPTCHAs and steps it can't do yet are elsewhere."><input type="checkbox" class="switch" id="handled-only">Only where the desk goes all the way</label>
+            <label class="sw-label" id="show-indeed-label" hidden title="Shows or hides the openings Claude found on Indeed (tagged On Indeed). They are yours to open and apply to on Indeed."><input type="checkbox" class="switch" id="show-indeed" checked>Show Indeed openings</label>
           </div>
           <!-- a line for each switch that's on (renderSwitchHint), and what to do with the Status picked (renderStops) -->
           <div class="switch-hint" id="switch-hint" hidden></div>
@@ -1163,6 +1164,11 @@ body.stopped > :not(#stopped) { display: none; }
                 <div><p class="t" id="auto-search-name">Search by itself every 12 hours</p>
                   <p class="s" id="auto-search-said">The desk searches again when the openings are over 12 hours old. Never while the queue is paused.</p></div>
                 <input type="checkbox" class="switch" id="auto-search" aria-labelledby="auto-search-name" aria-describedby="auto-search-said">
+              </div>
+              <div class="setrow" id="set-indeed-row">
+                <div><p class="t" id="set-indeed-name">Also look on Indeed</p>
+                  <p class="s" id="set-indeed-said">Claude searches Indeed for your job titles and town; you open and apply to those on Indeed yourself. Needs the desk to be opened from Claude.</p></div>
+                <input type="checkbox" class="switch" id="set-indeed" data-setting="indeed_search" aria-labelledby="set-indeed-name" aria-describedby="set-indeed-said">
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-learn-name">Learn from what worked</p>
@@ -2432,6 +2438,8 @@ async function applyTicked(urls, auto) {
   if (out.ordered) toast(`Queued ${out.queued.length}, the ones likely to go all the way first.`);
   if ((out.already_applied || []).length) alert("Already applied or skipped, so not queued: " + out.already_applied.join(", ")
     + ". Undo on a skipped job puts it back.");
+  if ((out.indeed || []).length) alert((out.indeed_said || "Openings tagged On Indeed are yours to open and apply to on Indeed.")
+    + " Not queued: " + out.indeed.join(", ") + ".");
   if ((out.not_interested || []).length) alert("You said you're not interested, so not queued: "
     + out.not_interested.join(", ") + ". Undo on it (under Not interested) brings it back.");
 }
@@ -2643,7 +2651,7 @@ function renderRows() {
   const everyOne = all.filter((r) => !r.not_interested);
   const unwanted = all.filter((r) => r.not_interested && typed(r));
   if (filter === "unwanted" && !all.some((r) => r.not_interested)) filter = "recommended";  // (none left: back)
-  renderTabs({recommended: recommended.filter(shown).length, all: everyOne.filter(shown).length, unwanted: unwanted.length});
+  renderTabs({recommended: recommended.filter(shown).filter((r) => !r.indeed).length, all: everyOne.filter(shown).length, unwanted: unwanted.length});
   const listed = filter === "unwanted" ? unwanted : filter === "all" ? everyOne : recommended;
   renderStops((filter === "unwanted" ? recommended : listed).filter(shown));
   const rows = filter === "unwanted" ? unwanted : sorted(listed.filter(shown).filter(inStop));
@@ -2662,14 +2670,14 @@ function renderRows() {
       ...(maybeDegree(fit) ? [`<span class="chip" title="Read from the posting's text, not a labelled Education line: the degree chip never hides this job for it">${esc(maybeDegree(fit))}</span>`] : []),
       ...(noSponsorship(fit) ? [`<span class="chip" title="The posting says so in plain words, and your profile says you need sponsorship.">won't sponsor a work visa</span>`] : []),
     ].join("");
-    const checked = selected.has(r.url) && !done ? "checked" : "";
+    const checked = selected.has(r.url) && !done && !r.indeed ? "checked" : "";
     // skipped (here or before the desk restarted): Undo puts it back
     const undo = r.job_id != null && (r.status === "skipped" || (r.run && r.run.status === "skipped"))
       ? `<button class="link" data-job="${r.job_id}" data-job-act="unskip" title="Put this job back where it was before you skipped it">Undo</button>` : "";
     // Not interested: on an opening the desk hasn't a card for (begun or skipped there: Skip job is for those) and that
     // isn't sent in; hidden, it has Undo
     const ni = unwanted ? `<button class="btn sm" data-ni-undo="${esc(r.url)}" title="Show this opening again">Undo</button>`
-      : !r.run && !SENT.has(r.status) ? `<button class="btn ghost icon sm ni" data-ni="${esc(r.url)}" title="Not interested" aria-label="Not interested: ${esc(r.title)}"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>` : "";
+      : r.indeed ? "" : !r.run && !SENT.has(r.status) ? `<button class="btn ghost icon sm ni" data-ni="${esc(r.url)}" title="Not interested" aria-label="Not interested: ${esc(r.title)}"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>` : "";
     // the same posting saved from a job board too: one row, applied for on the employer's site; the board's link here
     const also = (r.also_on || []).map((a) => link(a.url, `Also on ${esc(a.site)}`, "also")).join(" · ");
     // how the score adds up (recommend.py's own parts, which sum to it): on the score's tooltip, and under the tags
@@ -2692,10 +2700,13 @@ function renderRows() {
     // that mean nothing to most people (a score with nothing to open says it at once)
     const sysName = (r.system && r.system.name) || "";
     const system = sysName || r.handled ? `<div class="sys-line">${sysName ? `Applies on ${esc(sysName)}` : ""}${r.handled ? `<span class="chip handled" title="In the plugin's live check, the desk took a test applicant at this employer all the way to the review page."><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Goes all the way</span>` : ""}</div>` : "";
-    const pill = statusPill(r) || (isNew(r) ? `<span class="pill new chip">New</span>` : "");
+    // an opening Claude found on Indeed: tagged, opened on Indeed by the person, never ticked, queued or sent by the desk
+    const onIndeed = r.indeed ? `<span class="pill chip indeed-tag" title="Found on Indeed by Claude. You open it and apply on Indeed yourself: the desk never fills or sends it.">${esc(r.indeed_tag || "On Indeed")}</span>` : "";
+    const pill = r.indeed ? onIndeed : statusPill(r) || (isNew(r) ? `<span class="pill new chip">New</span>` : "");
+    const openOn = r.indeed ? link(r.url, "Open on Indeed", "btn sm indeed-open") : "";
     const rowClass = ["row", DONE.has(r.status) || unwanted ? "done" : "", checked ? "sel" : ""].filter(Boolean).join(" ");
     return {key: r.url, html: `<li class="${rowClass}" role="row">
-      <div class="c-pick" role="cell"><input type="checkbox" data-pick="${esc(r.url)}" ${checked} ${done ? "disabled" : ""} aria-label="Select ${esc(r.title)}"></div>
+      <div class="c-pick" role="cell"><input type="checkbox" data-pick="${esc(r.url)}" ${checked} ${done || r.indeed ? "disabled" : ""} aria-label="Select ${esc(r.title)}"></div>
       <div class="c-fit" role="cell">${score}</div>
       <div class="c-job" role="cell">${link(r.url, esc(r.title), "title")}
         <div class="meta">${[esc(r.company), r.location ? `<span title="${esc(r.location)}">${esc(places(r.location))}</span>` : "",
@@ -2705,7 +2716,7 @@ function renderRows() {
         ${also ? `<div class="meta also-on" title="The same posting, saved from a job board too. It's applied for on the employer's site.">${also}</div>` : ""}${sum}${partsOpen.has(r.url) || !(parts.length || reasons.length) ? system : ""}</div>
       <div class="c-pay" role="cell">${payText(r)}</div>
       <div class="c-posted" role="cell">${postedText(r)}</div>
-      <div class="state" role="cell">${pill}${undo}${ni}</div></li>`};
+      <div class="state" role="cell">${pill}${openOn}${undo}${ni}</div></li>`};
   });
   if (!entries.length) {
     const msg = query.trim() && (filter === "unwanted" ? all.some((r) => r.not_interested)
@@ -5482,6 +5493,12 @@ function renderSettingsRows() {
   }
   const packDay = (state.data_pack || {}).date;  // (the lists in use: a pack's date, or the ones that came with this version)
   $("set-data-status").textContent = packDay ? `Lists updated ${dayWords(packDay)}.` : "Using the lists that came with this version.";
+  const anyIndeed = (state.listings || []).some((r) => r.indeed);
+  $("show-indeed-label").hidden = !anyIndeed;
+  $("show-indeed").checked = showIndeed;
+  $("set-indeed-said").textContent = "Claude searches Indeed for your job titles and town; you open and apply to those on Indeed yourself. "
+    + (state.standalone ? "Looking on Indeed needs the desk to be opened from Claude: this desk was opened on its own." : "Needs the desk to be opened from Claude.")
+    + ((state.indeed || {}).why ? ` ${state.indeed.why}` : "");
   $("set-email-tracking-row").hidden = !!state.standalone;  // (only Claude reads the person's email: C7)
   // Email codes: whether the app password is saved (never what it is: the box is never drawn from the state), Test it
   // only with one saved, and Claude's Gmail only inside Claude
@@ -5541,7 +5558,7 @@ function toRecommend() {
   const picked = new Set((state.listings || []).filter((r) => r.run || (selected.has(r.url) && selectable(r.url)))
     .map(employerOf));
   const rank = (r) => (r.fit || {}).rank ?? (r.fit || {}).score ?? 0;  // (the order what worked before gives)
-  const wanted = (r) => (s.troubleshoot || r.fit && r.fit.recommended) && !DONE.has(r.status) && !r.run && selectable(r.url)
+  const wanted = (r) => !r.indeed && (s.troubleshoot || r.fit && r.fit.recommended) && !DONE.has(r.status) && !r.run && selectable(r.url)
     && (s.handled_only ? r.handled : s.troubleshoot ? !r.handled : true);
   // the same job at several places of one employer: the nearest that would be ticked, and none where one of them is
   // ticked (and shown: nothing hidden counts), tried, under way or finished already (that job has its one, as an
@@ -5578,7 +5595,7 @@ function selectRecommended() {
 
 function selectable(url) {
   const r = (state.listings || []).find((x) => x.url === url);
-  return !!r && shown(r) && inStop(r) && !DONE.has(r.status) && !(r.run && UNDER_WAY.has(r.run.status)) && !r.not_interested;
+  return !!r && !r.indeed && shown(r) && inStop(r) && !DONE.has(r.status) && !(r.run && UNDER_WAY.has(r.run.status)) && !r.not_interested;
 }
 
 // What "Only where the desk goes all the way" leaves showing: those employers' openings, and what the person has
@@ -5587,7 +5604,9 @@ function selectable(url) {
 // The filter row's "Pay at least" and "Posted" hide only an opening that says it's below or older: one whose pay isn't
 // listed, or whose site gives no date, always stays (as does what the person already had to do with). And the top
 // bar's search box hides each one whose title and company together don't hold every word typed, whatever the case
-const shown = (r) => typed(r) && filtered(r);
+let showIndeed = true;  // (the filter row's "Show Indeed openings", kept in this browser)
+try { showIndeed = localStorage.getItem("desk-show-indeed") !== "no"; } catch (e) {}
+const shown = (r) => typed(r) && filtered(r) && (!r.indeed || showIndeed);
 let query = "";  // what's typed in the search box (kept in memory only: a reload empties it)
 function typed(r) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
@@ -6343,6 +6362,12 @@ document.addEventListener("change", (e) => {
     t.value = pay ? pay.toLocaleString("en-US") : "";
     renderRows();
     act(() => api("/api/settings", {min_pay: pay}));
+  }
+  if (t.id === "show-indeed") {  // (this browser's filter: nothing is sent)
+    showIndeed = t.checked;
+    try { localStorage.setItem("desk-show-indeed", showIndeed ? "yes" : "no"); } catch (e) {}
+    renderRows();
+    return;
   }
   if (t.id === "handled-only") {
     // what the switch hides isn't applied to unseen
