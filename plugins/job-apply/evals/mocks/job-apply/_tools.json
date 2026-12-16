@@ -364,6 +364,27 @@
    }
   },
   {
+   "name": "give_indeed",
+   "description": "Hand the Job Desk what indeed_requests()'s searches found on Indeed: a list (at most 100) of {title, company,\nlocation, url, pay?, posted?, job_type?}, each as the search result gave it (`url` its to.indeed.com or\nindeed.com link, `pay` its pay words, `posted` its date, `job_type` its type). Nothing else of a result is read.\nThe desk checks every one (an https address on Indeed's own hosts, short plain text), leaves out ones already\nlisted from the employer's own site, scores the rest as its own openings and lists them under Openings tagged\nOn Indeed, for the user to open and apply to on Indeed themselves: the desk never fills or sends them. Answers\nhow many were listed, left out as doubles, or refused, in `said`. Works once for a waiting request: with none\nwaiting (or looking on Indeed off), nothing is listed.",
+   "inputSchema": {
+    "properties": {
+     "results": {
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Results",
+      "type": "array"
+     }
+    },
+    "required": [
+     "results"
+    ],
+    "type": "object",
+    "title": "give_indeedArguments"
+   }
+  },
+  {
    "name": "give_mail",
    "description": "Hand the Job Desk the Gmail messages read for one of mail_requests()'s requests: the\nnewest one to three (at most 10) its query found after the request's `after_time`, each as\nget_thread gives it in messageFormat PLAIN_TEXT: its `sender`, its `date`, its `subject`\nand its `plaintext_body` (no HTML needed: the links in the plain text do). The desk reads\nthem with the checks it makes of its own inbox (only that job's senders, since its wait\nbegan; a link only when it goes back to that job's site; a code another job used is never\nused again), then types the code into that job's own tab itself or opens the link there,\nand says what happened in `said`, never the code. Never type the code yourself. An empty\nlist means none has come yet: the request stays, and comes up again a little later.",
    "inputSchema": {
@@ -387,6 +408,15 @@
     ],
     "type": "object",
     "title": "give_mailArguments"
+   }
+  },
+  {
+   "name": "indeed_requests",
+   "description": "The Job Desk's request to look on Indeed (settings.indeed_search on; the desk skill's \"Looking on Indeed\"),\nor none. Use it after Find jobs, and when the user asks to look on Indeed, only while the Indeed connector's tools\n(search_jobs, get_job_details) are available. For each of its `searches` run ONE Indeed search_jobs with that\n`title` in that `where`, and nothing else of the user's: no name, email, phone, resume or address. Read only the\nsearch results (and a job's details if a result lacks something); never apply, save, message or change anything\non Indeed, and never get around a refusal or limit of Indeed's: a search that is refused or fails ends that\ntitle's search. Then hand every result to give_indeed(results). The desk checks them before listing: they are\nthe user's to open and apply to on Indeed themselves. The request is dropped after 15 minutes unanswered.",
+   "inputSchema": {
+    "properties": {},
+    "type": "object",
+    "title": "indeed_requestsArguments"
    }
   },
   {

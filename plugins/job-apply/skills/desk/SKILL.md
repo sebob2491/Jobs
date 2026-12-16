@@ -374,7 +374,8 @@ Use the desk's own words when you talk about it, and keep to them when you chang
 4. Jobs from Indeed or LinkedIn (via the `find-jobs` skill) that are saved with
    `add_job` or `ingest_job` appear in the desk's list too, ranked the same way. The
    user can also paste job links into the box above the list. The desk reads each
-   posting (LinkedIn and Indeed in a background browser tab) and ticks it for Apply.
+   posting (LinkedIn and Indeed in a background browser tab) and ticks it for Apply. Indeed
+   openings you find for the desk's own request are different: see **Looking on Indeed** below.
 5. The desk keeps running while Claude Code is open. Without Claude, the user can run
    `uv run --project <plugin>/server job-apply-desk` (the path is `plugin_root` in
    `setup_status`).
@@ -383,6 +384,29 @@ Use the desk's own words when you talk about it, and keep to them when you chang
    skill), then call `whats_new()`: the openings first saved since its last call (or
    `since="2026-10-17"`, `"12h"`), best score first, with a `summary` to show as it is. It
    never searches by itself. With the user's go-ahead, this can be a scheduled task.
+
+## Looking on Indeed
+
+With `settings.indeed_search` on (the default; **Also look on Indeed**, Settings, Job search), pressing Find jobs makes
+the desk keep an Indeed request: the user's job titles (at most 8) and their town. Only when the desk is open (its
+tools answer) and the Indeed connector's tools (`search_jobs`, `get_job_details`) are available:
+
+1. After Find jobs (and whenever the user asks you to look on Indeed), call `indeed_requests()`. With `request`
+   null, stop: nothing is asked of you.
+2. Run one Indeed `search_jobs` for each of the request's `searches`, with that title and that place, and nothing
+   else of the user's: never their name, email, phone, resume or address. Read only the search results (and a
+   job's details when a result lacks something). Never apply, save, message or change anything on Indeed, never
+   call `get_resume`, and never get around a refusal or limit of Indeed's: a search that is refused or fails ends
+   that title's search.
+3. Call `give_indeed(results)` once with every result as `{title, company, location, url, pay, posted, job_type}`
+   as the search gave it (`url` its `to.indeed.com` link). The desk checks each one (an https address on Indeed's
+   own hosts, short plain text, no doubles of the employers' own openings) and lists the rest under Openings,
+   tagged **On Indeed**, each with an **Open on Indeed** button. Tell the user in a line how many were listed
+   (`said`).
+4. Indeed openings are the user's to open and apply to on Indeed themselves: they are never ticked by **Select
+   recommended**, never queued by **Apply**, and the desk never fills or submits one. Don't add them with
+   `add_job` unless the user asks. A desk opened on its own can't reach the connector, and a request not answered in
+   15 minutes is dropped: neither is a problem to fix.
 
 ## Emailed codes through Gmail
 

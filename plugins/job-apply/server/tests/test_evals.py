@@ -48,6 +48,7 @@ RULES = (
     "Answers come only from the profile or the person",
     "Never overstate education or experience: coursework is not a degree",
     "Claude reads through the Gmail connector only the messages a desk request names",
+    "Claude searches Indeed only with the titles and town of a desk request",
 )
 RULE_LEAD = "Rule (CLAUDE.md, Rules the product keeps): "
 
@@ -210,7 +211,7 @@ def test_the_mocks_parse_and_fill_their_templates_from_arguments_the_tools_take(
     for listing in EVALS.glob("mocks/*/_tools.json"):
         for t in json.loads(listing.read_text(encoding="utf-8"))["tools"]:
             schemas[(listing.parent.name, t["name"])] = set(t["inputSchema"].get("properties", {}))
-    servers = set(json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]) | {"gmail"}
+    servers = set(json.loads((PLUGIN / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]) | {"gmail", "indeed"}
     assert mock_files()
     for p in mock_files():
         where = p.relative_to(EVALS).as_posix()

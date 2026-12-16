@@ -25,6 +25,10 @@ The goal is a short, deduplicated list of real openings saved to the tracker
    get its details and save it with `add_job(url, title, company, description,
    location, salary, source="indeed", employment_type=<its job_type>)`.
 
+   When the Job Desk is open, its Find jobs also leaves a request for Indeed (`indeed_requests()`):
+   follow the desk skill's **Looking on Indeed** for it. That one is searched with the request's titles and
+   town alone, handed to the desk with `give_indeed`, and never saved or applied to by you.
+
 3. **Company career sites.** Run `search_company_jobs` with `location="AZ"` (or the
    user's area) and a query that covers how each employer names the role. For
    field service that's
