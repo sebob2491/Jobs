@@ -2720,3 +2720,27 @@ def test_phenom_blocks_with_no_heading_are_counted_by_their_remove_buttons(srv):
     assert (edu["before"], edu["clicks"], edu["after"]) == (0, 1, 1), edu
     again = run(srv.add_entries("work"))
     assert again["clicks"] == 0, again
+
+
+def test_a_check_box_drawn_as_a_square_with_its_input_hidden_keeps_the_answer(srv):
+    """Hilton's Oracle consent (Knockout): the real input is hidden, the visible square turns the page's model over,
+    and a press on the input or the label's words is drawn back a moment later ("the site didn't keep your answer,
+    and emptied the box again", the Dec 16 live check). The person's Yes goes in on the square and stays; a link in
+    the words is never pressed."""
+    run(srv.browser.goto(fixture_url("site/oracle-knockout-consent.html")))
+    box = next(f for f in run(srv.inspect_form())["fields"] if f["kind"] == "checkbox")
+    assert box["value"] is False and box["required"]
+    out = run(srv.fill_form([{"id": box["id"], "value": "Yes"}]))
+    assert out["ok"], out
+
+    async def state():
+        await (await srv.browser.page()).wait_for_timeout(900)  # (long enough for the page to draw it back)
+        page = await srv.browser.page()
+        return await page.evaluate("[window.model.accepted, document.getElementById('legal-disclaimer-checkbox')"
+                                   ".checked, window.linkClicks || 0]")
+    assert run(state()) == [True, True, 0]
+    now = next(f for f in run(srv.inspect_form())["fields"] if f["kind"] == "checkbox")
+    assert now["value"] is True
+    # and a No unticks it the same way
+    assert run(srv.fill_form([{"id": now["id"], "value": False}]))["ok"]
+    assert run(state()) == [False, False, 0]

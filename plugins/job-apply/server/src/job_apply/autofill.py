@@ -21,7 +21,7 @@ from typing import Any, Callable, NamedTuple
 from . import config
 from .ats import ATS_NAMES
 from .config import Profile, expand, question_core
-from .never import JOB_NEWS, _never_for_them
+from .never import EMAILS, FUTURE_ROLES, JOB_NEWS, MAIL, _never_for_them
 
 US_STATES = {
     "AL": "Alabama", "AK": "Alaska", "AZ": "Arizona", "AR": "Arkansas", "CA": "California",
@@ -3713,14 +3713,21 @@ _BARE_FOLLOW_UP = re.compile(
 _PICKED_KINDS = frozenset({"select", "listbox", "radio_group", "checkbox_group", "checkbox", "radio"})
 
 
+# A question that asks for a sign-up to the employer's mail, texts or calls (Dutch Bros' "Would you like to receive
+# emails about future opportunities?", "Would you like to opt-in for SMS?"): never kept, whoever answers it
+_SIGN_UP_QUESTION = frozenset({"texts or calls", "marketing", "newsletter", "job alerts", JOB_NEWS, "signs up",
+                               "talent community", "being contacted", "other roles", FUTURE_ROLES, EMAILS, MAIL})
+
+
 def kept_for_one_application(label: Any, kind: Any = "text") -> str:
     """Why an answer given on the desk's card to this question is for its application alone, never remembered and never
     given again from memory (_answer_bank: one remembered before is left in answers.yaml, unused), in a few words for
-    the card; "" for any other question. A job's own number (_JOB_NUMBER); a bare follow-up (_BARE_FOLLOW_UP: "If yes,
-    please explain", "Please specify", "If so, when?"), whose meaning is the question before it, which the box doesn't
-    carry; an identity number typed in (_ID_NUMBER: a Social Security number, its last four, a passport's, an alien
-    registration number), kept no more than a security question's answer is. A yes or no about having one, picked from
-    a list, is a question like any other."""
+    the card; "" for any other question. A job's own number (_JOB_NUMBER); a choice asking for a sign-up to
+    emails, texts or calls (_SIGN_UP_QUESTION: a consent each form asks again); a bare follow-up (_BARE_FOLLOW_UP:
+    "If yes, please explain", "Please specify", "If so, when?"), whose meaning is the question before it, which the
+    box doesn't carry; an identity number typed in (_ID_NUMBER: a Social Security number, its last four, a
+    passport's, an alien registration number), kept no more than a security question's answer is. A yes or no
+    about having one, picked from a list, is a question like any other."""
     said = _bare_question(str(label or ""))
     if _JOB_NUMBER.search(said):
         return "a job's number is that job's alone."
@@ -3728,6 +3735,8 @@ def kept_for_one_application(label: Any, kind: Any = "text") -> str:
         return "a follow-up means what the question before it asks, on that form."
     if kind not in _PICKED_KINDS and _ID_NUMBER.search(said):
         return "an identity number is never kept."
+    if kind in _PICKED_KINDS and _never_for_them(said, only=_SIGN_UP_QUESTION):
+        return "a sign-up for emails, texts or calls is the person's to give on each form."
     return ""
 
 

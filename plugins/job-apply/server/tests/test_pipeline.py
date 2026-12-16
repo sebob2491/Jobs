@@ -20355,3 +20355,87 @@ def test_a_step_whose_next_is_drawn_late_is_waited_for_with_a_progress_bar_on_sh
     r = run(go())
     assert r.status == "ready", (r.status, r.need, r.reason, r.log)
     assert posts == ["https://careers.acme-fab.example/step2"], posts
+
+
+def _phenom_optin(srv, monkeypatch, answers=None):
+    """The Phenom opt-in step (fixture phenom-optin.html): Next, the page's own "Field is required" under each emails
+    and texts question, and what the person's card answered. Gives the run as it stopped, its questions, and what the
+    page saved (sessionStorage 'optin', 'emails,texts', or None)."""
+    from job_apply.desk import Desk
+
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    monkeypatch.setattr(pipeline, "STEP_SAVE_WAIT", 1)
+    job = srv.add_job(url=fixture_url("site/phenom-optin.html"), title="Barista", company="Example Coffee")["job"]
+    desk = Desk(srv)
+    applier = desk.applier
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            first = (r.status, r.need, r.code, list(r.questions or []), list(r.log),
+                     await r.page.evaluate("() => [...document.querySelectorAll('input:checked')].length"))
+            if answers is not None and r.need == "questions":
+                desk.answer(job["id"], [{"label": q["label"], "value": answers[i], "remember": False}
+                                        for i, q in enumerate(r.questions)])
+                await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r, first, await r.page.evaluate("() => sessionStorage.getItem('optin')")
+        finally:
+            await applier.stop()
+
+    return run(go())
+
+
+def test_an_optin_question_the_page_marks_required_after_next_is_asked_on_the_card_never_answered(srv, monkeypatch):
+    """Dutch Bros' Phenom step (the live check of Dec 16): after Next the page says "Field is required" under "Would you
+    like to receive emails about future opportunities?" and the SMS question, and the desk stopped on a vague "The
+    page didn't move on". Each is a question for the person with its own choices, Yes and No, and nothing is ticked by
+    the desk (a newsletter, texts: never by itself, Yes or No)."""
+    r, (status, need, code, questions, log, ticked), saved = _phenom_optin(srv, monkeypatch)
+    assert (status, need, code) == ("needs_you", "questions", "questions"), (status, need, code, r.reason, log)
+    labels = {q["label"]: q for q in questions}
+    emails = next(q for k, q in labels.items() if "receive emails" in k)
+    sms = next(q for k, q in labels.items() if "SMS" in k)
+    assert emails["options"] == ["Yes", "No"] and sms["options"] == ["Yes", "No"], questions
+    assert ticked == 0 and saved is None, (ticked, saved)
+
+
+@pytest.mark.parametrize("given, saved", [(["No", "No"], "false,false"), (["Yes", "No"], "true,false")])
+def test_the_persons_answer_to_an_optin_question_is_filled_and_the_step_goes_on(srv, monkeypatch, given, saved):
+    """Their No goes in and Next is pressed; a Yes given by the person is filled too (their choice,
+    never the desk's)."""
+    r, _, got = _phenom_optin(srv, monkeypatch, answers=given)
+    assert got == saved, (got, r.status, r.reason, r.log)
+
+
+def test_an_answer_to_an_optin_question_is_never_remembered_even_when_asked_to(srv, monkeypatch):
+    """A Yes or a No to "receive emails about future opportunities" or to texts is the person's for that application
+    alone, whatever the card's "remember" says (a consent to marketing, texts or calls is never kept or reused)."""
+    from job_apply.desk import Desk
+
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    monkeypatch.setattr(pipeline, "STEP_SAVE_WAIT", 1)
+    job = srv.add_job(url=fixture_url("site/phenom-optin.html"), title="Barista", company="Example Coffee")["job"]
+    desk = Desk(srv)
+    applier = desk.applier
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            note = desk.answer(job["id"], [{"label": q["label"], "value": "No", "remember": True}
+                                           for q in r.questions])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r, note, await r.page.evaluate("() => sessionStorage.getItem('optin')")
+        finally:
+            await applier.stop()
+
+    r, note, saved = run(go())
+    assert saved == "false,false", (saved, r.status, r.reason, r.log)
+    kept = config.answers_path().read_text(encoding="utf-8") if config.answers_path().exists() else ""
+    assert "opportunities" not in kept and "SMS" not in kept, kept
+    assert "used for this application only" in (note or ""), note

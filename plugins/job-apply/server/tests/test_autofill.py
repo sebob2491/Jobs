@@ -3221,6 +3221,23 @@ def test_an_ordinary_question_may_still_be_remembered(question, kind):
     assert resolve_field(box, person, {"company": at}).value == "Yes"
 
 
+@pytest.mark.parametrize("question", [
+    "Would you like to receive emails about future opportunities at Dutch Bros?", "Would you like to opt-in for SMS?",
+    "Do you consent to receive text messages from Example Fab?", "Sign me up for the newsletter and job alerts"])
+@pytest.mark.parametrize("kind", ["radio_group", "select", "checkbox"])
+def test_a_sign_up_for_emails_texts_or_calls_is_for_one_application_and_never_given_from_memory(question, kind):
+    """Dutch Bros' Phenom opt-in questions (the live check of Dec 16), asked on the card: the person's Yes or No is for
+    that application alone, never remembered, and one remembered before (by an older version) is never given again, at
+    that employer or another: each form asks its own sign-up."""
+    from job_apply.autofill import kept_for_one_application
+
+    assert kept_for_one_application(question, kind)
+    person = Profile({"answers": [_kept(question, "Yes")]})
+    box = f(question, kind, **({"options": ["Yes", "No"]} if kind != "checkbox" else {}))
+    for company in ("Other Fab", "Example Fab"):
+        assert resolve_field(box, person, {"company": company}) is None, company
+
+
 def test_an_identity_number_remembered_before_is_an_id():
     """The review's fault 4: a Social Security number (or its last four, a passport's or a driver's license's number)
     remembered from a card before this version is an ID: the scrubbers take it out and the Your answers page hides it

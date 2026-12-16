@@ -1,0 +1,43 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Job application form</title>
+<style>
+.input-row__hidden-control { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.input-row { display: block; position: relative; }
+.apply-flow-input-checkbox { display: flex; align-items: flex-start; gap: 12px; }
+.apply-flow-input-checkbox__button { display: inline-block; width: 22px; height: 22px; border: 2px solid #555; flex: none; }
+.apply-flow-input-checkbox__button--checked { background: #06c; }
+</style></head>
+<body>
+<h1>Job application form</h1>
+<form id="f" onsubmit="return false">
+<label for="em">Email Address *</label> <input id="em" type="email" required>
+<label class="input-row legal-disclaimer-container" for="legal-disclaimer-checkbox">
+  <input type="checkbox" class="input-row__hidden-control" id="legal-disclaimer-checkbox" required>
+  <span class="apply-flow-input-checkbox" id="legal-disclaimer-checkbox-label">
+    <span class="apply-flow-input-checkbox__button" id="sq"></span>
+    <span class="apply-flow-input-checkbox__label">I understand and agree that Example Hotels will collect and process my
+      personal data as described in <a href="#privacy" id="plink">Applicant Privacy Notice</a>, and I consent to the use
+      of my electronic signature as set forth in the <a href="#esign">Electronic Notice and Consent Policy</a>.</span>
+  </span>
+</label>
+<button type="button" id="next">NEXT</button>
+</form>
+<script>
+// A Knockout-like component: the visible square's own click is what turns the model over (and, as Knockout's click
+// binding does, stops the label from also pressing the input); the input is drawn from the model, and a press that
+// reaches the input alone (its own, or the label's words) is drawn back from the model a moment later
+const model = { accepted: false };
+const input = document.getElementById('legal-disclaimer-checkbox');
+const sq = document.getElementById('sq');
+window.trace = [];
+function render() {
+  input.checked = model.accepted;
+  sq.classList.toggle('apply-flow-input-checkbox__button--checked', model.accepted);
+  window.trace.push(model.accepted);
+}
+input.addEventListener('change', () => setTimeout(render, 300));
+sq.addEventListener('click', (e) => { e.preventDefault(); model.accepted = !model.accepted; render(); });
+document.getElementById('plink').addEventListener('click', (e) => { e.preventDefault(); window.linkClicks = (window.linkClicks || 0) + 1; });
+window.model = model;
+</script>
+</body></html>

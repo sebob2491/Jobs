@@ -43,8 +43,8 @@ from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin
 from .browser_uploads import UploadsMixin
 from .formjs import (CHALLENGE_JS, CHOICE_ON_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
-                     LOST_BOXES_JS, NOTICE_OVER_JS, PEEK_JS, QUIET_JS, TOUCH_MARK_JS, TOUCHED_JS, TWIN_TICKED_JS,
-                     VISIBLE_TEXT_JS, WORKDAY_PROMPT_JS)
+                     LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, QUIET_JS, TOUCH_MARK_JS, TOUCHED_JS,
+                     TWIN_TICKED_JS, VISIBLE_TEXT_JS, WORKDAY_PROMPT_JS)
 
 SUBMIT_RE = re.compile(r"\bsubmit\b|send (my )?application|finish (my )?application|complete (my )?application", re.I)
 # A form's own submit button with one of these labels is the final step too ("Apply", "Send").
@@ -2028,12 +2028,34 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         await loc.evaluate("el => el.blur()")
         return "filled"
 
+    async def _press_square(self, loc: Locator, want: bool) -> bool:
+        """Press the visible square of a check box drawn by the site (MARK_SQUARE_JS) and say whether the box is as
+        wanted a moment later (the page may draw again and put it back). False when it has none, was already as
+        wanted, or the press changed nothing: the caller goes on its other ways."""
+        try:
+            if not await loc.evaluate(MARK_SQUARE_JS, timeout=1500):
+                return False
+            before = await loc.evaluate(CHOICE_ON_JS, timeout=1500)
+            if before == want:
+                return False
+            page = loc.page
+            await page.locator("[data-ja-square]").first.click(timeout=3000)
+            await page.wait_for_timeout(500)
+            return await loc.evaluate(CHOICE_ON_JS, timeout=1500) == want
+        except (PlaywrightError, PlaywrightTimeout):
+            return False
+
     async def _set_checked(self, loc: Locator, want: bool) -> None:
         # (an Oracle pill is a plain button: never pressed when it is already as wanted, for a press would unchoose it)
         with contextlib.suppress(PlaywrightError, PlaywrightTimeout):
             if await loc.evaluate("el => el.classList.contains('cx-select-pill-section')", timeout=1500) \
                     and await loc.evaluate(CHOICE_ON_JS, timeout=1500) == want:
                 return
+        # a check box the site draws as a square beside the words, its real input hidden: the person's press is on the
+        # square (Hilton's Oracle consent: a press on the hidden input reached the input alone, which the page put back
+        # when it drew again). Only when it isn't as wanted, and the old way only when the press changed nothing
+        if await self._press_square(loc, want):
+            return
         try:
             await loc.set_checked(want, timeout=3000)
             return
