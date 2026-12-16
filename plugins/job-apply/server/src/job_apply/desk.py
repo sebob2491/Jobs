@@ -2640,6 +2640,7 @@ class Desk:
                          "learn_from_responses": settings.learn_from_responses,
                          "data_updates": settings.data_updates, "quiet_browser": settings.quiet_browser,
                          "indeed_search": settings.indeed_search,
+                         "decline_sign_ups": settings.decline_sign_ups,
                          # (the Settings page's switches and choices kept in the profile, as written there: Version D)
                          "accept_notices": settings.accept_notices, "accept_cookies": settings.accept_cookies,
                          "email_codes": settings.email_codes, "email_tracking": settings.email_tracking,
@@ -2814,6 +2815,21 @@ class Desk:
         else:
             line("accept_notices", "Agree to required notices and statements for me", "off",
                  "Notices, terms and attestations are yours: the desk stops for you at each one.", where)
+        where = applying + "Say No to marketing emails and texts when a site insists on an answer"
+        name = "Say No to marketing emails and texts when a site insists on an answer"
+        if unread:
+            line("decline_sign_ups", name, fix, "Sign-up questions wait for you until it's fixed.", where)
+        elif s.decline_sign_ups:
+            line("decline_sign_ups", name, "on",
+                 "When a site won't go on until you answer whether you want marketing, a newsletter, job alerts, a "
+                 "talent community or word of future openings, and its choices are one plain Yes and one plain No, "
+                 "the desk picks No and logs it on the job's card. Never Yes, never a ticked box, never over an "
+                 "answer you gave, never a question about your application, interviews, offer or documents, and never "
+                 "one that asks whether to stop the mail (where a No would keep it). "
+                 "Practice mode does it too: it gives nothing away.", where)
+        else:
+            line("decline_sign_ups", name, "off",
+                 "A sign-up question a site insists on is yours: the desk asks you on the job's card.", where)
         where = applying + "Make my accounts"
         if accounts is None:
             line("manage_accounts", "Make accounts", unknown, busy, where)
@@ -2975,12 +2991,11 @@ _UNREAD = object()  # (a profile.yaml that doesn't read just now)
 # The profile's settings the Settings page changes (POST /api/profile/settings: Version D's table), and no other: never
 # auto_submit_ats, headless or jobs_at_once, nor the phone alerts' two (their own route, /api/phone/settings)
 PROFILE_SETTINGS = ("submit_mode", "manage_accounts", "accept_notices", "accept_cookies", "learn_from_responses",
-                    "data_updates", "quiet_browser", "indeed_search", "email_codes", "email_tracking", "follow_up_days",
-                    "desk_window",
-                    "browser_channel",
+                    "data_updates", "quiet_browser", "indeed_search", "decline_sign_ups", "email_codes",
+                    "email_tracking", "follow_up_days", "desk_window", "browser_channel",
                     "cover_letter_model", "phone_alerts_server")
 _SWITCHES = ("manage_accounts", "accept_notices", "accept_cookies", "learn_from_responses", "data_updates",
-             "quiet_browser", "indeed_search",
+             "quiet_browser", "indeed_search", "decline_sign_ups",
              "email_codes", "email_tracking")
 # a model's name as the page's box takes it: 1 to 80 of letters, digits and . _ : [ ] -
 _MODEL_BOX = re.compile(r"[A-Za-z0-9._:\[\]-]{1,80}")

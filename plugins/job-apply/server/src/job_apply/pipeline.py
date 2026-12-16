@@ -46,7 +46,8 @@ from . import learned as learned_buttons
 from .search import every_employer
 from .tracker import city_key, title_key
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board, shared_system
-from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, clean_label, documents_asked, documents_named, entry_list_unloaded,
+from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_label, documents_asked, documents_named,
+                       entry_list_unloaded,
                        _CHOICE_KINDS, is_empty_value, kept_documents, norm, phone_digits,
                        profile_entries, resolve_field, unset_choice, polarity, tailored_document,
                        works_there_now)
@@ -10554,6 +10555,8 @@ def _went_in(run: Run, filled: list[dict[str, Any]], *pages: dict[str, Any],
         if kind == "answer" and (str(box.get("kind") or "") in _CHOSEN or said in {
                 o for o in box.get("options") or [] if isinstance(o, str)}):
             kind = "choice"  # (one of a list's own choices: nothing typed, and no report keeps it out: _report_hidden)
+        if rule == SIGN_UP_DECLINED and kind != "file":
+            said += " (the desk's choice)"  # (a No the desk said for them, the site wouldn't go on without an answer)
         named = _box_said(box)
         if kind == "file":  # (said as the document it is: an upload's own words can be "Accepted file format: .pdf")
             named["label"] = _DOCUMENTS.get(rule) or _document_said(rule).capitalize() or named["label"]

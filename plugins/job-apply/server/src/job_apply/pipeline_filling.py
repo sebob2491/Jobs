@@ -9,8 +9,8 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from . import config
-from .autofill import (classes_only, clean_label, degree_kinds_listed, degree_not_listed, entry_of, is_empty_value,
-                       no_choice_for_no_degree, norm, site_default, typed_id, unset_choice)
+from .autofill import (SIGN_UP_DECLINED, classes_only, clean_label, degree_kinds_listed, degree_not_listed, entry_of,
+                       is_empty_value, no_choice_for_no_degree, norm, site_default, typed_id, unset_choice)
 from .browser import final_text
 
 if TYPE_CHECKING:
@@ -251,9 +251,26 @@ class FillingMixin:
     async def _profile_fill(self, run: Run, **how: Any) -> dict[str, Any]:
         """The profile's answers into the job's page (srv.autofill, with `how`: redo, refresh, keep), and the profile's
         other documents it uploaded said in the job's log (_said_uploads): every fill of the desk's comes here."""
-        result = await self.srv.autofill(job_id=run.job_id, **how)
+        # (the desk's own No to a sign-up never goes over what the person answered for this application, nor into a
+        # question already put to them on its card: autofill's `answered`)
+        asked = {pipeline.question_key(str(q.get("label") or "")) for q in run.questions or [] if isinstance(q, dict)}
+        answered = {*run.once, *run.asked_once, *run.asked_once.values(), *asked} - {""}
+        result = await self.srv.autofill(job_id=run.job_id, answered=sorted(answered), **how)
         self._said_uploads(run, result)
+        self._said_declined(run, result)
         return result
+
+    def _said_declined(self, run: Run, result: dict[str, Any]) -> None:
+        """The No the desk said for the person to a sign-up a site wouldn't go on without an answer to
+        (settings.decline_sign_ups: autofill.SIGN_UP_DECLINED), each said once in the job's log with its question."""
+        for f in result.get("filled") or []:
+            if f.get("from") != SIGN_UP_DECLINED:
+                continue
+            asked = pipeline._box_said({"label": f.get("label") or ""})["label"]
+            line = (f"said {pipeline._short(str(f.get('value') or 'No'))} to \u201c{asked}\u201d for you "
+                    "(the site wouldn't go on without an answer)")
+            if line not in run.log:
+                self._log(run, line)
 
     def _said_uploads(self, run: Run, result: dict[str, Any]) -> None:
         """The profile's other documents a fill uploaded (its transcripts, reference list or certificates: autofill's

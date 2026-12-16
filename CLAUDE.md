@@ -324,6 +324,15 @@ this file says otherwise, it wins.
   talent community, marketing, texts or automated calls, nor a legal waiver (arbitration, a jury
   trial), and cookie banners keep their own rule. Any other dialog over the form stops the desk
   for the person.
+- **Saying No to a sign-up:** with `settings.decline_sign_ups` (on unless the person turns it off; the owner's call,
+  Dec 16) the desk answers No, never Yes, to a question a site won't go on without that offers marketing, a newsletter,
+  job alerts, a talent community or word of future openings, and nothing else: never one about this application, its
+  interviews, offer, documents or electronic delivery, nor how the employer reaches the person about it; never one
+  turned round, where a No keeps the mail coming ("opt out", "stop receiving"); never one with
+  terms, a notice, a waiver or a second question in it; never under another person's section; only where the choices
+  are one plain Yes and one plain No and nothing is chosen yet; never by ticking a box; never over the person's own
+  answer. It logs each on the job's card and never remembers it. This is the one answer the desk gives that is neither
+  the profile's nor the person's; with the setting off it asks. (`autofill.declinable_sign_up`, `plain_refusal`)
 - **Accounts:** with `settings.manage_accounts` (on unless the person turns it off, as the owner
   chose; setup tells each person; never in practice mode, except the live check's test identity)
   the desk creates an account with that system's saved password, ticking only the site's terms

@@ -20357,16 +20357,21 @@ def test_a_step_whose_next_is_drawn_late_is_waited_for_with_a_progress_bar_on_sh
     assert posts == ["https://careers.acme-fab.example/step2"], posts
 
 
-def _phenom_optin(srv, monkeypatch, answers=None):
-    """The Phenom opt-in step (fixture phenom-optin.html): Next, the page's own "Field is required" under each emails
-    and texts question, and what the person's card answered. Gives the run as it stopped, its questions, and what the
-    page saved (sessionStorage 'optin', 'emails,texts', or None)."""
+def _phenom_optin(srv, monkeypatch, answers=None, job_apply_home=None, query="", seed=None, **settings):
+    """The Phenom opt-in step (fixture phenom-optin.html, `query` its variant): Next, the page's own "Field is required"
+    under each emails and texts question, and what the person's card answered. `settings` are the profile's (the card's
+    tests set decline_sign_ups: false, as the desk then asks). Gives the run as it stopped, what it came to first
+    (status, need, code, questions, log, and how many boxes were ticked), and what the page saved
+    (sessionStorage 'optin', 'emails,texts', or None)."""
     from job_apply.desk import Desk
 
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
     monkeypatch.setattr(pipeline, "STEP_SAVE_WAIT", 1)
-    job = srv.add_job(url=fixture_url("site/phenom-optin.html"), title="Barista", company="Example Coffee")["job"]
+    if settings:
+        notice_settings(job_apply_home, **settings)
+    job = srv.add_job(url=fixture_url("site/phenom-optin.html") + query, title="Barista",
+                      company="Example Coffee")["job"]
     desk = Desk(srv)
     applier = desk.applier
 
@@ -20374,6 +20379,7 @@ def _phenom_optin(srv, monkeypatch, answers=None):
         applier.start()
         try:
             r = applier.enqueue(job["id"])
+            r.once.update(seed or {})  # (answers the person gave for this application before it began: run.once)
             await until(lambda: r.status not in ("queued", "running"), about=state(r))
             first = (r.status, r.need, r.code, list(r.questions or []), list(r.log),
                      await r.page.evaluate("() => [...document.querySelectorAll('input:checked')].length"))
@@ -20388,12 +20394,14 @@ def _phenom_optin(srv, monkeypatch, answers=None):
     return run(go())
 
 
-def test_an_optin_question_the_page_marks_required_after_next_is_asked_on_the_card_never_answered(srv, monkeypatch):
+def test_an_optin_question_the_page_marks_required_after_next_is_asked_on_the_card_with_the_setting_off(
+        srv, monkeypatch, job_apply_home):
     """Dutch Bros' Phenom step (the live check of Dec 16): after Next the page says "Field is required" under "Would you
     like to receive emails about future opportunities?" and the SMS question, and the desk stopped on a vague "The
     page didn't move on". Each is a question for the person with its own choices, Yes and No, and nothing is ticked by
-    the desk (a newsletter, texts: never by itself, Yes or No)."""
-    r, (status, need, code, questions, log, ticked), saved = _phenom_optin(srv, monkeypatch)
+    the desk (with settings.decline_sign_ups off: the person's to answer, Yes or No)."""
+    r, (status, need, code, questions, log, ticked), saved = _phenom_optin(
+        srv, monkeypatch, job_apply_home=job_apply_home, decline_sign_ups=False)
     assert (status, need, code) == ("needs_you", "questions", "questions"), (status, need, code, r.reason, log)
     labels = {q["label"]: q for q in questions}
     emails = next(q for k, q in labels.items() if "receive emails" in k)
@@ -20403,14 +20411,15 @@ def test_an_optin_question_the_page_marks_required_after_next_is_asked_on_the_ca
 
 
 @pytest.mark.parametrize("given, saved", [(["No", "No"], "false,false"), (["Yes", "No"], "true,false")])
-def test_the_persons_answer_to_an_optin_question_is_filled_and_the_step_goes_on(srv, monkeypatch, given, saved):
+def test_the_persons_answer_to_an_optin_question_is_filled_and_the_step_goes_on(srv, monkeypatch, job_apply_home, given,
+                                                                                saved):
     """Their No goes in and Next is pressed; a Yes given by the person is filled too (their choice,
     never the desk's)."""
-    r, _, got = _phenom_optin(srv, monkeypatch, answers=given)
+    r, _, got = _phenom_optin(srv, monkeypatch, answers=given, job_apply_home=job_apply_home, decline_sign_ups=False)
     assert got == saved, (got, r.status, r.reason, r.log)
 
 
-def test_an_answer_to_an_optin_question_is_never_remembered_even_when_asked_to(srv, monkeypatch):
+def test_an_answer_to_an_optin_question_is_never_remembered_even_when_asked_to(srv, monkeypatch, job_apply_home):
     """A Yes or a No to "receive emails about future opportunities" or to texts is the person's for that application
     alone, whatever the card's "remember" says (a consent to marketing, texts or calls is never kept or reused)."""
     from job_apply.desk import Desk
@@ -20418,6 +20427,7 @@ def test_an_answer_to_an_optin_question_is_never_remembered_even_when_asked_to(s
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
     monkeypatch.setattr(pipeline, "STEP_SAVE_WAIT", 1)
+    notice_settings(job_apply_home, decline_sign_ups=False)
     job = srv.add_job(url=fixture_url("site/phenom-optin.html"), title="Barista", company="Example Coffee")["job"]
     desk = Desk(srv)
     applier = desk.applier
@@ -20439,3 +20449,75 @@ def test_an_answer_to_an_optin_question_is_never_remembered_even_when_asked_to(s
     kept = config.answers_path().read_text(encoding="utf-8") if config.answers_path().exists() else ""
     assert "opportunities" not in kept and "SMS" not in kept, kept
     assert "used for this application only" in (note or ""), note
+
+
+EMAILS_KEY = "would you like to receive emails about future opportunities at example coffee"
+
+
+def test_a_required_marketing_optin_is_answered_no_and_the_one_about_texts_is_asked(srv, monkeypatch):
+    """The owner's call of Dec 16 (settings.decline_sign_ups, on), as reviewed: Dutch Bros' emails question offers
+    word of future opportunities and has a plain Yes and a plain No, so the desk picks No (never Yes), says so in the
+    job's log and shows it on "What went in" as its own choice; "Would you like to opt-in for SMS?" doesn't say what
+    the texts are, so it is asked on the card. The person's No to it goes in and the step goes on."""
+    r, (status, need, code, questions, log, ticked), saved = _phenom_optin(srv, monkeypatch, answers=["No"])
+    assert [q["label"] for q in questions] == ["Would you like to opt-in for SMS?"], questions
+    assert saved == "false,false", (saved, r.status, r.reason, r.log)
+    said = [line for line in r.log if line.startswith("said No")]
+    assert said == ["said No to \u201cWould you like to receive emails about future opportunities at Example Coffee?"
+                    "\u201d for you (the site wouldn't go on without an answer)"], r.log
+    answers = {a["label"]: a["value"] for a in r.went_in.public()["answers"]}
+    assert answers[next(k for k in answers if "receive emails" in k)] == "No (the desk's choice)", answers
+    assert answers[next(k for k in answers if "SMS" in k)] == "No", answers
+    assert not r.agreed, r.agreed
+    kept = config.answers_path().read_text(encoding="utf-8") if config.answers_path().exists() else ""
+    assert "opportunities" not in kept and "SMS" not in kept, kept
+
+
+def test_the_desk_says_no_to_a_required_marketing_optin_in_practice_mode_too(srv, monkeypatch, job_apply_home):
+    """Practice mode gives nothing away, and the No lets the application get further: CLAUDE.md has no rule that
+    keeps the desk's No from it. The SMS question is asked, as everywhere."""
+    r, (status, need, code, questions, log, ticked), saved = _phenom_optin(
+        srv, monkeypatch, job_apply_home=job_apply_home, submit_mode="dry_run")
+    assert [q["label"] for q in questions] == ["Would you like to opt-in for SMS?"], (questions, r.reason, log)
+    assert any(line.startswith("said No to") and "receive emails" in line for line in r.log), r.log
+
+
+def test_an_optional_optin_question_is_left_alone_and_never_answered(srv, monkeypatch):
+    """A sign-up question the site doesn't require stays unanswered (as it always did): no No is said."""
+    r, (status, need, code, questions, log, ticked), saved = _phenom_optin(srv, monkeypatch, query="?variant=optional")
+    assert saved == "null,null" and ticked == 0, (saved, ticked, r.status, r.reason, r.log)
+    assert not [line for line in r.log if line.startswith("said No")], r.log
+
+
+@pytest.mark.parametrize("query", [
+    "?choices=Yes|No|No,%20and%20unsubscribe%20me%20from%20everything",  # (three choices: which is its No?)
+    "?choices=Yes|No|Refuse",
+    "?choices=Yes,%20keep%20me%20posted|Maybe%20later",                   # (no plain No at all)
+    "?variant=mixed",                                                     # (the terms of use, and the emails)
+    "?variant=checkbox",                                                  # (a box to tick: the person's, never ticked)
+], ids=["unsubscribe", "refuse", "no plain no", "more than a sign-up", "check box"])
+def test_a_required_optin_question_the_rule_doesnt_cover_is_asked_and_nothing_is_picked(srv, monkeypatch, query):
+    """The desk says No only to a marketing question whose choices are one plain Yes and one plain No; any other is the
+    person's, as it was: asked on the job's card, nothing picked or ticked, nothing said."""
+    r, (status, need, code, questions, log, ticked), saved = _phenom_optin(srv, monkeypatch, query=query)
+    assert (status, need, code) == ("needs_you", "questions", "questions"), (status, need, code, r.reason, log)
+    assert saved is None and ticked == 0, (saved, ticked, questions)
+    assert not [line for line in r.log if line.startswith("said No")], r.log
+
+
+def test_the_persons_own_yes_to_the_emails_question_is_never_changed_to_no(srv, monkeypatch):
+    """A question the person answered for this application (run.once) is theirs: the Yes goes in and the desk never
+    says No over it."""
+    r, _, saved = _phenom_optin(srv, monkeypatch, answers=["No"], seed={EMAILS_KEY: "Yes"})
+    assert saved == "true,false", (saved, r.status, r.reason, r.log)
+    assert not [line for line in r.log if line.startswith("said No")], r.log
+
+
+def test_a_yes_of_the_persons_that_didnt_go_in_is_never_replaced_by_the_desks_no(srv, monkeypatch):
+    """Their answer isn't one of the list's choices, so the box stays empty and required: the desk still says no No for
+    them (the question is asked again, as before)."""
+    r, (status, need, code, questions, log, ticked), saved = _phenom_optin(
+        srv, monkeypatch, seed={EMAILS_KEY: "Absolutely, send everything"})
+    assert saved is None and ticked == 0, (saved, ticked)
+    assert not [line for line in r.log if line.startswith("said No")], r.log
+    assert (status, need) == ("needs_you", "questions"), (status, need, r.reason, log)

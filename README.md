@@ -567,6 +567,7 @@ Settings in `profile.yaml` (most are switches on the Job Desk too: where, in eac
 | `browser_channel` | `chrome` | The browser the desk drives: `chrome`, `msedge`, or `chromium` (Playwright's bundled browser). `headless: true` hides its window (set here only). On the desk: **The browser the desk fills forms in** (Settings, Updates and about). |
 | `learn_from_responses` | `true` | Once enough of your applications have had an answer, openings like the ones that got answers are listed higher; a job's fit number doesn't change. On the desk: **Learn from what worked** (Settings, Job search). |
 | `quiet_browser` | `true` | The desk never brings its browser window or a tab to the front by itself; a job that needs you waits on the desk's page, and your own Show in browser or Start brings its tab up. The browser is never hidden either way. On the desk: **Keep the desk's browser in the background** (Settings, Applying). |
+| `decline_sign_ups` | `true` | When a site won't go on until you answer whether you want its emails, texts, calls or alerts, and one choice is a plain No (No, No thanks, Decline, Opt out), the desk picks that No and says so in the job's log. It never says Yes and never ticks a box; where no choice is a plain No, or the question is more than a sign-up, it asks you. `false` always asks. On the desk: **Say No to marketing emails and texts when a site insists on an answer** (Settings, Applying). |
 
 ## What's inside
 

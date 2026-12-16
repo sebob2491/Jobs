@@ -184,6 +184,8 @@ Decline
 Accept if there is no other way
 Keep the desk's browser in the background
 The desk never brings the desk's browser window or one of its tabs to the front by itself, so it doesn't take over your computer. A job that needs you waits on the desk's page; press Show in browser to see its tab.
+Say No to marketing emails and texts when a site insists on an answer
+When a site won't go on until you answer whether you want emails, texts or alerts, and one of its choices is a plain No, the desk picks that No. It never says Yes and never ticks a box. Off: it asks you on the job's card.
 Jobs at once
 How many applications the desk fills at the same time.
 1

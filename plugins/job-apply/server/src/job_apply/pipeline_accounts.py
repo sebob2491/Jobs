@@ -1258,7 +1258,7 @@ class AccountsMixin:
         empty = [f for f in fields if f.get("kind") in pipeline._ACCOUNT_KINDS and is_empty_value(f.get("value"))
                  and f["id"] not in questions
                  and not (guarded and pipeline._QUESTION_LIKE.search(f.get("label") or ""))]
-        plan = plan_autofill(empty, config.Profile.load(), {})
+        plan = plan_autofill(empty, config.Profile.load(), {}, may_decline=False)  # (no log here)
         to_fill = [f for f in plan["to_fill"] if not guarded or f.get("rule") in pipeline._ACCOUNT_DETAIL_RULES]
         if not to_fill:
             return 0

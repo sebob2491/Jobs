@@ -248,6 +248,9 @@ QUIET_BROWSER_DEFAULT = True
 # And Claude looking for the person's job titles on Indeed through their own Indeed connector (settings.indeed_search;
 # indeed.py): the desk keeps a request holding the titles and the town, and lists what Claude hands back to open there
 INDEED_SEARCH_DEFAULT = True
+# And the desk's own No to a sign-up (emails, texts, calls, alerts) a site won't go on without an answer to
+# (settings.decline_sign_ups; on unless the profile turns it off: the owner's call, Dec 16). Never a Yes.
+DECLINE_SIGN_UPS_DEFAULT = True
 
 
 def _on_unless_off(raw: Any, malformed: bool, default: bool) -> bool:
@@ -398,7 +401,7 @@ KNOWN_SETTINGS = ("submit_mode", "auto_submit_ats", "browser_channel", "headless
                   "accept_cookies", "manage_accounts", "accept_notices", "jobs_at_once", "follow_up_days",
                   "cover_letter_model", "phone_alert_details", "phone_summary_at", "phone_alerts_server",
                   "learn_from_responses", "desk_window", "similar_model", "data_updates", "quiet_browser",
-                  "indeed_search")
+                  "indeed_search", "decline_sign_ups")
 
 
 @dataclass
@@ -450,6 +453,10 @@ class Settings:
     # may Claude search Indeed, through the person's own connector, for the job titles and town in a desk request
     # (indeed.py); what it hands back is listed to open on Indeed, never applied to by the desk. On unless turned off
     indeed_search: bool = INDEED_SEARCH_DEFAULT
+    # does the desk say No for the person to a question that offers emails, texts, calls or alerts and that a site won't
+    # go on without an answer to, where the choices have one plain No (autofill.declinable_sign_up; never a Yes, never a
+    # ticked box; on unless the profile turns it off: with it off the person is asked on the job's card)
+    decline_sign_ups: bool = DECLINE_SIGN_UPS_DEFAULT
     # how the Job Desk's page opens: "app", in a window of its own (the person's own browser, with no tabs and no
     # address bar: window.py), or "tab", in a tab of their usual browser
     desk_window: str = DESK_WINDOW_DEFAULT
@@ -514,6 +521,7 @@ class Settings:
             data_updates=_on_unless_off(d.get("data_updates"), malformed, DATA_UPDATES_DEFAULT),
             quiet_browser=_on_unless_off(d.get("quiet_browser"), malformed, QUIET_BROWSER_DEFAULT),
             indeed_search=_on_unless_off(d.get("indeed_search"), malformed, INDEED_SEARCH_DEFAULT),
+            decline_sign_ups=_on_unless_off(d.get("decline_sign_ups"), malformed, DECLINE_SIGN_UPS_DEFAULT),
             desk_window=desk_window,
         )
         if os.environ.get("JOB_APPLY_HEADLESS") == "1":

@@ -100,6 +100,12 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
     notice: its "Enter information" is pressed and the form filled from the profile (never the
     site's reading of the resume, whose guesses could overstate it). Any other dialog over a form still
     stops for the user, and cookie banners keep their own rule;
+  - a sign-up question a site won't go on without an answer to ("Would you like to receive emails about future
+    opportunities?" Yes / No): with `settings.decline_sign_ups` (on unless the user turns it off under Settings,
+    Applying: **Say No to marketing emails and texts when a site insists on an answer**) the desk picks the one plain No
+    (No, No thanks, Decline, Opt out), says so in the job's log and never remembers it. Never a Yes, never a ticked
+    box (a required sign-up check box is the user's), and a list with no plain No, or a question that is more than a
+    sign-up, is asked on the card as before;
   - sign-ins, bot checks, CAPTCHAs and emailed codes. The user deals with these in the
     desk's browser window, and the desk carries on by itself once the page moves past them. A
     link a site emails to confirm the address opens in the user's usual browser, which

@@ -259,6 +259,8 @@ settings:
   # to open on Indeed (Openings, tagged On Indeed). Only those titles and the town are asked of it; you apply on Indeed yourself.
   # Needs the desk opened from Claude. Off: Claude searches nothing there.
   indeed_search: true
+  # A site that won't go on until you answer whether you want its emails, texts or alerts (a Yes / No you must pick): the desk picks the plain No (No, No thanks, Decline, Opt out) for you, logs it on the job's card, and goes on. It never says Yes and never ticks a box; where none of the choices is a plain No, it asks you. Off: it asks you on the job's card.
+  decline_sign_ups: true
   # Cover letters: with the desk's "Write a cover letter for each job" on, Claude writes one for each
   # job you apply to, through your own Claude Code sign-in (your Claude plan; no key needed), from your
   # resume, this profile and the job's posting, using only what they say. The model it writes them with:
