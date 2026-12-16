@@ -159,6 +159,8 @@ None yet. Add an employer by pasting a link to its careers page or one of its jo
 Add an employer
 Search by itself every 12 hours
 The desk searches again when the openings are over 12 hours old. Never while the queue is paused.
+Also look on Indeed
+Claude searches Indeed for your job titles and town; you open and apply to those on Indeed yourself. Needs the desk to be opened from Claude.
 Learn from what worked
 Once enough of your applications have had an answer, openings like the ones that got answers are listed higher. A job's fit number doesn't change.
 Remind me to follow up
