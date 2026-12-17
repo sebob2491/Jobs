@@ -5615,6 +5615,11 @@ $("setup-form").addEventListener("submit", (e) => {
 });
 let setupSaving = false;
 async function setupSend(body, form, w, area, read, same) {
+  // (after the profile's own save, the search and the switches write the profile too: a later step that fails takes
+  // the profile's version as these saves left it, so Save can be pressed again from this window)
+  const fresh = async () => {
+    try { const o = await api("/api/profile/form"); if (setupForm) setupForm.version = o.form.version; } catch { /* as it was */ }
+  };
   {
     try {
       const out = await api("/api/profile/save", body);
@@ -5639,6 +5644,7 @@ async function setupSend(body, form, w, area, read, same) {
     } catch (err) {
       if (setupForm) { setupStep = 3; renderSetup(); }
       setupSay(`Where: ${err.message}`);
+      await fresh();
       return;
     }
     try {
@@ -5651,6 +5657,7 @@ async function setupSend(body, form, w, area, read, same) {
     } catch (err) {
       if (setupForm) { setupStep = 5; renderSetup(); }
       setupSay(`${SETUP_STEPS[3]}: ${err.message}`);
+      await fresh();
       return;
     }
     try {
@@ -5662,6 +5669,7 @@ async function setupSend(body, form, w, area, read, same) {
     } catch (err) {
       if (setupForm) { setupStep = 7; renderSetup(); }
       setupSay(`${SETUP_STEPS[5]}: ${err.message}`);
+      await fresh();
       return;
     }
     setupForm = null;
