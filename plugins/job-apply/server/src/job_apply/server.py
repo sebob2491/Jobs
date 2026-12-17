@@ -271,7 +271,16 @@ def setup_status() -> dict[str, Any]:
     missing = prof.missing_required()
     has_chrome = chrome_installed()
     s = prof.settings
+    # someone who set up for hourly work on the Job Desk's page was not asked about visa sponsorship, and the resume
+    # was optional there: both are asked when a form needs them, so don't ask them again in chat
+    page_skips = []
+    if config.desk_setup()["path"] == "hourly":
+        page_skips = [m for m in missing if m == "work_authorization.requires_sponsorship"
+                      or (m.startswith("documents.resume") and not config.desk_setup()["resume_given"])]
     return {
+        **({"not_asked_for_hourly_work": page_skips,
+            "not_asked_note": "The desk's setup page skips these for hourly work; each is asked when a form needs "
+                              "it. Don't ask for them in chat unless the person wants to."} if page_skips else {}),
         "home": str(home),
         "profile_path": str(config.profile_path()),
         "profile_complete": not missing,

@@ -2621,7 +2621,16 @@ def _age(invert: bool) -> Getter:
                 or re.search(r"\b(months?|hours?|credits?|units?|experience|work(ed|ing)?)\b",
                              asked[:soon.start()] if soon else asked):
             return None
+        # (nor a range, which being over 18 doesn't settle: "at least 18 but not yet 21", "between 18 and 20"; the
+        # third review of the setup's age brackets, Dec 17)
+        if re.search(r"\b(?:but|not yet|between|and (?:under|younger|less))\b", asked):
+            return None
         said = _yn("work_authorization.over_18", invert=invert)(prof, job)
+        # (nor a No where something else would do as well: "at least 18 years of age or have a high school diploma"
+        # is the person's to answer when they aren't 18)
+        other = re.search(r"\bor (?:have|hold|possess|are|an?|the)\b", asked) and not soon
+        if other and (invert or said != "Yes"):
+            return None
         return None if soon and (invert or said != "Yes") else said
     return g
 

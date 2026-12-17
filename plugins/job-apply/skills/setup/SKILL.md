@@ -52,6 +52,14 @@ soon, with the least answered that it needs:
   `profile_gaps` together. Whatever stays unanswered, the desk asks on a job's card when an
   application needs it, and the person answers once there.
 
+### The Job Desk's own setup page
+
+The desk's page has its own first-run setup (a welcome, the kind of work, where, about you). Someone who chose
+**hourly work** there was not asked about visa sponsorship or export control, and their resume was optional: those are
+asked when a form needs them. When `setup_status` says `not_asked_for_hourly_work`, leave those fields alone in chat
+(and when the doctor says "Not asked for hourly work", it means the same) unless the person wants to answer them now.
+Never fill an age or a work-authorization answer the person didn't give.
+
 ### Stage 1: before the first application
 
 1. Run `setup_status`. On first run it creates `~/.job-apply/profile.yaml` from the

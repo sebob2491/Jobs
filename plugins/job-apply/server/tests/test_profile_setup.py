@@ -382,9 +382,10 @@ def test_the_form_saved_through_the_desk(srv, template_home):
 # ------------------------------------------------------------------ the page
 @pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
 def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake_api, tmp_path):
-    """A profile fresh from the template: Set up your profile opens by itself. The person picks their resume, has it
-    read (a fake API), checks the boxes it filled, answers the work authorization questions and each school's "Did
-    you finish", keeps the consents, and saves: the profile is written and the What and where window comes up."""
+    """A profile fresh from the template: the setup opens by itself, on its welcome. The person picks the kind of work
+    and the town, picks their resume, has it read (a fake API), checks the boxes it filled, answers the work
+    authorization questions and each school's "Did you finish", keeps the consents, and saves: the profile is written
+    (and what and where to search, which the first screens chose; no What and where window after it)."""
     config.save_site_password(config.API_KEY_NAME, KEY)
     fake_api.answers[:] = [json.dumps(DRAFT)]
     resume = tmp_path / "Sam Rivera resume.pdf"
@@ -399,7 +400,15 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 page = await browser.new_page()
                 await page.goto(desk.url)
                 await page.wait_for_selector("#setup[open]")
-                assert "Step 1 of 5" in await page.inner_text("#setup-steps")
+                assert await page.inner_text("#setup-next") == "Set up, about 5 minutes"
+                await page.click("#setup-next")
+                await page.check("[data-sw-path=technician]")
+                await page.click("[data-setup-idea='Equipment Technician']")
+                await page.click("#setup-next")
+                await page.fill("#setup-town", "Chandler, AZ")
+                await page.click("#setup-next")
+                await page.wait_for_function("!window.setupBusy")  # (the desk reads the town first)
+                assert "Step 3 of 5" in await page.inner_text("#setup-steps")
                 await page.set_input_files("#setup-file", str(resume))
                 await page.wait_for_selector("#setup [data-act=setup-read]:not([disabled])")
                 assert (template_home / "resume.pdf").read_bytes() == PDF
@@ -408,12 +417,14 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 said = await page.inner_text("#setup-filled")
                 assert "your first name" in said and "your schools" in said, said
                 assert await page.input_value("[data-sf=last_name]") == "Rivera"
-                assert await page.input_value("[data-sf=country]") == "United States"
+                assert await page.input_value("[data-sw=town]") == "Chandler, AZ"
                 # nothing preset: each work authorization question unanswered until picked
                 assert await page.locator("#setup-auth input:checked").count() == 0
+                assert await page.locator("#setup-age input:checked").count() == 0
                 for key, answer in (("authorized_to_work", "yes"), ("requires_sponsorship", "no"),
-                                    ("us_citizen", "yes"), ("us_person", "yes"), ("over_18", "yes")):
+                                    ("us_citizen", "yes"), ("us_person", "yes")):
                     await page.check(f"[data-sf-auth={key}][value={answer}]")
+                await page.check("[data-sf-age][value='21']")
                 await page.click("#setup-next")
                 assert await page.locator("#setup-schools .setup-row").count() == 2
                 assert await page.locator("#setup-schools input:checked").count() == 0
@@ -421,9 +432,9 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 await page.click("#setup-next")
                 await page.click("#setup-save")
                 await page.wait_for_selector("#setup-error:not([hidden])")
-                assert "Step 3 of 5" in await page.inner_text("#setup-steps")
+                assert "Step 4 of 5" in await page.inner_text("#setup-steps")
                 said = await page.inner_text("#setup-error")
-                assert said.startswith("Step 3, Your jobs and schools:") and "finished it" in said, said
+                assert said.startswith("Your jobs and schools:") and "finished it" in said, said
                 await page.check("[data-k=finished][data-i='0'][value=yes]")
                 await page.check("[data-k=finished][data-i='1'][value=no]")
                 # (a Bachelor's not finished: what it was, college, and the words it's saved as, never a degree)
@@ -440,8 +451,8 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 consents = await page.inner_text("#setup-consents")
                 assert "(default: off)" in consents and consents.count("(default: on)") == 2
                 await page.click("#setup-save")
-                await page.wait_for_selector("#area[open]")
-                assert not await page.locator("#setup").evaluate("d => d.open")
+                await page.wait_for_function("!document.querySelector('#setup').open")
+                assert not await page.locator("#area").evaluate("d => d.open")
                 await browser.close()
         finally:
             await desk.stop()
@@ -450,6 +461,8 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
     data = _data()
     assert data["personal"]["first_name"] == "Sam" and data["personal"]["address"]["postal_code"] == "85225"
     assert data["work_authorization"]["requires_sponsorship"] is False
+    assert data["work_authorization"]["over_18"] is True and data["work_authorization"]["over_21"] is True
+    assert data["preferences"]["titles"] == ["Equipment Technician"]
     assert [j["company"] for j in data["work_history"]] == ["Example Fab"]
     assert data["education"]["degrees_earned"] == [{"level": "associate", "field": "Electronics"}]
     assert data["education_history"][1]["degree"] == "Some college (no degree)"

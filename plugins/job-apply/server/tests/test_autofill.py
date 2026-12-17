@@ -7794,3 +7794,20 @@ def test_the_persons_own_details_never_go_under_another_persons_section(section,
 def test_the_persons_own_sections_still_take_their_details(section):
     ans = resolve_field(f("First name", section=section), Profile(_ADULT))
     assert ans is not None and ans.value == "Alex"
+
+
+@pytest.mark.parametrize("over_18", [True, False])
+@pytest.mark.parametrize("label", ["Are you at least 18 but not yet 21?", "Are you between 18 years and 20 years old?",
+                                   "Are you at least 18 years of age and under 21?"])
+def test_being_over_18_never_answers_a_range_of_ages(label, over_18):
+    """The third review of the setup's age brackets (Dec 17): "at least 18 but not yet 21" was answered Yes for
+    anyone over 18, a 40-year-old among them."""
+    p = Profile({"work_authorization": {"over_18": over_18}})
+    assert resolve_field(f(label, "radio_group", options=["Yes", "No"]), p) is None
+
+
+def test_not_being_18_never_answers_no_where_something_else_would_do():
+    label = "Are you at least 18 years of age or have a high school diploma?"
+    box = f(label, "radio_group", options=["Yes", "No"])
+    assert resolve_field(box, Profile({"work_authorization": {"over_18": False}})) is None
+    assert resolve_field(box, Profile({"work_authorization": {"over_18": True}})).value == "Yes"

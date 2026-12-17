@@ -315,8 +315,14 @@ def _state_code(said: str) -> str:
 def home(prof: Any) -> tuple[Place | None, str]:
     """The person's home town (personal.address.city, in personal.address.state) as a town known here, or None and
     why, in plain words: the profile doesn't say it, or it isn't a town this knows."""
-    city = " ".join(str(prof.get("personal.address.city") or "").split())
-    state = " ".join(str(prof.get("personal.address.state") or "").split())
+    return town(prof.get("personal.address.city"), prof.get("personal.address.state"))
+
+
+def town(said_city: Any, said_state: Any) -> tuple[Place | None, str]:
+    """A town as a person says it (a city, and its state beside it) as a town known here, or None and why: home()'s
+    reading, for a town not yet in a profile."""
+    city = " ".join(str(said_city or "").split())
+    state = " ".join(str(said_state or "").split())
     if not city:
         return None, NO_HOME
     code = _state_code(state)
@@ -338,6 +344,79 @@ def home(prof: Any) -> tuple[Place | None, str]:
     where = f"{city}, {state}" if state else city
     return None, (f"I can't place {where}: distances are off for it. Check your city and state in your profile "
                   "(Settings, Your profile).")
+
+
+# The towns the plugin's employer lists are around, for the first-run setup's "the lists cover ..." sentence, and how
+# far (in miles) from each a town still counts as in its area
+COVERED = (("Phoenix", "AZ"), ("Las Vegas", "NV"))
+COVERED_MILES = 60
+
+
+def covered(city: Any, state: Any) -> str:
+    """"Phoenix" or "Las Vegas" when the town (with its US state beside it) is a town known here within COVERED_MILES
+    of it, else "". A town this can't place ("Xyzzy, AZ", "Phoenix, NV"), one with no state, or one elsewhere is not
+    covered: it is "not known", never counted for its state."""
+    code = _state_code(" ".join(str(state or "").split()))
+    found, _why = town(city, state)
+    if found is None or not code:
+        return ""
+    for name, st in COVERED:
+        centre = next((t for t in known().get(norm(name), ()) if t.state == st), None)
+        if centre is not None and miles(found, centre) <= COVERED_MILES:
+            return name
+    return ""
+
+
+# What follows a town in what a person types: a country, or a ZIP code
+_COUNTRY_TAIL = re.compile(r"(?:,|\s)\s*(usa|u\.s\.a\.?|us|u\.s\.|united states( of america)?)\s*$", re.I)
+_ZIP_TAIL = re.compile(r"[\s,]+(\d{5})(?:-\d{4})?\s*$")
+# Not US states: a person in one of these is told plainly the desk's lists are US ones
+_ELSEWHERE = {"ab", "bc", "mb", "nb", "nl", "ns", "nt", "nu", "on", "pe", "qc", "sk", "yt", "canada", "mexico", "uk",
+              "england", "scotland", "wales", "ireland", "india", "australia", "ontario", "quebec", "alberta",
+              "british columbia"}
+TYPE_TOWN = "Type your town and state, like Chandler, AZ."
+READ_MOST = 100
+
+
+def read_place(text: Any) -> dict[str, Any]:
+    """A town as a person types it ("Chandler, AZ", "Chandler, Arizona, USA", "Chandler AZ 85224") read as a city, a US
+    state's two letters and a ZIP code, in one place for the setup's town check and its save. {"ok": False, "message"}
+    when the state can't be read as a US state (a ZIP code is never taken for one), and for a place outside the US,
+    said plainly; else {"ok": True, "city", "state", "zip", "known": whether the town is one known here, "covered"}."""
+    said = " ".join(str(text or "").split())[:READ_MOST]
+    note = ""
+    if ";" in said:  # (two towns: the first is read, and said)
+        said = said.split(";")[0].strip()
+        note = "You typed more than one town: the desk reads the first. "
+    said = _COUNTRY_TAIL.sub("", said).strip(" ,")
+    zip_code = ""
+    if m := _ZIP_TAIL.search(said):
+        zip_code, said = m.group(1), said[:m.start()].strip(" ,")
+    city, state = said, ""
+    if "," in said:
+        city, _, state = said.rpartition(",")
+        city, state = city.strip(" ,"), state.strip()
+        # ("Chandler, Arizona, USA" is cut above; "Chandler, AZ, 85224" above too)
+    else:  # (no comma: a state, one to three words, at the end: "Chandler AZ", "Santa Fe New Mexico")
+        words = said.split()
+        for n in (3, 2, 1):
+            if len(words) > n and _state_code(" ".join(words[-n:])):
+                city, state = " ".join(words[:-n]), " ".join(words[-n:])
+                break
+    code = _state_code(state) if state else ""
+    if "," in city:  # ("Mesa, AZ, Tempe, AZ": not one town)
+        return {"ok": False, "message": "Type one town and its state, like Chandler, AZ."}
+    if not city or not code:
+        tail = norm(state) if state else norm(said.rsplit(" ", 1)[-1])
+        if tail in _ELSEWHERE:
+            return {"ok": False, "message": "The desk's employer lists are for the US, so it can't search there yet. "
+                                            + TYPE_TOWN}
+        return {"ok": False, "message": TYPE_TOWN}
+    found, _why = town(city, code)
+    if found is not None and city.casefold() == found.name.casefold():
+        city = found.name  # ("chandler az" is Chandler, AZ)
+    return {"ok": True, "city": city, "state": code, "zip": zip_code, "known": found is not None,
+            "covered": covered(city, code), "note": note}
 
 
 def away(home_town: Place, *locations: Any) -> dict[str, Any] | None:
