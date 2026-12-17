@@ -112,7 +112,7 @@ SITE_PAUSE = 2.0  # seconds between the starts of an hourly employer's requests 
 WORKDAY_PAUSE = 0.25  # seconds between the starts of two requests to a Workday data centre that has answered 429
 WORKDAY_REST = 5.0  # seconds a data centre that answered 429 is left alone, where it names no Retry-After
 WORKDAY_REST_MOST = 120.0  # the longest a data centre is left alone for (a longer Retry-After counts as this)
-WORKDAY_WAIT_MOST = 15.0  # a rest with longer than this left isn't waited out: the request ends as refused, unsent
+WORKDAY_WAIT_MOST = 45.0  # a rest with longer than this left isn't waited out: the request ends as refused, unsent
 WORKDAY_AGAIN = 60.0  # a 429 this soon after a rest ended doubles the next rest (5, 10, 20... seconds)
 CLIENT_SIDE = {"greenhouse", "lever", "applicantstack", "paycom", "ukg", "sfclassic", "infor", "phoenixchildrens",
                "jobvite", "randstad", "kpmg", "neogov", "paylocity",
@@ -3574,9 +3574,10 @@ def resting_long(url: str) -> float | None:
     return left if left > WORKDAY_WAIT_MOST else None
 
 
-async def _centre_turn(centre: str) -> None:
+async def _centre_turn(centre: str) -> bool:
     """Wait for a request's turn at a Workday data centre that has answered 429: after its rest, and WORKDAY_PAUSE
-    after the request before it started; no wait at one that never has."""
+    after the request before it started; no wait at one that never has. False, with no turn taken, where the rest
+    has longer left than a request waits (WORKDAY_WAIT_MOST): its caller ends the request, unsent."""
     now = _now()
     for kept in (_LIMITED, _CENTRE_LAST):
         for old in [c for c, t in kept.items() if now - t > SITES_KEPT]:
@@ -3584,7 +3585,7 @@ async def _centre_turn(centre: str) -> None:
     for old in [c for c, t in _RESTS.items() if t < now and c not in _LIMITED]:
         del _RESTS[old]
     if centre not in _LIMITED:
-        return
+        return True
     turns = _CENTRE_TURNS.setdefault(asyncio.get_running_loop(), {})
     waited = _WAITED.get()
     if waited is not None:  # (the time any of the employer's requests stands here, once: several at once aren't summed)
@@ -3597,12 +3598,13 @@ async def _centre_turn(centre: str) -> None:
                 rest, now = _RESTS.get(centre, 0.0), _now()
                 start = max(rest, _CENTRE_LAST.get(centre, now - WORKDAY_PAUSE) + WORKDAY_PAUSE)
                 if rest - now > WORKDAY_WAIT_MOST:
-                    return  # (a rest longer than a request waits: not waited out; its caller ends it, unsent)
+                    return False
                 if start > now:
                     await asyncio.sleep(start - now)
                 if _RESTS.get(centre, 0.0) <= rest:  # (a longer rest begun meanwhile is waited out too)
                     break
             _CENTRE_LAST[centre] = _now()
+            return True
     finally:
         if waited is not None:
             waited[2] -= 1
@@ -3611,10 +3613,11 @@ async def _centre_turn(centre: str) -> None:
                 waited[1] = -1.0
 
 
-async def centre_turn(url: str) -> None:
-    """A request's turn at its Workday data centre (_centre_turn), nothing for any other address."""
-    if centre := workday_centre(_site(url)):
-        await _centre_turn(centre)
+async def centre_turn(url: str) -> bool:
+    """A request's turn at its Workday data centre (_centre_turn: False where it rests too long to wait for), True
+    with no wait for any other address."""
+    centre = workday_centre(_site(url))
+    return await _centre_turn(centre) if centre else True
 
 
 async def pace(url: str, by_site: bool | None = None, centre: bool = True) -> bool:
@@ -3647,7 +3650,7 @@ async def pace(url: str, by_site: bool | None = None, centre: bool = True) -> bo
                 _WAITING[host] -= 1
                 if not _WAITING[host]:
                     del _WAITING[host]
-    if centre:  # (a posting's read takes that turn itself, once it has its slot: recommend._read)
+    if centre:  # (a posting's read, and _send, take that turn themselves, to learn whether it was taken)
         await centre_turn(url)
     return by_host
 
@@ -3666,8 +3669,9 @@ async def _send(client: httpx.AsyncClient, method: str, url: str, **kw: Any) -> 
                 # (the data centre asked to be left longer than a search waits: its answer, with nothing sent)
                 return httpx.Response(429, headers={"Retry-After": str(math.ceil(left))},
                                       request=client.build_request(method, url, **kw))
-            await pace(url, PACED.get())
-            if (left := resting_long(url)) is not None:  # (a long rest begun while this one waited its turn)
+            await pace(url, PACED.get(), centre=False)
+            if not await centre_turn(url):  # (a long rest begun while this one waited its turn)
+                left = resting_long(url) or WORKDAY_WAIT_MOST
                 return httpx.Response(429, headers={"Retry-After": str(math.ceil(left))},
                                       request=client.build_request(method, url, **kw))
         try:

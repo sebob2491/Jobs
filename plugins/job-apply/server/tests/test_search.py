@@ -5271,6 +5271,23 @@ def test_a_data_centre_resting_longer_than_a_request_waits_is_not_asked_and_not_
     assert calls == [WD5] and clock.sleeps == []
 
 
+def test_a_long_rest_begun_while_requests_wait_ends_them_unsent(clock):
+    calls: list[str] = []
+
+    async def body():
+        search_module.rest_workday(WD1_B, 2.0)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_always(200, calls))) as client:
+            tasks = [asyncio.ensure_future(search_module._send(client, "GET", WD1_A)) for _ in range(3)]
+            for _ in range(5):
+                await asyncio.sleep(0)
+            search_module.rest_workday(WD1_B, 100.0)  # (while the three wait their turn)
+            return await asyncio.gather(*tasks)
+
+    answers = asyncio.run(body())
+    assert [r.status_code for r in answers] == [429, 429, 429] and calls == []
+    assert clock.now < search_module.WORKDAY_WAIT_MOST  # (none of them waited the rest out)
+
+
 def test_a_data_centre_that_refuses_again_after_each_rest_is_left_longer_each_time(clock):
     centre = "wd1.myworkdayjobs.com"
     search_module.rest_workday(WD1_A)

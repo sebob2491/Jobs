@@ -1232,8 +1232,7 @@ async def _read(item: dict[str, Any], ways: list[tuple[Fetch, str]],
                 continue  # (its data centre asked to be left longer than a read waits: not asked)
             in_turn = await pace(url, centre=False)
             async with contextlib.nullcontext() if in_turn or slot is None else slot:
-                await centre_turn(url)  # (with its slot in hand, so the read starts when its turn comes)
-                if resting_long(url) is not None:
+                if not await centre_turn(url):  # (with its slot in hand, so the read starts when its turn comes)
                     continue
                 try:
                     posting = await reader(url)
