@@ -23,9 +23,9 @@ DESK_FIXTURES = Path(__file__).parent / "fixtures" / "desk"
 PAGES = {"home": "Home", "openings": "Openings", "applications": "Applications", "answers": "Your answers",
          "working": "What's working", "settings": "Settings", "help": "Help"}
 # The cards each page shows (each by its heading's id, in the page's order) on a desk with a job stopped for the person,
-# one ready to submit and nothing sent in yet: Home's five cards (Getting started first; not Done this visit), no What's
-# working card
-CARDS = {"home": ["start-h", "needs-h", "done-h", "work-h", "thisweek-h"], "openings": ["list-h"],
+# one ready to submit and nothing sent in yet: Home's six cards (Next, then Getting started; not Done this visit), no
+# What's working card
+CARDS = {"home": ["next-h", "start-h", "needs-h", "done-h", "work-h", "thisweek-h"], "openings": ["list-h"],
          "applications": ["apps-h"], "answers": ["bank-h", "remembered-h"], "working": [],
          # (Settings opens on its Your profile panel, the design's D1: the other panels' cards are in the page, each
          # shown by its panel's address, test_desk_settings_page.py)

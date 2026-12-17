@@ -521,8 +521,8 @@ def test_the_tiles_and_this_week_from_fixed_applications_and_a_fixed_clock(srv, 
                                    ["Working on", "2", "3 more waiting", False],
                                    ["Ready to submit", "2", "Filled in, waiting for your OK", False],
                                    ["Sent this week", "4", "7 sent in all", False]],
-                         **week, "order": ["start", "tile-needs", "tile-work", "tile-ready", "tile-sent", "needs-h",
-                                           "done-h", "finished-h", "work-h", "thisweek-h"]}, busy_seen
+                         **week, "order": ["next", "start", "tile-needs", "tile-work", "tile-ready", "tile-sent",
+                                           "needs-h", "done-h", "finished-h", "work-h", "thisweek-h"]}, busy_seen
     assert quiet_seen["tiles"] == [["Needs you", "0", "Nothing right now", False],
                                    ["Working on", "0", "Nothing waiting", False],
                                    ["Ready to submit", "0", "Nothing yet", False],
@@ -654,7 +654,7 @@ def test_getting_started_ticks_each_line_by_its_rule_and_goes_for_good(srv, job_
     assert seen["nothing"] == {"shown": True, "count": "1 of 6 done",
                                "lines": _lines([False, False, True, False, False, False], "",
                                                "1 of 3 answered")}, seen["nothing"]
-    assert seen["first"] == ["start", "tile-needs"], seen["first"]
+    assert seen["first"] == ["next", "start"], seen["first"]
     assert seen["hidden"]["shown"] is False, seen["hidden"]
     assert seen["some"] == {"shown": True, "count": "4 of 6 done",
                             "lines": _lines([True, True, False, True, True, False], "",
