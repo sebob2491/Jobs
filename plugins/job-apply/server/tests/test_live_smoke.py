@@ -212,12 +212,16 @@ def test_the_live_checks_fake_applicant_never_claims_a_self_identification():
         "I am Hispanic or Latino.", "Black or African American", "I identify as transgender",
         "I certify that I am a disabled veteran",
         "I certify that the information above is true", "I am at least 18 years of age",
-        "I have read the EEO statement: we hire without regard to race, disability or protected veteran status")]
+        "I have read the EEO statement: we hire without regard to race, disability or protected veteran status",
+        # Hilton's privacy and e-signature box, Dec 17: "if I am ..." claims nothing, and its No left the box unticked
+        "I understand and agree that Example Hotels will collect and process my personal data as described in its "
+        "Applicant Privacy Notice. For contact information if I am an individual with a disability who requires "
+        "accommodation during the application process, click here.")]
     out = subprocess.run([sys.executable, "-c", RUN_FAKE, json.dumps(qs)], cwd=SERVER, capture_output=True, text=True,
                          encoding="utf-8", timeout=120)
     line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
     assert line, out.stdout[-2000:] + out.stderr[-3000:]
-    assert [a for a, _ in json.loads(line[len("RESULT "):])] == ["No"] * 10 + ["Yes"] * 3
+    assert [a for a, _ in json.loads(line[len("RESULT "):])] == ["No"] * 10 + ["Yes"] * 4
 
 
 def test_the_live_checks_answer_for_a_list_not_drawn_yet_is_the_profiles_own():

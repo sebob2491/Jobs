@@ -1494,7 +1494,9 @@ _SELF_ID_BOX = re.compile(r"\bveterans?\b|\bdisab|\bhispanic\b|\blatino|\bafrica
                           r"\bnative (?:american|hawaiian|alaska)|\bpacific islander|\bamerican indian|"
                           r"\btwo or more races|\btransgender\b|\bnon-?binary\b|\bsexual orientation", re.I)
 
-_CLAIMS = re.compile(r"\bI(?: am|'m| identify| have (?:a |been )?(?:disab|served))\b", re.I)
+# (never "if I am ...", which claims nothing: Hilton's privacy box ends "contact information if I am an individual
+# with a disability who requires accommodation", and its No left the required box unticked for five rounds, Dec 17)
+_CLAIMS = re.compile(r"(?<!\bif )\bI(?: am|'m| identify| have (?:a |been )?(?:disab|served))\b", re.I)
 _ACKNOWLEDGES = re.compile(r"\backnowledg|\b(?:have )?read\b|\bcertif|\bagree|\bunderstand|\bconsent|\battest", re.I)
 
 

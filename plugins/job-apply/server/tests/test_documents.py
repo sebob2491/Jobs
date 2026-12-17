@@ -544,7 +544,8 @@ def test_every_fill_of_the_desks_says_the_documents_it_uploaded(srv, monkeypatch
     monkeypatch.setattr(srv, "autofill", fake_autofill)
     r = Run(3)
     result = run(applier._profile_fill(r, redo=["f"]))
-    assert result["how"] == {"redo": ["f"]}
+    # (and the questions the person has answered for this application, so the desk's own No never replaces one)
+    assert result["how"] == {"redo": ["f"], "answered": []}
     assert r.log == ["uploaded your transcripts (2 files) to “Unofficial Transcripts”"], r.log
 
 

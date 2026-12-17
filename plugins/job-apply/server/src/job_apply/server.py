@@ -32,8 +32,8 @@ from . import places as towns
 from . import workplace as wplace
 from .ats import ATS_NAMES, detect_ats, greenhouse_form_url, host_of, shared_system, workday_parts
 from .autofill import common_questions as bank_questions
-from .autofill import (documents_asked, is_eeo_rule, is_empty_value, is_how_heard, is_name_rule, is_school_rule, norm,
-                       place_words, plan_autofill, profile_entries, resolve_field)
+from .autofill import (SIGN_UP_DECLINED, documents_asked, is_eeo_rule, is_empty_value, is_how_heard, is_name_rule,
+                       is_school_rule, norm, place_words, plan_autofill, profile_entries, resolve_field)
 from .browser import BrowserSession, BrowserUnavailable, SiteDown, SubmitBlocked, final_text
 from .mailbox import MailboxError, site_domain
 from .postings import FetchError, Posting, fetch_posting, finalize, parse_html
@@ -1154,7 +1154,8 @@ def _citizenship_opened_a_group(result: dict[str, Any], by_id: dict[str, dict[st
 
 @tool(drives=True)
 async def autofill(job_id: int | None = None, overwrite: bool = False, redo: list[str] | None = None,
-                   refresh: bool = False, keep: list[str] | None = None) -> dict[str, Any]:
+                   refresh: bool = False, keep: list[str] | None = None,
+                   answered: list[str] | None = None) -> dict[str, Any]:
     """Fill every field on the current page that the profile answers with confidence
     (contact details, address, work authorization, sponsorship, EEO choices, resume upload,
     saved answers; the profile's transcripts, reference list and certificates where a file
@@ -1171,7 +1172,7 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
     made = await references_page(data["fields"], prof, job)
     seen = _PRESETS_SEEN.setdefault(job.get("id") or data.get("url"), set())
     plan = plan_autofill(data["fields"], prof, job, overwrite=overwrite, redo=set(redo or []), presets_done=seen,
-                         refresh=refresh, keep=set(keep or []))
+                         refresh=refresh, keep=set(keep or []), answered=set(answered or []))
     two_level = _TWO_LEVEL_SEEN.setdefault(job.get("id") or data.get("url"), set())
     held = [f for f in plan["to_fill"] if f.get("rule") == "citizenship" and norm(f.get("label") or "") in two_level]
     if held:  # (asked, as its first try left it: the whole question, the country applied in then the status there)
@@ -1265,9 +1266,14 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
                            **{k: field[k] for k in ("section", "sublabel", "role") if field.get(k)}})
     after = await browser.inspect(include_dropdown_options=False)
     snapshot = await _auto_snapshot("autofill failures", failed) if failed else None
+    # (the one answer the desk gives that is neither the profile's nor the person's: said plainly, so it's told to them)
+    declined = [{"question": f["label"], "answer": f["value"]} for f in filled if f.get("from") == SIGN_UP_DECLINED]
     return {
         "page": {"url": after["url"], "headings": after["headings"]},
         "filled": filled,
+        **({"declined": declined, "declined_note": "The desk said No for the person (settings.decline_sign_ups) to "
+           "each sign-up question in `declined`, which the site wouldn't go on without an answer to. Tell them."}
+           if declined else {}),
         "failed": failed,
         **({"debug_snapshot": snapshot} if snapshot else {}),
         "needs_input": plan["needs_input"],

@@ -3739,6 +3739,105 @@ def _asks_sign_up(said: str) -> bool:
     return bool(_SIGN_UP_OFFER.search(words) or _SIGN_UP_NAME.fullmatch(words))
 
 
+# The desk's own No to a sign-up a site won't go on without an answer to (the owner's call, Dec 16;
+# settings.decline_sign_ups): the rule's name on a fill, and the kinds of box it is for (a choice picked from a list: a
+# ticked box is never the way, and a required sign-up check box stays the person's)
+SIGN_UP_DECLINED = "sign_up_declined"
+_DECLINABLE_KINDS = frozenset({"radio_group", "select", "listbox"})
+# What a plain refusal is, as norm() writes a choice ("No, thank you" -> "no thank you"): a No, with at most a thanks;
+# decline; do not send (me); opt out; "I do not wish to receive ...". Nothing else: "No, and unsubscribe me from
+# everything", "No, but keep me posted", "Not now", "Maybe later" are no plain No
+# What may follow "to receive" in a choice's own words: the mail itself and nothing more (the second review of Dec 16:
+# a free tail took "I do not want to receive anything and withdraw" for the plain No)
+_MAIL_TAIL = (r"(?: (?:any|these|such|the|your|marketing|promotional|e ?mails?|texts?|text messages?|sms|messages?|"
+              r"communications?|newsletters?|job alerts?|alerts?|offers|updates))*")
+_PLAIN_NO = re.compile(
+    r"no(?: thanks?| thank you)?|(?:i )?decline|(?:do not|don t) send(?: me)?|opt out|"
+    rf"i (?:do not|don t) (?:wish|want) to receive{_MAIL_TAIL}")
+# The other choice of the two: plainly the Yes. Any third choice, or one that is neither, and which is the question's
+# No is unclear: asked (the review of Dec 16: "Refuse", "Prefer not to say", "Cancel my application" beside a No)
+_PLAIN_YES = re.compile(r"yes(?: please)?|opt in|subscribe|sign me up|"
+                        rf"(?:yes )?i (?:would like|want|wish|agree|consent) to receive{_MAIL_TAIL}")
+_PLACEHOLDER_CHOICE = re.compile(r"(?:please )?(?:select|choose)(?: one| an option)?|none selected|")
+# What the desk's own No may decline, and nothing else (the review of Dec 16: a sign-up read widely is right for never
+# remembering an answer, and wrong for giving one): the thing offered is marketing, a newsletter, job alerts, a talent
+# community, or word of future or other openings...
+_MARKETING_OFFER = re.compile(
+    r"\b(?:marketing|promotion(?:al|s)?|newsletters?|job alerts?|talent (?:community|network|pool)|mailing list|"
+    r"(?:future|other|new|upcoming|additional|similar) (?:job |career |employment )?(?:opportunit\w*|openings?|"
+    r"positions?|roles?|jobs|vacanc\w*)|career (?:news|events|updates))\b")
+# ...and never anything about this application or the job itself, its interviews, offer or papers, or how the employer
+# reaches the person at all: a No there could cost them the interview's message or the offer's letter
+_ABOUT_THIS_APPLICATION = re.compile(
+    r"\b(?:(?:this|your|my|the) (?:job )?application|(?:this|the) (?:position|job|role|opening|vacancy)|"
+    r"interview\w*|schedul\w*|status|offer(?: letter| of employment)?s?|recruit\w*|hiring|documents?|"
+    r"electronic\w*|e ?sign\w*|e ?delivery|paperless|cop(?:y|ies)|reports?|w ?2|tax\w*|pay\w*|referenc\w*|"
+    r"background|onboarding|benefits|candidacy|candidates?|submission|consider\w*|applied|requisition|"
+    r"assessments?|results?|next steps?|log ?in|portal|account|shifts?|required|must|withdraw\w*|selected|hired|"
+    r"qualif\w*|profile)\b|^(?:can|may|could) we\b")
+# ...nor a question turned round, where a No keeps the mail coming ("Would you like to opt out of marketing emails?",
+# "Do you want to stop receiving job alerts?"): the second review of Dec 16
+_TURNED_ROUND = re.compile(r"\b(?:opt(?:ing)? out|unsubscrib\w*|stop\w*|not|no longer|declin\w*|refus\w*|remov\w*|"
+                           r"exclud\w*|fewer|less|instead|cancel\w*|without|never)\b")
+# What a sign-up's question may not also be: terms, a privacy notice, an arbitration or waiver, a certification, a
+# background check, consent to anything but the mail itself, or a second question
+_MORE_THAN_SIGN_UP = re.compile(
+    r"\b(?:terms|privacy|policy|policies|conditions|notice|statement|agreement|certif\w*|attest\w*|affirm\w*|"
+    r"declare|acknowledg\w*|background|authori[sz]\w*|arbitrat\w*|waiv\w*|accurate|truthful|signature|"
+    r"data protection|gdpr|ccpa)\b|\b(?:and|also|plus) (?:do|are|have|will|can|would) you\b")
+_NOT_SIGN_UP_KINDS = ("arbitration", "waiver", "at-will", "more than the background check", "their data shared",
+                      "their data kept", "profile shown", "cookies")
+
+
+def plain_refusal(options: Any) -> str | None:
+    """The No of a list that offers a plain Yes and a plain No and nothing else (_PLAIN_NO: "No", "No thanks",
+    "Decline", "Opt out", "I do not wish to receive ..."; _PLAIN_YES; a "Select one" placeholder beside them is no
+    choice), as the list words it; None for any other list: a third choice, two that refuse, or one that is neither,
+    and which is the question's No is unclear."""
+    choices = [str(o) for o in options or [] if isinstance(o, str) and o.strip()
+               and not _PLACEHOLDER_CHOICE.fullmatch(norm(o))]
+    if len(choices) != 2:
+        return None
+    plain = [o for o in choices if _PLAIN_NO.fullmatch(norm(o)) and not _ABOUT_THIS_APPLICATION.search(norm(o))]
+    yes = [o for o in choices if _PLAIN_YES.fullmatch(norm(o))]
+    return plain[0] if len(plain) == 1 and len(yes) == 1 and plain[0] != yes[0] else None
+
+
+def _person_answered(f: dict, answered: set[str] | None) -> bool:
+    """Did the person answer this box for this application, or was it put to them on its card (`answered`: the keys
+    pipeline.question_key and placed_key make)? Then the desk's own No never goes to it."""
+    if not answered:
+        return False
+    label = norm(clean_label(f.get("label") or ""))
+    placed = norm(clean_label(f"{f.get('section') or ''} | {f.get('label') or ''} | {f.get('sublabel') or ''}"))
+    return label in answered or placed in answered
+
+
+def declinable_sign_up(f: dict, prof: Profile) -> str | None:
+    """The No the desk says for the person to a sign-up question a site won't go on without an answer to
+    (settings.decline_sign_ups: the owner's call, Dec 16; the one answer that is neither the profile's nor the
+    person's), or None. Only a question that offers marketing, a newsletter, job alerts, a talent community or word of
+    future openings (_asks_sign_up and _MARKETING_OFFER), and nothing about this application, its interviews, offer or
+    papers (_ABOUT_THIS_APPLICATION), nor terms, a notice, a waiver, a certification or a second question
+    (_MORE_THAN_SIGN_UP); in the person's own part of the form (never another person's section); in a box whose answer
+    is one choice picked from two (a radio group, a list: plain_refusal), that nothing is chosen in yet and the site
+    requires (marked required, or marked invalid by the page after a step didn't save). Never a Yes, and never a
+    ticked box; any other is the person's."""
+    if not prof.settings.decline_sign_ups or f.get("kind") not in _DECLINABLE_KINDS or f.get("multiple"):
+        return None
+    if not (f.get("required") or f.get("invalid")) or not is_empty_value(f.get("value")):
+        return None
+    if anothers_section(f.get("section")):
+        return None
+    said = _bare_question(str(f.get("label") or ""))
+    words = norm(said)
+    if not _asks_sign_up(said) or not _MARKETING_OFFER.search(words) or _ABOUT_THIS_APPLICATION.search(words) \
+            or _TURNED_ROUND.search(words) \
+            or _MORE_THAN_SIGN_UP.search(words) or "?" in said or _never_for_them(said, only=_NOT_SIGN_UP_KINDS):
+        return None
+    return plain_refusal(f.get("options"))
+
+
 def kept_for_one_application(label: Any, kind: Any = "text") -> str:
     """Why an answer given on the desk's card to this question is for its application alone, never remembered and never
     given again from memory (_answer_bank: one remembered before is left in answers.yaml, unused), in a few words for
@@ -5787,11 +5886,15 @@ def kept_documents(fields: list[dict], prof: Profile, job: dict | None) -> list[
 
 def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, overwrite: bool = False,
                   redo: set[str] | None = None, presets_done: set[str] | None = None, refresh: bool = False,
-                  keep: set[str] | None = None) -> dict[str, Any]:
+                  keep: set[str] | None = None, answered: set[str] | None = None,
+                  may_decline: bool = True) -> dict[str, Any]:
     """Split fields into ones we can fill and ones that need a decision. Not a sign-up's boxes
     beside the application (a talent community's email and consent: the form reader's aside).
     `refresh`: boxes that show an answer already (a saved draft's, given on an earlier visit) get the
-    profile's where it differs (_differs), marked "refreshed"; never those in `keep` (the person's own)."""
+    profile's where it differs (_differs), marked "refreshed"; never those in `keep` (the person's own).
+    `answered`: the keys (question_key, placed_key) of questions the person answered for this application or was
+    asked on its card: the desk's own No to a sign-up (declinable_sign_up) never goes to one. `may_decline` False: it
+    goes to none (a path that can't say so in the job's log)."""
     fields = _with_context([f for f in fields if not f.get("aside")])
     file_inputs = sum(1 for f in fields if f.get("kind") == "file")
     to_fill: list[dict] = []
@@ -5805,7 +5908,8 @@ def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, ov
         # menu (Infineon's "Preferred location"): it still takes a choice
         if f.get("disabled") or f.get("readonly") and f.get("kind") not in _CHOICE_KINDS:
             continue
-        planned = _plan_field(f, fields, prof, job, overwrite, redo, presets_done, refresh, keep, file_inputs, blocks)
+        planned = _plan_field(f, fields, prof, job, overwrite, redo, presets_done, refresh, keep, file_inputs, blocks,
+                              may_decline and not _person_answered(f, answered))
         blocks = planned.blocks
         if planned.preset is not None:
             presets[f["id"]] = planned.preset
@@ -5846,7 +5950,7 @@ class _Planned(NamedTuple):
 
 def _plan_field(f: dict, fields: list[dict], prof: Profile, job: dict | None, overwrite: bool, redo: set[str] | None,
                 presets_done: set[str] | None, refresh: bool, keep: set[str] | None, file_inputs: int,
-                blocks: set[str] | None) -> _Planned:
+                blocks: set[str] | None, may_decline: bool = True) -> _Planned:
     """One box of plan_autofill's `fields` (its arguments as plan_autofill's; `blocks`: _entry_blocks, None until
     read)."""
     unset = unset_choice(f)
@@ -5878,6 +5982,8 @@ def _plan_field(f: dict, fields: list[dict], prof: Profile, job: dict | None, ov
     if options and all(is_empty_value(o) for o in options):
         options = []
     ans = resolve_field({**f, "options": options}, prof, job, file_inputs, unmatched=missed)
+    if ans is None and not missed and may_decline and (no := declinable_sign_up({**f, "options": options}, prof)):
+        ans = Answer(no, SIGN_UP_DECLINED)  # (a sign-up the site won't go on without an answer to: the desk's No)
     if defaulted and not overwrite and (ans is None and not missed or ans is not None and (
             ans.value == SKIP or choose_option(str(ans.value), [str(f.get("value"))], exact_only=True) is not None
             or preset and same_country(ans.value, f.get("value"),

@@ -70,6 +70,7 @@ def _calls(desk: Desk, asks: list[tuple], token: bool = True, started=None) -> l
 # a value of each key in the table, none of them the tests' profile's own
 NEW_VALUES = {"submit_mode": "dry_run", "manage_accounts": True, "accept_notices": False, "accept_cookies": True,
               "learn_from_responses": False, "data_updates": False, "quiet_browser": False, "indeed_search": False,
+              "decline_sign_ups": False,
               "email_codes": True, "email_tracking": True, "follow_up_days": 14, "desk_window": "tab",
               "browser_channel": "msedge",
               "cover_letter_model": "claude-sonnet-5:beta",
@@ -119,7 +120,7 @@ def test_profile_settings_writes_each_key_of_its_table_and_keeps_the_rest(srv, j
     shown = state["settings"]
     for key in ("accept_notices", "accept_cookies", "email_codes", "email_tracking", "desk_window", "browser_channel",
                 "cover_letter_model", "phone_alerts_server", "follow_up_days", "learn_from_responses", "quiet_browser",
-                "indeed_search"):
+                "indeed_search", "decline_sign_ups"):
         assert shown[key] == NEW_VALUES[key], key
     assert shown["submit_mode"] == "dry_run"
     assert state["profile"]["documents"] == {"resume": "resume.pdf", "cover_letter": None, **NO_EXTRAS}
@@ -147,6 +148,7 @@ def test_profile_settings_writes_each_key_of_its_table_and_keeps_the_rest(srv, j
     ("quiet_browser", "off", "That switch is either on or off."),
     ("indeed_search", "off", "That switch is either on or off."),
     ("indeed_search", 0, "That switch is either on or off."),
+    ("decline_sign_ups", "off", "That switch is either on or off."),
     ("cover_letter_model", "claude sonnet", None),
     ("cover_letter_model", "x" * 81, None),
     ("cover_letter_model", "-p", None),

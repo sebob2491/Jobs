@@ -93,6 +93,8 @@ below.
 6. **Fill loop, one page at a time:**
    1. `autofill()` fills what the profile answers and returns `needs_input`
       (required fields first).
+   1a. If the result has `declined`, the desk said No for the user to those sign-up questions (marketing, a newsletter,
+      job alerts: the site wouldn't go on without an answer; `settings.decline_sign_ups`): tell them which.
    2. For each field in `needs_input`:
       - A factual question the resume or profile clearly answers (e.g. "years of
         experience with vacuum systems") → answer it, conservatively.
