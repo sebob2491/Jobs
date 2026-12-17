@@ -144,9 +144,13 @@ def no_sites_paced():
 
     search._SITES.clear()
     search._WAITING.clear()
+    for kept in (search._RESTS, search._STRIKES, search._LIMITED, search._CENTRE_LAST, search._CENTRE_TURNS):
+        kept.clear()
     yield
     search._SITES.clear()
     search._WAITING.clear()
+    for kept in (search._RESTS, search._STRIKES, search._LIMITED, search._CENTRE_LAST, search._CENTRE_TURNS):
+        kept.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -232,6 +236,8 @@ FAST_WAITS = {
                  # (the Applier's poll and its settles: a mock site answers at once)
                  "POLL_SECONDS": 0.3, "ONCE_SETTLE": 0.2, "REFUSAL_SETTLE": 0.5, "INDICATOR_GONE_SETTLE": 0.5,
                  "LEFT_SIGN_IN_SETTLE": 0.5},
+    # (the Workday data centre's pause and rest between requests: a mock site never asks for them)
+    "search": {"WORKDAY_PAUSE": 0.01, "WORKDAY_REST": 0.1},
     "browser": {"SETTLE_WAIT": 4, "CONFIRM_WAIT": 5, "UPLOAD_SHOWN_WAIT": 6, "UPLOAD_RELOAD_START": 0.3,
                 "FRAME_WAIT": 4, "LOST_FILL_WAIT": 0.15, "SAVED_DRAW_WAIT": 500,
                 "BLOCK_DRAW_WAIT": 1500, "SETTLE_STATE": "load", "SETTLE_QUIET": 120, "SUBMIT_SETTLE": 300,
@@ -255,7 +261,9 @@ def pytest_configure(config):
 def fast_waits(request, monkeypatch):
     if request.node.get_closest_marker("real_waits"):
         return
-    from job_apply import browser, pipeline
+    from job_apply import browser, pipeline, search
+    for name, value in FAST_WAITS["search"].items():
+        monkeypatch.setattr(search, name, value)
     for name, value in FAST_WAITS["pipeline"].items():
         monkeypatch.setattr(pipeline, name, value)
     for name, value in FAST_WAITS["browser"].items():

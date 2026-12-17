@@ -59,6 +59,7 @@ import math
 import re
 import time
 import unicodedata
+import weakref
 from collections.abc import AsyncIterator, Collection, Iterator
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -105,6 +106,14 @@ HOURLY_KEEP = 40  # openings kept for an hourly employer (a chain's: Fry's has 4
 _HOURLY_LIMIT: contextvars.ContextVar[int] = contextvars.ContextVar("hourly_limit", default=0)
 HOURLY_SECONDS = 180  # an hourly employer's searches, at most (its requests are paced)
 SITE_PAUSE = 2.0  # seconds between the starts of an hourly employer's requests to one site
+# Workday limits requests per caller per data centre, across employers (the live check of Dec 17: 759 of 1,280 requests
+# answered 429, 592 on wd1 and 143 on wd5, none on wd108, wd12 or wd504). A data centre (wdN) is one site for the pace,
+# for every employer on it, and one that answered 429 rests.
+WORKDAY_PAUSE = 0.25  # seconds between the starts of two requests to a Workday data centre that has answered 429
+WORKDAY_REST = 5.0  # seconds a data centre that answered 429 is left alone, where it names no Retry-After
+WORKDAY_REST_MOST = 120.0  # the longest a data centre is left alone for (a longer Retry-After counts as this)
+WORKDAY_WAIT_MOST = 45.0  # a rest with longer than this left isn't waited out: the request ends as refused, unsent
+WORKDAY_AGAIN = 60.0  # a 429 this soon after a rest ended doubles the next rest (5, 10, 20... seconds)
 CLIENT_SIDE = {"greenhouse", "lever", "applicantstack", "paycom", "ukg", "sfclassic", "infor", "phoenixchildrens",
                "jobvite", "randstad", "kpmg", "neogov", "paylocity",
                "google_careers"}  # whole board at once; titles filtered here
@@ -2669,9 +2678,23 @@ async def rmk_search(capture: Callable[..., Awaitable[Any]], cfg: Any, query: st
 async def _within(coro: Awaitable[None], seconds: float) -> bool:
     """Run `coro` for `seconds` at most: True when it finished, False when it was stopped.
     (asyncio.wait, not wait_for, whose Python 3.10 drops a cancellation of its caller.)"""
-    task = asyncio.ensure_future(coro)
+    waited = [0.0, -1.0, 0.0]  # (the seconds waited, since when it waits now (-1: it doesn't), its requests waiting)
+
+    def stood() -> float:
+        return waited[0] + (max(0.0, _now() - waited[1]) if waited[1] >= 0 else 0.0)
+
+    token = _WAITED.set(waited)  # (the task below copies it: its waits on a Workday data centre are counted here)
+    try:
+        task = asyncio.ensure_future(coro)
+    finally:
+        _WAITED.reset(token)
     try:
         done, _ = await asyncio.wait({task}, timeout=seconds)
+        allowed = 0.0
+        # (the time it waited for a data centre's rest or turn is given back, as much again as its own time at most)
+        while not done and (more := min(stood(), seconds) - allowed) > 0.01:
+            allowed += more
+            done, _ = await asyncio.wait({task}, timeout=more)
     except BaseException:  # (the search itself stopped: its requests end before the client closes too)
         task.cancel()
         await asyncio.wait({task}, timeout=5)
@@ -3496,32 +3519,140 @@ def paced_site(url: str) -> None:
         _SITES.setdefault(host, _now() - SITE_PAUSE)
 
 
-async def pace(url: str) -> bool:
+_WORKDAY_HOST = re.compile(r"(?:[a-z0-9-]+\.(wd\d+)\.myworkdayjobs|(wd\d+)\.myworkdaysite)\.com", re.I)
+# A Workday data centre ("wd1.myworkdayjobs.com": every tenant's host on it) limits a caller's requests across its
+# employers (the live check of Dec 17: the first 39 requests answered, then 759 of 1,283 refused with a 429, 592 of
+# them on wd1). One that has answered 429 rests (no request to it starts until _RESTS says), and from then on its
+# requests start WORKDAY_PAUSE apart, in the order they came; one that never refused is asked as it always was.
+_RESTS: dict[str, float] = {}  # data centre -> the time before which no request to it starts
+_STRIKES: dict[str, int] = {}  # data centre -> the times running it refused again soon after a rest
+_LIMITED: dict[str, float] = {}  # data centre -> when it last answered 429 (paced from then; forgotten as _SITES is)
+_CENTRE_LAST: dict[str, float] = {}  # data centre -> when its last request started
+# (the turns of a data centre's requests, a lock of its own for each event loop: asyncio's lock wakes its waiters in
+# the order they came, and one stopped while it waited, a search out of time, simply leaves the line)
+_CENTRE_TURNS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[str, asyncio.Lock]] = \
+    weakref.WeakKeyDictionary()
+# The seconds the running employer's search has waited on a data centre's turn or rest (a list of one, set by
+# _within for its task): left out of the employer's time, so a wait the site asked for doesn't end its search
+_WAITED: contextvars.ContextVar[list[float] | None] = contextvars.ContextVar("waited", default=None)
+
+
+def workday_centre(host: str) -> str:
+    """The data centre a Workday host is on ("wd1.myworkdayjobs.com" for a tenant's `<tenant>.wd1.myworkdayjobs.com`,
+    "wd5.myworkdaysite.com" for that host), "" for any other: exactly those shapes, never a look-alike (a longer
+    host, a port or login in the name)."""
+    m = _WORKDAY_HOST.fullmatch(host)
+    if not m:
+        return ""
+    return f"{m.group(1).lower()}.myworkdayjobs.com" if m.group(1) else f"{m.group(2).lower()}.myworkdaysite.com"
+
+
+def rest_workday(url: str, asked: float | None = None) -> None:
+    """The data centre of an address answered 429: no request to it starts for the time it asked (its Retry-After,
+    a second at least and WORKDAY_REST_MOST at most), or WORKDAY_REST where it named none, and its requests are
+    paced from now on. A second 429 never shortens a rest; one that comes soon after a rest ended (WORKDAY_AGAIN)
+    doubles the next (the requests a first refusal caught in flight, refused while it rests, don't count). Any other
+    address rests nothing."""
+    if centre := workday_centre(_site(url)):
+        now = _now()
+        ended = _RESTS.get(centre)
+        if ended is None or now - ended > WORKDAY_AGAIN:
+            _STRIKES.pop(centre, None)  # (its first refusal, or the first in a while)
+        elif now >= ended:  # (refused again soon after a rest: not one of the requests the first refusal caught)
+            _STRIKES[centre] = _STRIKES.get(centre, 0) + 1
+        seconds = min(WORKDAY_REST * 2 ** _STRIKES.get(centre, 0) if asked is None else max(asked, 1.0),
+                      WORKDAY_REST_MOST)
+        _RESTS[centre] = max(_RESTS.get(centre, 0.0), now + seconds)
+        _LIMITED[centre] = now
+
+
+def resting_long(url: str) -> float | None:
+    """The seconds a Workday data centre's rest has left, where that is more than a request waits (WORKDAY_WAIT_MOST):
+    the request then ends as refused without being sent. None for any other address, or a rest short enough."""
+    centre = workday_centre(_site(url))
+    left = _RESTS.get(centre, 0.0) - _now() if centre else 0.0
+    return left if left > WORKDAY_WAIT_MOST else None
+
+
+async def _centre_turn(centre: str) -> bool:
+    """Wait for a request's turn at a Workday data centre that has answered 429: after its rest, and WORKDAY_PAUSE
+    after the request before it started; no wait at one that never has. False, with no turn taken, where the rest
+    has longer left than a request waits (WORKDAY_WAIT_MOST): its caller ends the request, unsent."""
+    now = _now()
+    for kept in (_LIMITED, _CENTRE_LAST):
+        for old in [c for c, t in kept.items() if now - t > SITES_KEPT]:
+            del kept[old]
+    for old in [c for c, t in _RESTS.items() if t < now and c not in _LIMITED]:
+        del _RESTS[old]
+    if centre not in _LIMITED:
+        return True
+    turns = _CENTRE_TURNS.setdefault(asyncio.get_running_loop(), {})
+    waited = _WAITED.get()
+    if waited is not None:  # (the time any of the employer's requests stands here, once: several at once aren't summed)
+        if not waited[2]:
+            waited[1] = now  # (waiting since then: _within counts a wait still going on)
+        waited[2] += 1
+    try:
+        async with turns.setdefault(centre, asyncio.Lock()):
+            while True:
+                rest, now = _RESTS.get(centre, 0.0), _now()
+                start = max(rest, _CENTRE_LAST.get(centre, now - WORKDAY_PAUSE) + WORKDAY_PAUSE)
+                if rest - now > WORKDAY_WAIT_MOST:
+                    return False
+                if start > now:
+                    await asyncio.sleep(start - now)
+                if _RESTS.get(centre, 0.0) <= rest:  # (a longer rest begun meanwhile is waited out too)
+                    break
+            _CENTRE_LAST[centre] = _now()
+            return True
+    finally:
+        if waited is not None:
+            waited[2] -= 1
+            if not waited[2]:
+                waited[0] += max(0.0, _now() - waited[1])
+                waited[1] = -1.0
+
+
+async def centre_turn(url: str) -> bool:
+    """A request's turn at its Workday data centre (_centre_turn: False where it rests too long to wait for), True
+    with no wait for any other address."""
+    centre = workday_centre(_site(url))
+    return await _centre_turn(centre) if centre else True
+
+
+async def pace(url: str, by_site: bool | None = None, centre: bool = True) -> bool:
     """Wait, for a request to a paced site (from a paced employer's task, or to a site already paced), until
     SITE_PAUSE has passed since the last request to it started, then count this one as started: True. False, and no
-    wait, for any other. The next start is taken in one step, with no wait between reading and writing, so any
-    number of tasks queue in order. A turn taken by a request that was stopped while it waited (a search out of
-    time, Stop search) is given back once none is waiting: the next request waits one pause at most."""
+    wait for the site, for any other. The next start is taken in one step, with no wait between reading and writing,
+    so any number of tasks queue in order. A turn taken by a request that was stopped while it waited (a search out
+    of time, Stop search) is given back once none is waiting: the next request waits one pause at most.
+    A request to a Workday data centre that has answered 429 (any employer's) then waits for that data centre's turn
+    (_centre_turn), after its own site's: the two are separate lines, so an hourly employer's two seconds never hold
+    the data centre's other employers. `by_site`: whether the host's own pace applies (True from a paced employer's
+    request, False from any other's); None reads it from the task and the sites paced. `centre` False: the site's
+    own pace alone."""
     host = _site(url)
-    if not host or not (PACED.get() or host in _SITES):
-        return False
-    now = _now()
-    for old in [h for h, t in _SITES.items() if now - t > SITES_KEPT]:
-        del _SITES[old]
-    last = _SITES.get(host)
-    if last is not None and not _WAITING.get(host):
-        last = min(last, now)  # (a start still ahead that no request waits for was given up)
-    start = now if last is None else max(now, last + SITE_PAUSE)  # (the first request to a site waits for none)
-    _SITES[host] = start
-    if (wait := start - now) > 0:
-        _WAITING[host] = _WAITING.get(host, 0) + 1
-        try:
-            await asyncio.sleep(wait)
-        finally:
-            _WAITING[host] -= 1
-            if not _WAITING[host]:
-                del _WAITING[host]
-    return True
+    by_host = bool(host) and ((PACED.get() or host in _SITES) if by_site is None else by_site)
+    if by_host:
+        now = _now()
+        for old in [h for h, t in _SITES.items() if now - t > SITES_KEPT]:
+            del _SITES[old]
+        last = _SITES.get(host)
+        if last is not None and not _WAITING.get(host):
+            last = min(last, now)  # (a start still ahead that no request waits for was given up)
+        start = now if last is None else max(now, last + SITE_PAUSE)  # (the first request to a site waits for none)
+        _SITES[host] = start
+        if (wait := start - now) > 0:
+            _WAITING[host] = _WAITING.get(host, 0) + 1
+            try:
+                await asyncio.sleep(wait)
+            finally:
+                _WAITING[host] -= 1
+                if not _WAITING[host]:
+                    del _WAITING[host]
+    if centre:  # (a posting's read, and _send, take that turn themselves, to learn whether it was taken)
+        await centre_turn(url)
+    return by_host
 
 
 async def _send(client: httpx.AsyncClient, method: str, url: str, **kw: Any) -> httpx.Response:
@@ -3531,17 +3662,29 @@ async def _send(client: httpx.AsyncClient, method: str, url: str, **kw: Any) -> 
     tries = 1 if ONE_TRY.get() else 3
     for attempt in range(tries):
         wait = RETRY_DELAY * 2 ** attempt
-        if PACED.get():  # (a paced employer's own request: an ordinary employer's is sent as it always was)
-            await pace(url)
+        if PACED.get() or (not ONE_TRY.get() and workday_centre(_site(url))):
+            # (a paced employer's own request, and any employer's to a Workday data centre: an ordinary employer's
+            # to another site is sent as it always was; a single try, Add an employer's, waits for nothing)
+            if (left := resting_long(url)) is not None:
+                # (the data centre asked to be left longer than a search waits: its answer, with nothing sent)
+                return httpx.Response(429, headers={"Retry-After": str(math.ceil(left))},
+                                      request=client.build_request(method, url, **kw))
+            await pace(url, PACED.get(), centre=False)
+            if not await centre_turn(url):  # (a long rest begun while this one waited its turn)
+                left = resting_long(url) or WORKDAY_WAIT_MOST
+                return httpx.Response(429, headers={"Retry-After": str(math.ceil(left))},
+                                      request=client.build_request(method, url, **kw))
         try:
             r = await client.request(method, url, **kw)
         except httpx.TransportError:
             if attempt == tries - 1:
                 raise
         else:
+            asked = _retry_after(r) if r.status_code in RETRY_STATUS else None
+            if r.status_code == 429:  # (a data centre asked to be left alone: no request to it starts till then)
+                rest_workday(url, asked)
             if r.status_code not in RETRY_STATUS or attempt == tries - 1:
                 return r
-            asked = _retry_after(r)
             if asked is not None and asked > RETRY_AFTER_MOST:
                 return r
             wait = wait if asked is None else asked
