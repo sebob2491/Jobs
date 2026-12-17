@@ -144,12 +144,12 @@ def no_sites_paced():
 
     search._SITES.clear()
     search._WAITING.clear()
-    for kept in (search._RESTS, search._LIMITED, search._CENTRE_LAST, search._CENTRE_TURNS):
+    for kept in (search._RESTS, search._STRIKES, search._LIMITED, search._CENTRE_LAST, search._CENTRE_TURNS):
         kept.clear()
     yield
     search._SITES.clear()
     search._WAITING.clear()
-    for kept in (search._RESTS, search._LIMITED, search._CENTRE_LAST, search._CENTRE_TURNS):
+    for kept in (search._RESTS, search._STRIKES, search._LIMITED, search._CENTRE_LAST, search._CENTRE_TURNS):
         kept.clear()
 
 

@@ -5176,11 +5176,11 @@ def test_a_rest_begun_while_requests_wait_keeps_their_order(clock):
         tasks = [asyncio.ensure_future(one(i)) for i in range(6)]
         for _ in range(5):
             await asyncio.sleep(0)
-        search_module.rest_workday(WD1_B, 30.0)  # (a longer rest, while all six wait)
+        search_module.rest_workday(WD1_B, 9.0)  # (a longer rest, while all six wait)
         await asyncio.gather(*tasks)
 
     asyncio.run(body())
-    assert order == [0, 1, 2, 3, 4, 5] and clock.now >= 30.0
+    assert order == [0, 1, 2, 3, 4, 5] and clock.now >= 9.0
 
 
 def test_an_hourly_employers_two_seconds_never_hold_the_data_centres_other_employers(clock):
@@ -5254,6 +5254,52 @@ def test_a_long_retry_after_still_ends_the_request_and_rests_the_data_centre_tha
     assert search_module._RESTS["wd1.myworkdayjobs.com"] == pytest.approx(90.0)
 
 
+def test_a_data_centre_resting_longer_than_a_request_waits_is_not_asked_and_not_waited_on(clock):
+    """The review of Dec 17: an employer's every wording waited out a two-minute rest, was refused and waited again,
+    its slot held all the while. The request ends as the refusal it would get, with nothing sent."""
+    calls: list[str] = []
+
+    async def body():
+        search_module.rest_workday(WD1_B, 90.0)
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_always(200, calls))) as client:
+            mine = await search_module._send(client, "POST", WD1_A, json={})
+            other = await search_module._send(client, "GET", WD5)
+            return mine, other
+
+    mine, other = asyncio.run(body())
+    assert mine.status_code == 429 and mine.headers["Retry-After"] == "90" and other.status_code == 200
+    assert calls == [WD5] and clock.sleeps == []
+
+
+def test_a_data_centre_that_refuses_again_after_each_rest_is_left_longer_each_time(clock):
+    centre = "wd1.myworkdayjobs.com"
+    search_module.rest_workday(WD1_A)
+    search_module.rest_workday(WD1_B)  # (caught in flight by the first refusal: the same rest)
+    assert search_module._RESTS[centre] == pytest.approx(search_module.WORKDAY_REST)
+    rests = []
+    for _ in range(4):
+        clock.now = search_module._RESTS[centre] + 0.5  # (asked again once the rest ended, and refused)
+        search_module.rest_workday(WD1_A)
+        rests.append(search_module._RESTS[centre] - clock.now)
+    assert rests == pytest.approx([search_module.WORKDAY_REST * n for n in (2, 4, 8, 16)])  # (5 s: 10, 20, 40, 80)
+    clock.now = search_module._RESTS[centre] + search_module.WORKDAY_AGAIN + 1  # (left in peace a while: as at first)
+    search_module.rest_workday(WD1_A)
+    assert search_module._RESTS[centre] - clock.now == pytest.approx(search_module.WORKDAY_REST)
+
+
+def test_an_employers_requests_waiting_at_once_are_counted_once(clock):
+    """The review of Dec 17: four requests of one employer in one line were credited four waits."""
+    waited = [0.0, -1.0, 0.0]
+
+    async def body():
+        search_module._WAITED.set(waited)
+        search_module.rest_workday(WD1_A, 4.0)
+        await asyncio.gather(*(search_module.pace(WD1_A) for _ in range(4)))
+
+    asyncio.run(body())
+    assert waited[0] == pytest.approx(4.0 + 3 * search_module.WORKDAY_PAUSE) and waited[1:] == [-1.0, 0.0]
+
+
 def test_a_single_try_waits_for_nothing_and_its_refusal_still_rests_the_data_centre(clock):
     calls: list[str] = []
 
@@ -5277,9 +5323,48 @@ def test_a_wait_the_data_centre_asked_for_is_left_out_of_an_employers_time():
         await search_module.pace(WD1_A)
         await asyncio.sleep(own)
 
-    assert asyncio.run(search_module._within(work(0.1), 0.6)) is True  # (1 s of rest, 0.1 s of its own: inside 0.6)
+    assert asyncio.run(search_module._within(work(0.1), 0.8)) is True  # (1 s of rest, 0.1 s of its own: inside 0.8)
     search_module._RESTS.clear()
     assert asyncio.run(search_module._within(work(5.0), 1.2)) is False  # (5 s of its own: stopped)
+
+
+def test_a_posting_read_takes_its_turn_with_its_slot_in_hand_and_none_starts_in_a_rest(clock):
+    """The review of Dec 17: a read took its turn, then queued for a slot, and started inside a rest begun since."""
+    from job_apply import recommend
+
+    started: list[float] = []
+    slot = asyncio.Semaphore(2)
+
+    async def reader(url):
+        started.append(clock.now)
+        await asyncio.sleep(2.0)
+        if len(started) == 2:
+            search_module.rest_workday(url, 6.0)
+        raise RuntimeError("no posting")
+
+    async def body():
+        search_module.rest_workday(WD1_A, 1.0)
+        await asyncio.gather(*(recommend._read({"url": WD1_A}, [(reader, WD1_A)], slot) for _ in range(6)))
+
+    asyncio.run(body())
+    rest_from, rest_to = started[1] + 2.0, started[1] + 8.0
+    assert len(started) == 6 and not [t for t in started if rest_from < t < rest_to - 0.001]
+
+
+def test_a_posting_on_a_data_centre_resting_long_is_not_read(clock):
+    from job_apply import recommend
+
+    calls: list[str] = []
+
+    async def reader(url):
+        calls.append(url)
+        raise RuntimeError("no posting")
+
+    async def body():
+        search_module.rest_workday(WD1_B, 60.0)
+        return await recommend._read({"url": WD1_A}, [(reader, WD1_A)], asyncio.Semaphore(1))
+
+    assert asyncio.run(body()) is None and calls == [] and clock.sleeps == []
 
 
 def test_a_posting_read_refused_rests_its_data_centre_and_keeps_its_slot(clock):

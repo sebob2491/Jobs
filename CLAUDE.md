@@ -29,7 +29,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `ats.py`: which job system a link is; `postings.py`: a posting read into a record;
   - `search.py`: employer job searches (an hourly list's employers once by place, kept by every title, nearest home first,
     their requests paced, and the postings read after a search, one pace a site for the process: `HOURLY_LISTS`,
-    `by_place`, `pace`; that one answer is kept six hours in `by_place_kept.json`, never with
+    `by_place`, `pace`; a Workday data centre that answered 429 rests and is then paced, for every employer on it:
+    `rest_workday`, `resting_long`; that one answer is kept six hours in `by_place_kept.json`, never with
     `JOB_APPLY_NEVER_SUBMIT=1`: `_Keep`);
   - `indeed.py`: openings from Indeed, found by Claude through the person's own Indeed connector from a desk request (the titles and
     town: `indeed_requests`, `give_indeed`) and checked here (`indeed_url`, `plain`, `IndeedBoard.give`); never called by the desk itself;

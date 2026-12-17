@@ -23,8 +23,8 @@ from .autofill import _PARTIAL_STUDY, _availability_grid, degree_key, entry_date
 from .config import Profile, kind_titles, listed
 from .outcomes import DIMENSIONS, TEST_HITS, TEST_MIN, Learned, Tally
 from .postings import QUESTIONS_HEADING, Posting, fetch_posting
-from .search import (DEFAULT_TITLES, US_STATES, avoided_title, location_matches, location_terms, pace, rest_workday,
-                     target_hit, title_words)
+from .search import (DEFAULT_TITLES, US_STATES, avoided_title, centre_turn, location_matches, location_terms, pace,
+                     rest_workday, resting_long, target_hit, title_words)
 
 RECOMMEND_AT = 60  # scores from here up are preselected in the Job Desk
 
@@ -1228,8 +1228,13 @@ async def _read(item: dict[str, Any], ways: list[tuple[Fetch, str]],
     short = None
     for reader, url in ways:
         with contextlib.suppress(Exception):
-            in_turn = await pace(url)
+            if resting_long(url) is not None:
+                continue  # (its data centre asked to be left longer than a read waits: not asked)
+            in_turn = await pace(url, centre=False)
             async with contextlib.nullcontext() if in_turn or slot is None else slot:
+                await centre_turn(url)  # (with its slot in hand, so the read starts when its turn comes)
+                if resting_long(url) is not None:
+                    continue
                 try:
                     posting = await reader(url)
                 except Exception as e:
