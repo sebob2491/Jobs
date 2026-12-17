@@ -156,8 +156,8 @@ and the employer lists that fit, ticked for you), and about you (name, email, ph
 you may work in the US, and an optional resume). Hourly work is not asked about visa sponsorship or export control: the
 desk asks if a form does, and gets a screen of eight quick Yes or No questions (each can be left for later). The last
 screens tell you what the desk may do for you (each with its full wording one press away) and explain emailed codes, and
-Save runs Find jobs and shows the openings. Site passwords are not part of setup: the desk makes one at the first
-application on a job system. Then list your jobs and schools (each school asks whether you finished it: one
+Save runs Find jobs and shows the openings. Site passwords are not part of setup: when you first apply, the desk says which job
+system has none saved, and **Make my passwords** (Settings, Accounts and passwords) makes them at one press. Then list your jobs and schools (each school asks whether you finished it: one
 you didn't is saved as "Some college (no degree)", "Some high school" or the program "(not
 completed)", never as a degree), and choose the three consents. Save writes `profile.yaml`,
 changing only what you changed and leaving every other line, comments too, as it was (a list

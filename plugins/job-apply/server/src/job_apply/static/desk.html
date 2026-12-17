@@ -1728,8 +1728,9 @@ body.stopped > :not(#stopped) { display: none; }
     </section>
     <section data-step="7" hidden>
       <h3>Your choices</h3>
-      <p class="small">Each shows as it is now (its default, if you haven't chosen). Save keeps them as you leave them here,
-        as your own choice; you can change any of them in Settings at any time. Press What this means for the full wording.</p>
+      <p class="small">Each shows as it is now (its default, if you haven't chosen). Save keeps the first three as you
+        leave them here, as your own choice; the others are saved only if you change them here. You can change any of
+        them in Settings at any time. Press What this means for the full wording.</p>
       <div id="setup-consents"></div>
     </section>
     <section data-step="8" hidden>
@@ -3685,8 +3686,8 @@ function startLines() {
       act: "setup", button: "Set up", done: !(p.missing || []).length},
     {name: "Choose what to look for, and where", said: "The job titles and the places Find jobs searches.",
       act: "area", button: "Choose", done: !!(area.titles || []).length && !!(area.places || []).length},
-    // (no line for the job systems' passwords: the desk makes one at the first application on a system, as it does now with
-    // Make my accounts; Settings, Accounts and passwords still has them)
+    // (no line for the job systems' passwords: Apply says which job system has none saved, and Settings, Accounts and
+    // passwords makes them at one press)
     {name: "Let the desk read emailed codes",
       said: "Optional. Many sites email a code when you sign in. With this, the desk enters it for you.",
       ...settings, href: "#settings/email", done: !!pws.email},
@@ -5292,10 +5293,11 @@ function renderSetup() {
   if (setupStep === 5) renderSetupBasic();
   if (setupStep === 6) renderSetupRows();
   if (setupStep === 7) {
-    const more = (said) => `<details class="meaning"><summary>What this means</summary><p class="small">${esc(said)}</p></details>`;
+    // (the first three are kept as the person's own choice on Save, so their full wording stays open)
+    const more = (said, open) => `<details class="meaning"${open ? " open" : ""}><summary>What this means</summary><p class="small">${esc(said)}</p></details>`;
     $("setup-consents").innerHTML = SETUP_CONSENTS.map(([k, label, says]) => `<div class="consent"><label>
       <input type="checkbox" data-sf-consent="${k}" ${f.settings[k] ? "checked" : ""}> <strong>${esc(label)}</strong></label>
-      ${more(says)}</div>`).join("")
+      ${more(says, true)}</div>`).join("")
       + SETUP_SWITCHES.map(([k, , label, row]) => `<div class="consent"><label>
       <input type="checkbox" data-sw-switch="${k}" ${setupWork.sw[k] ? "checked" : ""}> <strong>${esc(label)}</strong></label>
       ${more((document.getElementById(row) || {}).textContent || "")}</div>`).join("");
@@ -5307,9 +5309,12 @@ function renderSetup() {
 }
 // Screen 5, the hourly path's: the few Yes or No questions hourly applications ask most (the Common questions card's own
 // entries, config.SETUP_BASIC), each left alone (nothing written) unless the person picks Yes or No
+// (the work permit is a question for someone under 18: not shown to a person who said they are 18 or older)
+const setupBasicShown = () => ((setupForm || {}).basic || []).filter((id) =>
+  !(id === "work_permit" && ["18-20", "21"].includes(setupWork.bracket)));
 function renderSetupBasic() {
   const bank = state.bank || [];
-  $("setup-basic").innerHTML = (setupForm.basic || []).map((id) => {
+  $("setup-basic").innerHTML = setupBasicShown().map((id) => {
     const q = bank.find((x) => x.id === id);
     if (!q) return "";
     const v = setupWork.basic[id] || "";
@@ -5602,7 +5607,20 @@ $("setup-form").addEventListener("submit", (e) => {
     if (!kept) body.town = setupTown();  // (a town as it was saved is left as it was: never rewritten, never refused)
     if (w.bracket) body.age_bracket = w.bracket;
     if (w.first || w.pathPicked) body.path = w.path;
-    try { await api("/api/profile/save", body); } catch (err) {
+    // (a second press while this one is under way does nothing)
+    if (setupSaving) return;
+    setupSaving = true;
+    try { await setupSend(body, form, w, area, read, same); } finally { setupSaving = false; }
+  });
+});
+let setupSaving = false;
+async function setupSend(body, form, w, area, read, same) {
+  {
+    try {
+      const out = await api("/api/profile/save", body);
+      // (the profile's version after this save: a later step that fails leaves the window able to save again)
+      if (setupForm && out && out.version) setupForm.version = out.version;
+    } catch (err) {
       // (said on the screen it's about: the town, the details, the jobs and schools, or the consents)
       const step = (err.data || {}).where ? 3 : ({1: 4, 2: 4, 3: 6, 4: 7})[Number((err.data || {}).step)];
       if (setupForm && step) { setupStep = step; renderSetup(); }
@@ -5624,8 +5642,19 @@ $("setup-form").addEventListener("submit", (e) => {
       return;
     }
     try {
-      // (the quick questions the person answered, as the Common questions card keeps them; the switches they changed)
-      for (const [id, said] of Object.entries(w.basic)) if (said && said !== w.basicWas[id]) await api("/api/bank", {id, answer: said});
+      // (the quick questions the person answered on the hourly path's screen, as the Common questions card keeps them:
+      // none picked there before choosing another kind of work, nor one the screen no longer shows)
+      for (const id of (setupHasBasic() ? setupBasicShown() : [])) {
+        const said = w.basic[id];
+        if (said && said !== w.basicWas[id]) await api("/api/bank", {id, answer: said});
+      }
+    } catch (err) {
+      if (setupForm) { setupStep = 5; renderSetup(); }
+      setupSay(`${SETUP_STEPS[3]}: ${err.message}`);
+      return;
+    }
+    try {
+      // (the switches they changed)
       for (const [key, where] of SETUP_SWITCHES) {
         if (w.sw[key] === w.swWas[key]) continue;
         await (where === "desk" ? api("/api/settings", {[key]: w.sw[key]}) : api("/api/profile/settings", {key, value: w.sw[key]}));
@@ -5641,8 +5670,8 @@ $("setup-form").addEventListener("submit", (e) => {
     // (the end: Find jobs with what was entered, then the results; nothing is ticked or applied to)
     try { await api("/api/search", {}); } catch (err) { toast(err.message); }
     location.hash = "#openings";
-  });
-});
+  }
+}
 
 // The pages of the side menu, by the address's "#name", each with its heading in the top bar. route shows the page
 // named (Home for none, or a name that isn't one): everything with data-pages shows on the pages it lists, and the

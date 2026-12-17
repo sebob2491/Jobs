@@ -957,7 +957,7 @@ def _given() -> dict:
 
 def test_the_hourly_path_asks_eight_quick_questions_and_the_others_skip_the_screen(srv, fresh):
     async def body(page, desk):
-        await _hourly_to_quick_questions(page)
+        await _hourly_to_quick_questions(page, bracket="16-17")
         out = {"heading": await page.inner_text("#setup-h"),
                "ids": await page.locator("[data-sf-basic]").evaluate_all(
                    "els => [...new Set(els.map(e => e.dataset.sfBasic))]"),
@@ -1025,6 +1025,56 @@ def test_an_answer_already_given_is_shown_and_never_changed_by_leaving_it(srv, f
     assert _given()["holidays"] == "No"
 
 
+def test_someone_18_or_older_is_not_asked_about_a_work_permit(srv, fresh):
+    async def body(page, desk):
+        await _hourly_to_quick_questions(page, bracket="21")
+        return await page.locator("[data-sf-basic]").evaluate_all(
+            "els => [...new Set(els.map(e => e.dataset.sfBasic))]")
+
+    assert _on_page(srv, body) == [i for i in config.SETUP_BASIC if i != "work_permit"]
+
+
+def test_a_quick_answer_picked_before_choosing_office_work_is_not_saved(srv, fresh):
+    async def body(page, desk):
+        await _hourly_to_quick_questions(page)
+        await page.check("[data-sf-basic=weekends][value=Yes]")
+        await page.evaluate("setupWork.path = 'office'")  # (as going Back to the first screen and picking Office does)
+        await page.evaluate("setupStep = SETUP_LAST; renderSetup()")
+        await page.click("#setup-save")
+        await page.wait_for_function("!document.querySelector('#setup').open")
+
+    _on_page(srv, body)
+    assert "weekends" not in _given()
+
+
+def test_a_save_that_failed_at_a_quick_question_can_be_pressed_again(srv, fresh):
+    """The profile was saved before the question failed: the window goes on from the profile as it now is, and the
+    failure is said on the questions' screen."""
+    async def body(page, desk):
+        await _hourly_to_quick_questions(page)
+        await page.check("[data-sf-basic=weekends][value=Yes]")
+        failed = []
+
+        async def once(route):
+            if not failed:
+                failed.append(1)
+                await route.fulfill(status=400, content_type="application/json", body='{"error": "Not now."}')
+            else:
+                await route.continue_()
+
+        await page.route("**/api/bank", once)
+        await _to_save(page)
+        await page.wait_for_function("!document.querySelector('#setup-error').hidden")
+        said = await page.inner_text("#setup-error"), await page.inner_text("#setup-h")
+        await _to_save(page)
+        await page.wait_for_function("!document.querySelector('#setup').open")
+        return said
+
+    said, heading = _on_page(srv, body)
+    assert "Not now." in said and said.startswith("A few quick questions") and heading == "A few quick questions"
+    assert _given().get("weekends") == "Yes"
+
+
 # ------------------------------------------------------------------ consents
 CONSENT_KEYS = ["accept_cookies", "manage_accounts", "accept_notices", "decline_sign_ups", "email_codes",
                 "quiet_browser", "indeed_search", "learn_from_me", "suggest_similar", "data_updates"]
@@ -1050,8 +1100,12 @@ def test_each_setting_is_one_plain_sentence_with_its_full_wording_one_press_away
         return rows, words
 
     rows, words = _on_page(srv, body)
+    by_open = {r["key"]: r["meaning"] for r in rows if r["open"]}
     assert [r["key"] for r in rows] == CONSENT_KEYS
-    assert all(r["open"] is False and len(r["meaning"]) > 60 for r in rows)
+    # (the three kept as the person's own choice on a press-through say all they mean without a press; the seven
+    # saved only when changed keep theirs one press away)
+    assert [r["open"] for r in rows] == [True] * 3 + [False] * 7 and all(len(r["meaning"]) > 60 for r in rows)
+    assert "terms in your name" in by_open["manage_accounts"]
     for r in rows:  # (one sentence each, plain)
         assert r["label"].count(". ") == 0 and r["label"].rstrip().endswith((".", ")")) or "(default" in r["label"], r
     by_key = {r["key"]: r["meaning"] for r in rows}

@@ -59,7 +59,7 @@ The desk's page has its own first-run setup (a welcome, the kind of work, where,
 asked when a form needs them. When `setup_status` says `not_asked_for_hourly_work`, leave those fields alone in chat
 (and when the doctor says "Not asked for hourly work", it means the same) unless the person wants to answer them now.
 Never fill an age or a work-authorization answer the person didn't give.
-The page's setup does not make or ask for site passwords (the desk makes one at the first application on a job system); never ask for one in chat.
+The page's setup does not make or ask for site passwords (at Apply the desk says which job system has none saved, and **Make my passwords** under **Settings, Accounts and passwords** makes them at one press, on the desk's page); never ask for one in chat.
 
 ### Stage 1: before the first application
 
