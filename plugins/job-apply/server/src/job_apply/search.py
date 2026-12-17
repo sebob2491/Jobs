@@ -105,6 +105,11 @@ HOURLY_KEEP = 40  # openings kept for an hourly employer (a chain's: Fry's has 4
 _HOURLY_LIMIT: contextvars.ContextVar[int] = contextvars.ContextVar("hourly_limit", default=0)
 HOURLY_SECONDS = 180  # an hourly employer's searches, at most (its requests are paced)
 SITE_PAUSE = 2.0  # seconds between the starts of an hourly employer's requests to one site
+# Workday limits requests per caller per data centre, across employers (the live check of Dec 17: 759 of 1,280 requests
+# answered 429, 592 on wd1 and 143 on wd5, none on wd108, wd12 or wd504). A data centre (wdN) is one site for the pace,
+# for every employer on it, and one that answered 429 rests.
+WORKDAY_PAUSE = 0.25  # seconds between the starts of any two requests to one Workday data centre
+WORKDAY_REST = 5.0  # seconds a data centre that answered 429 is left alone (its Retry-After, when it names a short one)
 CLIENT_SIDE = {"greenhouse", "lever", "applicantstack", "paycom", "ukg", "sfclassic", "infor", "phoenixchildrens",
                "jobvite", "randstad", "kpmg", "neogov", "paylocity",
                "google_careers"}  # whole board at once; titles filtered here
@@ -3496,32 +3501,90 @@ def paced_site(url: str) -> None:
         _SITES.setdefault(host, _now() - SITE_PAUSE)
 
 
-async def pace(url: str) -> bool:
-    """Wait, for a request to a paced site (from a paced employer's task, or to a site already paced), until
-    SITE_PAUSE has passed since the last request to it started, then count this one as started: True. False, and no
-    wait, for any other. The next start is taken in one step, with no wait between reading and writing, so any
-    number of tasks queue in order. A turn taken by a request that was stopped while it waited (a search out of
-    time, Stop search) is given back once none is waiting: the next request waits one pause at most."""
-    host = _site(url)
-    if not host or not (PACED.get() or host in _SITES):
-        return False
-    now = _now()
-    for old in [h for h, t in _SITES.items() if now - t > SITES_KEPT]:
-        del _SITES[old]
-    last = _SITES.get(host)
-    if last is not None and not _WAITING.get(host):
+_WORKDAY_HOST = re.compile(r"[a-z0-9-]+\.(wd\d+)\.myworkdayjobs\.com", re.I)
+_CENTRES: dict[str, float] = {}  # a Workday data centre ("wd1.myworkdayjobs.com") -> when its last request started
+_CENTRE_WAITING: dict[str, int] = {}  # data centre -> the requests waiting their turn now
+_RESTS: dict[str, float] = {}  # data centre -> the time before which no request to it starts (it answered 429)
+
+
+def workday_centre(host: str) -> str:
+    """The data centre a Workday tenant's host is on ("wd1.myworkdayjobs.com"), "" for any other host: exactly
+    `<tenant>.wdN.myworkdayjobs.com`, never a look-alike (a longer host, a port or login in the name)."""
+    m = _WORKDAY_HOST.fullmatch(host)
+    return f"{m.group(1).lower()}.myworkdayjobs.com" if m else ""
+
+
+def rest_workday(url: str, seconds: float) -> None:
+    """The data centre of an address answered 429: no request to it starts for `seconds`. A second 429 starts
+    another rest from now and never shortens the one running. Any other address rests nothing."""
+    if centre := workday_centre(_site(url)):
+        _RESTS[centre] = max(_RESTS.get(centre, 0.0), _now() + max(0.0, seconds))
+
+
+def _next_start(slots: dict[str, float], waiting: dict[str, int], key: str, pause: float, now: float) -> float:
+    last = slots.get(key)
+    if last is not None and not waiting.get(key):
         last = min(last, now)  # (a start still ahead that no request waits for was given up)
-    start = now if last is None else max(now, last + SITE_PAUSE)  # (the first request to a site waits for none)
-    _SITES[host] = start
-    if (wait := start - now) > 0:
-        _WAITING[host] = _WAITING.get(host, 0) + 1
-        try:
-            await asyncio.sleep(wait)
-        finally:
-            _WAITING[host] -= 1
-            if not _WAITING[host]:
-                del _WAITING[host]
-    return True
+    return now if last is None else max(now, last + pause)  # (the first request to a site waits for none)
+
+
+@contextlib.contextmanager
+def _waiting(counts: list[dict[str, int]], keys: list[str]) -> Iterator[None]:
+    for c, k in zip(counts, keys):
+        c[k] = c.get(k, 0) + 1
+    try:
+        yield
+    finally:
+        for c, k in zip(counts, keys):
+            c[k] -= 1
+            if not c[k]:
+                del c[k]
+
+
+async def pace(url: str, by_site: bool | None = None) -> bool:
+    """Wait, for a request to a paced site (from a paced employer's task, or to a site already paced), until
+    SITE_PAUSE has passed since the last request to it started, then count this one as started: True. A request to
+    a Workday data centre (any employer's) also waits for WORKDAY_PAUSE since the last to any tenant of it, and
+    while the data centre rests (a 429); where both rules cover a request it waits for the longer, once. False, and
+    no wait, for any other. The next start is taken in one step, with no wait between reading and writing, so any
+    number of tasks queue in order; a request that finds a rest begun while it waited takes its turn again after
+    the rest. A turn taken by a request that was stopped while it waited (a search out of time, Stop search) is
+    given back once none is waiting: the next request waits one pause at most (and a rest, as long as it has left).
+    `by_site`: whether the host's own pace applies (True from a paced employer's request, False from any other's: a
+    Workday data centre's pause and rest are theirs all the same); None reads it from the task and the sites paced."""
+    host = _site(url)
+    centre = workday_centre(host)
+    by_host = bool(host) and ((PACED.get() or host in _SITES) if by_site is None else by_site)
+    if not by_host and not centre:
+        return False
+    while True:
+        now = _now()
+        for slots in (_SITES, _CENTRES):
+            for old in [h for h, t in slots.items() if now - t > SITES_KEPT]:
+                del slots[old]
+        for old in [h for h, t in _RESTS.items() if t < now]:
+            del _RESTS[old]
+        start = now
+        counts: list[dict[str, int]] = []
+        keys: list[str] = []
+        if by_host:
+            start = max(start, _next_start(_SITES, _WAITING, host, SITE_PAUSE, now))
+            counts.append(_WAITING)
+            keys.append(host)
+        resting = _RESTS.get(centre, 0.0) if centre else 0.0  # (the rest this turn was set after)
+        if centre:
+            start = max(start, _next_start(_CENTRES, _CENTRE_WAITING, centre, WORKDAY_PAUSE, now), resting)
+            counts.append(_CENTRE_WAITING)
+            keys.append(centre)
+        if by_host:
+            _SITES[host] = start
+        if centre:
+            _CENTRES[centre] = start
+        if (wait := start - now) > 0:
+            with _waiting(counts, keys):
+                await asyncio.sleep(wait)
+        if not centre or _RESTS.get(centre, 0.0) <= resting:
+            return True  # (a longer rest begun while this waited sends it round again, to wait it out and queue anew)
 
 
 async def _send(client: httpx.AsyncClient, method: str, url: str, **kw: Any) -> httpx.Response:
@@ -3531,17 +3594,21 @@ async def _send(client: httpx.AsyncClient, method: str, url: str, **kw: Any) -> 
     tries = 1 if ONE_TRY.get() else 3
     for attempt in range(tries):
         wait = RETRY_DELAY * 2 ** attempt
-        if PACED.get():  # (a paced employer's own request: an ordinary employer's is sent as it always was)
-            await pace(url)
+        if PACED.get() or (not ONE_TRY.get() and workday_centre(_site(url))):
+            # (a paced employer's own request, and any employer's to a Workday data centre: an ordinary employer's
+            # to another site is sent as it always was; a single try, Add an employer's, waits for nothing)
+            await pace(url, PACED.get())
         try:
             r = await client.request(method, url, **kw)
         except httpx.TransportError:
             if attempt == tries - 1:
                 raise
         else:
+            asked = _retry_after(r) if r.status_code in RETRY_STATUS else None
+            if r.status_code == 429:  # (a data centre asked to be left alone: no request to it starts till then)
+                rest_workday(url, asked if asked is not None and asked <= RETRY_AFTER_MOST else WORKDAY_REST)
             if r.status_code not in RETRY_STATUS or attempt == tries - 1:
                 return r
-            asked = _retry_after(r)
             if asked is not None and asked > RETRY_AFTER_MOST:
                 return r
             wait = wait if asked is None else asked
