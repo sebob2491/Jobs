@@ -502,3 +502,20 @@ def test_a_page_that_never_answers_costs_its_saved_page_not_the_checks_time():
     line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
     assert line, out.stdout[-2000:] + out.stderr[-3000:]
     assert json.loads(line[len("RESULT "):]) == [5, "gave up"]
+
+
+def test_the_live_checks_applicant_says_it_is_old_enough_and_still_says_no_elsewhere():
+    """The run of Dec 17: "No" to Dutch Bros' "Are you at least 16 years of age?" ended the application at "You've
+    gotta be at least 16 to work with us". The fake applicant is an adult; any other yes or no keeps its No."""
+    yes_no = {"kind": "radio_group", "options": ["Yes", "No"]}
+    qs = [{"label": "Are you at least 16 years of age?", **yes_no},
+          {"label": "Are you 18 years of age or older?", **yes_no},
+          {"label": "Are you over the age of 21?", **yes_no},
+          {"label": "Have you worked here before?", **yes_no},
+          {"label": "Can you work at least 16 hours a week?", **yes_no},
+          {"label": "Do you have at least 18 years of experience?", **yes_no}]
+    out = subprocess.run([sys.executable, "-c", RUN_FAKE, json.dumps(qs)], cwd=SERVER, capture_output=True, text=True,
+                         encoding="utf-8", timeout=120)
+    line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
+    assert line, out.stdout[-2000:] + out.stderr[-3000:]
+    assert [a for a, _ in json.loads(line[len("RESULT "):])] == ["Yes", "Yes", "Yes", "No", "No", "No"]

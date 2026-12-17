@@ -1497,6 +1497,9 @@ _SELF_ID_BOX = re.compile(r"\bveterans?\b|\bdisab|\bhispanic\b|\blatino|\bafrica
 # (never "if I am ...", which claims nothing: Hilton's privacy box ends "contact information if I am an individual
 # with a disability who requires accommodation", and its No left the required box unticked for five rounds, Dec 17)
 _CLAIMS = re.compile(r"(?<!\bif )\bI(?: am|'m| identify| have (?:a |been )?(?:disab|served))\b", re.I)
+_LEAST_AGE = re.compile(r"\bat least (?:1[4-9]|2[01])(?: years)? (?:of age|old)\b"
+                        r"|\b(?:1[4-9]|2[01])(?: years)?(?: of age| old)? or (?:older|over|above)\b"
+                        r"|\b(?:over|above) the age of (?:1[4-9]|2[01])\b", re.I)
 _ACKNOWLEDGES = re.compile(r"\backnowledg|\b(?:have )?read\b|\bcertif|\bagree|\bunderstand|\bconsent|\battest", re.I)
 
 
@@ -1541,6 +1544,11 @@ def fake_answer(q: dict[str, Any]) -> Any:
     # "Afghanistan" then "\u00c5land Islands" opened empty lists for eight rounds; the box takes a typed country)
     if section and "opens a list of its own, and that list is empty" in str(q.get("error") or ""):
         return " ".join(str(q["section"]).split())
+    # the least age a job asks ("Are you at least 16 years of age?", Dutch Bros' form, the run of Dec 17: "No" ended
+    # the application at "You've gotta be at least 16 to work with us"): the fake applicant is an adult
+    yes = next((o for o in options if polarity(o) is True), None)
+    if yes and _LEAST_AGE.search(str(q.get("label") or "")):
+        return yes
     if options:
         # not a choice the site just refused (a Workday source that opens a list of its own, HonorHealth's and
         # Microchip's, the probe of Oct 12: picked again and again)
