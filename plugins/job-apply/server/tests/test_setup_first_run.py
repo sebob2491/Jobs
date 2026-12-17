@@ -23,10 +23,21 @@ def _data() -> dict:
     return yaml.safe_load(config.profile_path().read_text(encoding="utf-8"))
 
 
+def _no_search(desk) -> None:
+    """Find jobs is not run for real here (no employer site is asked): it is counted."""
+    desk.searched = 0
+
+    async def fake(auto=False):
+        desk.searched += 1
+
+    desk.find_jobs = fake
+
+
 def _on_page(srv, body, *, width=1280, height=900):
     """The desk's page, opened on Home; `body(page, desk)` run there, and what it returns."""
     desk = Desk(srv)
     desk.applier.start = lambda: None
+    _no_search(desk)
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -47,6 +58,16 @@ def _on_page(srv, body, *, width=1280, height=900):
 async def _next(page):
     await page.click("#setup-next")
     await page.wait_for_function("!window.setupBusy")
+
+
+async def _to_save(page):
+    """Presses Next until the last screen, then Save and find jobs."""
+    for _ in range(9):
+        if await page.is_visible("#setup-save"):
+            break
+        await page.click("#setup-next")
+        await page.wait_for_function("!window.setupBusy")
+    await page.click("#setup-save")
 
 
 async def _walk_to_where(page, path="hourly", kinds=(), ideas=()):
@@ -121,7 +142,7 @@ def test_a_screen_without_its_choice_says_so_and_stays(srv, fresh):
         return first, await page.inner_text("#setup-error"), await page.inner_text("#setup-steps")
 
     first, second, step = _on_page(srv, body)
-    assert "Pick the kind of work" in first and "Tick at least one kind" in second and step == "Step 1 of 5"
+    assert "Pick the kind of work" in first and "Tick at least one kind" in second and step == "Step 1 of 7"
 
 
 def test_kinds_ticked_become_the_profiles_kinds_and_titles(srv, fresh):
@@ -145,9 +166,7 @@ def test_kinds_ticked_become_the_profiles_kinds_and_titles(srv, fresh):
         await page.fill("[data-sf=phone]", "480-555-0123")
         await page.check("[data-sf-auth=authorized_to_work][value=yes]")
         await page.check("[data-sf-age][value='18-20']")
-        await _next(page)  # (jobs and schools: today's step)
-        await _next(page)  # (what the desk may do: today's step)
-        await page.click("#setup-save")
+        await _to_save(page)
         await page.wait_for_function("!document.querySelector('#setup').open")
         return desk
 
@@ -217,7 +236,7 @@ def test_a_town_the_lists_do_not_cover_is_told_so_and_may_go_on(srv, fresh):
     near, far, step = _on_page(srv, body)
     assert "built-in lists cover" in near
     assert "Phoenix area and Las Vegas" in far and "add employers later" in far and "What and where" not in far
-    assert step == "Step 3 of 5"  # (the person went on)
+    assert step == "Step 3 of 7"  # (the person went on)
 
 
 def test_where_needs_a_state_and_a_list(srv, fresh):
@@ -262,9 +281,7 @@ def test_the_hourly_path_never_asks_export_control_or_sponsorship(srv, fresh):
         await page.fill("[data-sf=postal_code]", "85225")
         await page.check("[data-sf-age][value='16-17']")
         await page.check("[data-sf-auth=authorized_to_work][value=yes]")
-        await _next(page)
-        await _next(page)
-        await page.click("#setup-save")
+        await _to_save(page)
         await page.wait_for_function("!document.querySelector('#setup').open")
         await open_desk(page, desk, "home")
         return shown, text, await page.inner_text("body")
@@ -304,9 +321,7 @@ def test_the_age_bracket_writes_the_two_age_answers(srv, fresh, pick, over_18, o
             await page.fill(f"[data-sf={key}]", value)
         await page.check(f"[data-sf-age][value='{pick}']")
         await page.check("[data-sf-auth=authorized_to_work][value=yes]")
-        await _next(page)
-        await _next(page)
-        await page.click("#setup-save")
+        await _to_save(page)
         await page.wait_for_function("!document.querySelector('#setup').open")
 
     _on_page(srv, body)
@@ -321,7 +336,7 @@ def test_about_you_asks_for_the_details_before_going_on(srv, fresh):
         return await page.inner_text("#setup-error"), await page.inner_text("#setup-steps")
 
     said, step = _on_page(srv, body)
-    assert "name, email and phone" in said and step == "Step 3 of 5"
+    assert "name, email and phone" in said and step == "Step 3 of 7"
 
 
 def test_the_resume_is_optional_and_never_shows_a_path(srv, fresh, tmp_path):
@@ -407,6 +422,7 @@ def _bytes() -> tuple:
 def _open_by_hand(srv, body, **kw):
     desk = Desk(srv)
     desk.applier.start = lambda: None
+    _no_search(desk)
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -433,7 +449,7 @@ def test_a_finished_profile_is_not_sent_through_setup_and_shows_its_answers_when
         assert not await page.is_visible(".welcome")
         await page.click("button.me")  # (they open it themselves)
         await page.wait_for_selector("#setup[open]")
-        assert await page.inner_text("#setup-steps") == "Step 1 of 5"
+        assert await page.inner_text("#setup-steps") == "Step 1 of 6"
         # (their saved answers are shown: no kind of work is guessed, their own title is there)
         assert await page.locator("[data-sw-path]:checked").count() == 0
         assert "Cook" in await page.inner_text("#setup-own")
@@ -456,9 +472,7 @@ def test_pressing_through_an_existing_search_unchanged_writes_nothing(srv, job_a
         await page.wait_for_selector("#setup[open]")
         await page.check("[data-sw-path=hourly]")  # (looking at Hourly work changes nothing they have)
         assert await page.get_attribute("[data-setup-starters]", "aria-pressed") == "false"
-        for _ in range(4):  # (where, about you, jobs and schools, what the desk may do)
-            await _next(page)
-        await page.click("#setup-save")
+        await _to_save(page)  # (where, about you, quick questions, jobs and schools, what the desk may do, codes)
         await page.wait_for_function("!document.querySelector('#setup').open")
 
     _open_by_hand(srv, body)
@@ -480,9 +494,7 @@ def test_a_saved_search_changes_only_by_what_the_person_changes(srv, job_apply_h
         await page.click("[data-act=setup-title-add]")
         await _next(page)
         await page.check("[data-setup-list=phoenix-metro]")
-        for _ in range(3):
-            await _next(page)
-        await page.click("#setup-save")
+        await _to_save(page)
         await page.wait_for_function("!document.querySelector('#setup').open")
 
     _open_by_hand(srv, body)
@@ -501,9 +513,7 @@ def test_the_setup_remembers_the_kind_of_work_and_the_notice_after_setup_is_as_b
             await page.fill(f"[data-sf={key}]", value)
         await page.check("[data-sf-auth=authorized_to_work][value=yes]")
         await page.check("[data-sf-age][value='18-20']")
-        await _next(page)
-        await _next(page)
-        await page.click("#setup-save")
+        await _to_save(page)
         await page.wait_for_function("!document.querySelector('#setup').open")
         await open_desk(page, desk, "home")
         await page.wait_for_selector(".notice.bad")
@@ -537,9 +547,7 @@ def test_each_age_bracket_answers_the_desks_age_questions_as_it_says(srv, fresh,
             await page.fill(f"[data-sf={key}]", value)
         await page.check(f"[data-sf-age][value='{pick}']")
         await page.check("[data-sf-auth=authorized_to_work][value=yes]")
-        await _next(page)
-        await _next(page)
-        await page.click("#setup-save")
+        await _to_save(page)
         await page.wait_for_function("!document.querySelector('#setup').open")
 
     _on_page(srv, body)
@@ -558,7 +566,7 @@ def test_the_age_is_required_and_a_skipped_one_is_never_the_templates(srv, fresh
         await _next(page)
         said = await page.inner_text("#setup-error")
         text = await page.inner_text("#setup-age")
-        assert await page.inner_text("#setup-steps") == "Step 3 of 5"
+        assert await page.inner_text("#setup-steps") == "Step 3 of 7"
         return said, text
 
     said, text = _on_page(srv, body)
@@ -627,9 +635,7 @@ def test_a_town_typed_with_a_zip_saves_the_state_alone_and_the_zip_in_its_box(sr
             await page.fill(f"[data-sf={key}]", value)
         await page.check("[data-sf-age][value='18-20']")
         await page.check("[data-sf-auth=authorized_to_work][value=yes]")
-        await _next(page)
-        await _next(page)
-        await page.click("#setup-save")
+        await _to_save(page)
         await page.wait_for_function("!document.querySelector('#setup').open")
 
     _on_page(srv, body)
@@ -653,7 +659,7 @@ def test_a_town_the_desk_cannot_read_stops_before_anything_is_written(srv, fresh
         return said, answer, await page.inner_text("#setup-steps")
 
     said, answer, step = _on_page(srv, body)
-    assert "US" in said and "Chandler, AZ" in said and step == "Step 2 of 5"
+    assert "US" in said and "Chandler, AZ" in said and step == "Step 2 of 7"
     assert answer["where"] is True and "Chandler, AZ" in answer["error"]
     assert config.profile_path().read_bytes() == before[0] and desk_setup_path() is None
 
@@ -722,6 +728,7 @@ def test_an_unreadable_profile_is_not_a_first_run(srv, job_apply_home):
 def _on_page_no_setup(srv, body):
     desk = Desk(srv)
     desk.applier.start = lambda: None
+    _no_search(desk)
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -791,9 +798,7 @@ async def _fill_and_save(page, bracket=None):
     if bracket:
         await page.check(f"[data-sf-age][value='{bracket}']")
     await page.check("[data-sf-auth=authorized_to_work][value=yes]")
-    await _next(page)
-    await _next(page)
-    await page.click("#setup-save")
+    await _to_save(page)
     await page.wait_for_function("!document.querySelector('#setup').open")
 
 
@@ -813,9 +818,7 @@ def test_pressing_through_an_old_profiles_town_neither_rewrites_nor_refuses_it(s
             await _next(page)
         if state == "ON":
             await page.fill("[data-sf=phone]", "480-555-0199")  # (a phone change: it must save)
-        await _next(page)
-        await _next(page)
-        await page.click("#setup-save")
+        await _to_save(page)
         await page.wait_for_function("!document.querySelector('#setup').open")
 
     _open_by_hand(srv, body)
@@ -884,9 +887,7 @@ def test_a_page_save_without_a_bracket_writes_no_age_answers(srv, job_apply_home
     async def body(page, desk):
         await page.click("button.me")
         await page.wait_for_selector("#setup[open]")
-        for _ in range(4):
-            await _next(page)
-        await page.click("#setup-save")
+        await _to_save(page)
         await page.wait_for_function("!document.querySelector('#setup').open")
 
     _open_by_hand(srv, body)
@@ -927,3 +928,273 @@ def test_the_las_vegas_list_is_described_as_what_it_is(srv, fresh):
     said = _on_page(srv, body)
     assert "casinos, hotels and other large Las Vegas employers" in said and "few hourly openings yet" in said
     assert "IT people" not in said
+
+
+# ------------------------------------------------------------------ the second half: quick questions, consents, the end
+async def _to_screen(page, name_in_heading):
+    """Presses Next until the heading says `name_in_heading`."""
+    for _ in range(9):
+        if name_in_heading in await page.inner_text("#setup-h"):
+            return
+        await page.click("#setup-next")
+        await page.wait_for_function("!window.setupBusy")
+    raise AssertionError(f"never reached {name_in_heading}")
+
+
+async def _hourly_to_quick_questions(page, bracket="18-20"):
+    await _to_about(page, "hourly")
+    for key, value in (("first_name", "Sam"), ("last_name", "Rivera"), ("email", "sam@example.com"),
+                       ("phone", "480-555-0123")):
+        await page.fill(f"[data-sf={key}]", value)
+    await page.check(f"[data-sf-age][value='{bracket}']")
+    await page.check("[data-sf-auth=authorized_to_work][value=yes]")
+    await _next(page)
+
+
+def _given() -> dict:
+    return {a["bank"]: a["answer"] for a in config.saved_answers() if a.get("bank")}
+
+
+def test_the_hourly_path_asks_eight_quick_questions_and_the_others_skip_the_screen(srv, fresh):
+    async def body(page, desk):
+        await _hourly_to_quick_questions(page, bracket="16-17")
+        out = {"heading": await page.inner_text("#setup-h"),
+               "ids": await page.locator("[data-sf-basic]").evaluate_all(
+                   "els => [...new Set(els.map(e => e.dataset.sfBasic))]"),
+               "legends": await page.locator("#setup-basic legend").all_inner_texts(),
+               "steps": await page.inner_text("#setup-steps"),
+               "none_picked": await page.locator("#setup-basic input[value='']:checked").count()}
+        return out
+
+    out = _on_page(srv, body)
+    assert out["heading"] == "A few quick questions" and out["steps"] == "Step 4 of 7"
+    assert out["ids"] == list(config.SETUP_BASIC) and len(out["ids"]) == 8
+    assert out["none_picked"] == 8  # (each left for later until the person picks)
+    asks = {q["id"]: q["ask"] for q in config.question_bank()}
+    assert out["legends"] == [asks[i] for i in config.SETUP_BASIC]
+    # (never an age, a consent or a past-job question: those are asked where they belong)
+    assert not set(config.SETUP_BASIC) & {"adult", "adult_21", "age_16", "background_check", "drug_test", "terminated"}
+
+
+@pytest.mark.parametrize("path, idea", [("office", "HR Generalist"), ("technician", "Equipment Technician")])
+def test_the_other_paths_have_no_quick_questions_screen(srv, fresh, path, idea):
+    async def body(page, desk):
+        await _to_about(page, path, ideas=[idea])
+        for key, value in (("first_name", "Sam"), ("last_name", "Rivera"), ("email", "sam@example.com"),
+                           ("phone", "480-555-0123")):
+            await page.fill(f"[data-sf={key}]", value)
+        await page.check("[data-sf-age][value='18-20']")
+        await page.check("[data-sf-auth=authorized_to_work][value=yes]")
+        await _next(page)
+        return await page.inner_text("#setup-h"), await page.inner_text("#setup-steps")
+
+    heading, steps = _on_page(srv, body)
+    assert heading == "Your jobs and schools" and steps == "Step 4 of 6"
+
+
+def test_quick_answers_are_kept_as_the_common_questions_card_keeps_them_and_a_skipped_one_writes_nothing(srv, fresh):
+    async def body(page, desk):
+        await _hourly_to_quick_questions(page)
+        await page.check("[data-sf-basic=weekends][value=Yes]")
+        await page.check("[data-sf-basic=lift_50][value=No]")
+        await _to_save(page)
+        await page.wait_for_function("!document.querySelector('#setup').open")
+
+    _on_page(srv, body)
+    given = {k: v for k, v in _given().items() if k not in ("age_16", "adult", "adult_21")}
+    assert given == {"weekends": "Yes", "lift_50": "No"}  # (the other six wrote nothing)
+    entry = next(a for a in config.saved_answers() if a.get("bank") == "weekends")
+    card = next(q for q in config.question_bank() if q["id"] == "weekends")
+    assert entry == {"match": card["match"], "answer": "Yes", "bank": "weekends"}  # (the card's own entry)
+    # (the rest of the bank stays for the Common questions card)
+    left = {q["id"] for q in config.question_bank() if q["answer"] in (None, "")}
+    assert {"holidays", "uniform", "heard_about", "desired_pay"} <= left
+
+
+def test_an_answer_already_given_is_shown_and_never_changed_by_leaving_it(srv, fresh):
+    config.save_bank_answer("holidays", "No")
+
+    async def body(page, desk):
+        await _hourly_to_quick_questions(page)
+        shown = await page.is_checked("[data-sf-basic=holidays][value=No]")
+        await _to_save(page)
+        await page.wait_for_function("!document.querySelector('#setup').open")
+        return shown
+
+    assert _on_page(srv, body) is True
+    assert _given()["holidays"] == "No"
+
+
+def test_someone_18_or_older_is_not_asked_about_a_work_permit(srv, fresh):
+    async def body(page, desk):
+        await _hourly_to_quick_questions(page, bracket="21")
+        return await page.locator("[data-sf-basic]").evaluate_all(
+            "els => [...new Set(els.map(e => e.dataset.sfBasic))]")
+
+    assert _on_page(srv, body) == [i for i in config.SETUP_BASIC if i != "work_permit"]
+
+
+def test_a_quick_answer_picked_before_choosing_office_work_is_not_saved(srv, fresh):
+    async def body(page, desk):
+        await _hourly_to_quick_questions(page)
+        await page.check("[data-sf-basic=weekends][value=Yes]")
+        await page.evaluate("setupWork.path = 'office'")  # (as going Back to the first screen and picking Office does)
+        await page.evaluate("setupStep = SETUP_LAST; renderSetup()")
+        await page.click("#setup-save")
+        await page.wait_for_function("!document.querySelector('#setup').open")
+
+    _on_page(srv, body)
+    assert "weekends" not in _given()
+
+
+def test_a_save_that_failed_at_a_quick_question_can_be_pressed_again(srv, fresh):
+    """The profile was saved before the question failed: the window goes on from the profile as it now is, and the
+    failure is said on the questions' screen."""
+    async def body(page, desk):
+        await _hourly_to_quick_questions(page)
+        await page.check("[data-sf-basic=weekends][value=Yes]")
+        failed = []
+
+        async def once(route):
+            if not failed:
+                failed.append(1)
+                await route.fulfill(status=400, content_type="application/json", body='{"error": "Not now."}')
+            else:
+                await route.continue_()
+
+        await page.route("**/api/bank", once)
+        await _to_save(page)
+        await page.wait_for_function("!document.querySelector('#setup-error').hidden")
+        said = await page.inner_text("#setup-error"), await page.inner_text("#setup-h")
+        await _to_save(page)
+        await page.wait_for_function("!document.querySelector('#setup').open")
+        return said
+
+    said, heading = _on_page(srv, body)
+    assert "Not now." in said and said.startswith("A few quick questions") and heading == "A few quick questions"
+    assert _given().get("weekends") == "Yes"
+
+
+# ------------------------------------------------------------------ consents
+CONSENT_KEYS = ["accept_cookies", "manage_accounts", "accept_notices", "decline_sign_ups", "email_codes",
+                "quiet_browser", "indeed_search", "learn_from_me", "suggest_similar", "data_updates"]
+
+
+async def _to_consents(page):
+    await _hourly_to_quick_questions(page)
+    await _to_screen(page, "What the desk may do")
+
+
+def test_each_setting_is_one_plain_sentence_with_its_full_wording_one_press_away(srv, fresh):
+    async def body(page, desk):
+        await _to_consents(page)
+        rows = await page.locator("#setup-consents .consent").evaluate_all(
+            """els => els.map(e => ({label: e.querySelector('label strong').innerText,
+                key: e.querySelector('input').dataset.sfConsent || e.querySelector('input').dataset.swSwitch,
+                open: e.querySelector('details').open,
+                meaning: e.querySelector('details p').textContent.trim()}))""")
+        # (the same words the Settings page's rows say, read from them)
+        words = await page.evaluate("""() => Object.fromEntries(['set-decline-said', 'set-email-codes-said',
+            'set-quiet-said', 'set-indeed-said', 'learn-me-said', 'similar-me-said', 'set-data-said'].map(
+            (id) => [id, document.getElementById(id).textContent.trim()]))""")
+        return rows, words
+
+    rows, words = _on_page(srv, body)
+    by_open = {r["key"]: r["meaning"] for r in rows if r["open"]}
+    assert [r["key"] for r in rows] == CONSENT_KEYS
+    # (the three kept as the person's own choice on a press-through say all they mean without a press; the seven
+    # saved only when changed keep theirs one press away)
+    assert [r["open"] for r in rows] == [True] * 3 + [False] * 7 and all(len(r["meaning"]) > 60 for r in rows)
+    assert "terms in your name" in by_open["manage_accounts"]
+    for r in rows:  # (one sentence each, plain)
+        assert r["label"].count(". ") == 0 and r["label"].rstrip().endswith((".", ")")) or "(default" in r["label"], r
+    by_key = {r["key"]: r["meaning"] for r in rows}
+    for key, row in (("decline_sign_ups", "set-decline-said"), ("email_codes", "set-email-codes-said"),
+                     ("quiet_browser", "set-quiet-said"), ("indeed_search", "set-indeed-said"),
+                     ("learn_from_me", "learn-me-said"), ("suggest_similar", "similar-me-said"),
+                     ("data_updates", "set-data-said")):
+        assert by_key[key] == words[row], key
+
+
+def test_pressing_through_the_consents_changes_no_setting_and_a_changed_one_is_kept(srv, fresh):
+    before = {}
+
+    async def body(page, desk):
+        await _to_consents(page)
+        before.update(await page.evaluate("""() => { const s = state.settings; return Object.fromEntries(
+            ['decline_sign_ups', 'email_codes', 'quiet_browser', 'indeed_search', 'learn_from_me', 'suggest_similar',
+             'data_updates'].map((k) => [k, !!s[k]])); }"""))
+        shown = await page.evaluate("""() => Object.fromEntries([...document.querySelectorAll('[data-sw-switch]')].map(
+            (e) => [e.dataset.swSwitch, e.checked]))""")
+        assert shown == before  # (each shows as it is now)
+        await _to_save(page)
+        await page.wait_for_function("!document.querySelector('#setup').open")
+        await page.wait_for_timeout(300)
+        return await page.evaluate("""() => Object.fromEntries(['decline_sign_ups', 'email_codes', 'quiet_browser',
+            'indeed_search', 'learn_from_me', 'suggest_similar', 'data_updates'].map(
+            (k) => [k, !!state.settings[k]]))""")
+
+    after = _on_page(srv, body)
+    assert after == before  # (nothing turned on that was off)
+    config.profile_path().write_text(config.TEMPLATE_PROFILE.read_text(encoding="utf-8"), encoding="utf-8")
+    (config.home() / "desk.json").unlink()  # (a first run again)
+
+    async def changing(page, desk):
+        await _to_consents(page)
+        await page.click("[data-sw-switch=quiet_browser]")
+        await page.click("[data-sw-switch=learn_from_me]")
+        await _to_save(page)
+        await page.wait_for_function("!document.querySelector('#setup').open")
+        await page.wait_for_timeout(300)
+        return desk.applier.learn_from_me
+
+    learn = _on_page(srv, changing)
+    assert (config.Profile.load().settings.quiet_browser, learn) == (not before["quiet_browser"],
+                                                                      not before["learn_from_me"])
+
+
+# ------------------------------------------------------------------ the end
+def test_the_last_screen_runs_find_jobs_and_lands_on_the_results_and_applies_to_nothing(srv, fresh):
+    async def body(page, desk):
+        await _hourly_to_quick_questions(page)
+        await _to_save(page)
+        await page.wait_for_function("!document.querySelector('#setup').open")
+        await page.wait_for_function("location.hash === '#openings'")
+        await page.wait_for_timeout(300)
+        return desk.searched, len(desk.applier.runs), await page.locator("#rows input[type=checkbox]:checked").count()
+
+    searched, runs, ticked = _on_page(srv, body)
+    assert (searched, runs, ticked) == (1, 0, 0)
+
+
+def test_the_last_screen_is_the_optional_codes_guide_and_types_and_stores_nothing(srv, fresh):
+    async def body(page, desk):
+        await _to_consents(page)
+        await _next(page)
+        return {"heading": await page.inner_text("#setup-h"), "text": await page.inner_text("#setup"),
+                "href": await page.get_attribute("#setup-email-link", "href"),
+                "inputs": await page.locator("#setup [data-step='8'] input, #setup [data-step='8'] textarea").count(),
+                "save": await page.inner_text("#setup-save"), "next_hidden": await page.is_hidden("#setup-next")}
+
+    out = _on_page(srv, body)
+    assert out["heading"] == "Emailed codes" and out["inputs"] == 0
+    assert "Through Claude" in out["text"] and "app password" in out["text"] and "skip" in out["text"]
+    assert out["href"].endswith("#settings/email") and out["save"] == "Save and find jobs" and out["next_hidden"]
+    assert not config.get_secret("email_password")  # (nothing typed or stored)
+
+
+# ------------------------------------------------------------------ passwords are not part of setup
+def test_getting_started_has_no_passwords_line_and_chat_setup_and_the_doctor_do_not_need_them(srv, job_apply_home):
+    import re
+
+    from job_apply import doctor
+    page_text = (config.PLUGIN_ROOT / "server" / "src" / "job_apply" / "static" / "desk.html").read_text(
+        encoding="utf-8")
+    start = page_text[page_text.index("function startLines()"):page_text.index("function renderStart()")]
+    code = re.sub(r"//[^\n]*", "", start)
+    assert "Make your site passwords" not in code and "pw-make-all" not in code  # (no line for them)
+    status = srv.setup_status()  # (a complete profile, no site password saved: setup is finished)
+    assert status["profile_complete"] is True
+    assert not [f for f in status["missing_profile_fields"] if "password" in f]
+    checks = doctor.profile_checks(config.Profile.load(), config.profile_path())
+    assert not [c for c in checks if c.status == doctor.PROBLEM and "password" in c.say.lower()]

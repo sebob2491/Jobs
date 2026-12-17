@@ -1886,6 +1886,14 @@ def save_bank_answer(bank_id: str, answer: Any) -> None:
         _write_answers(data, entries)
 
 
+# The first-run setup's screen of quick questions for hourly work: the question bank's plain Yes or No entries that
+# hourly applications ask most (work on weekends and holidays, standing, lifting, a uniform, the job's essential
+# functions, and the two a young applicant is asked: proof of age and a work permit). Age is asked on its own screen,
+# and a consent
+# (a background check, a drug test) is never here. Each is answered and kept as the Common questions card keeps it.
+SETUP_BASIC = ("weekends", "holidays", "stand_long", "lift_50", "uniform", "essential_functions", "proof_of_age",
+               "work_permit")
+
 # The age bracket the setup page asks, as the answers it gives to the question bank's age questions
 AGE_BANK = {"under16": {"age_16": "No", "adult": "No", "adult_21": "No"},
             "16-17": {"age_16": "Yes", "adult": "No", "adult_21": "No"},

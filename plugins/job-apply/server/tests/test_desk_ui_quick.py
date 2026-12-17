@@ -96,7 +96,8 @@ def test_a_ready_card_shows_what_went_in_open_until_the_person_closes_it(srv, jo
 
 def test_home_and_settings_say_the_same_count_of_saved_passwords(srv, job_apply_home):
     """Home said "0 of 8 saved" (the job systems) while Settings said "0 of 10" (those and the inbox's app password
-    and the API key). Both now count the job systems' passwords, from one function."""
+    and the API key). Both now count the job systems' passwords, from one function; since then Home's Getting started
+    has no passwords line, and Settings' count alone is left."""
     desk = Desk(srv)
     desk.applier.start = lambda: None
     desk.search.update(status="done", at=time.time())
@@ -122,7 +123,7 @@ def test_home_and_settings_say_the_same_count_of_saved_passwords(srv, job_apply_
 
     home, settings = run(go())
     assert settings == f"0 of {len(systems)} saved", settings
-    assert f"{settings}." in home, (home, settings)
+    assert home is None, home  # (Home's Getting started has no line for them: the desk makes one at the first apply)
 
 
 def test_the_openings_table_has_no_applies_on_column_and_the_fit_ring_says_what_it_means(srv, job_apply_home):
