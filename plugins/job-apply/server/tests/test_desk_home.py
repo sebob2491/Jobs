@@ -545,22 +545,21 @@ _START = """() => {
       l.querySelector('.itico use').getAttribute('href'),
       [...l.querySelectorAll('.acts .btn')].map((b) => [b.innerText, b.dataset.act || b.getAttribute('href')])]) : []};
 }"""
-# (the third line as the design's E4 words it: Make your site passwords, with Make my passwords)
-_NAMES = ["Set up your profile", "Choose what to look for, and where", "Make your site passwords",
+# (no line for the job systems' passwords: the desk makes one at the first application on a system)
+_NAMES = ["Set up your profile", "Choose what to look for, and where",
           "Let the desk read emailed codes", "Answer the common questions", "Find jobs", "Apply to your first job"]
 _SAID = ["Your details, your work history and your resume.", "The job titles and the places Find jobs searches.",
-         "One strong password for each job system, made and kept by the desk. {pw}.",
          "Optional. Many sites email a code when you sign in. With this, the desk enters it for you.",
          "{bank}. Each answer is one stop fewer.", "Search the employers on your lists.",
          "Tick an opening and press Apply. Nothing is sent until you press Submit."]
 # (Open Settings to the panel the inbox's app password is on, Email codes: the design's D1 and D3)
-_BUTTONS = [["Set up", "setup"], ["Choose", "area"], ["Make my passwords", "pw-make-all"],
+_BUTTONS = [["Set up", "setup"], ["Choose", "area"],
             ["Open Settings", "#settings/email"],
             ["Answer them", "#answers"], ["Find jobs", "find"], ["Go to Openings", "#openings"]]
 
 
 def _lines(done: list[bool], pw: str, bank: str) -> list:
-    return [[name, said.format(pw=pw, bank=bank), d, "#i-checkc" if d else "#i-ring", [] if d else [button]]
+    return [[name, said.format(bank=bank), d, "#i-checkc" if d else "#i-ring", [] if d else [button]]
             for name, said, d, button in zip(_NAMES, _SAID, done, _BUTTONS)]
 
 
@@ -570,12 +569,11 @@ def _question(n: int, answer: str | None) -> dict:
 
 
 def test_getting_started_ticks_each_line_by_its_rule_and_goes_for_good(srv, job_apply_home, monkeypatch):
-    """C9's test 9. Getting started, at the top of Home: seven lines, each ticked, dimmed and without its button exactly
-    when its rule says, and "n of 7 done" beside the title. Its numbers are the Your answers page's, and the job
-    systems' passwords saved (the line is done with every one of them, the design's E4; the inbox's password and the
-    API key aren't counted).
-    The setup window still opens by itself while the profile is incomplete. The card goes for good once lines 1, 2, 6
-    and 7 are done (even if one of them comes undone after), and "Hide this" puts it away across a reload."""
+    """C9's test 9. Getting started, at the top of Home: six lines, each ticked, dimmed and without its button exactly
+    when its rule says, and "n of 6 done" beside the title. Its numbers are the Your answers page's; there is no line
+    for the job systems' passwords (the desk makes one at the first application on a system).
+    The setup window still opens by itself while the profile is incomplete. The card goes for good once lines 1, 2, 5
+    and 6 are done (even if one of them comes undone after), and "Hide this" puts it away across a reload."""
     state = Desk.state
     over: dict = {}
 
@@ -632,9 +630,9 @@ def test_getting_started_ticks_each_line_by_its_rule_and_goes_for_good(srv, job_
                 await open_desk(page, desk, "home")
                 await page.wait_for_selector("#start-lines > .item")
                 seen["some"] = await page.evaluate(_START)
-                # (every job system's password saved: the line done at the next refresh)
+                # (every job system's password saved: no line for it, so nothing changes)
                 over.update({"passwords": {"workday": True, "icims": True, "email": False, "anthropic": True}})
-                await page.wait_for_selector("#start-count:text('5 of 7 done')")
+                await page.wait_for_timeout(2000)
                 seen["every"] = await page.evaluate(_START)
                 over.update(four)  # (the card goes at the next refresh)
                 await page.wait_for_selector("#start", state="hidden")
@@ -653,17 +651,15 @@ def test_getting_started_ticks_each_line_by_its_rule_and_goes_for_good(srv, job_
     desk.listings = [{"company": "Example Fab", "title": "Technician", "url": "https://example.com/1",
                       "location": "Phoenix, AZ"}]
     seen = run(go())
-    assert seen["nothing"] == {"shown": True, "count": "1 of 7 done",
-                               "lines": _lines([False, False, False, True, False, False, False], "0 of 2 saved",
+    assert seen["nothing"] == {"shown": True, "count": "1 of 6 done",
+                               "lines": _lines([False, False, True, False, False, False], "",
                                                "1 of 3 answered")}, seen["nothing"]
     assert seen["first"] == ["start", "tile-needs"], seen["first"]
     assert seen["hidden"]["shown"] is False, seen["hidden"]
-    assert seen["some"] == {"shown": True, "count": "4 of 7 done",
-                            "lines": _lines([True, True, False, False, True, True, False], "1 of 2 saved",
+    assert seen["some"] == {"shown": True, "count": "4 of 6 done",
+                            "lines": _lines([True, True, False, True, True, False], "",
                                             "2 of 2 answered")}, seen["some"]
-    assert seen["every"] == {"shown": True, "count": "5 of 7 done",
-                             "lines": _lines([True, True, True, False, True, True, False], "2 of 2 saved",
-                                             "2 of 2 answered")}, seen["every"]
+    assert seen["every"] == seen["some"], seen["every"]
     assert seen["four"]["shown"] is False, seen["four"]
     assert seen["for good"]["shown"] is False, seen["for good"]
 
@@ -854,7 +850,7 @@ def test_fewer_stops_shows_on_home_only(srv, job_apply_home, monkeypatch):
 
 
 def test_getting_started_folds_while_jobs_wait_and_remembers_the_persons_choice(srv, job_apply_home, monkeypatch):
-    """C2: with anything waiting, Getting started is one line ("4 setup steps left." and Show); Show opens it and
+    """C2: with anything waiting, Getting started is one line ("3 setup steps left." and Show); Show opens it and
     the choice is kept in this browser ("desk-start-fold"); with nothing waiting it is open, with no fold button."""
     read = """() => ({left: document.getElementById('start-left').innerText,
         leftShown: !document.getElementById('start-left').hidden,
@@ -880,7 +876,7 @@ def test_getting_started_folds_while_jobs_wait_and_remembers_the_persons_choice(
         return seen
 
     seen = _on_canned_page(desk, "home", body)
-    assert seen["load"] == {"left": "4 setup steps left.", "leftShown": True, "button": "Show", "expanded": "false",
+    assert seen["load"] == {"left": "3 setup steps left.", "leftShown": True, "button": "Show", "expanded": "false",
                             "lines": False, "count": False}, seen
     assert seen["shown"]["button"] == "Show less" and seen["shown"]["expanded"] == "true", seen
     assert seen["shown"]["lines"] and seen["shown"]["count"] and not seen["shown"]["leftShown"], seen

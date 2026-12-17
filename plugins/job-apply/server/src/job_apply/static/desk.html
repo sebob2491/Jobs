@@ -766,6 +766,10 @@ button.pickbtn { height: auto; min-height: 44px; padding: 8px 12px; flex-directi
   text-align: left; box-shadow: none; }
 button.pickbtn[aria-pressed=true] { border-color: var(--accent); background: var(--accent-bg); font-weight: 600; }
 button.pickbtn .small { display: block; font-weight: 400; }
+#setup .consent { margin: 12px 0; display: block; }
+#setup .consent label { display: flex; gap: 8px; align-items: baseline; }
+#setup details.meaning { margin: 4px 0 0 26px; }
+#setup details.meaning summary { cursor: pointer; color: var(--accent); }
 #setup-lists label { display: flex; gap: 8px; align-items: baseline; margin-top: 8px; }
 #setup-lists input { align-self: flex-start; margin-top: 4px; }
 #setup .chip.pick { font-size: 15px; }
@@ -1706,6 +1710,12 @@ body.stopped > :not(#stopped) { display: none; }
       <div id="setup-read"></div>
     </section>
     <section data-step="5" hidden>
+      <h3>Yes or No</h3>
+      <p class="small">Applications for hourly work ask these. Answer any you like, now or on the Your answers page later; a
+        question you leave alone writes nothing.</p>
+      <div id="setup-basic"></div>
+    </section>
+    <section data-step="6" hidden>
       <h3>Your jobs</h3>
       <p class="small">Most recent first. Dates as 2021-03 (or the year alone, 2021); present for a job you have now.</p>
       <div id="setup-jobs"></div>
@@ -1716,18 +1726,30 @@ body.stopped > :not(#stopped) { display: none; }
       <div id="setup-schools"></div>
       <button type="button" data-act="setup-add-school">Add a school</button>
     </section>
-    <section data-step="6" hidden>
-      <h3>What the desk may do for you</h3>
-      <p class="small">Each shows as your profile has it (its default, if you haven't chosen). Save keeps them as you
-        leave them here, as your own choice; you can change them here any time.</p>
+    <section data-step="7" hidden>
+      <h3>Your choices</h3>
+      <p class="small">Each shows as it is now (its default, if you haven't chosen). Save keeps them as you leave them here,
+        as your own choice; you can change any of them in Settings at any time. Press What this means for the full wording.</p>
       <div id="setup-consents"></div>
+    </section>
+    <section data-step="8" hidden>
+      <h3>Two ways, both optional</h3>
+      <p>Many job sites email you a code when you sign in. There are two ways to let the desk use it, and you can skip both.</p>
+      <ul class="small">
+        <li><strong>Through Claude:</strong> with Gmail connected in Claude, Claude reads only the code's email while your
+          chat is open, and the desk types it in.</li>
+        <li><strong>With an app password:</strong> make one for your email address and type it on the desk's own page; the
+          desk then reads codes from your inbox itself. It is never typed in a chat.</li>
+      </ul>
+      <p class="small">Nothing is typed or saved here. You can set either up later in
+        <a href="" id="setup-email-link" target="_blank" rel="noopener">Settings, Email codes</a>.</p>
     </section>
     <p class="small" id="setup-filled" role="status" hidden></p>
     <p class="small" id="setup-error" role="alert" hidden></p>
     <div class="actions" id="setup-actions">
       <button type="button" id="setup-back" data-act="setup-back">Back</button>
       <button type="button" class="primary" id="setup-next" data-act="setup-next">Next</button>
-      <button type="submit" class="primary" id="setup-save" hidden>Save</button>
+      <button type="submit" class="primary" id="setup-save" hidden>Save and find jobs</button>
       <button type="button" data-act="setup-close">Close</button>
     </div>
   </form>
@@ -3658,18 +3680,13 @@ function startLines() {
   // (to the Settings panel that holds them: the job systems' passwords are under Accounts and passwords, the inbox's
   // app password under Email codes)
   const settings = {href: "#settings/passwords", button: "Open Settings"};
-  const systems = pwSystems();
   return [
     {name: "Set up your profile", said: "Your details, your work history and your resume.",
       act: "setup", button: "Set up", done: !(p.missing || []).length},
     {name: "Choose what to look for, and where", said: "The job titles and the places Find jobs searches.",
       act: "area", button: "Choose", done: !!(area.titles || []).length && !!(area.places || []).length},
-    // (counted, and done, by the job systems' passwords alone: not the inbox's nor the API key, Settings' count has
-    // those. Done once every job system has one: E4. Make my passwords makes them here, but while the password vault
-    // isn't answering, which the panel's notice explains: there, Open Settings)
-    {name: "Make your site passwords", said: `One strong password for each job system, made and kept by the desk. ${pwSaid()}.`,
-      ...(state.vault_problem ? settings : {act: "pw-make-all", button: "Make my passwords"}),
-      done: systems.length > 0 && systems.every(([, saved]) => saved)},
+    // (no line for the job systems' passwords: the desk makes one at the first application on a system, as it does now with
+    // Make my accounts; Settings, Accounts and passwords still has them)
     {name: "Let the desk read emailed codes",
       said: "Optional. Many sites email a code when you sign in. With this, the desk enters it for you.",
       ...settings, href: "#settings/email", done: !!pws.email},
@@ -3683,7 +3700,7 @@ function startLines() {
 }
 function renderStart() {
   const lines = startLines();
-  if ([0, 1, 5, 6].every((i) => lines[i].done) && !dismissed().has(START_TIP)) dismiss(START_TIP);
+  if ([0, 1, 4, 5].every((i) => lines[i].done) && !dismissed().has(START_TIP)) dismiss(START_TIP);
   const away = dismissed().has(START_TIP);
   // a first run (nothing tried yet, Getting started not put away): Getting started alone on Home
   const first = !allRuns().length && !(state.applications || []).length && !away;
@@ -5128,8 +5145,24 @@ var setupBusy = false;  // (a var: tests wait for window.setupBusy)
 let setupOffered = false;
 // Screens: 1 welcome, 2 what kind of work, 3 where, 4 about you, 5 jobs and schools, 6 what the desk may do. The
 // welcome is for a first run alone; the step line counts the rest.
-const SETUP_STEPS = ["What kind of work", "Where", "About you", "Your jobs and schools", "What the desk may do for you"];
-const SETUP_LAST = 6;
+const SETUP_STEPS = ["What kind of work", "Where", "About you", "A few quick questions", "Your jobs and schools",
+                     "What the desk may do for you", "Emailed codes"];
+const SETUP_LAST = 8;
+// (the quick questions are for the hourly path alone: the others skip that screen)
+const setupHasBasic = () => setupWork.path === "hourly";
+const setupNext = (step, by) => { let n = step + by; if (n === 5 && !setupHasBasic()) n += by; return n; };
+const setupTotal = () => SETUP_STEPS.length - (setupHasBasic() ? 0 : 1);
+const setupNumber = () => setupStep - 1 - (setupStep > 5 && !setupHasBasic() ? 1 : 0);
+// the settings the consents screen adds to the profile's three: each its place (the profile's settings, or the desk's own),
+// a plain sentence, and the id of the Settings row whose wording it shows under What this means
+const SETUP_SWITCHES = [
+  ["decline_sign_ups", "profile", "Say No to marketing emails and texts when a site insists on an answer.", "set-decline-said"],
+  ["email_codes", "profile", "Let Claude read my sign-in codes through Gmail.", "set-email-codes-said"],
+  ["quiet_browser", "profile", "Keep the desk's browser in the background.", "set-quiet-said"],
+  ["indeed_search", "profile", "Also look for jobs on Indeed.", "set-indeed-said"],
+  ["learn_from_me", "desk", "Remember a button I press when the desk is stuck.", "learn-me-said"],
+  ["suggest_similar", "desk", "Suggest an answer I gave before when a question is worded differently.", "similar-me-said"],
+  ["data_updates", "profile", "Get new employers and towns once a day.", "set-data-said"]];
 const SETUP_PATH_LIST = [["hourly", "Hourly work", "Stores, food, warehouses, hotels and more"],
   ["office", "Office work", "Help desk, IT, HR and other desk jobs"],
   ["technician", "Technician and trades", "Equipment, maintenance and field service"]];
@@ -5202,7 +5235,15 @@ async function openSetup(byItself = false) {
                miles: first ? null : ((state.settings || {}).within_miles || null),
                lists: [...saved.lists], first, orig: saved, town: setupTownOf(out.form), town0: setupTownOf(out.form),
                bracket: "", listsTouched: false,
-               pathPicked: false, read: null, ageAsked: out.form.work_authorization.over_18 === null};
+               pathPicked: false, read: null, ageAsked: out.form.work_authorization.over_18 === null,
+               basic: {}, basicWas: {}, sw: {}, swWas: {}};
+  const bank = state.bank || [];
+  for (const id of out.form.basic || []) {
+    const q = bank.find((x) => x.id === id), said = q && q.answer ? q.answer : "";
+    setupWork.basic[id] = setupWork.basicWas[id] = said;
+  }
+  for (const [key] of SETUP_SWITCHES) setupWork.sw[key] = setupWork.swWas[key] = !!(state.settings || {})[key];
+  $("setup-email-link").href = location.href.split("#")[0] + "#settings/email";
   setupMin = first ? 1 : 2;
   setupStep = setupMin;
   setupSay("");
@@ -5216,8 +5257,8 @@ function yesNo(name, question, value, attrs) {
     <label><input type="radio" name="sf-${name}" value="yes" ${attrs} ${value === true ? "checked" : ""}> Yes</label>
     <label><input type="radio" name="sf-${name}" value="no" ${attrs} ${value === false ? "checked" : ""}> No</label></fieldset>`;
 }
-const SETUP_HEADS = ["Welcome to the Job Desk", "What kind of work are you looking for?", "Where do you want to work?", "About you", "Your jobs and schools",
-                     "What the desk may do for you"];
+const SETUP_HEADS = ["Welcome to the Job Desk", "What kind of work are you looking for?", "Where do you want to work?", "About you",
+                     "A few quick questions", "Your jobs and schools", "What the desk may do for you", "Emailed codes"];
 const setupTownOf = (f) => [f.personal.city, f.personal.state].map((x) => (x || "").trim()).filter(Boolean).join(", ");
 const setupTown = () => setupWork.town.trim();
 const setupTownKept = () => setupTown() === setupWork.town0;
@@ -5242,22 +5283,39 @@ function setupAutoLists() {
 function renderSetup() {
   const f = setupForm;
   $("setup-h").textContent = SETUP_HEADS[setupStep - 1];
-  $("setup-steps").textContent = setupStep === 1 ? "" : `Step ${setupStep - 1} of ${SETUP_STEPS.length}`;
+  $("setup-steps").textContent = setupStep === 1 ? "" : `Step ${setupNumber()} of ${setupTotal()}`;
   $("setup-steps").hidden = setupStep === 1;
   document.querySelectorAll("#setup [data-step]").forEach((x) => { x.hidden = Number(x.dataset.step) !== setupStep; });
   if (setupStep === 2) renderSetupKind();
   if (setupStep === 3) renderSetupWhere();
   if (setupStep === 4) renderSetupAbout();
-  if (setupStep === 5) renderSetupRows();
-  if (setupStep === 6) {
-    $("setup-consents").innerHTML = SETUP_CONSENTS.map(([k, label, says]) => `<label class="consent">
-      <input type="checkbox" data-sf-consent="${k}" ${f.settings[k] ? "checked" : ""}>
-      <span><strong>${esc(label)}</strong><br><span class="small">${esc(says)}</span></span></label>`).join("");
+  if (setupStep === 5) renderSetupBasic();
+  if (setupStep === 6) renderSetupRows();
+  if (setupStep === 7) {
+    const more = (said) => `<details class="meaning"><summary>What this means</summary><p class="small">${esc(said)}</p></details>`;
+    $("setup-consents").innerHTML = SETUP_CONSENTS.map(([k, label, says]) => `<div class="consent"><label>
+      <input type="checkbox" data-sf-consent="${k}" ${f.settings[k] ? "checked" : ""}> <strong>${esc(label)}</strong></label>
+      ${more(says)}</div>`).join("")
+      + SETUP_SWITCHES.map(([k, , label, row]) => `<div class="consent"><label>
+      <input type="checkbox" data-sw-switch="${k}" ${setupWork.sw[k] ? "checked" : ""}> <strong>${esc(label)}</strong></label>
+      ${more((document.getElementById(row) || {}).textContent || "")}</div>`).join("");
   }
   $("setup-back").hidden = setupStep <= setupMin;
   $("setup-next").hidden = setupStep === SETUP_LAST;
   $("setup-next").textContent = setupStep === 1 ? "Set up, about 5 minutes" : "Next";
   $("setup-save").hidden = setupStep !== SETUP_LAST;
+}
+// Screen 5, the hourly path's: the few Yes or No questions hourly applications ask most (the Common questions card's own
+// entries, config.SETUP_BASIC), each left alone (nothing written) unless the person picks Yes or No
+function renderSetupBasic() {
+  const bank = state.bank || [];
+  $("setup-basic").innerHTML = (setupForm.basic || []).map((id) => {
+    const q = bank.find((x) => x.id === id);
+    if (!q) return "";
+    const v = setupWork.basic[id] || "";
+    const radio = (val, say) => `<label><input type="radio" name="sb-${id}" value="${val}" data-sf-basic="${id}" ${v === val ? "checked" : ""}> ${say}</label>`;
+    return `<fieldset class="yesno"><legend>${esc(q.ask)}</legend>${radio("Yes", "Yes")}${radio("No", "No")}${radio("", "Leave for later")}</fieldset>`;
+  }).join("");
 }
 // Screen 2: three kinds of work; hourly work shows the kinds of hourly work (data/job_kinds.yaml) and one tile for all
 // the starter work; the others show their groups of title ideas; and a box to type a title of one's own
@@ -5418,7 +5476,7 @@ function setupInput(e) {
         setupAutoLists();
         if (setupWork.miles === null) setupWork.miles = setupDefaultMiles(path);
       }
-      renderSetupKind();
+      renderSetup();
     }
   } else if (t.dataset.sw === "town") { setupWork.town = t.value; setupTownAsk(); }
   else if (t.dataset.sw === "miles") setupWork.miles = t.value ? Number(t.value) : null;
@@ -5427,6 +5485,10 @@ function setupInput(e) {
     setupWork.lists = t.checked ? [...on, t.dataset.setupList] : on;
     setupWork.listsTouched = true;
     renderSetupWhere();
+  } else if (t.dataset.sfBasic) {
+    setupWork.basic[t.dataset.sfBasic] = t.value;
+  } else if (t.dataset.swSwitch) {
+    setupWork.sw[t.dataset.swSwitch] = t.checked;
   } else if (t.dataset.sfAge) {
     const [, , over18, over21] = SETUP_AGES.find(([v]) => v === t.value) || [];
     setupForm.work_authorization.over_18 = over18;
@@ -5542,7 +5604,7 @@ $("setup-form").addEventListener("submit", (e) => {
     if (w.first || w.pathPicked) body.path = w.path;
     try { await api("/api/profile/save", body); } catch (err) {
       // (said on the screen it's about: the town, the details, the jobs and schools, or the consents)
-      const step = (err.data || {}).where ? 3 : ({1: 4, 2: 4, 3: 5, 4: 6})[Number((err.data || {}).step)];
+      const step = (err.data || {}).where ? 3 : ({1: 4, 2: 4, 3: 6, 4: 7})[Number((err.data || {}).step)];
       if (setupForm && step) { setupStep = step; renderSetup(); }
       setupSay(step === 3 ? err.message : step ? `${SETUP_STEPS[step - 2]}: ${err.message}` : err.message);
       return;
@@ -5561,9 +5623,24 @@ $("setup-form").addEventListener("submit", (e) => {
       setupSay(`Where: ${err.message}`);
       return;
     }
+    try {
+      // (the quick questions the person answered, as the Common questions card keeps them; the switches they changed)
+      for (const [id, said] of Object.entries(w.basic)) if (said && said !== w.basicWas[id]) await api("/api/bank", {id, answer: said});
+      for (const [key, where] of SETUP_SWITCHES) {
+        if (w.sw[key] === w.swWas[key]) continue;
+        await (where === "desk" ? api("/api/settings", {[key]: w.sw[key]}) : api("/api/profile/settings", {key, value: w.sw[key]}));
+      }
+    } catch (err) {
+      if (setupForm) { setupStep = 7; renderSetup(); }
+      setupSay(`${SETUP_STEPS[5]}: ${err.message}`);
+      return;
+    }
     setupForm = null;
     $("setup").close();
-    toast("Saved. Press Find jobs to see openings.");
+    toast("Saved. The desk is looking for jobs for you.");
+    // (the end: Find jobs with what was entered, then the results; nothing is ticked or applied to)
+    try { await api("/api/search", {}); } catch (err) { toast(err.message); }
+    location.hash = "#openings";
   });
 });
 
@@ -6244,7 +6321,7 @@ document.addEventListener("click", (e) => {
   if (a === "employer-remove") removeEmployer(t.dataset.name || "");
   if (a === "setup") { setupOffered = true; act(openSetup, false); }
   if (a === "setup-close") { setupForm = null; $("setup").close(); }
-  if (a === "setup-back" && setupForm) { setupStep = Math.max(setupMin, setupStep - 1); setupSay(""); renderSetup(); }
+  if (a === "setup-back" && setupForm) { setupStep = Math.max(setupMin, setupNext(setupStep, -1)); setupSay(""); renderSetup(); }
   if (a === "setup-next" && setupForm) {
     setupBusy = true;
     (async () => {
@@ -6258,7 +6335,7 @@ document.addEventListener("click", (e) => {
       if (!setupForm) return;
       setupSay(wrong);
       if (!wrong) {
-        setupStep = Math.min(SETUP_LAST, setupStep + 1);
+        setupStep = Math.min(SETUP_LAST, setupNext(setupStep, 1));
         renderSetup();
         if (setupStep === 3) setupTownAsk();
       } else if (setupStep === 3) renderSetupWhere();

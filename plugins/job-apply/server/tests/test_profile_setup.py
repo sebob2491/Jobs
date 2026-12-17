@@ -393,6 +393,11 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
     desk = Desk(srv)
     desk.applier.start = lambda: None
 
+    async def no_search(auto=False):  # (Find jobs, which the last screen starts, asks no employer site here)
+        pass
+
+    desk.find_jobs = no_search
+
     async def go():
         await desk.start(port=0, open_browser=False)
         try:
@@ -408,7 +413,7 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 await page.fill("#setup-town", "Chandler, AZ")
                 await page.click("#setup-next")
                 await page.wait_for_function("!window.setupBusy")  # (the desk reads the town first)
-                assert "Step 3 of 5" in await page.inner_text("#setup-steps")
+                assert "Step 3 of 6" in await page.inner_text("#setup-steps")
                 await page.set_input_files("#setup-file", str(resume))
                 await page.wait_for_selector("#setup [data-act=setup-read]:not([disabled])")
                 assert (template_home / "resume.pdf").read_bytes() == PDF
@@ -429,10 +434,11 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 assert await page.locator("#setup-schools .setup-row").count() == 2
                 assert await page.locator("#setup-schools input:checked").count() == 0
                 # Save with the schools' Yes or No unanswered: the window goes back to their step and says why
-                await page.click("#setup-next")
+                await page.click("#setup-next")  # (what the desk may do)
+                await page.click("#setup-next")  # (emailed codes, the last screen)
                 await page.click("#setup-save")
                 await page.wait_for_selector("#setup-error:not([hidden])")
-                assert "Step 4 of 5" in await page.inner_text("#setup-steps")
+                assert "Step 4 of 6" in await page.inner_text("#setup-steps")
                 said = await page.inner_text("#setup-error")
                 assert said.startswith("Your jobs and schools:") and "finished it" in said, said
                 await page.check("[data-k=finished][data-i='0'][value=yes]")
@@ -450,6 +456,7 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 assert not await page.is_checked("[data-sf-consent=accept_cookies]")
                 consents = await page.inner_text("#setup-consents")
                 assert "(default: off)" in consents and consents.count("(default: on)") == 2
+                await page.click("#setup-next")
                 await page.click("#setup-save")
                 await page.wait_for_function("!document.querySelector('#setup').open")
                 assert not await page.locator("#area").evaluate("d => d.open")

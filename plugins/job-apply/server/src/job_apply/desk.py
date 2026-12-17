@@ -1238,6 +1238,7 @@ class Desk:
         except (ValueError, OSError) as e:  # (a profile.yaml with a typo: said in the window)
             return self._bad(e)
         # (the answer kept to "Are you 16 or older?": "Under 16" and "16 or 17" are one profile answer, told apart so)
+        form["basic"] = list(config.SETUP_BASIC)
         form["age_16"] = next((a.get("answer") for a in config.saved_answers() if a.get("bank") == "age_16"), None)
         return JSONResponse({"form": form, "can_read": letters.api_key() is not None,
                              "resume_most": profile_setup.RESUME_MOST}, headers={"Cache-Control": "no-store"})
