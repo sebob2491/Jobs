@@ -619,14 +619,15 @@ def test_passing_server_errors_are_retried_and_one_failure_keeps_the_rest(monkey
 
 
 def waits_recorded(monkeypatch) -> list[float]:
-    """The seconds the searches sleep, recorded (and not slept, but passed on a clock the searches read). A Workday data
-    centre's own short pause between request starts (WORKDAY_PAUSE) is not one of them: it is its own rule's."""
+    """The seconds the searches sleep, recorded (and not slept)."""
     waits: list[float] = []
     real = asyncio.sleep
-    now = [0.0]
+    now = [time.monotonic()]
 
     async def sleep(seconds, *a, **kw):
-        if seconds > search_module.WORKDAY_PAUSE + 1e-9:
+        # (the searches' clock moves by what they sleep; a Workday data centre's short pause between two requests,
+        # after it has refused one, is not a wait to try again)
+        if seconds > search_module.WORKDAY_PAUSE:
             waits.append(seconds)
         now[0] += seconds
         await real(0)
@@ -4194,16 +4195,12 @@ def test_two_sites_dont_delay_each_other_and_an_ordinary_employer_is_never_delay
         times = [t for h, t in starts if h == host]
         assert len(times) == 4
         assert all(b - a >= search_module.SITE_PAUSE for a, b in zip(times, times[1:]))
-    # (the clock is shared: each site waited only for its own last request, never for the other's, and the two
-    # tenants of one data centre only for its short pause between starts)
-    pause = search_module.WORKDAY_PAUSE
-    assert clock.now <= 4 * search_module.SITE_PAUSE + 4 * pause and len(clock.sleeps) <= 8
+    # (the clock is shared: each site waited only for its own last request, never for the other's)
+    assert clock.now <= 4 * search_module.SITE_PAUSE and len(clock.sleeps) <= 6  # (as long as one site alone takes)
     starts.clear()
     clock.sleeps.clear()
-    before = clock.now
     run_companies(posting_pages(starts, clock, 3), [ORDINARY_WD], "Alpha Wrangler")
-    # (an ordinary employer's own pace is none; Workday's data centre has its short one for every employer)
-    assert len(starts) == 5 and clock.sleeps and max(clock.sleeps) <= 5 * pause and clock.now - before <= 5 * pause
+    assert len(starts) == 5 and len({t for _, t in starts}) == 1 and clock.sleeps == []  # (all at once, no sleep)
 
 
 @pytest.mark.parametrize("status", [403, 429])
@@ -4422,8 +4419,7 @@ def test_an_ordinary_employers_search_is_never_delayed_even_on_a_site_just_paced
         starts.clear()
         clock.sleeps.clear()
         run_companies(posting_pages(starts, clock, 3), [{**ORDINARY_WD, "search": site}], "Alpha Wrangler")
-        # (the site's own SITE_PAUSE never reaches an ordinary employer: only the data centre's short pause does)
-        assert len(starts) == 5 and max(clock.sleeps, default=0) <= 5 * search_module.WORKDAY_PAUSE
+        assert len(starts) == 5 and len({t for _, t in starts}) == 1 and clock.sleeps == []
 
 
 def test_a_request_given_up_while_it_waited_leaves_no_wait_behind(clock):
@@ -4467,199 +4463,6 @@ def test_a_site_not_asked_for_an_hour_is_forgotten(clock):
     clock.now += search_module.SITES_KEPT + 1
     asyncio.run(ask("https://new.example.com/a"))
     assert list(search_module._SITES) == ["new.example.com"]
-
-
-# ---- a Workday data centre is one site for the pace, and a 429 rests it (the live check of Dec 17: 759 of 1,280
-# requests answered 429, 592 of them on wd1, while each employer paced itself and knew nothing of the others)
-
-WD1_A, WD1_B = "https://alpha.wd1.myworkdayjobs.com/External/jobs", "https://beta.wd1.myworkdayjobs.com/Careers/jobs"
-WD5_A = "https://gamma.wd5.myworkdayjobs.com/External/jobs"
-
-
-async def started(*urls: str, clock) -> list[float]:
-    """The times (the clock's) at which each address's request got its turn, asked one after the other."""
-    out = []
-    for url in urls:
-        assert await search_module.pace(url)
-        out.append(clock.now)
-    return out
-
-
-def test_two_tenants_on_one_data_centre_share_one_pace_and_another_data_centre_is_not_held_by_them(clock):
-    times = asyncio.run(started(WD1_A, WD1_B, WD1_A, WD5_A, clock=clock))
-    pause = search_module.WORKDAY_PAUSE
-    assert times[:3] == pytest.approx([0, pause, 2 * pause])  # (the tenants are one queue)
-    assert times[3] == pytest.approx(2 * pause)  # (wd5 started its own: it waited for nothing)
-    assert clock.sleeps == pytest.approx([pause, pause])
-
-
-def test_an_ordinary_host_is_not_paced_at_all_as_before(clock):
-    async def go() -> list:
-        return [await search_module.pace(u) for u in ("https://boards.example.com/a", "https://boards.example.com/b")]
-    assert asyncio.run(go()) == [False, False]
-    assert clock.sleeps == [] and not search_module._SITES and not search_module._CENTRES
-
-
-@pytest.mark.parametrize("url", [
-    "https://x.wd1.myworkdayjobs.com.evil.example/a", "https://wd1.myworkdayjobs.com.example/a",
-    "https://wd1.myworkdayjobs.com/a", "https://x.wdx.myworkdayjobs.com/a", "https://x.wd.myworkdayjobs.com/a",
-    "https://x.y.wd1.myworkdayjobs.com/a", "https://x.wd1.myworkdayjobs.co/a", "https://xwd1.myworkdayjobs.com/a",
-    "https://x.wd1.myworkdayjobs.com@evil.example/a", "https://evil.example/x.wd1.myworkdayjobs.com"])
-def test_a_look_alike_host_is_not_a_data_centre(url, clock):
-    async def go() -> list:
-        return [await search_module.pace(url) for _ in range(3)]
-    assert asyncio.run(go()) == [False] * 3
-    assert clock.sleeps == [] and not search_module._CENTRES and not search_module._RESTS
-
-
-def test_a_data_centre_is_read_from_the_host_in_any_case_and_with_a_port(clock):
-    times = asyncio.run(started("https://Alpha.WD1.MyWorkdayJobs.com:443/a", "https://beta.wd1.myworkdayjobs.com/b",
-                                clock=clock))
-    assert times == pytest.approx([0, search_module.WORKDAY_PAUSE]) and list(search_module._CENTRES) == [
-        "wd1.myworkdayjobs.com"]
-
-
-def test_a_429_rests_the_whole_data_centre_and_the_others_go_on(clock):
-    async def go() -> tuple[float, float]:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(429))) as client:
-            search_module.ONE_TRY.set(True)  # (one request: the rest alone is looked at)
-            await search_module._send(client, "GET", WD1_A)
-        assert clock.now == 0
-        await search_module.pace(WD5_A)  # (another data centre: at once)
-        other = clock.now
-        await search_module.pace(WD1_B)  # (another tenant of the data centre that said no: after the rest)
-        return other, clock.now
-    other, after = asyncio.run(go())
-    assert other == 0 and after == pytest.approx(search_module.WORKDAY_REST)
-
-
-def test_the_retry_a_429_always_got_waits_out_the_rest(clock):
-    answers = iter([429, 200])
-
-    async def go() -> int:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(
-                lambda request: httpx.Response(next(answers)))) as client:
-            return (await search_module._send(client, "GET", WD1_A)).status_code
-    assert asyncio.run(go()) == 200 and clock.now == pytest.approx(search_module.WORKDAY_REST)
-
-
-def test_a_rest_lasts_the_retry_after_the_site_named_when_it_is_short_else_the_default(clock):
-    async def rested(headers: dict[str, str]) -> float:
-        search_module._RESTS.clear()
-        search_module._CENTRES.clear()
-        async with httpx.AsyncClient(transport=httpx.MockTransport(
-                lambda request: httpx.Response(429, headers=headers))) as client:
-            search_module.ONE_TRY.set(True)  # (one request, so only the rest is looked at)
-            await search_module._send(client, "GET", WD1_A)
-            search_module.ONE_TRY.set(False)
-        return search_module._RESTS["wd1.myworkdayjobs.com"] - clock.now
-    assert asyncio.run(rested({"Retry-After": "3"})) == pytest.approx(3)
-    assert asyncio.run(rested({})) == pytest.approx(search_module.WORKDAY_REST)
-    assert asyncio.run(rested({"Retry-After": str(search_module.RETRY_AFTER_MOST + 1)})) == pytest.approx(
-        search_module.WORKDAY_REST)  # (longer than a search waits: the default, not the site's long wish)
-    assert asyncio.run(rested({"Retry-After": "nonsense"})) == pytest.approx(search_module.WORKDAY_REST)
-
-
-def test_a_429_on_another_host_rests_nothing_and_a_200_rests_nothing(clock):
-    async def go() -> None:
-        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(429))) as client:
-            search_module.ONE_TRY.set(True)
-            await search_module._send(client, "GET", "https://boards.example.com/a")
-        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200))) as client:
-            await search_module._send(client, "GET", WD1_A)
-    asyncio.run(go())
-    assert not search_module._RESTS
-
-
-def test_requests_already_waiting_wait_out_a_rest_that_begins_after_they_queued(clock):
-    async def go() -> list[float]:
-        await search_module.pace(WD1_A)
-        waiters = [asyncio.ensure_future(started(WD1_B, clock=clock)) for _ in range(3)]
-        await asyncio.sleep(0)
-        search_module.rest_workday(WD1_A, search_module.WORKDAY_REST)  # (a 429 came back for the first)
-        return sorted(t for ts in await asyncio.gather(*waiters) for t in ts)
-    times = asyncio.run(go())
-    assert all(t >= search_module.WORKDAY_REST for t in times), times
-    assert all(b - a >= search_module.WORKDAY_PAUSE - 1e-9 for a, b in zip(times, times[1:])), times  # (at the pace)
-
-
-def test_a_second_429_starts_another_rest_and_never_shortens_one(clock):
-    async def go() -> None:
-        search_module.rest_workday(WD1_A, 5.0)
-        search_module.rest_workday(WD1_B, 1.0)  # (a shorter ask, in the middle of the rest)
-        assert search_module._RESTS["wd1.myworkdayjobs.com"] == pytest.approx(5.0)
-        clock.now = 5.5  # (the rest is over; a 429 after it is another one)
-        search_module.rest_workday(WD1_A, 2.0)
-        assert search_module._RESTS["wd1.myworkdayjobs.com"] == pytest.approx(7.5)
-        search_module.rest_workday("https://boards.example.com/a", 9.0)  # (not a data centre)
-        assert list(search_module._RESTS) == ["wd1.myworkdayjobs.com"]
-    asyncio.run(go())
-
-
-def test_a_wait_cancelled_in_a_rest_leaves_the_next_request_waiting_no_longer_than_the_rest(clock):
-    async def go() -> float:
-        await search_module.pace(WD1_A)
-        search_module.rest_workday(WD1_A, search_module.WORKDAY_REST)
-        for _ in range(3):
-            waiters = [asyncio.ensure_future(search_module.pace(WD1_B)) for _ in range(10)]
-            await asyncio.sleep(0)
-            for w in waiters:
-                w.cancel()
-            await asyncio.gather(*waiters, return_exceptions=True)
-        before = clock.now
-        await search_module.pace(WD1_B)
-        return clock.now - before
-    assert asyncio.run(go()) <= search_module.WORKDAY_REST + 1e-9
-    assert not search_module._WAITING and not search_module._CENTRE_WAITING
-
-
-def test_a_request_both_rules_cover_waits_for_the_longer_of_the_two_once(clock):
-    async def go() -> list[float]:
-        search_module.PACED.set(True)  # (an hourly employer's task)
-        out = [await started(WD1_A, clock=clock)]
-        search_module.PACED.set(False)
-        out.append(await started(WD1_B, clock=clock))  # (an ordinary employer, same data centre)
-        search_module.PACED.set(True)
-        out.append(await started(WD1_A, clock=clock))  # (the hourly pace per host, longer than the data centre's)
-        out.append(await started(WD1_A, WD1_B, clock=clock))
-        return [t for ts in out for t in ts]
-    t = asyncio.run(go())
-    pause, site = search_module.WORKDAY_PAUSE, search_module.SITE_PAUSE
-    assert t[0] == 0 and t[1] == pytest.approx(pause)
-    assert t[2] == pytest.approx(site)  # (the longer, not the sum of the two)
-    assert t[3] == pytest.approx(2 * site) and t[4] == pytest.approx(2 * site + pause)
-
-
-def test_the_tries_a_request_gets_are_the_same_as_before_and_a_rest_adds_none(clock):
-    asked: list[str] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        asked.append(request.url.host)
-        return httpx.Response(429)
-
-    async def go(url: str) -> int:
-        asked.clear()
-        search_module._RESTS.clear()
-        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-            await search_module._send(client, "GET", url)
-        return len(asked)
-    assert asyncio.run(go(WD1_A)) == 3 == asyncio.run(go("https://boards.example.com/a"))  # (three, as it ever gave)
-
-
-def test_one_try_makes_one_request_and_waits_for_nothing(clock):
-    asked: list[str] = []
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        asked.append(request.url.host)
-        return httpx.Response(429)
-
-    async def go() -> None:
-        search_module.ONE_TRY.set(True)
-        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
-            for _ in range(3):  # (even right after a 429 rested the data centre)
-                await search_module._send(client, "GET", WD1_A)
-    asyncio.run(go())
-    assert len(asked) == 3 and clock.sleeps == [] and clock.now == 0  # (each call is one request, none waited)
 
 
 # ---- an hourly employer's openings nearest home first
@@ -5019,7 +4822,6 @@ def test_a_kept_answer_waits_on_no_pace_and_its_postings_are_still_read_in_the_s
     assert starts and search_module._SITES
     sent, slept = len(starts), list(clock.sleeps)
     search_module._SITES.clear()  # (the desk started again: no site paced yet)
-    search_module._CENTRES.clear()
     again = run_kept(answer)
     assert len(starts) == sent and clock.sleeps == slept and again == first
     # the postings read after it (recommend) are read in the site's turn all the same: the first at once, the
@@ -5300,3 +5102,200 @@ def test_an_hourly_neogov_openings_in_another_state_are_left_out(unpaced):
     out = run_companies(neogov_board_answer(asked, NEOGOV_ROWS, place="Reno, NV"), [HOURLY_NEOGOV], NEOGOV_TITLES,
                         location="NV")
     assert len(out["results"]) == 2
+
+
+# ------------------------------------------------------------------ a Workday data centre that refuses (429)
+WD1_A, WD1_B = "https://acme.wd1.myworkdayjobs.com/x", "https://other.wd1.myworkdayjobs.com/y"
+WD5 = "https://third.wd5.myworkdayjobs.com/z"
+
+
+@pytest.mark.parametrize("host, centre", [
+    ("acme.wd1.myworkdayjobs.com", "wd1.myworkdayjobs.com"), ("ACME.WD12.MyWorkdayJobs.com", "wd12.myworkdayjobs.com"),
+    ("wd5.myworkdaysite.com", "wd5.myworkdaysite.com"),
+    ("x.wd1.myworkdayjobs.com.evil.example", ""), ("wd1.myworkdayjobs.com.example", ""), ("wd1.myworkdayjobs.com", ""),
+    ("a.b.wd1.myworkdayjobs.com", ""), ("xwd1.myworkdayjobs.com", ""), ("acme.wd.myworkdayjobs.com", ""),
+    ("acme.wd1.myworkdayjobs.co", ""), ("acme.wd1.myworkdaysite.com", ""), ("jobs.example.com", ""), ("", "")])
+def test_a_workday_data_centre_is_read_from_exactly_its_hosts(host, centre):
+    assert search_module.workday_centre(host) == centre
+
+
+def test_a_data_centre_that_never_refused_is_asked_as_it_always_was(clock):
+    async def body():
+        for url in (WD1_A, WD1_B, WD1_A, WD5, "https://jobs.example.com/a"):
+            assert await search_module.pace(url) is False
+
+    asyncio.run(body())
+    assert clock.sleeps == [] and not search_module._LIMITED and not search_module._RESTS
+
+
+def test_a_429_rests_its_data_centre_and_paces_it_from_then_on_and_no_other(clock):
+    starts: list[tuple[str, float]] = []
+
+    async def one(url):
+        await search_module.pace(url)
+        starts.append((url, clock.now))
+
+    async def body():
+        search_module.rest_workday(WD1_A)
+        await asyncio.gather(one(WD1_A), one(WD1_B), one(WD1_A), one(WD5), one("https://jobs.example.com/a"))
+
+    asyncio.run(body())
+    rest, pause = search_module.WORKDAY_REST, search_module.WORKDAY_PAUSE
+    wd1 = [t for u, t in starts if ".wd1." in u]
+    # (in the order they came, the first when the rest ends and the others a pause apart)
+    assert [u for u, _ in starts if ".wd1." in u] == [WD1_A, WD1_B, WD1_A]
+    assert wd1 == pytest.approx([rest, rest + pause, rest + 2 * pause])
+    assert [t for u, t in starts if ".wd1." not in u] == [0.0, 0.0]
+
+
+@pytest.mark.parametrize("asked, rested", [(None, "REST"), (3.0, 3.0), (0.0, 1.0), (60.0, 60.0), (3600.0, "MOST")])
+def test_a_rest_lasts_what_the_site_asked_within_bounds(clock, asked, rested):
+    search_module.rest_workday(WD1_A, asked)
+    want = {"REST": search_module.WORKDAY_REST, "MOST": search_module.WORKDAY_REST_MOST}.get(rested, rested)
+    assert search_module._RESTS["wd1.myworkdayjobs.com"] == pytest.approx(want)
+
+
+def test_a_second_429_never_shortens_a_rest_and_another_address_rests_nothing(clock):
+    search_module.rest_workday(WD1_A, 60.0)
+    search_module.rest_workday(WD1_B, 2.0)
+    search_module.rest_workday("https://jobs.example.com/a")
+    search_module.rest_workday("https://x.wd1.myworkdayjobs.com.evil.example/a")
+    assert search_module._RESTS == {"wd1.myworkdayjobs.com": pytest.approx(60.0)}
+
+
+def test_a_rest_begun_while_requests_wait_keeps_their_order(clock):
+    """The review of Dec 17: the requests that had waited longest went to the back of the line after a rest."""
+    order: list[int] = []
+
+    async def one(i):
+        await search_module.pace(WD1_A)
+        order.append(i)
+
+    async def body():
+        search_module.rest_workday(WD1_A, 1.0)
+        tasks = [asyncio.ensure_future(one(i)) for i in range(6)]
+        for _ in range(5):
+            await asyncio.sleep(0)
+        search_module.rest_workday(WD1_B, 30.0)  # (a longer rest, while all six wait)
+        await asyncio.gather(*tasks)
+
+    asyncio.run(body())
+    assert order == [0, 1, 2, 3, 4, 5] and clock.now >= 30.0
+
+
+def test_an_hourly_employers_two_seconds_never_hold_the_data_centres_other_employers(clock):
+    """The review of Dec 17: one start was kept for the site and the data centre, so an hourly employer's next
+    request, two seconds on, held every other tenant of the data centre behind it."""
+    ordinary: list[float] = []
+
+    async def hourly():
+        search_module.PACED.set(True)
+        for _ in range(4):
+            await search_module.pace(WD1_A)
+
+    async def other():
+        for _ in range(8):
+            await search_module.pace(WD1_B, False)
+            ordinary.append(clock.now)
+
+    async def body():
+        search_module.rest_workday(WD1_A, 1.0)
+        await asyncio.gather(asyncio.ensure_future(hourly()), asyncio.ensure_future(other()))
+
+    asyncio.run(body())
+    # (eight of its own and at most four of the hourly employer's ahead of them, a pause each, after the rest)
+    assert ordinary[-1] <= 1.0 + 12 * search_module.WORKDAY_PAUSE + 0.01
+
+
+def test_a_request_stopped_while_it_waits_leaves_the_line(clock):
+    async def body():
+        search_module.rest_workday(WD1_A, 10.0)
+        stopped = [asyncio.ensure_future(search_module.pace(WD1_A)) for _ in range(50)]
+        for _ in range(3):
+            await asyncio.sleep(0)
+        for t in stopped:
+            t.cancel()
+        await asyncio.gather(*stopped, return_exceptions=True)
+        await search_module.pace(WD1_B)
+
+    asyncio.run(body())
+    assert clock.now == pytest.approx(10.0)  # (the rest, and no turn of the fifty that left)
+
+
+def _always(status: int, calls: list[str], headers: dict | None = None):
+    def answer(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(status, headers=headers or {})
+    return answer
+
+
+@pytest.mark.parametrize("url", [WD1_A, "https://jobs.example.com/a"])
+def test_a_refused_request_gets_the_tries_it_always_did(clock, url):
+    calls: list[str] = []
+
+    async def body():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_always(429, calls))) as client:
+            return await search_module._send(client, "GET", url)
+
+    assert asyncio.run(body()).status_code == 429 and len(calls) == 3
+    assert bool(search_module._RESTS) is (".wd1." in url)
+    if ".wd1." in url:  # (each try after the first waited out the rest the one before it began)
+        assert clock.now >= 2 * search_module.WORKDAY_REST
+
+
+def test_a_long_retry_after_still_ends_the_request_and_rests_the_data_centre_that_long(clock):
+    calls: list[str] = []
+
+    async def body():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(_always(429, calls, {"Retry-After": "90"}))) as c:
+            return await search_module._send(c, "GET", WD1_A)
+
+    assert asyncio.run(body()).status_code == 429 and len(calls) == 1 and clock.sleeps == []
+    assert search_module._RESTS["wd1.myworkdayjobs.com"] == pytest.approx(90.0)
+
+
+def test_a_single_try_waits_for_nothing_and_its_refusal_still_rests_the_data_centre(clock):
+    calls: list[str] = []
+
+    async def body():
+        search_module.rest_workday(WD1_B, 30.0)
+        token = search_module.ONE_TRY.set(True)
+        try:
+            async with httpx.AsyncClient(transport=httpx.MockTransport(_always(429, calls))) as client:
+                return await search_module._send(client, "GET", WD1_A)
+        finally:
+            search_module.ONE_TRY.reset(token)
+
+    assert asyncio.run(body()).status_code == 429 and len(calls) == 1 and clock.sleeps == []
+
+
+def test_a_wait_the_data_centre_asked_for_is_left_out_of_an_employers_time():
+    """An employer's search has its seconds; the time it stood in a resting data centre's line isn't its own, and
+    is given back (as much again as its own time at most). On the real clock: a second's rest."""
+    async def work(own: float):
+        search_module.rest_workday(WD1_A, 1.0)
+        await search_module.pace(WD1_A)
+        await asyncio.sleep(own)
+
+    assert asyncio.run(search_module._within(work(0.1), 0.6)) is True  # (1 s of rest, 0.1 s of its own: inside 0.6)
+    search_module._RESTS.clear()
+    assert asyncio.run(search_module._within(work(5.0), 1.2)) is False  # (5 s of its own: stopped)
+
+
+def test_a_posting_read_refused_rests_its_data_centre_and_keeps_its_slot(clock):
+    from job_apply import recommend
+    from job_apply.postings import FetchError
+
+    held: list[bool] = []
+    slot = asyncio.Semaphore(1)
+
+    async def reader(url):
+        held.append(slot.locked())
+        raise FetchError(f"HTTP 429 from {url}")
+
+    async def body():
+        return await recommend._read({"url": WD1_A}, [(reader, WD1_A)], slot)
+
+    assert asyncio.run(body()) is None
+    assert held == [True]  # (one of the six reads at once, as it was before)
+    assert search_module._RESTS["wd1.myworkdayjobs.com"] == pytest.approx(search_module.WORKDAY_REST)

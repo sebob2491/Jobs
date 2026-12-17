@@ -144,15 +144,13 @@ def no_sites_paced():
 
     search._SITES.clear()
     search._WAITING.clear()
-    search._CENTRES.clear()
-    search._CENTRE_WAITING.clear()
-    search._RESTS.clear()
+    for kept in (search._RESTS, search._LIMITED, search._CENTRE_LAST, search._CENTRE_TURNS):
+        kept.clear()
     yield
     search._SITES.clear()
     search._WAITING.clear()
-    search._CENTRES.clear()
-    search._CENTRE_WAITING.clear()
-    search._RESTS.clear()
+    for kept in (search._RESTS, search._LIMITED, search._CENTRE_LAST, search._CENTRE_TURNS):
+        kept.clear()
 
 
 @pytest.fixture(autouse=True)

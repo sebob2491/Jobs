@@ -23,7 +23,7 @@ from .autofill import _PARTIAL_STUDY, _availability_grid, degree_key, entry_date
 from .config import Profile, kind_titles, listed
 from .outcomes import DIMENSIONS, TEST_HITS, TEST_MIN, Learned, Tally
 from .postings import QUESTIONS_HEADING, Posting, fetch_posting
-from .search import (DEFAULT_TITLES, US_STATES, avoided_title, location_matches, location_terms, pace,
+from .search import (DEFAULT_TITLES, US_STATES, avoided_title, location_matches, location_terms, pace, rest_workday,
                      target_hit, title_words)
 
 RECOMMEND_AT = 60  # scores from here up are preselected in the Job Desk
@@ -1223,13 +1223,19 @@ async def _read(item: dict[str, Any], ways: list[tuple[Fetch, str]],
     script) only when none does. Read from another address, it's still applied for where the
     listing links (a Jibe site's page describes an iCIMS posting). `slot`: the reads at once (recommend's six).
     A posting on a site a search paced (search.pace) is read in that site's turn, a quick burst drawing a security
-    check, and takes no slot: its turn is its limit, and waiting it must not hold up the other sites' reads."""
+    check, and takes no slot: its turn is its limit, and waiting it must not hold up the other sites' reads. One on
+    a Workday data centre that has answered 429 waits for that data centre's turn too, and keeps its slot."""
     short = None
     for reader, url in ways:
         with contextlib.suppress(Exception):
             in_turn = await pace(url)
             async with contextlib.nullcontext() if in_turn or slot is None else slot:
-                posting = await reader(url)
+                try:
+                    posting = await reader(url)
+                except Exception as e:
+                    if "HTTP 429" in str(e):  # (a Workday data centre's refusal: it rests, for the searches too)
+                        rest_workday(url)
+                    raise
             if url != item["url"]:
                 posting.apply_url = item["url"]
             if _has_text(posting):
