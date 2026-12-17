@@ -775,6 +775,10 @@ button.pickbtn .small { display: block; font-weight: 400; }
 #setup .chip.pick { font-size: 15px; }
 #setup .pw-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
 #setup .pw-row input { flex: 1; min-width: 200px; }
+.next { border-left: 4px solid var(--accent); margin-bottom: 16px; }
+.next-body { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 18px; }
+.next-body h2 { font-size: 15px; font-weight: 600; margin: 0; color: var(--accent-2); }
+.next-body p { margin: 0; font-size: 15px; color: var(--text); }
 .welcome { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 24px;
   margin-bottom: 16px; box-shadow: var(--shadow); }
 .welcome p { font-size: 17px; margin: 0 0 14px; }
@@ -965,6 +969,10 @@ body.stopped > :not(#stopped) { display: none; }
       <!-- Home (C1): Getting started (C6) goes first, above the tiles; then four tiles; then what needs the person at the
            left, what the desk is working on and this week at the right -->
       <div class="page" data-pages="home">
+        <!-- Next: the one thing most worth doing now (renderNext reads the state; its button only shows a card or presses one the page has) -->
+        <section class="card next" id="next" aria-labelledby="next-h" hidden>
+          <div class="next-body"><h2 id="next-h">Next</h2><p id="next-said"></p><span class="grow"></span><span id="next-act"></span></div>
+        </section>
         <div class="welcome" role="region" aria-label="Welcome" hidden>
           <p><strong>Welcome to the Job Desk</strong></p>
           <p>The desk finds jobs near you and fills in the applications for you to check.</p>
@@ -3699,6 +3707,64 @@ function startLines() {
       href: "#openings", button: "Go to Openings", done: !!allRuns().length || !!(state.applications || []).length},
   ];
 }
+// Next, at the top of Home: the one thing most worth doing now, the first of these that applies. It only reads what the
+// page already works out (the profile, homeLists, isCheck, the queue, the search, the openings); its button shows a job's
+// card, or is one the page already has (Set up, Find jobs, Carry on with the queue, a link): it never applies,
+// submits, ticks, agrees or answers anything
+function nextStep() {
+  const p = state.profile || {}, s = state.settings || {}, sr = state.search || {}, runs = allRuns();
+  const many = (n, one, more) => n === 1 ? one : more;
+  const show = (r, n) => ({button: many(n, "Show it", "Show the first"), act: "next-show", job: r.job_id});
+  if (state.profile_problem) return {said: "Your profile can't be read, so the desk can't apply yet.", button: "Open Settings", href: "#settings/profile"};
+  if (p.first_run) return {said: "Set up your profile so the desk can start. It takes about 5 minutes.", button: "Set up", act: "setup"};
+  if (p.missing && p.missing.length) return {said: `Your profile is missing ${many(p.missing.length, "1 thing", p.missing.length + " things")}. Finish it so the desk can fill applications.`,
+    button: "Finish your profile", act: "setup"};
+  const {needs, done} = homeLists(runs), counted = countedNeeds(needs);
+  const checks = runs.filter((r) => isCheck(r) && !reading(r));
+  if (checks.length) return {said: many(checks.length, `A check is waiting for you at ${checks[0].company}.`, `${checks.length} checks are waiting for you.`), ...show(checks[0], checks.length)};
+  const stops = counted.filter((r) => !isCheck(r));
+  if (stops.length) return {said: many(stops.length, `${stops[0].title} at ${stops[0].company} needs you.`, `${stops.length} applications need you.`), ...show(stops[0], stops.length)};
+  const ready = done.filter((r) => !isCheck(r));
+  if (ready.length) {
+    const checking = ready.every((r) => r.need === "check_submit"), n = ready.length;
+    const application = many(n, "1 application", `${n} applications`);
+    return {said: s.troubleshoot ? `${application} ${many(n, "is", "are")} filled. Troubleshooting is on, so nothing is sent.`
+      : checking ? `${application} ${many(n, "needs", "need")} you to check whether ${many(n, "it", "they")} went in.`
+      : `${application} ${many(n, "is", "are")} ready for you to look over and submit.`, ...show(ready[0], n)};
+  }
+  const lined = runs.filter((r) => r.status === "queued"), working = runs.filter((r) => r.status === "running" || reading(r));
+  const filling = lined.length + working.length;
+  if (state.paused && lined.length) return {said: `The queue is paused with ${lined.length} waiting.`, button: "Carry on with the queue", act: "resume"};
+  if (filling) return {said: `The desk is filling ${many(filling, "1 application", filling + " applications")}. Nothing needs you right now.`};
+  if (sr.status === "running") return {said: "The desk is looking for jobs. Nothing needs you right now."};
+  const listings = state.listings || [];
+  if (!listings.length) return {said: sr.status === "failed" ? "The last search didn't finish." : sr.at ? "The last search found no openings." : "You haven't looked for jobs yet.",
+    button: "Find jobs", act: "find"};
+  const open = listings.filter((r) => !r.not_interested && !r.run && !r.indeed && (r.added || (r.fit && r.fit.recommended))).length;
+  if (open) return {said: `${many(open, "1 opening matches", open + " openings match")}. Pick the ones to apply to.`, button: "Go to Openings", href: "#openings"};
+  return {said: "You're all caught up. The desk tells you when something needs you."};
+}
+function renderNext() {
+  const n = nextStep();
+  const act = !n.button ? "" : n.href ? `<a class="btn primary" href="${n.href}">${esc(n.button)}</a>`
+    : `<button class="btn primary" data-act="${n.act}"${n.job ? ` data-next="${n.job}"` : ""}>${esc(n.button)}</button>`;
+  const html = n.said + "\n" + act;
+  if ($("next").dataset.html === html) return;  // (kept as it is: the keyboard stays on its button)
+  $("next").dataset.html = html;
+  $("next-said").textContent = n.said;
+  $("next-act").innerHTML = act;
+  $("next").hidden = false;
+}
+// Next's Show: the job's card opened and in view, the keyboard on its open button (nothing is pressed in it)
+function nextShow(id) {
+  cardOpen.set(String(id), true);
+  applyOpen();
+  const card = document.querySelector(`#needs > .task[data-task="${id}"], #done > .task[data-task="${id}"]`);
+  if (!card) return;
+  card.scrollIntoView({block: "nearest"});
+  card.querySelector("[data-open]")?.focus();
+}
+
 function renderStart() {
   const lines = startLines();
   if ([0, 1, 4, 5].every((i) => lines[i].done) && !dismissed().has(START_TIP)) dismiss(START_TIP);
@@ -5742,6 +5808,7 @@ function render() {
   renderRows();
   renderApps();
   renderSide();
+  renderNext();
   renderWorking();
   renderBank();
   renderArea();
@@ -6429,6 +6496,7 @@ document.addEventListener("click", (e) => {
   if (a === "bot-next" && botShown !== null) { botPassed.add(botShown); botStep(); renderHeader(); }
   if (a === "bot-stop") { endRound(); if (startRun) finishStart(); renderHeader(); }
   if (a === "start-all" && !startRun) startAll();
+  if (a === "next-show") nextShow(t.dataset.next);
   // (Go on: not as the line comes up, nor a double press's second: a press meant for the step before)
   if (a === "start-go-on" && startRun && startRun.handOver && e.detail <= 1 && performance.now() - startRun.handAt >= REVIEW_SETTLE) {
     startRun.handOver = false; startReviewRound();
