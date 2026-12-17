@@ -434,6 +434,13 @@ def title_ideas(kinds: list[dict[str, Any]]) -> dict[str, list[str]]:
 TITLE_IDEAS = title_ideas(config.job_kinds())
 HOURLY_IDEAS = [label for label in TITLE_IDEAS if label not in _TITLE_IDEAS]  # (the groups of hourly work)
 STARTER_TITLES = config.starter_titles()  # (the hourly titles that ask for little: the window's one button for them)
+# The first-run setup's three kinds of work: the groups of title ideas each shows (hourly work shows the kinds from
+# data/job_kinds.yaml instead) and the employer list each ticks by itself (the person can change the ticks)
+PATH_GROUPS = {"office": ["IT", "HR"], "technician": ["Equipment"]}
+# the area each list is of (places.COVERED's names): the desk says a town is covered only where a ticked list is
+LIST_AREAS = {"phoenix-hourly": "Phoenix", "phoenix-metro": "Phoenix", BUILTIN_LIST: "Phoenix",
+              "las-vegas": "Las Vegas"}
+PATH_LISTS = {"hourly": ["phoenix-hourly"], "office": ["phoenix-metro"], "technician": [BUILTIN_LIST]}
 
 
 def search_area() -> dict[str, Any]:
@@ -449,8 +456,9 @@ def search_area() -> dict[str, Any]:
         titles = [str(t).strip() for t in config.listed(prof.get("preferences.titles")) if str(t).strip()]
         avoid = prof.avoid_titles
         kinds = config.kind_titles(prof)
+        chosen = config.chosen_kinds(prof)
     except ValueError:  # (a profile that doesn't read: said elsewhere)
-        places, titles, avoid, kinds = [], [], [], []
+        places, titles, avoid, kinds, chosen = [], [], [], [], []
     from . import employers  # (employers.py reads this module)
 
     own_path = own_companies_path()
@@ -471,7 +479,9 @@ def search_area() -> dict[str, Any]:
             "choices": [{"name": name, "label": LIST_LABELS.get(name, name), "count": _list_size(path)}
                                          for name, path in lists.items()],
             "place_ideas": PLACE_IDEAS, "title_ideas": TITLE_IDEAS, "hourly_ideas": HOURLY_IDEAS,
-            "starter_titles": STARTER_TITLES}
+            "starter_titles": STARTER_TITLES, "kinds": chosen,
+            "kind_choices": [{"id": k["id"], "label": k["label"], "titles": k["titles"]} for k in config.job_kinds()],
+            "path_groups": PATH_GROUPS, "path_lists": PATH_LISTS, "list_areas": LIST_AREAS}
 
 
 # (the desk asks every 1.5 s: each list read again only when it changes)
@@ -555,15 +565,17 @@ def _avoid_checked(avoid_titles: list[str], titles: list[str] | None) -> list[st
 
 
 def set_search_area(places: list[str] | None = None, lists: list[str] | None = None,
-                    titles: list[str] | None = None, avoid_titles: list[str] | None = None) -> dict[str, Any]:
+                    titles: list[str] | None = None, avoid_titles: list[str] | None = None,
+                    kinds: list[str] | None = None) -> dict[str, Any]:
     """_set_search_area, under profile.yaml's lock (config.PROFILE_LOCK): read, changed and written as one, so a
     Settings switch saved meanwhile is kept too."""
     with config.PROFILE_LOCK:
-        return _set_search_area(places=places, lists=lists, titles=titles, avoid_titles=avoid_titles)
+        return _set_search_area(places=places, lists=lists, titles=titles, avoid_titles=avoid_titles, kinds=kinds)
 
 
 def _set_search_area(places: list[str] | None = None, lists: list[str] | None = None,
-                     titles: list[str] | None = None, avoid_titles: list[str] | None = None) -> dict[str, Any]:
+                     titles: list[str] | None = None, avoid_titles: list[str] | None = None,
+                     kinds: list[str] | None = None) -> dict[str, Any]:
     """Change what and where Find jobs searches: the profile's job titles, the titles to leave out and places, and the
     plugin's lists in the person's own companies.yaml (made for them, with nothing else in it, when they have none),
     each changed in place. A place without its state, a title holding more than one, a list the plugin hasn't,
@@ -606,8 +618,8 @@ def _set_search_area(places: list[str] | None = None, lists: list[str] | None = 
                 raise ValueError(f"Add {place!r}'s state, such as Las Vegas, NV: Find jobs searches by state")
             if len(states) > 1:
                 raise ValueError(f"{place!r} names {len(states)} states: one place each, separated with semicolons")
-    if kept is not None or named is not None or avoid is not None:
-        writes.append(config.search_profile_text(places=kept, titles=named, avoid_titles=avoid))
+    if kept is not None or named is not None or avoid is not None or kinds is not None:
+        writes.append(config.search_profile_text(places=kept, titles=named, avoid_titles=avoid, kinds=kinds))
     if lists is not None:
         known = employer_lists()
         names = list(dict.fromkeys(str(n) for n in lists))

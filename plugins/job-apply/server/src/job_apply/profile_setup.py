@@ -59,6 +59,7 @@ AUTHORIZATION = {
     "us_citizen": "Are you a US citizen?",
     "us_person": "Are you a US person for export control (a citizen, green card holder, refugee or asylee)?",
     "over_18": "Are you 18 or older?",
+    "over_21": "Are you 21 or older?",
 }
 CONSENTS = ("accept_cookies", "manage_accounts", "accept_notices")
 # A finished school's level, as education.degrees_earned writes it (the template's), and education.highest_degree's
@@ -236,7 +237,7 @@ def form_of(prof: config.Profile) -> dict[str, Any]:
     authorization = {k: v if isinstance(v := _raw(prof, ("work_authorization", k)), bool) else None
                      for k in AUTHORIZATION}
     if authorization["authorized_to_work"] is None:
-        authorization["over_18"] = None
+        authorization["over_18"] = authorization["over_21"] = None
     jobs = []
     for i, e in enumerate(_entries(prof, "work_history")):
         if isinstance(e, dict):
@@ -450,6 +451,17 @@ def _personal_writes(form: dict[str, Any], prof: config.Profile, before: dict[st
         had = _raw(prof, ("work_authorization", k))
         if not (isinstance(had, bool) and had == answer):
             writes.append((("work_authorization", k), answer))
+    given = _section(form, "work_authorization")
+    # (a save that first gives the work authorization, or the first name, of a profile still the template's: an age
+    # the person didn't give is never kept, the template's `over_18: true` included. A profile that has them already
+    # is never touched here)
+    first_authorization = isinstance(given.get("authorized_to_work"), bool) \
+        and not isinstance(_raw(prof, ("work_authorization", "authorized_to_work")), bool)
+    first_name = not _raw(prof, ("personal", "first_name")) and bool(_section(form, "personal").get("first_name"))
+    if form.get("clear_unasked_age") is True or first_authorization or first_name:
+        for k in ("over_18", "over_21"):
+            if given.get(k) is None and _raw(prof, ("work_authorization", k)) is not None:
+                writes.append((("work_authorization", k), None))
     return writes
 
 

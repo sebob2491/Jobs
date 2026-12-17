@@ -1519,11 +1519,13 @@ def listed(value: Any) -> list[Any]:
 
 
 def search_profile_text(places: list[str] | None = None, titles: list[str] | None = None,
-                        avoid_titles: list[str] | None = None) -> tuple[Path, str]:
+                        avoid_titles: list[str] | None = None,
+                        kinds: list[str] | None = None) -> tuple[Path, str]:
     """profile.yaml with these places as preferences.locations (where the person looks for work: "Phoenix, AZ",
     "Las Vegas, NV"; Find jobs searches their states, a form asking where they'd like to work gets the first), these
     titles as preferences.titles (the jobs Find jobs looks for) and these as preferences.avoid_titles (the titles to
-    leave out; none, in a profile without the key, isn't written there), worked out but not written: a ValueError when
+    leave out; none, in a profile without the key, isn't written there) and these as preferences.job_kinds (the ids of
+    the kinds of hourly work the person chose, data/job_kinds.yaml), worked out but not written: a ValueError when
     it can't be."""
     path = profile_path()
     if not path.exists():
@@ -1533,6 +1535,11 @@ def search_profile_text(places: list[str] | None = None, titles: list[str] | Non
         text = set_yaml_value(text, ("preferences", "locations"), places)
     if titles is not None:
         text = set_yaml_value(text, ("preferences", "titles"), titles)
+    if kinds is not None:
+        known = {k["id"] for k in job_kinds()}
+        if any(k not in known for k in kinds):
+            raise ValueError("Pick the kinds of hourly work from the ones offered")
+        text = set_yaml_value(text, ("preferences", "job_kinds"), list(dict.fromkeys(kinds)))
     if avoid_titles == []:
         try:
             had = yaml.safe_load(text) or {}
@@ -1773,6 +1780,29 @@ def job_kinds() -> list[dict[str, Any]]:
         return []
 
 
+def desk_setup() -> dict[str, Any]:
+    """What the Job Desk's first-run setup recorded in desk.json: {"path": "hourly" | "office" | "technician" | None,
+    "resume_given": whether a resume was picked on its page}. Never raises."""
+    try:
+        saved = json.loads((home() / "desk.json").read_text(encoding="utf-8"))
+        path = saved.get("setup_path")
+        return {"path": path if path in ("hourly", "office", "technician") else None,
+                "resume_given": saved.get("resume_given") is True}
+    except (OSError, ValueError, AttributeError):
+        return {"path": None, "resume_given": False}
+
+
+def chosen_kinds(prof: Profile) -> list[str]:
+    """The ids of the kinds of hourly work a profile names (preferences.job_kinds, as kind_titles reads them) that the
+    plugin has, each once, in the order named."""
+    chosen = prof.get("preferences.job_kinds")
+    ids = [re.sub(r"[\s-]+", "_", c.strip().casefold())
+           for c in ([chosen] if isinstance(chosen, str) else chosen if isinstance(chosen, list) else [])
+           if isinstance(c, str)]
+    known = {k["id"] for k in job_kinds()}
+    return [i for i in dict.fromkeys(ids) if i in known]
+
+
 def kind_titles(prof: Profile) -> list[str]:
     """The job titles the kinds of hourly work a profile names add (preferences.job_kinds: kinds' ids, in any case,
     with a space or a dash for the underscore, a lone one too): one title of each kind in turn, in the order the
@@ -1853,6 +1883,36 @@ def save_bank_answer(bank_id: str, answer: Any) -> None:
                    if not (isinstance(a, dict) and a.get("bank") == bank_id)]
         if answer not in (None, ""):
             entries.insert(0, {"match": entry["match"], "answer": answer, "bank": bank_id})
+        _write_answers(data, entries)
+
+
+# The age bracket the setup page asks, as the answers it gives to the question bank's age questions
+AGE_BANK = {"under16": {"age_16": "No", "adult": "No", "adult_21": "No"},
+            "16-17": {"age_16": "Yes", "adult": "No", "adult_21": "No"},
+            "18-20": {"age_16": "Yes", "adult": "Yes", "adult_21": "No"},
+            "21": {"age_16": "Yes", "adult": "Yes", "adult_21": "Yes"}}
+
+
+def save_age_answers(bracket: str) -> None:
+    """The age bracket the person picked in the setup, kept as their answers to the bank's age questions (the same
+    entries the Common questions card writes, marked `setup_age`): an answer they gave themselves is never replaced; one
+    this wrote earlier is, when the bracket changes."""
+    wanted = AGE_BANK.get(bracket)
+    if wanted is None:
+        raise ValueError("Pick one of the age choices")
+    bank = {e["id"]: e for e in question_bank()}
+    with ANSWERS_LOCK:
+        data = _answers_file()
+        old = data.get("answers")
+        entries = list(old) if isinstance(old, list) else []
+        for bank_id, answer in wanted.items():
+            if bank_id not in bank:
+                continue
+            had = next((a for a in entries if isinstance(a, dict) and a.get("bank") == bank_id), None)
+            if had is not None and not had.get("setup_age"):
+                continue  # (their own answer)
+            entries = [a for a in entries if a is not had]
+            entries.insert(0, {"match": bank[bank_id]["match"], "answer": answer, "bank": bank_id, "setup_age": True})
         _write_answers(data, entries)
 
 

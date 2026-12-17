@@ -101,6 +101,9 @@ def _recommendations_path() -> Path:
     return config.home() / "recommendations.json"
 
 
+SETUP_PATHS = ("hourly", "office", "technician")  # the first-run setup's three kinds of work
+
+
 def _settings_path() -> Path:
     return config.home() / "desk.json"
 
@@ -222,6 +225,8 @@ class Desk:
         self.listings: list[dict[str, Any]] = []
         self.indeed_why = ""  # (why no Indeed request was made, in words)
         self.indeed = indeed.IndeedBoard()  # (what Claude found on Indeed: never applied to here)
+        self.resume_given = False  # a resume was picked on the page (so one gone later is said, on the hourly path too)
+        self.setup_path: str | None = None  # the kind of work the first-run setup was done for (SETUP_PATHS)
         self.handled_only = False  # the page shows only openings where the desk goes all the way (desk_handled.yaml)
         # the page's filters (the design of Oct 18, Part 7): "Pay at least $__/yr" hides an opening whose pay is listed
         # and below it, and "Posted" one posted more days ago than it; neither hides one that doesn't say (None: off)
@@ -318,6 +323,8 @@ class Desk:
             self.applier.letters = saved.get("cover_letters") is True
             self.applier.letters_approved = saved.get("cover_letters_approved") is True
             self.handled_only = saved.get("handled_only") is True
+            self.setup_path = saved.get("setup_path") if saved.get("setup_path") in SETUP_PATHS else None
+            self.resume_given = saved.get("resume_given") is True
             self.min_pay = _min_pay(saved.get("min_pay"))
             self.posted_within = saved.get("posted_within") if saved.get("posted_within") in POSTED_WITHIN else None
             self.within_miles = saved.get("within_miles") if saved.get("within_miles") in WITHIN_MILES else None
@@ -351,6 +358,7 @@ class Desk:
                                                 "cover_letters": self.applier.letters,
                                                 "cover_letters_approved": self.applier.letters_approved,
                                                 "handled_only": self.handled_only,
+                                                "setup_path": self.setup_path, "resume_given": self.resume_given,
                                                 "min_pay": self.min_pay, "posted_within": self.posted_within,
                                                 "within_miles": self.within_miles, **self.chips,
                                                 "companies": self.companies,
@@ -452,6 +460,7 @@ class Desk:
             r("/api/area", self.area_view, methods=["POST"]),
             r("/api/employers/{action}", self.employers_view, methods=["POST"]),
             r("/api/profile/form", self.profile_form_view),
+            r("/api/setup/town", self.setup_town_view, methods=["POST"]),
             r("/api/profile/resume", self.profile_resume_view, methods=["POST"]),
             r("/api/profile/read", self.profile_read_view, methods=["POST"]),
             r("/api/profile/save", self.profile_save_view, methods=["POST"]),
@@ -1164,11 +1173,12 @@ class Desk:
         try:
             body = await self._body(request)
             places, lists, titles = body.get("places"), body.get("lists"), body.get("titles")
-            avoid = body.get("avoid_titles")
-            for value, what in ((places, "places"), (lists, "lists"), (titles, "titles"), (avoid, "avoid_titles")):
+            avoid, kinds = body.get("avoid_titles"), body.get("kinds")
+            for value, what in ((places, "places"), (lists, "lists"), (titles, "titles"), (avoid, "avoid_titles"),
+                                (kinds, "kinds")):
                 if value is not None and (not isinstance(value, list) or not all(isinstance(v, str) for v in value)):
                     raise ValueError(f"{what} should be a list of words")
-            area = set_search_area(places=places, lists=lists, titles=titles, avoid_titles=avoid)
+            area = set_search_area(places=places, lists=lists, titles=titles, avoid_titles=avoid, kinds=kinds)
         except ValueError as e:
             return self._bad(e)
         self._forget_openings()
@@ -1227,8 +1237,51 @@ class Desk:
             form = profile_setup.form_of(config.Profile.load())
         except (ValueError, OSError) as e:  # (a profile.yaml with a typo: said in the window)
             return self._bad(e)
+        # (the answer kept to "Are you 16 or older?": "Under 16" and "16 or 17" are one profile answer, told apart so)
+        form["age_16"] = next((a.get("answer") for a in config.saved_answers() if a.get("bank") == "age_16"), None)
         return JSONResponse({"form": form, "can_read": letters.api_key() is not None,
                              "resume_most": profile_setup.RESUME_MOST}, headers={"Cache-Control": "no-store"})
+
+    def _first_run(self, prof: config.Profile, problem: str | None = None) -> bool:
+        """Nothing of the person's own in the profile and no setup done; never for a profile that doesn't read."""
+        return self.setup_path is None and not problem and not prof.get("personal.first_name") \
+            and not prof.get("personal.email")
+
+    @staticmethod
+    def _no_resume(prof: config.Profile) -> bool:
+        """No resume named at all: none in the profile, or the template's own default line, untouched (a path that
+        was written since, by the installer or the page, is a resume that was given)."""
+        if not prof.get("documents.resume"):
+            return True
+        try:
+            text = config.profile_path().read_text(encoding="utf-8")
+        except OSError:
+            return False
+        return re.search(r"^\s*resume:\s*~/\.job-apply/resume\.pdf\s*(#.*)?$", text, re.M) is not None
+
+    def _missing(self, prof: config.Profile) -> list[str]:
+        """What the page's notices say the profile lacks: config's list, but for someone who set up for hourly work
+        not the resume (optional there) nor visa sponsorship (not asked there: the desk asks when a form does)."""
+        missing = prof.missing_required()
+        if self.setup_path == "hourly":
+            # (the resume is optional there: a resume never given isn't said, a file named and gone always is)
+            missing = [m for m in missing if m != "work_authorization.requires_sponsorship"
+                       and (self.resume_given or not m.startswith("documents.resume") or not self._no_resume(prof))]
+        return missing
+
+    async def setup_town_view(self, request: Request) -> Response:
+        """The setup's Where screen asks about the town the person typed ({town}, a few words): the same reading the
+        save makes (places.read_place), with which of the plugin's lists cover it. Nothing is written."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            body = await self._body(request)
+        except ValueError as e:
+            return self._bad(e)
+        town = body.get("town")
+        if not isinstance(town, str):
+            return self._bad(ValueError("Type your town and state, like Chandler, AZ."))
+        return JSONResponse(places.read_place(town[:places.READ_MOST]))
 
     async def profile_resume_view(self, request: Request) -> Response:
         """The resume picked in the window ({name, data: its bytes in base64}), saved as ~/.job-apply/resume.pdf (or
@@ -1240,6 +1293,8 @@ class Desk:
             saved = await asyncio.to_thread(profile_setup.save_resume, body.get("name"), body.get("data"))
         except (ValueError, OSError) as e:
             return self._bad(e)
+        self.resume_given = True
+        self._save_settings_quietly()
         # (and the profile's new version: the window's form goes on from it)
         return JSONResponse({"resume": {"path": str(saved), "found": True},
                              "version": profile_setup.profile_version()})
@@ -1262,7 +1317,26 @@ class Desk:
             return self._forbidden()
         try:
             body = await self._body(request)
-            out = await asyncio.to_thread(profile_setup.save_form, body.get("form"))
+            form = body.get("form")
+            if isinstance(form, dict) and isinstance(body.get("town"), str):
+                # (the town as typed, read first, before anything is written: its city, state and ZIP code)
+                read = places.read_place(body["town"])
+                if not read["ok"]:
+                    return JSONResponse({"error": read["message"], "step": 2, "where": True}, status_code=400)
+                personal = dict(form.get("personal") or {})
+                personal.update(city=read["city"], state=read["state"])
+                if read["zip"]:
+                    personal["postal_code"] = read["zip"]
+                form = {**form, "personal": personal}
+            out = await asyncio.to_thread(profile_setup.save_form, form)
+            if isinstance(body.get("age_bracket"), str) and body["age_bracket"] in config.AGE_BANK:
+                # (the bracket picked here; an answers file that can't be read keeps the rest of the save: the age
+                # questions are then asked on a form, and the Your answers page says the file's trouble)
+                with contextlib.suppress(ValueError, OSError):
+                    await asyncio.to_thread(config.save_age_answers, body["age_bracket"])
+            if body.get("path") in SETUP_PATHS:  # (the kind of work the first-run setup was done for)
+                self.setup_path = body["path"]
+                self._save_settings_quietly()
         except profile_setup.FormError as e:  # (with the window's step it's on, for the page to go back to)
             return JSONResponse({"error": str(e), "step": e.step}, status_code=400)
         except (ValueError, OSError) as e:
@@ -2608,7 +2682,10 @@ class Desk:
         # which of the page's secrets are saved (each job system's password, the email app password, the API key)
         kept = _saved([f"{ats}_password" for ats in SITE_PASSWORDS] + ["email_password", config.API_KEY_NAME])
         return {
-            "profile": {"name": prof.full_name, "missing": prof.missing_required(), "gaps": prof.profile_gaps(),
+            "profile": {"name": prof.full_name, "missing": self._missing(prof), "gaps": prof.profile_gaps(),
+                        # the first run: nothing of the person's own in the profile yet, and no setup done (the page
+                        # then shows its welcome, with no notice about what's missing); setup_path: what it was for
+                        "first_run": self._first_run(prof, profile_problem), "setup_path": self.setup_path,
                         "titles": prof.get("preferences.titles") or [], "path": str(config.profile_path()),
                         # the highest degree it says the person has (for the filter row's "My degree is enough")
                         "degree": applicant_degree(prof),

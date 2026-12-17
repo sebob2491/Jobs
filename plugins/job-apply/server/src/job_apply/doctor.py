@@ -465,6 +465,9 @@ def unreadable(path: Path, e: Exception) -> Check:
 def profile_checks(prof: config.Profile, path: Path) -> list[Check]:
     checks = []
     missing = [m for m in prof.missing_required() if not m.startswith("documents.resume")]  # the resume's own check
+    hourly = config.desk_setup()["path"] == "hourly"
+    skipped = [m for m in missing if hourly and m == "work_authorization.requires_sponsorship"]
+    missing = [m for m in missing if m not in skipped]
     if len(missing) > len(FIELD_WORDS) // 2:  # a new one, as the template made it
         checks.append(Check("profile", PROBLEM, f"Your profile ({path}) isn't filled in yet", SETUP))
     elif missing:
@@ -479,6 +482,9 @@ def profile_checks(prof: config.Profile, path: Path) -> list[Check]:
             checks.append(Check("profile_gaps", ADVICE, "Your profile could also hold " + "; ".join(gaps),
                                 'With these the Job Desk stops less often: in Claude, say "ask '
                                 'me everything the desk needs".'))
+    if skipped:
+        checks.append(Check("profile_hourly", ADVICE, "Not asked for hourly work: whether you need visa sponsorship",
+                            "The desk asks it when a form needs it."))
     for warning in prof.settings.warnings:
         checks.append(Check("settings", ADVICE, warning, "Change it under settings: in your profile."))
     return checks
@@ -496,6 +502,10 @@ def resume_in_home() -> Path | None:
 def check_resume(prof: config.Profile | None) -> Check:
     """The resume the profile names (its own name isn't said: it may be the person's)."""
     named = config.expand(prof.get("documents.resume")) if prof else None
+    if (config.desk_setup()["path"] == "hourly" and not config.desk_setup()["resume_given"]
+            and not (named and named.exists()) and not resume_in_home()):
+        return Check("resume", ADVICE, "No resume: not asked for hourly work",
+                     "The desk asks when a form needs one; add one any time under Settings.")
     if named and named.is_file():
         return Check("resume", OK, "Your resume is there (the file your profile names)")
     copied = resume_in_home()
