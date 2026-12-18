@@ -449,7 +449,8 @@ _SAVED_ALREADY = re.compile(r"\balready exists for this application\b", re.I)
 _CONTENT_MISSING = re.compile(r"\bcontent missing\b", re.I)
 _REFRESH_ASKED = re.compile(r"\bsomething went wrong\b.{0,200}\b(?:refresh|reload) (?:the|this) page\b", re.I | re.S)
 _TURNED_AWAY = re.compile(r"^\s*(?:403\s*)?forbidden\s*$|^\s*(?:406\s*)?(?:request )?not acceptable\s*$|"
-                          r"^\s*your request has been blocked\.?\s*$", re.I)  # (Workday's, its title empty)
+                          r"^\s*your request has been blocked\.?\s*$|"  # (Workday's, its title empty)
+                          r"^\s*403 error\s*$", re.I)  # (CloudFront's heading over "Request blocked")
 # a bare 403 or 406 as a page's whole title (UKG Pro's sign-in, run 147: "403" over a body of "403 Forbidden" alone)
 _TURNED_AWAY_CODE = re.compile(r"^\s*(?:(?:http\s+)?(?:error|status)\s+)?40[36]\s*$", re.I)
 # A job system's own error page (iCIMS's, run 74: "Oops, something went wrong", then "Technical Details:")
@@ -459,9 +460,13 @@ _ERROR_PAGE = re.compile(r"\bsomething went wrong\b|\btechnical details\b", re.I
 # now; IIS's "500 - Internal server error.", Tomcat's "HTTP Status 500 – Internal Server Error", Apache's "Proxy
 # Error", Varnish's "503 Backend fetch failed"); a bare number ("Error 503", "HTTP Error 502") only as the page's title
 _5XX = r"(?:(?:http\s+(?:status|error)\s+|error\s+)?50[0-4]\s*[-\u2013\u2014:.]?\s*)"
-_SERVER_ERROR = re.compile(r"^\s*" + _5XX
+# ... and CloudFront's first heading, "504 Gateway Timeout ERROR" (an iCIMS board's, at every employer on it, the live
+# check of Dec 18: read as no button to press). Never by its title, "ERROR: The request could not be satisfied",
+# which heads its "403 ERROR ... Request blocked" too: a refusal (_TURNED_AWAY), not the site's passing trouble
+_SERVER_ERROR = re.compile(r"^\s*(?:" + _5XX
                            + r"?(?:internal server error|bad gateway|proxy error|service (?:temporarily )?"
-                           r"unavailable|gateway time-?out|server error|backend fetch failed)\.?\s*$", re.I)
+                           r"unavailable|gateway time-?out|server error|backend fetch failed)(?:\s+error)?"
+                           r")\.?\s*$", re.I)
 _SERVER_ERROR_CODE = re.compile(r"^\s*(?:http\s+(?:status|error)\s+|error\s+)?50[0-4]\s*\.?\s*$", re.I)
 # A page's own language picker: nothing to apply with (iCIMS's error page, run 74: "Language", English (US))
 _LANGUAGE_PICKER = re.compile(r"^\W*(?:language|select (?:a |your )?language)\W*$", re.I)

@@ -13444,7 +13444,9 @@ def test_apply_online_and_a_page_with_only_a_captcha():
 @pytest.mark.parametrize("page, said",
                          [("forbidden.html", "403 Forbidden"), ("not-acceptable.html", "406 Not Acceptable"),
                           ("request-blocked.html", "Your request has been blocked."),
-                          ("icims-not-acceptable.html", "Request Not Acceptable")])
+                          ("icims-not-acceptable.html", "Request Not Acceptable"),
+                          # (CloudFront's page for a request it blocked, under the title its 504 has too)
+                          ("cloudfront-403.html", "403 ERROR")])
 def test_a_site_that_turns_the_browser_away_holds_nothing_up(srv, monkeypatch, page, said):
     """Valleywise Health's postings answer the desk's browser with a bare "403 Forbidden", and
     Deloitte's sign-in a headless one with "406 Not Acceptable", and Banner Health's Workday the live
@@ -13512,7 +13514,10 @@ def test_a_bot_checks_403_page_is_no_refusal_of_the_browser():
 
 @pytest.mark.parametrize("page, said, reloaded", [("bad-gateway.html", "502 Bad Gateway", True),
                                                   ("ukg-posting-502.html", "502 Bad Gateway", False),
-                                                  ("service-unavailable-retry.html", "503 Service Unavailable", True)])
+                                                  ("service-unavailable-retry.html", "503 Service Unavailable", True),
+                                                  # (CloudFront's, at every iCIMS board, the live check of Dec 18:
+                                                  # "I couldn't find the button", round after round)
+                                                  ("cloudfront-504.html", "504 Gateway Timeout ERROR", True)])
 def test_a_web_servers_own_error_page_is_said_as_the_sites_trouble(srv, monkeypatch, page, said, reloaded):
     """UKG Pro's new sign-in (Nikon Precision, UCT and Desert Financial, run 106) answered the desk's Apply now with
     nginx's bare "502 Bad Gateway", and the desk said it couldn't find the button that moves the application on. A
@@ -13610,10 +13615,15 @@ def test_a_web_servers_error_words_are_read_as_a_whole_title_or_heading():
     number inside other words. A bare number ("Error 503") only as a page's title."""
     for words in ("502 Bad Gateway", "Bad Gateway", "503 Service Temporarily Unavailable", "504 Gateway Time-out",
                   "500 - Internal server error.", "HTTP Status 500 \u2013 Internal Server Error", "Proxy Error",
-                  "503 Backend fetch failed", " 500 Internal Server Error "):
+                  "503 Backend fetch failed", " 500 Internal Server Error ", "504 Gateway Timeout ERROR",
+                  "502 Bad Gateway Error"):
         assert pipeline._SERVER_ERROR.search(words), words
     for words in ("A server error occurred while saving your application", "Error 50", "Job 503", "Not Acceptable",
-                  "example.com | 502: Bad gateway", "Gateway Services Technician", "Bad Gateway Road"):
+                  "example.com | 502: Bad gateway", "Gateway Services Technician", "Bad Gateway Road",
+                  "Your request could not be satisfied at this location", "Error: the request could not be saved",
+                  "Gateway Timeout Error Analyst",
+                  # (CloudFront's title and second heading, which head its 403 "Request blocked" too: a refusal)
+                  "ERROR: The request could not be satisfied", "The request could not be satisfied.", "403 ERROR"):
         assert not pipeline._SERVER_ERROR.search(words), words
     for words in ("503", "Error 503", "HTTP Error 502", "HTTP Status 500"):
         assert pipeline._SERVER_ERROR_CODE.search(words), words
