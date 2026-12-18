@@ -492,6 +492,23 @@ _CLOSED = re.compile(
 # expired, ..."), and after them, how it's filled or what it's closed for or to ("filled on a rolling basis", "closed
 # for maintenance", "closed to external applicants")
 _CLOSED_IF = re.compile(r"\b(?:until|till|unless|if|when|whenever|once|after|before|as soon as)\b", re.I)
+# The site telling this applicant, inside the application, that it has ended over what they answered (Dutch Bros'
+# "Right now, we're looking for people who can work more than 15 hours a week. If that changes for you, we'd love
+# for you to reapply", "You've gotta be at least 16 to work with us"). Narrow on purpose: a "you" it is said to, never
+# "Applicants must be at least 18"; and _turned_away_notice drops a sentence with a condition before it ("If you do not
+# meet the minimum requirements, ..."). A posting's own "we're looking for people who ..." matches too: only where the
+# application has no boxes and no step button left (the last stop of _step_lap) is it read at all.
+_TURNED_AWAY = re.compile(
+    r"\bwe(?:['\u2019]re| are)\s+(?:(?:only|currently|presently)\s+)?looking\s+for\s+"
+    r"(?:people|candidates|applicants|individuals|folks)\s+who\b"
+    r"|\byou(?:['\u2019]ve|['\u2019]d| have| will)?\s+(?:must|have\s+to|gotta|got\s+to|need\s+to)\s+be\s+at\s+least"
+    r"\s+\d{1,2}(?:\s+years(?:\s+(?:old|of\s+age))?)?\s+to\s+(?:work|apply)\b"
+    r"|\byou\s+(?:do\s+not|don['\u2019]t)\s+(?:currently\s+)?meet\s+the\s+(?:minimum|basic|required)\s+"
+    r"(?:requirements|qualifications)\b"
+    r"|\b(?:we(?:['\u2019]re| are)\s+unable\s+to|we\s+cannot|we\s+can['\u2019]t|cannot|can['\u2019]t)\s+"
+    r"(?:move\s+forward|proceed|continue)\s+with\s+your\s+application\b"
+    r"|\byou\s+(?:are|['\u2019]re)(?:\s+not|n['\u2019]t)\s+eligible\s+(?:to\s+apply|for\s+this\s+(?:position|job|role))\b",
+    re.I)
 # A posting's page that isn't there: Workday's "The page you are looking for doesn't exist." where a posting was (Taylor
 # Morrison's, live check Dec 3 2026). Narrow on purpose: the noun comes right before "you are looking for" / "you
 # requested" (a "that" or "which" between), never a bare "not found" or "a job like the one you're looking for"
@@ -1173,7 +1190,7 @@ STOP_CODES = frozenset({
     "step_not_saved", "no_step_button", "button_greyed", "no_way_in", "too_long", "agreement_stayed",
     # the site's own trouble (or one the desk can't tell from it: a host that couldn't be reached)
     "blank_page", "page_not_loaded", "site_error", "site_went_wrong", "site_unreachable", "site_down",
-    "site_blocks", "try_later", "posting_closed",
+    "site_blocks", "try_later", "posting_closed", "turned_away",
     # the person's by the rules
     "bot_check", "captcha", "cookie_banner", "notice_theirs", "agreement_theirs", "sends_first", "practice_stop",
     "assessment", "screening", "maybe_duplicate", "tailor", "cover_letter",
@@ -6699,6 +6716,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                         "reload the page in the desk's browser window (later, if it's still so), then press Carry on.",
                         code="site_went_wrong")
             return _Then.STOP
+        if run.seen_form and not _app_fields(data) and (turned := _turned_away_notice(data, text)):
+            # inside the application, nothing left to fill and no step button, and the site's own words that it has
+            # ended over the answers (Dutch Bros', after the screening questions): never a step the desk could press, so
+            # not watched, not listened to, no learned press (its only button is a talent-community sign-up)
+            await self._bring_forward(run)
+            self._pause(run, "stuck", f"{_cap(_site(run, data))} ended this application: \u201c{turned}\u201d There's "
+                        "nothing more for the desk to do there. Look at it in the desk's browser window: if that's so, "
+                        "press Skip job; if there's a way on after all, go on there and press Carry on.",
+                        code="turned_away")
+            return _Then.STOP
         # (a learned press, only where learning is on: _press_learned. AGAIN where it took the page on to a step this
         # pass hadn't been on; a text (a confirmation's words, or "" where the page after it shows no further step of
         # this application) where it may have sent it, which stops for the person to check, as after a Submit with no
@@ -10156,6 +10183,25 @@ def _closed_notice(data: dict[str, Any], text: str) -> str:
                 # (a condition, how a posting is filled, what a board is closed for, or an aside about another)
                 continue
             return " ".join(said[start:end + 1 if end >= 0 else line_end].split())[:200]
+    return ""
+
+
+def _turned_away_notice(data: dict[str, Any], text: str) -> str:
+    """The page's own sentence that the site has ended this application over what the applicant answered, or "" when it
+    doesn't say so (_TURNED_AWAY), within its own line and sentence, 200 characters at most. Never after a condition in
+    its sentence ("If you do not meet the minimum requirements, ..."). Only the last stop of a step reads it, inside the
+    application with no boxes left."""
+    for said in list(data.get("errors") or []) + [text or ""]:
+        for m in _TURNED_AWAY.finditer(said):
+            line = said.rfind("\n", 0, m.start()) + 1
+            line_end = said.find("\n", m.end())
+            line_end = len(said) if line_end < 0 else line_end
+            start = max(*(said.rfind(c, 0, m.start()) + 1 for c in ".!?"), line)
+            ends = [i for i in (said.find(c, m.end(), line_end) for c in ".!?") if i >= 0]
+            end = min(ends) if ends else line_end - 1
+            if _CLOSED_IF.search(said[start:m.end()]):
+                continue
+            return " ".join(said[start:end + 1].split())[:200]
     return ""
 
 

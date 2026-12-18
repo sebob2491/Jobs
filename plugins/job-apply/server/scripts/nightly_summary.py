@@ -238,6 +238,7 @@ CODE_WHY: dict[str, tuple[str, str]] = {
     "site_blocks": ("Site blocks automated browsers", "Apply in your own browser"),
     "try_later": ("Site error (it says try again later)", "Leave it a while, then press Carry on"),
     "posting_closed": ("No opening found (the posting closed)", "Nothing to apply to"),
+    "turned_away": ("Site ended the application", "Look at it, then skip the job"),
     "bot_check": ("Bot check", "Solve it; the desk carries on"),
     "captcha": ("CAPTCHA", "Solve it; the desk carries on"),
     "cookie_banner": ("Cookie banner with no decline", "Choose in the banner (or turn on accept_cookies)"),
@@ -474,7 +475,8 @@ def tables(state: dict[str, dict[str, str]], detail: dict[str, dict[str, str]]) 
 # found both dropped)
 _CHANGE = re.compile(r"^- (.+?): (?:`(.+?)`|\*new\*) \u2192 (?:`(.+?)`|\*no longer checked\*)(?: \(`(.*)`\))?\s*$")
 # where a stop is a site's or the rules' doing, not the desk's: no fix of the desk's moves it on
-_EXPECTED = re.compile(r"^(Bot check|CAPTCHA|No opening found|Site blocks automated browsers|Site error|"
+_EXPECTED = re.compile(r"^(Bot check|CAPTCHA|No opening found|Site ended the application|"
+                       r"Site blocks automated browsers|Site error|"
                        r"Account needed|Account form \(.+\) with a CAPTCHA|Account made as you apply|"
                        r"Cookie banner with no decline|AI or privacy notice|Privacy notice to accept)")
 _FURTHER = {"ready", "needs_you your_submit"}  # as far as a run goes: the person's own Submit (or Apply) is next
