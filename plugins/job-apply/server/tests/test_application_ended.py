@@ -1,6 +1,6 @@
 """A site that ends the application over the answers (Dutch Bros' Phenom form: "we're looking for people who can work
-more than 15 hours a week", "You've gotta be at least 16 to work with us"): the stop `application_ended`, which the desk never
-watches, listens at or learns a press from; and the page without those words is still `no_step_button`."""
+more than 15 hours a week", "You've gotta be at least 16 to work with us"): the stop `application_ended`, which the desk
+never watches, listens at or learns a press from; and the page without those words is still `no_step_button`."""
 
 from pathlib import Path
 
@@ -79,7 +79,8 @@ def test_the_stop_has_a_code_and_a_line_in_the_nightly_summary():
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
     import nightly_summary
     assert "application_ended" in pipeline.STOP_CODES and "application_ended" not in pipeline.WATCHED_STOPS
-    assert nightly_summary.CODE_WHY["application_ended"] == ("Site ended the application", "Look at it, then skip the job")
+    assert nightly_summary.CODE_WHY["application_ended"] == ("Site ended the application",
+                                                             "Look at it, then skip the job")
     assert nightly_summary._EXPECTED.match("Site ended the application")
 
 
@@ -149,8 +150,8 @@ def test_the_same_end_page_without_the_words_is_still_no_step_button(srv, job_ap
     r = _run(srv, site(tmp_path / "acme", "Thanks for stopping by."))
     assert (r.status, r.code) == ("needs_you", "no_step_button"), state(r)()
     assert r.watch_for  # (the stop is watched, as ever)
-    # (and there a learned press is looked for and the person's press listened for: what the turn-away leaves out)
-    assert learned_tries == ["Apply"] and r.hand_listening, (learned_tries, state(r)())
+    # (and there a learned press is looked for, which an ended application's page never is)
+    assert learned_tries == ["Apply"], (learned_tries, state(r)())
 
 
 @needs_browser

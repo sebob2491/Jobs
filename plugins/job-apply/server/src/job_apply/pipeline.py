@@ -510,8 +510,8 @@ _APPLICATION_ENDED = re.compile(
     r"|\byou\s+(?:are|['\u2019]re)(?:\s+not|n['\u2019]t)\s+eligible\s+(?:to\s+apply|for\s+this\s+(?:position|job|role))\b",
     re.I)
 # What a page that ends an application says beside a sentence a welcome or a thank-you page may say too (the first
-# two of _APPLICATION_ENDED: "Before you begin: you must be at least 18 to apply", "Thank you for applying! We're looking
-# for people who love coffee"): without one of these on the page, those two are no ending (the review of Dec 18)
+# two of _APPLICATION_ENDED: "Before you begin: you must be at least 18 to apply", "Thank you for applying! We're
+# looking for people who love coffee"): without one of these on the page, those two are no ending (the review of Dec 18)
 _TURNED_SIGN = re.compile(r"\bre-?apply\b|\bapply again\b|\bat this time\b|\bright now\b|\bunfortunately\b|\bsorry\b"
                           r"|\bthanks for wanting\b|\bthank you for your interest\b", re.I)
 # ... and a condition anywhere in the sentence: "We cannot proceed with your application until you verify your email",
@@ -10196,9 +10196,9 @@ def _closed_notice(data: dict[str, Any], text: str) -> str:
 
 def _ended_notice(data: dict[str, Any], text: str) -> str:
     """The page's own sentence that the site has ended this application over what the applicant answered, or "" when it
-    doesn't say so (_APPLICATION_ENDED), within its own line and sentence, 200 characters at most. Never after a condition in
-    its sentence ("If you do not meet the minimum requirements, ..."). Only the last stop of a step reads it, inside the
-    application with no boxes left."""
+    doesn't say so (_APPLICATION_ENDED), within its own line and sentence, 200 characters at most. Never with a
+    condition in its sentence ("If you do not meet the minimum requirements, ..."). Only the last stop of a step
+    reads it, inside the application with no boxes left."""
     if confirmations(text or ""):  # (a page that says the application went in is never an ending of this kind)
         return ""
     for said in list(data.get("errors") or []) + [text or ""]:
