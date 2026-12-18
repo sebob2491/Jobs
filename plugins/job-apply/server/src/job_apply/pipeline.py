@@ -495,10 +495,10 @@ _CLOSED_IF = re.compile(r"\b(?:until|till|unless|if|when|whenever|once|after|bef
 # The site telling this applicant, inside the application, that it has ended over what they answered (Dutch Bros'
 # "Right now, we're looking for people who can work more than 15 hours a week. If that changes for you, we'd love
 # for you to reapply", "You've gotta be at least 16 to work with us"). Narrow on purpose: a "you" it is said to, never
-# "Applicants must be at least 18"; and _turned_away_notice drops a sentence with a condition before it ("If you do not
+# "Applicants must be at least 18"; and _ended_notice drops a sentence with a condition before it ("If you do not
 # meet the minimum requirements, ..."). A posting's own "we're looking for people who ..." matches too: only where the
 # application has no boxes and no step button left (the last stop of _step_lap) is it read at all.
-_TURNED_AWAY = re.compile(
+_APPLICATION_ENDED = re.compile(
     r"(?P<soft>\bwe(?:['\u2019]re| are)\s+(?:(?:only|currently|presently)\s+)?looking\s+for\s+"
     r"(?:people|candidates|applicants|individuals|folks)\s+who\b"
     r"|\byou(?:['\u2019]ve|['\u2019]d| have| will)?\s+(?:must|have\s+to|gotta|got\s+to|need\s+to)\s+be\s+at\s+least"
@@ -510,7 +510,7 @@ _TURNED_AWAY = re.compile(
     r"|\byou\s+(?:are|['\u2019]re)(?:\s+not|n['\u2019]t)\s+eligible\s+(?:to\s+apply|for\s+this\s+(?:position|job|role))\b",
     re.I)
 # What a page that ends an application says beside a sentence a welcome or a thank-you page may say too (the first
-# two of _TURNED_AWAY: "Before you begin: you must be at least 18 to apply", "Thank you for applying! We're looking
+# two of _APPLICATION_ENDED: "Before you begin: you must be at least 18 to apply", "Thank you for applying! We're looking
 # for people who love coffee"): without one of these on the page, those two are no ending (the review of Dec 18)
 _TURNED_SIGN = re.compile(r"\bre-?apply\b|\bapply again\b|\bat this time\b|\bright now\b|\bunfortunately\b|\bsorry\b"
                           r"|\bthanks for wanting\b|\bthank you for your interest\b", re.I)
@@ -1198,7 +1198,7 @@ STOP_CODES = frozenset({
     "step_not_saved", "no_step_button", "button_greyed", "no_way_in", "too_long", "agreement_stayed",
     # the site's own trouble (or one the desk can't tell from it: a host that couldn't be reached)
     "blank_page", "page_not_loaded", "site_error", "site_went_wrong", "site_unreachable", "site_down",
-    "site_blocks", "try_later", "posting_closed", "turned_away",
+    "site_blocks", "try_later", "posting_closed", "application_ended",
     # the person's by the rules
     "bot_check", "captcha", "cookie_banner", "notice_theirs", "agreement_theirs", "sends_first", "practice_stop",
     "assessment", "screening", "maybe_duplicate", "tailor", "cover_letter",
@@ -6724,7 +6724,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                         "reload the page in the desk's browser window (later, if it's still so), then press Carry on.",
                         code="site_went_wrong")
             return _Then.STOP
-        if run.seen_form and not _app_fields(data) and (turned := _turned_away_notice(data, text)):
+        if run.seen_form and not _app_fields(data) and (turned := _ended_notice(data, text)):
             # inside the application, nothing left to fill and no step button, and the site's own words that it has
             # ended over the answers (Dutch Bros', after the screening questions): never a step the desk could press, so
             # not watched, not listened to, no learned press (its only button is a talent-community sign-up)
@@ -6732,7 +6732,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             self._pause(run, "stuck", f"{_cap(_site(run, data))} ended this application: \u201c{turned}\u201d There's "
                         "nothing more for the desk to do there. Look at it in the desk's browser window: if that's so, "
                         "press Skip job; if there's a way on after all, go on there and press Carry on.",
-                        code="turned_away")
+                        code="application_ended")
             return _Then.STOP
         # (a learned press, only where learning is on: _press_learned. AGAIN where it took the page on to a step this
         # pass hadn't been on; a text (a confirmation's words, or "" where the page after it shows no further step of
@@ -10194,15 +10194,15 @@ def _closed_notice(data: dict[str, Any], text: str) -> str:
     return ""
 
 
-def _turned_away_notice(data: dict[str, Any], text: str) -> str:
+def _ended_notice(data: dict[str, Any], text: str) -> str:
     """The page's own sentence that the site has ended this application over what the applicant answered, or "" when it
-    doesn't say so (_TURNED_AWAY), within its own line and sentence, 200 characters at most. Never after a condition in
+    doesn't say so (_APPLICATION_ENDED), within its own line and sentence, 200 characters at most. Never after a condition in
     its sentence ("If you do not meet the minimum requirements, ..."). Only the last stop of a step reads it, inside the
     application with no boxes left."""
     if confirmations(text or ""):  # (a page that says the application went in is never an ending of this kind)
         return ""
     for said in list(data.get("errors") or []) + [text or ""]:
-        for m in _TURNED_AWAY.finditer(said):
+        for m in _APPLICATION_ENDED.finditer(said):
             if m.group("soft") and not _TURNED_SIGN.search(text or said):
                 continue
             line = said.rfind("\n", 0, m.start()) + 1

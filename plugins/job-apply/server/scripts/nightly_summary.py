@@ -238,7 +238,7 @@ CODE_WHY: dict[str, tuple[str, str]] = {
     "site_blocks": ("Site blocks automated browsers", "Apply in your own browser"),
     "try_later": ("Site error (it says try again later)", "Leave it a while, then press Carry on"),
     "posting_closed": ("No opening found (the posting closed)", "Nothing to apply to"),
-    "turned_away": ("Site ended the application", "Look at it, then skip the job"),
+    "application_ended": ("Site ended the application", "Look at it, then skip the job"),
     "bot_check": ("Bot check", "Solve it; the desk carries on"),
     "captcha": ("CAPTCHA", "Solve it; the desk carries on"),
     "cookie_banner": ("Cookie banner with no decline", "Choose in the banner (or turn on accept_cookies)"),

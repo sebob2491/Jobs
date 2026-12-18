@@ -1,5 +1,5 @@
 """A site that ends the application over the answers (Dutch Bros' Phenom form: "we're looking for people who can work
-more than 15 hours a week", "You've gotta be at least 16 to work with us"): the stop `turned_away`, which the desk never
+more than 15 hours a week", "You've gotta be at least 16 to work with us"): the stop `application_ended`, which the desk never
 watches, listens at or learns a press from; and the page without those words is still `no_step_button`."""
 
 from pathlib import Path
@@ -38,7 +38,7 @@ SORRY = "Sorry!\n"  # (what such a page says beside it: _TURNED_SIGN)
     ("You are not eligible for this position.", "You are not eligible for this position."),
 ])
 def test_the_sites_sentence_that_ends_the_application_is_found(text, said):
-    assert pipeline._turned_away_notice({}, text) == said
+    assert pipeline._ended_notice({}, text) == said
 
 
 @pytest.mark.parametrize("text", [
@@ -64,13 +64,13 @@ def test_the_sites_sentence_that_ends_the_application_is_found(text, said):
     "Thank you for applying! Sorry for the wait. We're looking for people who love coffee as much as we do.",
 ])
 def test_a_condition_or_other_words_are_never_a_turn_away(text):
-    assert pipeline._turned_away_notice({}, text) == ""
+    assert pipeline._ended_notice({}, text) == ""
 
 
 def test_the_sentence_is_cut_to_200_characters_within_its_line():
     long = "We're looking for people who " + "can work late " * 30 + "."
-    assert len(pipeline._turned_away_notice({}, "Sorry\n" + long)) == 200
-    assert pipeline._turned_away_notice({}, "Sorry\nWe're looking for people who x\nSecond line.") \
+    assert len(pipeline._ended_notice({}, "Sorry\n" + long)) == 200
+    assert pipeline._ended_notice({}, "Sorry\nWe're looking for people who x\nSecond line.") \
         == "We're looking for people who x"
 
 
@@ -78,8 +78,8 @@ def test_the_stop_has_a_code_and_a_line_in_the_nightly_summary():
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
     import nightly_summary
-    assert "turned_away" in pipeline.STOP_CODES and "turned_away" not in pipeline.WATCHED_STOPS
-    assert nightly_summary.CODE_WHY["turned_away"] == ("Site ended the application", "Look at it, then skip the job")
+    assert "application_ended" in pipeline.STOP_CODES and "application_ended" not in pipeline.WATCHED_STOPS
+    assert nightly_summary.CODE_WHY["application_ended"] == ("Site ended the application", "Look at it, then skip the job")
     assert nightly_summary._EXPECTED.match("Site ended the application")
 
 
@@ -135,7 +135,7 @@ def test_a_page_after_the_questions_that_ends_the_application_is_a_turn_away_not
         srv, job_apply_home, quick, tmp_path, learned_tries):
     r = _run(srv, site(tmp_path / "acme", HOURS))
     assert learned_tries == [], learned_tries  # (no learned press is looked for there, whatever was learned)
-    assert (r.status, r.code) == ("needs_you", "turned_away"), state(r)()
+    assert (r.status, r.code) == ("needs_you", "application_ended"), state(r)()
     assert f"\u201c{HOURS_SENTENCE}\u201d" in r.reason and "press Skip job" in r.reason, r.reason
     assert "Press the page's Next" not in r.reason
     assert not r.watched() and not r.watch_for and not r.hand_listening and r.hand_stop is None, state(r)()
