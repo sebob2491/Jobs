@@ -1520,6 +1520,9 @@ def crash_trace(text: str) -> str:
     return "\n".join([*own[-25:], "...", text[-1500:]]) if own else text[-1500:]
 
 
+_WEEKS_HOURS = re.compile(r"\bhours\b.{0,60}\b(?:(?:each|per|a|every) week|weekly)\b", re.I)
+
+
 def fake_answer(q: dict[str, Any]) -> Any:
     """A throwaway answer for a question the fake profile can't answer (this run only). None for a Social Security
     Number (asks_ssn): never made up."""
@@ -1549,6 +1552,12 @@ def fake_answer(q: dict[str, Any]) -> Any:
     yes = next((o for o in options if polarity(o) is True), None)
     if yes and _LEAST_AGE.search(str(q.get("label") or "")):
         return yes
+    # the hours a week it can work, of ranges ("15 or under", "16-25", "25+": Dutch Bros' form, the run of Dec 18: the
+    # first ended the application at "we're looking for people who can work more than 15 hours a week"): the most
+    if len(options) > 1 and all(re.search(r"\d", o) for o in options) \
+            and _WEEKS_HOURS.search(str(q.get("label") or "")):
+        # (of "16-25" and "25+", the later)
+        return max(enumerate(options), key=lambda io: (max(int(n) for n in re.findall(r"\d+", io[1])), io[0]))[1]
     if options:
         # not a choice the site just refused (a Workday source that opens a list of its own, HonorHealth's and
         # Microchip's, the probe of Oct 12: picked again and again)

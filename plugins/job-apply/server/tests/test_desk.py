@@ -6539,7 +6539,14 @@ def test_the_desks_words_name_its_buttons_and_the_window(srv, job_apply_home):
                                           "exceeded (2 of 4 searches failed)",
                                # (search.py's)
                                "Half Co": "SearchError: HTTP 502 from x (1 of 2 searches failed; the others' results "
-                                          "are listed)"})
+                                          "are listed)",
+                               # (a Workday data centre's rest, the live check of Dec 18: "turned the search away"
+                               # said nothing of the two minutes after which the search works again)
+                               "Rest Co": "SearchError: HTTP 429 from x (it asks to be left 119 s before the next "
+                                          "try)",
+                               "Wait Co": "SearchError: HTTP 429 from x (3 of 4 searches failed; the others' "
+                                          "results are listed)",
+                               "Shut Co": "SearchError: HTTP 403 from x"})
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -6572,7 +6579,13 @@ def test_the_desks_words_name_its_buttons_and_the_window(srv, job_apply_home):
                     ["Part Co: the site didn't answer (the others' results are listed)",
                      "browser search: TimeoutError: Timeout 30000ms exceeded (2 of 4 searches failed)"],
                     ["Half Co: the site didn't answer (the others' results are listed)",
-                     "SearchError: HTTP 502 from x (1 of 2 searches failed; the others' results are listed)"]], errs
+                     "SearchError: HTTP 502 from x (1 of 2 searches failed; the others' results are listed)"],
+                    ["Rest Co: the site asked the desk to wait about 2 minutes; press Find jobs again then",
+                     "SearchError: HTTP 429 from x (it asks to be left 119 s before the next try)"],
+                    ["Wait Co: the site asked the desk to wait; press Find jobs again in a few minutes (the others' "
+                     "results are listed)",
+                     "SearchError: HTTP 429 from x (3 of 4 searches failed; the others' results are listed)"],
+                    ["Shut Co: the site turned the search away", "SearchError: HTTP 403 from x"]], errs
     assert "the desk's browser window" in how and "automation" not in how, how
 
 

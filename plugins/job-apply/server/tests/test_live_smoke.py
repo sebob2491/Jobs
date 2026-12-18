@@ -519,3 +519,21 @@ def test_the_live_checks_applicant_says_it_is_old_enough_and_still_says_no_elsew
     line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
     assert line, out.stdout[-2000:] + out.stderr[-3000:]
     assert [a for a, _ in json.loads(line[len("RESULT "):])] == ["Yes", "Yes", "Yes", "No", "No", "No"]
+
+
+def test_the_live_checks_applicant_can_work_the_most_hours_a_week_offered():
+    """The run of Dec 18: the first choice, "15 or under", to Dutch Bros' "What's the maximum number of hours you're
+    looking to work each week?" ended the application at "we're looking for people who can work more than 15 hours
+    a week". Of ranges of hours a week the fake applicant takes the most; any other list keeps its first choice."""
+    qs = [{"label": "What's the maximum number of hours you're looking to work each week?", "kind": "radio_group",
+           "options": ["15 or under", "16-25", "25+"]},
+          {"label": "How many hours per week are you available?", "kind": "select",
+           "options": ["Select", "40", "Less than 20", "20 to 29", "30 to 39"]},
+          {"label": "Which shift do you prefer each week?", "kind": "radio_group", "options": ["Days", "Nights"]},
+          {"label": "How many years of experience do you have?", "kind": "radio_group",
+           "options": ["0-1", "2-5", "6+"]}]
+    out = subprocess.run([sys.executable, "-c", RUN_FAKE, json.dumps(qs)], cwd=SERVER, capture_output=True, text=True,
+                         encoding="utf-8", timeout=120)
+    line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
+    assert line, out.stdout[-2000:] + out.stderr[-3000:]
+    assert [a for a, _ in json.loads(line[len("RESULT "):])] == ["25+", "40", "Days", "0-1"]
