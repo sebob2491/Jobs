@@ -537,3 +537,20 @@ def test_the_live_checks_applicant_can_work_the_most_hours_a_week_offered():
     line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
     assert line, out.stdout[-2000:] + out.stderr[-3000:]
     assert [a for a, _ in json.loads(line[len("RESULT "):])] == ["25+", "40", "Days", "0-1"]
+
+
+def test_the_live_checks_applicant_has_never_worked_at_the_employer():
+    """The probe of Dec 18: the first choice, "I currently work for Dutch Bros Coffee.", sent the application to
+    "For current crew members, please apply via Workday". Where no choice is a plain No, the fake applicant takes
+    the one that says neither or never."""
+    qs = [{"label": "Do you currently or have you previously worked for Example Coffee?", "kind": "radio_group",
+           "options": ["I currently work for Example Coffee.", "I previously worked at Example Coffee.", "Neither."]},
+          {"label": "Are you a current or former contractor?", "kind": "select",
+           "options": ["Current", "Former", "Never been an Example contractor"]},
+          {"label": "Which store?", "kind": "select", "options": ["Tempe", "Neverland Mall", "Mesa"]}]
+    out = subprocess.run([sys.executable, "-c", RUN_FAKE, json.dumps(qs)], cwd=SERVER, capture_output=True, text=True,
+                         encoding="utf-8", timeout=120)
+    line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
+    assert line, out.stdout[-2000:] + out.stderr[-3000:]
+    assert [a for a, _ in json.loads(line[len("RESULT "):])] == ["Neither.", "Never been an Example contractor",
+                                                                  "Tempe"]

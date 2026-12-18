@@ -459,9 +459,12 @@ _ERROR_PAGE = re.compile(r"\bsomething went wrong\b|\btechnical details\b", re.I
 # now; IIS's "500 - Internal server error.", Tomcat's "HTTP Status 500 – Internal Server Error", Apache's "Proxy
 # Error", Varnish's "503 Backend fetch failed"); a bare number ("Error 503", "HTTP Error 502") only as the page's title
 _5XX = r"(?:(?:http\s+(?:status|error)\s+|error\s+)?50[0-4]\s*[-\u2013\u2014:.]?\s*)"
-_SERVER_ERROR = re.compile(r"^\s*" + _5XX
+# ... and CloudFront's, whose title is "ERROR: The request could not be satisfied" over a heading "504 Gateway Timeout
+# ERROR" (an iCIMS board's, at every employer on it, the live check of Dec 18: read as no button to press)
+_SERVER_ERROR = re.compile(r"^\s*(?:" + _5XX
                            + r"?(?:internal server error|bad gateway|proxy error|service (?:temporarily )?"
-                           r"unavailable|gateway time-?out|server error|backend fetch failed)\.?\s*$", re.I)
+                           r"unavailable|gateway time-?out|server error|backend fetch failed)(?:\s+error)?"
+                           r"|(?:error:\s*)?the request could not be satisfied)\.?\s*$", re.I)
 _SERVER_ERROR_CODE = re.compile(r"^\s*(?:http\s+(?:status|error)\s+|error\s+)?50[0-4]\s*\.?\s*$", re.I)
 # A page's own language picker: nothing to apply with (iCIMS's error page, run 74: "Language", English (US))
 _LANGUAGE_PICKER = re.compile(r"^\W*(?:language|select (?:a |your )?language)\W*$", re.I)

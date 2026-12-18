@@ -1520,6 +1520,7 @@ def crash_trace(text: str) -> str:
     return "\n".join([*own[-25:], "...", text[-1500:]]) if own else text[-1500:]
 
 
+_NEITHER = re.compile(r"\s*(?:neither|never|none)\b", re.I)
 _WEEKS_HOURS = re.compile(r"\bhours\b.{0,60}\b(?:(?:each|per|a|every) week|weekly)\b", re.I)
 
 
@@ -1565,7 +1566,10 @@ def fake_answer(q: dict[str, Any]) -> Any:
         options = [o for o in options if not refused or o != refused.group(1)] or options
         # "No" where there is one, as most applicants answer "applied before?", "relatives
         # here?" or "terminated?"; a "Yes" brings follow-up questions the run then has to answer
-        return next((o for o in options if polarity(o) is False), options[0])
+        # (and where no choice is a plain No, the one that says never or neither: "I currently work for Dutch Bros
+        # Coffee." sent the probe of Dec 18 to "For current crew members, please apply via Workday")
+        return next((o for o in options if polarity(o) is False),
+                    next((o for o in options if _NEITHER.match(o)), options[0]))
     part = str(q.get("sublabel") or "").strip().lower()
     if part in ("month", "day", "year"):  # a date's part (GCU's "... by entering today's date below"): today's
         today = datetime.date.today()

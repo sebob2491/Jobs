@@ -13512,7 +13512,11 @@ def test_a_bot_checks_403_page_is_no_refusal_of_the_browser():
 
 @pytest.mark.parametrize("page, said, reloaded", [("bad-gateway.html", "502 Bad Gateway", True),
                                                   ("ukg-posting-502.html", "502 Bad Gateway", False),
-                                                  ("service-unavailable-retry.html", "503 Service Unavailable", True)])
+                                                  ("service-unavailable-retry.html", "503 Service Unavailable", True),
+                                                  # (CloudFront's, at every iCIMS board, the live check of Dec 18:
+                                                  # "I couldn't find the button", round after round)
+                                                  ("cloudfront-504.html", "ERROR: The request could not be satisfied",
+                                                   True)])
 def test_a_web_servers_own_error_page_is_said_as_the_sites_trouble(srv, monkeypatch, page, said, reloaded):
     """UKG Pro's new sign-in (Nikon Precision, UCT and Desert Financial, run 106) answered the desk's Apply now with
     nginx's bare "502 Bad Gateway", and the desk said it couldn't find the button that moves the application on. A
@@ -13610,10 +13614,14 @@ def test_a_web_servers_error_words_are_read_as_a_whole_title_or_heading():
     number inside other words. A bare number ("Error 503") only as a page's title."""
     for words in ("502 Bad Gateway", "Bad Gateway", "503 Service Temporarily Unavailable", "504 Gateway Time-out",
                   "500 - Internal server error.", "HTTP Status 500 \u2013 Internal Server Error", "Proxy Error",
-                  "503 Backend fetch failed", " 500 Internal Server Error "):
+                  "503 Backend fetch failed", " 500 Internal Server Error ", "504 Gateway Timeout ERROR",
+                  "502 Bad Gateway Error", "ERROR: The request could not be satisfied",
+                  "The request could not be satisfied."):
         assert pipeline._SERVER_ERROR.search(words), words
     for words in ("A server error occurred while saving your application", "Error 50", "Job 503", "Not Acceptable",
-                  "example.com | 502: Bad gateway", "Gateway Services Technician", "Bad Gateway Road"):
+                  "example.com | 502: Bad gateway", "Gateway Services Technician", "Bad Gateway Road",
+                  "Your request could not be satisfied at this location", "Error: the request could not be saved",
+                  "Gateway Timeout Error Analyst"):
         assert not pipeline._SERVER_ERROR.search(words), words
     for words in ("503", "Error 503", "HTTP Error 502", "HTTP Status 500"):
         assert pipeline._SERVER_ERROR_CODE.search(words), words
