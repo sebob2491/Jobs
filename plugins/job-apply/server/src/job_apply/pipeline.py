@@ -499,16 +499,24 @@ _CLOSED_IF = re.compile(r"\b(?:until|till|unless|if|when|whenever|once|after|bef
 # meet the minimum requirements, ..."). A posting's own "we're looking for people who ..." matches too: only where the
 # application has no boxes and no step button left (the last stop of _step_lap) is it read at all.
 _TURNED_AWAY = re.compile(
-    r"\bwe(?:['\u2019]re| are)\s+(?:(?:only|currently|presently)\s+)?looking\s+for\s+"
+    r"(?P<soft>\bwe(?:['\u2019]re| are)\s+(?:(?:only|currently|presently)\s+)?looking\s+for\s+"
     r"(?:people|candidates|applicants|individuals|folks)\s+who\b"
     r"|\byou(?:['\u2019]ve|['\u2019]d| have| will)?\s+(?:must|have\s+to|gotta|got\s+to|need\s+to)\s+be\s+at\s+least"
-    r"\s+\d{1,2}(?:\s+years(?:\s+(?:old|of\s+age))?)?\s+to\s+(?:work|apply)\b"
+    r"\s+\d{1,2}(?:\s+years(?:\s+(?:old|of\s+age))?)?\s+to\s+(?:work|apply)\b)"
     r"|\byou\s+(?:do\s+not|don['\u2019]t)\s+(?:currently\s+)?meet\s+the\s+(?:minimum|basic|required)\s+"
     r"(?:requirements|qualifications)\b"
     r"|\b(?:we(?:['\u2019]re| are)\s+unable\s+to|we\s+cannot|we\s+can['\u2019]t|cannot|can['\u2019]t)\s+"
     r"(?:move\s+forward|proceed|continue)\s+with\s+your\s+application\b"
     r"|\byou\s+(?:are|['\u2019]re)(?:\s+not|n['\u2019]t)\s+eligible\s+(?:to\s+apply|for\s+this\s+(?:position|job|role))\b",
     re.I)
+# What a page that ends an application says beside a sentence a welcome or a thank-you page may say too (the first
+# two of _TURNED_AWAY: "Before you begin: you must be at least 18 to apply", "Thank you for applying! We're looking
+# for people who love coffee"): without one of these on the page, those two are no ending (the review of Dec 18)
+_TURNED_SIGN = re.compile(r"\bre-?apply\b|\bapply again\b|\bat this time\b|\bright now\b|\bunfortunately\b|\bsorry\b"
+                          r"|\bthanks for wanting\b|\bthank you for your interest\b", re.I)
+# ... and a condition anywhere in the sentence: "We cannot proceed with your application until you verify your email",
+# "... without a resume" are a step the person takes, not an ending
+_TURNED_IF = re.compile(_CLOSED_IF.pattern + r"|\bwithout\b", re.I)
 # A posting's page that isn't there: Workday's "The page you are looking for doesn't exist." where a posting was (Taylor
 # Morrison's, live check Dec 3 2026). Narrow on purpose: the noun comes right before "you are looking for" / "you
 # requested" (a "that" or "which" between), never a bare "not found" or "a job like the one you're looking for"
@@ -10191,15 +10199,19 @@ def _turned_away_notice(data: dict[str, Any], text: str) -> str:
     doesn't say so (_TURNED_AWAY), within its own line and sentence, 200 characters at most. Never after a condition in
     its sentence ("If you do not meet the minimum requirements, ..."). Only the last stop of a step reads it, inside the
     application with no boxes left."""
+    if confirmations(text or ""):  # (a page that says the application went in is never an ending of this kind)
+        return ""
     for said in list(data.get("errors") or []) + [text or ""]:
         for m in _TURNED_AWAY.finditer(said):
+            if m.group("soft") and not _TURNED_SIGN.search(text or said):
+                continue
             line = said.rfind("\n", 0, m.start()) + 1
             line_end = said.find("\n", m.end())
             line_end = len(said) if line_end < 0 else line_end
             start = max(*(said.rfind(c, 0, m.start()) + 1 for c in ".!?"), line)
             ends = [i for i in (said.find(c, m.end(), line_end) for c in ".!?") if i >= 0]
             end = min(ends) if ends else line_end - 1
-            if _CLOSED_IF.search(said[start:m.end()]):
+            if _TURNED_IF.search(said[start:end + 1]):
                 continue
             return " ".join(said[start:end + 1].split())[:200]
     return ""
