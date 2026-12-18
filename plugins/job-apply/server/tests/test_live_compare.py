@@ -932,3 +932,20 @@ def test_a_job_tried_again_after_a_site_error_says_so_in_its_detail():
                                                              "called_off": "its tab was closed"})
     assert lc.pipeline_outcome(rec).detail == ("Field Service Engineer · retry called off: its tab was closed · "
                                                "[site_went_wrong] Something went wrong."), lc.pipeline_outcome(rec)
+
+
+def test_a_search_the_site_refused_or_was_out_for_is_the_sites_night_not_an_error():
+    """The live check of Dec 18: Workday's data centres asked the check's machine to wait two minutes (HTTP 429),
+    iCIMS answered 504 at every board and four sites never connected, and 36 employers were listed as "works ->
+    error", to look at as the desk's. A refusal or an outage is the site's night, as its maintenance is."""
+    for said in ("SearchError: HTTP 429 from https://x.wd1.myworkdayjobs.com/wday/cxs/x/y/jobs (it asks to be left "
+                 "119 s before the next try)",
+                 "SearchError: HTTP 429 from https://x.wd1.myworkdayjobs.com/wday/cxs/x/y/jobs",
+                 "careers-x.icims.com is down right now (HTTP 504); try again later",
+                 "ConnectTimeout:  (the site didn't answer, so its other 3 searches weren't tried)"):
+        assert lc.search_outcome(search_rec("X", az=0, error=said)) == Result(lc.SITE_DOWN, said), said
+    # an answer the desk couldn't use is still the desk's to look at
+    for said in ("SearchError: HTTP 422 from https://x.wd3.myworkdayjobs.com/wday/cxs/x/y/jobs",
+                 "SearchError: HTTP 500 from https://jobs.example.com/api/jobs", "KeyError: 'jobPostings'",
+                 "ReadTimeout"):
+        assert lc.search_outcome(search_rec("X", az=0, error=said)).outcome == "error", said

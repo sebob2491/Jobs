@@ -117,6 +117,12 @@ SITE_DOWN = "site down"
 # No search here has found none anywhere since the broader words came (run 114), so it doesn't flip from night to night
 EMPTY = "empty"
 _DOWN = re.compile(r"\bdown for maintenance\b", re.I)
+# ... and what a search says of a site that asked the check to wait (a Workday data centre's 429, which the desk
+# obeys: the check's machines share their addresses with others, and are refused on some nights from the first
+# request), answered that it's out (iCIMS' 504 at every board, Dec 18) or never connected: the site's night too. The
+# counts still say how many ("site down 45"); an answer the desk couldn't use (a 4xx, a 500, a parser's error) is not
+_SEARCH_OUT = re.compile(r"\bdown for maintenance\b|\bis down right now \(HTTP 5\d\d\)|\bHTTP 429 from\b"
+                         r"|^ConnectTimeout\b", re.I)
 _ATS_KEY = re.compile(r"[a-z0-9_]{1,40}")  # a job system's key (ats.py), after the code in the same brackets
 _CODE = re.compile(r"[a-z_]{1,40}")  # a round's stop code (pipeline.STOP_CODES), put before its reason in the detail
 
@@ -165,7 +171,7 @@ def search_outcome(rec: dict[str, Any]) -> Result:
     # one wording (or one later page) failing while the others answer is a bad night for the
     # site, not a broken search: it would flip the result back and forth from night to night
     if errors and not (any(s.get("count") for s in searches) or all(_PARTLY.search(e) for e in errors)):
-        return Result(SITE_DOWN if all(_DOWN.search(e) for e in errors) else "error", errors[0])
+        return Result(SITE_DOWN if all(_SEARCH_OUT.search(e) for e in errors) else "error", errors[0])
     if not searches:  # crashed or timed out before the search answered
         return Result("error", rec.get("crash") or "no search result")
     in_az = rec["search_az"].get("count", 0) if rec.get("search_az") else 0
