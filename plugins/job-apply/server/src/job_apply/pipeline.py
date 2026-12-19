@@ -8204,8 +8204,12 @@ def _attestation(q: dict[str, Any]) -> Any:
     # agreement or a jury trial waived, the review of 0.3.165; the terms of employment, an at-will statement
     # acknowledged "accurate", unless its words certify the application's own information, the second review of
     # 0.3.170; an agreement that also signs the person up, the safety audit's)
+    # (a group's words are its section's too, and what the page says round it ("around", formjs): a waiver named in the
+    # legend round it, where the group's own label is a bland "Please acknowledge", the reviews of Dec 19)
+    group = q.get("kind") == "checkbox_group"
     if not q.get("required") or q.get("error") or q.get("kind") not in _ATTEST_KINDS \
-            or _attests_more(label, group=q.get("kind") == "checkbox_group"):
+            or _attests_more(f"{q.get('around') or ''} {q.get('section') or ''} {label}".strip() if group else label,
+                             group=group):
         return None
     choices = [str(o) for o in q.get("options") or [] if not is_empty_value(o)]
     if q["kind"] == "radio_group" and (len(choices) != 1 or not (polarity(choices[0]) is True or _AGREES.match(

@@ -348,6 +348,14 @@ STILL_REFUSED = {
         f"{TERMS_PARAGRAPH} You will receive a monthly email digest of new openings."),
     "terms above emails about events and opportunities": lambda: pipeline._terms_above(
         f"{TERMS_PARAGRAPH} You will receive emails from Acme about events and opportunities."),
+    "a bland group with a waiver in the words round it": lambda: pipeline._attestation(
+        {"kind": "checkbox_group", "label": "Please acknowledge", "required": True,
+         "around": "By ticking the boxes below I agree to binding arbitration of all claims and waive my right to a "
+                   "jury trial", "options": ["I have read and accept the terms of use"]}),
+    "a bland group under a waiver's legend": lambda: pipeline._attestation(
+        {"kind": "checkbox_group", "label": "Please acknowledge", "required": True,
+         "section": "Arbitration Agreement and Jury Trial Waiver",
+         "options": ["I have read and accept the terms of use"]}),
 }
 
 

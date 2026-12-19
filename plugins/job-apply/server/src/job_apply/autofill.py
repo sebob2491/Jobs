@@ -6096,7 +6096,8 @@ def _declined_by_box(fields: list[dict], to_fill: list[dict], needs_input: list[
 def _asked(f: dict) -> dict:
     # (and a date's part's role: the desk's card asks one for its own box, "spinbutton"; a file box drawn nowhere,
     # "unseen", that the desk never stops for)
-    return {k: f[k] for k in ("id", "kind", "label", "section", "sublabel", "required", "options", "role", "unseen")
+    return {k: f[k] for k in ("id", "kind", "label", "section", "sublabel", "required", "options", "role", "unseen",
+                               "around")
             if k in f and f[k] not in (None, [])}
 
 

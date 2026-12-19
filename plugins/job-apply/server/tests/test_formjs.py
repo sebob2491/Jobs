@@ -1498,3 +1498,67 @@ def test_a_group_the_page_marks_itself_is_kept_inside_a_labelled_container(srv, 
     assert [(f["kind"], f["label"], f["options"]) for f in fields] == [
         ("checkbox_group", "Days you can open", ["Monday", "Tuesday"]),
         ("checkbox_group", "Days you can close", ["Monday", "Tuesday"])], fields
+
+
+def test_a_block_named_like_an_identifier_keeps_its_name(srv, tmp_path):
+    """The review of the Phenom groups: only a legend that is its own container's id is dropped. "Reference-1" over a
+    referee's boxes is still the section they're under, so the applicant's own name never goes in there."""
+    fields = _fields_of(srv, tmp_path, '<fieldset><legend>Reference-1</legend><label>Name <input type="text"></label>'
+                        '</fieldset><fieldset id="jsq.Q-3-7"><legend>Q-3-7</legend><label>Phone <input type="text">'
+                        '</label></fieldset>')
+    assert [(f["label"], f.get("section") or "") for f in fields] == [("Name", "Reference-1"), ("Phone", "")], fields
+
+
+def test_two_questions_in_wrappers_of_their_own_under_one_labelled_container_stay_two(srv, tmp_path):
+    """The review of the Phenom groups: a div a label points at that holds two questions' nameless radios, each lot in
+    its own wrapper, is no one question."""
+    def lot(q: str) -> str:
+        return f'<div class="q"><p>{q}</p><label><input type="radio"> Yes</label><label><input type="radio"> No' \
+               '</label></div>'
+    fields = _fields_of(srv, tmp_path, '<label for="both">About you</label><div id="both">'
+                        + lot("Are you 18 or older?") + lot("Can you work weekends?") + '</div>')
+    assert not any(len(f.get("options") or []) > 2 for f in fields), fields
+    assert not any(f["label"] == "About you" for f in fields), fields
+
+
+def test_a_group_that_was_one_before_keeps_its_legend_over_an_outer_label(srv, tmp_path):
+    """The review of the Phenom groups: a fieldset's legend names its named boxes, as it always did, though the
+    fieldset has an id some label points at."""
+    boxes = "".join(f'<label><input type="checkbox" name="days"> {d}</label>' for d in ("Monday", "Tuesday"))
+    fields = _fields_of(srv, tmp_path, '<label for="fs">Section 2</label>'
+                        f'<fieldset id="fs"><legend>Days you can work</legend>{boxes}</fieldset>')
+    assert [(f["kind"], f["label"]) for f in fields] == [("checkbox_group", "Days you can work")], fields
+
+
+ACK = '<label for="x">Please acknowledge *</label><div id="x"><label><input type="checkbox" required> I have read ' \
+      'and accept the terms of use</label><label><input type="checkbox" required> I have read and accept the ' \
+      'privacy policy</label></div>'
+LONG_WAIVER = ("By ticking the boxes below I agree to binding arbitration of all claims and waive my right to a "
+               "jury trial")
+
+
+@pytest.mark.parametrize("before, after", [
+    (f"<fieldset><legend>{LONG_WAIVER}</legend>", "</fieldset>"),
+    ("<fieldset><p>I agree to binding arbitration and waive a jury trial.</p>", "</fieldset>"),
+    ('<div role="group" aria-label="Arbitration agreement and jury trial waiver: the full text of this agreement is '
+     'set out above this box">', "</div>"),
+], ids=["a long legend", "a paragraph", "a long aria-label"])
+def test_a_group_found_by_its_label_still_carries_the_words_round_it(srv, tmp_path, before, after):
+    """The second review of the Phenom groups: a waiver said in the fieldset round a bland labelled group (too long
+    for a section's name, or a paragraph) was the group's question before; it still reaches the desk, as "around",
+    and the desk still agrees to nothing under it."""
+    from job_apply import autofill, pipeline
+    (group,) = _fields_of(srv, tmp_path, before + ACK + after)
+    assert group["kind"] == "checkbox_group" and group["label"].startswith("Please acknowledge"), group
+    assert "arbitration" in (group.get("around") or "").lower(), group
+    assert pipeline._attestation(autofill._asked(group)) is None
+
+
+def test_a_block_whose_legend_is_its_own_key_is_still_another_persons(srv, tmp_path):
+    """The second review: a generated form with no titles writes a block's key as its legend ("references" over
+    #jsqData.references); that is still the section, so a referee's Name is never the applicant's."""
+    fields = _fields_of(srv, tmp_path, '<fieldset id="jsqData.references"><legend>references</legend><label>Name '
+                        '<input type="text"></label></fieldset><fieldset id="References"><legend>References</legend>'
+                        '<label>Phone <input type="text"></label></fieldset><fieldset id="jsqData.emergencyContact">'
+                        '<legend>emergencyContact</legend><label>Email <input type="text"></label></fieldset>')
+    assert [f.get("section") for f in fields] == ["references", "References", "emergencyContact"], fields
