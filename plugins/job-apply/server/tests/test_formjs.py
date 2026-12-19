@@ -1429,3 +1429,136 @@ def test_a_bold_titled_gate_that_holds_what_is_never_agreed_to_is_the_persons(sr
     data = run(srv.browser.inspect(include_dropdown_options=False))
     accept = next(a for a in data["actions"] if a["text"] in ("I Agree", "I Accept"))
     assert not pipeline._terms_gate(accept, data, run(srv.browser.visible_text(40000))), accept
+
+
+def _phenom_questions(srv) -> list[dict]:
+    run(srv.browser.goto(fixture_url("phenom_questionnaire.html")))
+    return run(srv.browser.inspect(include_dropdown_options=False))["fields"]
+
+
+def test_unnamed_check_boxes_in_containers_a_label_points_at_are_a_group_each(srv):
+    """Dutch Bros' Phenom application (live, Dec 19): "Application questions" has three questions of check boxes with
+    no name, each in a div a <label for> names, all under one fieldset whose legend is a machine-made id. They were
+    one group of 17 labelled "QUESTIONNAIRE-3-746", two required questions stayed empty and the site refused the step.
+    Each is a group of its own, labelled by its question and required by its star; no id is a label or a section."""
+    fields = _phenom_questions(srv)
+    shown = [(f["kind"], f["label"].rstrip("*").strip(), len(f.get("options") or []), f["required"]) for f in fields]
+    # (groups are listed after the single boxes)
+    assert sorted(shown) == sorted([
+        ("text", "What is your desired start date?", 0, False),
+        ("checkbox_group", "What days are you available? (Select all that apply)", 7, True),
+        ("checkbox_group", "What shifts are you available to work during the week? (Select all that apply)", 5, True),
+        ("checkbox_group", "What shifts are you available to work on the weekends? (Select all that apply)", 5, True),
+        ("select", "Will your availability change in the next 90 days?", 4, True),
+        ("textarea", "Is there anything else we should know about your availability, like upcoming changes or "
+                     "scheduling conflicts?", 0, False),
+    ]), shown
+    assert all("QUESTIONNAIRE" not in (f["label"] + f.get("section", "")) and "jsqData" not in f.get("section", "")
+               for f in fields), fields
+
+
+def test_a_group_found_by_its_label_ticks_only_its_own_boxes(srv):
+    """Two of the questions share option words ("None", "Night (5pm-11pm)"): an answer for the weekday shifts ticks that
+    group's box and none of the weekend group's."""
+    fields = _phenom_questions(srv)
+    week = next(f for f in fields if f["label"].startswith("What shifts are you available to work during"))
+    weekend = next(f for f in fields if f["label"].startswith("What shifts are you available to work on the weekends"))
+    assert week["id"] != weekend["id"]
+    night = next(o for o in week["options"] if o.startswith("Night"))
+    run(srv.browser.fill([{"id": week["id"], "value": [night]}]))
+    ticked = run(run(srv.browser.page()).evaluate(
+        "() => [...document.querySelectorAll('input[type=checkbox]:checked')].map((e) => e.id)"))
+    assert len(ticked) == 1 and ticked[0].startswith("jsqData.QUESTIONNAIRE-3-746.c_"), ticked
+    again = run(srv.browser.inspect(include_dropdown_options=False))["fields"]
+    assert [f["value"] for f in again if f["kind"] == "checkbox_group"] == [[], [night], []], again
+
+
+def _fields_of(srv, tmp_path, body: str) -> list[dict]:
+    page = tmp_path / "boxes.html"
+    page.write_text(f"<!doctype html><html><body><form>{body}<button>Next</button></form></body></html>",
+                    encoding="utf-8")
+    run(srv.browser.goto(page.resolve().as_uri()))
+    return run(srv.browser.inspect(include_dropdown_options=False))["fields"]
+
+
+def test_one_box_alone_under_a_labelled_container_is_still_that_box(srv, tmp_path):
+    """The review of the Phenom groups: a lone tick (an agreement's among them) in a div a label points at is a check
+    box as ever, with its own words, never a group of one under the label's."""
+    fields = _fields_of(srv, tmp_path, '<label for="terms">Terms</label><div id="terms"><label><input type="checkbox">'
+                        ' I agree to the terms of use</label></div>')
+    assert [(f["kind"], f["label"]) for f in fields] == [("checkbox", "I agree to the terms of use")], fields
+
+
+def test_a_group_the_page_marks_itself_is_kept_inside_a_labelled_container(srv, tmp_path):
+    """Two fieldsets of nameless boxes inside one div a label points at stay two groups, each under its own legend."""
+    boxes = "".join(f'<label><input type="checkbox"> {d}</label>' for d in ("Monday", "Tuesday"))
+    fields = _fields_of(srv, tmp_path, '<label for="all">Availability</label><div id="all">'
+                        f'<fieldset><legend>Days you can open</legend>{boxes}</fieldset>'
+                        f'<fieldset><legend>Days you can close</legend>{boxes}</fieldset></div>')
+    assert [(f["kind"], f["label"], f["options"]) for f in fields] == [
+        ("checkbox_group", "Days you can open", ["Monday", "Tuesday"]),
+        ("checkbox_group", "Days you can close", ["Monday", "Tuesday"])], fields
+
+
+def test_a_block_named_like_an_identifier_keeps_its_name(srv, tmp_path):
+    """The review of the Phenom groups: only a legend that is its own container's id is dropped. "Reference-1" over a
+    referee's boxes is still the section they're under, so the applicant's own name never goes in there."""
+    fields = _fields_of(srv, tmp_path, '<fieldset><legend>Reference-1</legend><label>Name <input type="text"></label>'
+                        '</fieldset><fieldset id="jsq.Q-3-7"><legend>Q-3-7</legend><label>Phone <input type="text">'
+                        '</label></fieldset>')
+    assert [(f["label"], f.get("section") or "") for f in fields] == [("Name", "Reference-1"), ("Phone", "")], fields
+
+
+def test_two_questions_in_wrappers_of_their_own_under_one_labelled_container_stay_two(srv, tmp_path):
+    """The review of the Phenom groups: a div a label points at that holds two questions' nameless radios, each lot in
+    its own wrapper, is no one question."""
+    def lot(q: str) -> str:
+        return f'<div class="q"><p>{q}</p><label><input type="radio"> Yes</label><label><input type="radio"> No' \
+               '</label></div>'
+    fields = _fields_of(srv, tmp_path, '<label for="both">About you</label><div id="both">'
+                        + lot("Are you 18 or older?") + lot("Can you work weekends?") + '</div>')
+    assert not any(len(f.get("options") or []) > 2 for f in fields), fields
+    assert not any(f["label"] == "About you" for f in fields), fields
+
+
+def test_a_group_that_was_one_before_keeps_its_legend_over_an_outer_label(srv, tmp_path):
+    """The review of the Phenom groups: a fieldset's legend names its named boxes, as it always did, though the
+    fieldset has an id some label points at."""
+    boxes = "".join(f'<label><input type="checkbox" name="days"> {d}</label>' for d in ("Monday", "Tuesday"))
+    fields = _fields_of(srv, tmp_path, '<label for="fs">Section 2</label>'
+                        f'<fieldset id="fs"><legend>Days you can work</legend>{boxes}</fieldset>')
+    assert [(f["kind"], f["label"]) for f in fields] == [("checkbox_group", "Days you can work")], fields
+
+
+ACK = '<label for="x">Please acknowledge *</label><div id="x"><label><input type="checkbox" required> I have read ' \
+      'and accept the terms of use</label><label><input type="checkbox" required> I have read and accept the ' \
+      'privacy policy</label></div>'
+LONG_WAIVER = ("By ticking the boxes below I agree to binding arbitration of all claims and waive my right to a "
+               "jury trial")
+
+
+@pytest.mark.parametrize("before, after", [
+    (f"<fieldset><legend>{LONG_WAIVER}</legend>", "</fieldset>"),
+    ("<fieldset><p>I agree to binding arbitration and waive a jury trial.</p>", "</fieldset>"),
+    ('<div role="group" aria-label="Arbitration agreement and jury trial waiver: the full text of this agreement is '
+     'set out above this box">', "</div>"),
+], ids=["a long legend", "a paragraph", "a long aria-label"])
+def test_a_group_found_by_its_label_still_carries_the_words_round_it(srv, tmp_path, before, after):
+    """The second review of the Phenom groups: a waiver said in the fieldset round a bland labelled group (too long
+    for a section's name, or a paragraph) was the group's question before; it still reaches the desk, as "around",
+    and the desk still agrees to nothing under it."""
+    from job_apply import autofill, pipeline
+    (group,) = _fields_of(srv, tmp_path, before + ACK + after)
+    assert group["kind"] == "checkbox_group" and group["label"].startswith("Please acknowledge"), group
+    assert "arbitration" in (group.get("around") or "").lower(), group
+    assert pipeline._attestation(autofill._asked(group)) is None
+
+
+def test_a_block_whose_legend_is_its_own_key_is_still_another_persons(srv, tmp_path):
+    """The second review: a generated form with no titles writes a block's key as its legend ("references" over
+    #jsqData.references); that is still the section, so a referee's Name is never the applicant's."""
+    fields = _fields_of(srv, tmp_path, '<fieldset id="jsqData.references"><legend>references</legend><label>Name '
+                        '<input type="text"></label></fieldset><fieldset id="References"><legend>References</legend>'
+                        '<label>Phone <input type="text"></label></fieldset><fieldset id="jsqData.emergencyContact">'
+                        '<legend>emergencyContact</legend><label>Email <input type="text"></label></fieldset>')
+    assert [f.get("section") for f in fields] == ["references", "References", "emergencyContact"], fields

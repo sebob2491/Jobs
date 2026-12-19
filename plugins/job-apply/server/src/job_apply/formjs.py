@@ -267,8 +267,18 @@ EXTRACT_JS = r"""
     }
     return before || el.name || '';
   };
+  // The <label for="id"> of a container (a div, never a control) that holds the choices of one question
+  const containerLabel = (n) => {
+    if (!n.id || n.matches(CONTROL + ', button')) return null;
+    const l = document.querySelector('label[for="' + CSS.escape(n.id) + '"]');
+    return l && txt(l) && !l.contains(n) ? l : null;
+  };
+  // (the containers taken as a group for their label alone: any other group keeps its legend or its name first)
+  const byLabel = new WeakSet();
   const groupQuestion = (container, first) => {
     if (container) {
+      const own = byLabel.has(container) ? containerLabel(container) : null;
+      if (own) return txt(own);
       const ff = container.closest('[data-automation-id^="formField"]');
       if (ff) {
         const l = ff.querySelector('label, legend');
@@ -405,6 +415,15 @@ EXTRACT_JS = r"""
   const HEADING = ':scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > legend, :scope > [role="heading"], :scope > div:first-child > h3, :scope > div:first-child > h4';
   const bare = (t) => clean(t).replace(/[\s*:]+$/, '').toLowerCase();
   const BLOCK_NAME = /\b(?:work|experience|employment|education|school|licen[cs]e|certification|reference)/i;
+  // A legend that is only its own container's id ("QUESTIONNAIRE-3-746" in #jsqData.QUESTIONNAIRE-3-746, "jsqData" in
+  // #jsqData: Phenom's): no name of a section. By the id alone, never by the look of the words ("Reference-1",
+  // "Education-2" and "workExperience" are blocks' names: the review of Dec 19)
+  const idOnly = (node, t) => !!node.id && (node.id === t || node.id.endsWith('.' + t));
+  // (and then only one numbered or written as code, that names no block and no other person: a form whose generator
+  // puts a property's key where it has no title has "References" over #References, "emergencyContact" over
+  // #jsqData.emergencyContact, and those are the sections their boxes are under: the second review of Dec 19)
+  const machineName = (node, t) => idOnly(node, t) && (/\d/.test(t) || /^[a-z]+[A-Z][A-Za-z]*$/.test(t))
+    && !BLOCK_NAME.test(t) && !/contact|emergency|refer|depend|benefici|guardian|spouse|parent|relative|family/i.test(t);
   const sectionOf = (el, own) => {
     let node = el.parentElement;
     for (let d = 0; node && d < 12; d++, node = node.parentElement) {
@@ -420,6 +439,7 @@ EXTRACT_JS = r"""
       // Financial's, run 55. Only a block's name: never a whole application's "Step 2 of 3" or its requisition number)
       const region = role === 'form' ? clean(node.getAttribute('aria-label') || '') : '';
       if (!t && BLOCK_NAME.test(region) && /\b\d+\s*$/.test(region)) t = region;
+      if (t && machineName(node, t)) t = '';
       if (!t || t.length > 80 || (own && bare(t) === bare(own)) || /^current value is/i.test(t)) continue;  // (the field's own group)
       if (container || /\b\d+\s*$/.test(t)) return t;
     }
@@ -585,6 +605,26 @@ EXTRACT_JS = r"""
         // ARIA radios with no name and no group: one question's options share a wrapper
         for (let n = el.parentElement, d = 0; n && d < 3 && !container; n = n.parentElement, d++) {
           if (n.querySelectorAll('[role="radio"], input[type="radio"]').length > 1) container = n;
+        }
+      }
+      // Unnamed boxes inside a container a <label for> points at (Phenom's questionnaire: a div with an id, its question
+      // the label for that id, the boxes with no name, all under one fieldset): that container is the group, that label
+      // its question; never the fieldset round every question
+      if (!el.name && !pill) {
+        for (let n = el.parentElement, d = 0; n && d < 6 && n !== document.body; n = n.parentElement, d++) {
+          // (a group the page marks itself is that group, whatever labelled box is round it; and one box alone under
+          // a label is that box, an agreement's tick among them, never a group of one)
+          if (n.matches('fieldset, [role="radiogroup"], [role="group"]')) break;
+          if (!n.id || !containerLabel(n)) continue;
+          // (and never one that holds several questions' boxes, each lot in a wrapper of its own under it)
+          const all = n.querySelectorAll('input[type="' + el.type + '"]').length;
+          let apart = false;
+          for (let m = el.parentElement; m && m !== n; m = m.parentElement) {
+            const some = m.querySelectorAll('input[type="' + el.type + '"]').length;
+            if (some > 1 && some < all) { apart = true; break; }
+          }
+          if (all > 1 && !apart) { container = n; byLabel.add(n); }
+          break;
         }
       }
       // Same-named check boxes in different blocks are each block's own (Workday names every job's
@@ -872,6 +912,16 @@ EXTRACT_JS = r"""
         && !m.disabled)) group.missing = true;
     const section = sectionOf(g.container || first);
     if (section && section !== label) group.section = section;
+    // What the page says round a group found by its label alone: the words of the fieldset or group it stands in (its
+    // legend, its name, the paragraph before its choices), which were the group's question before and are still read
+    // for what the desk never agrees to (a waiver in a long legend over a bland "Please acknowledge": the second
+    // review of Dec 19). Whole, never cut as a section's name is.
+    if (g.container && byLabel.has(g.container)) {
+      const outer = g.container.parentElement
+        && g.container.parentElement.closest('fieldset, [role="radiogroup"], [role="group"]');
+      const around = outer ? groupQuestion(outer, first) : '';
+      if (around && around !== label && around !== section && !idOnly(outer, around)) group.around = around.slice(0, 2000);
+    }
     fields.push(group);
     fieldEls.set(group, first);
   }
