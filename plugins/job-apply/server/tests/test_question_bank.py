@@ -332,6 +332,7 @@ def test_each_hourly_common_question_covers_its_wordings(bank_id, label):
     "Do you have availability on weekends?", "Do you have open availability Monday through Friday?",
     "What is your availability?", "Do you have open availability during the holiday season?",
     "Do you have any limits on your availability?", "If hired, do you have open availability?",
+    "Do you have flexible availability?", "Can you give flexible availability?",
 ])
 def test_the_hourly_common_questions_never_take_what_isnt_theirs(label):
     taken = [q["id"] for q in BANK.values() if q["id"] in HOURLY_IDS and re.search(q["match"], label, re.I)]
@@ -1024,3 +1025,47 @@ def test_a_fix_is_never_offered_for_a_board_seat_or_when_the_person_is_reached(l
     import job_apply.pipeline as pipeline
     assert any(re.search(q["match"], label, re.I) for q in BANK.values()), label
     assert pipeline._FIX_LABEL_NEVER.search(label), label
+
+
+# The review of open_availability (Dec 19): its ask covers the days and the shifts a "full availability" means; a looser
+# "flexible availability" is the person's to answer; and a profile's availability grid answers it, before a kept answer
+_FULL_DAY = ["morning", "afternoon", "evening"]
+
+
+@pytest.mark.parametrize("label", ["Do you have open availability Monday-Sunday?",
+                                   "Do you have open availability Monday \u2013 Sunday?",
+                                   "Do you have open availability, Monday through Sunday?",
+                                   "Do you have open availability (Monday through Sunday)?",
+                                   "Do you currently have open availability?",
+                                   "Do you have open availability Mon-Sun?"])
+def test_open_availability_takes_its_other_spellings(label):
+    assert [q["id"] for q in BANK.values() if re.search(q["match"], label, re.I)] == ["open_availability"], label
+
+
+def test_open_availability_asks_the_days_and_the_shifts_and_leaves_flexible_to_the_person():
+    ask = BANK["open_availability"]["ask"]
+    assert "any shift" in ask and "Monday through Sunday" in ask, ask
+    for label in ("Do you have flexible availability?", "Can you give flexible availability?",
+                  "Do you have flexible availability all week?"):
+        assert not [q["id"] for q in BANK.values() if re.search(q["match"], label, re.I)], label
+
+
+@pytest.mark.parametrize("grid, said", [
+    ({d: list(_FULL_DAY) for d in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")},
+     "Yes"),
+    ({d: ["morning"] for d in ("monday", "tuesday", "wednesday", "thursday", "friday")}, "No"),
+    ({**{d: list(_FULL_DAY) for d in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday")},
+      "sunday": ["morning", "afternoon"]}, "No"),
+])
+def test_a_profiles_availability_grid_answers_open_availability_before_a_kept_answer(grid, said):
+    for kept in YES_NO:
+        prof = config.Profile({"preferences": {"availability": grid},
+                               "answers": [{"match": BANK["open_availability"]["match"], "answer": kept,
+                                            "bank": "open_availability"}]})
+        for label in ("Do you have open availability Monday through Sunday?", "Do you have full availability?"):
+            ans = _resolve(label, prof)
+            assert ans is not None and (ans.value, ans.rule) == (said, "open_availability"), (label, kept, ans)
+        # (and a note read out of the label is still asked)
+        assert _resolve("Do you have open availability? (Note: we are open 24 hours)", prof) is None
+    asked = {q["id"] for q in autofill.common_questions(config.Profile({"preferences": {"availability": grid}}))}
+    assert "open_availability" not in asked

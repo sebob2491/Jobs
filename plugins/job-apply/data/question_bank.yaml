@@ -270,10 +270,11 @@ questions:
 
   - id: open_availability
     example: "Do you have open availability Monday through Sunday?"
-    ask: Do you have open availability, any day of the week (Monday through Sunday)?
+    ask: "Do you have open availability: any day, Monday through Sunday, and any shift from opening to closing?"
     # (an hourly employer's, in the live check of Dec 18 and 19; the plain question only: never a number of hours,
-    # a shift, a time of day or "if not, which days")
-    match: "^\\s*(?:do\\s+you\\s+have|are\\s+you\\s+(?:able|willing)\\s+to\\s+(?:offer|give)|can\\s+you\\s+(?:offer|give))\\s+(?:an?\\s+)?(?:open|full|flexible|open\\s+and\\s+flexible)\\s+availability(?:\\s+(?:monday\\s+(?:through|thru|to|-)\\s+sunday|7\\s+days\\s+a\\s+week|seven\\s+days\\s+a\\s+week|all\\s+week))?\\s*\\??\\s*\\*?\\s*$"
+    # a shift, a time of day, a season or "if not, which days"; never "flexible" alone, a looser question a No to
+    # this would understate. A profile's availability grid answers it first: autofill's open_availability rule)
+    match: "^\\s*(?:do\\s+you\\s+(?:currently\\s+)?have|are\\s+you\\s+(?:able|willing)\\s+to\\s+(?:offer|give)|can\\s+you\\s+(?:offer|give))\\s+(?:an?\\s+)?(?:open|full|open\\s+and\\s+flexible)\\s+availability(?:,?\\s*\\(?\\s*(?:monday\\s*(?:through|thru|to|-|\u2013|\u2014)\\s*sunday|mon\\s*(?:through|thru|to|-|\u2013|\u2014)\\s*sun|7\\s+days\\s+a\\s+week|seven\\s+days\\s+a\\s+week|all\\s+week)\\s*\\)?)?\\s*\\??\\s*\\*?\\s*$"
     kind: choice
     choices: ["Yes", "No"]
     plain: true
