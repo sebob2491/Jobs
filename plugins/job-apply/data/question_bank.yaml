@@ -268,6 +268,17 @@ questions:
     plain: true
     seen: 0
 
+  - id: open_availability
+    example: "Do you have open availability Monday through Sunday?"
+    ask: Do you have open availability, any day of the week (Monday through Sunday)?
+    # (an hourly employer's, in the live check of Dec 18 and 19; the plain question only: never a number of hours,
+    # a shift, a time of day or "if not, which days")
+    match: "^\\s*(?:do\\s+you\\s+have|are\\s+you\\s+(?:able|willing)\\s+to\\s+(?:offer|give)|can\\s+you\\s+(?:offer|give))\\s+(?:an?\\s+)?(?:open|full|flexible|open\\s+and\\s+flexible)\\s+availability(?:\\s+(?:monday\\s+(?:through|thru|to|-)\\s+sunday|7\\s+days\\s+a\\s+week|seven\\s+days\\s+a\\s+week|all\\s+week))?\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    seen: 1
+
   - id: holidays
     example: "Are you able to work holidays?"
     ask: Are you able to work holidays?

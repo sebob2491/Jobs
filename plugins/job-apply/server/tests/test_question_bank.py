@@ -228,7 +228,7 @@ def test_an_answer_saved_with_an_older_bank_pattern_takes_the_banks_current_one(
 
 # Package 1a: the common questions an hourly job's form asks (weekends, holidays, standing, lifting, uniform)
 
-HOURLY_IDS = ("weekends", "holidays", "stand_long", "lift_50", "uniform")
+HOURLY_IDS = ("weekends", "holidays", "stand_long", "lift_50", "uniform", "open_availability")
 # (the common questions that came with the hourly answers or after them and are `plain` as they are: a drug test is
 # one now, the owner's call of Dec 13, and the fixture's drug-test wordings with a note, a kind of test, a time or who
 # pays are still left to the person: the review of 0.4.55, whose first cut answered them)
@@ -278,6 +278,11 @@ def _resolve(label, prof, kind="radio_group", **kw):
     ("uniform", "Are you willing to wear a uniform and follow the company dress code?"),
     ("uniform", "Will you comply with our uniform policy?"),
     ("uniform", "Are you willing to comply with the dress code policy?"),
+    ("open_availability", "Do you have open availability Monday through Sunday?"),
+    ("open_availability", "Do you have open availability Monday through Sunday"),
+    ("open_availability", "Do you have full availability?"), ("open_availability", "Do you have open availability?*"),
+    ("open_availability", "Do you have open and flexible availability 7 days a week?"),
+    ("open_availability", "Can you offer open availability Monday - Sunday?"),
 ])
 def test_each_hourly_common_question_covers_its_wordings(bank_id, label):
     hits = [q["id"] for q in BANK.values() if re.search(q["match"], label, re.I)]
@@ -321,6 +326,12 @@ def test_each_hourly_common_question_covers_its_wordings(bank_id, label):
     "Are you willing to follow the dress code, including hair and beard rules?",
     "Do you mind wearing a uniform?", "Are you willing to wear safety shoes?",
     "If hired, are you able to comply with our uniform policy?",
+    # open availability: hours, shifts, some days, a condition, a second question, what it is
+    "Do you have open availability for 40 hours a week?", "Do you have open availability for morning shifts?",
+    "Do you have open availability Monday through Sunday? If not, which days are you available?",
+    "Do you have availability on weekends?", "Do you have open availability Monday through Friday?",
+    "What is your availability?", "Do you have open availability during the holiday season?",
+    "Do you have any limits on your availability?", "If hired, do you have open availability?",
 ])
 def test_the_hourly_common_questions_never_take_what_isnt_theirs(label):
     taken = [q["id"] for q in BANK.values() if q["id"] in HOURLY_IDS and re.search(q["match"], label, re.I)]
@@ -925,7 +936,7 @@ def test_the_profile_answers_a_common_question_first_so_the_desk_doesnt_ask_it()
     assert "travel" not in asked  # (the profile's willing_to_travel)
     assert set(NEW_IDS) - {"travel"} <= asked, set(NEW_IDS) - asked
     bare = {q["id"] for q in af.common_questions(config.Profile({}))}
-    assert set(NEW_IDS) <= bare and len(bare) == len(BANK) == 31
+    assert set(NEW_IDS) <= bare and len(bare) == len(BANK) == 32
     assert "current_pay" not in BANK  # (a rule leaves one's current pay to the person on purpose: `other_salary`)
 
 
