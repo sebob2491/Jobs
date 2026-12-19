@@ -398,6 +398,17 @@ def handled(state: dict[str, dict[str, str]], detail: dict[str, dict[str, str]])
                    or why(outcome, said.get(name, ""))[0].startswith("Filled;")), key=str.casefold)
 
 
+def refused_only(outcome: str, said: str) -> str:
+    """Why the last run says nothing of the desk at an employer, or "": the site's bot check stopped it, or its search
+    was refused or failed (Workday turning the check's machine away for weeks at a time, Dec 2026). --handled keeps
+    such an employer as data/desk_handled.yaml lists it: a run that never reached the form is no step back."""
+    if "bot_check" in outcome:
+        return "the site's bot check"
+    if outcome == "no postings" and "search failed" in said:
+        return "a refused or failed search"
+    return ""
+
+
 def listed_handled(path: Path = HANDLED_FILE) -> list[str]:
     """data/desk_handled.yaml's employers, as written (none when it can't be read)."""
     import yaml  # (the server's own dependency: this script runs in its environment)
@@ -1018,6 +1029,13 @@ def main(argv: list[str] | None = None) -> int:
         for name in names:
             if name in flip:
                 print(f"left out: {name} (flips: {flip[name]})", file=sys.stderr)
+        kept = []
+        said, outcomes = details(body).get("accounts") or {}, state.get("accounts") or {}
+        for name in listed_handled(HANDLED_FILE):
+            if name not in names and name in outcomes and (met := refused_only(outcomes[name], said.get(name, ""))):
+                kept.append(name)
+                print(f"kept: {name} (listed; the last run met only {met})", file=sys.stderr)
+        names = sorted({*names, *kept}, key=str.casefold)
         quoted = [json.dumps(n) for n in names if n not in flip]  # (any name, quoted: YAML reads "No" as false)
         print("employers:\n" + "\n".join(f"  - {n}" for n in quoted))
     elif args.tables:

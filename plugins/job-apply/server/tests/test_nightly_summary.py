@@ -667,3 +667,27 @@ def test_a_stop_is_placed_by_the_job_system_its_record_says_not_by_the_reasons_w
     assert ns.system_of(own) == "" and ns.why("needs_you sign_in", own)[0] == "Account needed (sign-in)"
     old = "Engineer · [account_theirs] Workday wants you to sign in"  # (from before the tag)
     assert ns.system_of(old) == "" and ns.why("needs_you sign_in", old)[0] == "Account needed (Workday)"
+
+
+def test_handled_keeps_a_listed_employer_the_last_run_met_only_a_sites_refusal_at(tmp_path, capsys, monkeypatch):
+    """Workday turned the check's machine away for weeks (Dec 2026): its employers met a bot check or a refused search
+    and never reached the form. --handled keeps those as listed, says so, and still drops one the desk stopped at."""
+    refused = "no postings found (the search failed: SearchError: HTTP 429 from https://example.com/jobs)"
+    state = {"accounts": {"Intel": "ready", "KLA": "needs_you bot_check", "Wells Fargo": "no postings",
+                          "Micron": "needs_you stuck", "Nikon": "no postings", "Aerotek": "needs_you bot_check"}}
+    said = {"Intel": READY, "KLA": BOT, "Wells Fargo": refused, "Micron": "[step_not_saved] The step didn't move on",
+            "Nikon": "no postings found", "Aerotek": BOT}
+    current = {"accounts": {n: lc.Result(o, said[n]) for n, o in state["accounts"].items()}}
+    body = lc.render_body(state, current, checked_at="2026-12-19 10:17 UTC", run_url="https://example.com/run/9")
+    issue = _saved(tmp_path, "issue.json", {"body": body})
+    trend = _saved(tmp_path, "trend.json", {"body": lc.render_trend(lc.Trend([], {}))})
+    listed = tmp_path / "desk_handled.yaml"
+    listed.write_text('employers:\n  - "Intel"\n  - "KLA"\n  - "Micron"\n  - "Nikon"\n  - "Wells Fargo"\n  - "USAA"\n',
+                      encoding="utf-8")
+    monkeypatch.setattr(ns, "HANDLED_FILE", listed)
+    assert ns.main(["--handled", "--issue-file", issue, "--trend-file", trend]) == 0
+    out, err = capsys.readouterr()
+    # (Micron: the desk's own stop; Nikon: a search that answered with nothing; USAA: not checked; Aerotek: not listed)
+    assert out == 'employers:\n  - "Intel"\n  - "KLA"\n  - "Wells Fargo"\n'
+    assert err.splitlines() == ["kept: KLA (listed; the last run met only the site's bot check)",
+                                "kept: Wells Fargo (listed; the last run met only a refused or failed search)"]
