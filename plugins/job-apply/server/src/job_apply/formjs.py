@@ -603,9 +603,12 @@ EXTRACT_JS = r"""
       // its question; never the fieldset round every question
       if (!el.name && !pill) {
         for (let n = el.parentElement, d = 0; n && d < 6 && n !== document.body; n = n.parentElement, d++) {
-          if (!n.id || n.matches('fieldset, [role="radiogroup"], [role="group"]')) continue;
-          const lf = containerLabel(n);
-          if (lf) { container = n; break; }
+          // (a group the page marks itself is that group, whatever labelled box is round it; and one box alone under
+          // a label is that box, an agreement's tick among them, never a group of one)
+          if (n.matches('fieldset, [role="radiogroup"], [role="group"]')) break;
+          if (!n.id || !containerLabel(n)) continue;
+          if (n.querySelectorAll('input[type="' + el.type + '"]').length > 1) container = n;
+          break;
         }
       }
       // Same-named check boxes in different blocks are each block's own (Workday names every job's

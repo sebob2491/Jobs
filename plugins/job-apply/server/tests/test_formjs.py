@@ -1471,3 +1471,30 @@ def test_a_group_found_by_its_label_ticks_only_its_own_boxes(srv):
     assert len(ticked) == 1 and ticked[0].startswith("jsqData.QUESTIONNAIRE-3-746.c_"), ticked
     again = run(srv.browser.inspect(include_dropdown_options=False))["fields"]
     assert [f["value"] for f in again if f["kind"] == "checkbox_group"] == [[], [night], []], again
+
+
+def _fields_of(srv, tmp_path, body: str) -> list[dict]:
+    page = tmp_path / "boxes.html"
+    page.write_text(f"<!doctype html><html><body><form>{body}<button>Next</button></form></body></html>",
+                    encoding="utf-8")
+    run(srv.browser.goto(page.resolve().as_uri()))
+    return run(srv.browser.inspect(include_dropdown_options=False))["fields"]
+
+
+def test_one_box_alone_under_a_labelled_container_is_still_that_box(srv, tmp_path):
+    """The review of the Phenom groups: a lone tick (an agreement's among them) in a div a label points at is a check
+    box as ever, with its own words, never a group of one under the label's."""
+    fields = _fields_of(srv, tmp_path, '<label for="terms">Terms</label><div id="terms"><label><input type="checkbox">'
+                        ' I agree to the terms of use</label></div>')
+    assert [(f["kind"], f["label"]) for f in fields] == [("checkbox", "I agree to the terms of use")], fields
+
+
+def test_a_group_the_page_marks_itself_is_kept_inside_a_labelled_container(srv, tmp_path):
+    """Two fieldsets of nameless boxes inside one div a label points at stay two groups, each under its own legend."""
+    boxes = "".join(f'<label><input type="checkbox"> {d}</label>' for d in ("Monday", "Tuesday"))
+    fields = _fields_of(srv, tmp_path, '<label for="all">Availability</label><div id="all">'
+                        f'<fieldset><legend>Days you can open</legend>{boxes}</fieldset>'
+                        f'<fieldset><legend>Days you can close</legend>{boxes}</fieldset></div>')
+    assert [(f["kind"], f["label"], f["options"]) for f in fields] == [
+        ("checkbox_group", "Days you can open", ["Monday", "Tuesday"]),
+        ("checkbox_group", "Days you can close", ["Monday", "Tuesday"])], fields
