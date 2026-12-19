@@ -27,12 +27,13 @@ def test_the_desks_own_tries_come_after_20_minutes_2_hours_and_the_next_start():
     applier = Applier(None)
     r = _stopped(refused_at=time.time() - 5)
     since = pipeline._clock(r.refused_at)
-    said = []
+    said, when = [], []
     for tries in range(4):
         r.site_retries, r.reason, r.retry_at, r.retry_on_start = tries, STOP, 0.0, False
         before = time.time()
         applier._retry_later(r, "apply")
         said.append(r.reason)
+        when.append(pipeline._when(r.retry_at) if r.retry_at else "")
         assert r.retry_stop == (STOP, "site_error")
         if tries == 0:
             assert before + pipeline.RETRY_AFTER - 1 < r.retry_at < time.time() + pipeline.RETRY_AFTER + 1
@@ -44,10 +45,12 @@ def test_the_desks_own_tries_come_after_20_minutes_2_hours_and_the_next_start():
             third = r.retry_at
         else:
             assert r.site_gave_up and not r.retry_at and not r.retry_on_start
-    assert said[0].startswith("Example Fab's site had an error. Nothing to do: the desk tries again by itself at ")
-    assert said[0].endswith(".") and "error again" not in said[0]
-    assert said[1].startswith("Example Fab's site had an error again. Nothing to do: the desk tries again by itself "
-                              "at ")
+    # (the time as the desk says it: "at 11:55 PM", or "tomorrow at 1:35 AM" when it falls after midnight: the run of
+    # Dec 19 at 23:35 UTC)
+    assert said[0] == f"Example Fab's site had an error. Nothing to do: the desk tries again by itself {when[0]}.", said
+    assert when[0].startswith(("at ", "tomorrow at ")) and "error again" not in said[0]
+    assert said[1] == (f"Example Fab's site had an error again. Nothing to do: the desk tries again by itself "
+                       f"{when[1]}."), said
     assert said[2] == ("Example Fab's site had an error again. Nothing to do: the desk tries once more by itself "
                        f"{pipeline._when(third)}, or the next "
                        "time it starts."), said[2]
