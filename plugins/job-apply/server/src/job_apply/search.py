@@ -1658,6 +1658,9 @@ async def _taleo(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, te
         r = await _send(client, "POST", api, json=_taleo_body(query, page), headers=headers)
         _raise_for(r, api)
         data = _json(r, api)
+        if data.get("careerSectionUnAvailable") and not data.get("requisitionList"):
+            # (the board closed for now, Kforce's of Dec 19: the site's trouble, never "nothing found")
+            raise SearchError(f"{host} says its job board is unavailable right now")
         rows = data.get("requisitionList") or []
         for req in rows:
             columns = [str(c) for c in req.get("column") or []]

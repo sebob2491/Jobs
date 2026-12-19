@@ -121,7 +121,8 @@ _DOWN = re.compile(r"\bdown for maintenance\b", re.I)
 # obeys: the check's machines share their addresses with others, and are refused on some nights from the first
 # request), answered that it's out (iCIMS' 504 at every board, Dec 18) or never connected: the site's night too. The
 # counts still say how many ("site down 45"); an answer the desk couldn't use (a 4xx, a 500, a parser's error) is not
-_SEARCH_OUT = re.compile(r"\bdown for maintenance\b|\bis down right now \(HTTP 5\d\d\)|\bHTTP 429 from\b"
+_SEARCH_OUT = re.compile(r"\bdown for maintenance\b|\bsays its job board is unavailable\b"
+                         r"|\bis down right now \(HTTP 5\d\d\)|\bHTTP 429 from\b"
                          r"|^ConnectTimeout\b", re.I)
 _ATS_KEY = re.compile(r"[a-z0-9_]{1,40}")  # a job system's key (ats.py), after the code in the same brackets
 _CODE = re.compile(r"[a-z_]{1,40}")  # a round's stop code (pipeline.STOP_CODES), put before its reason in the detail

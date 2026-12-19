@@ -1030,9 +1030,9 @@ def main(argv: list[str] | None = None) -> int:
             if name in flip:
                 print(f"left out: {name} (flips: {flip[name]})", file=sys.stderr)
         kept = []
-        said, outcomes = details(body).get("accounts") or {}, state.get("accounts") or {}
+        reasons, outcomes = details(body).get("accounts") or {}, state.get("accounts") or {}
         for name in listed_handled(HANDLED_FILE):
-            if name not in names and name in outcomes and (met := refused_only(outcomes[name], said.get(name, ""))):
+            if name not in names and name in outcomes and (met := refused_only(outcomes[name], reasons.get(name, ""))):
                 kept.append(name)
                 print(f"kept: {name} (listed; the last run met only {met})", file=sys.stderr)
         names = sorted({*names, *kept}, key=str.casefold)
