@@ -1429,3 +1429,45 @@ def test_a_bold_titled_gate_that_holds_what_is_never_agreed_to_is_the_persons(sr
     data = run(srv.browser.inspect(include_dropdown_options=False))
     accept = next(a for a in data["actions"] if a["text"] in ("I Agree", "I Accept"))
     assert not pipeline._terms_gate(accept, data, run(srv.browser.visible_text(40000))), accept
+
+
+def _phenom_questions(srv) -> list[dict]:
+    run(srv.browser.goto(fixture_url("phenom_questionnaire.html")))
+    return run(srv.browser.inspect(include_dropdown_options=False))["fields"]
+
+
+def test_unnamed_check_boxes_in_containers_a_label_points_at_are_a_group_each(srv):
+    """Dutch Bros' Phenom application (live, Dec 19): "Application questions" has three questions of check boxes with
+    no name, each in a div a <label for> names, all under one fieldset whose legend is a machine-made id. They were
+    one group of 17 labelled "QUESTIONNAIRE-3-746", two required questions stayed empty and the site refused the step.
+    Each is a group of its own, labelled by its question and required by its star; no id is a label or a section."""
+    fields = _phenom_questions(srv)
+    shown = [(f["kind"], f["label"].rstrip("*").strip(), len(f.get("options") or []), f["required"]) for f in fields]
+    # (groups are listed after the single boxes)
+    assert sorted(shown) == sorted([
+        ("text", "What is your desired start date?", 0, False),
+        ("checkbox_group", "What days are you available? (Select all that apply)", 7, True),
+        ("checkbox_group", "What shifts are you available to work during the week? (Select all that apply)", 5, True),
+        ("checkbox_group", "What shifts are you available to work on the weekends? (Select all that apply)", 5, True),
+        ("select", "Will your availability change in the next 90 days?", 4, True),
+        ("textarea", "Is there anything else we should know about your availability, like upcoming changes or "
+                     "scheduling conflicts?", 0, False),
+    ]), shown
+    assert all("QUESTIONNAIRE" not in (f["label"] + f.get("section", "")) and "jsqData" not in f.get("section", "")
+               for f in fields), fields
+
+
+def test_a_group_found_by_its_label_ticks_only_its_own_boxes(srv):
+    """Two of the questions share option words ("None", "Night (5pm-11pm)"): an answer for the weekday shifts ticks that
+    group's box and none of the weekend group's."""
+    fields = _phenom_questions(srv)
+    week = next(f for f in fields if f["label"].startswith("What shifts are you available to work during"))
+    weekend = next(f for f in fields if f["label"].startswith("What shifts are you available to work on the weekends"))
+    assert week["id"] != weekend["id"]
+    night = next(o for o in week["options"] if o.startswith("Night"))
+    run(srv.browser.fill([{"id": week["id"], "value": [night]}]))
+    ticked = run(run(srv.browser.page()).evaluate(
+        "() => [...document.querySelectorAll('input[type=checkbox]:checked')].map((e) => e.id)"))
+    assert len(ticked) == 1 and ticked[0].startswith("jsqData.QUESTIONNAIRE-3-746.c_"), ticked
+    again = run(srv.browser.inspect(include_dropdown_options=False))["fields"]
+    assert [f["value"] for f in again if f["kind"] == "checkbox_group"] == [[], [night], []], again

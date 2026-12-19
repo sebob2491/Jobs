@@ -267,8 +267,16 @@ EXTRACT_JS = r"""
     }
     return before || el.name || '';
   };
+  // The <label for="id"> of a container (a div, never a control) that holds the choices of one question
+  const containerLabel = (n) => {
+    if (!n.id || n.matches(CONTROL + ', button')) return null;
+    const l = document.querySelector('label[for="' + CSS.escape(n.id) + '"]');
+    return l && txt(l) && !l.contains(n) ? l : null;
+  };
   const groupQuestion = (container, first) => {
     if (container) {
+      const own = containerLabel(container);
+      if (own) return txt(own);
       const ff = container.closest('[data-automation-id^="formField"]');
       if (ff) {
         const l = ff.querySelector('label, legend');
@@ -405,6 +413,8 @@ EXTRACT_JS = r"""
   const HEADING = ':scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > legend, :scope > [role="heading"], :scope > div:first-child > h3, :scope > div:first-child > h4';
   const bare = (t) => clean(t).replace(/[\s*:]+$/, '').toLowerCase();
   const BLOCK_NAME = /\b(?:work|experience|employment|education|school|licen[cs]e|certification|reference)/i;
+  // A legend that is only an identifier ("QUESTIONNAIRE-3-746", "jsqData"): one word with a digit and a hyphen, dot or underscore, or a camelCase join
+  const MACHINE_NAME = /^(?:(?=\S*\d)(?=\S*[-._])[\w.-]+|[a-z]+[A-Z][A-Za-z]*)$/;
   const sectionOf = (el, own) => {
     let node = el.parentElement;
     for (let d = 0; node && d < 12; d++, node = node.parentElement) {
@@ -420,6 +430,7 @@ EXTRACT_JS = r"""
       // Financial's, run 55. Only a block's name: never a whole application's "Step 2 of 3" or its requisition number)
       const region = role === 'form' ? clean(node.getAttribute('aria-label') || '') : '';
       if (!t && BLOCK_NAME.test(region) && /\b\d+\s*$/.test(region)) t = region;
+      if (t && MACHINE_NAME.test(t)) t = '';
       if (!t || t.length > 80 || (own && bare(t) === bare(own)) || /^current value is/i.test(t)) continue;  // (the field's own group)
       if (container || /\b\d+\s*$/.test(t)) return t;
     }
@@ -585,6 +596,16 @@ EXTRACT_JS = r"""
         // ARIA radios with no name and no group: one question's options share a wrapper
         for (let n = el.parentElement, d = 0; n && d < 3 && !container; n = n.parentElement, d++) {
           if (n.querySelectorAll('[role="radio"], input[type="radio"]').length > 1) container = n;
+        }
+      }
+      // Unnamed boxes inside a container a <label for> points at (Phenom's questionnaire: a div with an id, its question
+      // the label for that id, the boxes with no name, all under one fieldset): that container is the group, that label
+      // its question; never the fieldset round every question
+      if (!el.name && !pill) {
+        for (let n = el.parentElement, d = 0; n && d < 6 && n !== document.body; n = n.parentElement, d++) {
+          if (!n.id || n.matches('fieldset, [role="radiogroup"], [role="group"]')) continue;
+          const lf = containerLabel(n);
+          if (lf) { container = n; break; }
         }
       }
       // Same-named check boxes in different blocks are each block's own (Workday names every job's
