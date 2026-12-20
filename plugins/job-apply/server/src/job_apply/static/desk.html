@@ -3745,6 +3745,8 @@ function nextStep() {
   return {said: "You're all caught up. The desk tells you when something needs you."};
 }
 function renderNext() {
+  // (the welcome's own Set up is the one button a first run shows: Next would say the same again)
+  if (welcoming()) { $("next").hidden = true; $("next").dataset.html = ""; return; }
   const n = nextStep();
   const act = !n.button ? "" : n.href ? `<a class="btn primary" href="${n.href}">${esc(n.button)}</a>`
     : `<button class="btn primary" data-act="${n.act}"${n.job ? ` data-next="${n.job}"` : ""}>${esc(n.button)}</button>`;
@@ -3765,14 +3767,15 @@ function nextShow(id) {
   card.querySelector("[data-open]")?.focus();
 }
 
+// a first run (nothing tried yet, Getting started not put away): Getting started alone on Home
+const firstVisit = () => !allRuns().length && !(state.applications || []).length && !dismissed().has(START_TIP);
+// (a first run, before setup: a welcome with one button, in place of the seven lines and of Next)
+const welcoming = () => !!(state.profile || {}).first_run && firstVisit();
 function renderStart() {
   const lines = startLines();
   if ([0, 1, 4, 5].every((i) => lines[i].done) && !dismissed().has(START_TIP)) dismiss(START_TIP);
   const away = dismissed().has(START_TIP);
-  // a first run (nothing tried yet, Getting started not put away): Getting started alone on Home
-  const first = !allRuns().length && !(state.applications || []).length && !away;
-  // (a first run, before setup: a welcome with one button, in place of the seven lines)
-  const welcome = !!(state.profile || {}).first_run && first;
+  const first = firstVisit(), welcome = welcoming();
   document.querySelector(".welcome").hidden = !welcome;
   $("tiles").hidden = first;
   $("home-cols").hidden = first;
