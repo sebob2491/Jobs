@@ -209,7 +209,9 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   choices, and the page where it stopped). Use it instead of reading the issue's body or a run's logs.
   `--trend [N]` (from the trend issue: the last N runs, 14 by default, newest first: each check's reached/total and
   median seconds, then the employers that flip; `--trend-file` reads a saved copy). `--handled` leaves out the employers
-  that flip in the accounts or pipeline check, one stderr line each (without the trend issue, a warning, and as before).
+  that flip in the accounts or pipeline check, one stderr line each (without the trend issue, a warning, and as before),
+  and keeps one the file lists that the last run met only a bot check or a refused or failed search at (`refused_only`:
+  Workday turning the check's machine away is no step back), a `kept:` stderr line each.
   A run's artifact downloads with the GitHub tools' artifact link and curl.
   `--timing <zip or folder>` gives each job system's time (middle, 90%) and the slowest employers; with
   `--against <an earlier run's>` (a week before: artifacts are kept 7 days), a system twice as slow says so.

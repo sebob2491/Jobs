@@ -6303,7 +6303,8 @@ def test_a_page_still_empty_after_resume_is_still_said_to_be_the_sites(srv, monk
 
 
 # ------------------------------------------- the site's errors, tried again by itself (the owner's call of Oct 24)
-_TRIED_LATER = "the site had an error; I'll try this job again at"
+# (at a time today, or tomorrow's past midnight: "again tomorrow at 12:04 AM", CI's run of Dec 19 at 23:52 UTC)
+_TRIED_LATER = re.compile(r"the site had an error; I'll try this job again (?:tomorrow )?at ")
 _TRYING = "trying this job again after the site's error"
 _NOT_TRIED = "I didn't try it again by itself, as"
 
@@ -6346,11 +6347,13 @@ def test_a_sites_passing_error_is_tried_again_by_itself(srv, monkeypatch, job_ap
     r, (status, need, code, reason, first_tab, shown, stop) = run(go())
     assert (status, need, code) == ("needs_you", "stuck", "site_went_wrong"), (status, need, code, reason)
     assert "said “Something went wrong” again" in stop[0], stop
-    assert reason.startswith("Example Fab's site had an error. Nothing to do: the desk tries again by itself at "), \
-        reason
+    # (at a time today, or "tomorrow at 12:00 AM" past midnight: CI's run of Dec 20 at 00:00 UTC)
+    assert re.match(r"Example Fab's site had an error\. Nothing to do: the desk tries again by itself "
+                    r"(?:tomorrow )?at ", reason), reason
     assert reason.endswith("."), reason
     assert shown["retry_at"] > 0 and not {"site_retries", "fresh_retry", "retry_stop", "retry_mark"} & shown.keys()
-    assert sum(_TRIED_LATER in line for line in r.log) == 1 and sum(_TRYING == line for line in r.log) == 1, r.log
+    assert sum(bool(_TRIED_LATER.search(line)) for line in r.log) == 1, r.log
+    assert sum(_TRYING == line for line in r.log) == 1, r.log
     assert r.page is first_tab and not first_tab.is_closed(), r.log  # (opened afresh in its own tab, never another)
     # (one try; one that got through counts no refusal any more: the review of B3, 6)
     assert r.site_retries == (0 if fail == 1 else 1) and r.public()["retry_at"] == 0, r.public()
@@ -6418,7 +6421,7 @@ def test_a_try_after_the_sites_error_waits_for_the_queue_and_ends_with_the_perso
     elif press == "carry_on":
         # (gone on with in the tab the error showed in: it says so again there, and stays for the person)
         assert seen == 0 and _TRYING not in r.log and r.site_retries == 0, (seen, r.log)
-        assert r.hands_on and sum(_TRIED_LATER in line for line in r.log) == 1 and not r.retry_at, r.log
+        assert r.hands_on and sum(bool(_TRIED_LATER.search(line)) for line in r.log) == 1 and not r.retry_at, r.log
         assert (r.status, r.code) == ("needs_you", "site_went_wrong") and "Try now" not in r.reason, r.reason
     else:
         assert seen == 0 and r.seen_form and r.site_retries == 0 and r.log.count(_TRYING) == 1, (r.status, r.reason,
@@ -6807,7 +6810,7 @@ def test_a_rate_limit_or_a_sign_ups_try_later_is_never_tried_again_by_itself(srv
 
     r = run(go())
     assert (r.status, r.need, r.code) == ("needs_you", "stuck", "try_later"), (r.reason, r.log)
-    assert r.no_retry and not r.retry_at and _TRIED_LATER not in " ".join(r.log) and _TRYING not in r.log, r.log
+    assert r.no_retry and not r.retry_at and not _TRIED_LATER.search(" ".join(r.log)) and _TRYING not in r.log, r.log
     assert "Leave this job for a while, then press Carry on." in r.reason, r.reason
     if page == "try-later.html":
         assert r.log.count("clicked “NEXT”") == 1, r.log

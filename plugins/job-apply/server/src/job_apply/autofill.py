@@ -3227,6 +3227,29 @@ def _availability(prof: Profile, job: dict, label: str = "") -> Any:
 
 _availability.reads_question = True  # type: ignore[attr-defined]
 
+# "Do you have open availability Monday through Sunday?" (the common question open_availability's plain wordings, as
+# norm() writes them): the availability grid's answer where the profile has one, so a kept answer never says otherwise
+# on the same form (the review of Dec 19)
+_OPEN_AVAILABILITY = (
+    r"^(?:do you (?:currently )?have|are you (?:able|willing) to (?:offer|give)|can you (?:offer|give))"
+    r" (?:an? )?(?:open|full|open and flexible) availability"
+    r"(?: (?:monday (?:through |thru |to )?sunday|mon (?:through |thru |to )?sun|7 days a week|seven days a week"
+    r"|all week))?$")
+
+
+def _open_availability(prof: Profile, job: dict, label: str = "") -> Any:
+    """Yes where the grid ticks every day's morning, afternoon and evening, No where it leaves any of them out; with no
+    grid, the next rule's (the person's kept answer, or asked). Only a question the common question's own pattern takes
+    in its words as written (norm() flattens punctuation: "Monday, Sunday" is two days, never the week)."""
+    grid = _availability_grid(prof.get("preferences.availability"))
+    bank = next((q["match"] for q in config.question_bank() if q.get("id") == "open_availability"), None)
+    if grid is None or not bank or not re.search(bank, label or "", re.I):
+        return _NOT_ASKED
+    return "Yes" if all(grid[d] >= set(_TIMES[:3]) for d in _DAYS) else "No"
+
+
+_open_availability.reads_question = True  # type: ignore[attr-defined]
+
 
 def _availability_grid(value: Any) -> dict[str, set[str]] | None:
     """`preferences.availability` as {day: times}, or None where it is no grid: not a mapping, a day or time it doesn't
@@ -3505,6 +3528,7 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # A named day or shift ("Are you available to work Saturday mornings?"): the `availability` grid's, where it says
     # all or none of it (_availability); never a note read out of the label (_PLAIN_ONLY) nor a list's "Yes, any time"
     ("availability", _AVAILABILITY, _availability, 100, _YES_NO_KINDS),
+    ("open_availability", _OPEN_AVAILABILITY, _open_availability, 100, _YES_NO_KINDS | {"text"}),
     ("travel", r"travel", _travel, None, None),
     # (whole words: "for more information, call ..." in a veteran notice isn't "on call")
     # (work done before is experience, not the willingness flexible_schedule says: "Have you worked shift work before?")
@@ -4932,7 +4956,7 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         return None
     if isinstance(ans.value, bool):
         ans.value = "Yes" if ans.value else "No"
-    if ans.rule in {"transportation", "availability"}:
+    if ans.rule in {"transportation", "availability", "open_availability"}:
         return _only_exact(field, ans)  # (the plain question's Yes or No: never "Yes, I have a car")
     if ans.rule in {"state", "home_state"} and re.search(r"\babbreviat", label) and not field.get("options"):
         # ("Please use the state abbreviation format, i.e. AZ")
@@ -5104,7 +5128,7 @@ def _resolve_checkbox(field: dict, prof: Profile, job: dict, raw_label: str) -> 
 # it ("(Note: you must have a vehicle)"), nor the pay or hours of a block about another job, a school or volunteering
 # (_NOT_THIS_JOB: by word pairs, so "Employment Desired", "Other Information" or "Last Step" is still the person's);
 # a number box gets one plain figure (_one_number)
-_PLAIN_ONLY = {"transportation", "hourly_pay", "hours_per_week", "availability"}
+_PLAIN_ONLY = {"transportation", "hourly_pay", "hours_per_week", "availability", "open_availability"}
 _NOT_THIS_JOB = re.compile(
     r"\b(?:current|present|most recent|recent|last|prior|previous|former|past) (?:jobs?|employers?|positions?|roles?|"
     r"employment|work)\b|\bsecond job\b|\bother (?:jobs?|employers?|employment)\b|\banother job\b|"
@@ -5182,8 +5206,11 @@ def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, r
             if name == "signature" and (_SIGNING_DATE_NAMED.search(label) or _DATE_TO_ENTER.search(raw_label)):
                 return True, None  # the signing date's box, or one for a date to enter: never the name
             if name in _PLAIN_ONLY and (norm(raw_label) != norm(asked) or name != "transportation"
-                                        and _NOT_THIS_JOB.search(norm(field.get("section")))):
-                return True, None  # (a note read out of it may change the question; another job's or a school's block)
+                                        and (_NOT_THIS_JOB.search(norm(field.get("section")))
+                                             or anothers_section(field.get("section")))):
+                # (a note read out of it may change the question; another job's or a school's block, or another
+                # person's: an emergency contact's or a reference's, the review of Dec 19)
+                return True, None
             value = getter(prof, job, raw_label) if _reads_question(getter) else getter(prof, job)  # type: ignore[call-arg]  # these take the question too
             if value is _NOT_ASKED:
                 continue  # (its words, but another question: the next rule's)

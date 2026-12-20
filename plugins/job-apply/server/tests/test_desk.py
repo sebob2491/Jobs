@@ -6546,7 +6546,8 @@ def test_the_desks_words_name_its_buttons_and_the_window(srv, job_apply_home):
                                           "try)",
                                "Wait Co": "SearchError: HTTP 429 from x (3 of 4 searches failed; the others' "
                                           "results are listed)",
-                               "Shut Co": "SearchError: HTTP 403 from x"})
+                               "Shut Co": "SearchError: HTTP 403 from x",
+                               "Closed Co": "SearchError: x says its job board is unavailable right now"})
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -6585,7 +6586,9 @@ def test_the_desks_words_name_its_buttons_and_the_window(srv, job_apply_home):
                     ["Wait Co: the site asked the desk to wait; press Find jobs again in a few minutes (the others' "
                      "results are listed)",
                      "SearchError: HTTP 429 from x (3 of 4 searches failed; the others' results are listed)"],
-                    ["Shut Co: the site turned the search away", "SearchError: HTTP 403 from x"]], errs
+                    ["Shut Co: the site turned the search away", "SearchError: HTTP 403 from x"],
+                    ["Closed Co: the site says its job board is unavailable for now",
+                     "SearchError: x says its job board is unavailable right now"]], errs
     assert "the desk's browser window" in how and "automation" not in how, how
 
 

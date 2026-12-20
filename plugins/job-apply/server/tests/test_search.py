@@ -5401,3 +5401,20 @@ def test_a_posting_read_refused_rests_its_data_centre_and_keeps_its_slot(clock):
     assert asyncio.run(body()) is None
     assert held == [True]  # (one of the six reads at once, as it was before)
     assert search_module._RESTS["wd1.myworkdayjobs.com"] == pytest.approx(search_module.WORKDAY_REST)
+
+
+def test_a_taleo_career_section_that_says_it_is_unavailable_is_the_sites_trouble_not_no_openings():
+    """Kforce's career section, Dec 19: HTTP 200 with careerSectionUnAvailable and no list. That's the board closed
+    for now, said as the search's error, never "nothing found"."""
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"requisitionList": None, "facetResults": None, "pagingData": None,
+                                         "queryString": None, "careerSectionUnAvailable": True,
+                                         "supportedLanguages": None})
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+            return await search_companies("recruiter", location="AZ", client=client, companies=[
+                {"name": "K Co", "search": {"taleo": {"host": "myhiring.kco.com", "section": "ex", "portal": "101"}}}])
+    out = asyncio.run(go())
+    assert not out["results"]
+    assert out["errors"] == {"K Co": "SearchError: myhiring.kco.com says its job board is unavailable right now"}, out

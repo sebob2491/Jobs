@@ -228,7 +228,7 @@ def test_an_answer_saved_with_an_older_bank_pattern_takes_the_banks_current_one(
 
 # Package 1a: the common questions an hourly job's form asks (weekends, holidays, standing, lifting, uniform)
 
-HOURLY_IDS = ("weekends", "holidays", "stand_long", "lift_50", "uniform")
+HOURLY_IDS = ("weekends", "holidays", "stand_long", "lift_50", "uniform", "open_availability")
 # (the common questions that came with the hourly answers or after them and are `plain` as they are: a drug test is
 # one now, the owner's call of Dec 13, and the fixture's drug-test wordings with a note, a kind of test, a time or who
 # pays are still left to the person: the review of 0.4.55, whose first cut answered them)
@@ -278,6 +278,11 @@ def _resolve(label, prof, kind="radio_group", **kw):
     ("uniform", "Are you willing to wear a uniform and follow the company dress code?"),
     ("uniform", "Will you comply with our uniform policy?"),
     ("uniform", "Are you willing to comply with the dress code policy?"),
+    ("open_availability", "Do you have open availability Monday through Sunday?"),
+    ("open_availability", "Do you have open availability Monday through Sunday"),
+    ("open_availability", "Do you have full availability?"), ("open_availability", "Do you have open availability?*"),
+    ("open_availability", "Do you have open and flexible availability 7 days a week?"),
+    ("open_availability", "Can you offer open availability Monday - Sunday?"),
 ])
 def test_each_hourly_common_question_covers_its_wordings(bank_id, label):
     hits = [q["id"] for q in BANK.values() if re.search(q["match"], label, re.I)]
@@ -321,6 +326,13 @@ def test_each_hourly_common_question_covers_its_wordings(bank_id, label):
     "Are you willing to follow the dress code, including hair and beard rules?",
     "Do you mind wearing a uniform?", "Are you willing to wear safety shoes?",
     "If hired, are you able to comply with our uniform policy?",
+    # open availability: hours, shifts, some days, a condition, a second question, what it is
+    "Do you have open availability for 40 hours a week?", "Do you have open availability for morning shifts?",
+    "Do you have open availability Monday through Sunday? If not, which days are you available?",
+    "Do you have availability on weekends?", "Do you have open availability Monday through Friday?",
+    "What is your availability?", "Do you have open availability during the holiday season?",
+    "Do you have any limits on your availability?", "If hired, do you have open availability?",
+    "Do you have flexible availability?", "Can you give flexible availability?",
 ])
 def test_the_hourly_common_questions_never_take_what_isnt_theirs(label):
     taken = [q["id"] for q in BANK.values() if q["id"] in HOURLY_IDS and re.search(q["match"], label, re.I)]
@@ -925,7 +937,7 @@ def test_the_profile_answers_a_common_question_first_so_the_desk_doesnt_ask_it()
     assert "travel" not in asked  # (the profile's willing_to_travel)
     assert set(NEW_IDS) - {"travel"} <= asked, set(NEW_IDS) - asked
     bare = {q["id"] for q in af.common_questions(config.Profile({}))}
-    assert set(NEW_IDS) <= bare and len(bare) == len(BANK) == 31
+    assert set(NEW_IDS) <= bare and len(bare) == len(BANK) == 32
     assert "current_pay" not in BANK  # (a rule leaves one's current pay to the person on purpose: `other_salary`)
 
 
@@ -1013,3 +1025,87 @@ def test_a_fix_is_never_offered_for_a_board_seat_or_when_the_person_is_reached(l
     import job_apply.pipeline as pipeline
     assert any(re.search(q["match"], label, re.I) for q in BANK.values()), label
     assert pipeline._FIX_LABEL_NEVER.search(label), label
+
+
+# The review of open_availability (Dec 19): its ask covers the days and the shifts a "full availability" means; a looser
+# "flexible availability" is the person's to answer; and a profile's availability grid answers it, before a kept answer
+_FULL_DAY = ["morning", "afternoon", "evening"]
+
+
+@pytest.mark.parametrize("label", ["Do you have open availability Monday-Sunday?",
+                                   "Do you have open availability Monday \u2013 Sunday?",
+                                   "Do you have open availability, Monday through Sunday?",
+                                   "Do you have open availability (Monday through Sunday)?",
+                                   "Do you currently have open availability?",
+                                   "Do you have open availability Mon-Sun?"])
+def test_open_availability_takes_its_other_spellings(label):
+    assert [q["id"] for q in BANK.values() if re.search(q["match"], label, re.I)] == ["open_availability"], label
+
+
+def test_open_availability_asks_the_days_and_the_shifts_and_leaves_flexible_to_the_person():
+    ask = BANK["open_availability"]["ask"]
+    assert "any shift" in ask and "Monday through Sunday" in ask, ask
+    for label in ("Do you have flexible availability?", "Can you give flexible availability?",
+                  "Do you have flexible availability all week?"):
+        assert not [q["id"] for q in BANK.values() if re.search(q["match"], label, re.I)], label
+
+
+@pytest.mark.parametrize("grid, said", [
+    ({d: list(_FULL_DAY) for d in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")},
+     "Yes"),
+    ({d: ["morning"] for d in ("monday", "tuesday", "wednesday", "thursday", "friday")}, "No"),
+    ({**{d: list(_FULL_DAY) for d in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday")},
+      "sunday": ["morning", "afternoon"]}, "No"),
+])
+def test_a_profiles_availability_grid_answers_open_availability_before_a_kept_answer(grid, said):
+    for kept in YES_NO:
+        prof = config.Profile({"preferences": {"availability": grid},
+                               "answers": [{"match": BANK["open_availability"]["match"], "answer": kept,
+                                            "bank": "open_availability"}]})
+        for label in ("Do you have open availability Monday through Sunday?", "Do you have full availability?"):
+            ans = _resolve(label, prof)
+            assert ans is not None and (ans.value, ans.rule) == (said, "open_availability"), (label, kept, ans)
+        # (and a note read out of the label is still asked)
+        assert _resolve("Do you have open availability? (Note: we are open 24 hours)", prof) is None
+    asked = {q["id"] for q in autofill.common_questions(config.Profile({"preferences": {"availability": grid}}))}
+    assert "open_availability" not in asked
+
+
+_WEEKDAYS = {d: ["morning"] for d in ("monday", "tuesday", "wednesday", "thursday", "friday")}
+_EVERY_DAY = {d: list(_FULL_DAY)
+              for d in ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")}
+
+
+@pytest.mark.parametrize("grid, options", [(_EVERY_DAY, ["Yes, I have open availability", "No"]),
+                                           (_WEEKDAYS, ["Yes", "No, limited availability"]),
+                                           (_EVERY_DAY, ["Y", "N"]), (_WEEKDAYS, ["Y", "N"])])
+def test_the_grids_open_availability_answer_picks_only_a_plain_choice(grid, options):
+    """The second review of open_availability: the grid's Yes or No goes only to the choice that is that word."""
+    prof = config.Profile({"preferences": {"availability": grid}})
+    assert _resolve("Do you have open availability Monday through Sunday?", prof, options=options) is None, options
+
+
+@pytest.mark.parametrize("section", ["Emergency Contact", "Reference 1", "Spouse Information"])
+def test_the_availability_grid_never_answers_under_another_persons_section(section):
+    prof = config.Profile({"preferences": {"availability": _WEEKDAYS}})
+    for label in ("Do you have open availability Monday through Sunday?",
+                  "Are you available to work Monday mornings?"):
+        assert _resolve(label, prof, section=section) is None, (label, section)
+        assert _resolve(label, prof) is not None, label  # (the applicant's own: answered)
+
+
+def test_a_text_box_gets_the_grids_open_availability_answer_too():
+    prof = config.Profile({"preferences": {"availability": _WEEKDAYS},
+                           "answers": [{"match": BANK["open_availability"]["match"], "answer": "Yes",
+                                        "bank": "open_availability"}]})
+    ans = _resolve("Do you have open availability Monday through Sunday?", prof, "text")
+    assert ans is not None and (ans.value, ans.rule) == ("No", "open_availability"), ans
+
+
+@pytest.mark.parametrize("label", ["Do you have open availability Monday, Sunday?",
+                                   "Do you have open availability Monday/Sunday?",
+                                   "Do you have open availability. Monday through Sunday"])
+def test_the_grid_takes_no_open_availability_wording_the_common_question_refuses(label):
+    assert not re.search(BANK["open_availability"]["match"], label, re.I), label
+    prof = config.Profile({"preferences": {"availability": _EVERY_DAY}})
+    assert _resolve(label, prof) is None, label

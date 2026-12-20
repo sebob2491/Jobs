@@ -4233,6 +4233,7 @@ function searchWords(e, otherwise = "its job list couldn't be read") {
   const listed = /(results are listed|\d+ of \d+ searches failed)\)$/.test(t) ? " (the others' results are listed)" : "";
   if (/bot check/i.test(t)) return "the site showed a bot check" + listed;
   if (/maintenance/i.test(t)) return "the site is down for maintenance" + listed;
+  if (/says its job board is unavailable/.test(t)) return "the site says its job board is unavailable for now" + listed;
   if (/HTTP 429\b/.test(t)) {  // (it asked for time, which the desk gives it: the same search works again after)
     const m = /asks to be left (\d+) s\b/.exec(t), min = m ? Math.max(1, Math.round(m[1] / 60)) : 0;
     return (min ? `the site asked the desk to wait about ${min} minute${min === 1 ? "" : "s"}; press Find jobs again then`
