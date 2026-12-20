@@ -6347,8 +6347,9 @@ def test_a_sites_passing_error_is_tried_again_by_itself(srv, monkeypatch, job_ap
     r, (status, need, code, reason, first_tab, shown, stop) = run(go())
     assert (status, need, code) == ("needs_you", "stuck", "site_went_wrong"), (status, need, code, reason)
     assert "said “Something went wrong” again" in stop[0], stop
-    assert reason.startswith("Example Fab's site had an error. Nothing to do: the desk tries again by itself at "), \
-        reason
+    # (at a time today, or "tomorrow at 12:00 AM" past midnight: CI's run of Dec 20 at 00:00 UTC)
+    assert re.match(r"Example Fab's site had an error\. Nothing to do: the desk tries again by itself "
+                    r"(?:tomorrow )?at ", reason), reason
     assert reason.endswith("."), reason
     assert shown["retry_at"] > 0 and not {"site_retries", "fresh_retry", "retry_stop", "retry_mark"} & shown.keys()
     assert sum(bool(_TRIED_LATER.search(line)) for line in r.log) == 1, r.log

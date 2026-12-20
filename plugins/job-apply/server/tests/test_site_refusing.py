@@ -4,6 +4,7 @@ the posting to open in the person's own browser."""
 import asyncio
 import functools
 import json
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -128,8 +129,8 @@ def test_a_site_that_keeps_refusing_is_tried_three_times_then_said_plainly(srv, 
     second._restore_queue()
     r = second.runs[job["id"]]
     assert r.retry_at and r.retry_held and r.site_retries == 2 and not second.paused, (r.reason, second.paused)
-    assert r.reason.startswith("Example Fab's site had an error before the desk restarted. Nothing to do: the desk "
-                               "tries again by itself at "), r.reason
+    assert re.match(r"Example Fab's site had an error before the desk restarted\. Nothing to do: the desk tries again "
+                    r"by itself (?:tomorrow )?at ", r.reason), r.reason
 
     async def after_restart():
         second.start()
