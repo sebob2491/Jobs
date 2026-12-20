@@ -70,6 +70,25 @@ def test_first_run_says_set_up_and_beats_everything(srv, job_apply_home, monkeyp
     assert seen["buttons"] == [["Set up", "setup"]], seen
 
 
+def test_a_first_visits_welcome_is_the_one_set_up_button_on_home(srv, job_apply_home, monkeypatch):
+    """A first run with nothing tried yet: the welcome card's Set up is the only button Home shows for it (Next, which
+    would say the same, stays hidden); once the person has a job begun, Next comes back."""
+    state = _desk_state(openings=2)
+    state["profile"].update(first_run=True, missing=["name", "email"])
+
+    async def read(page):
+        await page.wait_for_selector(".welcome:not([hidden])")
+        await page.wait_for_selector("#tiles", state="hidden")
+        return await page.evaluate("""() => [...document.querySelectorAll('[data-pages=home] [data-act=setup]')]
+          .filter((b) => b.getClientRects().length).map((b) => b.innerText.trim())""")
+
+    assert _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", read) == ["Set up, about 5 minutes"]
+    begun = _desk_state([{"status": "ready"}])
+    begun["profile"].update(first_run=True, missing=["name", "email"])
+    seen = _next(srv, monkeypatch, begun)
+    assert seen["shown"] and seen["buttons"] == [["Set up", "setup"]], seen
+
+
 def test_a_profile_missing_things_says_finish_it(srv, job_apply_home, monkeypatch):
     state = _desk_state([{"status": "ready"}])
     state["profile"].update(missing=["phone"])
