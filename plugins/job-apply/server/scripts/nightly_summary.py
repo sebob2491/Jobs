@@ -400,10 +400,14 @@ def handled(state: dict[str, dict[str, str]], detail: dict[str, dict[str, str]])
 
 def refused_only(outcome: str, said: str) -> str:
     """Why the last run says nothing of the desk at an employer, or "": the site's bot check stopped it, or its search
-    was refused or failed (Workday turning the check's machine away for weeks at a time, Dec 2026). --handled keeps
-    such an employer as data/desk_handled.yaml lists it: a run that never reached the form is no step back."""
+    was refused or failed (Workday turning the check's machine away for weeks at a time, Dec 2026), or the site said to
+    try again later (Oracle answering 403 to the check's machine as it asked for the emailed code, Dec 20 2026: the
+    desk stops on the site's own words, try_later). --handled keeps such an employer as data/desk_handled.yaml lists
+    it: a run that the site turned away is no step back."""
     if "bot_check" in outcome:
         return "the site's bot check"
+    if outcome == "needs_you stuck" and re.search(r"\[try_later\b", said):
+        return 'the site\'s own "try again later"'
     if outcome == "no postings" and "search failed" in said:
         return "a refused or failed search"
     return ""
@@ -1035,6 +1039,9 @@ def main(argv: list[str] | None = None) -> int:
             if name not in names and name in outcomes and (met := refused_only(outcomes[name], reasons.get(name, ""))):
                 kept.append(name)
                 print(f"kept: {name} (listed; the last run met only {met})", file=sys.stderr)
+        for name in kept:  # (one kept that flips goes too, and says so)
+            if name in flip:
+                print(f"left out: {name} (flips: {flip[name]})", file=sys.stderr)
         names = sorted({*names, *kept}, key=str.casefold)
         quoted = [json.dumps(n) for n in names if n not in flip]  # (any name, quoted: YAML reads "No" as false)
         print("employers:\n" + "\n".join(f"  - {n}" for n in quoted))

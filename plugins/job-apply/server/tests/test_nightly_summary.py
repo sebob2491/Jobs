@@ -674,20 +674,31 @@ def test_handled_keeps_a_listed_employer_the_last_run_met_only_a_sites_refusal_a
     and never reached the form. --handled keeps those as listed, says so, and still drops one the desk stopped at."""
     refused = "no postings found (the search failed: SearchError: HTTP 429 from https://example.com/jobs)"
     state = {"accounts": {"Intel": "ready", "KLA": "needs_you bot_check", "Wells Fargo": "no postings",
-                          "Micron": "needs_you stuck", "Nikon": "no postings", "Aerotek": "needs_you bot_check"}}
+                          "Micron": "needs_you stuck", "Nikon": "no postings", "Aerotek": "needs_you bot_check",
+                          "Mayo": "needs_you stuck", "Macy's": "needs_you stuck"}}
+    # (Mayo: Oracle answering 403 to the check's machine as it asked for the emailed code, Dec 20 2026; the site
+    # says "Something went wrong. Try again later." and the desk stops on its words)
     said = {"Intel": READY, "KLA": BOT, "Wells Fargo": refused, "Micron": "[step_not_saved] The step didn't move on",
-            "Nikon": "no postings found", "Aerotek": BOT}
+            "Nikon": "no postings found", "Aerotek": BOT,
+            "Mayo": "[try_later@oracle_hcm] Mayo's site says “Something went wrong. Try again later.”",
+            "Macy's": "[try_later@oracle_hcm…"}  # (cut short in the issue, as a long reason is)
     current = {"accounts": {n: lc.Result(o, said[n]) for n, o in state["accounts"].items()}}
     body = lc.render_body(state, current, checked_at="2026-12-19 10:17 UTC", run_url="https://example.com/run/9")
     issue = _saved(tmp_path, "issue.json", {"body": body})
-    trend = _saved(tmp_path, "trend.json", {"body": lc.render_trend(lc.Trend([], {}))})
+    # (Macy's has flipped: kept for its "try again later", then left out for that, and said so)
+    flipped = lc.Trend([], {"accounts": {"Macy's": "RRRRRRxRRx"}})
+    trend = _saved(tmp_path, "trend.json", {"body": lc.render_trend(flipped)})
     listed = tmp_path / "desk_handled.yaml"
-    listed.write_text('employers:\n  - "Intel"\n  - "KLA"\n  - "Micron"\n  - "Nikon"\n  - "Wells Fargo"\n  - "USAA"\n',
+    listed.write_text('employers:\n  - "Intel"\n  - "KLA"\n  - "Macy\'s"\n  - "Mayo"\n  - "Micron"\n  - "Nikon"\n'
+                      '  - "Wells Fargo"\n  - "USAA"\n',
                       encoding="utf-8")
     monkeypatch.setattr(ns, "HANDLED_FILE", listed)
     assert ns.main(["--handled", "--issue-file", issue, "--trend-file", trend]) == 0
     out, err = capsys.readouterr()
     # (Micron: the desk's own stop; Nikon: a search that answered with nothing; USAA: not checked; Aerotek: not listed)
-    assert out == 'employers:\n  - "Intel"\n  - "KLA"\n  - "Wells Fargo"\n'
+    assert out == 'employers:\n  - "Intel"\n  - "KLA"\n  - "Mayo"\n  - "Wells Fargo"\n'
     assert err.splitlines() == ["kept: KLA (listed; the last run met only the site's bot check)",
-                                "kept: Wells Fargo (listed; the last run met only a refused or failed search)"]
+                                "kept: Macy's (listed; the last run met only the site's own \"try again later\")",
+                                "kept: Mayo (listed; the last run met only the site's own \"try again later\")",
+                                "kept: Wells Fargo (listed; the last run met only a refused or failed search)",
+                                "left out: Macy's (flips: 3 changes in the accounts check's last 10 runs: RRRRRRxRRx)"]
