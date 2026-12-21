@@ -313,7 +313,10 @@ this file says otherwise, it wins.
   checks'
   desktop and phone notices are gathered into one ("N checks are waiting for you") once nothing else is being filled
   or can start, or 10 minutes after the first began waiting, and a check's card offers "Open the posting" in the
-  person's own browser. None of this passes or avoids a check.
+  person's own browser. None of this passes or avoids a check. That card, and a card the site turned the desk away from
+  (`try_later`, `site_blocks`), also offers "Your details to copy" under it: the profile's own details and that
+  application's answers as rows to copy, fetched (`/api/handoff/<job>`) only when the panel is opened, never in the
+  polled state, and never a password, an ID number, a code or a security answer.
 - **Cookie banners** are declined or left to the person, never accepted, unless the person
   turned on `settings.accept_cookies` (off by default): then a banner with no way to decline
   is accepted for them.

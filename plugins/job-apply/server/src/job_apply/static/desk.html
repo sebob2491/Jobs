@@ -652,6 +652,13 @@ details.went { padding: 2px 0 8px; border-top: 0; }
 .went-body dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
 .went-body ul { margin: 0; padding-left: 16px; overflow-wrap: anywhere; }
 .went-body li { margin: 2px 0; }
+details.handoff { padding: 2px 0 8px; border-top: 0; }
+.handoff-body h4 { font-size: 12px; margin: 10px 0 4px; color: var(--text); }
+.handoff-body dl { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 3px 10px; margin: 0; }
+.handoff-body dt { overflow-wrap: anywhere; }
+.handoff-body dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.handoff-body dd button { margin-left: 8px; }
+.handoff-body p { margin: 8px 0 0; }
 
 /* What's working: a few lines, then each kind of group as a small table */
 #working { padding: 4px 18px 14px; font-size: 13px; scroll-margin-top: 100vh; }
@@ -3202,6 +3209,60 @@ function wentPanel(r) {
   return `<details class="went" data-went="${Number(r.job_id)}"${ready ? " data-went-ready" : ""}><summary>What went in${said ? ` (${said})` : ""}</summary></details>`;
 }
 
+// "Your details to copy" (a stopped job's card, under the line that offers the posting in the person's own browser):
+// fetched from /api/handoff only when the panel is opened, never part of the polled state, and drawn as text alone
+function handoffPanel(r) {
+  return `<details class="handoff" data-handoff="${Number(r.job_id)}"><summary>Your details to copy</summary></details>`;
+}
+async function handoffFill(panel) {
+  const body = document.createElement("div");
+  body.className = "handoff-body";
+  const add = (parent, tag, text) => {
+    const el = document.createElement(tag);
+    if (text !== undefined) el.textContent = String(text);
+    parent.appendChild(el);
+    return el;
+  };
+  let got = null;
+  try { got = await api(`/api/handoff/${panel.dataset.handoff}`); } catch (e) { got = null; }
+  if (!got || !Array.isArray(got.groups)) add(body, "p", "Couldn't load your details.");
+  else {
+    for (const g of got.groups) {
+      add(body, "h4", g.name);
+      const dl = add(body, "dl");
+      for (const row of g.rows || []) {
+        add(dl, "dt", row.label);
+        const dd = add(dl, "dd");
+        const value = add(dd, "span", row.value);
+        if (!row.value) continue;
+        const copy = add(dd, "button", "Copy");
+        copy.type = "button";
+        copy.className = "btn sm ghost";
+        copy.addEventListener("click", async () => {
+          try { await navigator.clipboard.writeText(row.value); }
+          catch (e) {
+            const range = document.createRange();
+            range.selectNodeContents(value);
+            const sel = window.getSelection();
+            sel.removeAllRanges();
+            sel.addRange(range);
+            return;
+          }
+          copy.textContent = "Copied";
+          setTimeout(() => { copy.textContent = "Copy"; }, 2000);
+        });
+      }
+    }
+    if (got.resume) add(body, "p", `Your resume: ${got.resume}`);
+  }
+  panel.querySelector(".handoff-body")?.remove();
+  panel.appendChild(body);
+}
+document.addEventListener("toggle", (e) => {
+  const panel = e.target;
+  if (panel instanceof HTMLDetailsElement && panel.dataset.handoff && panel.open) handoffFill(panel);
+}, true);
+
 const wentDrawn = new WeakMap();  // each panel, and what it was last drawn from
 // the jobs whose panel the person opened: still open once its card is drawn again (its reason changed, say)
 const wentOpen = new Set();
@@ -3408,8 +3469,10 @@ function taskCard(r, list) {
   const actions = plan.flat ? jobButtons(r, plan.flat, false, false, "") : plan.plain ? jobButtons(r, plan.plain, false, false, "")
     : `<div class="actions">${jobButtons(r, shown, false, false, plan.main)}${moreMenu(r, plan.more)}</div>`;
   // (a bot check's or CAPTCHA's card: the way out if the check keeps coming back, the posting in the person's own browser)
-  const wayOut = r.status === "needs_you" && (r.need === "bot_check" || r.need === "captcha") && webUrl(r.posting)
-    ? `<p class="small" data-own-browser>If the check keeps coming back here, apply in your own browser: ${link(r.posting, "Open the posting", "link")}</p>` : "";
+  const checked = r.status === "needs_you" && (r.need === "bot_check" || r.need === "captcha");
+  const turnedAway = r.status === "needs_you" && (r.code === "try_later" || r.code === "site_blocks");
+  const wayOut = (checked || turnedAway) && webUrl(r.posting)
+    ? `<p class="small" data-own-browser>${checked ? "If the check keeps coming back here" : "If the site keeps turning the desk away"}, apply in your own browser: ${link(r.posting, "Open the posting", "link")}</p>${handoffPanel(r)}` : "";
   const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}</div>`;
   const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}`;
   return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}">${row}${body}</div>`};

@@ -70,6 +70,7 @@ Equipment Technician · Example Bot Bot check
 Show in browser
 A bot check: solve it in the desk's browser window. The desk never does.
 If the check keeps coming back here, apply in your own browser: Open the posting
+Your details to copy
 Carry on
 More
 Equipment Technician · Example Stuck Stuck
@@ -100,6 +101,8 @@ Equipment Technician · Example Refusing Stuck
 12 min
 Details
 Example Refusing's site has refused 3 tries since HH:MM PM. It may be turning away the desk's browser. Apply on their site in your own browser, or skip this job.
+If the site keeps turning the desk away, apply in your own browser: Open the posting
+Your details to copy
 Report a problem
 Open the posting
 I submitted it myself
@@ -144,6 +147,7 @@ Equipment Technician · Example Captcha CAPTCHA
 Submit
 A CAPTCHA before Submit: tick it, then press Submit here.
 If the check keeps coming back here, apply in your own browser: Open the posting
+Your details to copy
 Show in browser
 More
 Equipment Technician · Example Not Sent Stuck
