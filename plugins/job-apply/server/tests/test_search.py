@@ -626,8 +626,9 @@ def waits_recorded(monkeypatch) -> list[float]:
 
     async def sleep(seconds, *a, **kw):
         # (the searches' clock moves by what they sleep; a Workday data centre's short pause between two requests,
-        # after it has refused one, is not a wait to try again)
-        if seconds > search_module.WORKDAY_PAUSE:
+        # after it has refused one, is not a wait to try again; nor is it one by a float's rounding, which a machine up
+        # for days gets from its large monotonic clock: 0.010000000000218279)
+        if seconds > search_module.WORKDAY_PAUSE + 1e-6:
             waits.append(seconds)
         now[0] += seconds
         await real(0)

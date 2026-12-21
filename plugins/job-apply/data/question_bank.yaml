@@ -258,7 +258,8 @@ questions:
   # The questions an hourly job's form (retail, a grocery, a restaurant, a warehouse) asks. Each matches only the plain
   # question, worded one of a few ways, and nothing before or after it (anchored at both ends: a word more, a time, a
   # place, a condition, a weight or a second question is asked); "do you" never opens one ("Do you need help to lift
-  # 50 pounds?"). A label the desk read a note out of ("(Note: up to 75 lbs occasionally)") is asked too.
+  # 50 pounds?"), except "do you have" (or "have you had") before the experience the two experience questions name.
+  # A label the desk read a note out of ("(Note: up to 75 lbs occasionally)") is asked too.
   - id: weekends
     example: "Are you available to work weekends?"
     ask: Are you available to work weekends?
@@ -318,6 +319,29 @@ questions:
     choices: ["Yes", "No"]
     plain: true
     seen: 0
+
+  - id: service_experience
+    example: "Do you have previous experience in customer service, food service, or retail?"
+    ask: "Have you worked in customer service, food service or retail before (any of the three)?"
+    # (an hourly employer's, in the live check of Dec 20 and 21; the three together, as asked: never one or two of them
+    # alone, which a Yes to any of the three would overstate; never a count of years or months, a place, a kind of
+    # store, or "if so, where"; never "customer service, food service and retail", which asks for all three)
+    match: "^\\s*(?:do\\s+you\\s+have|have\\s+you\\s+had)\\s+(?:any\\s+)?(?:previous\\s+|prior\\s+|past\\s+)?(?:work\\s+)?experience\\s+(?:in|with)\\s+customer\\s+service,?\\s+food\\s+service,?\\s+(?:or|and/or)\\s+retail\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    seen: 2
+
+  - id: warehouse_experience
+    example: "Do you have any warehouse associate experience?"
+    ask: Have you worked in a warehouse before (as a warehouse associate, picker, packer or the like)?
+    # (an hourly employer's, in the live check of Dec 20 and 21; the plain question only: never a count of years, a
+    # kind of equipment (a forklift, a pallet jack, an RF scanner), a certification, or "if so, where")
+    match: "^\\s*(?:do\\s+you\\s+have|have\\s+you\\s+had)\\s+(?:any\\s+)?(?:previous\\s+|prior\\s+|past\\s+)?(?:warehouse(?:\\s+associate)?\\s+(?:work\\s+)?experience|(?:work\\s+)?experience\\s+(?:working\\s+)?in\\s+a\\s+warehouse)\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    seen: 2
 
   - id: travel
     example: "Are you willing to travel?"
