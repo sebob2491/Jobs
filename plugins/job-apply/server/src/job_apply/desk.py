@@ -45,8 +45,9 @@ from . import (autofill, config, datapack, employers, employment, history, indee
 from . import learned as learned_buttons
 from .browser import _cookie_setting
 from .systems import SYSTEMS
-from .pipeline import (DESK_PASSWORDS, MAIL_WATCH_MAX, OFFERS_GONE, QUEUE_NO_LOCK, Applier, _may_accept_notices,
-                       _may_manage_accounts, _secret, _test_identity, password_for, placed_key, question_key)
+from .pipeline import (_KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, MAIL_WATCH_MAX, OFFERS_GONE, QUEUE_NO_LOCK,
+                       Applier, _may_accept_notices, _may_manage_accounts, _secret,
+                       _test_identity, password_for, placed_key, question_key)
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, job_board
 from .postings import FetchError, Posting, fetch_posting, finalize, parse_html
 from .recommend import (applicant_degree, days_since, not_interested_in, recommend, score_listing, target_titles,
@@ -444,6 +445,7 @@ class Desk:
             r("/api/preflight", self.preflight_view, methods=["POST"]),
             r("/api/answer", self.answer_view, methods=["POST"]),
             r("/api/job/{job_id:int}/letter", self.letter_view, methods=["GET"]),
+            r("/api/handoff/{job_id:int}", self.handoff_view, methods=["GET"]),
             r("/api/job/{job_id:int}/status", self.status_view, methods=["POST"]),
             r("/api/job/{job_id:int}/{action}", self.job_view, methods=["POST"]),
             r("/api/notes/{action}", self.notes_view, methods=["POST"]),
@@ -1030,6 +1032,20 @@ class Desk:
                 or Path(found).parent != Path(job["folder"])):
             return JSONResponse({"error": "No cover letter is in this job's folder."}, status_code=404)
         return FileResponse(found, media_type="application/pdf", headers={"Cache-Control": "no-store"})
+
+    async def handoff_view(self, request: Request) -> Response:
+        """Your details to copy (a stopped job's card, for applying in the person's own browser): the profile's own
+        details, its jobs and schools as written, and what went into this application, as rows to copy. Asked by the
+        page alone when the person opens the panel, never part of /api/state; never a password, an ID number, an
+        emailed code or a security answer."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        job_id = request.path_params["job_id"]
+        run = self.applier.runs.get(job_id) if job_id < 2 ** 63 else None
+        if run is None:
+            return JSONResponse({"error": "That job isn't one of the desk's applications."}, status_code=404)
+        prof = await asyncio.to_thread(config.Profile.load)
+        return JSONResponse(handoff_details(prof, run), headers={"Cache-Control": "no-store"})
 
     async def queue_view(self, request: Request) -> Response:
         """Pause queue / Resume queue: the job under way finishes its pass, and no other starts while paused. Clear the
@@ -3149,6 +3165,56 @@ def document_names(prof: config.Profile) -> dict[str, Any]:
     for slot in config.EXTRA_DOCUMENTS:
         names[slot] = [p.name for p in prof.document_files(slot)]
     return names
+
+
+def handoff_details(prof: config.Profile, run: Any) -> dict[str, Any]:
+    """The rows of a job card's "Your details to copy": the profile's details by the keys the boxes are filled from,
+    its jobs and schools as it writes them (a school with no degree is the school alone), and the answers that went
+    into the application, in the order they went in. Never a password, an emailed code, a PIN, a security question's
+    or an identity number's row. The resume by its file name alone."""
+    def text(key: str) -> str:
+        return str(prof.get(key) or "").strip()
+
+    you = [("Full name", prof.full_name), ("Email", text("personal.email")), ("Phone", text("personal.phone")),
+           ("Street address", text("personal.address.line1")), ("City", text("personal.address.city")),
+           ("State", text("personal.address.state")), ("Zip", text("personal.address.postal_code")),
+           ("LinkedIn", text("personal.linkedin_url"))]
+    groups: list[dict[str, Any]] = [{"name": "You", "rows": [{"label": k, "value": v} for k, v in you if v]}]
+    jobs = []
+    for e in autofill._listed(prof.get("work_history")):
+        if not isinstance(e, dict):
+            continue
+        title, company = str(e.get("title") or "").strip(), str(e.get("company") or "").strip()
+        dates = " – ".join(str(e[k]).strip() for k in ("start", "end") if str(e.get(k) or "").strip())
+        where = str(e.get("location") or "").strip()
+        label = f"{title} at {company}" if title and company else title or company
+        if label:
+            jobs.append({"label": label, "value": ", ".join(x for x in (dates, where) if x)})
+    schools = []
+    for e in autofill._listed(prof.get("education_history")):
+        if not isinstance(e, dict) or not str(e.get("school") or "").strip():
+            continue
+        degree, field = str(e.get("degree") or "").strip(), str(e.get("major") or "").strip()
+        if degree and field and field.lower() not in degree.lower():
+            degree = f"{degree}, {field}"
+        schools.append({"label": str(e["school"]).strip(), "value": degree})
+    answers = []
+    for a in ((run.went_in.public() or {}).get("answers") or []):
+        label, value = str(a.get("label") or ""), str(a.get("value") or "")
+        section = str(a.get("section") or "")
+        if not label or not value or any(_HANDOFF_NEVER.search(w) or autofill._ID_NUMBER.search(w)
+                                         for w in (label, section)):
+            continue
+        answers.append({"label": f"{section}: {label}" if section and section != a.get("page") else label,
+                        "value": value})
+    for name, rows in (("Work history", jobs), ("Education", schools), ("This application's answers", answers)):
+        if rows:
+            groups.append({"name": name, "rows": rows})
+    return {"groups": groups, "resume": document_names(prof).get("resume")}
+
+
+# What a row of "Your details to copy" is never about: a password, a PIN, an emailed or other code, a security question
+_HANDOFF_NEVER = re.compile(_KEPT_OUT.pattern + r"|" + _SECURITY_QUESTION.pattern, re.I)
 
 
 def _profile_jobs_at_once() -> Any:
