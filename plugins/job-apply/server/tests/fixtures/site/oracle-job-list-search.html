@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Search Jobs - Example Advisors Careers</title></head>
+<body>
+<!-- An Oracle Recruiting Cloud site's job search (<site>/jobs), as Edward Jones' was live (the run of Dec 21 2026):
+     filters, a resume upload "to get recommended jobs", a job alert, and a row per job. It tells the fake server it
+     was shown (/__fake/list). Made-up employer and jobs. -->
+<header>
+  <button type="button">LOGIN</button>
+  <button type="button">SIGN UP</button>
+</header>
+<main>
+  <h1>Search Jobs</h1>
+  <label for="kw">Search for Jobs</label> <input id="kw" type="text">
+  <button type="button">Search for Jobs</button>
+  <label for="loc">Filter by Locations</label> <input id="loc" type="text">
+  <label for="fn">Filter by Job Functions</label> <input id="fn" type="text">
+  <section>
+    <h2>Get recommended jobs</h2>
+    <label for="cv">Upload or drag and drop your resume here to get recommended jobs based on your skills and
+      experience.</label>
+    <input id="cv" type="file">
+    <button type="button">UPLOAD RESUME</button>
+  </section>
+  <button type="button">SAVE SEARCH AS JOB ALERT</button>
+  <ul>
+    <li><a href="/hcmUI/CandidateExperience/en/sites/CX_1/job/1002">Financial Advisor</a></li>
+    <li><a href="/hcmUI/CandidateExperience/en/sites/CX_1/job/1003">Branch Office Administrator</a></li>
+  </ul>
+</main>
+<script>
+  fetch('/__fake/list', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                         body: JSON.stringify({url: location.pathname})});
+</script>
+</body>
+</html>

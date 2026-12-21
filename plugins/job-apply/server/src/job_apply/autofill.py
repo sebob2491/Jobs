@@ -4965,6 +4965,14 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
     return _choose_from_options(field, prof, job, ans, kind, label, section, unmatched)
 
 
+# A file box for a job-matching feature, by its own label: "Upload ... your resume here to get recommended jobs",
+# "... to see job recommendations", "find jobs that match your skills", "get matched to jobs". Never its section, nor
+# "skills that match the job's requirements" (an application's: the review)
+_JOB_MATCHING = re.compile(r"\b(?:recommended jobs?|jobs? recommendations?|recommend(?:s|ed)? (?:you )?jobs?"
+                           r"|find (?:jobs?|roles?|positions?|openings?) (?:that )?(?:match|fit)"
+                           r"|get matched (?:to|with) (?:jobs?|roles?|positions?|openings?))\b")
+
+
 def _resolve_file(field: dict, prof: Profile, job: dict, file_inputs_on_page: int, label: str) -> Answer | None:
     """A file box's answer: the resume or the cover letter, the profile's transcripts, reference list or certificates
     for a box asking for those (_extra_document), or SKIP for a box that reads the resume to fill the form in (`label`:
@@ -4979,6 +4987,11 @@ def _resolve_file(field: dict, prof: Profile, job: dict, file_inputs_on_page: in
     if file_inputs_on_page > 1 and re.search(r"\b(import|autofill|auto fill|parse|populate)\b",
                                              f"{label} {norm(field.get('section'))}"):
         return Answer(SKIP, "documents.resume")
+    # A box that reads the resume to recommend jobs (Edward Jones' Oracle job list: "Upload or drag and drop your
+    # resume here to get recommended jobs based on your skills and experience", the run of Dec 21): that's a
+    # job-matching feature, not an application, so it's never given the resume, even as a page's only upload
+    if _JOB_MATCHING.search(label):
+        return Answer(SKIP, "documents.job_matching")
     # (a page's one upload, in a section for both, "Resume/CV and Cover Letter": the resume goes in it, as a
     # person would put it there: Arizona State University's Workday, the full run of Oct 12)
     # (only a section named for both alike, never one for a cover letter that mentions the resume: "Cover Letter

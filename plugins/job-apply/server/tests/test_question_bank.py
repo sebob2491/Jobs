@@ -228,7 +228,8 @@ def test_an_answer_saved_with_an_older_bank_pattern_takes_the_banks_current_one(
 
 # Package 1a: the common questions an hourly job's form asks (weekends, holidays, standing, lifting, uniform)
 
-HOURLY_IDS = ("weekends", "holidays", "stand_long", "lift_50", "uniform", "open_availability")
+HOURLY_IDS = ("weekends", "holidays", "stand_long", "lift_50", "uniform", "open_availability",
+              "service_experience", "warehouse_experience")
 # (the common questions that came with the hourly answers or after them and are `plain` as they are: a drug test is
 # one now, the owner's call of Dec 13, and the fixture's drug-test wordings with a note, a kind of test, a time or who
 # pays are still left to the person: the review of 0.4.55, whose first cut answered them)
@@ -283,6 +284,15 @@ def _resolve(label, prof, kind="radio_group", **kw):
     ("open_availability", "Do you have full availability?"), ("open_availability", "Do you have open availability?*"),
     ("open_availability", "Do you have open and flexible availability 7 days a week?"),
     ("open_availability", "Can you offer open availability Monday - Sunday?"),
+    ("service_experience", "Do you have previous experience in customer service, food service, or retail?"),
+    ("service_experience", "Do you have previous experience in customer service, food service, or retail"),
+    ("service_experience", "Do you have any prior experience in customer service, food service and/or retail?*"),
+    ("service_experience", "Have you had experience with customer service, food service or retail?"),
+    ("warehouse_experience", "Do you have any warehouse associate experience?"),
+    ("warehouse_experience", "Do you have any warehouse associate experience"),
+    ("warehouse_experience", "Do you have warehouse experience?"),
+    ("warehouse_experience", "Do you have previous warehouse work experience?*"),
+    ("warehouse_experience", "Do you have any experience working in a warehouse?"),
 ])
 def test_each_hourly_common_question_covers_its_wordings(bank_id, label):
     hits = [q["id"] for q in BANK.values() if re.search(q["match"], label, re.I)]
@@ -333,6 +343,21 @@ def test_each_hourly_common_question_covers_its_wordings(bank_id, label):
     "What is your availability?", "Do you have open availability during the holiday season?",
     "Do you have any limits on your availability?", "If hired, do you have open availability?",
     "Do you have flexible availability?", "Can you give flexible availability?",
+    # experience: one or two of the three, a count, a place, a kind of equipment, a second question, "if so"
+    "Do you have previous experience in customer service?", "Do you have experience in retail?",
+    "Do you have previous experience in customer service or retail?",
+    "Do you have previous experience in food service or retail?",
+    "How many years of experience do you have in customer service, food service, or retail?",
+    "Do you have 2 years of experience in customer service, food service, or retail?",
+    "Do you have previous experience in customer service, food service, or retail? If so, where?",
+    "Do you have previous experience in customer service, food service, retail, or hospitality?",
+    "Do you have experience in customer service, food service and retail?",
+    "Do you have experience in customer service, food service, and retail?",
+    "Do you have warehouse experience with a forklift?", "Do you have forklift experience?",
+    "Do you have 1 year of warehouse experience?", "How many years of warehouse experience do you have?",
+    "Do you have warehouse experience? If yes, please describe.", "Do you have warehouse or retail experience?",
+    "Do you have experience working in a warehouse with an RF scanner?", "Do you have warehouse management experience?",
+    "Do you have experience as a warehouse supervisor?", "Have you worked in a warehouse before?",
 ])
 def test_the_hourly_common_questions_never_take_what_isnt_theirs(label):
     taken = [q["id"] for q in BANK.values() if q["id"] in HOURLY_IDS and re.search(q["match"], label, re.I)]
@@ -937,7 +962,7 @@ def test_the_profile_answers_a_common_question_first_so_the_desk_doesnt_ask_it()
     assert "travel" not in asked  # (the profile's willing_to_travel)
     assert set(NEW_IDS) - {"travel"} <= asked, set(NEW_IDS) - asked
     bare = {q["id"] for q in af.common_questions(config.Profile({}))}
-    assert set(NEW_IDS) <= bare and len(bare) == len(BANK) == 32
+    assert set(NEW_IDS) <= bare and len(bare) == len(BANK) == 34
     assert "current_pay" not in BANK  # (a rule leaves one's current pay to the person on purpose: `other_salary`)
 
 
