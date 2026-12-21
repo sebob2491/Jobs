@@ -2,7 +2,7 @@
 # account there and the common questions answered) to the application's review page, or to its last button.
 # The desk's "Only where the desk goes all the way" switch shows these employers' openings alone.
 # Refresh it from each full nightly before a release: `uv run python scripts/nightly_summary.py --handled`.
-as_of: "2026-12-20: full run of Dec 20 (main 5265598, 0.4.77): dropped Station Casinos (flips); Oracle employers whose code request Oracle refused the check's machine (403) kept, as are Workday ones met only at a bot check or refused search"
+as_of: "2026-12-21: full run of Dec 21 (main d7f945f, 0.4.80): dropped Desert Financial, Nikon Precision, UCT (flip) and Edward Jones (its link opens its job list); bot checks and refusals kept"
 employers:
   - "Air Liquide"
   - "Air Products"
@@ -28,13 +28,11 @@ employers:
   - "Chewy"
   - "CliftonLarsonAllen (CLA)"
   - "College of Southern Nevada"
-  - "Desert Financial Credit Union"
   - "Dignity Health"
   - "Dollar Tree"
   - "Dutch Bros"
   - "Early Warning Services"
   - "Ebara Technologies"
-  - "Edward Jones"
   - "Edwards Vacuum"
   - "EMD Electronics"
   - "Entegris"
@@ -64,7 +62,6 @@ employers:
   - "Michaels"
   - "Micron"
   - "Nevada State University"
-  - "Nikon Precision"
   - "Northern Trust"
   - "Northrop Grumman"
   - "Onto Innovation"
@@ -84,7 +81,6 @@ employers:
   - "Tokyo Electron (TEL)"
   - "U-Haul"
   - "U.S. Bank"
-  - "Ultra Clean Holdings (UCT)"
   - "UNLV"
   - "USAA"
   - "Vanguard"
