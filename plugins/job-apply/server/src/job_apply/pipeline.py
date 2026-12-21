@@ -1545,6 +1545,7 @@ class Run:
     # a page that draws the old file's name again isn't deleted from again and again
     kept_replaced: set[str] = field(default_factory=set)
     opened_fresh: bool = False  # this pass opened the job in a new tab (its page the posting's own, by its address)
+    listed_at: str = ""  # the list of jobs the job's link opened, stopped on (_opened_on_a_list), its address bare
     account_in: bool = False  # an account made for this job, and signed in to (Run.account_made said)
     # reloaded once for a step still loading after its wait (Workday's placeholders, run 57)
     load_reloaded: bool = False
@@ -5385,6 +5386,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 return
             if then is _Then.AGAIN:
                 continue
+            if await self._opened_on_a_list(run, ps, lap) is _Then.STOP:
+                return
             if lap.kind == "form":
                 then = await self._form_lap(run, ps, lap)
                 if then is _Then.STOP:
@@ -6387,6 +6390,42 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         page = _bare(str(data.get("url") or "")).rstrip("/").lower()
         return bool(page) and any(page == _bare(str(u)).rstrip("/").lower()
                                   for u in (job.get("url"), job.get("apply_url")) if u)
+
+    async def _opened_on_a_list(self, run: Run, ps: _Pass, lap: _Lap) -> _Then:
+        """The job's link, opened afresh and nothing done since, landed on the site's list of jobs (_job_list) where
+        the job's own link (and its apply link) isn't one (Edward Jones' posting, its Oracle job search, the run of Dec
+        21: the job had likely closed). Its search, filters and "recommended jobs" upload aren't the application, nor
+        is an Apply there this job's: said for what it is, not filled nor as a step button not found; and said again
+        on the person's Carry on from that same list. A notice there that the job closed is said as that (_no_way_on).
+        Never a page that names a job (a job's key in its query, whatever its value; a job in its fragment; the job's
+        title as its heading or title: Jobvite's ?jvi=, LinkedIn's ?currentJobId=, a #/job/123: the review). ON for
+        any other page."""
+        data = lap.data
+        url = str(data.get("url") or "")
+        again = bool(run.listed_at) and _bare(url) == run.listed_at
+        fresh = (run.opened_fresh and not ps.pressed and not ps.sign_ins and not ps.agreed and not ps.dismissed
+                 and not run.seen_form and not run.pressed_before and not run.hands_on and not run.accounts_tried
+                 and not run.account_made and not run.resetting and not run.reset_from)
+        if not (fresh or again) or not _job_list(url) or self._posting_address(run, data) \
+                or _closed_notice(data, lap.text):
+            return _Then.ON
+        parts = urlparse(url)
+        title = norm(run.title)
+        if (any(_ONE_JOB_KEY.fullmatch(k) or re.fullmatch(r"p|current_?job_?id", k, re.I)
+                for k, _v in parse_qsl(parts.query)) or re.search(r"job", parts.fragment, re.I)
+                or (title and any(norm(str(h)) == title or norm(str(h)).startswith(title + " ")
+                                  for h in [*(data.get("headings") or []), data.get("title") or ""]))):
+            return _Then.ON
+        job = self.srv.tracker().get(run.job_id, with_description=False) or {}
+        links = [str(u) for u in (job.get("url"), job.get("apply_url")) if u]
+        if not links or any(_job_list(u) for u in links):
+            return _Then.ON
+        run.listed_at = _bare(url)
+        await self._bring_forward(run)
+        self._pause(run, "stuck", f"This job's link opened {_whose(run, data)} list of jobs, not its application: "
+                    "the job may have closed. If it's still there, find it in the desk's browser window and open its "
+                    "application, then press Carry on; or skip the job.", code="no_way_in")
+        return _Then.STOP
 
     async def _no_way_on(self, run: Run, ps: _Pass, data: dict[str, Any], text: str, *, blank: bool,
                          drawn: tuple[Any, ...], reloadable: bool,

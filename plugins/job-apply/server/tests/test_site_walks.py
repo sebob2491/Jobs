@@ -22,7 +22,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 import pytest
 from conftest import browser_available, run
@@ -385,6 +385,71 @@ def test_a_closed_postings_apply_to_the_list_of_jobs_is_skipped_as_closed(srv, f
     r = run(go())
     assert r.code != "no_way_in" and "no longer available" in r.reason, (r.status, r.need, r.reason, r.log)
     assert not any("went back to the posting" in line for line in r.log), r.log
+
+
+def test_a_postings_link_that_opens_the_list_of_jobs_is_said_so(srv, fake_ats, job_apply_home):
+    """Edward Jones (the run of Dec 21): its posting's link went on to its Oracle site's job search (the job had likely
+    closed). The desk put the resume into the search's "get recommended jobs" upload and then said it couldn't find
+    the button that moves the application on. Nothing is uploaded there, and the stop says what happened: the job's
+    link opened the site's list of jobs, not its application."""
+    posting = "https://careers.example.com"
+    job = srv.add_job(url=posting + "/job/1001/registered-branch-associate/", title="Registered Branch Associate",
+                      company="Example Advisors")["job"]
+    applier = Desk(srv).applier
+
+    async def go():
+        await fake_ats.serve(srv, posting, [(r"/job/1001/registered-branch-associate/", "oracle-posting-to-list.html")])
+        await fake_ats.serve(srv, ORACLE, [(re.escape("/hcmUI/CandidateExperience/en/sites/CX_1/jobs"),
+                                            "oracle-job-list-search.html")])
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until_stopped(r)
+            first = (r.status, r.need, r.code, r.reason)
+            r = applier.resume(job["id"])
+            await until_stopped(r)
+            return first, r
+        finally:
+            await applier.stop()
+
+    first, r = run(go())
+    for stop in (first, (r.status, r.need, r.code, r.reason)):
+        assert (stop[0], stop[1], stop[2]) == ("needs_you", "stuck", "no_way_in"), stop
+        assert "list of jobs" in stop[3] and "may have closed" in stop[3] and "Carry on" in stop[3], stop[3]
+    # (the person's Carry on with the tab still on that list: said again, never filled as a form)
+    assert not any(w in line.lower() for line in r.log for w in ("upload", "resume", "typed", "filled")), r.log
+    no_submit(fake_ats, srv, r)
+
+
+@pytest.mark.parametrize("to", ["/hcmUI/CandidateExperience/en/sites/CX_1/jobs?jvi=oVwKfwAB,Job",
+                                "/hcmUI/CandidateExperience/en/sites/CX_1/jobs?currentJobId=1001",
+                                "/hcmUI/CandidateExperience/en/sites/CX_1/jobs#/job/1001",
+                                "/careers"])
+def test_a_postings_link_to_a_page_that_names_the_job_isnt_said_to_open_a_list(srv, fake_ats, job_apply_home, to):
+    """The review of the Edward Jones fix: an address shaped like a list of jobs that names the job (Jobvite's ?jvi=,
+    whose ids needn't hold a digit; LinkedIn's ?currentJobId=; a #/job/ route) or a page headed with the job's title
+    (an employer's /careers showing its job system's embed) is the job's page, never said to be a list."""
+    posting = "https://careers.example.com"
+    target = ORACLE + to if to.startswith("/hcmUI") else posting + to
+    job = srv.add_job(url=posting + "/job/1001/registered-branch-associate/?to=" + quote(target, safe=""),
+                      title="Registered Branch Associate", company="Example Advisors")["job"]
+    applier = Desk(srv).applier
+
+    async def go():
+        await fake_ats.serve(srv, posting, [(r"/job/1001/registered-branch-associate/", "oracle-posting-to-list.html"),
+                                            (r"/careers", "careers-embed-posting.html")])
+        await fake_ats.serve(srv, ORACLE, [(re.escape("/hcmUI/CandidateExperience/en/sites/CX_1/jobs"),
+                                            "oracle-job-list-search.html")])
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until_stopped(r)
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert r.code != "no_way_in" and "list of jobs" not in (r.reason or ""), (r.status, r.reason, r.log)
 
 
 # ---------------------------------------------------------------------------------------- iCIMS

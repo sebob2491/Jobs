@@ -674,6 +674,28 @@ def test_a_box_that_imports_the_resume_is_left_beside_the_one_that_attaches_it()
     assert [f["id"] for f in alone["to_fill"]] == ["1"]
 
 
+def test_a_box_that_reads_the_resume_to_recommend_jobs_is_never_given_it(job_apply_home):
+    """Edward Jones (the run of Dec 21): its posting opened Oracle's job list, whose one upload is "Upload or drag and
+    drop your resume here to get recommended jobs based on your skills and experience". As a page's only file box it
+    got the resume: that sends it to a job-matching feature, not to an application. A box for job recommendations or
+    matching is left alone (never asked either), whatever else is on the page; a resume box is still a resume box."""
+    for label in ("Upload or drag and drop your resume here to get recommended jobs based on your skills and "
+                  "experience.", "Upload your resume to see job recommendations",
+                  "Drop your resume to find jobs that match your skills", "Get matched to jobs with your resume"):
+        plan = plan_autofill([{"id": "1", "kind": "file", "label": label}], prof())
+        assert plan["to_fill"] == [] and plan["needs_input"] == [], label
+        fields = [{"id": "1", "kind": "file", "label": label}, {"id": "2", "kind": "file", "label": "Upload Resume"}]
+        assert [f["id"] for f in plan_autofill(fields, prof())["to_fill"]] == ["2"], label
+    # (an application's own resume box, whatever its words or section say of matching)
+    for label in ("Resume", "Upload Resume", "Attach your resume (PDF or Word)", "Resume/CV",
+                  "Resume (we'll also use it to match you with jobs)",
+                  "Attach a resume that shows how your skills match the job's requirements"):
+        assert [f["id"] for f in plan_autofill([{"id": "1", "kind": "file", "label": label}], prof())["to_fill"]] \
+            == ["1"], label
+    box = {"id": "1", "kind": "file", "label": "Upload Resume", "section": "Get recommended jobs"}
+    assert [f["id"] for f in plan_autofill([box], prof())["to_fill"]] == ["1"]  # (its section isn't its label)
+
+
 def test_a_file_kept_from_before_gives_way_only_to_one_tailored_for_the_job(tmp_path):
     """NXP's Workday (the weekly probe, Oct 2026): an account's last resume kept in My Experience's "Resume/CV" upload
     was read as the box's value, so it was left there and the employer got the old resume, not the one tailored for
