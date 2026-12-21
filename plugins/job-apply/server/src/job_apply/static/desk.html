@@ -3471,8 +3471,12 @@ function taskCard(r, list) {
   // (a bot check's or CAPTCHA's card: the way out if the check keeps coming back, the posting in the person's own browser)
   const checked = r.status === "needs_you" && (r.need === "bot_check" || r.need === "captcha");
   const turnedAway = r.status === "needs_you" && (r.code === "try_later" || r.code === "site_blocks");
+  // (a card the site turned away already has Open the posting among its buttons, OWN_BROWSER's: its line names that
+  // button rather than drawing a second link)
+  const ownLine = checked ? `If the check keeps coming back here, apply in your own browser: ${link(r.posting, "Open the posting", "link")}`
+    : "If the site keeps turning the desk away, apply in your own browser with Open the posting: your details are below to copy.";
   const wayOut = (checked || turnedAway) && webUrl(r.posting)
-    ? `<p class="small" data-own-browser>${checked ? "If the check keeps coming back here" : "If the site keeps turning the desk away"}, apply in your own browser: ${link(r.posting, "Open the posting", "link")}</p>${handoffPanel(r)}` : "";
+    ? `<p class="small" data-own-browser>${ownLine}</p>${handoffPanel(r)}` : "";
   const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}</div>`;
   const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}`;
   return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}">${row}${body}</div>`};
