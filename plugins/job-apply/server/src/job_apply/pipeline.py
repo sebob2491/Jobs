@@ -1510,9 +1510,9 @@ class Run:
     submit: bool = False  # submit once the review page is reached
     usual_resume: bool = False  # the person chose to go ahead without a tailored resume
     once: dict[str, Any] = field(default_factory=dict)  # answers for this application only, by question
-    # the posting whose way in the desk pressed (its address), and the boxes it had then, by their labels: a box drawn
-    # since is the application's (_drawn_by_apply)
-    before_apply: tuple[str, Counter[str]] | None = None
+    # the posting whose way in the desk pressed (its address), and the boxes and the ways on (a Next) it had then, by
+    # their words: a box drawn since, with a way on of its own, is the application's (_drawn_by_apply)
+    before_apply: tuple[str, Counter[str], Counter[str]] | None = None
     seen_form: bool = False  # got into the application itself (so a page with only Submit is its review page)
     cookies_asked: set[str] = field(default_factory=set)  # sites paused on once for a cookie banner
     resetting: bool = False  # asked the site for a password reset (settings.manage_accounts): its link is awaited
@@ -5341,8 +5341,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 return
             actions = data.get("actions") or []
             entry_here = any(_way_in(final_text(a["text"])) and not a.get("disabled") for a in actions)
-            # (a link that only scrolls to a form on this page is no way in: pick_next never presses it)
-            goes_in = any(_way_in(final_text(a["text"])) and not a.get("disabled") and not a.get("same_page")
+            # (a link that only scrolls to a form of this page says that form is the application: pick_next never
+            # presses it)
+            goes_in = any(_way_in(final_text(a["text"])) and not a.get("disabled") and not a.get("to_form")
                           for a in actions)
             if kind == "form" and goes_in and not _application_like(data) and not _apply_is_the_boxes(data) \
                     and not _drawn_by_apply(run, data):
@@ -6351,8 +6352,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         ps.entry_from = ((str(lap.data.get("url") or ""), lap.action["text"].strip())
                          if lap.kind == "page" and _ENTRY.match(final_text(lap.action["text"])) else None)
         if ps.entry_from and (run.before_apply is None or run.before_apply[0] != _bare(ps.entry_from[0])):
-            run.before_apply = _bare(ps.entry_from[0]), _own_boxes(lap.data)  # (its first press: later ones may be on
-            # the same posting with the application's step drawn on it)
+            # (its first press: later ones may be on the same posting with the application's step drawn on it)
+            run.before_apply = _as_it_was(lap.data)
         if _DRAFT_ENTRY.match(final_text(lap.action["text"])) and lap.kind == "page" and not run.draft:
             # an application the site kept from an earlier visit (a draft), with the answers it was given then:
             # the profile's may have changed since (issue #112, note 38: the work descriptions), so its boxes are
@@ -8808,23 +8809,48 @@ def _application_like(data: dict[str, Any]) -> bool:
     return len(fields) >= 3 or sum(bool(_APPLICATION_FIELD.search(f.get("label") or "")) for f in fields) >= 1
 
 
-def _own_boxes(data: dict[str, Any]) -> Counter[str]:
-    """The page's own boxes, how many by each label: never a sign-up's beside a posting (the form reader's aside), nor
-    the posting page's own ("Save Job", a chatbot's box)."""
-    return Counter(norm(clean_label(f.get("label") or "")) for f in data.get("fields") or []
-                   if not f.get("aside") and not f.get("disabled")
-                   and not _PAGE_WIDGET.search(clean_label(f.get("label") or "")))
+def _own_boxes(data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """The page's own boxes, each with its label: never a sign-up's beside a posting (the form reader's aside), nor the
+    posting page's own ("Save Job", a chatbot's box)."""
+    return [(norm(clean_label(f.get("label") or "")), f) for f in data.get("fields") or []
+            if not f.get("aside") and not f.get("disabled")
+            and not _PAGE_WIDGET.search(clean_label(f.get("label") or ""))]
+
+
+def _ways_on(data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """The page's ways on (Next, Continue, Start), each with its words, greyed or not: never a send, a progress bar's
+    own entry, nor a button of the site's navigation or its cookie banner."""
+    return [(norm(final_text(a["text"])), a) for a in data.get("actions") or []
+            if _STEP.match(final_text(a["text"]))
+            and not any(a.get(k) for k in ("is_submit", "step_tab", "site_nav", "cookie"))]
+
+
+def _as_it_was(data: dict[str, Any]) -> tuple[str, Counter[str], Counter[str]]:
+    """What Run.before_apply keeps of a posting: its address, its own boxes and its ways on, by their words."""
+    return (_bare(str(data.get("url") or "")), Counter(words for words, _ in _own_boxes(data)),
+            Counter(words for words, _ in _ways_on(data)))
 
 
 def _drawn_by_apply(run: Run, data: dict[str, Any]) -> bool:
-    """Has this posting a box it didn't have when the desk pressed its way in (Oracle's email page, drawn under its
-    Apply Now a moment after: issue #112, note 33)? The application's first step then, whatever the box is called and
-    its button says; never a job alerts box, a search or a friend's email, which were there before. On the posting's
-    own site only: another site's page with an Apply on it is a posting of its own."""
+    """Has this posting drawn the application's first step since the desk pressed its way in (Oracle's email page, drawn
+    under its Apply Now a moment after: issue #112, note 33)? A box it didn't have then, whatever it's called, and with
+    it, in the same form (or both in none), a way on it didn't have (a Next, a Continue). Never a box alone: a posting
+    draws its own late too (a job alerts box, a search, "Was this page helpful?" with a Submit), maybe beside a
+    carousel's Next that was there before. And only on that posting's own page, or one below it (Oracle's
+    <job>/apply/email): another page with an Apply on it is a posting of its own (the review of 0.4.81, Dec 23)."""
     if run.before_apply is None:
         return False
-    at, had = run.before_apply
-    return urlparse(at).hostname == urlparse(str(data.get("url") or "")).hostname and bool(_own_boxes(data) - had)
+    at, boxes, ways = run.before_apply
+    here = _bare(str(data.get("url") or ""))
+    if here != at and not here.startswith(at.rstrip("/") + "/"):
+        return False
+
+    def drawn(items: list[tuple[str, dict[str, Any]]], had: Counter[str]) -> set[tuple[str, Any]]:
+        """Where (the frame and the form) the page has more of something than it had."""
+        now = Counter(words for words, _ in items)
+        return {(_frame_of(i), i.get("form")) for words, i in items if now[words] > had[words]}
+
+    return bool(drawn(_own_boxes(data), boxes) & drawn(_ways_on(data), ways))
 
 
 def _apply_is_the_boxes(data: dict[str, Any]) -> bool:

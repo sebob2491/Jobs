@@ -6,8 +6,9 @@
 <!-- A posting whose Apply Now draws its application in the page (made up: the shapes the review of the job alerts fix
      tried, Dec 23, 2026). ?case=<name> puts one more thing on it (`extra`: a sign-up, a search, a friend's email, beside
      a carousel with a Next of its own), or draws the application's first step, one email box, under the posting with its
-     Apply Now still on show (`step`), or makes the way in another shape (`way`). Every press and what is sent is kept in
-     sessionStorage.log. -->
+     Apply Now still on show (`step`), or makes the way in another shape (`way`), or draws a box of the posting's own at
+     the first press of Apply Now, which the application answers only the second time (`late`). Every press and what is
+     sent is kept in sessionStorage.log. -->
 <script>
   const note = (w) => { sessionStorage.log = (sessionStorage.log || '') + w + '; '; };
   document.addEventListener('submit', (e) => { e.preventDefault(); note('sent ' + (e.target.id || 'a form')); if (e.target.id === 'way') open_(); });
@@ -50,17 +51,27 @@
     'step-same-name': ['Next', false, '', '<div><h3>Similar jobs in your inbox</h3><label for="oe">Email address</label>'
                        + '<input id="oe" type="email">' + sign('Subscribe') + '</div>'],
   };
+  const late = {  // (what the posting has from the start, and what it draws at the first press)
+    'late-feedback': ['', '<form id="helpful"><p>Was this page helpful?</p><label for="ea">Your feedback</label><input id="ea">'
+                      + '<button type="submit">Submit</button></form>'],
+    'late-alerts': [carousel, '<div><h3>Similar jobs in your inbox</h3>' + box('Email') + sign('Subscribe') + '</div>'],
+    'late-both': ['', '<form id="pool"><h3>Be the first to know</h3>' + box('Email') + sign('Sign me up') + '</form>' + carousel],
+  };
   const way = {
     'tick': '<form id="way"><label><input type="checkbox" id="c"> I have read the privacy notice</label><button type="submit">Apply Now</button></form>',
     'list': '<form id="way"><label for="s">Location</label><select id="s"><option>Chandler</option><option>Tempe</option></select>'
       + '<button type="submit">Apply Now</button></form>',
     'scroll': '<a href="#start">Apply Now</a>',
+    'scroll-words': '<a href="#how">Apply Now</a>',
   };
   const asked = new URLSearchParams(location.search).get('case') || '';
   if (extra[asked]) $('extra').innerHTML = extra[asked];
   if (way[asked]) $('way0').innerHTML = way[asked];
   if (asked === 'scroll') $('extra').innerHTML = '<form id="start"><h2>Apply for this job</h2><label for="n">Your name</label><input id="n"> '
     + '<label for="e">Email address</label><input id="e" type="email"><button type="submit">Submit</button></form>';
+  if (asked === 'scroll-words') $('extra').innerHTML = '<div id="how"><h2>How to apply</h2><p>Bring your resume to the front '
+    + 'office, Monday to Friday.</p></div><form id="loop"><h3>Stay in the loop</h3>' + box('Email') + '<button type="submit">Submit</button></form>';
+  if (late[asked]) $('extra').innerHTML = late[asked][0];
   const first = step[asked];
   if (first) {
     $('step').innerHTML = '<h2>Start your application</h2>' + box('Email address') + `<button type="button" id="go">${first[0]}</button>`;
@@ -70,7 +81,13 @@
     $('step').addEventListener('input', () => { $('go').disabled = !$('step').querySelector('input').value; });
     $('go').addEventListener('click', () => { if ($('step').querySelector('input').value) open_(); });
   }
-  if ($('ap')) $('ap').addEventListener('click', () => { note('apply'); if (first) $('step').hidden = false; else open_(); });
+  let presses = 0;
+  if ($('ap')) $('ap').addEventListener('click', () => {
+    note('apply');
+    if (first) $('step').hidden = false;
+    else if (late[asked] && !presses++) $('extra').innerHTML = late[asked][1] + late[asked][0];
+    else open_();
+  });
 </script>
 </body>
 </html>
