@@ -495,6 +495,69 @@ def test_a_radio_group_beside_words_that_are_no_question_stays_optional(srv):
     assert run(go())["required"] is False
 
 
+def _profile_form(*labels, heading="Create your profile", kind="text"):
+    return {"headings": ["Profile Bootstrapping", heading], "fields": [
+        {"id": str(n), "kind": kind, "label": label} for n, label in enumerate(labels)]}
+
+
+def test_only_a_create_your_profile_of_name_phone_and_place_boxes_is_that_step():
+    """Northrop's dialog (live check, Dec 23): its heading, and only contact and place boxes. A resume, a question, a
+    password or another heading is another page."""
+    boxes = ("First Name", "Last Name", "Country code", "Phone number", "Location")
+    assert pipeline._profile_dialog(_profile_form(*boxes))
+    assert pipeline._profile_dialog(_profile_form("First Name *", "Middle Name", "Email Address", "City", "Zip Code"))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, heading="Review your application"))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, "Resume"))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, "Why do you want to work here?"))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, "Choose Password"))
+    assert not pipeline._profile_dialog({"headings": ["Create your profile"], "fields": []})
+
+
+@pytest.mark.parametrize("auto", [False, True])
+def test_a_create_your_profile_dialog_is_never_called_ready_nor_sent(srv, monkeypatch, auto):
+    """The dialog makes a profile on the site and sends no application: the desk stops there for the person, with
+    Submit for me on too, and puts the profile's name over the site's own "1729" in its last name box."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    job = srv.add_job(url=fixture_url("site/eightfold-create-profile.html"), title="Technician",
+                      company="Example Aerospace")["job"]
+    applier = Applier(srv)
+    applier.auto_submit = auto
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"], submit=auto)
+            await until(lambda: r.status in ("needs_you", "ready", "submitted"), about=state(r))
+            return r, await r.page.evaluate("() => [sessionStorage.submitted || null, ln.value, fn.value]")
+        finally:
+            await applier.stop()
+
+    r, (submitted, last, first) = run(go())
+    assert (r.status, r.code, submitted) == ("needs_you", "profile_dialog", None), (r.code, r.reason, r.log)
+    assert (first, last) == ("Sam", "Rivera"), r.log
+    assert "no application" in r.reason and "Carry on" in r.reason, r.reason
+
+
+def test_a_create_your_profile_with_a_resume_box_is_the_application_as_before(srv, monkeypatch):
+    """Its heading alone isn't enough: with a resume box it is filled and reaches review, its last name as it was."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    job = srv.add_job(url=fixture_url("site/eightfold-create-profile.html") + "?resume", title="Technician",
+                      company="Example Aerospace")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status in ("needs_you", "ready"), about=state(r))
+            return r, await r.page.evaluate("() => ln.value")
+        finally:
+            await applier.stop()
+
+    r, last = run(go())
+    assert (r.status, last) == ("ready", "1729"), (r.code, r.reason, r.log)
+
+
 def test_one_button_apply_walks_the_whole_flow(srv, monkeypatch):
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     job = srv.add_job(url=fixture_url("site/posting.html"), title="Field Service Engineer",

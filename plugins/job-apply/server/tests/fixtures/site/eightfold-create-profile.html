@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Careers</title></head>
+<body>
+<!-- like Northrop Grumman's Eightfold "Create your profile" (live check, Dec 23): name, phone and place boxes and a
+     Submit that makes a profile and sends no application; its last name box filled by the site with "1729".
+     ?resume: a resume box too, so it is an application like any other. -->
+<h2>Profile Bootstrapping</h2>
+<form id="f" novalidate>
+  <h3>Create your profile</h3>
+  <label for="fn">First Name</label><input id="fn" required>
+  <label for="ln">Last Name</label><input id="ln" required value="1729">
+  <label for="cc">Country code</label><select id="cc" required><option>United States (+1)</option></select>
+  <label for="ph">Phone number</label><input id="ph" required>
+  <label for="loc">Location</label><input id="loc">
+  <button type="submit">Submit</button>
+</form>
+<script>
+  if (location.search.includes('resume')) {
+    document.querySelector('button').insertAdjacentHTML('beforebegin',
+      '<label for="cv">Resume</label><input id="cv" type="file">');
+  }
+  document.getElementById('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    sessionStorage.submitted = 'yes';
+    document.body.innerHTML = '<h1>Thank you for applying!</h1>';
+  });
+</script>
+</body>
+</html>

@@ -1210,7 +1210,7 @@ STOP_CODES = frozenset({
     "site_blocks", "try_later", "posting_closed", "application_ended",
     # the person's by the rules
     "bot_check", "captcha", "cookie_banner", "notice_theirs", "agreement_theirs", "sends_first", "practice_stop",
-    "assessment", "screening", "maybe_duplicate", "tailor", "cover_letter",
+    "profile_dialog", "assessment", "screening", "maybe_duplicate", "tailor", "cover_letter",
     # accounts, sign-ins and emails: the person's steps, then the desk's own that didn't work
     "account_theirs", "account_form_filled", "account_captcha", "security_questions", "email_code",
     "verify_pending", "account_form_more", "account_step_failed", "sign_in_refused", "reset_failed",
@@ -1517,6 +1517,7 @@ class Run:
     # the posting whose way in the desk pressed (its address), and the boxes and the ways on (a Next) it had then, by
     # their words: a box drawn since, with a way on of its own, is the application's (_drawn_by_apply)
     before_apply: tuple[str, Counter[str], Counter[str]] | None = None
+    profile_name_redone: bool = False  # a "Create your profile" name box put right once (_profile_dialog_pause)
     seen_form: bool = False  # got into the application itself (so a page with only Submit is its review page)
     cookies_asked: set[str] = field(default_factory=set)  # sites paused on once for a cookie banner
     resetting: bool = False  # asked the site for a password reset (settings.manage_accounts): its link is awaited
@@ -7755,6 +7756,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         if run.status in ("skipped", "submitted"):
             return
         _note_shape(run, data)
+        if _profile_dialog(data) and not PRESS_PROFILE_DIALOG:
+            await self._profile_dialog_pause(run, data)
+            return
         try:  # Indeed's form inside an employer's page is Indeed's
             ats = await srv.browser.human_submit_ats(run.page) or detect_ats(data["url"])
         except Exception:
@@ -7856,6 +7860,29 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         self._log(run, "checked the review page: no required box is left empty, and it shows no error")
         self._log(run, "reached the review page")
 
+    async def _profile_dialog_pause(self, run: Run, data: dict[str, Any]) -> None:
+        """A "Create your profile" step (_profile_dialog, Northrop Grumman's Eightfold): its Submit makes a profile on the
+        site and sends no application, so it is no review page and the desk doesn't press it (PRESS_PROFILE_DIALOG, the
+        owner's to say). A name box the site filled with something that isn't the profile's name (Northrop's last name,
+        "1729", live check of Dec 23) is filled with the profile's, once a job and never after the person has had the
+        page; then it's left to them."""
+        if not run.profile_name_redone and not run.hands_on:
+            run.profile_name_redone = True
+            wrong = [str(f["id"]) for f in data.get("fields") or [] if _PROFILE_NAME_BOX.match(_box_name(f))
+                     and not is_empty_value(f.get("value"))]
+            if wrong:
+                redone = (await self._profile_fill(run, redo=wrong)).get("filled") or []
+                run.did("", redone, data)
+                _went_in(run, redone, data)
+                if redone:
+                    self._log(run, f"put your name in the box(es) the site had filled with something else "
+                              f"({len(redone)})")
+                    data, _ = await self._look(text=False)
+        await self._bring_forward(run)
+        self._pause(run, "stuck", f"{_cap(_site(run, data))} asks you to create a profile first. Check it in the desk's "
+                    "browser window and press its Submit: that makes a profile on the site and sends no application. "
+                    "Then press Carry on here, and the desk goes on with your application.", code="profile_dialog")
+
     def _unready(self, run: Run, data: dict[str, Any], changed: list[str] | None = None) -> bool:
         """The check before a job is called filled, on its review page (or a one-page form at its Submit): the page as
         read, every frame the form is in, for required boxes still empty (_left_empty) and for what the page itself
@@ -7924,8 +7951,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             self._log(run, run.reason)
             return
         srv.browser.current_job_id = run.job_id
+        shown = await srv.inspect_form(include_dropdown_options=False)
+        if _profile_dialog(shown) and not PRESS_PROFILE_DIALOG:  # (no application to send there: never pressed)
+            return await self._profile_dialog_pause(run, shown)
         if not by_person:
-            data = await srv.inspect_form(include_dropdown_options=False)
+            data = shown
             empty = [f.get("label") or "a field" for f in _left_empty(data)]
             if empty:
                 return self._pause(run, "stuck",
@@ -8224,6 +8254,34 @@ def _notice(data: dict[str, Any]) -> dict[str, Any] | None:
                             for t in texts)):
             return d
     return None
+
+
+# A step that makes a profile on the site before the application (Northrop Grumman's Eightfold, "Create your profile",
+# live check of Dec 23): its heading, and only name, email, phone and place boxes. Whether the desk may press its Submit
+# (it makes a profile and sends no application) is the owner's to say: off, and nothing presses it.
+PRESS_PROFILE_DIALOG = False
+_PROFILE_HEADING = re.compile(r"^create your profile$", re.I)
+_PROFILE_NAME_BOX = re.compile(r"^(?:legal )?(?:first|middle|last) name$")
+_PROFILE_BOX = re.compile(r"^(?:(?:legal )?(?:first|middle|last|full) name|name|e ?mail(?: address)?|"
+                          r"(?:primary |mobile |home |cell )?(?:phone|telephone)(?: number)?|(?:phone )?country code|"
+                          r"country(?: region)?|location|city(?: town)?|state(?: province)?|province|"
+                          r"zip(?: postal)?(?: code)?|postal code)$")
+
+
+def _box_name(field: dict[str, Any]) -> str:
+    """A box's label as the profile step's boxes are told apart: its words alone, no star."""
+    return norm(clean_label(field.get("label") or ""))
+
+
+def _profile_dialog(data: dict[str, Any]) -> bool:
+    """Is this the step that makes a profile on the site ("Create your profile"), holding only name, email, phone and
+    place boxes? A resume box, a question or a password makes it another page."""
+    heads = [str(h).strip() for h in [*(data.get("headings") or []),
+                                      *(d.get("heading") or "" for d in data.get("dialogs") or [])]]
+    fields = data.get("fields") or []
+    return bool(fields) and any(_PROFILE_HEADING.match(h) for h in heads) and all(
+        f.get("kind") not in ("file", "password", "checkbox", "textarea", "radio_group", "checkbox_group")
+        and _PROFILE_BOX.match(_box_name(f)) for f in fields)
 
 
 def _profile_start(notice: dict[str, Any]) -> dict[str, Any] | None:
