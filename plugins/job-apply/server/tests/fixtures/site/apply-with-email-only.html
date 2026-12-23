@@ -1,0 +1,18 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Warehouse Associate | Careers</title></head>
+<body>
+<!-- A posting whose one box is an email with an "Apply" of its own that sends it (made up). ?address: the box says "Email
+     address". -->
+<h1>Warehouse Associate</h1>
+<p>Load, unload and sort freight on the night shift.</p>
+<form id="start">
+  <label for="em" id="lab">Email</label><input id="em" type="email" required>
+  <button type="submit">Apply</button>
+</form>
+<script>
+  if (new URLSearchParams(location.search).has('address')) document.getElementById('lab').textContent = 'Email address';
+  document.getElementById('start').addEventListener('submit', (e) => { e.preventDefault(); sessionStorage.setItem('sent', '1'); });
+</script>
+</body>
+</html>
