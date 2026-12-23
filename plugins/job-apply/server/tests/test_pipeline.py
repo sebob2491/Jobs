@@ -232,12 +232,13 @@ def test_an_email_address_box_alone_is_not_an_applications(label, application):
     assert pipeline._application_like(page) is application
 
 
-def _on_a_posting_with(srv, monkeypatch, case):
-    """The desk's pass over site/posting-other-boxes.html?case=<case>: the run, and the presses the page kept."""
+def _on_a_posting_with(srv, monkeypatch, case, base=None):
+    """The desk's pass over site/posting-other-boxes.html?case=<case> (at `base`, or as a file): the run, and the
+    presses the page kept, with what its own box holds."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
-    job = srv.add_job(url=fixture_url("site/posting-other-boxes.html") + f"?case={case}", title="Mechanic",
-                      company="Example Depot")["job"]
+    page = f"{base}site/posting-other-boxes.html" if base else fixture_url("site/posting-other-boxes.html")
+    job = srv.add_job(url=f"{page}?case={case}", title="Mechanic", company="Example Depot")["job"]
     applier = Applier(srv)
 
     async def go():
@@ -263,12 +264,13 @@ def test_a_postings_other_boxes_are_never_its_application(srv, monkeypatch, case
     assert log == "apply; ", (log, r.log)
 
 
-@pytest.mark.parametrize("case", ["late-feedback", "late-alerts", "late-both"])
+@pytest.mark.parametrize("case", ["late-feedback", "late-alerts", "late-both", "late-continue"])
 def test_a_box_the_posting_draws_late_is_not_the_applications_step(srv, monkeypatch, case):
-    """The second look at the job alerts fix (Dec 23): a posting that draws a box of its own just after the desk's
-    press of Apply Now ("Was this page helpful?" with a Submit, or a sign-up beside a carousel's Next, there before or
-    drawn with it) was taken for the application's first step: ready with nothing filled in, and with "Submit for me"
-    on, that Submit pressed. The desk goes in again through Apply Now, and puts and presses nothing there."""
+    """The second and third looks at the job alerts fix (Dec 23): a posting that draws a box of its own just after the
+    desk's press of Apply Now ("Was this page helpful?" with a Submit, a sign-up beside a carousel's Next, there before
+    or drawn with it, or "Not ready to apply? Leave your email" with a Continue) was taken for the application's first
+    step: ready with nothing filled in, and with "Submit for me" on, that Submit pressed; or signed up, whatever the
+    switch said. The desk goes in again through Apply Now, and puts and presses nothing there."""
     r, (log, typed) = _on_a_posting_with(srv, monkeypatch, case)
     assert (r.status, typed) == ("ready", ""), (r.code, r.reason, typed, r.log)
     assert log == "apply; apply; ", (log, r.log)
@@ -302,22 +304,43 @@ def test_a_second_postings_own_boxes_are_not_the_applications_step(srv, monkeypa
     assert (r.status, typed, log) == ("ready", "", "apply; "), (r.code, r.reason, typed, log, r.log)
 
 
-def test_an_apply_that_scrolls_to_words_leaves_a_sign_up_alone(srv, monkeypatch):
-    """A posting whose only Apply Now scrolls to "How to apply" (in person), with a "Stay in the loop" box below: no
-    application is on the page, so the desk stops for the person, types nothing and never says it's ready (the same
-    second look: it said so, and with "Submit for me" on it sent the sign-up)."""
-    r, (log, typed) = _on_a_posting_with(srv, monkeypatch, "scroll-words")
+@pytest.mark.parametrize("case", ["scroll-words", "scroll-one-form"])
+def test_an_apply_that_scrolls_to_words_leaves_a_sign_up_alone(srv, monkeypatch, case):
+    """A posting whose only Apply Now scrolls to "How to apply" (in person), with a "Stay in the loop" box below, in a
+    form of its own or in the one round the whole page (ASP.NET's): no application is on the page, so the desk stops for
+    the person, types nothing and never says it's ready (the same looks: it said so, and with "Submit for me" on it sent
+    the sign-up)."""
+    r, (log, typed) = _on_a_posting_with(srv, monkeypatch, case)
     assert (r.status, r.code, typed, log) == ("needs_you", "no_step_button", "", ""), (r.reason, r.log)
 
 
-@pytest.mark.parametrize("case", ["step", "step-greyed", "step-start", "step-footer", "step-same-name"])
-def test_a_step_drawn_under_its_postings_apply_is_the_application(srv, monkeypatch, case):
-    """An application's first step, one email box, drawn under the posting with its Apply Now still on show (Oracle's:
-    issue #112, note 33): the box the posting didn't have when the desk pressed Apply is the application's, whatever its
-    button says, though it's greyed until the email is typed, though the footer has a sign-up of its own, and though the
-    posting has another box of the same name."""
-    r, (log, _) = _on_a_posting_with(srv, monkeypatch, case)
-    assert (r.status, log) == ("ready", "apply; "), (r.code, r.reason, log, r.log)
+def test_an_apply_that_scrolls_to_a_start_button_leaves_a_sign_up_alone(srv, monkeypatch):
+    """An Apply Now that scrolls to a form with nothing but a Start: the page's one box is a sign-up's, elsewhere, so
+    the desk goes in by Start (the third look: it typed the email in the sign-up and called the job ready)."""
+    r, (log, typed) = _on_a_posting_with(srv, monkeypatch, "scroll-start")
+    assert (r.status, typed, log) == ("ready", "", "start; "), (r.code, r.reason, r.log)
+    assert any(line.startswith("filled 4 field(s)") for line in r.log), r.log
+
+
+@pytest.mark.parametrize("case, presses", [("step", 1), ("step-greyed", 1), ("step-start", 1), ("step-footer", 1),
+                                           ("step-same-name", 1), ("step-slow", 2)])
+def test_a_step_drawn_under_its_postings_apply_is_the_application(srv, monkeypatch, case, presses):
+    """An application's first step, one email box, drawn under the posting with its Apply Now still on show and its
+    address gone on to /apply/email (Oracle's: issue #112, note 33): the box the posting didn't have when the desk
+    pressed Apply is the application's, whatever its button says, though it's greyed until the email is typed, though
+    the footer has a sign-up of its own, though the posting has another box of the same name, and though the address
+    goes on before the step is there and the desk presses Apply again meanwhile."""
+    with served_fixtures() as site:
+        r, (log, _) = _on_a_posting_with(srv, monkeypatch, case, base=site)
+    assert (r.status, log) == ("ready", "apply; " * presses), (r.code, r.reason, log, r.log)
+
+
+def test_a_step_drawn_at_the_postings_own_address_is_left_to_the_person(srv, monkeypatch):
+    """An email box with a Next drawn under the posting, whose address stays the posting's own: it may as well be a
+    sign-up ("Not ready to apply? Leave your email"), so the desk types nothing there and stops for the person."""
+    r, (log, _) = _on_a_posting_with(srv, monkeypatch, "step-here")
+    assert (r.status, r.code) == ("needs_you", "no_way_in"), (r.reason, r.log)
+    assert log.startswith("apply; ") and not any(line.startswith("filled") for line in r.log), (log, r.log)
 
 
 @pytest.mark.parametrize("case", ["tick", "list"])
@@ -351,8 +374,8 @@ def test_only_a_box_and_its_way_on_drawn_since_apply_are_its_step():
     r.before_apply = pipeline._as_it_was(_posting("Email address", "Save Job", buttons=["Next"]))
     assert "before_apply" not in r.public()  # (never in the page's polled state)
 
-    def drawn(*boxes, buttons=("Next", "Next@0"), **where):
-        return pipeline._drawn_by_apply(r, _posting("Email address", *boxes, buttons=buttons, **where))
+    def drawn(*boxes, buttons=("Next", "Next@0"), url="https://jobs.example.com/job/1/apply/email?lang=en"):
+        return pipeline._drawn_by_apply(r, _posting("Email address", *boxes, buttons=buttons, url=url))
 
     assert drawn("Email address@0") is True  # (one more of the same name)
     assert drawn("Phone@0") is True
@@ -361,9 +384,10 @@ def test_only_a_box_and_its_way_on_drawn_since_apply_are_its_step():
     # (a box alone, or with a send, or beside the Next that was there before, or one that came in another form)
     for buttons in [(), ("Submit@0",), ("Next",), ("Next", "Next@1"), ("Next", "Subscribe@0")]:
         assert drawn("Phone@0", buttons=buttons) is False, buttons
-    # (its address may go on below the posting's, as Oracle's does; any other page is a posting of its own)
-    assert drawn("Phone@0", url="https://jobs.example.com/job/1/apply/email?lang=en") is True
-    for url in ["https://jobs.example.com/job/12", "https://jobs.example.com/apply/1", "https://example.net/job/1"]:
+    # (its address goes on from the posting's, as Oracle's does: at the posting's own it may be a sign-up, and any other
+    # page is a posting of its own)
+    for url in ["https://jobs.example.com/job/1", "https://jobs.example.com/job/1/", "https://jobs.example.com/job/12",
+                "https://jobs.example.com/job/1/alerts", "https://jobs.example.com/apply/1", "https://example.net/job/1"]:
         assert drawn("Phone@0", url=url) is False, url
 
 

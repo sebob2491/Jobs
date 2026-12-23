@@ -5341,9 +5341,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 return
             actions = data.get("actions") or []
             entry_here = any(_way_in(final_text(a["text"])) and not a.get("disabled") for a in actions)
-            # (a link that only scrolls to a form of this page says that form is the application: pick_next never
-            # presses it)
-            goes_in = any(_way_in(final_text(a["text"])) and not a.get("disabled") and not a.get("to_form")
+            # (a link that only scrolls to the form with this page's boxes says that form is the application: pick_next
+            # never presses it)
+            goes_in = any(_way_in(final_text(a["text"])) and not a.get("disabled") and not _to_the_boxes(a, data)
                           for a in actions)
             if kind == "form" and goes_in and not _application_like(data) and not _apply_is_the_boxes(data) \
                     and not _drawn_by_apply(run, data):
@@ -6351,8 +6351,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         # (a way in pressed on a page: where it lands is looked at, _off_to_the_list)
         ps.entry_from = ((str(lap.data.get("url") or ""), lap.action["text"].strip())
                          if lap.kind == "page" and _ENTRY.match(final_text(lap.action["text"])) else None)
-        if ps.entry_from and (run.before_apply is None or run.before_apply[0] != _bare(ps.entry_from[0])):
-            # (its first press: later ones may be on the same posting with the application's step drawn on it)
+        if ps.entry_from and not (run.before_apply and _at_or_below(_bare(ps.entry_from[0]), run.before_apply[0])):
+            # (its first press: a later one may come as the application's step is on its way, the address there already)
             run.before_apply = _as_it_was(lap.data)
         if _DRAFT_ENTRY.match(final_text(lap.action["text"])) and lap.kind == "page" and not run.draft:
             # an application the site kept from an earlier visit (a draft), with the answers it was given then:
@@ -8831,18 +8831,30 @@ def _as_it_was(data: dict[str, Any]) -> tuple[str, Counter[str], Counter[str]]:
             Counter(words for words, _ in _ways_on(data)))
 
 
+def _to_the_boxes(a: dict[str, Any], data: dict[str, Any]) -> bool:
+    """Does this link only scroll to the form that holds the page's own boxes ("Apply Now" over a short form)? Not one
+    to a form of words or a Start alone, where the page's one box is a sign-up's elsewhere."""
+    return "to_form" in a and any((_frame_of(f), f.get("form")) == (_frame_of(a), a["to_form"])
+                                  for _, f in _own_boxes(data))
+
+
+def _at_or_below(here: str, at: str) -> bool:
+    """Is this address that one, or one under it (Oracle's <job>/apply/email under its <job>)?"""
+    return here == at or here.startswith(at.rstrip("/") + "/")
+
+
 def _drawn_by_apply(run: Run, data: dict[str, Any]) -> bool:
     """Has this posting drawn the application's first step since the desk pressed its way in (Oracle's email page, drawn
-    under its Apply Now a moment after: issue #112, note 33)? A box it didn't have then, whatever it's called, and with
-    it, in the same form (or both in none), a way on it didn't have (a Next, a Continue). Never a box alone: a posting
-    draws its own late too (a job alerts box, a search, "Was this page helpful?" with a Submit), maybe beside a
-    carousel's Next that was there before. And only on that posting's own page, or one below it (Oracle's
-    <job>/apply/email): another page with an Apply on it is a posting of its own (the review of 0.4.81, Dec 23)."""
+    under its Apply Now a moment after: issue #112, note 33)? Its address went on to the posting's own with /apply
+    (Oracle's <job>/apply/email), and there's a box it didn't have then, whatever it's called, and with it, in the same
+    form (or both in none), a way on it didn't have (a Next, a Continue). Never a box alone: a posting draws its own
+    late too (a job alerts box, a search, "Was this page helpful?" with a Submit), maybe beside a carousel's Next that
+    was there before. Nor anything drawn at the posting's own address, a way on with it or not: it may be a sign-up
+    ("Not ready to apply? Leave your email" with a Continue), so the person looks (the review of 0.4.81, Dec 23)."""
     if run.before_apply is None:
         return False
     at, boxes, ways = run.before_apply
-    here = _bare(str(data.get("url") or ""))
-    if here != at and not here.startswith(at.rstrip("/") + "/"):
+    if not _bare(str(data.get("url") or "")).startswith(at.rstrip("/") + "/apply"):
         return False
 
     def drawn(items: list[tuple[str, dict[str, Any]]], had: Counter[str]) -> set[tuple[str, Any]]:

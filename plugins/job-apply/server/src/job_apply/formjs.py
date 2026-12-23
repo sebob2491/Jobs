@@ -1194,7 +1194,10 @@ EXTRACT_JS = r"""
     const anchor = el.tagName === 'A' && /^#([A-Za-z][\w:-]*)$/.exec(el.getAttribute('href') || '');
     const target = anchor && document.getElementById(anchor[1]);
     if (target && target.getClientRects().length > 0) a.same_page = true;
-    if (a.same_page && target.closest('form')) a.to_form = true;  // (to the very form, or a place in it)
+    // (to a form, or a place in one: which, as `form` numbers them below. Never a form round the link too, ASP.NET's
+    // round the whole page: a place in that says nothing of its boxes)
+    const goal = a.same_page ? target.closest('form') : null;
+    if (goal && !goal.contains(el)) a.to_form = [...document.querySelectorAll('form')].indexOf(goal);
     actions.push(a);
     actionEls.set(a, el);
   }
