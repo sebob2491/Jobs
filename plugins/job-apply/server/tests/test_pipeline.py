@@ -13544,11 +13544,9 @@ def test_a_video_players_error_isnt_the_pages_while_the_email_page_is_drawn(srv,
     fills the email, ticks the terms box and presses Next."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     video = (Path(__file__).parent / "fixtures" / "site" / "video-frame.html").read_text(encoding="utf-8")
-    job = srv.add_job(url=fixture_url("site/oracle-video-posting.html") + ("?youtube" if player == "youtube" else ""),
-                      title="FSE", company="Example Fab")["job"]
     applier = Applier(srv)
 
-    async def go():
+    async def go(job):
         await srv.browser.page()
         await srv.browser._ctx.route("https://www.youtube.com/**", lambda route: route.fulfill(
             status=200, content_type="text/html", body=video))
@@ -13560,7 +13558,9 @@ def test_a_video_players_error_isnt_the_pages_while_the_email_page_is_drawn(srv,
         finally:
             await applier.stop()
 
-    r = run(go())
+    with served_fixtures() as site:
+        r = run(go(srv.add_job(url=f"{site}site/oracle-video-posting.html" + ("?youtube" if player == "youtube" else ""),
+                               title="FSE", company="Example Fab")["job"]))
     log = "\n".join(r.log)
     assert "didn't move on" not in log and "didn't move on" not in r.reason, (r.reason, r.log)
     assert any(line.startswith("filled 1 field(s) on") for line in r.log), r.log  # (its email, on its start page)
