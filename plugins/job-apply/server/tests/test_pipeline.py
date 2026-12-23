@@ -13559,8 +13559,8 @@ def test_a_video_players_error_isnt_the_pages_while_the_email_page_is_drawn(srv,
             await applier.stop()
 
     with served_fixtures() as site:
-        r = run(go(srv.add_job(url=f"{site}site/oracle-video-posting.html" + ("?youtube" if player == "youtube" else ""),
-                               title="FSE", company="Example Fab")["job"]))
+        posting = f"{site}site/oracle-video-posting.html" + ("?youtube" if player == "youtube" else "")
+        r = run(go(srv.add_job(url=posting, title="FSE", company="Example Fab")["job"]))
     log = "\n".join(r.log)
     assert "didn't move on" not in log and "didn't move on" not in r.reason, (r.reason, r.log)
     assert any(line.startswith("filled 1 field(s) on") for line in r.log), r.log  # (its email, on its start page)
