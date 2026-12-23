@@ -332,6 +332,23 @@ EXTRACT_JS = r"""
     }
     return out;
   };
+  // Paycom's question about texts (Ebara's and Konami's, live check of Dec 23): its star stands after the question's own
+  // words, just before the choices' wrapper (named by the radios' name), though its group says aria-required="false" and
+  // its legend is empty. Only this shape, a question ending in a lone star right before that wrapper.
+  const starAfterQuestion = (container, first) => {
+    if (!container || container.getAttribute('aria-required') !== 'false' || !first.name) return false;
+    const wrap = container.closest(`[id="${CSS.escape(first.name)}"]`);
+    if (!wrap) return false;
+    let said = '';
+    for (let n = wrap.previousElementSibling, k = 0; n && k < 4; n = n.previousElementSibling) {
+      if (n.matches('style, script') || !clean(n.textContent || '')) continue;
+      if (n.querySelector(CHOICE) || n.matches(CHOICE)) return false;
+      said = clean(n.textContent || '') + ' ' + said;
+      k++;
+      if (said.includes('?')) break;
+    }
+    return /\?.*[\s.]\*\s*$/.test(said);
+  };
   const isRequired = (el, label) => {
     // (and SAP's Gigya screen sets: data-required, their star a label of its own beside the question's, Edwards
     // Vacuum's "Make my profile visible to:", run 61)
@@ -902,6 +919,7 @@ EXTRACT_JS = r"""
       id: gid, kind: g.isRadio ? 'radio_group' : 'checkbox_group', label, options, value,
       required: g.members.some((m) => isRequired(m, '')) || isRequired(g.container || first, label),
     };
+    if (g.isRadio && !group.required && starAfterQuestion(g.container, first)) group.required = true;
     // a group the page marks wrong (Edwards Vacuum's Create Account, run 61: "This field is required" over its radios)
     // (while nothing's chosen, or the choice is the one marked: a mark the page left on one radio after another was
     // picked isn't about the group as it is now)

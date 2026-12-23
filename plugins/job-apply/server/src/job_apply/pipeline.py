@@ -909,6 +909,10 @@ _ENTRY = re.compile(r"^(apply manually|apply now|apply online|apply|easy apply|q
 _DRAFT_ENTRY = re.compile(r"^continue (?:your |my )?(?:saved )?application$", re.I)
 
 
+# the way on of a form's first boxes to the application itself (Paycom's "Getting You Started")
+_GOES_TO_APPLICATION = re.compile(r"^continue to application$", re.I)
+
+
 def _way_in(text: str) -> bool:
     """A posting's way into its application: an Apply (_ENTRY), or a saved draft's Continue Application."""
     return bool(_ENTRY.match(text) or _DRAFT_ENTRY.match(text))
@@ -2049,6 +2053,11 @@ def pick_next(actions: list[dict[str, Any]], in_form: bool) -> dict[str, Any] | 
         entries = drafts
     # an open menu's own entry ("Apply Now" under Qorvo's "Apply now ▾") before the toggle again; and the page's own
     # before one in the site's header or navigation
+    if in_form and any(_GOES_TO_APPLICATION.match(final_text(a["text"])) for a in actions):
+        # Paycom's "Getting You Started" boxes open beside the posting's own Apply, which still shows: their "Continue
+        # To Application" is the way on, and that Apply, which opened them, is never pressed again here (Ebara's and
+        # Konami's, live check of Dec 23: it was taken for the button that sends the application)
+        entries = [a for a in entries if not _APPLY_SENDS.match(final_text(a["text"]))]
     entries.sort(key=lambda a: (not a.get("menu"), "manually" not in a["text"].lower(), bool(a.get("site_nav"))))
     order = (steps + entries) if in_form else (entries + steps)
     return order[0] if order else None

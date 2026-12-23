@@ -442,6 +442,59 @@ def test_an_email_box_whose_own_button_is_apply_is_left_to_the_person(srv, monke
     assert email, r.log
 
 
+def test_the_starting_boxes_way_on_comes_before_the_apply_that_opened_them():
+    """Paycom's "Getting You Started" boxes (Ebara's and Konami's, live check of Dec 23) open beside the posting's own
+    Apply: "Continue To Application" is the way on there, and that Apply is never picked again. A page with an Apply and
+    no such button keeps it, in a form too."""
+    def act(text, **kw):
+        return {"id": text, "text": text, **kw}
+
+    boxes = [act("Apply"), act("Sign In"), act("Continue To Application")]
+    assert pick_next(boxes, True)["text"] == "Continue To Application"
+    assert pick_next([act("Apply"), act("Continue To Application", disabled=True)], True) is None
+    assert pick_next([act("Apply")], True)["text"] == "Apply"
+    assert pick_next(boxes, False)["text"] == "Apply"
+
+
+def test_paycoms_starting_boxes_ask_about_texts_and_go_on_to_the_application(srv, monkeypatch):
+    """The texts question there is required though its group says it isn't, and it is consent to texts: asked, never
+    answered for them. Answered, the desk presses "Continue To Application", never the posting's Apply again."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    job = srv.add_job(url=fixture_url("site/paycom-starting-boxes.html"), title="Field Service Associate I",
+                      company="Example Vacuum")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status in ("needs_you", "ready"), about=state(r))
+            asked = [(q.get("label"), q.get("required")) for q in r.questions]
+            applied = await r.page.evaluate("() => sessionStorage.applied")
+            return r, asked, applied
+        finally:
+            await applier.stop()
+
+    r, asked, applied = run(go())
+    assert r.code == "questions" and applied == "1", (r.code, r.reason, r.log)
+    assert [a for a in asked if "texts" in a[0].lower()], (asked, r.log)
+    assert not any(line == "clicked \u201cContinue To Application\u201d" for line in r.log), r.log
+
+
+def test_a_radio_group_beside_words_that_are_no_question_stays_optional(srv):
+    """A star in a note before the choices ("* marks a required box") asks nothing of them: the group stays as it says."""
+    job = srv.add_job(url=fixture_url("site/paycom-starting-boxes.html") + "?plain", title="T", company="Example")["job"]
+
+    async def go():
+        await srv.open_application(job_id=job["id"])
+        data = await srv.inspect_form(include_dropdown_options=False)
+        await srv.click(next(a["id"] for a in data["actions"] if a["text"] == "Apply"))
+        data = await srv.inspect_form(include_dropdown_options=False)
+        return next(f for f in data["fields"] if f["kind"] == "radio_group")
+
+    assert run(go())["required"] is False
+
+
 def test_one_button_apply_walks_the_whole_flow(srv, monkeypatch):
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     job = srv.add_job(url=fixture_url("site/posting.html"), title="Field Service Engineer",
