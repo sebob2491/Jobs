@@ -11249,6 +11249,58 @@ def account_apply_run(srv, monkeypatch, saved=None, query=""):
     return job, r, values
 
 
+def _account_form(*buttons, **submit):
+    """A Create Account form's page: password boxes, five boxes an application asks for, and these buttons."""
+    labels = ("First Name: *", "Last Name: *", "Country/Region Code:*", "Phone Number:*", "Country of Residence:*")
+    return {"fields": [{"id": "p", "kind": "password", "label": "Choose Password: *"},
+                       *({"id": str(n), "kind": "text", "label": label} for n, label in enumerate(labels))],
+            "actions": [{"id": str(n), "text": text, **submit} for n, text in enumerate(buttons)]}
+
+
+@pytest.mark.parametrize("buttons, application", [
+    (("Create Account",), False), (("Register",), False), (("Please sign in", "Show", "Create Account"), False),
+    (("Apply",), True), (("Create Account", "Apply"), True), (("Submit",), True), (("Register", "Submit"), True),
+    ((), True)])
+def test_a_page_whose_button_only_creates_the_account_is_not_the_application(buttons, application):
+    """EY's Create Account page (live check, Dec 23) asks a name, a phone and a country, five boxes an application asks
+    for, but has no Apply or Submit: it only makes the account. Qorvo's, Rogers' and Pfeiffer's, whose Apply sends both,
+    are still the application."""
+    assert pipeline._account_and_application(_account_form(*buttons)) is application
+
+
+@pytest.mark.parametrize("query, code", [("?only", "account_form_filled"), ("?only&late=1500", "account_as_you_apply")])
+def test_a_create_account_page_is_left_to_the_account_steps_and_a_late_apply_is_waited_for(srv, monkeypatch, query,
+                                                                                          code):
+    """The account-only page is the accounts step's (its Create Account pressed by the person with accounts off), never
+    called the application; one that draws its Apply a moment later is waited for and filled as the application."""
+    monkeypatch.setattr(pipeline, "ACCOUNT_DRAW_WAIT", 4)
+    _, r, values = account_apply_run(srv, monkeypatch, saved="not-a-real-password", query=query)
+    assert r.code == code, (r.code, r.reason, r.log)
+    assert ("press its Apply button" in r.reason) is (code == "account_as_you_apply"), r.reason
+
+
+def test_an_account_only_pages_account_is_made_as_at_the_other_successfactors_employers(srv, monkeypatch,
+                                                                                    job_apply_home):
+    """With accounts on, the desk presses EY's kind of Create Account itself, as at the other SuccessFactors employers."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    saved_password(monkeypatch)
+    manage_accounts(job_apply_home)
+    job = srv.add_job(url=fixture_url("site/account-apply.html") + "?only", title="ET", company="Example Semi")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status in ("needs_you", "ready"), about=state(r))
+            return r, await r.page.evaluate("() => window.created || 0")
+        finally:
+            await applier.stop()
+
+    r, created = run(go())
+    assert created == 1 and r.code != "account_as_you_apply", (r.code, r.reason, r.log)
+
+
 def test_a_page_that_creates_the_account_as_it_applies_is_filled_around_the_password(srv, monkeypatch):
     """Qorvo's SuccessFactors application is also its Create Account form, and its Apply
     sends both. The desk fills the application, leaves the password and that button to

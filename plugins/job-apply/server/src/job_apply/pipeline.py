@@ -8063,9 +8063,16 @@ def _account_and_application(data: dict[str, Any]) -> bool:
     """A Create Account form that is also the whole application (Qorvo's SuccessFactors):
     password boxes, and five or more fields an application asks for, a name or address
     among them. Check boxes and file boxes don't count: Benchmark's registration asks for
-    names, offers a resume upload and a "no resume" box, and is still only an account."""
+    names, offers a resume upload and a "no resume" box, and is still only an account. Nor
+    is a form whose button is Create Account or Register with no Apply or Submit on the page
+    (EY's, whose name, phone and country make five boxes): the application comes after."""
     fields = data.get("fields") or []
     if not any(f.get("kind") == "password" for f in fields):
+        return False
+    said = [(a, final_text(a.get("text") or "").strip()) for a in data.get("actions") or []]
+    if any(_ACCOUNT_BUTTON.match(t) for _, t in said) and not any(
+            a.get("is_submit") or _way_in(t) or _APPLY_SENDS.match(t) or re.match(r"^submit\b", t, re.I)
+            for a, t in said):
         return False
     others = [f for f in fields if f.get("kind") not in ("password", "checkbox", "file")
               and not _ACCOUNT_FIELD.search(f.get("label") or "")]
