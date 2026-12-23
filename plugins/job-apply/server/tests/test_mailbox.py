@@ -7,7 +7,7 @@ import time
 
 import pytest
 
-from job_apply import mailbox
+from job_apply import mailbox, pipeline
 from job_apply.mailbox import MailboxError, find_code, find_link, imap_host, sender_allowed, site_domain
 
 
@@ -682,3 +682,18 @@ def test_a_message_dated_ahead_of_this_computers_clock_is_told_from_one_with_no_
     assert mailbox.dated_ahead({"date": "Tue, 20 Oct 2099 08:00:00 -0700"})
     for fine in ({"date": time.time()}, {"date": "yesterday"}, {"date": ""}, {}, {"date": float("inf")}):
         assert not mailbox.dated_ahead(fine), fine
+
+
+@pytest.mark.parametrize("company, host, sender, other", [
+    ("Starbucks", "starbucks.eightfold.ai", "Starbucks <no-reply@jobs.starbucks.com>", "Panera Bread"),
+    ("Marriott", "ejwl.fa.us2.oraclecloud.com", "no-reply@marriotthiring.com", "Starbucks"),
+    ("AutoZone", "egud.fa.us2.oraclecloud.com", "no-reply@autozone.com", "Marriott"),
+    ("Fry's Food Stores (Kroger)", "eluq.fa.us2.oraclecloud.com", "no-reply@thekrogerco.com", "AutoZone")])
+def test_a_hourly_employers_code_mail_is_its_own(job_apply_home, company, host, sender, other):
+    """Starbucks, Marriott, AutoZone and Fry's were seen sending their codes from their own domains to the test inbox
+    (live check, Dec 23): a code from one is that employer's, and no other employer's job takes it."""
+    mail = mailbox.Mail(sender, 1000.0, "Verify your email", ["Your verification code is 482913."])
+    mine = pipeline._employer_mail_domains(company, {host})
+    theirs = pipeline._employer_mail_domains(other, set())
+    assert mailbox.pick([mail], 1000.0, mine, "code").value == "482913"
+    assert mailbox.pick([mail], 1000.0, theirs, "code") is None
