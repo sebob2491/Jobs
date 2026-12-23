@@ -70,6 +70,11 @@
     'scroll-words': '<a href="#how">Apply Now</a>', 'scroll-one-form': '<a href="#how">Apply Now</a>',
     'scroll-start': '<a href="#start">Apply Now</a><form id="start"><h2>Apply for this job</h2><p>It takes about five '
       + 'minutes.</p><button type="button" onclick="note(\'start\'); open_()">Start</button></form>',
+    'scroll-tick': '<a href="#start">Apply Now</a><form id="start"><h2>Apply for this job</h2><input id="gdpr" '
+      + 'type="checkbox"><label for="gdpr">I have read the privacy notice</label><button type="button" '
+      + 'onclick="note(\'start\'); open_()">Start</button></form>',
+    'scroll-search': '<a href="#find">Apply Now</a><form id="find"><h2>Find a job near you</h2>'
+      + '<label for="kw">Keywords</label><input id="kw" type="text"><button type="button">Search</button></form>',
   };
   const asked = new URLSearchParams(location.search).get('case') || '';
   if (extra[asked]) $('extra').innerHTML = extra[asked];
@@ -79,7 +84,7 @@
   const how = '<div id="how"><h2>How to apply</h2><p>Bring your resume to the front office, Monday to Friday.</p></div>';
   const loop = '<h3>Stay in the loop</h3>' + box('Email') + '<button type="submit">Submit</button>';
   if (asked === 'scroll-words') $('extra').innerHTML = how + '<form id="loop">' + loop + '</form>';
-  if (asked === 'scroll-start') $('extra').innerHTML = '<form id="loop">' + loop + '</form>';
+  if (['scroll-start', 'scroll-tick', 'scroll-search'].includes(asked)) $('extra').innerHTML = '<form id="loop">' + loop + '</form>';
   if (asked === 'scroll-one-form') {  // (one form round the whole page, as ASP.NET's)
     const whole = document.createElement('form');
     whole.id = 'whole';

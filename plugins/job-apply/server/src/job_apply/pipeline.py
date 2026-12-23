@@ -6351,7 +6351,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         # (a way in pressed on a page: where it lands is looked at, _off_to_the_list)
         ps.entry_from = ((str(lap.data.get("url") or ""), lap.action["text"].strip())
                          if lap.kind == "page" and _ENTRY.match(final_text(lap.action["text"])) else None)
-        if ps.entry_from and not (run.before_apply and _at_or_below(_bare(ps.entry_from[0]), run.before_apply[0])):
+        if ps.entry_from and not (run.before_apply and _past_apply(_bare(ps.entry_from[0]), run.before_apply[0])
+                                  is not None):
             # (its first press: a later one may come as the application's step is on its way, the address there already)
             run.before_apply = _as_it_was(lap.data)
         if _DRAFT_ENTRY.match(final_text(lap.action["text"])) and lap.kind == "page" and not run.draft:
@@ -8832,29 +8833,33 @@ def _as_it_was(data: dict[str, Any]) -> tuple[str, Counter[str], Counter[str]]:
 
 
 def _to_the_boxes(a: dict[str, Any], data: dict[str, Any]) -> bool:
-    """Does this link only scroll to the form that holds the page's own boxes ("Apply Now" over a short form)? Not one
-    to a form of words or a Start alone, where the page's one box is a sign-up's elsewhere."""
-    return "to_form" in a and any((_frame_of(f), f.get("form")) == (_frame_of(a), a["to_form"])
-                                  for _, f in _own_boxes(data))
+    """Does this link only scroll to the form that holds the page's own boxes, every one ("Apply Now" over a short
+    form)? Not one to a form of words, a Start, a tick or a search, where another box is a sign-up's elsewhere."""
+    own = _own_boxes(data)
+    return "to_form" in a and bool(own) and all((_frame_of(f), f.get("form")) == (_frame_of(a), a["to_form"])
+                                                for _, f in own)
 
 
-def _at_or_below(here: str, at: str) -> bool:
-    """Is this address that one, or one under it (Oracle's <job>/apply/email under its <job>)?"""
-    return here == at or here.startswith(at.rstrip("/") + "/")
+def _past_apply(here: str, at: str) -> str | None:
+    """How far this address is on from a posting's: "" at the posting's own, "/apply" and what follows where it went on
+    to that (Oracle's <job>/apply/email), None for any other page (a posting under the one with the list of jobs)."""
+    on = here.removeprefix(at.rstrip("/")) if here.startswith(at.rstrip("/")) else None
+    return "" if here == at else on if on is not None and re.match(r"/apply(?:/|$)", on) else None
 
 
 def _drawn_by_apply(run: Run, data: dict[str, Any]) -> bool:
     """Has this posting drawn the application's first step since the desk pressed its way in (Oracle's email page, drawn
-    under its Apply Now a moment after: issue #112, note 33)? Its address went on to the posting's own with /apply
-    (Oracle's <job>/apply/email), and there's a box it didn't have then, whatever it's called, and with it, in the same
-    form (or both in none), a way on it didn't have (a Next, a Continue). Never a box alone: a posting draws its own
-    late too (a job alerts box, a search, "Was this page helpful?" with a Submit), maybe beside a carousel's Next that
-    was there before. Nor anything drawn at the posting's own address, a way on with it or not: it may be a sign-up
-    ("Not ready to apply? Leave your email" with a Continue), so the person looks (the review of 0.4.81, Dec 23)."""
+    under its Apply Now a moment after: issue #112, note 33)? Its address went on to a step under the posting's own
+    /apply (Oracle's <job>/apply/email), and there's a box it didn't have then, whatever it's called, and with it, in
+    the same form (or both in none), a way on it didn't have (a Next, a Continue). Never a box alone: a posting draws
+    its own late too (a job alerts box, a search, "Was this page helpful?" with a Submit), maybe beside a carousel's
+    Next that was there before. Nor anything drawn at the posting's own address, or at a page <job>/apply with an Apply
+    of its own, a way on with it or not: it may be a sign-up ("Not ready to apply? Leave your email" with a Continue),
+    so the person looks (the review of 0.4.81, Dec 23)."""
     if run.before_apply is None:
         return False
     at, boxes, ways = run.before_apply
-    if not _bare(str(data.get("url") or "")).startswith(at.rstrip("/") + "/apply"):
+    if not re.match(r"/apply/[^/]", _past_apply(_bare(str(data.get("url") or "")), at) or ""):
         return False
 
     def drawn(items: list[tuple[str, dict[str, Any]]], had: Counter[str]) -> set[tuple[str, Any]]:

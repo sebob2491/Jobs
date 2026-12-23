@@ -304,20 +304,22 @@ def test_a_second_postings_own_boxes_are_not_the_applications_step(srv, monkeypa
     assert (r.status, typed, log) == ("ready", "", "apply; "), (r.code, r.reason, typed, log, r.log)
 
 
-@pytest.mark.parametrize("case", ["scroll-words", "scroll-one-form"])
+@pytest.mark.parametrize("case", ["scroll-words", "scroll-one-form", "scroll-search"])
 def test_an_apply_that_scrolls_to_words_leaves_a_sign_up_alone(srv, monkeypatch, case):
-    """A posting whose only Apply Now scrolls to "How to apply" (in person), with a "Stay in the loop" box below, in a
-    form of its own or in the one round the whole page (ASP.NET's): no application is on the page, so the desk stops for
-    the person, types nothing and never says it's ready (the same looks: it said so, and with "Submit for me" on it sent
-    the sign-up)."""
+    """A posting whose only Apply Now scrolls to "How to apply" (in person) or to a search, with a "Stay in the loop"
+    box below, in a form of its own or in the one round the whole page (ASP.NET's): no application is on the page, so
+    the desk stops for the person, types nothing and never says it's ready (the same looks: it said so, and with
+    "Submit for me" on it sent the sign-up)."""
     r, (log, typed) = _on_a_posting_with(srv, monkeypatch, case)
     assert (r.status, r.code, typed, log) == ("needs_you", "no_step_button", "", ""), (r.reason, r.log)
 
 
-def test_an_apply_that_scrolls_to_a_start_button_leaves_a_sign_up_alone(srv, monkeypatch):
-    """An Apply Now that scrolls to a form with nothing but a Start: the page's one box is a sign-up's, elsewhere, so
-    the desk goes in by Start (the third look: it typed the email in the sign-up and called the job ready)."""
-    r, (log, typed) = _on_a_posting_with(srv, monkeypatch, "scroll-start")
+@pytest.mark.parametrize("case", ["scroll-start", "scroll-tick"])
+def test_an_apply_that_scrolls_to_a_start_button_leaves_a_sign_up_alone(srv, monkeypatch, case):
+    """An Apply Now that scrolls to a form with a Start, alone or with a tick: the page's email box is a sign-up's,
+    elsewhere, so the desk goes in by Start (the third look: it typed the email in the sign-up and called the job
+    ready, and with "Submit for me" on it sent the sign-up)."""
+    r, (log, typed) = _on_a_posting_with(srv, monkeypatch, case)
     assert (r.status, typed, log) == ("ready", "", "start; "), (r.code, r.reason, r.log)
     assert any(line.startswith("filled 4 field(s)") for line in r.log), r.log
 
@@ -387,8 +389,24 @@ def test_only_a_box_and_its_way_on_drawn_since_apply_are_its_step():
     # (its address goes on from the posting's, as Oracle's does: at the posting's own it may be a sign-up, and any other
     # page is a posting of its own)
     for url in ["https://jobs.example.com/job/1", "https://jobs.example.com/job/1/", "https://jobs.example.com/job/12",
-                "https://jobs.example.com/job/1/alerts", "https://jobs.example.com/apply/1", "https://example.net/job/1"]:
+                "https://jobs.example.com/job/1/alerts", "https://jobs.example.com/apply/1", "https://example.net/job/1",
+                "https://jobs.example.com/job/1/apply", "https://jobs.example.com/job/1/apply/",
+                "https://jobs.example.com/job/1/apply-later/email"]:
         assert drawn("Phone@0", url=url) is False, url
+
+
+@pytest.mark.parametrize("here, on", [
+    ("https://jobs.example.com/careers", ""), ("https://jobs.example.com/careers/apply", "/apply"),
+    ("https://jobs.example.com/careers/apply/email", "/apply/email"),
+    # (another page under it: the posting itself, where an Apply on the list of jobs led)
+    ("https://jobs.example.com/careers/job/1", None), ("https://jobs.example.com/careers-2/apply", None),
+    ("https://jobs.example.com/careers/applying", None), ("https://jobs.example.com/", None),
+])
+def test_what_a_posting_had_is_kept_only_while_its_apply_is_gone_through(here, on):
+    """The memory of a posting before its Apply was pressed (Run.before_apply) stands for that posting's own address and
+    its /apply alone: an Apply at /careers that led to a posting at /careers/job/1 kept the first page's, and the step
+    drawn after the posting's own Apply was never recognised (the third look at 0.4.81)."""
+    assert pipeline._past_apply(here, "https://jobs.example.com/careers") == on
 
 
 def test_a_step_with_a_send_a_progress_bars_entry_or_a_cookie_banners_button_has_no_way_on():
