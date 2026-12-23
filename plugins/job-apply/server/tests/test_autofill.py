@@ -2969,6 +2969,22 @@ def test_an_id_box_whose_words_may_name_another_organization_is_asked_never_fill
     assert filled == {} and needs[label].get("employer_id") and needs[label].get("id_unsure"), label
 
 
+def test_an_employers_first_word_is_told_from_the_others_without_their_short_names(monkeypatch):
+    """One ID box was checked against each of about 170 employers' short names, which were then thrown away: each read
+    the lists' files' times and the profile again (121 ms a box, 5 without: the review of Dec 23). The first word a
+    name gives is the same either way."""
+    from job_apply import autofill
+    asked = []
+    real = autofill.employer_aliases
+    monkeypatch.setattr(autofill, "employer_aliases", lambda company: asked.append(company) or real(company))
+    assert autofill._distinctive_first_word({"company": "Intel"}) == ["intel"]
+    assert asked == ["Intel"]
+    odd = ["", "3M", "U.S. Bank", "A", "J & J", "The Venetian Resort", "  ", "24/7 Staffing"]
+    for name in [*autofill._alias_table()[1].values(), *odd]:
+        whole = (autofill._employer_names({"company": name})[:1] or [""])[0]
+        assert autofill._lead_name(name) == whole or not autofill._lead_name(name), name
+
+
 def test_an_id_box_naming_one_of_the_persons_other_employers_is_that_employers():
     """The second review's (d): an ID box that names one of the person's own other employers (the profile's, compared
     whole: "City of Phoenix" isn't "City of Mesa", "Example Fab Services" isn't Example Fab) is that employer's, not

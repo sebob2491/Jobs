@@ -1515,12 +1515,16 @@ def _employer_names(job: dict) -> list[str]:
     names its entry on the lists gives it (employer_aliases: Ultra Clean Holdings' "Have you ever been employed by
     UCT?", run 147, wasn't known for the employer's). Never a bracket's words read as one: "(NNSS)" names a site, "(US)"
     a country. None ([]) for a job with no employer named."""
-    company = norm(job.get("company"))
-    # (its first word, or where that's under 3 letters its leading words up to one that isn't: U.S. Bank is "u s bank",
-    # never "u", which "the US Postal Service" holds once "US" is the country's: the third review of run 147's fixes)
-    words = company.split()
-    lead = " ".join(words[:next((i + 1 for i, w in enumerate(words) if len(w) >= 3), len(words))])
-    return list(dict.fromkeys(n for n in [lead, *employer_aliases(str(job.get("company") or ""))] if n))
+    company = str(job.get("company") or "")
+    return list(dict.fromkeys(n for n in [_lead_name(company), *employer_aliases(company)] if n))
+
+
+def _lead_name(company: str) -> str:
+    """An employer's first word as norm() writes it, or where that's under 3 letters its leading words up to one that
+    isn't: U.S. Bank is "u s bank", never "u", which "the US Postal Service" holds once "US" is the country's (the third
+    review of run 147's fixes). "" for no name."""
+    words = norm(company).split()
+    return " ".join(words[:next((i + 1 for i, w in enumerate(words) if len(w) >= 3), len(words))])
 
 
 def _worked_here(prof: Profile, job: dict, asked: str = "") -> str | None:
@@ -2438,7 +2442,8 @@ def _distinctive_first_word(job: dict) -> list[str]:
         written = {}
     company = str(job.get("company") or "")
     others = [name for name in written.values() if not _same_employer(name, company)]
-    if any((_employer_names({"company": name})[:1] or [""])[0] == lead[0] for name in others):
+    # (their first words alone: each one's short names would read the lists' files and the profile again, 170 times)
+    if any(_lead_name(name) == lead[0] for name in others):
         return []
     return lead
 

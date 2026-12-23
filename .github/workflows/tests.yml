@@ -22,8 +22,10 @@ jobs:
     # Python 3.10 runs the tests that need no browser, in one part (JOB_APPLY_NO_BROWSER: about 8,200 tests, a minute
     # and a half on a 4-core session; Dec 14, the owner's call to cut what a change costs where it doesn't weaken
     # the checks): the language's differences are in the Python code those tests cover, and a browser behaves the
-    # same under either Python. 3.13 runs everything, as Windows does.
-    # 5 jobs here, 4 on Windows (off the merge's path), the manifests' and the three install checks make 13.
+    # same under either Python. 3.13 runs everything, as Windows does. Eight parts since Dec 23 (four took 4 to 5
+    # minutes each by then, a quarter of it before the first test: see the warm-up below).
+    # 9 jobs here, 4 on Windows (off the merge's path), the manifests' and the three install checks make 17, under the
+    # 20 GitHub runs at once: with a merge's own run still going, the last ones wait their turn.
     name: tests (Python ${{ matrix.python }}, part ${{ matrix.part }}/${{ matrix.parts }})
     runs-on: ubuntu-latest
     # (each part takes a few minutes; a browser that hangs would otherwise hold the runner for the six hours
@@ -33,10 +35,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {python: "3.13", part: 1, parts: 4, browser: "1"}
-          - {python: "3.13", part: 2, parts: 4, browser: "1"}
-          - {python: "3.13", part: 3, parts: 4, browser: "1"}
-          - {python: "3.13", part: 4, parts: 4, browser: "1"}
+          - {python: "3.13", part: 1, parts: 8, browser: "1"}
+          - {python: "3.13", part: 2, parts: 8, browser: "1"}
+          - {python: "3.13", part: 3, parts: 8, browser: "1"}
+          - {python: "3.13", part: 4, parts: 8, browser: "1"}
+          - {python: "3.13", part: 5, parts: 8, browser: "1"}
+          - {python: "3.13", part: 6, parts: 8, browser: "1"}
+          - {python: "3.13", part: 7, parts: 8, browser: "1"}
+          - {python: "3.13", part: 8, parts: 8, browser: "1"}
           - {python: "3.10", part: 1, parts: 1, browser: "0"}
     defaults:
       run:
@@ -49,24 +55,30 @@ jobs:
           enable-cache: true
           cache-dependency-glob: plugins/job-apply/server/uv.lock
       - run: uv sync --frozen --extra dev
+      # (once, on the 3.10 machine, whose part ends before 3.13's: mypy reads the code as 3.10's either way, pyproject)
       - name: Lint (ruff)
-        if: matrix.part == 1
+        if: matrix.python == '3.10' && matrix.part == 1
         run: uv run --frozen ruff check --output-format=github .
       - name: Type check (mypy)
-        if: matrix.part == 1
+        if: matrix.python == '3.10' && matrix.part == 1
         run: uv run --frozen mypy src/job_apply
       - name: Type check the live check's scripts (mypy)
-        if: matrix.part == 1
+        if: matrix.python == '3.10' && matrix.part == 1
         run: uv run --frozen mypy scripts  # (a step of its own: checked with the sources, job_apply resolves twice)
-      # (the browser Playwright downloads, kept between runs by the lock file that pins Playwright: its system
-      # libraries are still installed each run, the download isn't: the review of Oct 15)
+      # (the browser Playwright downloads, kept between runs by the lock file that pins Playwright: the review of
+      # Oct 15. Its system libraries come from Ubuntu's package mirrors, which stalled a part for 3 and 5 minutes on
+      # Dec 21 and refused one outright on Dec 16: asked only where the browser doesn't start without them)
       - uses: actions/cache@v4
         if: matrix.browser == '1'
         with:
           path: ~/.cache/ms-playwright
           key: ms-playwright-${{ runner.os }}-${{ hashFiles('plugins/job-apply/server/uv.lock') }}
-      - run: uv run --frozen playwright install --with-deps chromium
+      - name: The browser, and its system libraries where it doesn't start without them
         if: matrix.browser == '1'
+        run: |
+          uv run --frozen playwright install chromium
+          uv run --frozen python scripts/warm_tests.py --browser \
+            || uv run --frozen playwright install --with-deps chromium
       # (the 25 slowest tests named at the end of each part, so a test that grows slow shows: one of 20 s or more
       # gets @pytest.mark.slow. The part's slow tests start first and xdist hands out the tests one at a time, so
       # none is left to run on alone at the end: see pytest_collection_modifyitems in tests/conftest.py)
@@ -74,6 +86,8 @@ jobs:
       # finish sooner: the review of Oct 18 chose 8 at 7 to 15% of the CPU. With the tests' waits shortened, on a
       # 4-core session test_pipeline took 427 s at -n 6 (47% of the CPU), 283 s at -n 12 (80%), 248 s at -n 16 (91%),
       # and the whole suite 594 s at -n 12: Dec 14. 12 leaves the cores some room for the tests timed against a clock)
+      - name: The test files read once, for the workers
+        run: uv run --frozen python scripts/warm_tests.py
       - run: uv run --frozen pytest -q -n 12 --maxschedchunk=1 --durations=25
         env:
           JOB_APPLY_TEST_SHARD: ${{ matrix.part }}/${{ matrix.parts }}
@@ -111,6 +125,8 @@ jobs:
       - run: uv run --frozen playwright install chromium
       - name: The tests find the browser (else every browser test would be skipped, not failed)
         run: uv run --frozen python -c "import sys; sys.path.insert(0, 'tests'); from conftest import browser_available; sys.exit(not browser_available())"
+      - name: The test files read once, for the workers
+        run: uv run --frozen python scripts/warm_tests.py
       - run: uv run --frozen pytest -q -n 8 --maxschedchunk=1 --durations=25
         env:
           JOB_APPLY_TEST_SHARD: ${{ matrix.part }}/4

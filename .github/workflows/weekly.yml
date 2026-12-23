@@ -37,7 +37,11 @@ jobs:
         working-directory: plugins/job-apply/server
     steps:
       - uses: actions/checkout@v4
+      # (3.13, as most installs are: the lock pins some packages by Python version, and on 3.10 keeps an older soupsieve
+      # whose fixed releases need 3.11.5)
       - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
       # (every package the lock pins, the dev extras' too, by name and version: --no-deps, as the list is whole)
       - run: uv export --frozen --all-extras --no-emit-project --no-hashes --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
       - run: uvx pip-audit@2.9.0 --requirement "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip --progress-spinner off
@@ -106,6 +110,7 @@ jobs:
       - run: uv run --frozen playwright install --with-deps chromium
       # (a test that fails is the tests workflow's to say, and shows here as this step's warning: the floors are
       # checked on what ran all the same)
+      - run: uv run --frozen python scripts/warm_tests.py
       - run: uv run --frozen pytest -q -n 8 --maxschedchunk=1 --cov=job_apply --cov-report=json:coverage.json
         continue-on-error: true
         env:

@@ -10,9 +10,9 @@ origin/main, committed or not, and new files git doesn't ignore), each to the te
 
 What reads what: a module (src/job_apply/X.py; the browser_*.py and pipeline_*.py mixins count as browser.py and
 pipeline.py) to the tests that import it; scripts/X.py to tests/test_X.py and the tests that import it or name X.py;
-a test file to itself and the tests that import it; the desk's page (static/) to test_desk.py and test_pipeline.py;
-data/ to the tests that read the plugin's data; any other file of the plugin's (a fixture, a template, a skill) to the
-tests that name it.
+a test file to itself and the tests that import it; the desk's page (static/) to the tests that open it or name
+desk.html; data/ to the tests that read the plugin's data; any other file of the plugin's (a fixture, a template, a
+skill) to the tests that name it.
 tests/conftest.py, pyproject.toml and uv.lock run everything. Files outside the plugin run nothing.
 """
 
@@ -29,8 +29,8 @@ PLUGIN = SERVER.parent
 
 # What runs the whole suite (paths from the plugin's folder)
 EVERYTHING = {"server/tests/conftest.py", "server/pyproject.toml", "server/uv.lock"}
-# The desk's page has no import: the tests that load it
-STATIC_TESTS = {"tests/test_desk.py", "tests/test_pipeline.py"}
+# The desk's page has no import: the tests that open it (conftest's open_desk) or name its file
+PAGE_WORDS = re.compile(r"\bopen_desk\b|\bdesk\.html\b|\bdesk\.PAGE\b")
 # A test that reads the plugin's data (data/companies.yaml, data/lists/, question_bank.yaml, desk_handled.yaml)
 DATA_WORDS = re.compile(r"""["'/]data["'/]|\bdata/|companies\.yaml|question_bank|desk_handled|QUESTION_BANK|"""
                         r"""\bHANDLED\b|las-vegas|phoenix-hourly|phoenix-metro|semiconductor-az""")
@@ -105,7 +105,7 @@ def tests_for(changed: list[str], tests: dict[str, str], modules: dict[str, str]
         if (key := key_of(path)) is not None:
             keys.add(key)
         elif path.startswith("server/src/job_apply/static/"):
-            wanted |= STATIC_TESTS & set(tests)
+            wanted |= {name for name, text in tests.items() if PAGE_WORDS.search(text)}
         elif path.startswith("data/"):
             wanted |= {name for name, text in tests.items() if DATA_WORDS.search(text)}
         elif not path.startswith("../"):
