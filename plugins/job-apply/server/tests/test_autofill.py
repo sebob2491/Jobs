@@ -7849,3 +7849,32 @@ def test_not_being_18_never_answers_no_where_something_else_would_do():
     box = f(label, "radio_group", options=["Yes", "No"])
     assert resolve_field(box, Profile({"work_authorization": {"over_18": False}})) is None
     assert resolve_field(box, Profile({"work_authorization": {"over_18": True}})).value == "Yes"
+
+
+_FIVE_BELOW_STREET = ("Address Line 1 (Street Address): Enter your house or building number and street name only. These "
+                      "fields are mandatory. Don\u2019t include your city, state, or ZIP code. *")
+
+
+@pytest.mark.parametrize("label", [
+    _FIVE_BELOW_STREET,
+    "Street Address: Enter your house number and street name. Do not include a city or a ZIP code here, please.",
+    "Address 1: Type your street, without your city, state or country in this box. It goes in the boxes below."])
+def test_a_box_named_as_a_street_line_before_its_colon_is_the_street_whatever_its_help_says(job_apply_home, label):
+    """Five Below's street box (live check, Dec 23) says what not to put in it at length, and the person was asked for
+    a street their profile holds."""
+    ans = resolve_field({"label": label, "kind": "text"}, prof())
+    assert ans is not None and (ans.value, ans.rule) == ("100 W Main St", "address1")
+
+
+@pytest.mark.parametrize("label, rule", [
+    ("Address Line 2 (Apt, Suite, Unit): Enter your apartment, suite, or unit number. Leave blank if you have none.",
+     None),
+    ("City: Enter the name of your city or town only.", "city"),
+    ("Postal Code: Enter your 5-digit ZIP code.*", "postal"),
+    ("Address: Enter your whole address, its street, city, state and ZIP code, on one line in this single box.", None),
+    ("Email Address: Enter the address we can reach you at, never the one of your street or your house or work.", None),
+    ("Previous Employer Street Address: Enter the building number and street name of your last employer.", None),
+    ("Emergency Contact Street Address: Enter the house number and street of the person to call for you.", None)])
+def test_the_streets_neighbours_keep_their_own_answers(job_apply_home, label, rule):
+    ans = resolve_field({"label": label, "kind": "text"}, prof())
+    assert (ans.rule if ans else None) == rule, ans

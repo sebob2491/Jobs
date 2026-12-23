@@ -4933,6 +4933,9 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         listed, named = _worked_for_listed(field, prof, job)
         if listed:
             return Answer(named, "work_history") if named is not None else None
+    if ans is None and kind in ("text", "textarea") and not someone_else and _names_street_line(raw_label):
+        # (before the rules, which read only a short label: Five Below's street box says what not to put in it at length)
+        ans = Answer(prof.get("personal.address.line1"), "address1")
     if ans is None:
         left, ans = _rule_answer(field, prof, job, kind, asked, raw_label, label, someone_else)
         if left:
@@ -4968,6 +4971,19 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         ans.value = next((k for k, v in US_STATES.items() if norm(v) == norm(ans.value)), ans.value)
 
     return _choose_from_options(field, prof, job, ans, kind, label, section, unmatched)
+
+
+# A box named as a street line by the words before its colon ("Address Line 1 (Street Address): Enter your house or
+# building number and street name only ... Don't include your city, state, or ZIP code"). Never a bare "Address:", which
+# may ask the whole address, nor a second line's
+_STREET_LINE = re.compile(r"(?:(?:home|mailing|current|residential|permanent) )?"
+                          r"(?:address(?: line)? 1(?: street(?: address)?)?|street address(?:(?: line)? 1)?)")
+
+
+def _names_street_line(label: str) -> bool:
+    """Do the words before a label's colon name the street line, whatever its help says after?"""
+    head, colon, _ = label.partition(":")
+    return bool(colon) and _STREET_LINE.fullmatch(norm(clean_label(head))) is not None
 
 
 # A file box for a job-matching feature, by its own label: "Upload ... your resume here to get recommended jobs",

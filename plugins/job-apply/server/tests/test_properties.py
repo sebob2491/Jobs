@@ -95,7 +95,8 @@ FUZZ_WORDS = ["Master's", "PhD", "Doctorate", "MBA", "Bachelor's", "Associate", 
               "staffing firm", "seasonal", "intern", "co-op", "within the past 12 months", "since 2016", "Army",
               "City of", "employed by", "hourly", "wage", "rate", "week", "transportation", "reliable", "weekends",
               "holidays", "pounds", "uniform", "Monday", "Saturday", "Sunday", "mornings", "afternoons",
-              "evenings", "overnight", "shift", "available", "able to work"]
+              "evenings", "overnight", "shift", "available", "able to work",
+              "Address Line 1 (Street Address):", "Street Address:", "street", "building number", "ZIP code"]
 LEVELS = ["High School", "Some College", "Associate's Degree", "Bachelor's Degree", "Master's Degree", "Doctorate",
           "MBA"]
 YES_NO = ["Yes", "No"]
