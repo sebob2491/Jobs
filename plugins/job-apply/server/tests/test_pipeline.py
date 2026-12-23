@@ -601,6 +601,30 @@ def test_an_optional_resume_heading_is_left_as_it_was(srv, monkeypatch):
     assert (r.status, names) == ("ready", ""), (r.code, r.reason, r.log)
 
 
+@pytest.mark.parametrize("query, code, status", [("", "site_blocks", "needs_you"), ("?form", "", "ready")])
+def test_a_firewalls_request_not_processed_page_is_the_site_turning_the_desk_away(srv, monkeypatch, query, code,
+                                                                                status):
+    """Deloitte's "Request not processed" (live check, Dec 23) was read as a blank page, loaded again and tried again for
+    158 seconds. It is the site's refusal: said at once, never loaded again. A page of that title with a form is filled."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    job = srv.add_job(url=fixture_url("site/request-not-processed.html") + query, title="Analyst",
+                      company="Example Consulting")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status in ("needs_you", "ready"), about=state(r))
+            return r, await r.page.evaluate("() => Number(sessionStorage.loads)")
+        finally:
+            await applier.stop()
+
+    r, loads = run(go())
+    assert (r.status, r.code, loads) == (status, code, 1), (r.code, r.reason, loads, r.log)
+    assert not r.retry_at and not any("reload" in line for line in r.log), r.log
+
+
 def test_one_button_apply_walks_the_whole_flow(srv, monkeypatch):
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     job = srv.add_job(url=fixture_url("site/posting.html"), title="Field Service Engineer",

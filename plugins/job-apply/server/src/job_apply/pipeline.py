@@ -453,6 +453,9 @@ _TURNED_AWAY = re.compile(r"^\s*(?:403\s*)?forbidden\s*$|^\s*(?:406\s*)?(?:reque
                           r"^\s*403 error\s*$", re.I)  # (CloudFront's heading over "Request blocked")
 # a bare 403 or 406 as a page's whole title (UKG Pro's sign-in, run 147: "403" over a body of "403 Forbidden" alone)
 _TURNED_AWAY_CODE = re.compile(r"^\s*(?:(?:http\s+)?(?:error|status)\s+)?40[36]\s*$", re.I)
+# A firewall's refusal page, known by its title alone (Deloitte's, "Request not processed", live check of Dec 23): its
+# words say "try again later", and its source "while the request is blocked"
+_REQUEST_REFUSED = re.compile(r"^\s*request not processed\s*$", re.I)
 # A job system's own error page (iCIMS's, run 74: "Oops, something went wrong", then "Technical Details:")
 _ERROR_PAGE = re.compile(r"\bsomething went wrong\b|\btechnical details\b", re.I)
 # A web server's own error page, bare: its title or first heading a 5xx's words as a whole and nothing else (nginx's
@@ -10162,14 +10165,17 @@ def _own_draft(action: dict[str, Any], data: dict[str, Any], job_url: str) -> bo
 def _turned_away_page(data: dict[str, Any], text: str) -> str:
     """A page that is only a refusal of the browser, said in its words: its whole text, where that's short and a
     refusal's words alone ("403 Forbidden" with no heading: UKG Pro's sign-in for Nikon Precision and UCT, run 147, and
-    the desk took it for a blank page and loaded it again twice), or else a bare 403 or 406 for its title on a page with
-    nothing else on it. "" when it isn't one, and on a page with a bot check (the person's: said as one)."""
+    the desk took it for a blank page and loaded it again twice), or else a firewall's "Request not processed" or a bare
+    403 or 406 for its title on a page with nothing else on it. "" when it isn't one, and on a page with a bot check
+    (the person's: said as one)."""
     if data.get("captcha") or data.get("challenge"):
         return ""
     words = re.sub(r"\s+", " ", text or "").strip()
     if len(words) <= 80 and _TURNED_AWAY.search(words):
         return words
     title = str(data.get("title") or "").strip()
+    if _REQUEST_REFUSED.match(title) and not _app_fields(data) and not data.get("actions") and len(words) <= 200:
+        return title
     if (_TURNED_AWAY_CODE.match(title) and not _app_fields(data) and not data.get("actions")
             and not data.get("headings") and len(words) <= 80):
         return title
