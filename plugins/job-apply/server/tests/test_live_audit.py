@@ -186,6 +186,41 @@ def search_rec(company, posting, system="workday"):
     return {"company": company, "search_config": {system: "https://example.com"}, "posting": posting}
 
 
+def test_a_postings_sign_up_box_called_a_review_page_is_said(tmp_path, capsys, monkeypatch):
+    """Seven Phenom postings were called ready every night for weeks with one box filled, a job-alerts sign-up's (Dec
+    23): nothing in the audit asked whether a review page was the application's. One that shows the applicant's name
+    nowhere, or where only a sign-up's few boxes were filled ("Email this job to", the applicant's name in it), with
+    nothing pressed to get there, is said; a one-page form filled in, a review reached through its steps that shows no
+    name (Cornerstone's), and a kept application gone through with little left to fill aren't."""
+    for name in la.SECRETS:
+        monkeypatch.delenv(name, raising=False)
+    folder = tmp_path / "live-accounts-1"
+    named = "<p>" + PROFILE["name"] + "</p>"
+    alerts = ["opened https://careers.example.com/job/1", "declined cookies (\u201cDeny\u201d)",
+              "filled 1 field(s) on \u201cSeasonal\u201d", "reached the review page"]
+    cases = {
+        "Example Crafts": (alerts, "<h2>Get notified for similar jobs</h2><input value='x@example.com'>", True),
+        "Example Diner": ([*alerts[:2], "filled 2 field(s) on \u201cJoin us\u201d"], named, True),
+        "Example Gases": ([*alerts[:1], "clicked \u201cApply\u201d", "filled 9 field(s)", "clicked \u201cNext\u201d"],
+                          "<p>Review your answers</p>", False),
+        "Example Arms": ([*alerts[:1], "filled 14 field(s)", "filled 3 answer(s) you gave"], named, False),
+        "Example Bank": ([*alerts[:1], "clicked \u201cApply\u201d", "clicked \u201cSave and Continue\u201d"], named,
+                         False)}
+    records = []
+    for company, (log, body, _) in cases.items():
+        page = folder / "pipeline" / la.slug(company) / "page.html"
+        page.parent.mkdir(parents=True)
+        page.write_text(f"<html><body>{body}</body></html>", encoding="utf-8")
+        records.append({**rec(company, log), "profile": PROFILE})
+    (folder / "run.log").write_text(text(*records), encoding="utf-8")
+    said = la.not_the_application("accounts", la.live_compare.read_log(text(*records), "LIVE_PIPELINE "), folder)
+    wrong = [f"accounts/{company}" for company, (_, _, is_wrong) in cases.items() if is_wrong]
+    assert [line.split(":")[0] for line in said] == wrong, said
+    assert "name nowhere" in said[0] and "1 box filled" in said[0] and "2 boxes filled" in said[1], said
+    assert la.main(["--log", f"accounts={folder / 'run.log'}", "--folder", str(folder)]) == 0  # (a warning, no failure)
+    assert f"::warning::{said[0]}" in capsys.readouterr().out
+
+
 def test_a_posting_read_without_its_title_place_or_text_is_said_per_job_system(tmp_path, capsys, monkeypatch):
     """The review's posting-parse audit (run 116): SuccessFactors career sites' postings came back with no place, and
     every iCIMS posting's read failed, with nothing to say so. The search check's postings are read per job system:

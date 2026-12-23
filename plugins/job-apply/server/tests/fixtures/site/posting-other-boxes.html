@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Maintenance Technician | Careers</title>
+<style>[hidden] { display: none !important }</style></head>
+<body>
+<!-- A posting whose Apply Now draws its application in the page (made up: the shapes the review of the job alerts fix
+     tried, Dec 23, 2026). ?case=<name> puts one more thing on it (`extra`: a sign-up, a search, a friend's email, beside
+     a carousel with a Next of its own), or draws the application's first step, one email box, under the posting with its
+     Apply Now still on show and the address gone on to /apply/email, as Oracle's does (`step`: over http alone, as a
+     file's address can't change; `step-here` keeps the posting's own), or makes the way in another shape (`way`), or
+     draws a box of the posting's own at the first press of Apply Now, which the application answers only the second time
+     (`late`). Every press and what is sent is kept in sessionStorage.log. -->
+<script>
+  const note = (w) => { sessionStorage.log = (sessionStorage.log || '') + w + '; '; };
+  document.addEventListener('submit', (e) => { e.preventDefault(); note('sent ' + (e.target.id || 'a form')); if (e.target.id === 'way') open_(); });
+</script>
+<div id="post">
+  <h1>Maintenance Technician</h1>
+  <div id="way0"><button type="button" id="ap">Apply Now</button></div>
+  <p>Inspect, repair and maintain conveyors, motors and pumps, and keep a record of each repair.</p>
+  <div id="extra"></div>
+</div>
+<div id="step" hidden></div>
+<div id="app" hidden>
+  <h2>Your application</h2>
+  <form id="application">
+    <label for="fn">First name</label><input id="fn"> <label for="ln">Last name</label><input id="ln">
+    <label for="em2">Email</label><input id="em2" type="email"> <label for="ph">Phone</label><input id="ph" type="tel">
+    <button type="submit">Submit application</button>
+  </form>
+</div>
+<footer id="foot"></footer>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const open_ = () => { $('post').hidden = $('step').hidden = true; $('app').hidden = false; };
+  const box = (label) => `<label for="ea">${label}</label><input id="ea" type="email">`;
+  const sign = (words) => `<button type="button" id="sb" onclick="note('signed up')">${words}</button>`;
+  const carousel = '<div><h2>Similar jobs</h2><span id="ct">Line Cook</span> <button type="button" onclick="ct.textContent += \'.\'">'
+    + 'Next</button></div>';
+  const extra = {
+    'alerts-continue': '<div><h3>Get job alerts</h3>' + box('Email address') + sign('Continue') + '</div>',
+    'pool-next': '<form id="pool"><h3>Join our talent community</h3>' + box('Email') + '<button type="submit">Next</button></form>',
+    'subscribe': '<div><h3>Similar jobs in your inbox</h3>' + box('Email address') + sign('Subscribe') + '</div>' + carousel,
+    'friend': '<div><h3>Know someone who would like this?</h3>' + box("Friend's email address") + sign('Share') + '</div>' + carousel,
+    'keywords': '<div><label for="ea">Search by keyword</label><input id="ea">' + sign('Search') + '</div>' + carousel,
+  };
+  const step = {  // (its button's words, greyed until the email is typed or not, and a footer with a sign-up of its own)
+    'step': ['Next'], 'step-greyed': ['Next', true], 'step-start': ['Start'],
+    'step-footer': ['Next', false, '<p>Get job alerts</p><form id="alerts"><label for="fe">Email</label><input id="fe" type="email">'
+                    + '<button type="submit">Submit</button></form>'],
+    // (the posting has an alerts box of the same name as the step's)
+    'step-same-name': ['Next', false, '', '<div><h3>Similar jobs in your inbox</h3><label for="oe">Email address</label>'
+                       + '<input id="oe" type="email">' + sign('Subscribe') + '</div>'],
+    'step-slow': ['Next'],  // (the address goes on at the first press, the step comes only at the second)
+    'step-here': ['Next'],
+  };
+  const late = {  // (what the posting has from the start, and what it draws at the first press)
+    'late-feedback': ['', '<form id="helpful"><p>Was this page helpful?</p><label for="ea">Your feedback</label><input id="ea">'
+                      + '<button type="submit">Submit</button></form>'],
+    'late-alerts': [carousel, '<div><h3>Similar jobs in your inbox</h3>' + box('Email') + sign('Subscribe') + '</div>'],
+    'late-both': ['', '<form id="pool"><h3>Be the first to know</h3>' + box('Email') + sign('Sign me up') + '</form>' + carousel],
+    'late-continue': ['', '<div><h3>Not ready to apply?</h3><p>Leave your email and we will keep in touch about new openings.</p>'
+                      + box('Email') + sign('Continue') + '</div>'],
+  };
+  const way = {
+    'tick': '<form id="way"><label><input type="checkbox" id="c"> I have read the privacy notice</label><button type="submit">Apply Now</button></form>',
+    'list': '<form id="way"><label for="s">Location</label><select id="s"><option>Chandler</option><option>Tempe</option></select>'
+      + '<button type="submit">Apply Now</button></form>',
+    'scroll': '<a href="#start">Apply Now</a>',
+    'scroll-words': '<a href="#how">Apply Now</a>', 'scroll-one-form': '<a href="#how">Apply Now</a>',
+    'scroll-start': '<a href="#start">Apply Now</a><form id="start"><h2>Apply for this job</h2><p>It takes about five '
+      + 'minutes.</p><button type="button" onclick="note(\'start\'); open_()">Start</button></form>',
+    'scroll-tick': '<a href="#start">Apply Now</a><form id="start"><h2>Apply for this job</h2><input id="gdpr" '
+      + 'type="checkbox"><label for="gdpr">I have read the privacy notice</label><button type="button" '
+      + 'onclick="note(\'start\'); open_()">Start</button></form>',
+    'scroll-search': '<a href="#find">Apply Now</a><form id="find"><h2>Find a job near you</h2>'
+      + '<label for="kw">Keywords</label><input id="kw" type="text"><button type="button">Search</button></form>',
+  };
+  const asked = new URLSearchParams(location.search).get('case') || '';
+  if (extra[asked]) $('extra').innerHTML = extra[asked];
+  if (way[asked]) $('way0').innerHTML = way[asked];
+  if (asked === 'scroll') $('extra').innerHTML = '<form id="start"><h2>Apply for this job</h2><label for="n">Your name</label><input id="n"> '
+    + '<label for="e">Email address</label><input id="e" type="email"><button type="submit">Submit</button></form>';
+  const how = '<div id="how"><h2>How to apply</h2><p>Bring your resume to the front office, Monday to Friday.</p></div>';
+  const loop = '<h3>Stay in the loop</h3>' + box('Email') + '<button type="submit">Submit</button>';
+  if (asked === 'scroll-words') $('extra').innerHTML = how + '<form id="loop">' + loop + '</form>';
+  if (['scroll-start', 'scroll-tick', 'scroll-search'].includes(asked)) $('extra').innerHTML = '<form id="loop">' + loop + '</form>';
+  if (asked === 'scroll-one-form') {  // (one form round the whole page, as ASP.NET's)
+    const whole = document.createElement('form');
+    whole.id = 'whole';
+    $('post').before(whole);
+    whole.append($('post'));
+    $('extra').innerHTML = how + '<div>' + loop + '</div>';
+  }
+  if (late[asked]) $('extra').innerHTML = late[asked][0];
+  const first = step[asked];
+  if (first) {
+    $('step').innerHTML = '<h2>Start your application</h2>' + box('Email address') + `<button type="button" id="go">${first[0]}</button>`;
+    if (first[3]) $('extra').innerHTML = first[3];
+    if (first[2]) $('foot').innerHTML = first[2];
+    $('go').disabled = !!first[1];
+    $('step').addEventListener('input', () => { $('go').disabled = !$('step').querySelector('input').value; });
+    $('go').addEventListener('click', () => { if ($('step').querySelector('input').value) open_(); });
+  }
+  let presses = 0;
+  if ($('ap')) $('ap').addEventListener('click', () => {
+    note('apply');
+    if (first && asked !== 'step-here') {
+      history.pushState(null, '', location.pathname.replace(/\/apply\/email$/, '') + '/apply/email' + location.search);
+    }
+    if (first) $('step').hidden = asked === 'step-slow' && !presses++;
+    else if (late[asked] && !presses++) $('extra').innerHTML = late[asked][1] + late[asked][0];
+    else open_();
+  });
+</script>
+</body>
+</html>

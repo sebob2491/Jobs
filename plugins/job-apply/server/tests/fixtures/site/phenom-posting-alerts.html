@@ -1,0 +1,53 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Seasonal Sales Associate | Careers</title></head>
+<body>
+<!-- A Phenom career site's posting (the nightly of Dec 23, 2026: seven employers): "Get notified for similar jobs" under
+     the job, an email box whose heading stands outside its form. As drawn: the new layout, its Submit outside the form
+     too. ?old: the older one, its Submit in the form. ?share: the older one, with an "Email this job to" form as well (a
+     name and a friend's email). Apply Now goes to the application. Nothing here is the application's. -->
+<header><a href="#">Search Jobs</a> <button type="button">Saved jobs(0)</button></header>
+<div class="job">
+  <h1>Seasonal Sales Associate</h1>
+  <a href="../generic_form.html" id="apply1">Apply Now</a>
+  <label><input type="checkbox" id="save1"> Save</label>
+  <h2>About the job</h2>
+  <p>Greet customers, stock shelves and keep the store tidy.</p>
+  <a href="../generic_form.html" id="apply2">Apply Now</a>
+  <label><input type="checkbox" id="save2"> Save</label>
+</div>
+<div id="share" hidden>
+  <div role="region" aria-label="Email this job to">
+    <div><h2>Email this job to</h2></div>
+    <div><form id="tofriend" onsubmit="sessionStorage.setItem('shared', '1'); return false;">
+      <div><label for="sn">Your name</label><input id="sn" type="text" required></div>
+      <div><label for="se">Recipient Email</label><input id="se" type="text"></div>
+      <div><button type="submit" aria-label="Submit email this job to form">Submit</button></div>
+    </form></div>
+  </div>
+</div>
+<div id="alerts"></div>
+<div class="matches"><h2>Similar jobs</h2>
+  <ul><li><a href="#">Stock Associate</a> <a href="#">Apply Now</a></li></ul></div>
+<div class="chatbot">
+  <input type="text" aria-label="Chatbot User Input box with Send button">
+  <button type="button" disabled>send</button>
+</div>
+<script>
+  const asked = new URLSearchParams(location.search);
+  const how = asked.has('old') || asked.has('share');
+  document.getElementById('share').hidden = !asked.has('share');
+  const head = '<div><h2>Get notified for similar jobs</h2><div>Sign up to receive job alerts</div></div>';
+  document.getElementById('alerts').innerHTML = how
+    ? '<div role="region">' + head + '<div><form id="al"><div><label for="notifiedEmail">Enter Email address (Required)'
+      + '</label><div><input id="notifiedEmail" type="text" aria-required="true"><button>Submit</button></div></div></form>'
+      + '</div><div><a role="link" href="#">Manage alerts</a></div></div>'
+    : '<div role="region">' + head + '<div><label for="notifiedEmail">Email address</label></div><div><form id="al"><div>'
+      + '<input id="notifiedEmail" type="email" aria-required="true"></div></form><button type="button">Submit</button></div>'
+      + '<div><button type="button">Manage Alerts</button></div></div>';
+  const signed = (e) => { e.preventDefault(); sessionStorage.setItem('alerts', '1'); };
+  document.getElementById('al').addEventListener('submit', signed);
+  for (const b of document.querySelectorAll('#alerts button')) b.addEventListener('click', signed);
+</script>
+</body>
+</html>

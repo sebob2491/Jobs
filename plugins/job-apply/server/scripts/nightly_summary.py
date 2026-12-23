@@ -272,8 +272,9 @@ CODE_WHY: dict[str, tuple[str, str]] = {
     "restarted": ("Begun before the desk restarted", "Carry on with it, or skip it"),
 }
 # a detail's stop code, before its reason, and the job system the record said (live_compare.pipeline_outcome:
-# "[code@workday]")
-_CODED = re.compile(r"(?:^| \u00b7 )\[([a-z_]{1,40})(?:@([a-z0-9_]{1,40}))?\] ?")
+# "[code@workday]"), or that much of it a long posting's title left room for in the issue's table, where the cut is in
+# the system's name ("[your_submit@successfa\u2026")
+_CODED = re.compile(r"(?:^| \u00b7 )\[([a-z_]{1,40})(?:(?:@([a-z0-9_]{1,40}))?\] ?|@([a-z0-9_]{0,40})\u2026)")
 _SYSTEM = re.compile(r"\b(BrassRing|Eightfold|Amazon|Workday|SuccessFactors|Oracle)\b")
 _FORM_OF = re.compile(r"filled in (.+?)'s Create Account|^(.+?) asks for a few more details")
 
@@ -288,13 +289,16 @@ def system_of(said: str) -> str:
     """The job system's name a detail's record carried ("[account_theirs@workday]": "Workday"), or "" for one from
     before the records had it (its reason's words then say it, as they did)."""
     m = _CODED.search(said)
-    key = m.group(2) if m else ""
-    if not key or key in ("company_site", "unknown", "custom"):
+    key, cut = (m.group(2) or "", m.group(3) or "") if m else ("", "")
+    if not (key or cut) or key in ("company_site", "unknown", "custom"):
         return ""
     try:
         from job_apply.ats import ATS_NAMES
     except ImportError:  # (run without the server's package: the key as a name)
         return key.replace("_", " ").title()
+    if cut:  # (the one system that starts so, or none)
+        names = {name for k, name in ATS_NAMES.items() if k.startswith(cut)}
+        return names.pop() if len(names) == 1 else ""
     return ATS_NAMES.get(key, key)
 
 

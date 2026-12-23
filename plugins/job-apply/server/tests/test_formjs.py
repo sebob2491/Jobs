@@ -351,6 +351,94 @@ def test_a_sign_ups_boxes_are_marked_aside_but_not_an_applications_own(srv, tmp_
         ("Get job alerts", True)]
 
 
+@pytest.mark.parametrize("layout", ["", "?old", "?share"])
+def test_a_sign_up_whose_words_stand_outside_its_form_is_beside_the_application(srv, layout):
+    """Phenom's postings (the nightly of Dec 23): "Get notified for similar jobs" heads a block whose form holds the
+    email box alone, its Submit in it or beside it, so nothing in the form said what it was. Texas Roadhouse's has an
+    "Email this job to" form too, for a friend. Each box there and its Submit is marked aside; the job's own ticks
+    aren't."""
+    run(srv.browser.goto(fixture_url("site/phenom-posting-alerts.html") + layout))
+    page = run(srv.browser.inspect(include_dropdown_options=False))
+    typed = {f["label"].rstrip("*").strip(): bool(f.get("aside")) for f in page["fields"]
+             if f["kind"] == "text" and "Chatbot" not in f["label"]}
+    assert len(typed) == (3 if layout == "?share" else 1) and all(typed.values()), typed
+    submits = [bool(a.get("aside")) for a in page["actions"] if a["text"] == "Submit"]
+    assert submits == [True] * (2 if layout == "?share" else 1), page["actions"]
+    assert not any(f.get("aside") for f in page["fields"] if f["kind"] == "checkbox"), page["fields"]
+
+
+@pytest.mark.parametrize("body", [
+    # an application's own step about job alerts: its way on, or its Submit, goes on with the application
+    '<div><h2>Get notified about similar jobs</h2><label for="e">Email</label><input id="e" type="email"><button '
+    'type="button">Save and Continue</button></div>',
+    '<div><h2>Get job alerts</h2><label for="e">Email</label><input id="e" type="email"><button type="button">Submit '
+    'Application</button></div>',
+    # the application under a heading about alerts far above it, or with a file to give
+    '<div><h2>Get job alerts</h2><p>' + 'We are hiring in every store. ' * 14 + '</p><label for="e">Email</label>'
+    '<input id="e" type="email"><button type="button">Submit</button></div>',
+    '<div><h2>Get notified for similar jobs</h2><label for="e">Email</label><input id="e" type="email"><label for="r">'
+    'Resume</label><input id="r" type="file"><button type="button">Submit</button></div>',
+    # one whose nearest heading is its own, below a block about alerts
+    '<div><div><h2>Get job alerts</h2><p>By email.</p></div><div><h2>Your details</h2><label for="n">Full name</label>'
+    '<input id="n"><label for="e">Email</label><input id="e" type="email"><button type="button">Submit</button></div>'
+    '</div>',
+    # a last question about alerts in a section with no button of its own, the application's Submit below it
+    '<div><div><h2>Your details</h2><label for="n">Full name</label><input id="n"></div><div><h3>Job alerts</h3><label '
+    'for="e">Email for alerts</label><input id="e" type="email"></div><button type="button">Submit</button></div>',
+    # more boxes than a sign-up has
+    '<div><h2>Sign up for job alerts and apply</h2><label for="n">Full name</label><input id="n"><label for="e">Email'
+    '</label><input id="e" type="email"><label for="p">Phone</label><input id="p"><label for="z">ZIP</label><input '
+    'id="z"><button type="button">Submit</button></div>',
+    # a page headed by the job itself, whose title speaks of a talent pool
+    '<div><h1>Join our Talent Pool: Technician</h1><label for="n">Full name</label><input id="n"><label for="e">Email'
+    '</label><input id="e" type="email"><button type="button">Submit</button></div>',
+    # the application's last step: its Back beside its Submit (the review of this rule, Dec 23, and those below)
+    '<div><h2>Get job alerts</h2><label for="e">Email</label><input id="e" type="email"><button type="button">Back'
+    '</button> <button type="button">Submit</button></div>',
+    # how to hear about this application, or this one job
+    '<div><h2>Get notified about your job application</h2><label for="e">Email</label><input id="e" type="email">'
+    '<label for="p">Phone</label><input id="p"><button type="button">Submit</button></div>',
+    '<div><h2>Send me updates on this role</h2><label for="e">Email</label><input id="e" type="email"><label for="p">'
+    'Phone</label><input id="p"><button type="button">Submit</button></div>',
+    # the posting's share links, under a heading of their own, right above a short form
+    '<div><h4>Share this job</h4><p><a href="#f">Facebook</a> <a href="#x">X</a></p><form><label for="n">Full name'
+    '</label><input id="n"><label for="e">Email</label><input id="e" type="email"><label for="p">Phone</label><input '
+    'id="p"><button type="submit">Submit</button></form></div>',
+    # a sign-in, or an account to make, under words about alerts
+    '<div><div><h2>Job alerts</h2><p>New jobs by email.</p></div><div><p><b>Sign in to apply</b></p><label for="e">'
+    'Email</label><input id="e" type="email"><label for="w">Password</label><input id="w" type="password"><button '
+    'type="button">Sign In</button></div></div>',
+], ids=["way on", "sends it", "far above", "a file", "own heading", "section", "many boxes", "page title", "last step",
+        "this application", "this job", "share links", "a sign-in"])
+def test_an_applications_boxes_near_words_about_alerts_are_its_own(srv, tmp_path, body):
+    """What the block's rule must never take: an application's own boxes and Submit, though alerts are spoken of."""
+    file = tmp_path / "near-alerts.html"
+    file.write_text(f"<!doctype html><meta charset=utf-8><body>{body}</body>", encoding="utf-8")
+    run(srv.browser.goto(file.resolve().as_uri()))
+    page = run(srv.browser.inspect(include_dropdown_options=False))
+    assert page["fields"] and not any(f.get("aside") for f in page["fields"]), page["fields"]
+    assert not any(a.get("aside") for a in page["actions"]), page["actions"]
+
+
+def test_a_long_page_of_boxes_reads_the_block_round_them_once(srv, tmp_path):
+    """Each box asked whether it's a sign-up's by going over every box of the block round it: twice the boxes, four
+    times the work (400 boxes in no form: 0.5 s, then 2.8). The block is read once: twice the boxes, twice the work."""
+    def looked_at(n):
+        file = tmp_path / f"long-{n}.html"
+        boxes = "".join(f'<p><label for="b{i}">Question {i}</label><input id="b{i}"></p>' for i in range(n))
+        file.write_text("<!doctype html><meta charset=utf-8><body><div><h2>Your details</h2>" + boxes + "</div>"
+                        "<script>window.looked = 0; const was = Element.prototype.closest; "
+                        "Element.prototype.closest = function (q) { if (q === '[aria-hidden=\"true\"]') "
+                        "window.looked++; return was.call(this, q); };</script></body>", encoding="utf-8")
+        run(srv.browser.goto(file.resolve().as_uri()))
+        page = run(srv.browser.inspect(include_dropdown_options=False))
+        assert len(page["fields"]) == n and not any(f.get("aside") for f in page["fields"])
+        return run(srv.browser.current_tab.evaluate("() => window.looked"))
+
+    few, many = looked_at(30), looked_at(60)
+    assert few and many < few * 3, (few, many)
+
+
 def test_blocks_with_their_headings_beside_them(srv, tmp_path):
     got = fields_of(srv, tmp_path, '<div><h3>Work Experience 1</h3><div><label for="t1">Job Title</label>'
                                    '<input id="t1"></div><h3>Work Experience 2</h3><div><label for="t2">Job '

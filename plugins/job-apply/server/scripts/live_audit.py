@@ -25,6 +25,10 @@ the profile's (never a failure: the test identity's entries saved at a tenant by
 they're corrected): a job or school from or to a date the profile doesn't give, a degree beside the profile's
 school of a level the profile doesn't have (the "never overstate" rule), or another role's employer.
 
+Of each review page it also asks whether it's the application's at all: one ::warning:: line for a page the desk pressed
+nothing to reach that shows the applicant's name nowhere, or where it filled only a sign-up's few boxes (a posting whose
+job-alerts box was filled: not_the_application).
+
 It reads every box each employer's saved page holds (pipeline/<employer>/snapshot.json), one ::warning:: line a box
 holding one of the applicant's own details (the phone, the email, the zip code, the street, the LinkedIn address or
 the full name: live_profile.py's fake profile, never the artifact's) that the desk's own rules
@@ -191,6 +195,34 @@ def values_findings(check: str, records: dict[str, dict[str, Any]], folder: Path
     for name, rec, page in review_pages(records, folder):
         text = page_text(page.read_text(encoding="utf-8", errors="replace"))
         out += page_findings(f"{check}/{name}", text, rec["profile"])
+    return out
+
+
+# A log line of a press on the way into an application (never the fill of a page, nor a banner declined), and of a fill
+_WENT_ON = re.compile(r"^(?:clicked|pressed|signed in|created your account)\b", re.I)
+_FILLED = re.compile(r"^filled (\d+) (?:field|answer)", re.I)
+FEW_BOXES = 3  # (a sign-up's: no application on one page is this short)
+
+
+def not_the_application(check: str, records: dict[str, dict[str, Any]], folder: Path) -> list[str]:
+    """The pages called a review page that show no sign of being the application's, one line each: nothing was pressed
+    to get there, and the applicant's name is nowhere on them (nor in their frames) or only a sign-up's few boxes were
+    filled. Seven postings whose job-alerts box was filled and called ready, every night for weeks (found Dec 23)."""
+    out: list[str] = []
+    for name, rec, page in review_pages(records, folder):
+        log = [str(line) for rnd in rec.get("rounds") or [] for line in rnd.get("log") or []]
+        if any(_WENT_ON.match(line) for line in log):
+            continue
+        filled = sum(int(m.group(1)) for line in log if (m := _FILLED.match(line)))
+        words = [w for w in str(rec["profile"].get("name") or "").split() if len(w) > 1]
+        shown = " ".join(page_text(p.read_text(encoding="utf-8", errors="replace"))
+                         for p in sorted(page.parent.glob("*.html")))
+        named = not words or any(re.search(rf"\b{re.escape(w)}\b", shown, re.I) for w in words)
+        if not named or filled <= FEW_BOXES:
+            unnamed = "" if named else ", and the applicant's name nowhere on the page"
+            out.append(f"{check}/{name}: called ready with nothing pressed to get there and {filled} "
+                       f"{'box' if filled == 1 else 'boxes'} filled{unnamed}: is it the posting's own page, a sign-up "
+                       "box filled?")
     return out
 
 
@@ -530,6 +562,7 @@ def main(argv: list[str] | None = None) -> int:
     secrets = {name: os.environ.get(name, "") for name in SECRETS}
     files = pages = 0
     values: list[str] = []
+    wrong_pages: list[str] = []
     folders: list[Path] = []
     for folder in args.folder:
         if not folder.is_dir():
@@ -540,6 +573,7 @@ def main(argv: list[str] | None = None) -> int:
         findings += folder_findings(folder, secrets)
         pages += sum(1 for _ in review_pages(read, folder))
         values += values_findings(checks[0] if len(checks) == 1 else "values", read, folder)
+        wrong_pages += not_the_application(checks[0] if len(checks) == 1 else "pages", read, folder)
     boxes: list[str] = []
     saved_stops = stops = 0
     if folders:
@@ -548,7 +582,7 @@ def main(argv: list[str] | None = None) -> int:
         boxes += unsaved
     for finding in findings:
         print(f"::error::{finding}")
-    for finding in values + boxes + postings:
+    for finding in wrong_pages + values + boxes + postings:
         print(f"::warning::{finding}")
     said = (f"values: {len(values)} not the profile's" if values else "values: as the profile's") + \
         f" ({pages} review page{'' if pages == 1 else 's'} read)"

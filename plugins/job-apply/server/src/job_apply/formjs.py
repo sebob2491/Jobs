@@ -946,6 +946,55 @@ EXTRACT_JS = r"""
     && !/^(hidden|submit|button|image|reset)$/i.test(e.type || '') && e.getClientRects().length > 0);
   // a heading that says its form signs the person up ("Sign up for Job Alerts", "Get Job Alerts", "Newsletter")
   const SIGN_UP = /^(?:(?:sign ?up|subscribe|register) (?:for|to)|get|create|set up|receive)\b.{0,30}\b(?:job alerts?|e-?mail alerts?|newsletter)|^(?:job alerts?|newsletter)$/i;
+  // A sign-up whose own words stand outside its form, its button too maybe (Phenom's postings, the nightly of Dec 23:
+  // "Get notified for similar jobs" over an email box, its Submit in the box's form or beside it), or a box to send the
+  // job to a friend ("Email this job to", Texas Roadhouse's): told by the nearest block round it that has a heading
+  // before it. That heading, close above the block's first box, says it's one; the block is small (three boxes at most,
+  // one of them typed in, no file) and has a button of its own, none of which goes on with an application; and it isn't
+  // the page's own part, headed by the job (an h1). Each block's headings are read once: every box of a long form climbs
+  // the same ones
+  const NOTIFY = /^(?:(?:get|be|stay) (?:notified|alerted)|notify me|(?:e-?mail|send|alert) me)\b.{0,40}\b(?:jobs|openings|roles|positions|opportunities)\b|^(?:join|sign ?up)\b.{0,30}\btalent (?:community|network|pool)\b/i;
+  const SHARE = /^(?:e-?mail|send|share|forward) (?:this|the) (?:job|posting|position|opening|role)\b|^(?:tell|e-?mail|refer|share (?:this )?with|send (?:this )?to) (?:a|your) friends?\b/i;
+  const GOES_ON = /\bapplications?\b|\bapply|\bnext\b|\bcontinue\b|^(?:review|save|start|begin|proceed|back|previous)\b/i;  // (never an "Applicant Privacy Notice")
+  const blockHeads = new Map();
+  const headsIn = (n) => {
+    if (!blockHeads.has(n)) {
+      blockHeads.set(n, [...n.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]')].filter((h) => visible(h)));
+    }
+    return blockHeads.get(n);
+  };
+  const before = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const signUpBlock = (n) => {  // (read once a block)
+    const heads = headsIn(n);
+    if (heads.some((h) => h.tagName === 'H1')) return false;
+    const all = [...n.querySelectorAll('input, select, textarea')].filter((e) => !/^(?:hidden|submit|button|image|reset)$/i.test(e.type || ''));
+    const boxes = all.filter((e) => visible(e) && !e.closest('[aria-hidden="true"]'));
+    if (!boxes.length || boxes.length > 3 || boxes.some((e) => /^(?:file|password)$/.test(e.type))
+        || !boxes.some((e) => e.tagName === 'INPUT' && /^(?:text|email|search|tel)$/i.test(e.type))) return false;
+    const head = heads.filter((h) => before(h, boxes[0])).pop();
+    if (!head || /\bapplications?\b|\bapply/i.test(txt(head))
+        || !(SIGN_UP.test(txt(head)) || NOTIFY.test(txt(head)) || SHARE.test(txt(head)))) return false;
+    const gap = document.createRange();
+    gap.setStartAfter(head);
+    gap.setEndBefore(boxes[0]);
+    if (clean(gap.toString()).length > 200) return false;
+    const own = [...n.querySelectorAll('button, input[type="submit"], input[type="button"], input[type="image"], '
+      + '[role="button"], a[href]')].filter((b) => visible(b));
+    const words = (b) => [b.value, txt(b), b.getAttribute('aria-label'), b.getAttribute('alt')].map((w) => clean(w));
+    // (something to press between the heading and the box: the heading is of that, a posting's share links, not the box's)
+    if (own.some((b) => before(head, b) && before(b, boxes[0]) && words(b).some((w) => w && !/^(?:close|dismiss|cancel|x|×)\b/i.test(w)))) return false;
+    return own.some((b) => b.tagName !== 'A') && !own.some((b) => words(b).some((w) => GOES_ON.test(w)));
+  };
+  const blockVerdicts = new Map();
+  const sideBlock = (el) => {
+    for (let n = el.parentElement, d = 0; n && n !== document.body && d < 12; n = n.parentElement, d++) {
+      if (n.matches('main, article, header, nav, [role="main"]')) return false;
+      if (!headsIn(n).some((h) => before(h, el))) continue;
+      if (!blockVerdicts.has(n)) blockVerdicts.set(n, signUpBlock(n));
+      return blockVerdicts.get(n);
+    }
+    return false;
+  };
   const sideBox = (el) => {
     const boxes = formOf(el) ? boxesIn(formOf(el)) : null;
     // one or two boxes, one of them for typing (an email address), and words about alerts
@@ -981,7 +1030,8 @@ EXTRACT_JS = r"""
               || /job[\s_-]?alert|newsletter/i.test(form.getAttribute('data-form-type') || ''))) return true;
     }
     const foot = el.closest('footer, [role="contentinfo"]');
-    return !!foot && !(boxes && boxes.length > 2) && SIDE_BOX.test(foot.innerText || '');
+    if (foot && !(boxes && boxes.length > 2) && SIDE_BOX.test(foot.innerText || '')) return true;
+    return !(boxes && boxes.length > 3) && sideBlock(el);
   };
   const ACTION = /apply|next|continue|review|submit|save|add|upload|sign ?in|log ?in|create (an |your |a new )?account|sign ?up|register|start|back|previous|edit|done|ok\b|accept|agree|use my last|autofill|manually|verify|confirm|remove|delete|forgot|reset|don['\u2019]?t have an account/i;
   // Up to 60 of the page's buttons. A dropdown's entries are choices in a field, not
@@ -1144,6 +1194,10 @@ EXTRACT_JS = r"""
     const anchor = el.tagName === 'A' && /^#([A-Za-z][\w:-]*)$/.exec(el.getAttribute('href') || '');
     const target = anchor && document.getElementById(anchor[1]);
     if (target && target.getClientRects().length > 0) a.same_page = true;
+    // (to a form, or a place in one: which, as `form` numbers them below. Never a form round the link too, ASP.NET's
+    // round the whole page: a place in that says nothing of its boxes)
+    const goal = a.same_page ? target.closest('form') : null;
+    if (goal && !goal.contains(el)) a.to_form = [...document.querySelectorAll('form')].indexOf(goal);
     actions.push(a);
     actionEls.set(a, el);
   }

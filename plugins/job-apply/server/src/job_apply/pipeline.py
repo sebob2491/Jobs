@@ -29,7 +29,7 @@ import shutil
 import sys
 import unicodedata
 import time
-from collections import deque
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -1510,6 +1510,9 @@ class Run:
     submit: bool = False  # submit once the review page is reached
     usual_resume: bool = False  # the person chose to go ahead without a tailored resume
     once: dict[str, Any] = field(default_factory=dict)  # answers for this application only, by question
+    # the posting whose way in the desk pressed (its address), and the boxes and the ways on (a Next) it had then, by
+    # their words: a box drawn since, with a way on of its own, is the application's (_drawn_by_apply)
+    before_apply: tuple[str, Counter[str], Counter[str]] | None = None
     seen_form: bool = False  # got into the application itself (so a page with only Submit is its review page)
     cookies_asked: set[str] = field(default_factory=set)  # sites paused on once for a cookie banner
     resetting: bool = False  # asked the site for a password reset (settings.manage_accounts): its link is awaited
@@ -1824,7 +1827,7 @@ class Run:
                                 "review_retyped", "hand_stop", "hand_press", "hand_heard",
                                 "hand_listening", "hand_bound", "learned_tried", "similar", "stop_boxes",
                                 "offer_n", "mail_told", "mail_theirs",
-                                "mail_texted", "form_shapes", "rechecked",
+                                "mail_texted", "form_shapes", "rechecked", "before_apply",
                                 # (the person's answers for this application alone, as typed on its card: never sent
                                 # to the page, which has no use for them, on every poll of the state)
                                 "once", "once_page")},
@@ -5096,6 +5099,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         # a form begun afresh: what went into one before is gone with it (an account made there is still there)
         # (and a draft's answers changed)
         run.went_in = WentIn(accounts=run.went_in.accounts, changed=run.went_in.changed)
+        run.before_apply = None  # (and its posting is looked at anew)
         srv.forget_presets(run.job_id)  # (a fresh form: the country lists it presets are the site's again)
         opened = await srv.open_application(job_id=run.job_id)
         run.page = srv.browser.current_tab or run.page
@@ -5337,7 +5341,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 return
             actions = data.get("actions") or []
             entry_here = any(_way_in(final_text(a["text"])) and not a.get("disabled") for a in actions)
-            if kind == "form" and entry_here and not _application_like(data):
+            # (a link that only scrolls to the form with this page's boxes says that form is the application: pick_next
+            # never presses it)
+            goes_in = any(_way_in(final_text(a["text"])) and not a.get("disabled") and not _to_the_boxes(a, data)
+                          for a in actions)
+            if kind == "form" and goes_in and not _application_like(data) and not _apply_is_the_boxes(data) \
+                    and not _drawn_by_apply(run, data):
                 kind = "page"  # a posting with a "send me similar jobs" box: go in through Apply
             if (kind == "page" and not data.get("fields") and _RESET_DONE.search(text[:2000])
                     and not _RESET_SENT.search(text[:2000]) and password_for(data.get("url") or "") is not None
@@ -6342,6 +6351,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         # (a way in pressed on a page: where it lands is looked at, _off_to_the_list)
         ps.entry_from = ((str(lap.data.get("url") or ""), lap.action["text"].strip())
                          if lap.kind == "page" and _ENTRY.match(final_text(lap.action["text"])) else None)
+        if ps.entry_from and not (run.before_apply and _past_apply(_bare(ps.entry_from[0]), run.before_apply[0])
+                                  is not None):
+            # (its first press: a later one may come as the application's step is on its way, the address there already)
+            run.before_apply = _as_it_was(lap.data)
         if _DRAFT_ENTRY.match(final_text(lap.action["text"])) and lap.kind == "page" and not run.draft:
             # an application the site kept from an earlier visit (a draft), with the answers it was given then:
             # the profile's may have changed since (issue #112, note 38: the work descriptions), so its boxes are
@@ -7990,7 +8003,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
 
 
 # ---------------------------------------------------- helpers: password resets
-_APPLICATION_FIELD = re.compile(r"first name|last name|full name|legal name|resume|\bcv\b|phone|address|"
+# (never an "Email address": any sign-up asks for one, Phenom's job alerts beside a posting among them)
+_APPLICATION_FIELD = re.compile(r"first name|last name|full name|legal name|resume|\bcv\b|phone|(?<!mail )address|"
                                 # "email to start application"
                                 r"authori[sz]ed|sponsor|start (?:the |your |an? )?appl", re.I)
 
@@ -8782,8 +8796,9 @@ def _may_email(run: Run, data: dict[str, Any], kind: str, view: str | None, fini
 
 
 # ----------------------------------- helpers: saved passwords and their places
-# A posting page's own boxes, never an application's: Phenom's "Save Job" ticks and its chatbot's box
-_PAGE_WIDGET = re.compile(r"^save (?:this )?job$|\bchat ?bot\b", re.I)
+# A posting page's own boxes, never an application's: Phenom's "Save Job" ticks (a bare "Save" beside Apply Now, and
+# "Save <a job> to job cart" beside each similar one) and its chatbot's box
+_PAGE_WIDGET = re.compile(r"^saved?(?: (?:this )?job)?$|^save\b.{0,150}\bto job cart$|\bchat ?bot\b", re.I)
 
 
 def _application_like(data: dict[str, Any]) -> bool:
@@ -8793,6 +8808,80 @@ def _application_like(data: dict[str, Any]) -> bool:
     fields = [f for f in data.get("fields") or []
               if not f.get("aside") and not _PAGE_WIDGET.search(clean_label(f.get("label") or ""))]
     return len(fields) >= 3 or sum(bool(_APPLICATION_FIELD.search(f.get("label") or "")) for f in fields) >= 1
+
+
+def _own_boxes(data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """The page's own boxes, each with its label: never a sign-up's beside a posting (the form reader's aside), nor the
+    posting page's own ("Save Job", a chatbot's box)."""
+    return [(norm(clean_label(f.get("label") or "")), f) for f in data.get("fields") or []
+            if not f.get("aside") and not f.get("disabled")
+            and not _PAGE_WIDGET.search(clean_label(f.get("label") or ""))]
+
+
+def _ways_on(data: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """The page's ways on (Next, Continue, Start), each with its words, greyed or not: never a send, a progress bar's
+    own entry, nor a button of the site's navigation or its cookie banner."""
+    return [(norm(final_text(a["text"])), a) for a in data.get("actions") or []
+            if _STEP.match(final_text(a["text"]))
+            and not any(a.get(k) for k in ("is_submit", "step_tab", "site_nav", "cookie"))]
+
+
+def _as_it_was(data: dict[str, Any]) -> tuple[str, Counter[str], Counter[str]]:
+    """What Run.before_apply keeps of a posting: its address, its own boxes and its ways on, by their words."""
+    return (_bare(str(data.get("url") or "")), Counter(words for words, _ in _own_boxes(data)),
+            Counter(words for words, _ in _ways_on(data)))
+
+
+def _to_the_boxes(a: dict[str, Any], data: dict[str, Any]) -> bool:
+    """Does this link only scroll to the form that holds the page's own boxes, every one ("Apply Now" over a short
+    form)? Not one to a form of words, a Start, a tick or a search, where another box is a sign-up's elsewhere."""
+    own = _own_boxes(data)
+    return "to_form" in a and bool(own) and all((_frame_of(f), f.get("form")) == (_frame_of(a), a["to_form"])
+                                                for _, f in own)
+
+
+def _past_apply(here: str, at: str) -> str | None:
+    """How far this address is on from a posting's: "" at the posting's own, "/apply" and what follows where it went on
+    to that (Oracle's <job>/apply/email), None for any other page (a posting under the one with the list of jobs)."""
+    on = here.removeprefix(at.rstrip("/")) if here.startswith(at.rstrip("/")) else None
+    return "" if here == at else on if on is not None and re.match(r"/apply(?:/|$)", on) else None
+
+
+def _drawn_by_apply(run: Run, data: dict[str, Any]) -> bool:
+    """Has this posting drawn the application's first step since the desk pressed its way in (Oracle's email page, drawn
+    under its Apply Now a moment after: issue #112, note 33)? Its address went on to a step under the posting's own
+    /apply (Oracle's <job>/apply/email), and there's a box it didn't have then, whatever it's called, and with it, in
+    the same form (or both in none), a way on it didn't have (a Next, a Continue). Never a box alone: a posting draws
+    its own late too (a job alerts box, a search, "Was this page helpful?" with a Submit), maybe beside a carousel's
+    Next that was there before. Nor anything drawn at the posting's own address, or at a page <job>/apply with an Apply
+    of its own, a way on with it or not: it may be a sign-up ("Not ready to apply? Leave your email" with a Continue),
+    so the person looks (the review of 0.4.81, Dec 23)."""
+    if run.before_apply is None:
+        return False
+    at, boxes, ways = run.before_apply
+    if not re.match(r"/apply/[^/]", _past_apply(_bare(str(data.get("url") or "")), at) or ""):
+        return False
+
+    def drawn(items: list[tuple[str, dict[str, Any]]], had: Counter[str]) -> set[tuple[str, Any]]:
+        """Where (the frame and the form) the page has more of something than it had."""
+        now = Counter(words for words, _ in items)
+        return {(_frame_of(i), i.get("form")) for words, i in items if now[words] > had[words]}
+
+    return bool(drawn(_own_boxes(data), boxes) & drawn(_ways_on(data), ways))
+
+
+def _apply_is_the_boxes(data: dict[str, Any]) -> bool:
+    """Is the page's one way in the button of the very form that holds its boxes, all of them a sign-up's contact boxes
+    (_sign_up_box: an email and an "Apply" that sends it on)? Then there's no posting's Apply beside them to go in by.
+    Never a form with another button that sends (one round the whole page, ASP.NET's, a newsletter's box in it)."""
+    actions = data.get("actions") or []
+    ways = [a for a in actions if _way_in(final_text(a["text"])) and not a.get("disabled")]
+    if not _sign_up_box(data, ways) or ways[0].get("form") is None:
+        return False
+    place = _frame_of(ways[0]), ways[0]["form"]
+    return (all((_frame_of(f), f.get("form")) == place for f in data["fields"])
+            and not any(a is not ways[0] and (a.get("is_submit") or a.get("form_submit"))
+                        and (_frame_of(a), a.get("form")) == place for a in actions))
 
 
 # A saved password is typed only into its own system's pages, on that system's own domains (systems.py's

@@ -274,6 +274,22 @@ def test_the_employers_the_desk_goes_all_the_way_at_are_the_accounts_checks_fini
     assert ns.handled(state, detail) == ["Arizona Public Service", "Intel"]
 
 
+def test_a_stops_code_is_read_from_a_detail_its_postings_title_cut_short():
+    """Arizona Public Service (the run of Dec 23): a long posting's title leaves the issue's table room for part of the
+    stop's tag alone ("[your_submit@successfa\u2026"), so its code was lost, the stop was filed as "The desk makes the
+    account" and the employer dropped off data/desk_handled.yaml. A tag cut short in its job system still says its code
+    (and the system, where only one starts so); one cut in the code itself says nothing, as before."""
+    title = "Change Management Consultant / Consultant Sr \u00b7 "
+    assert ns.stop_code(title + "[your_submit@successfa\u2026")[0] == "your_submit"
+    assert ns.stop_code(title + "[your_submit\u2026")[0] == ""  # (it may be a longer one: "[account_form\u2026")
+    assert ns.system_of(title + "[account_theirs@successfa\u2026") == "SAP SuccessFactors"
+    assert ns.system_of(title + "[account_theirs@\u2026") == ""
+    assert ns.system_of("Analyst \u00b7 [account_theirs@workday] Sign in there.") == "Workday"
+    state = {"accounts": {"Arizona Public Service": "needs_you your_submit"}}
+    assert ns.handled(state, {"accounts": {"Arizona Public Service": title + "[your_submit@successfa\u2026"}}) \
+        == ["Arizona Public Service"]
+
+
 def test_the_counts_name_the_employers_still_back(tmp_path, capsys):
     """An employer the accounts check took to its review page in an earlier run but not in the last is said under
     the counts, with the date it last got there (the issue's body carries it; a quiet night has no comment)."""
