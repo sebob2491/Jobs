@@ -862,6 +862,22 @@ EXTRACT_JS = r"""
     fieldEls.set(f, b);
   }
 
+  // A resume asked by a heading, on a button that only offers to add one (Jobvite's "Add Resume*" and "Select", its
+  // file boxes in a hidden menu labelled "File": Knight-Swift, live check of Dec 23, called ready with none): read as
+  // the file box it stands for, required, and filled through the menu its own button opens. Only while it shows no
+  // file (the button goes once one is in) and only for a resume or CV, never a cover letter's
+  for (const b of document.querySelectorAll('[aria-haspopup][aria-labelledby]')) {
+    if (b.getClientRects().length === 0 || b.disabled || !b.matches('button, [role="button"]')) continue;
+    if (!/^(select|add|attach|upload|choose|browse)\b/i.test(txt(b))) continue;
+    const said = labelledBy(b);
+    if (!/\b(resume|cv)\b/i.test(said) || /cover/i.test(said) || said.length > 80) continue;
+    if (b.getAttribute('aria-required') !== 'true' && !/[*✱＊∗]|\(required\)/i.test(said)) continue;
+    if (fields.some((f) => f.kind === 'file' && f.label === said)) continue;
+    const f = { id: idOf(b), kind: 'file', label: said, value: '', opens_dialog: true, required: true };
+    fields.push(f);
+    fieldEls.set(f, b);
+  }
+
   for (const g of groups.values()) {
     const first = g.members[0];
     const checkedOf = (m) => m.checked === true || m.getAttribute('aria-checked') === 'true' || pillOn(m);

@@ -558,6 +558,49 @@ def test_a_create_your_profile_with_a_resume_box_is_the_application_as_before(sr
     assert (r.status, last) == ("ready", "1729"), (r.code, r.reason, r.log)
 
 
+def _jobvite_run(srv, monkeypatch, query=""):
+    """The desk's pass over site/jobvite-add-resume.html: the run, its resume box's file names and the page's title."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    job = srv.add_job(url=fixture_url("site/jobvite-add-resume.html") + query, title="Recruiter",
+                      company="Example Freight")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status in ("needs_you", "ready"), about=state(r))
+            return r, await r.page.evaluate(
+                "() => [document.getElementById('files').textContent, "
+                "(document.getElementById('file-1').files || []).length, document.querySelector('h1').textContent]")
+        finally:
+            await applier.stop()
+
+    return run(go())
+
+
+def test_a_resume_asked_by_a_heading_is_put_in_through_its_own_menu(srv, monkeypatch):
+    """Jobvite's "Add Resume*" (Knight-Swift, live check of Dec 23) was called ready with none: its file boxes, labelled
+    only "File", are not required. The resume goes in through the menu its own button opens, never the cover letter's."""
+    r, (names, cover, title) = _jobvite_run(srv, monkeypatch)
+    assert (r.status, names, cover, title) == ("ready", "resume.pdf", 0, "Corporate HR Recruiter"), (r.code, r.log)
+
+
+def test_a_resume_the_desk_cant_put_in_is_never_called_ready(srv, monkeypatch):
+    """The menu has no file box: the heading is still required and empty, so the job is the person's, never ready."""
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    r, (names, _, _) = _jobvite_run(srv, monkeypatch, "?none")
+    assert (r.status, names) == ("needs_you", ""), (r.status, r.code, r.reason, r.log)
+    said = [r.reason, *(str(q.get("label")) for q in r.questions)]
+    assert any("resume" in words.lower() for words in said), (said, r.questions)
+
+
+def test_an_optional_resume_heading_is_left_as_it_was(srv, monkeypatch):
+    """No star and nothing required: not read as a required box, and the page is reviewed as before."""
+    r, (names, _, _) = _jobvite_run(srv, monkeypatch, "?optional")
+    assert (r.status, names) == ("ready", ""), (r.code, r.reason, r.log)
+
+
 def test_one_button_apply_walks_the_whole_flow(srv, monkeypatch):
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     job = srv.add_job(url=fixture_url("site/posting.html"), title="Field Service Engineer",
