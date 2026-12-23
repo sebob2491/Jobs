@@ -17,7 +17,8 @@ TESTS = {
     "tests/test_browser_e2e.py": ("import job_apply.browser as browser_module\n"
                                   "def test_x():\n    page = fixture_url('generic_form.html')\n"),
     "tests/test_pipeline.py": "from job_apply import (\n    config,\n    pipeline as pl,\n)\n",
-    "tests/test_desk.py": "def _client():\n    from job_apply.desk import Desk\n",
+    "tests/test_desk.py": "def _client():\n    from job_apply.desk import Desk\nPAGE = STATIC / 'desk.html'\n",
+    "tests/test_desk_home.py": "async def test_x(srv, open_desk):\n    page = await open_desk()\n",
     "tests/test_report.py": "from test_desk import _client\nfrom job_apply import report\n",
     "tests/test_live_smoke.py": "import sys\nsys.path.insert(0, 'scripts')\nimport live_smoke\n",
     "tests/test_flake_rate.py": "spec_from_file_location('flake_rate', SCRIPTS / 'flake_rate.py')\n",
@@ -57,7 +58,7 @@ def names(found):
     (["server/tests/test_desk.py"], ["test_desk", "test_report"]),
     (["server/tests/test_config.py"], ["test_config"]),
     # the desk's page, the plugin's data, a fixture (by name, or its folder's), a template
-    (["server/src/job_apply/static/desk.html"], ["test_desk", "test_pipeline"]),
+    (["server/src/job_apply/static/desk.html"], ["test_desk", "test_desk_home"]),
     (["data/companies.yaml"], ["test_data_files"]),
     (["data/lists/las-vegas.yaml"], ["test_data_files"]),
     (["server/tests/fixtures/generic_form.html"], ["test_browser_e2e"]),

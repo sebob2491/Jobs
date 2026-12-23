@@ -86,7 +86,7 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
 
 - Tests: `JOB_APPLY_CHROMIUM_PATH=/opt/pw-browsers/chromium uv run pytest -q -n 12 tests`.
   - 12 workers on a 4-core machine (CI's too): the suite waits on pages more than it computes.
-  - The full suite takes about 10 minutes on a 4-core session (16 at `-n 6`; Dec 14), so about 3 per part on CI.
+  - The full suite takes about 10 minutes on a 4-core session (16 at `-n 6`; Dec 14).
     Locally, run the affected test files, ruff and mypy; the PR's required checks run the full suite.
     Add `-m "not slow"` for a quicker run: it leaves out the tests marked `@pytest.mark.slow`.
   - The desk's waits are shortened for the tests in conftest's `FAST_WAITS` (polls, settles, waits for what a mock
@@ -94,11 +94,12 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     later than those sets the desk's own wait itself, or opts out with `@pytest.mark.real_waits`. A wait added to the
     desk that the mock sites sit out belongs there too. In tests, `yaml.safe_load` parses each text once (conftest).
   - `uv run python scripts/dev_test.py` runs the tests that import what changed since the branch left
-    `origin/main` (`--deep`: and what imports that; `--all`: everything; `--list`: only say which), with
-    `-n 8 --ff`; any other argument goes to pytest (`--lf`, `-x`, `-k`).
-  - CI runs it in four parts on separate machines under Python 3.13: `JOB_APPLY_TEST_SHARD=1/4` (to `4/4`) runs one
-    part. Python 3.10 runs the tests that need no browser, in one part (`JOB_APPLY_NO_BROWSER=1`: a test using `srv`
-    or the event loop is left out, and `browser_available()` says no; the owner's call, Dec 14).
+    `origin/main`, and for the desk's page the tests that open it (`--deep`: and what imports that; `--all`:
+    everything; `--list`: only say which), with `-n 8 --ff`; any other argument goes to pytest (`--lf`, `-x`, `-k`).
+  - CI runs it in eight parts on separate machines under Python 3.13: `JOB_APPLY_TEST_SHARD=1/8` (to `8/8`) runs one
+    part; `scripts/warm_tests.py` first writes pytest's rewritten test files once, for all the workers. Python 3.10
+    runs the tests that need no browser, in one part (`JOB_APPLY_NO_BROWSER=1`: a test using `srv` or the event loop
+    is left out, and `browser_available()` says no; the owner's call, Dec 14).
     Each part starts its slow tests first (`JOB_APPLY_SLOW_FIRST=1` with `--maxschedchunk=1`), so none
     is left running alone at the end. A test that takes 20 s or more in a part's `--durations` list
     gets the mark.
