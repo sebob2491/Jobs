@@ -7864,11 +7864,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         self._log(run, "reached the review page")
 
     async def _profile_dialog_pause(self, run: Run, data: dict[str, Any]) -> None:
-        """A "Create your profile" step (_profile_dialog, Northrop Grumman's Eightfold): its Submit makes a profile on the
-        site and sends no application, so it is no review page and the desk doesn't press it (PRESS_PROFILE_DIALOG, the
-        owner's to say). A name box the site filled with something that isn't the profile's name (Northrop's last name,
-        "1729", live check of Dec 23) is filled with the profile's, once a job and never after the person has had the
-        page; then it's left to them."""
+        """A "Create your profile" step (_profile_dialog, Northrop Grumman's Eightfold): its Submit makes a profile on
+        the site and sends no application, so it is no review page and the desk doesn't press it (PRESS_PROFILE_DIALOG,
+        the owner's to say). A name box the site filled with something that isn't the profile's name (Northrop's last
+        name, "1729", live check of Dec 23) is filled with the profile's, once a job and never after the person has had
+        the page; then it's left to them."""
         if not run.profile_name_redone and not run.hands_on:
             run.profile_name_redone = True
             wrong = [str(f["id"]) for f in data.get("fields") or [] if _PROFILE_NAME_BOX.match(_box_name(f))
@@ -7882,9 +7882,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                               f"({len(redone)})")
                     data, _ = await self._look(text=False)
         await self._bring_forward(run)
-        self._pause(run, "stuck", f"{_cap(_site(run, data))} asks you to create a profile first. Check it in the desk's "
-                    "browser window and press its Submit: that makes a profile on the site and sends no application. "
-                    "Then press Carry on here, and the desk goes on with your application.", code="profile_dialog")
+        self._pause(run, "stuck", f"{_cap(_site(run, data))} asks you to create a profile first. Check it in the "
+                    "desk's browser window and press its Submit: that makes a profile on the site and sends no "
+                    "application. Then press Carry on here, and the desk goes on with your application.",
+                    code="profile_dialog")
 
     def _unready(self, run: Run, data: dict[str, Any], changed: list[str] | None = None) -> bool:
         """The check before a job is called filled, on its review page (or a one-page form at its Submit): the page as

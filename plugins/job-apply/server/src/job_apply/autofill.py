@@ -4934,7 +4934,7 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         if listed:
             return Answer(named, "work_history") if named is not None else None
     if ans is None and kind in ("text", "textarea") and not someone_else and _names_street_line(raw_label):
-        # (before the rules, which read only a short label: Five Below's street box says what not to put in it at length)
+        # (before the rules, which read only a short label: Five Below's street box says at length what not to put in)
         ans = Answer(prof.get("personal.address.line1"), "address1")
     if ans is None:
         left, ans = _rule_answer(field, prof, job, kind, asked, raw_label, label, someone_else)

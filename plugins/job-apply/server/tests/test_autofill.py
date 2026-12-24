@@ -7851,8 +7851,8 @@ def test_not_being_18_never_answers_no_where_something_else_would_do():
     assert resolve_field(box, Profile({"work_authorization": {"over_18": True}})).value == "Yes"
 
 
-_FIVE_BELOW_STREET = ("Address Line 1 (Street Address): Enter your house or building number and street name only. These "
-                      "fields are mandatory. Don\u2019t include your city, state, or ZIP code. *")
+_FIVE_BELOW_STREET = ("Address Line 1 (Street Address): Enter your house or building number and street name only. "
+                      "These fields are mandatory. Don\u2019t include your city, state, or ZIP code. *")
 
 
 @pytest.mark.parametrize("label", [

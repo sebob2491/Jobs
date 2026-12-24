@@ -482,8 +482,10 @@ def test_paycoms_starting_boxes_ask_about_texts_and_go_on_to_the_application(srv
 
 
 def test_a_radio_group_beside_words_that_are_no_question_stays_optional(srv):
-    """A star in a note before the choices ("* marks a required box") asks nothing of them: the group stays as it says."""
-    job = srv.add_job(url=fixture_url("site/paycom-starting-boxes.html") + "?plain", title="T", company="Example")["job"]
+    """A star in a note before the choices ("* marks a required box") asks nothing of them: the group stays as it
+    says."""
+    job = srv.add_job(url=fixture_url("site/paycom-starting-boxes.html") + "?plain", title="T",
+                      company="Example")["job"]
 
     async def go():
         await srv.open_application(job_id=job["id"])
@@ -580,8 +582,9 @@ def _jobvite_run(srv, monkeypatch, query=""):
 
 
 def test_a_resume_asked_by_a_heading_is_put_in_through_its_own_menu(srv, monkeypatch):
-    """Jobvite's "Add Resume*" (Knight-Swift, live check of Dec 23) was called ready with none: its file boxes, labelled
-    only "File", are not required. The resume goes in through the menu its own button opens, never the cover letter's."""
+    """Jobvite's "Add Resume*" (Knight-Swift, live check of Dec 23) was called ready with none: its file boxes,
+    labelled only "File", are not required. The resume goes in through the menu its own button opens, never the cover
+    letter's."""
     r, (names, cover, title) = _jobvite_run(srv, monkeypatch)
     assert (r.status, names, cover, title) == ("ready", "resume.pdf", 0, "Corporate HR Recruiter"), (r.code, r.log)
 
@@ -604,8 +607,9 @@ def test_an_optional_resume_heading_is_left_as_it_was(srv, monkeypatch):
 @pytest.mark.parametrize("query, code, status", [("", "site_blocks", "needs_you"), ("?form", "", "ready")])
 def test_a_firewalls_request_not_processed_page_is_the_site_turning_the_desk_away(srv, monkeypatch, query, code,
                                                                                 status):
-    """Deloitte's "Request not processed" (live check, Dec 23) was read as a blank page, loaded again and tried again for
-    158 seconds. It is the site's refusal: said at once, never loaded again. A page of that title with a form is filled."""
+    """Deloitte's "Request not processed" (live check, Dec 23) was read as a blank page, loaded again and tried again
+    for 158 seconds. It is the site's refusal: said at once, never loaded again. A page of that title with a form is
+    filled."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     job = srv.add_job(url=fixture_url("site/request-not-processed.html") + query, title="Analyst",
                       company="Example Consulting")["job"]
@@ -11464,7 +11468,8 @@ def test_a_create_account_page_is_left_to_the_account_steps_and_a_late_apply_is_
 
 def test_an_account_only_pages_account_is_made_as_at_the_other_successfactors_employers(srv, monkeypatch,
                                                                                     job_apply_home):
-    """With accounts on, the desk presses EY's kind of Create Account itself, as at the other SuccessFactors employers."""
+    """With accounts on, the desk presses EY's kind of Create Account itself, as at the other SuccessFactors
+    employers."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     saved_password(monkeypatch)
     manage_accounts(job_apply_home)
