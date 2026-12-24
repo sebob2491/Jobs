@@ -118,6 +118,26 @@ def test_a_runs_saved_results_say_each_employers_rounds_and_where_it_stopped(tmp
     assert ns.steps(rec).splitlines()[1] == "  pay: not listed"
 
 
+def test_sends_counts_what_submit_for_me_would_send_and_says_what_the_rest_wait_for(tmp_path, capsys):
+    def at(company, look_at, status="ready"):
+        return {"company": company, "rounds": [{"status": "needs_you", "need": "questions", "look_at": []},
+                                               {"status": status, "need": "", "look_at": look_at}]}
+
+    (tmp_path / "pipeline.json").write_text(json.dumps([
+        at("Example Fab", []), at("Example Foods", ["\u201cLast Name\u201d shows \u201c1729\u201d"]),
+        at("Example Stopped", [], status="needs_you")]), encoding="utf-8")
+    assert ns.main(["--sends", str(tmp_path)]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "1 of 2 at the review page would be sent by Submit for me",
+        "  Example Foods: \u201cLast Name\u201d shows \u201c1729\u201d"]
+    [line] = [line for line in ns.steps(at("Example Foods", ["this"])).splitlines() if "look at" in line]
+    assert line == "      to look at: this"
+    # (a run from before the desk looked them over)
+    (tmp_path / "pipeline.json").write_text(json.dumps([{"company": "A", "rounds": [{"status": "ready"}]}]),
+                                            encoding="utf-8")
+    assert "no application" in ns.sends(tmp_path)
+
+
 def test_artifacts_print_a_pay_on_a_console_that_cant_show_its_signs(tmp_path):
     """The review of pay-listing: Windows' console is cp1252, which has no "≈": --artifacts printing an employer's pay
     ("$26–$28/hr (≈$54k–$58k/yr)") stopped with a UnicodeEncodeError. What it can't show is replaced."""

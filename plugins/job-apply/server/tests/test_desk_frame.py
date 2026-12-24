@@ -665,7 +665,9 @@ def test_the_new_settings_and_help_cards_say_the_designs_words(srv):
         "You pick openings and press Apply. The desk fills each application in the desk's browser window, "
         "up to its review page.",
         "When a site needs you (a question, a sign-in, a bot check), the job waits under Needs you on the Home page.",
-        'Nothing is submitted until you press Submit, unless you turned on "Submit for me". LinkedIn and Indeed are '
+        'Nothing is submitted until you press Submit, unless you turned on "Submit for me": then an application whose '
+        "required answers are all your profile's or yours, with nothing else on it for you to look at, goes by itself, "
+        'and any other waits for you. LinkedIn and Indeed are '
         "always submitted by you."], seen["how"]
     assert seen["how-h"].startswith("How the desk works Find jobs searches") and seen["how-h"].endswith(
         'The desk remembers the answers you give, unless you untick "remember". The Your answers page lists '

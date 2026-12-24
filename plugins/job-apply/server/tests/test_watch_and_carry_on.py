@@ -817,7 +817,11 @@ def test_submit_for_me_never_sends_a_job_carried_on_by_itself_at_its_review_page
     async def submit(r, by_person=True):
         sent.append(r.job_id)
 
+    async def nothing(r, data):  # (a page with no words: what to look at on one is test_look_over.py's)
+        return []
+
     monkeypatch.setattr(applier, "_submit", submit)
+    monkeypatch.setattr(applier, "_to_look_at", nothing)
     data = {"url": "https://example.wd1.myworkdayjobs.com/x/review", "headings": ["Review"], "fields": [],
             "actions": [], "errors": []}
     r = Run(job["id"], "Technician", "Acme", submit=True, carried_held=True)
@@ -889,7 +893,11 @@ def test_a_later_carry_on_by_itself_called_off_keeps_an_earlier_ones_hold(srv, m
     async def submit(r_, by_person=True):
         sent.append(r_.job_id)
 
+    async def nothing(r, data):  # (a page with no words: what to look at on one is test_look_over.py's)
+        return []
+
     monkeypatch.setattr(applier, "_submit", submit)
+    monkeypatch.setattr(applier, "_to_look_at", nothing)
     review = {"url": URL + "/review", "headings": ["Review"], "fields": [], "actions": [], "errors": []}
     run(applier._finish(r, review, ""))
     assert (r.status, sent) == ("ready", []) and r.reason.endswith(pipeline._CARRIED_HELD_SAYS), (r.status, r.reason)

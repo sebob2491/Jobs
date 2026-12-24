@@ -40,8 +40,8 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import (autofill, config, datapack, employers, employment, history, indeed, letters, mailbox, outcomes, pay,
-               phone, places, profile_setup, report, same_job, similar, vault, window, workplace)
+from . import (autofill, config, datapack, employers, employment, history, indeed, letters, mailbox, never_reached,
+               outcomes, pay, phone, places, profile_setup, report, same_job, similar, vault, window, workplace)
 from . import learned as learned_buttons
 from .browser import _cookie_setting
 from .systems import SYSTEMS
@@ -67,11 +67,12 @@ FOUND_KEEP = 5000  # the openings whose first-found time is kept (openings_found
 WHATS_NEW_MOST = 50  # the openings whats_new lists (it counts them all)
 # a job card's buttons that start something in the browser (a pass, a Submit, a round): refused while an update holds
 # the applier (Applier.updating)
-_STARTS = frozenset({"resume", "retry", "submit", "round", "usual_resume", "letter_ok", "letters_off", "apply_anyway"})
+_STARTS = frozenset({"resume", "retry", "submit", "round", "usual_resume", "letter_ok", "letters_off", "apply_anyway",
+                     "apply_again"})
 # The job actions that are the person's own presses for a job (Applier.touched counts each); not Show, a round's tab,
 # or the report, which open or read things and decide nothing
 _TOUCHES = frozenset({"resume", "retry", "later", "skip", "unskip", "submit", "usual_resume", "letter_ok",
-                      "letters_off", "apply_anyway", "applied"})
+                      "letters_off", "apply_anyway", "applied", "apply_again", "went_in"})
 OPEN_URL_MOST = 2000  # the longest address /api/open hands to the person's usual browser
 # The desk's own window is started with a one-time code in its address, never the page's key: a program's command
 # line can be read by the computer's other accounts for as long as it runs. A code is good for one use and this many
@@ -287,6 +288,8 @@ class Desk:
         self._passwords_turn = asyncio.Lock()
         # (one employer is added at a time: its test search is on the site, and the person's list is written)
         self._adding_employer = False
+        self._unsent: list[dict[str, Any]] | None = None  # (never_reached's jobs, once looked for)
+        self._unsent_as_of: tuple[int, ...] = ()  # (and what the tracker and the history held then)
         self._load()
 
     @property
@@ -889,6 +892,7 @@ class Desk:
             if not isinstance(answers, list) or not all(isinstance(a, dict) for a in answers):
                 raise ValueError("answers should be a list of questions and answers")
             self.applier.touched(job_id)  # (the person's own press: counted for the history's baseline)
+            await self.applier.hear(job_id)
             note = self.answer(job_id, answers)
         except (KeyError, ValueError) as e:
             return self._bad(e)
@@ -908,6 +912,7 @@ class Desk:
             if action in _TOUCHES:  # (the person's own press: counted for the history's baseline, before the press
                 a.touched(job_id)  # writes the job's line, so the line carries it)
             if action == "resume":
+                await a.hear(job_id)
                 await a.corrections(job_id)  # (what they changed in the browser, offered to remember: before the pass)
                 a.resume(job_id)
             elif action == "remember":  # Yes or No to an offer to remember a fix made in the browser
@@ -921,6 +926,7 @@ class Desk:
             elif action == "unskip":  # Undo on a skipped job
                 await a.unskip(job_id)
             elif action == "submit":
+                await a.hear(job_id)
                 a.submit_now(job_id)
             elif action == "show":
                 if not await a.focus(job_id):
@@ -947,8 +953,10 @@ class Desk:
             elif action == "apply_anyway":  # a job that may be one begun or applied to on another site: it isn't
                 a.apply_anyway(job_id)
             elif action == "applied":
-                self.srv.tracker().update(job_id, status="applied", note="marked applied in the Job Desk")
+                self.srv.tracker().update(job_id, status="applied", note=never_reached.MARKED)
                 a.mark_applied(job_id)
+            elif action in ("apply_again", "went_in"):  # one that may never have reached the employer
+                self._settle_unsent(job_id, again=action == "apply_again")
             elif action == "report":  # a scrubbed report to file on GitHub: shown first, filed by the person
                 job = self.srv.tracker().get(job_id)
                 if job is None:
@@ -968,6 +976,37 @@ class Desk:
         if action in _TOUCHES and not known:
             a.touched(job_id)  # (a job with no run until this press, a Skip say: counted now it has one)
         return JSONResponse({"ok": True})
+
+    def never_reached(self, t: Any) -> list[dict[str, Any]]:
+        """The applications that may never have reached the employer (never_reached.py), for Home: looked for in
+        what this computer kept once, as the fault was an earlier version's, and while there are any, again whenever
+        something was noted on a job or a pass ended: one goes once it's settled, skipped, filled for real (its card's
+        Carry on), or an email of the employer's is logged for it."""
+        try:
+            if self._unsent is None or self._unsent:
+                noted = t.last_event(), *history.size()
+                if self._unsent is None or noted != self._unsent_as_of:
+                    self._unsent, self._unsent_as_of = never_reached.found(t), noted
+            if self._unsent:
+                still = {j["id"] for j in t.sent_unheard()}
+                self._unsent = [j for j in self._unsent if j["job_id"] in still]
+            return self._unsent
+        except Exception:  # (a tracker or a file that can't be read just now: the page goes on without it)
+            return []
+
+    def _settle_unsent(self, job_id: int, again: bool) -> None:
+        """The person's answer about one of those: Apply again (`again`: back in the queue, filled afresh up to its
+        review page, for their own Submit), or It went in (applied, and never named again). No other job: one sent
+        where applications are is never queued again."""
+        t = self.srv.tracker()
+        if job_id not in {j["job_id"] for j in self.never_reached(t)}:
+            raise ValueError("That application isn't one that may not have gone in.")
+        if again:
+            self.applier.begin_again(job_id)
+        else:
+            t.update(job_id, status="applied", note=never_reached.WENT_IN)
+            self.applier.mark_applied(job_id)
+        self._unsent = [j for j in self._unsent or [] if j["job_id"] != job_id]
 
     async def _remember_fix(self, job_id: int, body: dict[str, Any]) -> Response:
         """Yes or No to an offer on a job's card to remember an answer the person fixed in the desk's browser
@@ -2780,6 +2819,7 @@ class Desk:
             "listings": rows,
             "others": others,
             "applications": applications,
+            "never_reached": self.never_reached(t),  # (sent, it was thought, before 0.4.81: never_reached.py)
             # what's worked: the person's own outcomes by group (the What's working card; None before any is sent)
             "outcomes": outcomes.summary(learned, settings.learn_from_responses, WORKED_BEFORE_CAP),
             "bank": autofill.common_questions(prof),  # the common questions, with the person's answers
@@ -2882,7 +2922,9 @@ class Desk:
             line("auto_submit", "Submit for me", "on",
                  "A job you apply to while it's on is submitted for you once the desk has filled it to its review page "
                  "and nothing needs you. One that still needs something (a CAPTCHA, errors on its review page, answers "
-                 "it changed from a saved draft) waits there for your Submit. LinkedIn and Indeed are always yours.",
+                 "it changed from a saved draft, an answer that isn't the one your profile gives, a required one that "
+                 "came from neither your profile nor you, a consent the desk never gives) waits there for your Submit, "
+                 "with what to look at on its card. LinkedIn and Indeed are always yours.",
                  submit_box)
         else:
             line("auto_submit", "Submit for me", "off",

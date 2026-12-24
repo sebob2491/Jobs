@@ -246,6 +246,8 @@ opens a page on your computer (served by the plugin on `127.0.0.1`):
    **Home** shows what to do now: what needs you first, then what's ready to submit, then what
    was done this visit, beside the jobs being worked on and the week so far. With two or more
    jobs waiting, **Go through them** takes you through them one at a time.
+   A yellow notice there names any application an older version (before 0.4.81) recorded as sent
+   that may never have reached the employer, each with **Apply again** and **It went in**.
 3. **Needs you** lists what it can't do alone:
    - Questions your profile doesn't answer. You answer them on the page, and they're
      remembered for later applications unless you untick that. A remembered answer
@@ -283,7 +285,15 @@ opens a page on your computer (served by the plugin on `127.0.0.1`):
      [Phone alerts](#phone-alerts).
 4. Press **Submit** on each finished application, or turn on **Submit for me**, so
    that every application that needs nothing from you is sent. LinkedIn and Indeed
-   are always yours to submit. Each finished application's card (and a stopped one's)
+   are always yours to submit. Before the desk sends one by itself it looks the application
+   over, page by page and once more right before it presses Submit. Every required answer must
+   have come from your profile or from you, and still be what you say now (the one exception is
+   the desk's own No to a sign-up, which you can turn off). Your name must be on it, and your
+   resume where the site asks for one. Any jobs, schools, dates and degrees its review page shows
+   must be your profile's. Nothing on it may sign you up for texts or marketing, or give up a
+   legal right. And the desk must have seen every page of it. If anything is off, the job waits
+   for your own **Submit**, and its card lists what to look at. Each finished
+   application's card (and a stopped one's)
    has a **What went in** panel: the answers the desk gave on each page, the files it
    put up, what it agreed to for you, any account it made and the optional questions it
    left empty, so you can check them without reading every review page again. It never
@@ -443,7 +453,7 @@ Submit (in a site's footer, say) is never taken for the application's.
 A restart (of the Claude app, a crash, a plugin update) doesn't lose the queue. Once the
 desk is open again, the jobs it hadn't begun are back in the queue in their order, paused:
 a notice at the top says how many, and how many of them Submit for me will send once
-they're filled (it applies only if it's still on), and nothing starts until you press
+they're filled (it applies only if it's still on, and to those with nothing for you to look at), and nothing starts until you press
 **Carry on with the queue**. A job it had begun isn't queued again by itself, as you may have sent it
 on the site: its card says the desk restarted before the application was finished, with
 **I submitted it myself**, **Carry on** (filled again up to its review page, never sent) and

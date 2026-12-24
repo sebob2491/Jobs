@@ -71,6 +71,7 @@ _OPENINGS = (r"(?:opportunities|openings|vacancies)\b(?! (?:that |which |for whi
              r"(?:apply|applied|are applying)\b)")
 _SOME = r"(?:any |other |future |new |additional |similar |further |more |relevant )?"
 _JOBS = r"(?:job |career |employment |work )"
+_NEW = r"(?:other |future |new |upcoming |latest |additional |similar |further |more )"
 _JOB_NEWS_WORDS = (
     # "sending you further information about Kforce job opportunities", "send you information regarding employment
     # opportunities" (USAA's, live), "email you new career opportunities"
@@ -82,7 +83,14 @@ _JOB_NEWS_WORDS = (
     rf"\b(?:(?:about|regarding|concerning|for|on) {_SOME}{_JOBS}?|with {_SOME}{_JOBS}){_OPENINGS}|"
     # "notify you of other job openings", "inform you of new opportunities", "let you know about future opportunities"
     rf"\b(?:notif(?:y|ies|ied|ying)|inform(?:s|ed|ing)?|let(?:s|ting)? you know) (?:you )?(?:of|about)\b"
-    rf"{_GAP}{{0,40}}?\b{_JOBS}?{_OPENINGS}")
+    rf"{_GAP}{{0,40}}?\b{_JOBS}?{_OPENINGS}|"
+    # "Hear more about career opportunities" (SuccessFactors' account form, which ticks it itself at some employers:
+    # Freeport-McMoRan's and Rogers', live, Dec 23 2026), "I'd like to hear about upcoming openings"; never how the
+    # person heard of this one ("How did you hear about our job openings?")
+    r"(?<!\bdid you )(?<!\byou first )(?<!\bdo you )\bhear (?:more |back )?(?:about|of|regarding) (?:any |our |the )?"
+    rf"(?:{_NEW}{{0,2}}{_JOBS}|{_NEW}{{1,2}}){_OPENINGS}|"
+    # "Career opportunities by email"
+    rf"\b{_JOBS}{_OPENINGS} (?:by|via) (?:e-?mail|text|sms)\b")
 # The job picks a site sends: job alerts by other names (Insight Enterprises' "job recommendations by email", live run
 # 145; the review of fix-accept-gates)
 JOB_PICKS = (r"(?:job|career) (?:recommendations?|matches|suggestions?)\b|"
@@ -119,6 +127,7 @@ _NOT_TO = (rf"\bnot to compete\b|{_PROMISE_NOT}\s+compet\w*{_DIRECTLY}\s+(?:with
            rf"{_PROMISE_NOT}\s+solicit\w*(?:\s+(?:or|and(?:/or)?)\s+\w+)?{_DIRECTLY}\s+{_SOLICITED}")
 # An abbreviation's stop, which ends no clause ("hold Example Inc. harmless", "Example L.L.C.", "Example U.S.")
 _ABBREVIATED = r"\b(?:inc|corp|co|ltd|llc|l\.l\.c|u\.s|no|e\.g|i\.e|etc)\."
+_HOLD = r"\b(?:holds?|holding|held)\b"
 
 # By kind, in the order a match is named. Every word each path's own list held before is here (the tests keep those
 # lists, word for word, and check each path still refuses them)
@@ -128,17 +137,27 @@ NEVER: dict[str, re.Pattern[str]] = {kind: re.compile(words, re.I | re.S) for ki
     # inside any word before 0.3.208, which found only "injury" and "perjury" ("waiver", "waived" begin with it), and
     # that reach was dropped on purpose (Oct 18): a notice of a work-related injury, or a certification under penalty
     # of perjury, is no waiver
-    "arbitration": r"arbitrat",
+    # (and a programme of it by another name: "the Dispute Resolution Agreement", "our dispute resolution program", "a
+    # Mutual Agreement to Resolve Disputes": the review of the look's page rules. Never the "dispute resolution
+    # provider" or "process" a privacy notice names for a complaint about the person's data)
+    "arbitration": r"arbitrat|\bdispute[- ]resolution (?:agreements?|polic(?:y|ies))\b|"
+                   r"\b(?:agree\w*|bound|binding)\b[^.]{0,60}\bdispute[- ]resolution (?:program|plan)\b|"
+                   r"\bagreements? to resolve (?:(?:all|any|employment|legal|our) )?(?:disputes?|claims?)\b",
     # (and a release from liability, a class or collective action given up, an agreement not to compete, a shorter
     # time to sue: the review of fix-accept-gates; and a restrictive covenant, an indemnity given ("agree to
     # indemnify", never "professional indemnity insurance"), and someone held harmless in so many words within one
-    # clause, "hold Example Inc. harmless", "shall be held harmless": the review of fix-notice-source)
+    # clause, "hold Example Inc. harmless", "shall be held harmless": the review of fix-notice-source; and a release
+    # from damages, a promise not to hold someone liable, a discharge from claims: the review of the look's page rules)
     "waiver": rf"\bwaive|\bjury\b|{_RESTRICTS}|{_NOT_TO}|\brestrictive covenants?\b|"
               r"\bindemnif(?:y|ies|ied|ying|ication)\b|"
-              rf"\b(?:holds?|holding|held)\b(?:{_ABBREVIATED}|[^.;:!?]){{0,80}}?\bharmless\b|"
-              r"\breleas\w*\b[^.]{0,80}\b(?:from|of) (?:any |all )?(?:and all )?(?:liabilit\w*|claims?)\b|"
+              # (from the nearest "hold" before it: from each of a page's, one said over and over took half a second)
+              rf"{_HOLD}(?:(?!{_HOLD})(?:{_ABBREVIATED}|[^.;:!?])){{0,80}}?\bharmless\b|"
+              r"\breleas\w*\b[^.]{0,80}\b(?:from|of) (?:any |all )?(?:and all )?(?:liabilit\w*|claims?|damages)\b|"
+              r"\bdischarg\w*\b[^.]{0,80}\bfrom (?:any |all )?(?:and all )?(?:liabilit\w*|claims?)\b|"
+              r"\bnot (?:to )?hold\b[^.;:!?]{0,80}\bliable\b|"
               r"\bclass(?: or collective)? actions?\b|\bclass[- ]wide\b|\bcollective actions?\b|"
-              r"\b(?:lawsuits?|suits?|claims?|actions?)\b[^.]{0,60}\b(?:filed|brought|commenced)\b[^.]{0,30}\bwithin\b|"
+              r"\b(?:lawsuits?|suits?|claims?|actions?)\b[^.]{0,60}\b(?:filed|brought|commenced)\b[^.]{0,30}"
+              r"\b(?:within|no (?:more|later) than)\b|"
               r"\bstatutes? of limitations?\b",
     # the terms of employment, never a site's terms of use: an at-will statement, "the terms and conditions of my
     # employment", an employment agreement (BrassRing's "Employment At Will" step, Edward Jones' run 89); and an at-will
@@ -166,7 +185,9 @@ NEVER: dict[str, re.Pattern[str]] = {kind: re.compile(words, re.I | re.S) for ki
     # (and job picks the person receives, gets or is sent, or by email, and the plainer kinds of them in any words: job
     # alerts by another name, the review of fix-accept-gates. Not job recommendations on the site alone: "we provide
     # job recommendations to you" is how it works)
+    # (and "Receive new job posting notifications", the same form's other tick)
     "job alerts": r"job alerts?|alerts? by e-?mail|e-?mail alerts?|notify me|similar (?:jobs|openings|roles)|"
+                  r"\bjob (?:(?:posting|opening|vacancy) )?notifications?\b|"
                   rf"\b(?:receiv\w*|get|send\w*|e-?mail\w*|deliver\w*)\b[^.]{{0,40}}\b(?:{JOB_PICKS})|"
                   rf"\b(?:{JOB_PICKS})[^.]{{0,40}}\b(?:e-?mail\w*|inbox|sent|send|delivered)\b|"
                   r"\bjob matches\b|\brecommended (?:jobs|roles|positions|openings)\b|"
@@ -208,7 +229,7 @@ NEVER: dict[str, re.Pattern[str]] = {kind: re.compile(words, re.I | re.S) for ki
                      r"recruit\w* agenc|\be-?mail (?:me|you)\b|\bopt(?:ing)?[- ]in\b|stay (?:connected|in touch)|"
                      r"\breceiv\w*\b.{0,40}\b(?:news\w*|offers|updates?|alerts?|promotions?|(?:job|career) "
                      r"opportunities|marketing)\b|talent database|careers? (?:community|network)|"
-                     r"future (?:\w+ )?vacanc|keep\w* (?:my|your) (?:personal )?data|"
+                     r"future (?:\w+ )?vacanc|keep(?:(?!keep)\w)* (?:my|your) (?:personal )?data|"
                      # a sign-up's mail in plain words ("You will receive emails about new jobs", "... a monthly email
                      # digest of new openings": the last check of 0.3.208), never the account's or the application's
                      r"\b(?:e-?mails?|digest|messages?)\b[^.]{0,40}\b(?:new (?:jobs|openings|positions|roles)|"

@@ -812,6 +812,10 @@ EXTRACT_JS = r"""
       if (hidden && clean(hidden.textContent || '')) f.unseen = true;
     }
     if (el.maxLength > 0 && el.maxLength < 100000) f.max_length = el.maxLength;
+    // an identity number's box by its own name, whatever its label ("Number", name="ssn"): never shown (_kept_out)
+    if (/(?:^|[^a-z])(?:ssn|itin|passport|social[^a-z]?sec)|taxid|tax[^a-z]id/i.test(`${el.name || ''} ${el.id || ''}`)) {
+      f.id_number = true;
+    }
     fields.push(f);
     fieldEls.set(f, el);
     const ofBlock = blockId(el);
@@ -1145,6 +1149,8 @@ EXTRACT_JS = r"""
     const around = !formSubmit && (formOf(el) || el.closest('form'));
     if (around && boxesIn(around).length) a.form_fields = boxesIn(around).length;
     if (isSubmit && sideBox(el)) a.aside = true;
+    // (a Submit in a dialog open over the page: that dialog's own, where the page has one outside it)
+    if (isSubmit && el.closest('[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]')) a.in_dialog = true;
     // A button after a password box: a sign-in form's own "Sign In", not the one in the
     // site's header (Workday's opens a sign-in pop-up, and sends nothing)
     if (passwordBoxes.some((p) => p.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) a.after_password = true;
@@ -1204,7 +1210,8 @@ EXTRACT_JS = r"""
   // A box in such a sign-up (a talent community's email and consent beside a posting) isn't the
   // application's either: not one in a form whose own button goes on with an application
   // ("Enter your email to start your application ... job alerts" and Apply)
-  const APPLYISH = /^(apply|next|continue|start|begin|review|save and continue)/i;
+  // (a step's own words, as pipeline's _STEP has them too)
+  const APPLYISH = /^(apply|next|continue|start|begin|review|save (?:and|&) continue|proceed|go to next step|let['\u2019]?s get started)/i;
   const formAside = new Map();
   for (const f of fields) {
     const el = fieldEls.get(f);
@@ -1530,6 +1537,47 @@ CHOICE_ON_JS = r"""
 
 VISIBLE_TEXT_JS = r"""
 () => (document.body ? document.body.innerText : '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+"""
+
+# Every word the page shows, for a look that mustn't miss any (Browser.all_words): the drawn words, those of open shadow
+# roots (innerText leaves them out), and what a box that can't be typed in says (a site's terms in a read-only box)
+ALL_WORDS_JS = r"""
+() => {
+  const parts = [document.body ? document.body.innerText : ''];
+  const drawn = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const roots = [document];
+  while (roots.length) {
+    const root = roots.pop();
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) {
+        roots.push(el.shadowRoot);
+        for (const c of el.shadowRoot.children) if (!/^(style|script|slot)$/i.test(c.tagName) && drawn(c)) parts.push(c.innerText || '');
+      }
+      if ((el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' && el.type === 'text') && (el.readOnly || el.disabled)
+          && el.value.length >= 40 && drawn(el)) parts.push(el.value);
+    }
+  }
+  return parts.join('\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+}
+"""
+# Which of these ids' boxes are still in the page's document, drawn or not
+STILL_THERE_JS = """
+(ids) => ids.filter((id) => document.querySelector(`[data-ja-id="${CSS.escape(id)}"], [data-ja-gid-member="${CSS.escape(id)}"]`))
+"""
+
+# The steps of Workday's progress bar, in order, each as [its name, "completed", "current" or ""]: it says so for screen
+# readers ("completed step 1 of 6", then "My Information"). Other sites' bars don't say which steps were done (Phenom's
+# marks the one it's at alone; Eightfold's are the headings of one page)
+STEPS_BAR_JS = r"""
+() => {
+  const bar = document.querySelector('[data-automation-id="progressBar"]');
+  const said = (el) => ((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
+  return !bar ? [] : [...bar.querySelectorAll('li')].map((li) => {
+    const at = li.getAttribute('data-automation-id') || '', names = [...li.querySelectorAll('label')].map(said).filter(Boolean);
+    return [names.length ? names[names.length - 1] : said(li),
+      at === 'progressBarCompletedStep' ? 'completed' : at === 'progressBarActiveStep' ? 'current' : ''];
+  });
+}
 """
 
 # What an attestation's gate reads of its page, failing closed (the fifth review of fix-accept-gates): `visible`, the
@@ -2401,6 +2449,7 @@ TOUCH_MARK_JS = """(() => {
   const ACT_MS = 1000;
   const touched = new Map();  // (box -> a hash of what the person's act left in it)
   let last = null;  // (the last trusted key or press: its target as sent, and when)
+  let acted = false;  // (whether there was one at all, anywhere on the page)
   const said = (box) => {
     const v = (box.type === 'radio' || box.type === 'checkbox') ? String(!!box.checked) : String(box.value || '');
     let h = 2166136261;
@@ -2409,7 +2458,10 @@ TOUCH_MARK_JS = """(() => {
   };
   const aim = (e) => {
     try {
-      if (e instanceof Event && e.isTrusted && e.target instanceof Element) last = {el: e.target, at: performance.now()};
+      if (e instanceof Event && e.isTrusted && e.target instanceof Element) {
+        last = {el: e.target, at: performance.now()};
+        acted = true;
+      }
     } catch (_) {}
   };
   for (const kind of ['keydown', 'pointerdown', 'mousedown', 'touchstart']) window.addEventListener(kind, aim, true);
@@ -2430,6 +2482,7 @@ TOUCH_MARK_JS = """(() => {
       }
     } catch (_) {}
   }, true);
+  globalThis.__jaActed = () => acted;
   globalThis.__jaRead = () => Array.from(touched).map(([el, h]) => {
     if (!el.isConnected || said(el) !== h) return '';
     const g = el.closest('[data-ja-gid-member]');
@@ -2439,4 +2492,5 @@ TOUCH_MARK_JS = """(() => {
   }).filter(Boolean);
   return true;
 })()"""
+ACTED_JS = "(typeof globalThis.__jaActed === 'function' ? globalThis.__jaActed() : null)"
 TOUCHED_JS = "(typeof globalThis.__jaRead === 'function' ? globalThis.__jaRead() : null)"

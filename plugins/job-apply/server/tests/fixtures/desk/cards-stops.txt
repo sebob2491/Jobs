@@ -459,7 +459,7 @@ Claude reads replies to your applications through its Gmail connector, and recor
 
 ## panel-applying-h
 Submit for me
-Off: the desk stops at every review page, and you press Submit. On: complete applications are submitted without asking.
+Off: the desk stops at every review page, and you press Submit. On: an application is submitted without asking when every required answer on it is your profile's or yours and nothing else on it needs a look. Any other waits for you, with what to look at.
 Practice mode (nothing is sent)
 The desk fills everything in and sends nothing. It makes no accounts and agrees to nothing while this is on. Good for a first try.
 Make my accounts
@@ -638,7 +638,7 @@ How the desk works
 Find jobs searches the career sites of the employers on your lists, and ranks what it finds against your profile.
 You pick openings and press Apply. The desk fills each application in the desk's browser window, up to its review page.
 When a site needs you (a question, a sign-in, a bot check), the job waits under Needs you on the Home page.
-Nothing is submitted until you press Submit, unless you turned on "Submit for me". LinkedIn and Indeed are always submitted by you.
+Nothing is submitted until you press Submit, unless you turned on "Submit for me": then an application whose required answers are all your profile's or yours, with nothing else on it for you to look at, goes by itself, and any other waits for you. LinkedIn and Indeed are always submitted by you.
 The desk remembers the answers you give, unless you untick "remember". The Your answers page lists them.
 
 ## notes-card-h

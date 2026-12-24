@@ -827,14 +827,16 @@ NEOGOV_PASSWORD = "Not-a-real-Passw0rd!"  # (NEOGOV's rules: 12 or more, upper a
 NEOGOV_THEIRS = {"Employer*": "Intel", "Job Title*": "Equipment Technician"}
 
 
-def _neogov_walk(srv, fake_ats, answer=True, submit=False, account=False, before_submit=None):
+def _neogov_walk(srv, fake_ats, answer=True, submit=False, account=False, before_submit=None, for_me=False):
     """The NEOGOV walk as the person runs it: Apply on the desk, each question the profile can't answer given an answer
     there (when `answer`: NEOGOV_THEIRS), until the job stops otherwise; and then (with `submit`) the person's Submit on
     the desk (after `before_submit(run)`), until that's done. With `account`, the person's NEOGOV account is there
-    already, verified. The run, its stops, what went in and the account the pages kept."""
+    already, verified; with `for_me`, "Submit for me" is on. The run, its stops, what went in and the account the pages
+    kept."""
     job = srv.add_job(url=NEOGOV + NEOGOV_JOB, title="Equipment Technician", company="Example County")["job"]
     desk = Desk(srv)
     applier = desk.applier
+    applier.auto_submit = for_me
     stops = []
 
     async def go():
@@ -846,7 +848,7 @@ def _neogov_walk(srv, fake_ats, answer=True, submit=False, account=False, before
                                 "'sam.rivera@example.com', password: p, verified: true}))", NEOGOV_PASSWORD)
         applier.start()
         try:
-            r = applier.enqueue(job["id"])
+            r = applier.enqueue(job["id"], submit=for_me)
             for _ in range(4):
                 await until_stopped(r)
                 stops.append((r.status, r.need, [q["label"] for q in r.questions], r.reason, r.page.url))
@@ -934,6 +936,72 @@ def test_neogov_persons_submit_goes_on_through_certify_and_submit(srv, fake_ats,
     assert srv.tracker().get(r.job_id)["status"] == "applied"
     assert any(line.startswith("certified the application for you by pressing “Certify & Submit: Accept and Submit”")
                and line.endswith("(settings.accept_notices)") for line in r.log), r.log
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("texts", [False, True])
+def test_submit_for_me_looks_over_neogovs_certify_page_before_it_presses_it(srv, fake_ats, job_apply_home, monkeypatch,
+                                                                            texts):
+    """The review of the sending check: NEOGOV's own send is on the page after its review page, whose words the desk had
+    never looked at when "Submit for me" pressed on through it. With nothing to look at there it's sent; where that page
+    says sending it agrees to text messages, it stops there for the person, and nothing is sent."""
+    from job_apply import pipeline_sending
+
+    monkeypatch.setenv("JOB_APPLY_SECRET_NEOGOV_PASSWORD", NEOGOV_PASSWORD)
+    settings(job_apply_home, manage_accounts=True)
+    look = pipeline_sending.SendingMixin._look_over
+    if texts:
+        words = "By submitting this application, you agree to receive text messages about other openings."
+
+        async def with_words(self, run, data, *a, **kw):  # (the words drawn on that page alone)
+            if "Certify" in " ".join(data.get("headings") or []):
+                await run.page.evaluate("t => document.body.append(Object.assign(document.createElement('p'), "
+                                        "{textContent: t}))", words)
+            return await look(self, run, data, *a, **kw)
+
+        monkeypatch.setattr(pipeline_sending.SendingMixin, "_look_over", with_words)
+    r, stops, _, _ = _neogov_walk(srv, fake_ats, account=True, for_me=True)
+    if not texts:
+        assert (r.status, len(fake_ats.said("submit"))) == ("submitted", 1), (r.reason, r.look_at, r.log)
+        return
+    assert (r.status, r.need) == ("needs_you", "your_submit"), (r.status, r.reason, r.look_at, r.log)
+    assert "1 thing on it is for you to look at first" in r.reason, r.reason
+    assert len(r.look_at) == 1 and "agree to receive text messages" in r.look_at[0], r.look_at
+    assert r.public()["look_at"] == r.look_at, r.public()["look_at"]
+    assert fake_ats.said("submit") == [] and srv.tracker().get(r.job_id)["status"] != "applied", fake_ats.events
+
+
+@pytest.mark.slow
+def test_an_answer_on_neogovs_certify_page_stays_on_the_card(srv, fake_ats, job_apply_home, monkeypatch):
+    """The second review of the sending check: what the look finds on NEOGOV's last page was put in the stop's reason,
+    answers and all, which goes to the job's log, the run history, a problem report and the public issue's address. It's
+    on the card's list alone, as an ordinary review page's is."""
+    from job_apply import history, pipeline_sending, report
+    from job_apply.pipeline import Applier
+
+    monkeypatch.setenv("JOB_APPLY_SECRET_NEOGOV_PASSWORD", NEOGOV_PASSWORD)
+    settings(job_apply_home, manage_accounts=True)
+    look = pipeline_sending.SendingMixin._look_over
+
+    async def with_a_box(self, run, data, *a, **kw):  # (a name the site kept, in a box on that page alone)
+        if "Certify" in " ".join(data.get("headings") or []):
+            data = {**data, "fields": [*(data.get("fields") or []), {
+                "id": "sig", "kind": "text", "label": "Last Name", "value": "Riviera-1729", "required": True}]}
+        return await look(self, run, data, *a, **kw)
+
+    monkeypatch.setattr(pipeline_sending.SendingMixin, "_look_over", with_a_box)
+    r, _, _, _ = _neogov_walk(srv, fake_ats, account=True, for_me=True)
+    assert (r.status, r.need, fake_ats.said("submit")) == ("needs_you", "your_submit", []), (r.reason, r.log)
+    assert len(r.look_at) == 1 and "\u201cRiviera-1729\u201d" in r.look_at[0], r.look_at
+    job, hide = srv.tracker().get(r.job_id), Applier._report_hidden(r)
+    built = report.build(job, r, hide=hide)
+    said = {"reason": r.reason, "log": "\n".join(r.log), "report": built["preview"], "issue": built["issue_url"],
+            "history": history.history_path().read_text(encoding="utf-8"), "note": report.note(job, r, hide=hide),
+            "tracker": str(job), **{str(p.relative_to(job_apply_home)): p.read_text(encoding="utf-8", errors="replace")
+                                    for p in job_apply_home.rglob("*") if p.name in ("stop.json", "report.md")}}
+    assert any(name.endswith("stop.json") for name in said), list(said)
+    for where, text in said.items():
+        assert "1729" not in text, (where, text)
 
 
 @pytest.mark.slow

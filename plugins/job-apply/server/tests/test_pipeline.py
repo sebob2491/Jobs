@@ -38,6 +38,11 @@ async def until(condition, timeout=60, about=None):
         await asyncio.sleep(0.2)
 
 
+async def listening(r):
+    """Wait until the desk listens for what the person does in its window at this stop (a moment after it)."""
+    await until(lambda: r.left_page is not None, about=lambda: (r.status, r.code, r.log))
+
+
 def _stop_words(r) -> str:
     """A stop's own words: its card's; or, where the desk waits to try the job again by itself after the site's error
     (or has given up), the ones it keeps for its history and a try called off (B3: the card says when instead)."""
@@ -1479,6 +1484,10 @@ def test_a_job_skipped_while_submit_for_me_checks_it_isnt_submitted(srv):
 
             @staticmethod
             def use_tab(page):
+                return True
+
+            @staticmethod
+            def stay_in(page):
                 return True
 
         async def inspect_form(self, include_dropdown_options=False):
@@ -4347,7 +4356,9 @@ def test_the_desk_going_on_with_a_job_the_person_may_have_worked_in_says_so(srv,
 def test_a_kept_files_box_that_reads_slowly_is_never_taken_for_one_gone(srv, monkeypatch, slow):
     """The re-review of 0.3.209: the box's read timing out on a loaded machine was taken for the box gone, so the kept
     resume stayed, unsettled, and Submit for me sent it (the likely flake of the draft test). A read that answers on a
-    later try replaces it as ever; one that never answers is the person's, on a card: nothing deleted, nothing sent."""
+    later try replaces it as ever (its review page then waits for the person's Submit only because this site's
+    application opens past the page that asks who they are); one that never answers is the person's, on a card: nothing
+    deleted, nothing sent."""
     from playwright.async_api import TimeoutError as PlaywrightTimeout
 
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
@@ -4371,8 +4382,9 @@ def test_a_kept_files_box_that_reads_slowly_is_never_taken_for_one_gone(srv, mon
     monkeypatch.setattr(srv.browser, "_locator", locator)
     r, counted = kept_resume_run(srv, auto_submit=True)
     if slow < 3:
-        assert (r.status, counted["deletes"], counted["uploads"]) == ("submitted", 1, ["Sam_Rivera_Resume.pdf"]), \
+        assert (r.status, counted["deletes"], counted["uploads"]) == ("ready", 1, ["Sam_Rivera_Resume.pdf"]), \
             (r.status, r.reason, counted, r.log)
+        assert len(r.look_at) == 1 and "no page the desk went through asked for it" in r.look_at[0], r.look_at
         assert REPLACED in r.log, r.log
     else:
         assert (r.status, r.need) == ("needs_you", "stuck"), (r.status, r.reason, r.log)
@@ -12284,7 +12296,7 @@ def test_a_submit_pressed_before_a_restart_is_never_carried_over(srv, monkeypatc
             assert posts == ["https://careers.third-tool.example/posted"], posts
             after.resume(pressed)  # its card's Resume: filled again, Submit for me on, and not sent
             await until(lambda: one.status not in ("queued", "running"), about=state(one))
-            assert one.status == "ready" and one.reason.endswith(pipeline.SUBMIT_UNSENT), (one.status, one.reason)
+            assert one.status == "ready" and pipeline.SUBMIT_UNSENT in one.reason, (one.status, one.reason)
             await asyncio.sleep(1)
             assert posts == ["https://careers.third-tool.example/posted"], posts
             after.submit_now(pressed)  # pressed again: it goes
@@ -14644,7 +14656,11 @@ def test_a_review_page_reached_with_a_section_left_short_is_never_submitted_for_
     async def submit(r, by_person=True):
         sent.append(r.job_id)
 
+    async def nothing(r, data):  # (a page with no words: what to look at on one is test_look_over.py's)
+        return []
+
     monkeypatch.setattr(applier, "_submit", submit)
+    monkeypatch.setattr(applier, "_to_look_at", nothing)
     data = {"url": "https://example.wd1.myworkdayjobs.com/x/review", "headings": ["Review"], "fields": [],
             "actions": [], "errors": []}
     r = Run(job["id"], "Equipment Technician", "Example Litho", submit=True)
@@ -15712,8 +15728,8 @@ def test_an_oracle_application_signed_in_by_its_code_has_its_kept_answers_checke
     if how == "theirs":
         assert adult == "No" and not r.draft_changed and r.kept_unchecked, (adult, r.log)  # (as it was: theirs)
         assert said and "I didn't check them" in said[0], r.log
-        assert "which I didn't check, as you'd worked in its tab, so Submit for me left it for you" in r.reason, \
-            r.reason
+        assert ("answers it kept from an earlier one of yours, so Submit for me left it for you: check them"
+                in r.reason), r.reason
         return
     assert adult == "Yes", (adult, r.log)  # (the profile's: over 18)
     if returning:
@@ -20184,8 +20200,8 @@ def test_touched_counts_the_persons_presses_and_their_attention(srv, monkeypatch
 
 
 def test_a_history_line_carries_the_touches_since_the_line_before(srv, monkeypatch):
-    """Package 0: _note_history writes touches, active_seconds (whole seconds), by and the job system's name, then
-    starts the run's counters again."""
+    """Package 0: _note_history writes touches, active_seconds (whole seconds), by, the desk's version and the job
+    system's name, then starts the run's counters again."""
     applier = Applier(srv)
     r = Run(5, "FSE", "Acme Fab", status="needs_you", need="stuck",
             url="https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/1")
@@ -20195,6 +20211,7 @@ def test_a_history_line_carries_the_touches_since_the_line_before(srv, monkeypat
     first, second = _history_lines()
     assert (first["touches"], first["active_seconds"], first["by"], first["system"]) == (
         3, 75, "person", "workday"), first
+    assert first["version"] == config.plugin_version() != "", first
     assert (second["touches"], second["active_seconds"]) == (0, 0), second
     assert (r.touches, r.active_seconds) == (0, 0.0)
     plain = Run(6, "FSE", "Acme Fab", status="needs_you", need="stuck", url="https://careers.example.com/apply")

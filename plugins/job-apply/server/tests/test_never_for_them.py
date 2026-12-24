@@ -4,6 +4,7 @@ kept a list of its own, and they drifted apart). Each path reads what it read be
 words that are a sign-up or a consent wherever they stand (the review of 0.3.208)."""
 
 import re
+import time
 
 import pytest
 
@@ -837,6 +838,29 @@ def test_job_opportunities_sent_in_other_words(words):
     assert not pipeline._terms_gate({"text": "I Accept"}, {"headings": ["Privacy Agreement"]}, words)
 
 
+@pytest.mark.parametrize("words, kind", [
+    ("Hear more about career opportunities", JOB_NEWS), ("I'd like to hear about upcoming openings", JOB_NEWS),
+    ("Be the first to hear about our latest job openings", JOB_NEWS), ("Career opportunities by email", JOB_NEWS),
+    ("Receive new job posting notifications", "job alerts"), ("Job Posting Notification", "job alerts")])
+def test_a_sites_own_ticked_sign_ups_are_job_news(words, kind):
+    """SuccessFactors' account form (live, Dec 23 2026): "Receive new job posting notifications" and "Hear more about
+    career opportunities", ticked by the site itself at some employers. The account's terms box holding either is the
+    person's."""
+    assert _never_for_them(words, only=PRECISE) == kind
+    assert not pipeline._terms_boxes(_box(f"{TERMS_BOX}. {words}"))
+
+
+@pytest.mark.parametrize("words", [
+    "How did you hear about our job openings?", "How did you first hear about new opportunities?",
+    "Where did you hear about this opportunity?", "How do you hear about job openings?",
+    "How did you hear about this job opportunity?",
+    "Tell us how you came to hear about the job openings you applied for",
+    "We'd love to hear about any relevant opportunities you've had to lead a team",
+    "You will hear about your application by email.", "Hear from a few associates here!"])
+def test_how_the_person_heard_of_a_job_is_no_job_news(words):
+    assert _never_for_them(words, only=PRECISE) is None
+
+
 def test_a_framed_gates_own_words_are_read_for_job_opportunities_never_the_careers_page_around_it():
     """Charles Schwab's iCIMS gate (live, Oct 10) sits in a frame on a careers page whose own talent network widget
     sends job opportunities: the gate's own words are read for those, never the page around it, which is still read
@@ -876,3 +900,42 @@ def test_a_profile_shown_to_employers_is_never_agreed_to(words):
 def test_neogovs_terms_and_certification_show_no_profile(words):
     assert _never_for_them(words, only={"profile shown"}) is None
     assert _never_for_them(words, only=pipeline._AGREEMENT_KINDS) is None
+
+
+def test_the_slow_words_of_the_list_are_read_as_before_and_at_once():
+    """A page that says "hold" or "keep" over and over took these from each of them to the end of its reach, or of the
+    run: half a second, and most of a minute. What they find is the same."""
+    waives = ("You will hold the results in confidence and hold Example Inc. harmless.",
+              "Example Fab shall be held, and the applicant holds Example L.L.C. and its agents, harmless")
+    assert all(_never_for_them(words, only={"waiver"}) for words in waives)
+    assert not _never_for_them("Please hold. It is a harmless test.", only={"waiver"})
+    assert not _never_for_them("hold " + "the line and " * 7 + "harmless", only={"waiver"})
+    kept = {PARAGRAPH_WORDS}
+    for words in ("We keep your data", "by keeping my personal data", "keepkeeping your data", "upkeep your data"):
+        assert _never_for_them(words, only=kept), words
+    assert not _never_for_them("keep all your data", only=kept) and not _never_for_them("keepsake data", only=kept)
+    began = time.process_time()
+    _never_for_them("keep" * 40_000, only={"waiver", PARAGRAPH_WORDS})
+    assert time.process_time() - began < 2
+
+
+@pytest.mark.parametrize("words, kind", [
+    ("I agree to the Dispute Resolution Agreement", "arbitration"),
+    ("I agree to use the company's dispute resolution program for any and all claims", "arbitration"),
+    ("I agree to the Mutual Agreement to Resolve Disputes", "arbitration"),
+    ("I release Example Fab, its agents and all persons from any and all damages", "waiver"),
+    ("I will not hold Example Fab liable for any damages arising from it", "waiver"),
+    ("I hereby discharge Example Fab and any person giving information from all claims", "waiver"),
+    ("I agree that any claim must be brought no more than six months after the event", "waiver")])
+def test_arbitration_and_a_release_by_other_names_are_never_agreed_to(words, kind):
+    """The review of the look's page rules: a programme that never says "arbitration", a release from damages."""
+    assert _never_for_them(words, only={kind}) == kind
+
+
+@pytest.mark.parametrize("words", [
+    "Complaints about your data go to our independent dispute resolution provider, free of charge.",
+    "We follow the dispute resolution process of the Data Privacy Framework program.",
+    "We shall not be held liable for a site we link to.", "You may be discharged from a claims team role.",
+    "I was honorably discharged from the Army.", "Claims are answered no later than Friday."])
+def test_a_privacy_notices_own_words_are_no_waiver(words):
+    assert _never_for_them(words, only={"arbitration", "waiver"}) is None

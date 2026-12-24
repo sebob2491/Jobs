@@ -1,0 +1,118 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Apply</title></head>
+<body>
+<!-- An application whose steps are all drawn at one address, by ?plan= (PLANS below: each step its heading, its page and
+     its button), ending in a review page whose Submit keeps what was sent in localStorage. For how the desk tells the pages
+     of an application apart, and what it reads of each, before it sends one by itself (test_pages_looked_over.py). -->
+<div id="app"></div>
+<script>
+const app = document.getElementById('app'), kept = {}, at = (id) => document.getElementById(id);
+const text = (id, label, value = '', more = 'required') =>
+  `<label for="${id}">${label} *</label><input id="${id}" value="${value}" ${more}><br>`;
+const tick = (id, label) => `<input type="checkbox" id="${id}" checked><label for="${id}">${label}</label><br>`;
+const TEXTS = 'I agree to receive text messages about future openings';
+const WAIVES = 'By submitting, you agree to binding arbitration of any dispute with Example Fab.';
+const DETAILS = ['Your details', text('fn', 'First Name') + text('ln', 'Last Name') + text('em', 'Email')];
+const LOCKER = text('locker', 'Which locker room do you want?');
+const about = (years) => ['About this job', text(`y${years}`, 'Years of welding there', years)
+  + text(`s${years}`, 'Which shift did you work there?', years && 'Days')];
+const PLANS = {
+  jobs: [DETAILS, about('12'), about('')],
+  between: [DETAILS, about('12'), ['Job 1 of 2 is saved', '<p>You can go on to the next one.</p>'], about('')],
+  explains: [['Your details', DETAILS[1] + text('x1', 'If yes, please explain', 'Taken off the line at Example Corp')],
+    ['Your schedule', text('x2', 'If yes, please explain') + LOCKER]],
+  same: [['Your details', DETAILS[1] + '<label id="l1" for="one">Which locker room do you want? *</label><input id="one" required>'],
+    ['Your work', null]],
+  begun: [['Questions', text('weld', 'Years of welding', '12', '') + LOCKER]],
+  greyed: [DETAILS, ['Your work', '<label for="weld">Years of welding</label><input id="weld">']],
+  letter: [['Your details', DETAILS[1] + '<div><label for="cl">Cover letter</label><input type="file" id="cl"><div class="file-name">'
+    + 'taylor-cover-letter.pdf <button type="button">Remove</button></div></div>']],
+  folded: [DETAILS, ['Questions', `<div id="fold">${tick('sms', TEXTS)}</div>` + LOCKER]],
+  open: [DETAILS, ['Questions', `<div>${tick('sms', TEXTS)}</div>` + LOCKER]],
+  reused: [DETAILS, ['Right to work', '<label id="l1" for="one">Are you legally authorized to work in the United States? *</label>'
+    + '<select id="one" required><option value="">Select...</option><option>Yes</option><option>No</option></select>'],
+    ['Contact', null]],
+  arbitration: [DETAILS, ['Before you go on', `<p>${WAIVES}</p>`]],
+  words: [DETAILS, ['Before you go on', '<p>We read every application within a week.</p>']],
+  jump: [['Step 1 of 4: Your details', DETAILS[1]], ['Step 4 of 4: Review']],
+  counted: [['Step 1 of 3: Start', '<p>This takes ten minutes.</p>'], ['Step 2 of 3: Your details', DETAILS[1]],
+    ['Step 3 of 3: Review']],
+  signs: [['Step 3 of 4: Voluntary self-identification of disability', text('sg', 'Your name') + text('em', 'Email')],
+    ['Step 4 of 4: Review']],
+  contact: [DETAILS, ['Contact preferences', text('mb', 'Mobile phone', '702-555-0177', '')
+    + tick('ja', 'I agree to receive job alerts by text message'), 'Save & Continue']],
+  shadow: [DETAILS, ['Review', '<div id="host"></div>']], readonly: [DETAILS, ['Review', `<textarea readonly>${WAIVES}</textarea>`]],
+  upload: [['Your details', DETAILS[1] + '<label for="cv">Resume *</label><input type="file" id="cv" required><div id="files"></div>']],
+  invites: [['Your details', DETAILS[1] + text('weld', 'Years of welding', '12')]],
+  ssn: [['Your details', DETAILS[1] + '<label for="n1">Number *</label><input id="n1" name="ssn" value="123456789" required><br>']],
+};
+const q = new URLSearchParams(location.search), plan = [...PLANS[q.get('plan')]];
+if (!/Review/.test(plan[plan.length - 1][0])) plan.push(['Review']);
+function invite() {
+  if (at('dlg') || q.get('plan') !== 'invites' || !at('em').value) return;
+  const d = document.createElement('div');
+  d.id = 'dlg'; d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+  d.style = 'position:fixed;top:250px;left:20px;right:20px;padding:60px;background:#fff;border:1px solid';
+  d.innerHTML = '<h2>Join our Talent Community?</h2><p>We will email you about future openings.</p>'
+    + '<button type="button">Join</button> <button type="button" id="no">No thanks</button>';
+  document.body.append(d);
+  at('no').addEventListener('click', () => { d.style.display = 'none'; });
+}
+// (?over=<kind>: a window of the site's over the review page, with a Submit of its own; &grey: the page's is greyed till then)
+const OVER = {
+  waiver: ['Arbitration agreement', '<p>Any dispute is settled by binding arbitration, and you waive your right to a jury trial.</p>'],
+  number: ['Stay in touch', '<p>Leave your number and we will text you about future openings.</p>' + text('dph', 'Mobile phone', '702-555-0177')],
+  sure: ['Send your application?', '<p>You can no longer change it once it is sent.</p>'],
+};
+function over(kind) {
+  const d = document.createElement('div');
+  d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+  d.style = `position:fixed;${q.has('aside') ? 'right:0;bottom:0;width:200px' : 'inset:0'};padding:60px;background:#fff`;
+  d.innerHTML = `<h2>${OVER[kind][0]}</h2><form>${OVER[kind][1]}<button type="submit">Submit</button></form>`;
+  document.body.append(d);
+  d.querySelector('form').onsubmit = (e) => {
+    e.preventDefault(); localStorage.setItem('agreed', kind); d.remove(); if (kind === 'sure') at('f').requestSubmit();
+  };
+}
+function show(n) {
+  const [title, html, way] = plan[n], last = n === plan.length - 1;
+  document.title = title;
+  const review = `<p>Name ${kept.fn || 'Sam'} ${kept.ln || 'Rivera'}</p><p>Email ${kept.em}</p>`;
+  if (html === null) {  // (this step in the elements of the one before)
+    const same = q.get('plan') === 'same';
+    at('head').textContent = title;
+    at('l1').textContent = same ? 'Years of welding *' : 'Do you agree to receive text messages about future openings? *';
+    if (same) at('one').value = '12';
+  } else {
+    app.innerHTML = `<h2 id="head">${title}</h2><form id="f" novalidate>${last ? review : ''}${html || ''}`
+      + `<button type="submit">${last ? 'Submit' : way || 'Save and Continue'}</button></form><div id="err" role="alert"></div>`;
+  }
+  if (at('host')) at('host').attachShadow({ mode: 'open' }).innerHTML = `<p>${WAIVES}</p>`;
+  if (at('fold')) at('locker').addEventListener('change', () => { at('fold').style.display = 'none'; });
+  if (at('cv')) at('cv').addEventListener('change', () => {
+    const other = q.get('lists');
+    at('files').innerHTML = (other ? `<p>Resume: ${other}</p>` : '<p>resume.pdf</p>') + '<button type="button">Remove</button>';
+  });
+  if (at('em')) at('em').addEventListener('change', () => setTimeout(invite, 50));
+  if (last && q.has('late')) setTimeout(() => {
+    app.insertAdjacentHTML('beforeend', `<p>By submitting, you agree to receive text messages about future openings.</p>`);
+  }, Number(q.get('late')));
+  if (last && q.has('over')) { over(q.get('over')); at('f').querySelector('button').disabled = q.has('grey'); }
+  if (at('weld') && q.get('plan') === 'greyed') {
+    const b = at('f').querySelector('button');
+    b.disabled = true; at('weld').addEventListener('input', () => { b.disabled = false; });
+  }
+  at('f').onsubmit = (e) => {
+    e.preventDefault();
+    for (const b of app.querySelectorAll('input, select')) kept[b.id] = b.type === 'checkbox' ? b.checked : b.value;
+    if ([...app.querySelectorAll('[required]')].some((b) => !b.value)) at('err').textContent = 'Error: a required field is empty';
+    else if (!last) show(n + 1);
+    else {
+      localStorage.setItem('sent', JSON.stringify(kept));
+      document.title = 'Thank you'; document.body.innerHTML = '<h1>Thank you for applying!</h1>';
+    }
+  };
+}
+show(0);
+</script>
+</body></html>
