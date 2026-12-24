@@ -12,7 +12,7 @@ from job_apply import config, pipeline
 from job_apply.pipeline import Applier
 
 from conftest import fixture_url
-from test_pipeline import run, state, until
+from test_pipeline import listening, run, state, until
 
 pytestmark = pytest.mark.usefixtures("quick")
 
@@ -21,6 +21,7 @@ pytestmark = pytest.mark.usefixtures("quick")
 def quick(monkeypatch):
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    monkeypatch.setattr(pipeline, "CORRECTIONS_WAIT", 20)  # (a busy test machine's reads)
 
 
 async def stopped(applier, r):
@@ -184,6 +185,7 @@ def test_an_application_filled_afresh_after_the_correction_goes(srv, job_apply_h
 
 async def picks_it(applier, r):
     """Their pick from the site's own list, a while after they opened it: the site's script writes the box."""
+    await listening(r)
     await r.page.click("#open")
     await asyncio.sleep(1.2)
     await r.page.click(".o >> nth=0")
@@ -235,6 +237,7 @@ def test_a_box_the_held_card_named_and_they_put_right_is_theirs(srv):
     """The card said "Years of welding" shows the site's 12: they go back to that page, type 8, and Carry on."""
     async def back(applier, r):
         assert r.status == "ready" and "\u201c12\u201d" in r.look_at[0], (r.reason, r.look_at)
+        await listening(r)
         await r.page.evaluate("show('My Information')")
         await r.page.fill("#weld", "")
         await r.page.click("#weld")

@@ -38,6 +38,11 @@ async def until(condition, timeout=60, about=None):
         await asyncio.sleep(0.2)
 
 
+async def listening(r):
+    """Wait until the desk listens for what the person does in its window at this stop (a moment after it)."""
+    await until(lambda: r.left_page is not None, about=lambda: (r.status, r.code, r.log))
+
+
 def _stop_words(r) -> str:
     """A stop's own words: its card's; or, where the desk waits to try the job again by itself after the site's error
     (or has given up), the ones it keeps for its history and a try called off (B3: the card says when instead)."""

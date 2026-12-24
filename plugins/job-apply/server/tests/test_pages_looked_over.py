@@ -12,7 +12,7 @@ from job_apply import never_reached, pipeline
 from job_apply.pipeline import Applier
 
 from conftest import fixture_url
-from test_pipeline import run, state, until
+from test_pipeline import listening, run, state, until
 
 pytestmark = pytest.mark.usefixtures("quick")
 
@@ -21,6 +21,7 @@ pytestmark = pytest.mark.usefixtures("quick")
 def quick(monkeypatch):
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    monkeypatch.setattr(pipeline, "CORRECTIONS_WAIT", 20)  # (a busy test machine's reads)
 
 
 async def answers(applier, r):
@@ -62,7 +63,7 @@ def goes_through(srv, plan, then=(), description=""):
 async def types(applier, r, **boxes):
     """The person's answers typed in the desk's browser by their boxes' ids, and Carry on pressed on the desk (`go`: the
     page's own button pressed there first)."""
-    await asyncio.sleep(1.2)  # (the desk begins to listen a moment after its stop)
+    await listening(r)
     go = boxes.pop("go", False)
     for box, said in boxes.items():
         await r.page.click(f"#{box}")
@@ -120,7 +121,7 @@ def test_what_they_typed_before_the_desk_carried_on_by_itself_is_theirs(srv):
     """The step's button greyed till a box is filled: they fill it in the desk's browser and wait, as its card says."""
     async def waits(applier, r):
         assert r.code == "button_greyed" and r.watch_for, (r.code, r.reason)
-        await asyncio.sleep(1.2)
+        await listening(r)
         await r.page.click("#weld")
         await r.page.keyboard.type("3")
         await until(lambda: r.carried, about=state(r))

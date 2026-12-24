@@ -11,7 +11,7 @@ from job_apply import pipeline
 from job_apply.pipeline import Applier
 
 from conftest import fixture_url
-from test_pipeline import kept_resume_run, run, state, until
+from test_pipeline import kept_resume_run, listening, run, state, until
 
 pytestmark = pytest.mark.usefixtures("quick")
 
@@ -20,6 +20,7 @@ pytestmark = pytest.mark.usefixtures("quick")
 def quick(monkeypatch):
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    monkeypatch.setattr(pipeline, "CORRECTIONS_WAIT", 20)  # (a busy test machine's reads)
 
 
 def look_over_run(srv, query, submit=True, then=None, page="site/look-over.html"):
@@ -260,6 +261,7 @@ def test_what_the_person_changed_by_hand_in_the_window_is_theirs(srv):
     """A box they changed at a stop, before Carry on: heard as theirs (Browser.mark_touches), so it's not a thing to
     look at."""
     async def by_hand(applier, r):
+        await listening(r)
         await r.page.click("#ln")
         await r.page.keyboard.press("Control+a")
         await r.page.keyboard.type("Rivera-Diaz")

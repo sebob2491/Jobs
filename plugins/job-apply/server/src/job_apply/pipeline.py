@@ -53,7 +53,7 @@ from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_labe
                        works_there_now)
 from .browser_tabs import doc_status, limited_at
 from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATION_RE, SUBMIT_RE, SubmitBlocked,
-                      TabClosed, _accepts_cookies, _bounded, _cookie_setting,
+                      TabClosed, _accepts_cookies, _bounded, _Hung, _cookie_setting,
                       confirmations, declines_cookies, final_text, may_accept_cookies, questions_shown)
 from .never import (ANYWHERE, CALLS_OR_TEXTS, EMAILS, FUTURE_ROLES, GATE_OWN, GATE_PAGE, MAIL, NEVER,
                     PARAGRAPH_WORDS, PRECISE, _never_for_them)
@@ -2934,6 +2934,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             await _bounded(self._heard(run, run.page, run.left_page), CORRECTIONS_WAIT)
         except asyncio.CancelledError:
             raise
+        except _Hung:
+            run.stop_boxes = None  # (a tab that hangs isn't waited on again for an offer: Applier.corrections)
         except Exception:
             logging.getLogger(__name__).debug("what the person put in by hand wasn't read", exc_info=False)
 
