@@ -21027,3 +21027,83 @@ def test_a_yes_of_the_persons_that_didnt_go_in_is_never_replaced_by_the_desks_no
     assert saved is None and ticked == 0, (saved, ticked)
     assert not [line for line in r.log if line.startswith("said No")], r.log
     assert (status, need) == ("needs_you", "questions"), (status, need, r.reason, log)
+
+
+ORACLE_SITE = "https://abcd.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/1"
+ORACLE_POSTING = """<!doctype html><html><head><title>Field Service Engineer</title></head><body>
+<h1>Field Service Engineer</h1><p>Install and repair wafer fab equipment.</p>
+<button type="button" id="apply">Apply Now</button>
+<script>document.getElementById('apply').addEventListener('click', () => {
+  location.href = location.pathname + '/apply/email' + location.search; });</script></body></html>"""
+# (made up: Oracle's email step, with Fry's help widget's search box. NEXT, counted in localStorage, draws a button
+# at once, so the page isn't as it was, and only a moment later the site's answer: ?refused, the error; ?code, its
+# code step. ?lost: the first NEXT does nothing at all and the second draws the code step.)
+ORACLE_EMAIL_STEP = """<!doctype html><html><head><title>Job application form</title></head><body><div id="page">
+<h2>Authentication screen. You don't need to have an account</h2>
+<form id="f" novalidate><label for="em">Email Address</label><input id="em" type="email" required>
+<button type="submit">Next</button></form>
+<label for="q">Enter text to search for help guides</label><input id="q" type="text"></div>
+<script>
+  const mode = location.search.replace(/=$/, '');
+  const page = document.getElementById('page');
+  document.getElementById('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const n = Number(localStorage.getItem('nexts') || 0) + 1;
+    localStorage.setItem('nexts', String(n));
+    const code = () => {
+      page.innerHTML = '<h2>Enter verification code</h2><p>A verification code was sent to your email address.</p>'
+        + '<form onsubmit="return false">' + [1, 2, 3, 4, 5, 6].map((i) => '<input inputmode="numeric" maxlength="1" '
+        + 'aria-label="Enter verification code digit ' + i + ' of six.">').join('')
+        + '<button type="submit">VERIFY</button></form>';
+    };
+    if (mode === '?lost') { if (n >= 2) code(); return; }
+    if (n > 1) { page.insertAdjacentHTML('beforeend', '<div role="alert">Something went wrong. Try again later.</div>');
+                 return; }
+    page.insertAdjacentHTML('beforeend', '<button type="button">Cancel request</button>');
+    setTimeout(() => {
+      if (mode === '?code') code();
+      else page.insertAdjacentHTML('beforeend', '<div role="alert">Something went wrong. Try again later.</div>');
+    }, 3000);
+  });
+</script></body></html>"""
+
+
+@pytest.mark.parametrize("mode, code, presses", [("refused", "try_later", "1"), ("code", "email_code", "1"),
+                                                 ("lost", "email_code", "2")])
+def test_oracles_email_step_is_pressed_again_only_where_nothing_answered(srv, monkeypatch, job_apply_home, mode,
+                                                                         code, presses):
+    """Oracle's email step (the run of Dec 23, 18 employers): after Next the desk pressed Next again, so each try was
+    two refused presses, three with the live check's Resume. Whatever the click drew at once, the step is waited on
+    until the site answers: "Something went wrong. Try again later." stops the job after that one press (never tried
+    again by itself), a code step drawn late is the code's, and only a press the site lost is made again."""
+    monkeypatch.setattr(pipeline, "NEW_TAB_WAIT", 0.5)
+    monkeypatch.setattr(pipeline, "EMAIL_STEP_WAIT", 8 if mode != "lost" else 2)
+    job = srv.add_job(url=f"{ORACLE_SITE}?{mode}", title="FSE", company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        await _framed_site(srv, {ORACLE_SITE: ORACLE_POSTING, ORACLE_SITE + "/apply/email": ORACLE_EMAIL_STEP})
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status == "needs_you" and r.job_id not in applier._slots, about=state(r))
+            return r, await r.page.evaluate("localStorage.getItem('nexts')")
+        finally:
+            await applier.stop()
+
+    r, nexts = run(go())
+    assert (r.code, nexts) == (code, presses), (r.code, r.reason, nexts, r.log)
+    assert not r.retry_at and not any("try this job again" in line for line in r.log), r.log
+
+
+@pytest.mark.parametrize("url, box, expected", [
+    (ORACLE_SITE + "/apply/email", "Email Address", True),
+    (ORACLE_SITE + "/apply/email/", "Email Address - Do not use a work address", True),
+    (ORACLE_SITE + "/apply/section/1", "Email Address", False),  # (a later step of the application)
+    (ORACLE_SITE, "Email Address", False),  # (the posting)
+    (ORACLE_SITE + "/apply/email", "First Name", False),
+    ("https://careers.examplefab.example/job/1/apply/email", "Email Address", False),
+])
+def test_only_oracles_own_email_step_is_known_by_its_address(url, box, expected):
+    fields = [{"kind": "text", "label": box}, {"kind": "text", "label": "Enter text to search for help guides"}]
+    assert pipeline._oracle_email_step({"url": url, "fields": fields}) is expected

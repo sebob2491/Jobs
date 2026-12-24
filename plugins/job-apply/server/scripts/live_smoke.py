@@ -2657,7 +2657,8 @@ async def check_pipeline(company: dict[str, Any], out: Path, rec: dict[str, Any]
                 await take_assessment(run, rec)
                 applier.resume(job["id"])
                 continue
-            if run.status == "needs_you" and run.need == "stuck" and resumes and n < rounds - 1:
+            if (run.status == "needs_you" and run.need == "stuck" and resumes and n < rounds - 1
+                    and not refused_at_oracle(run)):
                 # pressed Resume once, as a person would with nothing else done: what a second try gets to
                 resumes -= 1
                 rec["rounds"][-1]["resumed"] = True
@@ -2722,6 +2723,12 @@ async def check_pipeline(company: dict[str, Any], out: Path, rec: dict[str, Any]
             except Exception as e:  # (the fixture stands without it)
                 rec["decision_error"] = f"{type(e).__name__}: {str(e)[:200]}"
         await server.close_browser()
+
+
+def refused_at_oracle(run: Any) -> bool:
+    """A stop on an Oracle site's "Try again later" (its email step's, at 18 employers on the check's machine): a
+    Resume there is another press the site refuses, so the check makes none."""
+    return run.code == "try_later" and detect_ats(str(run.url or "")) == "oracle_hcm"
 
 
 async def wait_for_round(run: Any, poll: float = 0.5,

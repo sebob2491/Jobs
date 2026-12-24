@@ -6381,7 +6381,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         if _fingerprint(clicked) == looked and await self._new_tab_soon(run, NEW_TAB_WAIT):
             return _Then.AGAIN  # asml.com's Apply Now opens Workday in a new tab a moment after the click
         said = set(lap.data.get("errors") or [])  # what the page said before the press
-        if (_fingerprint(clicked) == looked and lap.key not in ps.email_waited
+        # (Oracle's email step is waited on whatever the click drew: a page that changed a little, a spinner say, is
+        # still that step, and a second press there asks for a second code or meets "Try again later" again)
+        oracle = _oracle_email_step(lap.data)
+        if (lap.key not in ps.email_waited and (oracle or _fingerprint(clicked) == looked)
                 and _may_email(run, lap.data, lap.kind, lap.view, lap.finish)):
             # Oracle's email step, live Dec 2026: Next drew its "Enter verification code" boxes several seconds late,
             # and the desk, seeing the page as it was, pressed Next again: a second code asked for, and "Something went
@@ -6393,8 +6396,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
             # looked at as they always were (_after_a_stall). The step's first such press only: the press made again
             # after an error is never waited on
             ps.email_waited.add(lap.key)
-            if (not set(clicked.get("errors") or []) - said
-                    and await self._wait_for_email_step(looked, said, EMAIL_STEP_WAIT)):
+            new = set(clicked.get("errors") or []) - said
+            if ((not new or oracle and _try_later(clicked) is not None)
+                    and await self._wait_for_email_step(looked, said, EMAIL_STEP_WAIT, lap.data if oracle else None)):
                 _note_shape(run, lap.data)
                 ps.stalls = ps.stalled_in_a_row = 0
                 return _Then.AGAIN
@@ -7466,10 +7470,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
 
         return await self._until(seconds, WAIT_STEP, gone_on)
 
-    async def _wait_for_email_step(self, looked: tuple[Any, ...], said: set[str], seconds: float) -> bool:
+    async def _wait_for_email_step(self, looked: tuple[Any, ...], said: set[str], seconds: float,
+                                   oracle: dict[str, Any] | None = None) -> bool:
         """Wait for a step that may email, just pressed, to answer: its page other than `looked` (a code step drawn in
         place) or the site saying to try again later. True once either shows. The wait ends, False, on an error the
-        page didn't show before the press (`said`) or a CAPTCHA: the press is a stall then, and they're its to read."""
+        page didn't show before the press (`said`) or a CAPTCHA: the press is a stall then, and they're its to read.
+        `oracle`: the page pressed on, Oracle's email step: it has answered only once its address or its boxes are
+        other than then (a spinner or a button drawn meanwhile is the same step still)."""
         moved = False
 
         async def answered() -> bool:
@@ -7479,6 +7486,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 moved = True
             elif data.get("challenge") or set(data.get("errors") or []) - said:
                 return True
+            elif oracle is not None:
+                moved = (_steady_url(data.get("url")) != _steady_url(oracle.get("url"))
+                         or questions_shown(data.get("fields") or []) != questions_shown(oracle.get("fields") or []))
             else:
                 moved = _fingerprint(data) != looked
             return moved
@@ -8864,13 +8874,23 @@ def _email_step(data: dict[str, Any]) -> bool:
             and re.search(r"e-?mail", fields[0].get("label") or "", re.I) is not None)
 
 
+def _oracle_email_step(data: dict[str, Any]) -> bool:
+    """Oracle Recruiting's own email step, by its address (<job>/apply/email), with an email box on it: whatever else is
+    there (Fry's help widget adds a search box, so _email_step doesn't know it). Its Next emails a code, and on some
+    computers says "Something went wrong. Try again later." a few seconds after the press."""
+    url = str(data.get("url") or "")
+    return (detect_ats(url) == "oracle_hcm" and urlparse(url).path.rstrip("/").endswith("/apply/email")
+            and any(f.get("kind") in ("text", "email") and re.search(r"e-?mail", f.get("label") or "", re.I)
+                    for f in data.get("fields") or []))
+
+
 def _may_email(run: Run, data: dict[str, Any], kind: str, view: str | None, finish: dict[str, Any] | None) -> bool:
     """A step that may email the person, or waits on an email: a sign-in (a site may email a code for one), making an
     account, a password reset, a verification, an emailed code, or a step asking for the email alone. Jobs filled at
     once take these one at a time (Applier._take_inbox)."""
     return (kind in ("sign_in", "email_code") or view is not None or finish is not None or run.resetting
             or run.verifying or bool(run.account_page) or _account_step(data) or _email_first_account(data)
-            or kind == "form" and _email_step(data))  # (never a posting's job alerts box: a "page")
+            or kind == "form" and (_email_step(data) or _oracle_email_step(data)))  # (never a posting's job alerts box)
 
 
 # ----------------------------------- helpers: saved passwords and their places

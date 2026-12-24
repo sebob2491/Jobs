@@ -554,3 +554,19 @@ def test_the_live_checks_applicant_has_never_worked_at_the_employer():
     assert line, out.stdout[-2000:] + out.stderr[-3000:]
     assert [a for a, _ in json.loads(line[len("RESULT "):])] == ["Neither.", "Never been an Example contractor",
                                                                   "Tempe"]
+
+
+def test_no_resume_is_pressed_where_an_oracle_site_said_to_try_later():
+    """The run of Dec 23: at 18 Oracle employers the check's Resume pressed Next once more on a step the site had just
+    refused. It presses none there now; at another system, or at Oracle's other stops, it still does."""
+    urls = ["https://abcd.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/1/apply/email",
+            "https://example.wd12.myworkdayjobs.com/en-US/careers/job/1"]
+    cases = [("try_later", urls[0]), ("try_later", urls[1]), ("site_went_wrong", urls[0]), ("try_later", "")]
+    code = ("import sys, json, types; sys.argv = ['live_smoke.py']; sys.path.insert(0, 'scripts'); "
+            "import live_smoke as ls; print('RESULT ' + json.dumps([ls.refused_at_oracle(types.SimpleNamespace("
+            "code=c, url=u)) for c, u in json.loads(sys.stdin.read())]))")
+    out = subprocess.run([sys.executable, "-c", code], cwd=SERVER, input=json.dumps(cases), capture_output=True,
+                         text=True, encoding="utf-8", timeout=120)
+    assert out.returncode == 0, out.stderr[-600:]
+    got = json.loads(next(x for x in out.stdout.splitlines() if x.startswith("RESULT "))[7:])
+    assert got == [True, False, False, False], got
