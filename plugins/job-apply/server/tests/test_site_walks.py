@@ -986,13 +986,13 @@ def test_an_answer_on_neogovs_certify_page_stays_on_the_card(srv, fake_ats, job_
     async def with_a_box(self, run, data, *a, **kw):  # (a name the site kept, in a box on that page alone)
         if "Certify" in " ".join(data.get("headings") or []):
             data = {**data, "fields": [*(data.get("fields") or []), {
-                "id": "sig", "kind": "text", "label": "Last Name", "value": "Riviera-1729", "required": True}]}
+                "id": "sig", "kind": "text", "label": "Last Name", "value": "Riviera-Q8899", "required": True}]}
         return await look(self, run, data, *a, **kw)
 
     monkeypatch.setattr(pipeline_sending.SendingMixin, "_look_over", with_a_box)
     r, _, _, _ = _neogov_walk(srv, fake_ats, account=True, for_me=True)
     assert (r.status, r.need, fake_ats.said("submit")) == ("needs_you", "your_submit", []), (r.reason, r.log)
-    assert len(r.look_at) == 1 and "\u201cRiviera-1729\u201d" in r.look_at[0], r.look_at
+    assert len(r.look_at) == 1 and "\u201cRiviera-Q8899\u201d" in r.look_at[0], r.look_at
     job, hide = srv.tracker().get(r.job_id), Applier._report_hidden(r)
     built = report.build(job, r, hide=hide)
     said = {"reason": r.reason, "log": "\n".join(r.log), "report": built["preview"], "issue": built["issue_url"],
@@ -1001,7 +1001,7 @@ def test_an_answer_on_neogovs_certify_page_stays_on_the_card(srv, fake_ats, job_
                                     for p in job_apply_home.rglob("*") if p.name in ("stop.json", "report.md")}}
     assert any(name.endswith("stop.json") for name in said), list(said)
     for where, text in said.items():
-        assert "1729" not in text, (where, text)
+        assert "Riviera" not in text and "Q8899" not in text, (where, text)
 
 
 @pytest.mark.slow
