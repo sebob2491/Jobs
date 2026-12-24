@@ -722,13 +722,13 @@ def test_change_status_sets_each_of_the_five_through_the_route_and_closes_as_the
                                         srv.tracker().get(quiet)["status"]))
                 # (the route refuses: Offer Fab was put back to filled and never sent since its row was drawn, the
                 # page's refreshes held off meanwhile so its row stays as it was)
-                await page.route("**/api/state", lambda route: route.abort())
+                await page.route("**/api/state*", lambda route: route.abort())
                 await page.wait_for_timeout(1700)  # (a refresh under way when it began has landed)
                 srv.update_job(offer, status="ready_to_submit")
                 await page.click(menu.format(offer) + " > summary")
                 async with page.expect_response(f"**/api/job/{offer}/status"):
                     await page.click(menu.format(offer) + " [data-status=rejected]")
-                await page.unroute("**/api/state")
+                await page.unroute("**/api/state*")
                 await page.wait_for_function(_PILL_IS, arg=["Offer Fab", "Ready to submit"])  # (drawn again)
                 seen["refused"] = (await page.evaluate(_MENUS))["Offer Fab"]
                 await browser.close()

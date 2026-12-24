@@ -18,12 +18,10 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import httpx
-from mcp.server.mcpserver import Image, MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
 from playwright.async_api import Error as PlaywrightError
 
 from . import config, letters, never_reached, pay
@@ -48,6 +46,10 @@ from .search import (ICIMS_FRAME, companies_path, eightfold_page_url, employer_l
 from .search import search_area as search_area_now
 from .tracker import APPLICATION_STATUSES, Tracker, standing
 
+if TYPE_CHECKING:  # (the mcp package is imported only once a tool is offered: _made_server)
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
+
 INSTRUCTIONS = """\
 Job application assistant. Typical flow for one posting:
   ingest_job(url) -> open_application(job_id) -> autofill() -> inspect_form() ->
@@ -62,7 +64,41 @@ user. LinkedIn and Indeed applications are always submitted by the user clicking
 button themselves. Passwords go through fill_secret, never fill_form."""
 
 # the plugin's own version (plugin.json), what /mcp shows; pyproject's isn't the release's (the review of Oct 18)
-mcp = MCPServer("job-apply", instructions=INSTRUCTIONS, version=config.plugin_version() or "0")
+_VERSION = config.plugin_version() or "0"
+# Each tool as @tool met it, its options and its function, registered once `mcp` is wanted (_made_server). A desk run on
+# its own imports this module for what the tools do and never offers one, so it never loads the mcp package, which was
+# 0.6 to 0.9 s of its start
+_TOOLS: list[tuple[dict[str, Any], Any]] = []
+_server: MCPServer | None = None
+_server_lock = threading.Lock()
+
+
+def _made_server() -> MCPServer:
+    """The MCP server with every tool registered, in the order they're written here, made the first time it's wanted
+    (main, and `server.mcp`)."""
+    global _server
+    with _server_lock:
+        if _server is None:
+            from mcp.server.mcpserver import MCPServer
+
+            made = MCPServer("job-apply", instructions=INSTRUCTIONS, version=_VERSION)
+            for options, fn in _TOOLS:
+                made.tool(**options)(fn)
+            _server = made
+        return _server
+
+
+def __getattr__(name: str) -> Any:
+    if name == "mcp":
+        return _made_server()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _tool_error(said: str) -> ToolError:
+    """A failure in the tool's own words, as mcp hands it to Claude."""
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    return ToolError(said)
 
 # Failures Claude should read, not just "Error executing tool": a job id that isn't there,
 # a typo in profile.yaml, a browser that won't start. And, since the review of Oct 18, the
@@ -122,14 +158,14 @@ def tool(drives: Callable[[dict[str, Any]], bool] | bool = False, **options: Any
     def said(e: Exception, fn: Any) -> ToolError:
         if not isinstance(e, _SAID_AS_MEANT):
             _log.warning("%s failed", getattr(fn, "__name__", "a tool"), exc_info=e)
-        return ToolError(message(e))
+        return _tool_error(message(e))
 
     def check(kwargs: dict[str, Any]) -> None:
         if drives is True or (callable(drives) and drives(kwargs)):
             busy = _desk_driving()
             if busy:
-                raise ToolError(f"The Job Desk is filling {busy} in the browser right now. Wait for it to "
-                                "pause or finish that job (its page shows when), then try again.")
+                raise _tool_error(f"The Job Desk is filling {busy} in the browser right now. Wait for it to "
+                                  "pause or finish that job (its page shows when), then try again.")
 
     def register(fn: Any) -> Any:
         if inspect.iscoroutinefunction(fn):
@@ -148,7 +184,7 @@ def tool(drives: Callable[[dict[str, Any]], bool] | bool = False, **options: Any
                     return fn(*args, **kwargs)
                 except _ANTICIPATED as e:
                     raise said(e, fn) from e
-        mcp.tool(**options)(wrapper)
+        _TOOLS.append((options, wrapper))
         return fn
     return register
 browser = BrowserSession()
@@ -508,16 +544,16 @@ async def read_icims_posting(url: str) -> Posting:
 def _check_min_pay(min_pay: float | None) -> None:
     """A min_pay a tool was given: dollars a year, 0 or more (0 or none: any pay)."""
     if min_pay is not None and not (math.isfinite(min_pay) and 0 <= min_pay <= pay.MIN_PAY_MOST):
-        raise ToolError(f"min_pay is dollars a year, 0 to {pay.MIN_PAY_MOST:,} (an hourly rate × 2,080); {min_pay} "
-                        "isn't. Leave it out for any pay.")
+        raise _tool_error(f"min_pay is dollars a year, 0 to {pay.MIN_PAY_MOST:,} (an hourly rate × 2,080); {min_pay} "
+                          "isn't. Leave it out for any pay.")
 
 
 def _check_workplace(value: str | None) -> list[str]:
     """A workplace a tool was given: the workplaces it names (remote, hybrid, onsite), [] for none."""
     places = wplace.parse_choice(value)
     if places is None:
-        raise ToolError(f"workplace is remote, hybrid or onsite, or several of them (\"remote, hybrid\"); {value!r} "
-                        "isn't. Leave it out for any.")
+        raise _tool_error(f"workplace is remote, hybrid or onsite, or several of them (\"remote, hybrid\"); {value!r} "
+                          "isn't. Leave it out for any.")
     return places
 
 
@@ -527,15 +563,15 @@ def _home_for(within_miles: float | None) -> towns.Place | None:
     if within_miles is None:
         return None
     if not (math.isfinite(within_miles) and 0 < within_miles <= towns.WITHIN_MOST):
-        raise ToolError(f"within_miles is a distance in miles, over 0 (10, 25, 50); {within_miles} isn't. Leave it out "
-                        "for any distance.")
+        raise _tool_error(f"within_miles is a distance in miles, over 0 (10, 25, 50); {within_miles} isn't. "
+                          "Leave it out for any distance.")
     try:
         prof = config.Profile.load()
     except Exception as e:
-        raise ToolError(f"within_miles measures from the home town in the profile, which doesn't read: {e}") from e
+        raise _tool_error(f"within_miles measures from the home town in the profile, which doesn't read: {e}") from e
     home, problem = towns.home(prof)
     if home is None:
-        raise ToolError(f"{problem} Leave within_miles out to search at any distance.")
+        raise _tool_error(f"{problem} Leave within_miles out to search at any distance.")
     return home
 
 
@@ -602,11 +638,12 @@ async def search_company_jobs(
     places = _check_workplace(workplace)
     kinds = employment.parse_choice(employment_type)
     if kinds is None:
-        raise ToolError(f"employment_type is full_time, part_time, contract, temporary, internship or per_diem, or "
-                        f"several of them (\"full_time, contract\"); {employment_type!r} isn't. Leave it out for any.")
+        raise _tool_error(f"employment_type is full_time, part_time, contract, temporary, internship or per_diem, or "
+                          f"several of them (\"full_time, contract\"); {employment_type!r} isn't. "
+                          "Leave it out for any.")
     if posted_within_days is not None and posted_within_days < 1:
-        raise ToolError(f"posted_within_days is a number of days, 1 or more (7, 14, 30); {posted_within_days} isn't. "
-                        "Leave it out for any day.")
+        raise _tool_error(f"posted_within_days is a number of days, 1 or more (7, 14, 30); {posted_within_days} isn't. "
+                          "Leave it out for any day.")
     listed = every_employer() if every_list else load_companies()  # once: the person's own file may name several lists
     # (the titles the desk added for the kinds the person chose: an hourly employer's openings are kept by them as
     # scoring counts them, only where the opening is that job)
@@ -1470,6 +1507,8 @@ async def screenshot(full_page: bool = False, job_id: int | None = None) -> list
     if jid is not None and (job := tracker().get(jid)):
         save = Path(job["folder"]) / f"screenshot-{datetime.now():%Y%m%d-%H%M%S}.jpg"
     data = await browser.screenshot(full_page=full_page, save_to=save)
+    from mcp.server.mcpserver import Image
+
     return [Image(data=data, format="jpeg"), f"saved: {save}" if save else "not saved (no current job)"]
 
 
@@ -1990,7 +2029,7 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
 
 
 def main() -> None:
-    mcp.run()
+    _made_server().run()
 
 
 if __name__ == "__main__":

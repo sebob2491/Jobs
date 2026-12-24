@@ -39,6 +39,7 @@ FLOORS: dict[str, float] = {
     "job_apply.browser_uploads": 88.1,
     "job_apply.config": 92.5,
     "job_apply.desk": 90.1,
+    "job_apply.desk_open": 93.0,
     "job_apply.doctor": 84.2,
     "job_apply.fixtures": 91.1,
     "job_apply.formjs": 98.0,

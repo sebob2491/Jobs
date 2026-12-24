@@ -2508,7 +2508,7 @@ def test_a_state_asked_before_a_chip_is_pressed_never_puts_the_old_chips_back(sr
                 await open_desk(page, desk, "openings")
                 await page.wait_for_selector("text=Hybrid Technician")
                 # a state asked, then the chip pressed while it's on its way
-                async with page.expect_request("**/api/state") as asked:
+                async with page.expect_request("**/api/state*") as asked:
                     pass
                 await asked.value
                 await open_filter(page, "workplace")

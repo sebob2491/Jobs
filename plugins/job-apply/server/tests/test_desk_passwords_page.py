@@ -875,7 +875,7 @@ def test_the_desk_come_back_with_a_key_of_its_own_lets_the_panel_go(srv, job_app
                 await page.keyboard.type("made-up-half-typed")
                 await page.click("[data-pw=workday] [data-pw-act=show]")
                 await page.wait_for_selector("[data-pw-box]")
-                await page.route("**/api/state", lambda r: r.fulfill(status=403, body="{}",
+                await page.route("**/api/state*", lambda r: r.fulfill(status=403, body="{}",
                                                                      content_type="application/json"))
                 await page.evaluate("() => { updateDown = true; }")
                 await page.wait_for_selector("text=opened again in a window of its own", timeout=5000)
