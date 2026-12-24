@@ -7459,3 +7459,28 @@ def test_find_jobs_keeps_up_to_forty_openings_of_an_hourly_employer_and_ten_of_t
     asyncio.run(Desk(srv).find_jobs())
     assert seen == [(10, search_module.HOURLY_KEEP)] and search_module.HOURLY_KEEP == 40
     assert search_module._HOURLY_LIMIT.get() == 0  # (only while the search runs)
+
+
+def test_an_employer_on_the_host_that_met_bot_checks_is_queued_after_the_others(srv, job_apply_home):
+    """The checks went by the host: every employer on wd5.myworkdayjobs.com met one, none on wd12. An employer the desk
+    has no history at, on the host where one of the person's own employers met bot checks more often than not, goes
+    after those on other hosts, before the ones that need the person anyway. An employer it has history at keeps its
+    own place, and without bot checks in the history nothing moves."""
+    from job_apply import desk as desk_module
+
+    def job(company, tenant, centre):
+        return {"company": company, "url": f"https://{tenant}.{centre}.myworkdayjobs.com/en-US/careers/job/1"}
+
+    jobs = [job("Never Seen Five", "neverfive", "wd5"), job("Checked Fab", "checked", "wd5"),
+            job("Through Fab", "through", "wd5"), job("Never Seen Twelve", "nevertwelve", "wd12"),
+            {"company": "Own Site", "url": "https://careers.ownsite.example/jobs/1"}]
+    order = [j["company"] for j in desk_module.likely_order(jobs)]
+    assert order == [j["company"] for j in jobs], order  # (no history: the person's own order)
+    now = time.time()
+    lines = [_history_line(now, 2, 1.0, job_id=1, company="Checked Fab", title="FSE", outcome="needs_you",
+                           need="bot_check", host="checked.wd5.myworkdayjobs.com"),
+             _history_line(now, 1, 1.0, job_id=2, company="Through Fab", title="FSE", outcome="ready",
+                           host="through.wd5.myworkdayjobs.com")]
+    (job_apply_home / "runs.jsonl").write_text("".join(json.dumps(e) + "\n" for e in lines), encoding="utf-8")
+    order = [j["company"] for j in desk_module.likely_order(jobs)]
+    assert order == ["Through Fab", "Never Seen Twelve", "Own Site", "Never Seen Five", "Checked Fab"], order

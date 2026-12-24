@@ -48,7 +48,7 @@ from .systems import SYSTEMS
 from .pipeline import (_KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, MAIL_WATCH_MAX, OFFERS_GONE, QUEUE_NO_LOCK,
                        Applier, _may_accept_notices, _may_manage_accounts, _secret,
                        _test_identity, password_for, placed_key, question_key)
-from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, job_board
+from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board
 from .postings import FetchError, Posting, fetch_posting, finalize, parse_html
 from .recommend import (applicant_degree, days_since, not_interested_in, recommend, score_listing, target_titles,
                         WORKED_BEFORE_CAP, worked_before)
@@ -3341,20 +3341,46 @@ def bot_check_employers() -> set[str]:
     return {who for who, n in stops.items() if n > through[who]}
 
 
+def _check_host(url: str) -> str:
+    """An address's host as bot checks go by it: a Workday data centre's ("wd5.myworkdayjobs.com"), whichever
+    employer's tenant is on it; else the host as it is."""
+    host = host_of(url)
+    m = re.fullmatch(r"(?:.+\.)?(wd\d+\.myworkday(?:jobs|site)\.com)", host)
+    return m.group(1) if m else host
+
+
+def bot_check_hosts(employers: set[str]) -> tuple[set[str], set[str]]:
+    """(the hosts, as _check_host reads them, of the passes that stopped at a bot check at these employers (lower
+    case); every employer (lower case) the desk has any history at). From the person's own history alone."""
+    hosts: set[str] = set()
+    seen: set[str] = set()
+    for e in history.read():
+        who = str(e.get("company") or "").strip().casefold()
+        seen.add(who)
+        if who in employers and e.get("need") == "bot_check" and (host := str(e.get("host") or "")):
+            hosts.add(_check_host(f"https://{host}/"))
+    return hosts, seen
+
+
 def likely_order(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Jobs queued together (Apply to selected), the ones most likely to go all the way first: at employers where the
     live check went all the way (desk_handled.yaml); then on job systems the desk usually goes all the way on
-    (usual_systems); then the rest; and last, the ones that need the person anyway: LinkedIn's and Indeed's (whose
-    Submit is always theirs), and employers where the desk's own history met bot checks more often than not
-    (bot_check_employers). Each tier keeps the person's order."""
+    (usual_systems); then the rest; then an employer the desk has no history at whose job is on the host of one of
+    those that met bot checks (bot_check_hosts); and last, the ones that need the person anyway: LinkedIn's and
+    Indeed's (whose Submit is always theirs), and employers where the desk's own history met bot checks more often
+    than not (bot_check_employers). Each tier keeps the person's order. Only the order: never an address or a way
+    to try."""
     handled, systems, bots = config.handled_employers(), usual_systems(), bot_check_employers()
+    checked_hosts, known = bot_check_hosts(bots)
 
-    def tier(job: dict[str, Any]) -> int:
+    def tier(job: dict[str, Any]) -> float:
         who = str(job.get("company") or "").strip().casefold()
         urls = [str(job.get(k) or "") for k in ("url", "apply_url") if job.get(k)]
         systems_of = {str(job.get("ats") or "")} | {detect_ats(u) for u in urls}
         if systems_of & config.HUMAN_SUBMIT_ONLY or who in bots:
             return 3
+        if who not in known and any(_check_host(u) in checked_hosts for u in urls):
+            return 2.5
         if who in handled:
             return 0
         return 1 if systems_of & systems else 2
