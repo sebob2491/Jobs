@@ -718,3 +718,31 @@ def test_handled_keeps_a_listed_employer_the_last_run_met_only_a_sites_refusal_a
                                 "kept: Mayo (listed; the last run met only the site's own \"try again later\")",
                                 "kept: Wells Fargo (listed; the last run met only a refused or failed search)",
                                 "left out: Macy's (flips: 3 changes in the accounts check's last 10 runs: RRRRRRxRRx)"]
+
+
+def test_the_trend_names_a_search_that_failed_the_same_way_in_each_of_its_last_seven_runs(tmp_path, capsys):
+    """NXP's search answered HTTP 422 in every run, seen only by reading each run's table. A 429 is the check's own
+    night, not the employer's search, and one good run, or another way of failing, ends the count."""
+    bad = lambda status: lc.Result("error", f"SearchError: HTTP {status} from https://x.example/jobs")  # noqa: E731
+    trend = None
+    for i in range(8):
+        search = {"NXP Semiconductors": bad(422), "Busy Co": bad(429), "Mixed Co": bad(422 if i != 6 else 500),
+                  "Fine Co": lc.Result("works"), "Once Co": bad(422) if i == 0 else lc.Result("works"),
+                  "Off Co": lc.Result(lc.SITE_DOWN, "careers.offco.example didn't answer. The desk looks again at "
+                                                     "the next search.")}
+        if i == 7:
+            del search["Fine Co"]
+        trend = lc.add_run(trend, {"search": search}, at=f"run {i}")
+    body = lc.render_trend(trend)
+    assert lc.read_trend(body).failed["NXP Semiconductors"] == ("HTTP 422", 7)
+    path = _saved(tmp_path, "trend.json", {"number": 70, "title": "Nightly live trends", "body": body})
+    assert ns.main(["--trend", "--trend-file", path]) == 0
+    said = capsys.readouterr().out
+    lines = said[said.index("searches that failed the same way in each of their last 7 runs"):].splitlines()[1:]
+    assert lines == ["  NXP Semiconductors: HTTP 422", "  Off Co: no answer"], said
+    short = lc.add_run(None, {"search": {"NXP Semiconductors": bad(422)}}, at="run 0")
+    assert not lc.failing_alike(short)  # (not yet seven runs)
+    for i in range(8, 30):  # (a site out for weeks has no letters left, and is still named)
+        trend = lc.add_run(trend, {"search": {"Off Co": lc.Result(lc.SITE_DOWN, "ConnectError: refused")}},
+                           at=f"run {i}")
+    assert lc.failing_alike(lc.read_trend(lc.render_trend(trend))) == [("Off Co", "no answer")]

@@ -689,6 +689,7 @@ TREND_SECONDS = 10  # each apply check's employers' last runs' seconds kept (slo
 # (saved as two base-36 digits a run, to keep the body within GitHub's size: a run longer than 21 minutes and a half is
 # kept as that long)
 SECONDS_MOST = 36 * 36 - 1
+TREND_FAILED = 7  # searches in a row that failed the same way before an employer is named (failing_alike)
 TREND_ORDER = ("pipeline", "hr", "accounts", "search", "finance")  # (the order the table shows them in)
 
 
@@ -699,10 +700,12 @@ class Trend(NamedTuple):
     out. letters: {check: {employer: its last runs' letters, oldest first}}, R reached (works), x not, - not checked
     (the check partial or not run, the employer not in it, or its site down for maintenance). seconds: {check:
     {employer: the seconds its last TREND_SECONDS runs took, oldest first}}, the apply checks' (slower), for the
-    employers with letters."""
+    employers with letters. failed: {employer: (how its last search failed (search_way), how many searches in a row
+    failed that way, TREND_FAILED at most)}, only for one whose last search failed."""
     runs: list[dict[str, Any]]
     letters: dict[str, dict[str, str]]
     seconds: dict[str, dict[str, list[int]]] | None = None
+    failed: dict[str, tuple[str, int]] | None = None
 
 
 def _seconds(trend: Trend | None) -> dict[str, dict[str, list[int]]]:
@@ -720,6 +723,31 @@ def letter(check: str, outcome: str) -> str:
     if outcome == SITE_DOWN:
         return "-"
     return "R" if (outcome == "works" if check == "search" else outcome in REACHED) else "x"
+
+
+def search_way(result: Result) -> str:
+    """How a search failed, in a few words that are the same from run to run: its HTTP status, "no answer",
+    "maintenance", or the error's kind. "" for one that didn't fail."""
+    if result.outcome not in ("error", SITE_DOWN):
+        return ""
+    said = result.detail
+    if m := re.search(r"\bHTTP (\d{3})\b", said):
+        return f"HTTP {m.group(1)}"
+    if re.search(r"didn't answer|\bConnect(?:Error|Timeout)\b|net::ERR_", said, re.I):
+        return "no answer"
+    if re.search(r"down for maintenance", said, re.I):
+        return "maintenance"
+    if re.search(r"job board is unavailable", said, re.I):
+        return "job board unavailable"
+    kind = re.match(r"(?:browser search: )?([A-Za-z]{1,30}(?:Error|Exception))\b", said)
+    return kind.group(1) if kind else "another error"
+
+
+def failing_alike(trend: Trend) -> list[tuple[str, str]]:
+    """[(employer, how)]: the employers whose last TREND_FAILED searches each failed the same way, never a 429 (the
+    site asking the check to wait is the check's night, not the employer's search)."""
+    return sorted(((name, way) for name, (way, n) in (trend.failed or {}).items()
+                   if n >= TREND_FAILED and way != "HTTP 429"), key=lambda f: f[0].lower())
 
 
 def add_run(trend: Trend | None, current: dict[str, dict[str, Result]], *, at: str, run_url: str = "",
@@ -740,6 +768,17 @@ def add_run(trend: Trend | None, current: dict[str, dict[str, Result]], *, at: s
             one["median_seconds"] = round(statistics.median(took))
         checks[check] = one
     runs = [*(trend.runs if trend else []), {"at": at, "run_url": run_url, "checks": checks}][-TREND_RUNS:]
+    failed = dict((trend.failed if trend else None) or {})
+    if search := counted.get("search"):
+        for name in {*failed} - {*search}:
+            del failed[name]  # (no longer searched)
+        for name, result in search.items():
+            way = search_way(result)
+            if not way:
+                failed.pop(name, None)
+                continue
+            before_way, n = failed.get(name, (way, 0))
+            failed[name] = (way, min(TREND_FAILED, n + 1) if before_way == way else 1)
     before = trend.letters if trend else {}
     letters: dict[str, dict[str, str]] = {}
     for check in _ordered({*before, *counted}):
@@ -747,7 +786,7 @@ def add_run(trend: Trend | None, current: dict[str, dict[str, Result]], *, at: s
         strings = {}
         for name in sorted({*was, *found}, key=str.lower):
             said = (was.get(name, "") + (letter(check, found[name].outcome) if name in found else "-"))[-TREND_LETTERS:]
-            if said.strip("-"):
+            if said.strip("-") or check == "search" and name in failed:  # (its failures are by these names)
                 strings[name] = said
         if strings:
             letters[check] = strings
@@ -767,7 +806,7 @@ def add_run(trend: Trend | None, current: dict[str, dict[str, Result]], *, at: s
                 kept[name] = last[-TREND_SECONDS:]
         if kept:
             kept_seconds[check] = kept
-    return Trend(runs, letters, kept_seconds)
+    return Trend(runs, letters, kept_seconds, failed)
 
 
 def flips(letters: str, window: int = FLIP_WINDOW) -> int:
@@ -811,7 +850,38 @@ def _pack(trend: Trend) -> dict[str, Any]:
                             for name in sorted(trend.letters[check]))
             for check in trend.letters if _seconds(trend).get(check)}
     return {"version": TREND_VERSION, "runs": [{"at": run["at"], "run_url": run.get("run_url") or ""} for run in runs],
-            "counts": counts, "letters": trend.letters, **({"seconds": took} if took else {})}
+            "counts": counts, "letters": trend.letters, **({"seconds": took} if took else {}),
+            **({"failed": _pack_failed(trend)} if trend.failed else {})}
+
+
+# the common ways of failing, saved in a letter
+_WAY_SHORT = {"no answer": "n", "maintenance": "m", "job board unavailable": "u", "another error": "o"}
+
+
+def _pack_failed(trend: Trend) -> str:
+    """Trend.failed as one string in the order of the search check's letters' names sorted (as the seconds are), so no
+    name is written again: "422.7" (HTTP 422, seven in a row), empty for an employer whose search didn't fail."""
+    said = []
+    for name in sorted(trend.letters.get("search") or {}):
+        way, n = (trend.failed or {}).get(name, ("", 0))
+        way = _WAY_SHORT.get(way, way.removeprefix("HTTP "))
+        said.append(f"{way}.{n}" if way else "")
+    return ",".join(said)
+
+
+def _unpack_failed(said: str, names: list[str]) -> dict[str, tuple[str, int]]:
+    """The reverse of _pack_failed; {} where the two don't line up (an edit's)."""
+    each = said.split(",")
+    if len(each) != len(names):
+        return {}
+    long = {short: way for way, short in _WAY_SHORT.items()}
+    out: dict[str, tuple[str, int]] = {}
+    for name, one in zip(names, each):
+        way, _, n = one.rpartition(".")
+        if way and n.isdigit():
+            way = long.get(way, f"HTTP {way}" if way.isdigit() else way)
+            out[name] = (way, min(TREND_FAILED, int(n)))
+    return out
 
 
 _B36 = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -858,7 +928,9 @@ def _unpack(data: dict[str, Any]) -> Trend:
                 kept_seconds.setdefault(str(check), {})[str(name)] = [
                     _B36.index(runs_took[i]) * 36 + _B36.index(runs_took[i + 1])
                     for i in range(0, len(runs_took), 2)][-TREND_SECONDS:]
-    return Trend(runs[-TREND_RUNS:], letters, kept_seconds)
+    failed = _unpack_failed(str(data.get("failed") or ""),
+                            sorted(str(n) for n in (data.get("letters") or {}).get("search") or {}))
+    return Trend(runs[-TREND_RUNS:], letters, kept_seconds, failed)
 
 
 _TREND = re.compile(re.escape(TREND_MARK) + r"\s*```json[ \t]*\r?\n(.*?)\r?\n[ \t]*```", re.S)
@@ -928,7 +1000,7 @@ def render_trend(trend: Trend, limit: int = BODY_LIMIT) -> str:
         body = _trend_body(trend)
         if len(body) <= limit or len(trend.runs) <= 1:
             break
-        trend = Trend(trend.runs[1:], trend.letters, trend.seconds)
+        trend = Trend(trend.runs[1:], trend.letters, trend.seconds, trend.failed)
     if len(body) > limit:
         raise BodyTooLong(f"the trend issue's body would be {len(body):,} characters, over GitHub's {limit:,}")
     return body

@@ -160,6 +160,10 @@ def trend_lines(trend: live_compare.Trend, runs: int = live_compare.TREND_SHOWN)
                    "R at the review page or search works, x not, - not checked; oldest first):")
         for check, found in flip.items():
             out += [f"  {check}: {name} {said} ({n} changes)" for name, said, n in found]
+    if alike := live_compare.failing_alike(trend):
+        out.append(f"searches that failed the same way in each of their last {live_compare.TREND_FAILED} runs "
+                   "(not a 429):")
+        out += [f"  {name}: {way}" for name, way in alike]
     return out
 
 
