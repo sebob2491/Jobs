@@ -776,6 +776,18 @@ def test_a_submit_whose_record_cant_be_written_is_still_in_the_tracker(srv):
 
 
 @needs_browser
+def test_the_record_of_a_press_keeps_the_page_its_button_was_on(srv):
+    """Where Submit was pressed, beside where that led (never_reached.py reads it: a press on a posting's own page was
+    a job alerts sign-up's)."""
+    routed(srv)
+    job = srv.add_job(url="https://careers.example.com/a", title="Tech", company="Example")["job"]
+    run(srv.open_application(job_id=job["id"]))
+    assert run(srv.submit_application(job_id=job["id"], user_confirmed=True))["submitted"]
+    kept = json.loads((Path(srv.tracker().get(job["id"])["folder"]) / "submission.json").read_text(encoding="utf-8"))
+    assert kept["page"] == "https://careers.example.com/a" and kept["url"] and kept["confirmed"], kept
+
+
+@needs_browser
 def test_a_screenshot_chrome_cant_take_doesnt_stop_a_submit(srv, monkeypatch):
     """CI (Oct 12): Chrome's "Unable to capture screenshot" on the keepsake taken before Submit stopped the Submit
     the person had pressed. The keepsake is skipped; the application goes."""
@@ -1148,5 +1160,29 @@ def test_claudes_submit_never_sends_unasked_a_job_the_desk_carried_on_by_itself(
                                                                                    runs={job["id"]: held})))
     out = run(srv.submit_application(job_id=job["id"]))
     assert out["submitted"] is False and "carried this job on by itself" in out["reason"] and sent == [], out
+    out = run(srv.submit_application(job_id=job["id"], user_confirmed=True))  # (the person's go-ahead)
+    assert out["submitted"] is True and len(sent) == 1, out
+
+
+@needs_browser
+def test_claudes_submit_never_sends_unasked_a_job_with_something_to_look_at(srv, monkeypatch):
+    """The review of the sending check: Claude's submit_application pressed what "Submit for me" had left for the person
+    to look at. It presses nothing without user_confirmed, says where to look, and none of the answers."""
+    from types import SimpleNamespace
+
+    from job_apply import desk as job_desk
+    from job_apply.pipeline import Run
+
+    sent = routed(srv)
+    job = srv.add_job(url="https://careers.example.com/a", title="Tech", company="Example Fab")["job"]
+    run(srv.open_application(job_id=job["id"]))
+    monkeypatch.setattr(srv, "_submit_policy", lambda ats: "auto")  # (submit_mode auto, its system listed)
+    held = Run(job["id"], "Tech", "Example Fab", status="ready")
+    held.look_at = ["\u201cLast Name\u201d shows \u201c1729\u201d; your profile's answer is \u201cRivera\u201d"]
+    monkeypatch.setattr(job_desk, "_desk", SimpleNamespace(applier=SimpleNamespace(hold_submits=False,
+                                                                                   runs={job["id"]: held})))
+    out = run(srv.submit_application(job_id=job["id"]))
+    assert out["submitted"] is False and "lists 1 thing for the person to look at" in out["reason"] and sent == [], out
+    assert "1729" not in str(out) and "Rivera" not in str(out), out
     out = run(srv.submit_application(job_id=job["id"], user_confirmed=True))  # (the person's go-ahead)
     assert out["submitted"] is True and len(sent) == 1, out

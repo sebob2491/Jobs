@@ -667,6 +667,7 @@ def steps(rec: dict[str, Any], log_lines: int = 6) -> str:
             out.append(f"  [{i}] {how} [{was.get('code') or ''}]: {str(was.get('reason') or '')[:300]}")
         out.append(f"  [{i}] {r.get('status')} {r.get('need') or ''}{code}: {str(r.get('reason') or '')[:400]}")
         out += [f"      log: {line[:200]}" for line in (r.get("log") or [])[-log_lines:]]
+        out += [f"      to look at: {str(said)[:300]}" for said in r.get("look_at") or []]
         above = r.get("above") or []
         for i, q in enumerate(r.get("questions") or []):
             options = q.get("options") or []
@@ -688,6 +689,24 @@ def steps(rec: dict[str, Any], log_lines: int = 6) -> str:
     for probe in rec.get("lists") or []:
         out.append(f"  list probe: {json.dumps(probe)[:1500]}")
     return "\n".join(out)
+
+
+def sends(where: Path) -> str:
+    """How many of a run's applications at their review page the desk would send by itself with "Submit for me" on, and
+    what the others wait for the person to look at (review_check, each round's "look_at"), one line an employer. Its
+    run never sends any."""
+    held: dict[str, list[str]] = {}
+    ready = 0
+    for rec in records(where):
+        last = (rec.get("rounds") or [{}])[-1]
+        if last.get("status") == "ready" and isinstance(last.get("look_at"), list):
+            ready += 1
+            if last["look_at"]:
+                held[str(rec.get("company"))] = [str(said) for said in last["look_at"]]
+    if not ready:
+        return "no application at its review page, or a run from before the desk looked them over"
+    return "\n".join([f"{ready - len(held)} of {ready} at the review page would be sent by Submit for me",
+                      *(f"  {name}: {'; '.join(said)[:600]}" for name, said in sorted(held.items()))])
 
 
 _PROBE_RUN = re.compile(r"(?:^|/)((?:reset|tailored)-[^/]+)/pipeline\.json$")
@@ -914,6 +933,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--artifacts", type=Path, help="a run's live-* artifact (zip or unzipped folder)")
     ap.add_argument("--companies", default="",
                     help="with --artifacts or --import-fixtures: these employers only (comma-separated)")
+    ap.add_argument("--sends", type=Path, help="a run's artifact: how many of its applications at the review page "
+                    "Submit for me would send, and what the others wait for the person to look at")
     ap.add_argument("--import-fixtures", type=Path,
                     help="a run's artifact: copy its scrubbed stop pages into the tests")
     ap.add_argument("--replace", action="store_true", help="with --import-fixtures: replace fixtures already there")
@@ -950,6 +971,13 @@ def main(argv: list[str] | None = None) -> int:
                            unfinished=args.unfinished, logs=[text(p) for p in args.logs], probes_dir=args.probes,
                            run_url=args.run_url)
         print(said, end="")
+        return 0
+    if args.sends:
+        try:
+            print(sends(args.sends))
+        except (OSError, ValueError, zipfile.BadZipFile) as e:
+            print(f"the run's results can't be read: {e}", file=sys.stderr)
+            return 1
         return 0
     if args.compare_platforms:
         try:

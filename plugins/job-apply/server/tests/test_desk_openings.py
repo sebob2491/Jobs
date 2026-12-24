@@ -552,8 +552,8 @@ def test_the_apply_bar_shows_only_while_something_is_ticked_and_counts_it(srv, j
     assert (two["count"], two["apply"]) == ("2 selected", "Apply to 2 jobs"), two
     assert two["row"] == ["2 selected", "Submit for me", "Tailor my resume", "Cover letter", "Clear",
                           "Apply to 2 jobs"], two
-    assert two["tips"] == ["Submit for me when nothing needs me", "Tailor my resume for each job",
-                           "Write a cover letter for each job"], two
+    assert two["tips"] == ["Submit for me when nothing on an application needs a look from me",
+                           "Tailor my resume for each job", "Write a cover letter for each job"], two
     assert two["switches"] == ["auto switch", "tailor switch", "letters switch"], two
     assert one["pad"] - none["pad"] == 96 and two["pad"] == one["pad"], (none, one, two)
 

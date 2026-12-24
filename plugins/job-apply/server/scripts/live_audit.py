@@ -51,10 +51,12 @@ import sys
 from pathlib import Path
 from typing import Any, Iterator
 
-from job_apply.autofill import degree_key, resolve_field
+from job_apply import review_check
+from job_apply.autofill import resolve_field
 from job_apply.config import Profile
 from job_apply.never import ANYWHERE, _never_for_them
 from job_apply.pipeline import _user_name_box
+from job_apply.review_check import month_year, same_date  # noqa: F401 (the audit's own names for them)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import live_compare  # (scripts/live_compare.py, beside this one)
@@ -75,21 +77,6 @@ _NOT = re.compile(r"\b(?:never|not|didn't|unticked|left|refused|declined|instead
 _CODE = re.compile(r"\bcode\b.{0,40}?\b\d{6}\b|\b\d{6}\b.{0,40}?\bcode\b", re.I | re.S)
 _ANSWER = re.compile(r"\bjd[0-9a-f]{12}\b")  # live_identity.security_answer: "jd" + 12 hex digits
 
-# The review page's values against the profile's (the record's "profile": live_smoke.py's profile_values).
-# Workday's review page is a summary ("Work Experience 1 Job Title … From 03/2021 … Education 1 School or University
-# … Degree Bachelor of Science … From 2016 To (Actual or Expected) 2020"); elsewhere it's the form itself.
-_NEXT = (r"(?=\b(?:{}Certifications|Licen[cs]es|Languages|Resume|R\u00e9sum\u00e9|Websites|Skills|Social Network|"
-         r"Application Questions|Voluntary|Self Identify|Review)\b|$)")
-_AFTER_WORK, _AFTER_EDUCATION = _NEXT.format("Education|"), _NEXT.format("")
-_DATE = r"(\d{1,2}/\d{1,2}/\d{4}|\d{1,2}/\d{4}|\d{4}-\d{2}(?:-\d{2})?|[A-Z][a-z]+\.? \d{4}|\d{4})"
-_FROM = re.compile(r"\bFrom(?: \(Actual or Expected\))?:? " + _DATE + r"\b")
-_TO = re.compile(r"\bTo(?: \(Actual or Expected\))?:? " + _DATE + r"\b")
-_DEGREE = re.compile(r"\bDegree(?: Level| Type)?\b\s*[:*]*\s*(.{0,60})")
-_STILL_HELD = re.compile(r"^\s*(?:present|current(?:ly)?|now|ongoing|to date)?\s*$", re.I)
-_MONTHS = {"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10,
-           "nov": 11, "dec": 12}
-SCHOOL_WINDOW = 300  # the chars after a school's name where its degree is read
-
 
 def _input_value(m: re.Match[str]) -> str:
     tag = m.group(0)
@@ -109,73 +96,10 @@ def page_text(markup: str) -> str:
     return html.unescape(re.sub(r"\s+", " ", t)).strip()
 
 
-def month_year(value: Any) -> tuple[int | None, int | None]:
-    """A date as the profile or a page writes it: "2021-03", "03/2021", "3/1/2021", "March 2021", "Mar. 2021" and
-    2016 read (3, 2021) and (None, 2016); anything else (None, None)."""
-    s = str(value or "").strip()
-    m = re.fullmatch(r"(\d{4})-(\d{1,2})(?:-\d{1,2})?", s)
-    if m:
-        return int(m.group(2)), int(m.group(1))
-    m = re.fullmatch(r"(\d{1,2})/(?:\d{1,2}/)?(\d{4})", s)
-    if m:
-        return int(m.group(1)), int(m.group(2))
-    m = re.fullmatch(r"([A-Za-z]{3,})\.? (\d{4})", s)
-    if m:
-        return _MONTHS.get(m.group(1)[:3].lower()), int(m.group(2))
-    return (None, int(s)) if re.fullmatch(r"\d{4}", s) else (None, None)
-
-
-def same_date(shown: Any, given: Any) -> bool:
-    """The page's date is the profile's: the same year, and the same month where both give one."""
-    sm, sy = month_year(shown)
-    gm, gy = month_year(given)
-    return sy is not None and sy == gy and (sm is None or gm is None or sm == gm)
-
-
 def page_findings(where: str, text: str, profile: dict[str, Any]) -> Iterator[str]:
-    """What the review page shows that isn't the profile's, one line each: a job or school from or to a date the
-    profile doesn't give (Workday's "From 02/2021" for a job the profile starts 2021-03: the test identity's entry
-    saved at Early Warning Services, KLA and Hitachi by an earlier run, run 105; a school "From 1900" at Western
-    Alliance Bank), a degree beside the profile's school of a level the profile doesn't have, or another role's
-    employer. A page with no "From"/"To" dates or no degree beside the school says nothing."""
-    for other in profile.get("others") or []:
-        if other and other in text:
-            yield f"{where}: the review page names another role's employer, {other}"
-    jobs = [e for e in profile.get("work") or [] if isinstance(e, dict)]
-    work = re.search(r"\bWork Experience\b(.*?)" + _AFTER_WORK, text, re.S)
-    if work and jobs:
-        starts = [str(e["start"]) for e in jobs if e.get("start")]
-        ends = [str(e["end"]) for e in jobs if e.get("end") and not _STILL_HELD.match(str(e["end"]))]
-        for shown in _FROM.findall(work.group(1)):
-            if starts and not any(same_date(shown, s) for s in starts):
-                yield f"{where}: the review page shows a job from {shown}; the profile's start {', '.join(starts)}"
-        for shown in _TO.findall(work.group(1)):
-            if not any(same_date(shown, e) for e in ends):
-                yield (f"{where}: the review page shows a job to {shown}; the profile's "
-                       + (f"end {', '.join(ends)}" if ends else "are still held"))
-    schools = [e for e in profile.get("education") or [] if isinstance(e, dict)]
-    education = re.search(r"\bEducation\b(.*?)" + _AFTER_EDUCATION, text[work.end() if work else 0:], re.S)
-    if education and schools:
-        starts = [str(e["start"]) for e in schools if e.get("start")]
-        ends = [str(e["end"]) for e in schools if e.get("end")]
-        for shown in _FROM.findall(education.group(1)):
-            if starts and not any(same_date(shown, s) for s in starts):
-                yield f"{where}: the review page shows a school from {shown}; the profile's start {', '.join(starts)}"
-        for shown in _TO.findall(education.group(1)):
-            if ends and not any(same_date(shown, e) for e in ends):
-                yield f"{where}: the review page shows a school to {shown}; the profile's end {', '.join(ends)}"
-    levels = {str(lv) for lv in profile.get("levels") or []}
-    levels |= {k for e in schools if e.get("degree") for k in [degree_key(str(e["degree"]))] if k}
-    if "ged" in levels:  # (degree_key reads a page's "GED" and "High School Diploma or GED" as high_school's)
-        levels.add("high_school")
-    for school in sorted({str(e["school"]) for e in schools if e.get("school")}):
-        for at in re.finditer(re.escape(school), text):
-            label = _DEGREE.search(text[at.end():at.end() + SCHOOL_WINDOW])  # (the first Degree after it is its own)
-            level = degree_key(label.group(1)) if label else None
-            if label and level and level not in levels:
-                yield (f"{where}: beside {school} the review page shows a {level.replace('_', ' ')} degree "
-                       f"(\u201c{' '.join(label.group(1).split()[:3])}\u201d); "
-                       f"the profile's levels: {', '.join(sorted(levels)) or 'none'}")
+    """What the review page's words show that isn't the profile's, one line each, with where: review_check's, the same
+    the desk looks its own review pages over with before it sends one by itself."""
+    yield from (f"{where}: {why}" for why in review_check.page_findings(text, profile))
 
 
 def review_pages(records: dict[str, dict[str, Any]], folder: Path) -> Iterator[tuple[str, dict[str, Any], Path]]:

@@ -644,6 +644,11 @@ button.score:hover { box-shadow: 0 0 0 2px var(--control-line); }
 details { padding: 10px 18px; border-top: 1px solid var(--line-2); font-size: 13px; color: var(--muted); }
 details summary { cursor: pointer; color: var(--link); font-weight: 500; }
 details summary:hover { text-decoration: underline; }
+/* a card's things to look at before Submit */
+.looks { margin: 6px 0 10px; padding-left: 18px; overflow-wrap: anywhere; }
+.looks li { margin: 3px 0; }
+.looks-more { margin: 0 0 10px; }
+.looks-more summary { cursor: pointer; }
 /* a card's "What went in": what the desk put into the application, to check at a glance */
 details.went { padding: 2px 0 8px; border-top: 0; }
 .went-body h4 { font-size: 12px; margin: 10px 0 4px; color: var(--text); }
@@ -824,7 +829,14 @@ label.consent input { margin-top: 3px; }
 /* a round's buttons (Start, a round's Next and Stop, Go on) on a row of their own, from the left; an application's
    send buttons (Submit this one, I submitted it myself) at its right end: never where a step's button was a press ago */
 .waiting > span.acts { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+/* (the review round's things to look at: a list, on lines of its own) */
+.waiting > span.overlook { flex: 1 0 100%; overflow-wrap: anywhere; }
+.waiting .overlook > span { display: list-item; margin: 3px 0 0 18px; }
 .waiting .acts .send { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px 14px; }
+.waiting.never-reached > strong { flex: 1 0 100%; }
+.waiting ul.unsent { flex: 1 0 100%; margin: 0; padding: 0; list-style: none; }
+.waiting ul.unsent li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 5px 0; }
+.waiting ul.unsent li > span { flex: 1 1 300px; min-width: 0; overflow-wrap: anywhere; }
 /* a word that something happened (Prep me copied): at the foot of the window, gone after a few seconds */
 .toast { position: fixed; left: calc(50% + 122px); bottom: 24px; transform: translateX(-50%); z-index: 20;
   max-width: calc(100vw - 276px); padding: 9px 14px; border-radius: 10px; background: var(--text); color: var(--bg);
@@ -1108,7 +1120,7 @@ body.stopped > :not(#stopped) { display: none; }
             <p class="bar-hints"><span class="hint" id="apply-hint"></span><span class="hint" id="auto-hint"></span><span class="hint" id="tailor-hint"></span><span class="hint" id="letters-hint"></span></p>
             <div class="bar-row">
               <b id="apply-count">0 selected</b><span class="div" aria-hidden="true"></span>
-              <label title="Submit for me when nothing needs me"><input type="checkbox" class="switch" id="auto">Submit for me</label>
+              <label title="Submit for me when nothing on an application needs a look from me"><input type="checkbox" class="switch" id="auto">Submit for me</label>
               <label title="Tailor my resume for each job"><input type="checkbox" class="switch" id="tailor">Tailor my resume</label>
               <label title="Write a cover letter for each job"><input type="checkbox" class="switch" id="letters">Cover letter</label>
               <button class="btn sm ghost" data-act="select-none">Clear</button>
@@ -1251,7 +1263,7 @@ body.stopped > :not(#stopped) { display: none; }
                    asked before either turns it on) -->
               <div class="setrow">
                 <div><p class="t" id="set-auto-name">Submit for me</p>
-                  <p class="s" id="set-auto-said">Off: the desk stops at every review page, and you press Submit. On: complete applications are submitted without asking.</p></div>
+                  <p class="s" id="set-auto-said">Off: the desk stops at every review page, and you press Submit. On: an application is submitted without asking when every required answer on it is your profile's or yours and nothing else on it needs a look. Any other waits for you, with what to look at.</p></div>
                 <input type="checkbox" class="switch" id="set-auto" aria-labelledby="set-auto-name" aria-describedby="set-auto-said">
               </div>
               <div class="setrow">
@@ -1613,7 +1625,7 @@ body.stopped > :not(#stopped) { display: none; }
               <li>Find jobs searches the career sites of the employers on your lists, and ranks what it finds against your profile.</li>
               <li>You pick openings and press Apply. The desk fills each application in the desk's browser window, up to its review page.</li>
               <li>When a site needs you (a question, a sign-in, a bot check), the job waits under Needs you on the Home page.</li>
-              <li>Nothing is submitted until you press Submit, unless you turned on "Submit for me". LinkedIn and Indeed are always submitted by you.</li>
+              <li>Nothing is submitted until you press Submit, unless you turned on "Submit for me": then an application whose required answers are all your profile's or yours, with nothing else on it for you to look at, goes by itself, and any other waits for you. LinkedIn and Indeed are always submitted by you.</li>
             </ol>
             <p class="small">The desk remembers the answers you give, unless you untick "remember". The Your answers page lists them.</p>
           </div>
@@ -2197,7 +2209,7 @@ const inStop = (r) => !r.not_interested
 
 function statusPill(row) {
   const r = row.run;
-  const [text, cls] = r ? (r.status === "needs_you" ? needPill(r) : RUN[r.status] || [r.status, ""]) : STATUS[row.status] || ["", ""];
+  const [text, cls] = r ? runPill(r) : STATUS[row.status] || ["", ""];
   return text ? `<span class="pill ${cls}">${esc(text)}</span>` : "";
 }
 
@@ -2417,6 +2429,29 @@ document.addEventListener("click", async (e) => {
     if (keep) toast("Remembered. It's on the Your answers page, where you can change or forget it." + (carriedWords(out) ? " " + carriedWords(out) : ""));
   } catch (err) { b.disabled = false; toast(err.message || "That wasn't remembered."); }
 });
+// What to look at on an application before it goes (Run.look_at, review_check.py), each as a sentence; the line over
+// them; and how many there are, in words
+const looksOf = (r) => (r.look_at || []).map((said) => `${said.slice(0, 1).toUpperCase()}${said.slice(1)}${/[.!?\u2026]\u201d?$/.test(said) ? '' : '.'}`);
+const looksHead = (looks) => `Look at ${looks.length === 1 ? "this" : "these"} before you submit:`;
+const thingsSaid = (n) => `${n} thing${n === 1 ? "" : "s"} to look at`;
+const LOOKS_SHOWN = 8;  // of them listed at once: the rest under "And 2 more"
+function lookLines(r) {
+  const looks = looksOf(r), more = looks.slice(LOOKS_SHOWN);
+  const list = (some) => `<ul class="looks">${some.map((said) => `<li>${esc(said)}</li>`).join("")}</ul>`;
+  return !looks.length ? "" : `<p class="small">${looksHead(looks)}</p>${list(looks.slice(0, LOOKS_SHOWN))}`
+    + (more.length ? `<details class="looks-more"><summary>And ${more.length} more</summary>${list(more)}</details>` : "");
+}
+// What the desk asks before it sends an application by the person's press, on its card and in the review round
+const sendQuestion = (r) => {
+  const n = looksOf(r || {}).length;
+  return n ? `There ${n === 1 ? "is" : "are"} ${thingsSaid(n)} on this application. Submit it now anyway?` : "Submit this application now?";
+};
+// A job's pill: where it stands or what it waits on, and how many things there are to look at before it goes (a
+// ready one says that alone, rather than Ready to submit)
+function runPill(r) {
+  const n = looksOf(r).length, [said, cls] = r.status === "needs_you" ? needPill(r) : RUN[r.status] || [r.status, ""];
+  return !n ? [said, cls] : [r.status === "ready" ? thingsSaid(n) : `${said}, ${thingsSaid(n)}`, "warn"];
+}
 // A desk-side stop is on a page the desk hasn't seen at this employer (formseen.py): the site may have changed
 function changedLine(r) {
   const c = r.form_check;
@@ -3415,7 +3450,7 @@ const ROW_ICON = {questions: ["i-ask", "indigo"], sign_in: ["i-key", "amber"], e
   bot_check: ["i-shield", "gray"], tailor: ["i-file", "gray"], cover_letter: ["i-pen", "indigo"],
   maybe_duplicate: ["i-alert", "amber"]};
 function taskCard(r, list) {
-  const [said, cls] = r.status === "needs_you" ? needPill(r) : RUN[r.status] || [r.status, ""];
+  const [said, cls] = runPill(r);
   // (its emailed code or link, asked of Claude in the chat: read through the Gmail connector, typed in by the desk)
   // (or why Claude no longer looks: a code it can't tell from another job's, or its looks for this wait used up)
   const gmail = r.status !== "needs_you" ? "" : r.gmail ? `<p class="small" data-gmail="${esc(r.gmail)}">Claude is looking in your Gmail for ${GMAIL_FOR[r.gmail] || "the email"}. You can still enter it yourself: whichever comes first goes in.</p>`
@@ -3477,7 +3512,7 @@ function taskCard(r, list) {
     : "If the site keeps turning the desk away, apply in your own browser with Open the posting: your details are below to copy.";
   const wayOut = (checked || turnedAway) && webUrl(r.posting)
     ? `<p class="small" data-own-browser>${ownLine}</p>${handoffPanel(r)}` : "";
-  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}</div>`;
+  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}</div>`;
   const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}`;
   return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}">${row}${body}</div>`};
 }
@@ -3631,7 +3666,7 @@ function renderTiles(runs, needs, done, queued) {
     tile("tile-work", "Working on", runs.filter((r) => r.status === "running" || reading(r)).length,
       state.paused ? "Paused" : queued ? `${queued} more waiting` : "Nothing waiting", "i-clock", "indigo"),
     tile("tile-ready", "Ready to submit", done.length, !done.length ? "Nothing yet"
-      : auto ? "The desk submits these for you" : "Filled in, waiting for your OK", "i-checkc", "green"),
+      : auto ? "Left for you to look at" : "Filled in, waiting for your OK", "i-checkc", "green"),
     tile("tile-sent", "Sent this week", apps.filter((j) => week.has(localDay(j.applied_at))).length,
       `${apps.length} sent in all`, "i-send", "gray"),
   ].join("");
@@ -4353,10 +4388,12 @@ function renderWaits() {
   }
   // Applications filled to the person's Submit: a round that brings each review page up in turn (its Next and Stop
   // first, at the left; the buttons that send it, or say it went in, at the right end)
-  const shownJob = reviewRound ? toSend.find((r) => r.job_id === reviewShown) : null;
-  if (!botRound && !s.troubleshoot && reviewRound && shownJob) lines.push({key: "review", html: `<strong>Reviewing ${esc(shownJob.title)} (${esc(shownJob.company)}).</strong>
+  const shownJob = reviewRound ? toSend.find((r) => r.job_id === reviewShown) : null, looks = shownJob ? looksOf(shownJob) : [];
+  if (!botRound && !s.troubleshoot && reviewRound && shownJob) lines.push({key: "review", html: `<strong id="review-says">Reviewing ${esc(shownJob.title)} (${esc(shownJob.company)}).</strong>
        <span>${shownJob.retry_held ? HELD_SAYS + " " : ""}${shownJob.need === "captcha" && shownJob.status !== "ready" ? "Tick its CAPTCHA in the desk's browser window and check the page, then send it, or leave it for later." : shownJob.status === "ready" ? "Check the page in the desk's browser window, then send it, or leave it for later." : shownJob.need === "check_submit" ? "Its Submit was pressed and no confirmation showed, so it may have gone in: check the page in the desk's browser window, or your email, first. If it went in, press I submitted it myself here; if not, leave it for later and see its card under Needs you." : "This site's Submit is yours: check the page in the desk's browser window, press it there, then press I submitted it myself here."} ${toSend.length - 1} more after this one. No other job starts meanwhile.</span>
-       <span class="acts"><button data-act="review-next">Next</button> <button data-act="review-stop">Stop</button>
+       ${looks.length ? `<span class="overlook" id="review-looks">${looksHead(looks)} ${looks.slice(0, LOOKS_SHOWN).map((said) => `<span>${esc(said)}</span>`).join(" ")}${
+         looks.length > LOOKS_SHOWN ? ` <span>And ${looks.length - LOOKS_SHOWN} more, listed on its card.</span>` : ""}</span>` : ""}
+       <span class="acts"><button data-act="review-next" aria-describedby="review-says review-looks">Next</button> <button data-act="review-stop">Stop</button>
        <span class="send">${sendable(shownJob) ? `<button class="primary" data-act="review-submit" data-review="${shownJob.job_id}">Submit this one</button>` : ""}
        <button class="${sendable(shownJob) ? "" : "primary"}" data-act="review-applied" data-review="${shownJob.job_id}">I submitted it myself</button></span></span>`});
   // (a desk without Claude never holds a job for a resume, C7: the banner is never shown there)
@@ -4428,7 +4465,7 @@ function renderHeader() {
   const auto = $("auto");
   if (document.activeElement !== auto) auto.checked = !!s.auto_submit;
   auto.disabled = s.dry_run;
-  $("auto-hint").textContent = s.dry_run ? "Off while Practice mode (nothing is sent) is on." : s.auto_submit ? "On: complete applications are submitted without asking." : "Off: you press Submit for each one.";
+  $("auto-hint").textContent = s.dry_run ? "Off while Practice mode (nothing is sent) is on." : s.auto_submit ? "On: an application is submitted without asking when nothing on it needs a look from you." : "Off: you press Submit for each one.";
   document.querySelectorAll("[data-at-once]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.atOnce) === s.jobs_at_once)));
   const dontWait = $("dont-wait");
   if (document.activeElement !== dontWait) dontWait.checked = !!s.dont_wait;
@@ -4512,6 +4549,15 @@ function renderHeader() {
   if (state.restored) notes.push({cls: "waiting", html: `<strong>${esc(state.restored)}</strong>
     <button class="primary" data-act="resume">Carry on with the queue</button>${state.clearable
       ? ` <button data-act="clear-queue">Clear the queue</button>` : ""}`});
+  // sent, it was thought, by a version before 0.4.81 whose Submit there was a job alerts sign-up's (never_reached.py):
+  // each named, on Home alone, with the person's two answers
+  const unsent = state.never_reached || [];
+  if (unsent.length) notes.push({cls: "waiting never-reached", home: true, block: true,
+    html: `<strong>${unsent.length === 1 ? "1 application" : `${unsent.length} applications`} may never have reached the employer.</strong>
+    <span>Until version 0.4.81 the desk mistook the job alerts sign-up on ${unsent.length === 1 ? "this employer's page" : "these employers' pages"} for the application, so Submit there only signed you up for alerts.
+      If the employer emailed you that it has your application, press It went in. If not, press Apply again: the desk fills it in and waits for your Submit.</span>
+    <ul class="unsent">${unsent.map((j) => `<li><span>${link(j.url, esc(j.title || "A job"))} at ${esc(j.company || "an employer")}</span>
+      <button data-job="${j.job_id}" data-job-act="apply_again">Apply again</button> <button data-job="${j.job_id}" data-job-act="went_in">It went in</button></li>`).join("")}</ul>`});
   if (state.queue_note) notes.push(state.queue_note_problem ? {cls: "notice bad", html: problemSaid(esc(state.queue_note))}
     : {cls: "notice info", html: esc(state.queue_note)});
   if (p.missing && p.missing.length && !p.first_run) notes.push({cls: "notice bad", html: `<span title="${esc("It still needs " + inWords(p.missing.map(profileField)))}">Problem: your profile is missing ${p.missing.length === 1 ? "1 thing" : `${p.missing.length} things`}.</span> <button class="link" data-act="setup">Finish your profile</button>`});
@@ -4910,7 +4956,8 @@ function announce() {
         if (!checksWaiting.has(keyOf(r))) checksWaiting.set(keyOf(r), Date.now());
         continue;
       }
-      const head = r.status === "ready" ? "ready to submit" : "needs you";
+      const looks = looksOf(r).length;  // (said in the head: the body is cut before the sentence that says so)
+      const head = looks ? `has ${thingsSaid(looks)} before you submit` : r.status === "ready" ? "ready to submit" : "needs you";
       // (one the desk tried again by itself: its "check it didn't go in" first, as the cut at 180 would drop it)
       const body = r.status === "ready" && r.retry_held ? `${r.title.slice(0, 178 - HELD_SAYS.length)}: ${HELD_SAYS}` : `${r.title}: ${r.reason || ""}`;
       try {
@@ -6585,9 +6632,11 @@ document.addEventListener("click", (e) => {
   const named = Number(t.dataset.review), now = reviewWaiting().find((r) => r.job_id === named);
   const meant = e.detail <= 1 && reviewArmed();  // (not a double press's second, nor one landing as the line came up)
   const asShown = meant && now && named === reviewShown && (a === "review-submit" ? sendable(now) : ["needs_you", "ready"].includes(now.status));
-  if (a === "review-submit" && asShown && startRun) startRun.sent.add(named);
+  // (with things to look at on it, asked first, as on its card)
+  const sends = a === "review-submit" && asShown && (!looksOf(now).length || confirm(sendQuestion(now)));
+  if (sends && startRun) startRun.sent.add(named);
   if (a === "review-applied" && asShown && startRun) startRun.marked.add(named);
-  if (a === "review-submit" && asShown) act(() => api(`/api/job/${named}/submit`, {}));
+  if (sends) act(() => api(`/api/job/${named}/submit`, {}));
   if (a === "review-applied" && asShown) act(() => api(`/api/job/${named}/applied`, {}));
   if ((a === "review-submit" || a === "review-applied") && !asShown) renderHeader();
   if (a === "start-fold") {
@@ -6718,7 +6767,7 @@ document.addEventListener("click", (e) => {
     (state.listings || []).filter((r) => String(r.job_id) === job).forEach((r) => selected.delete(r.url));
     act(() => api(`/api/job/${job}/unskip`, {}));
   } else if (jobAct === "submit") {
-    if (confirm("Submit this application now?")) {
+    if (confirm(sendQuestion(allRuns().find((r) => String(r.job_id) === job)))) {
       if (startRun) startRun.sent.add(Number(job));
       act(() => api(`/api/job/${job}/submit`, {}));
     }
@@ -6732,6 +6781,16 @@ document.addEventListener("click", (e) => {
     });
   } else if (jobAct) {
     if (jobAct === "applied" && startRun) startRun.marked.add(Number(job));  // (its card's I submitted it myself)
+    if (jobAct === "apply_again" || jobAct === "went_in") {  // (one of the two, once: a second press finds them off)
+      if (jobAct === "went_in" && !confirm("Did the employer tell you it has this application? The desk keeps it as applied and won't name it here again.")) return;
+      const both = [...t.closest("li").querySelectorAll("button")];
+      both.forEach((b) => { b.disabled = true; });
+      act(async () => {
+        try { await api(`/api/job/${job}/${jobAct}`, {}); } catch (er) { both.forEach((b) => { b.disabled = false; }); throw er; }
+        toast(jobAct === "went_in" ? "Kept as applied." : "Back in the queue. The desk fills it in and waits for your Submit.");
+      });
+      return;
+    }
     act(async () => {
       try { await api(`/api/job/${job}/${jobAct}`, {}); } catch (er) {
         // (Show in browser on a closed tab: said with the name of the button that opens it again on this card, in view)
@@ -6893,7 +6952,7 @@ document.addEventListener("change", (e) => {
     if ([...selected].some(selectable)) { selected.clear(); renderRows(); } else selectRecommended();
   }
   if (t.id === "auto" || t.id === "set-auto") {  // (Submit for me, the apply bar's or its twin in Settings: either asks)
-    if (t.checked && !confirm("Submit complete applications without asking you first? You can turn this off any time.")) { t.checked = false; return; }
+    if (t.checked && !confirm("Submit applications without asking you first? The desk sends one only when every required answer on it is your profile's or yours and nothing else on it needs a look. You can turn this off any time.")) { t.checked = false; return; }
     const on = t.checked, twin = $(t.id === "auto" ? "set-auto" : "auto");
     twin.checked = on;  // (both show it at once)
     if (t.id === "auto") act(() => api("/api/settings", {auto_submit: on}));

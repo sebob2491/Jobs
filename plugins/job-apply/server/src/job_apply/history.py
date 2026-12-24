@@ -7,10 +7,10 @@ many minutes it took (waits for the site and the inbox included), how it ended (
 pipeline.STOP_CODES), the desk's own words for why (cut short: short_reason), the steps it pressed through, how many
 times the desk's rounds took the person to the job and they pressed Resume for it, and Jobs at once, how many times
 the person pressed something for the job since the line before (touches) and the seconds of their attention those are
-reckoned at (active_seconds: Applier.touched), who did the pass ("person") and the job system's name. Answers, codes
-and passwords are kept out of it as far as the desk can tell: the reason has the run's answers, codes and secrets, the
-profile's words, email addresses, phone numbers, runs of digits and an address's tokens taken out, should a page's
-words it quotes show one.
+reckoned at (active_seconds: Applier.touched), who did the pass ("person"), the desk's version (since 0.4.82) and the
+job system's name. Answers, codes and passwords are kept out of it as far as the desk can tell: the reason has the
+run's answers, codes and secrets, the profile's words, email addresses, phone numbers, runs of digits and an address's
+tokens taken out, should a page's words it quotes show one.
 
 Lines are appended one at a time; past HISTORY_MAX lines the file is cut back to its last HISTORY_KEEP, whole or not at
 all (its lines counted once, then kept count of: _COUNTS). A line that won't read (cut short, changed by hand) is
@@ -43,7 +43,7 @@ REASON_CHARS = 200
 # submitted it", or the tracker saying so already, or the site saying it went in: sent, but not by the desk)
 OUTCOMES = ("ready", "submitted", "needs_you", "failed", "skipped", "stopped", "marked_applied")
 FIELDS = ("job_id", "company", "title", "host", "started", "ended", "minutes", "outcome", "need", "code", "reason",
-          "pages", "rounds", "resumes", "jobs_at_once", "touches", "active_seconds", "by", "system")
+          "pages", "rounds", "resumes", "jobs_at_once", "touches", "active_seconds", "by", "version", "system")
 HIDE_PREFIX = 40  # an answer too long to be quoted whole is also hidden by its start, this long
 
 _said: set[str] = set()  # (what went wrong with the file, said once in the log)
@@ -146,6 +146,15 @@ def append(entry: dict[str, Any]) -> bool:
         _COUNTS.pop(key, None)
         _once("cut back")
     return True
+
+
+def size() -> tuple[int, int]:
+    """The file's time of its last change and its length: other ones once a line was added (zeros without the file)."""
+    try:
+        at = history_path().stat()
+    except OSError:
+        return 0, 0
+    return at.st_mtime_ns, at.st_size
 
 
 def read() -> list[dict[str, Any]]:

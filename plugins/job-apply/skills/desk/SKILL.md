@@ -176,7 +176,14 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   conversation.
 - **Submit** sends one application. **Submit for me** (in the apply bar, and under Settings, Applying) sends every application that
   needs nothing, and stays off until the user turns it on. LinkedIn and Indeed are
-  always submitted by the user.
+  always submitted by the user. It sends one only when every required answer came from the profile or the user (or is
+  the desk's No to a sign-up) and hasn't changed since, their name is on it, and their resume where it asks for one, the
+  jobs, schools, dates and degrees its review page shows are the profile's, it agrees to nothing the desk never agrees
+  to, and the desk saw every page of it; any other, and one begun before the desk restarted, waits for the user's own
+  Submit, with what to look at listed on its card.
+- **May never have reached the employer** (a notice on Home, and `may_never_have_reached_them` in `list_jobs`): versions
+  before 0.4.81 could press a posting's own button and record it as sent. Each one named has **Apply again** and **It
+  went in**, both the user's to press: an email from the employer confirming the application means it went in.
 - **What went in** (a panel on each Ready card, and on a stopped job's card, closed until
   opened) lists what the desk put into that application: each question's answer by page
   (a long one cut short), the files put up by name, the notices, terms and attestations it
@@ -233,7 +240,7 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   `~/.job-apply/desk-queue.json` (each job's number and where it was: nothing the user typed or a page said). Once
   it's open again, the jobs it hadn't begun are back in the queue in their order, **paused** (one waiting for a
   tailored resume waits for it again): a notice at the top says how many, how many of them Submit for me will send once
-  they're filled (it applies only if it's still on), and how old the queue is past a week; nothing starts until the user
+  they're filled (only if it's still on, and nothing on them needs a look from the user), and how old the queue is past a week; nothing starts until the user
   presses **Carry on with the queue**. A job it had begun (under way, or waiting on the user) isn't queued again by itself, since
   the user may have sent it on the site: its card says the desk restarted before the application was finished, with
   **I submitted it myself**, **Carry on** (filled again from the start up to its review page, never sent) and **Skip

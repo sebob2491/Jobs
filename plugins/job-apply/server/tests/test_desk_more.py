@@ -267,18 +267,105 @@ def test_an_empty_id_box_says_leave_empty_to_skip(srv, job_apply_home, monkeypat
     assert "Example Questions" in title and "Your answers page" in title, title
 
 
-def test_submit_is_never_in_more_and_still_asks_first(srv, job_apply_home, monkeypatch):
+@pytest.mark.parametrize("looks, question", [
+    (0, "Submit this application now?"),
+    (1, "There is 1 thing to look at on this application. Submit it now anyway?"),
+    (2, "There are 2 things to look at on this application. Submit it now anyway?"),
+])
+def test_submit_is_never_in_more_and_still_asks_first(srv, job_apply_home, monkeypatch, looks, question):
+    """...and with things to look at on it, the question says how many first."""
     asked: list[str] = []
 
+    def edit(state):
+        ready = _run_of(state, "Example Ready")
+        ready["look_at"] = ready["look_at"][:looks]
+
     async def go():
-        async with _page(srv, monkeypatch, "state-ready.json", dialogs=asked) as (page, calls):
+        async with _page(srv, monkeypatch, "state-ready.json", dialogs=asked, edit=edit) as (page, calls):
             assert await page.locator('[role=menuitem][data-job-act=submit]').count() == 0
             await page.locator('.task:has(h3:has-text("Example Ready")) [data-job-act=submit]').first.click()
             await page.wait_for_timeout(300)
             return list(calls)
 
     calls = run(go())
-    assert asked == ["Submit this application now?"] and calls == [], (asked, calls)
+    assert asked == [question] and calls == [], (asked, calls)
+
+
+@pytest.mark.parametrize("looks, pill, over", [
+    (0, ["Ready to submit", "info"], None), (1, ["1 thing to look at", "warn"], "Look at this before you submit:"),
+    (2, ["2 things to look at", "warn"], "Look at these before you submit:")])
+def test_a_ready_card_says_how_many_things_there_are_to_look_at_and_lists_them(srv, job_apply_home, monkeypatch, looks,
+                                                                               pill, over):
+    """What the desk's look over an application found is on its card in Ready to submit: how many in the row, each one
+    in the body as a sentence, whether Submit for me is on or not. One with nothing is Ready to submit."""
+    found = []
+
+    def edit(state):
+        ready = _run_of(state, "Example Ready")
+        ready["look_at"] = ready["look_at"][:looks]
+        found.extend(ready["look_at"])
+
+    async def go():
+        async with _page(srv, monkeypatch, "state-ready.json", edit=edit) as (page, _):
+            return await page.locator('.task:has(h3:has-text("Example Ready"))').first.evaluate("""(t) => {
+              const pill = t.querySelector('h3 .pill'), list = t.querySelector('.looks');
+              return {pill: [pill.innerText, [...pill.classList].find((c) => c !== 'pill')],
+                over: list && list.previousElementSibling.innerText,
+                lines: [...t.querySelectorAll('.looks li')].map((l) => l.innerText)}; }""")
+
+    seen = run(go())
+    assert seen == {"pill": pill, "over": over, "lines": [f"{s[0].upper()}{s[1:]}." for s in found]}, seen
+
+
+def test_past_eight_things_to_look_at_the_rest_are_under_and_n_more(srv, job_apply_home, monkeypatch):
+    """Every one is on the card: the first eight at once, the rest a press away; the row and the question count them
+    all (the second review of the sending check: the ninth was never said anywhere)."""
+    asked: list[str] = []
+
+    def edit(state):
+        _run_of(state, "Example Ready")["look_at"] = [f"\u201cQuestion {n}\u201d showed \u201c12\u201d"
+                                                      for n in range(10)]
+
+    async def go():
+        async with _page(srv, monkeypatch, "state-ready.json", dialogs=asked, edit=edit) as (page, _):
+            card = page.locator('.task:has(h3:has-text("Example Ready"))').first
+            before = await card.locator(".looks li:visible").count()
+            await card.locator(".looks-more summary").click()
+            said = [await card.locator(".looks-more summary").inner_text(), await card.locator("h3 .pill").inner_text()]
+            lines = await card.locator(".looks li:visible").all_inner_texts()
+            await card.locator("[data-job-act=submit]").first.click()
+            await page.wait_for_timeout(200)
+            return before, said, lines
+
+    before, said, lines = run(go())
+    assert (before, said) == (8, ["And 2 more", "10 things to look at"]), (before, said)
+    assert len(lines) == 10 and "Question 9" in lines[-1], lines
+    assert asked == ["There are 10 things to look at on this application. Submit it now anyway?"], asked
+
+
+def test_every_row_of_a_job_with_things_to_look_at_says_how_many(srv, job_apply_home, monkeypatch):
+    """One with a CAPTCHA, or whose Submit is the person's on its own site (LinkedIn's, where the desk asks nothing),
+    says so in its row too, on Home and among the openings; one with nothing says what it always did."""
+    looks = ["it asks for a resume, and none went in", "your name isn't on any page of it"]
+
+    def edit(state):
+        for company in ("Example Captcha", "Example Own Submit"):
+            _run_of(state, company)["look_at"] = looks
+
+    async def go():
+        async with _page(srv, monkeypatch, "state-stops.json", edit=edit) as (page, _):
+            return await page.evaluate("""() => {
+              const home = Object.fromEntries([...document.querySelectorAll('.task[data-task] h3')].map((h) => [
+                h.querySelector('.small').innerText.replace('· ', '').trim(), h.querySelector('.pill').innerText]));
+              const rows = Object.fromEntries((state.listings || []).filter((r) => r.run).map(
+                (r) => [r.run.company, new DOMParser().parseFromString(statusPill(r), 'text/html').body.innerText]));
+              return {home, rows}; }""")
+
+    seen = run(go())
+    for where in seen.values():
+        assert where["Example Captcha"] == "CAPTCHA, 2 things to look at", seen
+        assert where["Example Own Submit"] == "Your Submit, 2 things to look at", seen
+        assert where["Example Not Sent"] != "" and "look at" not in where["Example Not Sent"], seen
 
 
 def _run_of(state: dict, company: str) -> dict:

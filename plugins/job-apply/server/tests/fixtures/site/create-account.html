@@ -8,11 +8,18 @@
   <label for="pw">Password*</label><input id="pw" type="password" required>
   <label for="pw2">Verify New Password*</label><input id="pw2" type="password" required>
   <label><input id="terms" type="checkbox" required> Yes, I have read and consent to the terms and conditions</label>
+  <span id="more"></span>
   <button type="submit">Create Account</button>
 </form>
 <div id="err" role="alert"></div>
 <script>
   window.created = 0;
+  // ?texts: a box for text messages the site ticked itself; ?then: the page the account leads to
+  const asked = new URLSearchParams(location.search);
+  if (asked.has('texts')) {
+    document.getElementById('more').innerHTML = '<input id="sms" type="checkbox" checked>'
+      + '<label for="sms">Text me about future openings</label>';
+  }
   document.getElementById('create').addEventListener('submit', (e) => {
     e.preventDefault();
     const pw = document.getElementById('pw').value;
@@ -22,7 +29,7 @@
     if (ok && location.search.includes('slow')) {
       window.created += 1;
       setTimeout(() => { location.href = 'signin-forgot.html?pw=' + encodeURIComponent(pw); }, 2500);
-    } else if (ok) { window.created += 1; location.href = 'step1.html'; }
+    } else if (ok) { window.created += 1; location.href = asked.get('then') || 'step1.html'; }
     else document.getElementById('err').textContent = 'Error: complete every field and accept the terms';
   });
 </script>

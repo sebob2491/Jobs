@@ -125,6 +125,12 @@ class TabsMixin:
         self._page = page
         return True
 
+    def stay_in(self, page: Page | None) -> bool:
+        """Act on this tab, and follow no tab the site opens by itself from now on (the last click no longer counts as
+        opening one): what's looked over there is what's pressed there. False if it has been closed (or crashed)."""
+        self._view.follow_until = 0.0
+        return self.use_tab(page)
+
     def lost(self, tab: Page) -> str:
         """Why nothing more can be done in a tab: "browser" (the browser it was in was closed, or
         crashed, and the tab with it), "closed", or "crashed" (Chrome's "Aw, Snap!": not even a

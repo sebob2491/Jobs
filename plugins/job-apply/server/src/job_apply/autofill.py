@@ -13,6 +13,7 @@ confidence is returned as `None` and left for Claude/the user.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -89,6 +90,17 @@ def norm(s: Any) -> str:
     s = str(s or "").lower().replace("&", " and ")
     s = re.sub(r"[^a-z0-9+ ]+", " ", s)
     return re.sub(r"\s+", " ", s).strip()
+
+
+_LETTERS = str.maketrans({"ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ı": "i", "ß": "ss",
+                          "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE"})
+
+
+def plain_letters(s: Any) -> str:
+    """Words with none of their letters' accents ("José Núñez" is "Jose Nunez"): how many sites show a name back.
+    (norm() drops an accented letter whole.)"""
+    parts = unicodedata.normalize("NFKD", str(s if s is not None else ""))
+    return "".join(c for c in parts if not unicodedata.combining(c)).translate(_LETTERS)
 
 
 # Each state's name as norm() writes it, to its code: _aliases and _place_parts ask it of every choice in a list, and
@@ -250,8 +262,13 @@ _DEGREE_KINDS = [
 
 def degree_kind(s: str) -> str | None:
     """A degree's kind (bs, ba, ms, mba ...) when its words name one; a bare "Bachelor's Degree" names none."""
+    return next(iter(_degree_kinds(s)), None)
+
+
+def _degree_kinds(s: str) -> list[str]:
+    """Each kind a degree's words name: a list's "Bachelor's (BA/BS)" names two."""
     n = norm(s)
-    return next((kind for kind, pattern in _DEGREE_KINDS if re.search(pattern, n)), None)
+    return [kind for kind, pattern in _DEGREE_KINDS if re.search(pattern, n)]
 
 
 def degree_key(s: str) -> str | None:
@@ -4268,14 +4285,53 @@ def parse_month_year(value: Any) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _date_value(field: dict, value: Any) -> str | None:
-    month, year = parse_month_year(value)
-    if not year:
-        return None
+# A whole date with its day, the month first ("03/01/2021") or in words ("March 1, 2021", "1 March 2021", "01-Mar-2021")
+_DAY_DATE = re.compile(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})")
+_NAMED_DATE = re.compile(r"(?:\d{1,2}(?:st|nd|rd|th)?[\s.-]+)?([a-z]{3,9})\.?,?[\s.-]+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?"
+                         r"(\d{4})")
+_MONTH_NAMES = ("january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+                "november", "december")
+
+
+def month_named(value: Any) -> int | None:
+    """The month a box for a month alone shows, as a number: by its name or the letters it begins with ("Mar",
+    "Sept"), its number ("3", "03"), or both ("03 - March"). None for anything else, or for two."""
+    words = re.findall(r"[a-z]+|\d+", str(value if value is not None else "").lower())
+    found = {int(w) if w.isdigit() and 1 <= int(w) <= 12 else next(
+        (n for n, name in enumerate(_MONTH_NAMES, 1) if len(w) >= 3 and name.startswith(w)), 0) for w in words}
+    return found.pop() if len(found) == 1 and 0 not in found else None
+
+
+def month_and_year(value: Any) -> tuple[int | None, int | None]:
+    """A date as the profile or a page writes it, its month (None where it gives none) and its year: each way
+    parse_month_year reads, and one with its day ("03/01/2021", "March 1, 2021", "1 Mar 2021"). (None, None) for
+    anything else."""
+    said = " ".join(str(value if value is not None else "").lower().split())
+    month, year = parse_month_year(said)
+    if year:
+        return (int(month), int(year)) if month and 1 <= int(month) <= 12 else (None, None if month else int(year))
+    if m := _DAY_DATE.fullmatch(said):  # (the day first only where the first can't be a month)
+        at = int(m[1]) if int(m[1]) <= 12 else int(m[2])
+        return (at, int(m[3])) if 1 <= at <= 12 else (None, None)
+    if (m := _NAMED_DATE.fullmatch(said)) and (named := month_named(m[1])):
+        return named, int(m[2])
+    return None, None
+
+
+def _date_part(field: dict) -> str:
+    """The part of a date a box takes ("month", "year", "day"), by its sublabel or its label; "" for the whole of it."""
     sub = norm(field.get("sublabel"))
     if not sub:  # "Start date year", "End date month"
         label = norm(clean_label(field.get("label") or ""))
         sub = "year" if re.search(r"\byear\b", label) else "month" if re.search(r"\bmonth\b", label) else ""
+    return sub
+
+
+def _date_value(field: dict, value: Any) -> str | None:
+    month, year = parse_month_year(value)
+    if not year:
+        return None
+    sub = _date_part(field)
     if sub == "month":
         return month
     if sub == "year":
@@ -4331,6 +4387,11 @@ def entry_dates(entry: dict) -> tuple[Any, Any]:
             start = start if start is not None else parts[0]
             end = end if end is not None else parts[1]
     return start, end
+
+
+def still_held(entry: dict) -> bool:
+    """Does the profile say this job is still held (or this school still attended)?"""
+    return is_present(entry_dates(entry)[1]) or entry.get("current") is True
 
 
 def _entry_name(entry: dict) -> str:
@@ -5891,6 +5952,234 @@ def _differs(f: dict, prof: Profile, job: dict | None, file_inputs: int, blocks:
         if choose_option(given, [said], exact_only=True) is not None:
             return None
     return ans
+
+
+def said_the_same(said: str, given: str) -> bool:
+    """Do two texts say the same answer, written another way: a number (a phone, a ZIP, a salary), a month and year, a
+    place or a street address?"""
+    if norm(plain_letters(said)) == norm(plain_letters(given)):
+        return True
+    if _same_day(said, given) or same_date(said, given) and any(_NO_DAY.fullmatch(s.strip()) for s in (said, given)):
+        return True
+    if _NUMBERISH.fullmatch(given.strip()) and _NUMBERISH.fullmatch(said.strip()):
+        return _same_number(said, given) or _same_number(_DIAL_PREFIX.sub("", said), _DIAL_PREFIX.sub("", given)) \
+            or _same_us_number(said, given)
+    # (a place where one of the two ends as a place does, in a state or the country: "Nights" is not "Nights, but never
+    # on Sundays")
+    last = norm(max(said, given, key=lambda s: s.count(",")).rpartition(",")[2])
+    place = last in _US_NAMES or last in _STATE_BY_NAME or last.upper() in US_STATES
+    return _same_address(said, given) or same_country(said, given) or place and _same_place(said, given)
+
+
+def same_date(said: Any, given: Any) -> bool:
+    """The same month and year, by what both give: "03/01/2021" is 2021-03, and "08/2016" is 2016."""
+    (month, year), (due_month, due_year) = month_and_year(said), month_and_year(given)
+    return year is not None and year == due_year and (month is None or due_month is None or month == due_month)
+
+
+# A month and a year, or a year alone
+_NO_DAY = re.compile(r"\d{4}(?:[-/.]\d{1,2})?|\d{1,2}[-/.]\d{4}|[a-z]{3,9}\.? \d{4}", re.I)
+
+
+def _same_day(said: Any, given: Any) -> bool:
+    """The same date, both written with the day ("01/04/2027" is 2027-01-04)."""
+    days = [_whole_date(v) for v in (said, given)]
+    return days[0] is not None and days[0] == days[1]
+
+
+def _whole_date(value: Any) -> tuple[int, int, int] | None:
+    """The year, month and day of a date written with them ("2027-01-04", "1/4/2027", "January 4, 2027"); None for
+    anything else."""
+    said = str(value if value is not None else "").strip()
+    month, year = month_and_year(said)
+    if month is None or year is None:
+        return None
+    rest = [int(n) for n in re.findall(r"\d+", said)]
+    rest.remove(year)
+    if not re.search(r"[a-z]", said, re.I):  # (the month a number too: the day first only where the first is no month)
+        rest = rest[rest[0] <= 12:][:1] if len(rest) == 2 else []
+    return (year, month, rest[0]) if len(rest) == 1 else None
+
+
+# The 1 of a US phone number, set apart from it or not ("+14805550123", "1 (480) 555-0123"): ten digits come after it,
+# and no area code begins with a 0 or a 1
+_US_CODE = re.compile(r"^\s*\+?\s*1[\s.()-]*(?=[2-9](?:[\s.()-]*\d){9}(?!\d))")
+
+
+def _same_us_number(said: str, given: str) -> bool:
+    return _same_number(_US_CODE.sub("", said), _US_CODE.sub("", given))
+
+
+def _same_full_name(said: str, prof: Profile) -> bool:
+    """Is this the person's full name: as it is, with the last name first ("Rivera, Sam"), or with a middle name or
+    initial between that the profile gives, or an initial where it gives none ("Sam J. Rivera")? Never with another
+    name in it: "Sam Jones Rivera" may be someone else's last name."""
+    last, comma, first = plain_letters(said).partition(",")
+    words = norm(f"{first} {last}" if comma else last).split()
+    own, middle, family = (norm(plain_letters(prof.get(f"personal.{k}_name"))).split()
+                           for k in ("first", "middle", "last"))
+    if not own or not family or len(words) < len(own) + len(family) or words[:len(own)] != own \
+            or words[-len(family):] != family:
+        return False
+    between = words[len(own):-len(family)]
+    if not between or between == middle:
+        return True
+    return between == [w[0] for w in middle] if middle else len(between) == 1 and len(between[0]) == 1
+
+
+def _same_degree(said: str, given: str) -> bool:
+    """The same degree, in the form's own words: its level ("Bachelor's Degree" for a Bachelor of Science), as far as it
+    went, and its kind where both name one. Never a diploma for a GED, nor a Bachelor of Arts for one of Science."""
+    a, b = norm(said), norm(given)
+    kinds, due = _degree_kinds(a), _degree_kinds(b)
+    if degree_key(a) is None and degree_key(b) is None:  # ("Some college (no degree)" and a list's "Some College")
+        return _partial_level(a) is not None and _partial_level(a) == _partial_level(b)
+    return degree_key(b) is not None and degree_key(a) == degree_key(b) and _partial_study(a) == _partial_study(b) \
+        and _same_schooling(b, a) and (not kinds or not due or bool(set(kinds) & set(due)))
+
+
+def _in_another_form(f: dict, rule: str, said: str, given: str, prof: Profile) -> bool:
+    """Is what a box shows the profile's answer (`given`, by this rule) as a site writes it by itself, from the person's
+    resume or their account there: a phone with its country's 1 run on, an employer with "Corporation" after its name,
+    a name with the last name first, a place with its country, a degree by its own name, a date with its month? (For the
+    look before sending alone: a draft's box that says one is typed again as the profile has it, by _differs.)"""
+    entry = _ENTRY_RULE.fullmatch(rule)
+    of = entry.group(3) if entry else rule
+    if _same_day(said, given):
+        return True
+    if of == "phone":
+        return _own_dial_code(prof) == "1" and _same_us_number(said, given)
+    if of in ("company", "employer", "school", "current_company"):
+        return _same_employer(said, given)
+    if of in ("full_name", "signature"):
+        return _same_full_name(said, prof)
+    if of == "degree":
+        return _same_degree(said, given)
+    if of == "current_location":  # (a list of countries takes the country alone: Axon's)
+        return _same_place(said, given) or f.get("kind") not in ("text", "textarea") \
+            and same_country(said, prof.get("personal.address.country") or given)
+    return of in ("grad_year", "expected_grad") and same_date(said, given)
+
+
+# A dial code and nothing more, or with its country's name: "+1", "US +1", "United States (+1)", "+1 United States"
+_ONLY_A_DIAL_CODE = re.compile(r"[^\d+()]*(?:\(\s*\+\s*\d{1,4}\s*\)|\+\s*\d{1,4})[^\d+()]*")
+
+
+def _own_dial_code(prof: Profile) -> str | None:
+    """The dial code of the profile's own number, in digits: the one it's written with ("+52 480-555-0123"), else the
+    one the profile gives beside it, +1 where it gives none. None for a number run together under a "+" that doesn't
+    begin with that code: which of its digits are the code isn't said."""
+    phone = str(prof.get("personal.phone") or "").strip()
+    given = re.sub(r"\D", "", str(prof.get("personal.phone_country_code", "+1"))) or "1"  # (YAML reads +1 as 1)
+    if not phone.startswith("+"):
+        return given
+    written = re.match(r"\+\s*(\d{1,4})(?!\d)", phone)
+    if written:
+        return written[1]
+    return given if re.sub(r"\D", "", phone).startswith(given) else None
+
+
+def _under_another_code(shown: str, prof: Profile) -> bool:
+    """Is this the profile's own number under another country's dial code ("+44 480 555 0123" for a US one)?"""
+    own, typed = _own_dial_code(prof), re.match(r"\s*\+\s*(\d{1,4})(?!\d)(.*)", shown)
+    if own is None or typed is None or typed[1] == own:
+        return False
+    digits = re.sub(r"\D", "", str(prof.get("personal.phone") or ""))
+    national = digits.removeprefix(own) if str(prof.get("personal.phone")).strip().startswith("+") else digits
+    return bool(national) and re.sub(r"\D", "", typed[2]) == national
+
+
+def _same_dial_code(shown: str, prof: Profile) -> bool | None:
+    """Is the dial code a phone's list shows, alone or with its country, the profile's own number's? None where the
+    list shows anything else, or the profile's number doesn't say its code. (Another country of the same code isn't
+    theirs: same_country.)"""
+    own = _own_dial_code(prof)
+    if own is None or not _ONLY_A_DIAL_CODE.fullmatch(shown.strip()):
+        return None
+    return same_country(shown, f"{canonical_country(prof.get('personal.address.country', ''))} (+{own})", dial=True)
+
+
+def still_to_come(month: int | None, year: int) -> bool:
+    """Is a month and year (the year alone where it gives no month) later than this one, or may it be?"""
+    today = date.today()
+    return (year, month or 13) > (today.year, today.month)
+
+
+def entry_date(f: dict, prof: Profile) -> tuple[bool | None, str] | None:
+    """For a From or To box in the numbered block of one of the profile's jobs or schools: does it show that entry's
+    date, in whatever form (month_and_year; a box for the month or the year alone, by that part), and what the
+    profile's is, in words. A month that only one side gives is no difference ("08/2016" for 2016). An end is never
+    that of a job still held (UKG read the resume's "Present" as this month), nor "Present" that of one that's over; a
+    school still attended may show when it is to end. Neither (None) for a day's box, and where either can't be read.
+    None for any other box."""
+    slot = _entry_slot(f, prof)
+    if slot is None or slot[3] not in ("start", "end") or not 0 < slot[1] <= len(slot[2]):
+        return None
+    entry, shown = slot[2][slot[1] - 1], f.get("value")
+    part = next((p for p in ("month", "year", "day") if re.search(rf"\b{p}\b", _date_part(f))), "")
+    said = (None, None) if part == "day" else (month_named(shown), None) if part == "month" else month_and_year(shown)
+    if slot[3] == "end" and still_held(entry):
+        if is_present(shown):
+            return True, "present"
+        to_come = slot[0] == "education_history" and (said[1] is None or still_to_come(said[0], said[1]))
+        return None if said == (None, None) or to_come else False, "present"
+    month, year = month_and_year(entry_dates(entry)[slot[3] == "end"])
+    if year is None:
+        return None, ""
+    due = {"month": _MONTH_NAMES[month - 1].capitalize() if month else "", "year": str(year), "day": ""}.get(
+        part, f"{month:02d}/{year}" if month else str(year))
+    if said == (None, None):
+        return False if slot[3] == "end" and is_present(shown) else None, due
+    return said[1] in (None, year) and (None in (said[0], month) or said[0] == month), due
+
+
+def shows_the_profiles(f: dict, prof: Profile, job: dict | None, file_inputs: int, blocks: set[str]) -> bool | None:
+    """Does a box that shows an answer show the profile's: True where it does, however it's written there (_differs's
+    tests: a number, a place, a date or an address written another way, the choice the answer picks), False where it
+    shows another, None where the profile says nothing of it, or where the two can't be compared (a remembered answer
+    given to other words, words of the person's own, a self-identification answered another way before). `blocks`: the
+    form's blocks that are the profile's entries' own (as _differs's)."""
+    shown = f.get("value")
+    held = [str(v) for v in shown] if isinstance(shown, (list, tuple)) else [str(shown if shown is not None else "")]
+    ans = resolve_field(f, prof, job, file_inputs)
+    if f.get("kind") in ("select", "listbox", "combobox") and len(held) == 1 \
+            and (code := _same_dial_code(held[0], prof)) is not None:
+        # (the number's country code, in a list of its own: Oracle's, labelled "Phone Number" as the number's box is;
+        # read as the box typed in is, whatever kind of list it is)
+        of = ans or resolve_field({**f, "kind": "combobox"}, prof, job, file_inputs)
+        if of is not None and of.rule in ("phone", "phone_code"):
+            return code
+    if str(f.get("section") or "") in blocks and (dated := entry_date(f, prof)) is not None and dated[0] is not None:
+        return dated[0]
+    if ans is None or ans.value in (None, "", SKIP):
+        return None
+    if _ENTRY_RULE.fullmatch(ans.rule) and str(f.get("section") or "") not in blocks:
+        return None
+    given = str(ans.value)
+    if len(held) == 1 and (norm(plain_letters(held[0])) == norm(plain_letters(given))
+                           or _in_another_form(f, ans.rule, held[0], given, prof)):
+        return True
+    if len(held) == 1 and ans.rule == "phone" and _under_another_code(held[0], prof):
+        return False
+    if len(held) == 1 and f.get("search") and re.fullmatch(r"degree|education_history\[\d+\]\.degree", ans.rule) \
+            and (level := degree_key(held[0])) and (own := degree_key(given)) and level != own:
+        return False  # (a degree of another level, in a list typed in to search it: the desk types none again there)
+    if is_eeo_rule(ans.rule) or is_how_heard(ans.rule, clean_label(f.get("label") or "")) \
+            or f.get("kind") not in _REFRESHED_KINDS or f.get("search") or f.get("multiple"):
+        # (never put right by the desk, or held with others: the profile's answer among what it shows, or nothing said)
+        return True if choose_option(given, held) is not None else None
+    if re.fullmatch(r"\+\s?\d{1,3}", held[0].strip()) and same_country(given, "United States"):
+        return re.sub(r"\D", "", held[0]) == "1"  # (its dial code alone: a phone's country list, Greenhouse's)
+    said = polarity(given)
+    if f.get("kind") not in ("text", "textarea") and norm(held[0]) in ("yes", "no") and said is not None:
+        return polarity(held[0]) == said  # (a bare yes, for "Yes, for any employer")
+    if _differs(f, prof, job, file_inputs, blocks) is not None:
+        return False
+    # what _differs leaves alone though it isn't the same: a remembered answer given to other words, words of their own
+    if str(ans.rule).startswith("answers[") and f.get("kind") in ("text", "textarea"):
+        return True if said is not None and polarity(held[0]) == said else None
+    return True if not str(ans.rule).startswith("answers[") or _saved_for(f, ans, prof) \
+        or choose_option(given, held) is not None else None
 
 
 _DOCUMENT_RULES = {"documents.resume": "resume", "documents.cover_letter": "cover_letter"}
