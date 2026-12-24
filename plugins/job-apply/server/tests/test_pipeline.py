@@ -15865,6 +15865,13 @@ def test_a_drafts_changes_are_kept_across_a_restart_and_forgotten_once_it_goes_i
     applier = Applier(srv)  # (the desk, restarted: the job's Run made afresh)
     applier.auto_submit = True
     applier.runs[job["id"]] = Run(job["id"], "Equipment Technician", "Example Fab", draft=True, draft_off=True)
+    drop = applier._drop_mark
+
+    async def slow(run):  # (a tab slow to answer as it goes in: they're forgotten before that, not after)
+        await drop(run)
+        await asyncio.sleep(0.5)
+
+    monkeypatch.setattr(applier, "_drop_mark", slow)
 
     async def go():
         applier.start()

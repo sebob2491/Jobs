@@ -43,8 +43,9 @@ def parses(real_yaml, monkeypatch) -> list[int]:
 def _as_before(path: Path, text: str) -> None:
     """`text` written over the file, its size and modified time as they were."""
     st = path.stat()
-    assert len(text.encode()) == st.st_size
-    path.write_bytes(text.encode())
+    body = text.replace("\n", os.linesep).encode()  # (as write_text wrote the one before: Windows' own line ends)
+    assert len(body) == st.st_size
+    path.write_bytes(body)
     os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
 
 

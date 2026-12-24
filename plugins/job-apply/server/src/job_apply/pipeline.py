@@ -8135,8 +8135,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                "submitted it myself\u201d here.", code="your_submit")
         if result.get("submitted") and result.get("confirmed"):
             run.status, run.need, run.reason, run.marked = "submitted", "", "Submitted.", False  # (the desk's own send)
-            await self._drop_mark(run)
             self._forget_draft_changes(run)  # (gone in: its draft's changes are no longer kept)
+            await self._drop_mark(run)
         elif result.get("submitted"):
             try:
                 still = bool(await srv.browser.find_submit())
