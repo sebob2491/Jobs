@@ -5762,6 +5762,22 @@ def same_country(a: Any, b: Any, dial: bool = False) -> bool:
     return names[0] == names[1] and (not codes[0] or not codes[1] or codes[0] == codes[1])
 
 
+_COMMON_KEPT: tuple[Any, list[dict[str, Any]]] | None = None
+
+
+def common_questions_now(prof: Profile) -> list[dict[str, Any]]:
+    """common_questions for `prof` (from Profile.load), kept until the profile, the answers or the bank change, or the
+    day does: the desk's page asks at every poll. Kept by what `prof` was made from, so a file saved since it was read
+    is seen next time."""
+    global _COMMON_KEPT
+    if prof.made_from is None:  # (not read from the person's files: nothing to keep it by)
+        return common_questions(prof)
+    key = (prof.made_from, date.today())
+    if _COMMON_KEPT is None or _COMMON_KEPT[0] != key:
+        _COMMON_KEPT = (key, common_questions(prof))
+    return [{k: list(v) if isinstance(v, list) else v for k, v in q.items()} for q in _COMMON_KEPT[1]]
+
+
 def common_questions(prof: Profile) -> list[dict[str, Any]]:
     """The common questions (data/question_bank.yaml) the person is asked, on the desk's card and in setup: each with
     their answer where they gave one, and not one their profile answers already (asked in its example's words), unless

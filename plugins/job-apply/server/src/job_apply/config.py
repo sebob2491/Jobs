@@ -15,9 +15,10 @@ import re
 import time
 import shutil
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
@@ -36,6 +37,52 @@ def _plugin_root(env: str | None) -> Path:
     if env and "${" not in env:
         return Path(env)
     return PACKAGE_DIR.parents[2]
+
+
+# PyYAML's C reader where it has one (its wheels do, Windows' too): 7 to 13 times faster than its Python one, which
+# the desk spent most of each poll in (Dec 23)
+_YAML_LOADER: Any = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def read_yaml(source: Any) -> Any:
+    """`yaml.safe_load` with the C reader where there is one, for the files that ship with the desk (and its list
+    updates). Never for the person's own, which `yaml.safe_load` reads: the C one takes texts the Python one refuses (a
+    tab after a colon, a "?" in a `{...}` entry), and the desk's editors of those files use the Python one, so such a
+    file read but couldn't be edited, and the next save lost its comments. What the C one refuses is read again with
+    the Python one: the two differ at times on the line a typo is on, and on half a character pair the C one raises an
+    error of another kind."""
+    try:
+        return yaml.load(source, Loader=_YAML_LOADER)
+    except (yaml.YAMLError, UnicodeError):
+        if hasattr(source, "seek"):  # (a stream is read again from its start)
+            source.seek(0)
+        return yaml.load(source, Loader=yaml.SafeLoader)
+
+
+_T = TypeVar("_T")
+# What was read from a file, by (what, its path): (the file as it was, the answer)
+_READ: dict[tuple[str, str], tuple[Any, Any]] = {}
+
+
+def _read_once(what: str, path: Path, read: Callable[[], _T], by_bytes: bool = False) -> _T:
+    """`read`'s answer, kept until the file changes: its modified time, size and number, or, for a file the person
+    edits (`by_bytes`), its bytes, since a hand edit can leave the size and the time alike. A read that raises is never
+    kept, nor one of a file that can't be looked at. The answer is the one kept: a caller that hands it on copies it."""
+    state: Any
+    try:
+        if by_bytes:
+            state = path.read_bytes()
+        else:
+            st = path.stat()
+            state = (st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        return read()
+    kept = _READ.get((what, str(path)))
+    if kept is not None and kept[0] == state:
+        return kept[1]
+    out = read()
+    _READ[(what, str(path))] = (state, out)  # (looked at before the read: a change in between is read next time)
+    return out
 
 
 PLUGIN_ROOT = _plugin_root(os.environ.get("CLAUDE_PLUGIN_ROOT"))
@@ -576,12 +623,25 @@ def _bytes(path: Path) -> bytes | None:
         return None
 
 
+def file_key(path: Path) -> tuple[str, int, int, int] | tuple[str]:
+    """A file as a cache is keyed by it, without reading it: its path, modified time, size and number."""
+    try:
+        st = path.stat()
+    except OSError:
+        return (str(path),)
+    return str(path), st.st_mtime_ns, st.st_size, st.st_ino
+
+
 class Profile:
     """Thin wrapper over the profile YAML with dotted-path lookup."""
 
     def __init__(self, data: dict[str, Any] | None, path: Path | None = None):
         self.data = data or {}
         self.path = path
+        # what load() made this from: profile.yaml's, answers.yaml's and the question bank's bytes, looked at before
+        # they were read. What is kept of anything made from this profile goes by it, never by a later look at the
+        # files, which may have changed since. None for one not read from the person's own files.
+        self.made_from: tuple[Any, ...] | None = None
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Profile":
@@ -592,7 +652,9 @@ class Profile:
                if own else None)
         loaded = _LOADED
         if key is not None and loaded is not None and loaded[0] == key:
-            return cls(copy.deepcopy(loaded[1]), path)
+            kept = cls(copy.deepcopy(loaded[1]), path)
+            kept.made_from = key
+            return kept
         data: dict[str, Any] = {}
         if path.exists():
             try:
@@ -616,7 +678,9 @@ class Profile:
                 _current_bank_patterns(saved)
                 data["answers"] = saved + list(data.get("answers") or [])
             _LOADED = (key, copy.deepcopy(data))  # (a copy each way: no caller's change reaches the next)
-        return cls(data, path)
+        made = cls(data, path)
+        made.made_from = key
+        return made
 
     def get(self, dotted: str, default: Any = None) -> Any:
         cur: Any = self.data
@@ -1200,6 +1264,11 @@ def _answers_file() -> dict[str, Any]:
     path = answers_path()
     if not path.exists():
         return {}
+    # (a copy: what is kept must not change with what a caller does to what it got)
+    return copy.deepcopy(_read_once("answers", path, lambda: _parse_answers(path), by_bytes=True))
+
+
+def _parse_answers(path: Path) -> dict[str, Any]:
     try:
         with path.open(encoding="utf-8") as f:
             data = yaml.safe_load(f)
@@ -1706,15 +1775,19 @@ def handled_employers() -> set[str]:
     """The employers where the desk goes all the way (data/desk_handled.yaml, or the list-updates pack's newer one: in
     the live check, a test applicant reached the review page there), by name in lower case. A file that can't be read
     names none."""
+    path = data_file("desk_handled.yaml")
+
+    def read() -> frozenset[str]:
+        with path.open(encoding="utf-8") as f:
+            names = (read_yaml(f) or {}).get("employers") or []
+        return frozenset(str(n).strip().casefold() for n in names if n)
+
     try:
-        with data_file("desk_handled.yaml").open(encoding="utf-8") as f:
-            names = (yaml.safe_load(f) or {}).get("employers") or []
+        return set(_read_once("handled", path, read))
     except (OSError, yaml.YAMLError, AttributeError):
         return set()
-    return {str(n).strip().casefold() for n in names if n}
 
 
-_kinds_cache: dict[tuple[str, int, int], list[dict[str, Any]]] = {}
 _KIND_ID = re.compile(r"[a-z_]+")
 
 
@@ -1722,13 +1795,11 @@ def starter_titles() -> list[str]:
     """The kinds of hourly work's titles that ask for little: every kind's, in the file's order, each once, but the
     file's `needs_more` (a licence or card, a certificate, experience, or driving). Never raises."""
     try:
-        with JOB_KINDS.open(encoding="utf-8") as f:
-            more = (yaml.safe_load(f) or {}).get("needs_more") or []
-    except (OSError, ValueError, AttributeError):
-        more = []
-    left = {t.strip().casefold() for t in (more if isinstance(more, list) else []) if isinstance(t, str)}
+        kinds, left = _kinds_file()
+    except (OSError, ValueError, yaml.YAMLError, AttributeError, TypeError):
+        return []
     out: dict[str, str] = {}
-    for kind in job_kinds():
+    for kind in kinds:
         for title in kind["titles"]:
             if title.casefold() not in left:
                 out.setdefault(title.casefold(), title)
@@ -1743,41 +1814,49 @@ def job_kinds() -> list[dict[str, Any]]:
     under `also` isn't text for one of the kind's titles is left out. A file that can't be read names none. Never
     raises, and hands out copies."""
     try:
-        stat = JOB_KINDS.stat()
-        key = (str(JOB_KINDS), stat.st_mtime_ns, stat.st_size)
-        kinds = _kinds_cache.get(key)
-        if kinds is None:
-            with JOB_KINDS.open(encoding="utf-8") as f:
-                entries = (yaml.safe_load(f) or {}).get("kinds") or []
-            kinds = []
-            for e in entries if isinstance(entries, list) else []:
-                if not isinstance(e, dict):
-                    continue
-                kid, label, titles = e.get("id"), e.get("label"), e.get("titles")
-                if not (isinstance(kid, str) and _KIND_ID.fullmatch(kid) and isinstance(label, str) and label.strip()
-                        and isinstance(titles, list) and titles
-                        and all(isinstance(t, str) and t.strip() for t in titles)):
-                    continue
-                if any(k["id"] == kid for k in kinds):
-                    continue
-                written: dict[str, str] = {}  # (each title once, as it's first written)
-                for t in titles:
-                    written.setdefault(t.strip().casefold(), t.strip())
-                also: dict[str, list[str]] = {}
-                given = e.get("also")
-                for of, ways in (given.items() if isinstance(given, dict) else ()):
-                    title = written.get(of.strip().casefold()) if isinstance(of, str) else None
-                    ways = [w.strip() for w in ([ways] if isinstance(ways, str) else ways if isinstance(ways, list)
-                                                else []) if isinstance(w, str) and w.strip()]
-                    if title:
-                        also.setdefault(title, []).extend(w for w in ways if w not in also.get(title, []))
-                kinds.append({"id": kid, "label": label.strip(), "titles": list(written.values()),
-                              "also": {t: w for t, w in also.items() if w}})
-            _kinds_cache.clear()
-            _kinds_cache[key] = kinds
-        return [{**k, "titles": list(k["titles"]), "also": {t: list(w) for t, w in k["also"].items()}} for k in kinds]
+        kinds = _kinds_file()[0]
     except (OSError, ValueError, yaml.YAMLError, AttributeError, TypeError):
         return []
+    return [{**k, "titles": list(k["titles"]), "also": {t: list(w) for t, w in k["also"].items()}} for k in kinds]
+
+
+def _kinds_file() -> tuple[list[dict[str, Any]], frozenset[str]]:
+    """data/job_kinds.yaml as job_kinds() and starter_titles() use it (its kinds, and the titles in its `needs_more`,
+    casefolded), read once for both."""
+    return _read_once("kinds", JOB_KINDS, _parse_kinds)
+
+
+def _parse_kinds() -> tuple[list[dict[str, Any]], frozenset[str]]:
+    with JOB_KINDS.open(encoding="utf-8") as f:
+        data = read_yaml(f) or {}
+    more = data.get("needs_more") or []
+    left = frozenset(t.strip().casefold() for t in (more if isinstance(more, list) else []) if isinstance(t, str))
+    entries = data.get("kinds") or []
+    kinds: list[dict[str, Any]] = []
+    for e in entries if isinstance(entries, list) else []:
+        if not isinstance(e, dict):
+            continue
+        kid, label, titles = e.get("id"), e.get("label"), e.get("titles")
+        if not (isinstance(kid, str) and _KIND_ID.fullmatch(kid) and isinstance(label, str) and label.strip()
+                and isinstance(titles, list) and titles
+                and all(isinstance(t, str) and t.strip() for t in titles)):
+            continue
+        if any(k["id"] == kid for k in kinds):
+            continue
+        written: dict[str, str] = {}  # (each title once, as it's first written)
+        for t in titles:
+            written.setdefault(t.strip().casefold(), t.strip())
+        also: dict[str, list[str]] = {}
+        given = e.get("also")
+        for of, ways in (given.items() if isinstance(given, dict) else ()):
+            title = written.get(of.strip().casefold()) if isinstance(of, str) else None
+            ways = [w.strip() for w in ([ways] if isinstance(ways, str) else ways if isinstance(ways, list)
+                                        else []) if isinstance(w, str) and w.strip()]
+            if title:
+                also.setdefault(title, []).extend(w for w in ways if w not in also.get(title, []))
+        kinds.append({"id": kid, "label": label.strip(), "titles": list(written.values()),
+                      "also": {t: w for t, w in also.items() if w}})
+    return kinds, left
 
 
 def desk_setup() -> dict[str, Any]:
@@ -1828,12 +1907,17 @@ def kind_titles(prof: Profile) -> list[str]:
 
 def _bank_entries() -> list[dict[str, Any]]:
     """data/question_bank.yaml's entries that can be used: an id, a question to ask, a pattern that compiles.
-    A bank that can't be read is no bank: the desk goes on without it."""
+    A bank that can't be read is no bank: the desk goes on without it. Each entry and its lists are the caller's own."""
     try:
-        with QUESTION_BANK.open(encoding="utf-8") as f:
-            entries = (yaml.safe_load(f) or {}).get("questions") or []
+        entries = _read_once("bank", QUESTION_BANK, _parse_bank)
     except (OSError, yaml.YAMLError, AttributeError):
         return []
+    return [{k: list(v) if isinstance(v, list) else v for k, v in e.items()} for e in entries]
+
+
+def _parse_bank() -> list[dict[str, Any]]:
+    with QUESTION_BANK.open(encoding="utf-8") as f:
+        entries = (read_yaml(f) or {}).get("questions") or []
     out = []
     for e in entries:
         if not isinstance(e, dict) or not e.get("id") or not e.get("match") or not e.get("ask"):

@@ -5988,16 +5988,33 @@ function refresh() {
 // that hasn't answered UPDATE_LONG seconds on says how to open it
 let updateDown = false, updateDownAt = 0;
 const UPDATE_LONG = 180;
+// Each opening's own run put on its row, and New off once it has one (the desk's state() does the same): the rows come
+// without them, and are kept from one refresh to the next
+function joinRuns(rows, runs) {
+  for (const r of rows) {
+    if (r.unrun === undefined) r.unrun = r.new;
+    r.run = r.job_id == null ? null : runs[r.job_id] || null;
+    r.new = r.unrun && !r.run;
+  }
+}
 async function load(at = changes) {
   try {
     // (the first look told before the first state, whose New marks go from it; then now and then while in front)
     if (!seenSent) await sawOpenings();
     else if (document.visibilityState === "visible" && document.hasFocus()) sawOpenings(SEEN_STAYING);
-    const fresh = await api("/api/state");
+    // (what the desk need not send again: the openings, and, where nothing changed the page's own copy since it came,
+    // the whole of it)
+    const have = (state && state.listings_rev) || "", rev = (have && state.at === at && state.rev) || "";
+    let fresh = await api(`/api/state?have=${have}&rev=${rev}`);
     if (updateDown) { location.reload(); return; }  // (back: the page as the desk now serves it)
     if (at !== changes) return;  // (a change made on the page since it was asked: the next refresh asks again)
-    state = fresh;
-    render();
+    if (!fresh.same) {  // ("same": nothing the desk has is newer than what the page holds)
+      if (!fresh.listings) fresh.listings = state.listings;
+      if (fresh.runs) joinRuns(fresh.listings, fresh.runs);
+      state = fresh;
+    }
+    state.at = at;
+    render();  // (every time: it puts back a switch the desk refused, and the words that go by the clock)
     const sr = state.search;
     const now = Date.now() / 1000;
     if (state.settings.auto_search && !state.paused && sr.status !== "running"

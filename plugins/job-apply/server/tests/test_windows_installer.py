@@ -166,9 +166,9 @@ def test_it_carries_the_plugin_without_its_tests_or_caches_and_uv_beside_it(iss)
 
 def test_the_shortcuts_and_the_finish_page_open_the_desk_with_no_console_window(iss):
     """uvw is uv without a console window; job-apply-desk serves the desk and opens its page (a second start, the desk
-    already running, opens that one: desk.running_desk)."""
+    already running, opens that one: desk_open.running_desk)."""
     pyproject = (PLUGIN / "server" / "pyproject.toml").read_text(encoding="utf-8")
-    assert re.search(r'^job-apply-desk = "job_apply\.desk:main"$', pyproject, re.M)
+    assert re.search(r'^job-apply-desk = "job_apply\.desk_open:main"$', pyproject, re.M)
     launches = [*iss["Icons"], *[e for e in iss["Run"] if "postinstall" in e.get("Flags", "")]]
     assert len(launches) == 3
     for e in launches:

@@ -431,7 +431,7 @@ class _Reference:
 
     def _read(self, path: Path) -> Any:
         try:
-            return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+            return config.read_yaml(path.read_text(encoding="utf-8")) or {}
         except (OSError, yaml.YAMLError) as e:
             raise PackRefused("the installed data can't be read") from e
 

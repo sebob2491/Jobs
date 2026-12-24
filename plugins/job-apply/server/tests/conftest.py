@@ -1,10 +1,13 @@
 import asyncio
 import contextlib
+import copy
 import inspect
+import io
 import os
 import subprocess
 import sys
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -16,44 +19,56 @@ import pytest
 import yaml
 from playwright.async_api import Browser, async_playwright
 
+from job_apply import config
+
 FIXTURES = Path(__file__).parent / "fixtures"
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
 
-# ---------------------------------------------------------------- yaml.safe_load, once a text
-# PyYAML's pure-Python safe_load takes about 60 ms for one of the shipped employer lists, and the desk reads them all
-# again on each call that needs them (search.every_employer, pipeline._employer_mail_domains, datapack's installed
-# reference): the datapack tests' mail-sender checks made 3,900 such readings, 240 of their 250 s (Dec 14). In tests
-# a text is parsed once: a reading of the same text (or bytes) again is a deep copy of the first one's result, which is
-# what parsing it again returns (safe_load is a pure function of the text), so a caller that changes what it got never
-# changes another's. Text that fails to parse fails every time, as before (nothing is kept for it), and a stream is read
-# and parsed under its own name. Only yaml.safe_load: the data pack's own strict loader (datapack._Strict, through
-# yaml.load) parses every pack file each time, as it does for a person.
+# ---------------------------------------------------------------- yaml.safe_load and config.read_yaml, once a text
+# The desk reads the shipped employer lists again on calls that need them (search.every_employer,
+# pipeline._employer_mail_domains, datapack's installed reference): the datapack tests' mail-sender checks made 3,900
+# such readings, 240 of their 250 s with PyYAML's Python reader (Dec 14). In tests a text is parsed once: a reading of
+# the same text (or bytes) again is a deep copy of the first one's result, which is what parsing it again returns (both
+# are pure functions of the text), so a caller that changes what it got never changes another's. Text that fails to
+# parse fails every time, as before (nothing is kept for it), and a stream is read and parsed under its own name. Only
+# these two: the data pack's own strict loader (datapack._Strict, through yaml.load) parses every pack file each time,
+# as it does for a person. A test that counts what the desk parses asks for `real_yaml`.
 _safe_load = yaml.safe_load
-_parsed: dict[tuple[type, str | bytes], Any] = {}
+_read_yaml = config.read_yaml
+_parsed: dict[tuple[Any, ...], Any] = {}
 
 
-def _safe_load_once(stream: Any) -> Any:
-    import copy
-    import io
+def _once(real: Callable[[Any], Any]) -> Callable[[Any], Any]:
+    def load(stream: Any) -> Any:
+        if isinstance(stream, (str, bytes)):
+            text, again = stream, stream
+        elif hasattr(stream, "read"):
+            text = stream.read()
+            again = io.StringIO(text) if isinstance(text, str) else io.BytesIO(text)
+            again.name = getattr(stream, "name", "<file>")  # (as yaml's marks name a stream)
+        else:
+            return real(stream)
+        key = (real, type(text), text)
+        if key not in _parsed:
+            if len(_parsed) > 512:
+                _parsed.clear()
+            _parsed[key] = real(again)
+        return copy.deepcopy(_parsed[key])
 
-    if isinstance(stream, (str, bytes)):
-        text, again = stream, stream
-    elif hasattr(stream, "read"):
-        text = stream.read()
-        again = io.StringIO(text) if isinstance(text, str) else io.BytesIO(text)
-        again.name = getattr(stream, "name", "<file>")  # (as yaml's marks name a stream)
-    else:
-        return _safe_load(stream)
-    key = (type(text), text)
-    if key not in _parsed:
-        if len(_parsed) > 512:
-            _parsed.clear()
-        _parsed[key] = _safe_load(again)
-    return copy.deepcopy(_parsed[key])
+    return load
 
 
-yaml.safe_load = _safe_load_once
+yaml.safe_load = _once(_safe_load)
+config.read_yaml = _once(_read_yaml)
+
+
+@pytest.fixture
+def real_yaml(monkeypatch):
+    """The readers as they are for a person: every reading parses."""
+    monkeypatch.setattr(yaml, "safe_load", _safe_load)
+    monkeypatch.setattr(config, "read_yaml", _read_yaml)
+
 
 PROFILE = {
     "personal": {

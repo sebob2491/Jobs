@@ -296,6 +296,7 @@ def standing(job: dict[str, Any], heard: dict[str, Any] | None, follow_up_days: 
             "emails": heard["emails"] if heard else 0, "follow_up_due": due, "group": group}
 
 
+@functools.lru_cache(maxsize=8192)
 def normalize_url(url: str) -> str:
     """One address per posting, so the same one isn't saved twice (and applied to twice):
     tracking params, the host's case, Workday's language segment ("/en-US/") and
@@ -820,6 +821,12 @@ class Tracker:
         return (self.conn.execute("SELECT * FROM jobs WHERE url = ?", (url,)).fetchone()
                 or self.conn.execute("SELECT jobs.* FROM aliases JOIN jobs ON jobs.id = aliases.job_id "
                                      "WHERE aliases.url = ?", (url,)).fetchone())
+
+    @_locked
+    def stamp(self) -> tuple[int, int]:
+        """Changes whenever the jobs may have: by a write on this connection (total_changes), or by another's commit
+        (data_version). What the desk keeps its openings' rows by."""
+        return self.conn.total_changes, self.conn.execute("PRAGMA data_version").fetchone()[0]
 
     @_locked
     def close(self) -> None:

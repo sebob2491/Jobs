@@ -92,7 +92,7 @@ def _stamp() -> tuple[str, int]:
 @lru_cache(maxsize=4)
 def _known(path: str, stamp: int) -> dict[str, tuple[Place, ...]]:
     try:
-        data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+        data = config.read_yaml(Path(path).read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError):
         return {}
     out: dict[str, list[Place]] = {}
