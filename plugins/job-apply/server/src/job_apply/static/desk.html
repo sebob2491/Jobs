@@ -5997,6 +5997,16 @@ function joinRuns(rows, runs) {
     r.new = r.unrun && !r.run;
   }
 }
+// The last button pressed before the desk's first answer was in, pressed again once the page is drawn: only where it
+// still shows and says what it said when it was pressed, and not long after
+const EARLY_LONG = 20;
+let early = null;
+function pressEarly() {
+  const {button, said, act: was, at} = early;
+  early = null;
+  if (button.isConnected && button.offsetParent && !button.disabled && button.textContent === said
+      && button.dataset.act === was && Date.now() - at < EARLY_LONG * 1000) button.click();
+}
 async function load(at = changes) {
   try {
     // (the first look told before the first state, whose New marks go from it; then now and then while in front)
@@ -6015,6 +6025,7 @@ async function load(at = changes) {
     }
     state.at = at;
     render();  // (every time: it puts back a switch the desk refused, and the words that go by the clock)
+    if (early) pressEarly();
     const sr = state.search;
     const now = Date.now() / 1000;
     if (state.settings.auto_search && !state.paused && sr.status !== "running"
@@ -6537,7 +6548,10 @@ document.addEventListener("click", (e) => {
     return;
   }
   const a = t.dataset.act, job = t.dataset.job, jobAct = t.dataset.jobAct;
-  if (!state && (a || jobAct || t.dataset.atOnce)) return;  // the page hasn't loaded yet
+  if (!state && (a || jobAct || t.dataset.atOnce)) {  // the page hasn't loaded yet: done once it has (pressEarly)
+    early = {button: t, said: t.textContent, act: a, at: Date.now()};
+    return;
+  }
   const seg = t.closest(".seg[data-setting]");
   if (seg) {  // a choice of a profile setting's (Cookie banners, Open the desk in, the browser): saved at once
     if (!state || t.getAttribute("aria-pressed") === "true") return;

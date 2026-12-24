@@ -1337,7 +1337,7 @@ def test_the_desk_page_says_a_newer_version_is_out(srv, monkeypatch):
                 page = await browser.new_page()
                 await page.goto(desk.url)
                 await page.wait_for_function("() => document.querySelector('#notices') !== null")
-                await page.wait_for_timeout(1500)
+                await page.wait_for_function("() => state !== null")  # (the desk's first answer, drawn as it comes)
                 text = await page.inner_text("#notices")
                 await browser.close()
                 return text

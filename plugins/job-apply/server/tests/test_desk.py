@@ -5335,6 +5335,48 @@ def test_the_desk_page_shows_each_log_lines_time_and_this_week(srv, job_apply_ho
     assert "at its review page (3.5 min)" in week and "a job took 3.5 minutes" in week, week
 
 
+@pytest.mark.parametrize("changed", [False, True])
+def test_a_press_before_the_desks_first_answer_is_done_once_it_comes(srv, changed):
+    """The page's buttons show before the desk's first answer (a busy computer), and a press on one was dropped without
+    a word. The last one is held and done once the page is drawn, never on a button that says something else by then."""
+    desk = Desk(srv)
+    desk.applier.start = lambda: None
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                come = asyncio.Event()
+
+                async def held(route):
+                    await come.wait()
+                    await route.continue_()
+
+                await page.route("**/api/state*", held)
+                await page.goto(desk.url)
+                await page.click("#week-btn")
+                before = await page.evaluate("() => [state === null, $('week').open]")
+                if changed:
+                    await page.evaluate("() => { $('week-btn').textContent = 'Something else'; }")
+                come.set()
+                await page.wait_for_function("() => state !== null")
+                if not changed:
+                    await page.wait_for_function("() => $('week').open")
+                await page.wait_for_timeout(500)
+                after = await page.evaluate("() => $('week').open")
+                await page.evaluate("() => $('week').close()")
+                await page.evaluate("() => refresh()")  # (once, not at each refresh)
+                await page.wait_for_timeout(500)
+                again = await page.evaluate("() => $('week').open")
+                await browser.close()
+                return before, after, again
+        finally:
+            await desk.stop()
+
+    assert run(go()) == ([True, False], not changed, False)
+
+
 def test_this_week_says_untouched_sends_the_persons_time_and_bot_checks(srv, job_apply_home):
     """Package 0: This week's three baseline lines, each only when its numbers exist: how many sent jobs the person
     never touched, their time and presses, and the jobs that met a bot check with the employers."""
