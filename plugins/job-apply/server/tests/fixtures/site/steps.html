@@ -74,6 +74,10 @@ function over(kind) {
     e.preventDefault(); localStorage.setItem('agreed', kind); d.remove(); if (kind === 'sure') at('f').requestSubmit();
   };
 }
+function saysMore() {  // (a sentence the site's script writes on its review page late)
+  if (!at('more')) app.insertAdjacentHTML('beforeend',
+    '<p id="more">By submitting, you agree to receive text messages about future openings.</p>');
+}
 function show(n) {
   const [title, html, way] = plan[n], last = n === plan.length - 1;
   document.title = title;
@@ -94,9 +98,6 @@ function show(n) {
     at('files').innerHTML = (other ? `<p>Resume: ${other}</p>` : '<p>resume.pdf</p>') + '<button type="button">Remove</button>';
   });
   if (at('em')) at('em').addEventListener('change', () => setTimeout(invite, 50));
-  if (last && q.has('late')) setTimeout(() => {
-    app.insertAdjacentHTML('beforeend', `<p>By submitting, you agree to receive text messages about future openings.</p>`);
-  }, Number(q.get('late')));
   if (last && q.has('over')) { over(q.get('over')); at('f').querySelector('button').disabled = q.has('grey'); }
   if (at('weld') && q.get('plan') === 'greyed') {
     const b = at('f').querySelector('button');

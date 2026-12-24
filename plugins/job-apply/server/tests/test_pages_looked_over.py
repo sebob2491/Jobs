@@ -87,7 +87,6 @@ async def types(applier, r, **boxes):
     ("begun", [answers], "no page the desk went through asked for it"),
     ("letter", [], "\u201ctaylor-cover-letter.pdf\u201d"),
     ("words&over=number&grey", [], "a window with a Submit of its own is open"),
-    ("words&late=900", [], "agree to receive text messages"),
     ("folded", [answers], "\u201cI agree to receive text messages"),
     ("open", [answers], "\u201cI agree to receive text messages"),
     ("reused", [], "Do you agree to receive text messages about future openings"),
@@ -181,6 +180,21 @@ def test_one_begun_before_the_desk_started_is_known_by_the_tracker(srv):
     assert [begun_before(srv, r) for r in runs] == [False, True, False]
     srv.tracker().update(new["id"], status="in_progress", note="opened application")
     assert not begun_before(srv, runs[0])  # (its own pass began it)
+
+
+def test_words_the_site_adds_as_its_about_to_be_pressed_hold_it(srv, monkeypatch):
+    """Written by its script after the last look and before the press: read again right at the press, and held."""
+    press = srv.browser.press_submit
+
+    async def later(element_id, **kwargs):
+        tab = await srv.browser.page()
+        await tab.evaluate("saysMore()")
+        return await press(element_id, **kwargs)
+
+    monkeypatch.setattr(srv.browser, "press_submit", later)
+    r, sent = goes_through(srv, "words")
+    assert r.status == "ready" and sent is None, (r.reason, r.log)
+    assert "agree to receive text messages" in " ".join(r.look_at), r.look_at
 
 
 def test_an_application_the_site_goes_on_from_by_itself_may_have_pages_before_it(srv):
