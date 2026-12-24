@@ -6,12 +6,15 @@ from __future__ import annotations
 
 import asyncio
 import re
+from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from . import config
 from .autofill import (SIGN_UP_DECLINED, classes_only, clean_label, degree_kinds_listed, degree_not_listed, entry_of,
-                       is_empty_value, no_choice_for_no_degree, norm, site_default, typed_id, unset_choice)
+                       held_job_of, is_empty_value, no_choice_for_no_degree, norm, parse_month_year, site_default,
+                       typed_id, unset_choice)
 from .browser import final_text
+from .browser_blocks import card_dates, shows_end
 
 if TYPE_CHECKING:
     from .pipeline import Run
@@ -259,6 +262,47 @@ class FillingMixin:
         self._said_uploads(run, result)
         self._said_declined(run, result)
         return result
+
+    async def _end_held_jobs(self, run: Run, data: dict[str, Any]) -> bool:
+        """A job the person still holds, ended by the site's reading of the resume (UKG Pro makes a card of each job,
+        and ends one still held on the month of the day): the end date taken off with the card's own editor, once a
+        card a job, and the profile's title put in where the card's isn't it. Only where the card is that job for
+        certain (autofill.held_job_of), and only while its end is this month (the site's reading puts the day's month
+        there): an end of any other date is one the person or an earlier visit gave. Never on a saved draft, nor while
+        an editor of the cards is open (someone is at work in it). One still showing an end is noted (Run.end_shown:
+        never sent by Submit for me). True when a card's editor was opened (the page is looked at again)."""
+        cards = await self.srv.browser.job_cards()
+        if not cards:
+            return False
+        prof = config.Profile.load()
+        theirs = run.draft or any(c["open"] for c in cards)
+        # (yesterday's too: a card made just before the month turned)
+        read = {(f"{day.month:02d}", str(day.year)) for day in (date.today(), date.today() - timedelta(days=1))}
+        opened = shown = False
+        for card in cards:
+            start, end = card_dates(card["dates"])
+            entry, may = held_job_of(prof, card["company"], start)
+            if not may or not shows_end(card["dates"]):
+                continue
+            key = f"{norm(card['company'])} {'/'.join(str(v) for v in parse_month_year(start))}"
+            typed = f"{card['month'].zfill(2)}/{card['year']}"  # (the editor's own record agrees with what's shown)
+            if (entry is None or theirs or key in run.cards_ended
+                    or parse_month_year(typed) != parse_month_year(start) or parse_month_year(end) not in read):
+                shown = True
+                continue
+            run.cards_ended.append(key)
+            title = str(entry.get("title") or "").strip()
+            run.did("pressed", "Save")
+            ended = await self.srv.browser.end_job_card(card, title if norm(title) != norm(card["title"]) else "")
+            opened = True
+            if ended:
+                self._log(run, "took the end date off the job you still hold, which the site had read from your resume")
+            else:
+                shown = True
+                self._log(run, "couldn't take the end date off a job you still hold, which the site had read from your "
+                          "resume: check it before you press Submit")
+        run.end_shown = shown
+        return opened
 
     def _said_declined(self, run: Run, result: dict[str, Any]) -> None:
         """The No the desk said for the person to a sign-up a site wouldn't go on without an answer to

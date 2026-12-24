@@ -5,11 +5,36 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 from typing import TYPE_CHECKING, Any
 
 from playwright.async_api import Error as PlaywrightError, Frame, Page, TimeoutError as PlaywrightTimeout
 
 from .formjs import ADDED_BLOCKS_JS, ADD_UNWATCH_JS, ADD_WATCH_JS, ENTRIES_JS
+
+
+_JOB_CARDS = 'li[data-automation="panel-list-item"]:has([data-automation="work-experience-item"])'
+_CARDS_JS = """cards => cards.map(li => {
+  const box = (name) => li.querySelector(`[data-automation="${name}"]`);
+  const value = (name) => (box(name) && box(name).value || '').trim();
+  const shown = box('date-range-label'), editor = box('work-experience-item');
+  return {company: value('company-textbox'), title: value('job-title-textbox'),
+          month: value('from-month-dropdown'), year: value('from-year-textbox'),
+          dates: (shown && shown.innerText || '').trim(), open: !!(editor && editor.offsetParent),
+          visible: !!li.offsetParent};
+})"""
+_RANGE = re.compile(r"\s+(?:-|\u2013|\u2014|to)\s+")
+
+
+def card_dates(shown: str) -> tuple[str, str]:
+    """A card's "March 2021 - December 2026" as its two ends ("" for one it doesn't show)."""
+    parts = _RANGE.split(shown.strip(), maxsplit=1)
+    return parts[0], parts[1] if len(parts) == 2 else ""
+
+
+def shows_end(shown: str) -> bool:
+    """Do a card's dates end somewhere (a month or year after them, not "Present")?"""
+    return bool(re.search(r"\b(?:19|20)\d\d\b", card_dates(shown)[1]))
 
 
 class BlocksMixin:
@@ -145,6 +170,58 @@ class BlocksMixin:
             return {"before": before, "after": state["entries"], "clicks": clicks,
                     "add_button_found": bool(state["buttons"]) or clicks > 0,
                     **({"add_button_covered": True} if covered else {})}
+
+    async def job_cards(self) -> list[dict[str, Any]]:
+        """The jobs a page shows as saved cards, each with its editor in the page but closed (UKG Pro's, which makes
+        them from the resume): each card's company, title and start as its editor holds them, the dates it shows, and
+        whether an editor of the page's cards is open. Its frame and place in it, for end_job_card. Only cards the page
+        shows: one on a step not drawn yet can't be edited."""
+        async with self._lock:
+            page = await self.page()
+            cards: list[dict[str, Any]] = []
+            for n, frame in enumerate(self._form_frames(page)):
+                with contextlib.suppress(PlaywrightError):
+                    cards.extend({**c, "frame": n, "at": i}
+                                 for i, c in enumerate(await frame.locator(_JOB_CARDS).evaluate_all(_CARDS_JS))
+                                 if c.pop("visible"))
+            return cards
+
+    async def end_job_card(self, card: dict[str, Any], title: str) -> bool:
+        """Takes the end date off one saved job card (job_cards') with the card's own editor: its pencil, the To month
+        set to its empty choice, the To year emptied, the title put right where it isn't `title` ("" leaves it), and
+        the editor's own Save. True once the card shows no end. Anything else (no editor, a refusal) is cancelled with
+        the editor's own Cancel, and the card left as it was."""
+        async with self._lock:
+            page = await self.page()
+            frames = self._form_frames(page)
+            if card["frame"] >= len(frames):
+                return False
+            item = frames[card["frame"]].locator(_JOB_CARDS).nth(card["at"])
+            editor = item.locator('[data-automation="work-experience-item"]')
+            box = {name: item.locator(f'[data-automation="{name}"]')
+                   for name in ("job-title-textbox", "to-month-dropdown", "to-year-textbox")}
+            wait = browser.CARD_EDIT_WAIT
+            try:
+                await item.locator('[data-automation="edit-button"]').click(timeout=wait)
+                await box["to-year-textbox"].wait_for(state="visible", timeout=wait)
+                await box["to-month-dropdown"].select_option(value="", timeout=wait)
+                await box["to-year-textbox"].fill("", timeout=wait)
+                await box["to-year-textbox"].blur()  # (the card's record takes a box's words on its change)
+                if title and await box["job-title-textbox"].input_value(timeout=wait) != title:
+                    await box["job-title-textbox"].fill(title, timeout=wait)
+                    await box["job-title-textbox"].blur()
+                await item.locator('[data-automation="save-button"]').click(timeout=wait)
+                await editor.wait_for(state="hidden", timeout=wait)
+            except PlaywrightError:
+                pass  # (looked at below: an editor still open is cancelled)
+            with contextlib.suppress(PlaywrightError):
+                if await editor.is_visible():
+                    await item.locator('[data-automation="cancel-button"]').click(timeout=wait)
+                    await editor.wait_for(state="hidden", timeout=wait)
+                    return False
+                end = await item.locator('[data-automation="date-range-label"]').inner_text(timeout=wait)
+                return not shows_end(end)
+            return False
 
     async def added_blocks(self) -> list[str]:
         """The headings of the blocks the desk's own Add drew (add_entries marks them), as they read now, in the page

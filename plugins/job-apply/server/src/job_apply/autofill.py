@@ -4350,6 +4350,23 @@ def undated_jobs(prof: Profile) -> list[str]:
     return out
 
 
+def held_job_of(prof: Profile, company: str, start: str) -> tuple[dict | None, bool]:
+    """For a saved card of a job (its company and start, as the card has them): the profile's entry for the job the
+    person still holds that the card is, where that's certain (that employer's by the test _entry_blocks uses, exactly
+    one of the employer's entries still held, its start month and year the card's, and no other entry there starting
+    the same month), else None; and whether the card may be a job still held (its company and start are a held entry's),
+    so an end date shown on it may be wrong."""
+    month, year = parse_month_year(start)
+    if not month or not year or not company.strip():
+        return None, False
+    there = [e for e in profile_entries(prof, "work_history")
+             if choose_option(str(e.get("company") or ""), [company], names=True) is not None]
+    held = [e for e in there if is_present(entry_dates(e)[1]) or e.get("current") is True]
+    began = [e for e in there if parse_month_year(entry_dates(e)[0]) == (month, year)]
+    may = any(e in held for e in began)
+    return (held[0] if may and len(held) == 1 and len(began) == 1 else None), may
+
+
 def profile_entries(prof: Profile, key: str) -> list[dict]:
     entries = [e for e in _listed(prof.get(key)) if isinstance(e, dict)]
     if not entries and key == "education_history" and prof.get("education.school"):

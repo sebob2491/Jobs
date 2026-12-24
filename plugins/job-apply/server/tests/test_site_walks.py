@@ -17,6 +17,7 @@ import asyncio
 import http.server
 import json
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -25,12 +26,15 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 
 import pytest
-from conftest import browser_available, run
+from conftest import PROFILE, browser_available, run
 from test_pipeline import notice_settings as settings
 from test_pipeline import state, until
 
 import job_apply.pipeline as pipeline
 from job_apply.desk import Desk
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+from live_audit import page_findings, page_text
 
 pytestmark = pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
 
@@ -704,6 +708,42 @@ def test_ukg_walk(srv, fake_ats, job_apply_home, monkeypatch):
     assert (answers["state"], answers["zip"], answers["resume"]) == ("Arizona", "85225", "resume.pdf"), answers
     assert (answers["authorized"], answers["sponsorship"], answers["overtime"]) == ("Yes", "No", "Yes"), answers
     assert answers["gender"] == "Decline to self-identify", answers
+    no_submit(fake_ats, srv, r)
+
+
+@pytest.mark.slow
+def test_ukg_walk_takes_the_end_date_off_the_job_still_held(srv, fake_ats, job_apply_home, monkeypatch):
+    """The same UKG walk on to an application in two steps (ukg-cards.html): a question the person answers on the
+    desk's card, then the job cards the resume made. The job still held, ended by the site's reading, has that end
+    taken off, and the review page's dates agree with the profile (live_audit.page_findings)."""
+    monkeypatch.setenv("JOB_APPLY_SECRET_UKG_PASSWORD", "not-a-real-password")
+    settings(job_apply_home, manage_accounts=True)
+    job = srv.add_job(url=UKG + UKG_BOARD + "/OpportunityDetail?opportunityId=5005", title="Field Service Technician",
+                      company="Example Fab")["job"]
+    desk = Desk(srv)
+    applier = desk.applier
+    pages = [(p, "ukg-cards.html" if f == "ukg-walk-apply.html" else f) for p, f in UKG_PAGES]
+
+    async def go():
+        await fake_ats.serve(srv, UKG, pages)
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until_stopped(r)
+            assert r.need == "questions", (r.need, r.reason, r.log)
+            desk.answer(job["id"], [{"label": q["label"], "value": "Yes", "remember": False} for q in r.questions])
+            await until_stopped(r)
+            seen = await r.page.evaluate("() => ({pressed: window.pressed, records: window.records})")
+            return r, seen["pressed"], seen["records"], page_text(await r.page.content())
+        finally:
+            await applier.stop()
+
+    r, pressed, records, text = run(go())
+    assert (r.status, r.need) == ("ready", ""), (r.status, r.need, r.reason, r.log)
+    assert (records[0]["toMonth"], records[0]["toYear"], records[1]["toYear"]) == ("", "", "2021"), (pressed, r.log)
+    assert pressed == ["edit Intel", "save"], pressed
+    profile = {"work": PROFILE["work_history"], "education": PROFILE["education_history"]}
+    assert list(page_findings("ukg", text, profile)) == []
     no_submit(fake_ats, srv, r)
 
 

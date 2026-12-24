@@ -288,6 +288,7 @@ LOST_FILL_WAIT = 0.5  # seconds after filling for a page to mark the boxes whose
 LOST_FILL_TRIES = 3  # times a box is typed again on a page, at most (one the page refuses stays marked)
 BLOCK_DRAW_WAIT = 6000  # ms for blocks just added (Workday's Education 2) to draw their boxes, at most
 SAVED_DRAW_WAIT = 2500  # ms an experience page is given to draw its saved blocks before any is added
+CARD_EDIT_WAIT = 8000  # ms a saved job card's editor is given to open, and to save and close (end_job_card), at most
 # A section's Add button that a click can't reach (a toast or a re-render drawn over it for a moment, Workday's My
 # Experience, issue #112, note 32): pressed up to this many times, each for this many ms, and between them
 # the page is given a little longer each time (this many ms times the try) to clear

@@ -1693,6 +1693,11 @@ class Run:
     kept_looked: bool = False
     kept_answers: bool = False
     kept_unchecked: bool = False
+    # Saved job cards (UKG Pro's, made from the resume: Applier._end_held_jobs) whose end date the desk has been to
+    # take off, once a card a job, by employer and start; and whether one of a job the person still holds still shows an
+    # end (never sent by Submit for me: _finish)
+    cards_ended: list[str] = field(default_factory=list)
+    end_shown: bool = False
     # the employer's own mail domains, from its list (looked up once), and _another_employers_mail's answer for this
     # job (False: not looked up yet): the desk's own, never in public() (a frozenset and a function aren't JSON's)
     employer_mail: frozenset[str] | None = None
@@ -6000,6 +6005,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         run.page_info = _page_info(lap.data)  # what the person sees on the desk: the page as filled
         _went_in(run, result["filled"], before, lap.data, shown=lap.data)  # (and on the job's "What went in" panel)
         _went_left(run, result, before, lap.data)
+        if await self._end_held_jobs(run, lap.data):
+            lap.data, lap.text = await self._look()
         if ps.back_from is not None and (result["filled"] or attested or _values(before) != _values(lap.data)):
             # something went in on the way back (the profile's, the person's own answers put back, an agreement):
             # the step is pressed again, whatever comes up first (a notice the tick opened: the second review)
@@ -7843,7 +7850,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         # (jobs or schools left off, and a saved draft whose answers the desk changed to the profile's: the person's to
         # check, and to send: issue #112, note 38's review; and an application the desk opened again by itself after
         # the site's error, which may have gone in meanwhile elsewhere: Run.retry_held)
-        if sends and not run.entries_short and not run.draft_changed and not run.kept_unchecked:
+        if (sends and not run.entries_short and not run.draft_changed and not run.kept_unchecked
+                and not run.end_shown):
             return await self._submit(run, by_person=False)
         srv._mark_ready(job, "filled by the Job Desk")
         run.status, run.need = "ready", ""
@@ -7869,6 +7877,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                            "earlier one of yours, which I didn't check, as you'd worked in its tab"
                            + (", so Submit for me left it for you" if sends else "")
                            + ": check them before you press Submit.")
+        if run.end_shown:
+            run.reason += (f" Note: a job you still hold may show an end date on {_site(run, data)}"
+                           + (", so Submit for me left it for you" if sends else "")
+                           + ": check it before you press Submit.")
         # (the person's Submit from before a restart is never carried over: theirs to press again)
         if run.submit_unsent:
             run.reason += f" {SUBMIT_UNSENT}"

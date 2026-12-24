@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply - Field Service Technician</title>
+<style>.collapse { display: none } .collapse.in { display: block }</style></head>
+<body>
+<!-- A UKG Pro application, the one page with its Submit, as Nikon's, UCT's and Desert Financial's were (run 8537): the
+     jobs its reading of the resume saved are cards, each with a pencil and its editor in the page but closed. As
+     Knockout does it, the card's record takes a box's words only on the box's "change" event, and shows them only once
+     saved. ?cards= the cards (JSON: title, company, fromMonth, fromYear, toMonth, toYear; a job the profile still holds
+     ended on this month, as UKG's reading does). ?noeditor: a pencil that opens nothing. ?refuse: the site refuses the
+     save and says why. ?keeps: it saves and shows the card as it was. ?question: a question only the person can answer.
+     The line "From .. To .." under each card is this page's own, for the live check's reading of a review page
+     (live_audit.page_findings). As "step1.html" (the walk's application): a first step with a question and "Save and
+     continue", then the cards and Submit, as UKG Pro's two steps were. Submit is reported to nothing here: the desk
+     never presses it unless "Submit for me" is on. Made-up values. -->
+<h1>Field Service Technician</h1>
+<form id="apply" onsubmit="return false">
+  <h2>Contact Information</h2>
+  <label for="fn">First Name *</label><input id="fn" required value="Sam">
+  <label for="ln">Last Name *</label><input id="ln" required value="Rivera">
+  <div id="extra"></div>
+  <div id="second">
+  <h2>Work Experience</h2>
+  <button type="button" aria-label="Add Experience" id="add">+</button>
+  <ul id="work"></ul>
+  <h2>Education</h2>
+  <p>Arizona State University</p>
+  <button type="button" id="send">Submit</button>
+  </div>
+</form>
+<script>
+  const q = new URLSearchParams(location.search);
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
+                  'November', 'December'];
+  const now = new Date();
+  const cards = q.get('cards') ? JSON.parse(q.get('cards')) : [
+    {title: 'Equipment Technician, Intel', company: 'Intel', fromMonth: '3', fromYear: '2021',
+     toMonth: String(now.getMonth() + 1), toYear: String(now.getFullYear())},
+    {title: 'Maintenance Technician', company: 'Example Fab Services', fromMonth: '6', fromYear: '2018',
+     toMonth: '2', toYear: '2021'}];
+  window.records = cards;
+  window.pressed = [];
+  const walk = location.pathname.endsWith('step1.html');
+  if (walk) {
+    document.getElementById('second').hidden = true;
+    const next = document.createElement('button');
+    next.type = 'button';
+    next.textContent = 'Save and continue';
+    next.addEventListener('click', () => {
+      if (!document.getElementById('ot').value) return;
+      document.getElementById('second').hidden = false;
+      next.remove();
+      document.getElementById('extra').innerHTML = '';
+    });
+    document.getElementById('apply').appendChild(next);
+  }
+  if (walk || q.has('question')) {
+    document.getElementById('extra').innerHTML = '<label for="ot">Are you willing to work overtime and weekends? *'
+      + '</label><select id="ot" required><option value="">Select</option><option>Yes</option><option>No</option></select>';
+  }
+  const range = (c) => MONTHS[c.fromMonth - 1] + ' ' + c.fromYear + ' - '
+    + (c.toYear ? (c.toMonth ? MONTHS[c.toMonth - 1] + ' ' : '') + c.toYear : 'Present');
+  const two = (m) => String(m).padStart(2, '0');
+  const line = (c) => 'From ' + two(c.fromMonth) + '/' + c.fromYear
+    + (c.toYear ? ' To ' + two(c.toMonth) + '/' + c.toYear : '');
+  const options = '<option value="">Choose...</option>'
+    + MONTHS.map((m, i) => '<option value="' + (i + 1) + '">' + m.slice(0, 3) + '</option>').join('');
+  cards.forEach((card, n) => {
+    const li = document.createElement('li');
+    li.setAttribute('data-automation', 'panel-list-item');
+    const box = (name, label) => '<label>' + label + '<input type="text" data-automation="' + name + '"></label>';
+    const list = (name, label) => '<label>' + label + '<select data-automation="' + name + '">' + options
+      + '</select></label>';
+    li.innerHTML = '<div class="read collapse in"><span data-automation="title-and-company-label"></span>'
+      + '<button type="button" data-automation="edit-button" aria-label="Edit Experience Item ' + (n + 1) + '">'
+      + '&#9998;</button><div data-automation="date-range-label"></div><div class="line"></div></div>'
+      + '<div class="dialogBox collapse"><div data-automation="work-experience-item">'
+      + box('job-title-textbox', 'Job Title') + box('company-textbox', 'Company / Organization')
+      + list('from-month-dropdown', 'From month') + box('from-year-textbox', 'From year')
+      + list('to-month-dropdown', 'To month') + box('to-year-textbox', 'To year')
+      + '<span>Leave this blank if you currently work here.</span><div data-automation="error-messages"></div>'
+      + '<button type="button" data-automation="save-button">Save</button>'
+      + '<button type="button" data-automation="cancel-button">Cancel</button></div></div>';
+    document.getElementById('work').appendChild(li);
+    const $ = (name) => li.querySelector('[data-automation="' + name + '"]');
+    const fields = {'job-title-textbox': 'title', 'company-textbox': 'company', 'from-month-dropdown': 'fromMonth',
+                    'from-year-textbox': 'fromYear', 'to-month-dropdown': 'toMonth', 'to-year-textbox': 'toYear'};
+    let edit;
+    const load = () => Object.entries(fields).forEach(([name, key]) => { $(name).value = card[key] || ''; });
+    const show = () => {
+      $('title-and-company-label').textContent = card.title + ', ' + card.company;
+      $('date-range-label').textContent = card.fromYear ? range(card) : '';
+      li.querySelector('.line').textContent = card.fromYear ? line(card) : '';
+    };
+    const open = (yes) => {
+      li.querySelector('.dialogBox').classList.toggle('in', yes);
+      li.querySelector('.read').classList.toggle('in', !yes);
+    };
+    Object.entries(fields).forEach(([name, key]) => $(name).addEventListener('change', () => {
+      if (edit) edit[key] = $(name).value;
+    }));
+    $('edit-button').addEventListener('click', () => {
+      window.pressed.push('edit ' + card.company);
+      if (q.has('noeditor')) return;
+      edit = {...card};
+      load();
+      open(true);
+    });
+    $('cancel-button').addEventListener('click', () => { window.pressed.push('cancel'); edit = null; load(); open(false); });
+    $('save-button').addEventListener('click', () => {
+      window.pressed.push('save');
+      if (q.has('refuse')) {
+        $('error-messages').textContent = 'The end date is required.';
+        return;
+      }
+      setTimeout(() => {
+        if (q.has('keeps')) edit = {...card};
+        Object.assign(card, edit);
+        edit = null;
+        show();
+        load();
+        open(false);
+      }, 200);
+    });
+    load();
+    show();
+  });
+  document.getElementById('send').addEventListener('click', () => window.pressed.push('submit'));
+</script>
+</body>
+</html>
