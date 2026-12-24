@@ -6547,7 +6547,12 @@ def test_the_desks_words_name_its_buttons_and_the_window(srv, job_apply_home):
                                "Wait Co": "SearchError: HTTP 429 from x (3 of 4 searches failed; the others' "
                                           "results are listed)",
                                "Shut Co": "SearchError: HTTP 403 from x",
-                               "Closed Co": "SearchError: x says its job board is unavailable right now"})
+                               "Closed Co": "SearchError: x says its job board is unavailable right now",
+                               # (search.py's Reach: a site, a job system, the person's own connection)
+                               "Gone Co": "careers.goneco.example didn't answer. The desk looks again at the next "
+                                          "search.",
+                               "iCIMS": "iCIMS, the job system 9 of your employers use, isn't answering. Nothing to "
+                                        "do: the desk looks again at each search."})
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -6563,7 +6568,7 @@ def test_the_desks_words_name_its_buttons_and_the_window(srv, job_apply_home):
                 applied = await page.eval_on_selector_all("[data-job-act=applied]", "bs => bs.map((b) => b.innerText)")
                 await press_menu(page, "openings")
                 errs = await page.eval_on_selector_all("#skipped-sites details div", """ds => ds.map((d) => [d.textContent.trim(),
-                    d.querySelector('[title]').title])""")  # noqa: E501
+                    (d.querySelector('[title]') || {}).title || ''])""")  # noqa: E501
                 await press_menu(page, "help")
                 how = await page.inner_text("section[aria-labelledby=how-h]")
                 await browser.close()
@@ -6588,7 +6593,11 @@ def test_the_desks_words_name_its_buttons_and_the_window(srv, job_apply_home):
                      "SearchError: HTTP 429 from x (3 of 4 searches failed; the others' results are listed)"],
                     ["Shut Co: the site turned the search away", "SearchError: HTTP 403 from x"],
                     ["Closed Co: the site says its job board is unavailable for now",
-                     "SearchError: x says its job board is unavailable right now"]], errs
+                     "SearchError: x says its job board is unavailable right now"],
+                    ["Gone Co: careers.goneco.example didn't answer. The desk looks again at the next search.",
+                     "careers.goneco.example didn't answer. The desk looks again at the next search."],
+                    ["iCIMS, the job system 9 of your employers use, isn't answering. Nothing to do: the desk looks "
+                     "again at each search.", ""]], errs
     assert "the desk's browser window" in how and "automation" not in how, how
 
 

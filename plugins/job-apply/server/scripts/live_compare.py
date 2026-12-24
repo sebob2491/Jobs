@@ -123,7 +123,7 @@ _DOWN = re.compile(r"\bdown for maintenance\b", re.I)
 # counts still say how many ("site down 45"); an answer the desk couldn't use (a 4xx, a 500, a parser's error) is not
 _SEARCH_OUT = re.compile(r"\bdown for maintenance\b|\bsays its job board is unavailable\b"
                          r"|\bis down right now \(HTTP 5\d\d\)|\bHTTP 429 from\b"
-                         r"|^ConnectTimeout\b", re.I)
+                         r"|^ConnectTimeout\b|\bdidn't answer\. The desk looks again\b", re.I)
 _ATS_KEY = re.compile(r"[a-z0-9_]{1,40}")  # a job system's key (ats.py), after the code in the same brackets
 _CODE = re.compile(r"[a-z_]{1,40}")  # a round's stop code (pipeline.STOP_CODES), put before its reason in the detail
 

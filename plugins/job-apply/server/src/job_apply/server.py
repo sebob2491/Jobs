@@ -39,11 +39,11 @@ from .mailbox import MailboxError, site_domain
 from .postings import FetchError, Posting, fetch_posting, finalize, parse_html
 from .recommend import avoided_title
 from .render import KINDS, NAMES, PAGES, references_markdown, render_pdf, to_html
-from .search import (ICIMS_FRAME, companies_path, eightfold_page_url, employer_lists, every_employer,
-                     icims_search, icims_state, infor_search, keep_listings, kept_limit, load_companies,
-                     location_terms, title_in_query,
-                     parse_eightfold, paycom_search, places_read_once, rmk_search, search_companies, set_search_area,
-                     sfclassic_search, sitecore_search, ukg_search, wordings_for)
+from .search import (ICIMS_FRAME, Reach, companies_path, eightfold_page_url, employer_lists, every_employer,
+                     icims_search, icims_state, infor_search, keep_listings, kept_limit, load_companies, location_terms,
+                     no_answer, parse_eightfold, paycom_search, places_read_once, rmk_search, search_companies,
+                     set_search_area, sfclassic_search, sitecore_search, title_in_query, ukg_search, unreached_at,
+                     wordings_for)
 from .search import search_area as search_area_now
 from .tracker import APPLICATION_STATUSES, Tracker, standing
 
@@ -618,8 +618,9 @@ async def search_company_jobs(
     else:
         strict = {t.casefold() for t in config.kind_titles(prof)}
         near = towns.home(prof)[0]  # (their home town, when the profile has one: hourly openings nearest first)
+    reach = Reach()
     out = await search_companies(query, companies, location, limit_per_company, companies=listed,
-                                 posted_within_days=posted_within_days, strict_titles=strict, near=near)
+                                 posted_within_days=posted_within_days, strict_titles=strict, near=near, reach=reach)
     # Eightfold career sites refuse scripted API calls; let a real page make the call instead.
     by_name = {c["name"]: c for c in listed}
     for name, err in list(out["errors"].items()):
@@ -640,7 +641,9 @@ async def search_company_jobs(
     # per wording, or one for the whole board when titles are matched here.
     for item in out.pop("needs_browser", []):
         name, cfg = item["company"], item["config"]
-        found, failures = [], []
+        if reach.given_up(name):
+            continue
+        found, failures, unreached = [], [], []
         wordings = wordings_for(item["kind"], query)
         with places_read_once():  # (a posting read for one wording isn't requested again for the next)
             for wording in wordings:
@@ -665,12 +668,20 @@ async def search_company_jobs(
                 except Exception as e:  # one wording failing keeps the others' results
                     why = str(e).splitlines()[0][:150] if str(e) else ""
                     failures.append(f"browser search: {type(e).__name__}: {why}")
+                    if no_answer(e) and not found:  # no site there to answer: nor for its next wordings
+                        unreached.append(unreached_at(e) or host_of(by_name.get(name, {}).get("careers_url")))
+                        break
+        if unreached and len(unreached) == len(failures) and not found:
+            reach.note(name, unreached[0])
+        else:
+            reach.note(name, None)
         if failures:
             out["errors"][name] = failures[0] + (
                 f" ({len(failures)} of {len(wordings)} searches failed)" if found else "")
         out["results"].extend(keep_listings(
             name, found, location_terms(location), kept_limit(by_name.get(name, {}), limit_per_company), query,
             posted_within_days, (lambda title: title_in_query(title, query, strict)) if query.strip() else None))
+    reach.say(out["errors"])
     avoid = [w for w in config.avoid_list(exclude or []) if norm(w)]  # ("Senior, Call Center": two)
     t = tracker()
     kept, below, elsewhere, other_types, avoided, farther = [], 0, 0, 0, 0, 0

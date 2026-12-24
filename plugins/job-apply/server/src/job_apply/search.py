@@ -73,7 +73,7 @@ from bs4 import BeautifulSoup
 
 from . import config
 from . import workplace as wplace
-from .ats import csod_parts, shared_system, workday_parts
+from .ats import ATS_NAMES, csod_parts, shared_system, workday_parts
 from .autofill import US_STATES, norm, within_words
 from .pay import fields as pay_fields
 from .pay import parse_pay
@@ -283,6 +283,86 @@ class SearchError(Exception):
     def __init__(self, message: str = "", status: int | None = None) -> None:
         super().__init__(message)
         self.status = status  # the site's HTTP answer, when it was one (a challenge page is said as a 403)
+
+
+# The site never answered: no address for its name, no connection to it, or none in time (httpx's and the browser's
+# words for it). Never a 4xx or 5xx, which is the site answering
+_NO_ANSWER = re.compile(r"\bConnect(?:Error|Timeout)\b|net::ERR_(?:NAME_NOT_RESOLVED|NAME_RESOLUTION_FAILED|"
+                        r"CONNECTION_(?:REFUSED|TIMED_OUT|RESET|CLOSED|FAILED)|ADDRESS_UNREACHABLE|TIMED_OUT|"
+                        r"EMPTY_RESPONSE|INTERNET_DISCONNECTED|NETWORK_CHANGED)|goto: Timeout", re.I)
+# a search's kind that is another's job system (ats.ATS_NAMES' keys)
+_KIND_SYSTEM = {"oracle": "oracle_hcm", "rmk": "successfactors", "sfclassic": "successfactors"}
+
+
+def no_answer(error: object) -> bool:
+    """Is this error (or its words) a site that never answered?"""
+    if isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout)):
+        return True
+    return bool(_NO_ANSWER.search(str(error)))
+
+
+def unreached_at(error: object) -> str:
+    """The host a browser's error names ("net::ERR_NAME_NOT_RESOLVED at https://..."), or ""."""
+    m = re.search(r"\bat (https?://\S+)", str(error))
+    return (urlsplit(m.group(1)).hostname or "") if m else ""
+
+
+def unanswered(host: str) -> str:
+    """What's said of one employer's site that never answered its search."""
+    return f"{host or 'The site'} didn't answer. The desk looks again at the next search."
+
+
+class Reach:
+    """Which employers' sites answered one search, so that a job system that isn't answering is said once, not for each
+    of its employers, the rest of them aren't asked in that search, and no site at all answering is said as the
+    person's own connection. No date and no cause: neither is known."""
+
+    def __init__(self) -> None:
+        self.systems: dict[str, str] = {}  # each employer asked: its job system ("" for none)
+        self.failed: dict[str, str] = {}  # each that never answered: the host asked
+        self.answered: set[str] = set()  # the job systems (or "") that answered
+
+    def add(self, name: str, kind: str) -> None:
+        system = _KIND_SYSTEM.get(kind, kind)
+        self.systems[name] = system if system in ATS_NAMES and system != "company_site" else ""
+
+    def note(self, name: str, host: str | None) -> None:
+        """One employer's search as it ended: `host`, where it never answered; else None."""
+        if host is None:
+            self.answered.add(self.systems.get(name, ""))
+        else:
+            self.failed[name] = host
+
+    def given_up(self, name: str) -> bool:
+        """Is this employer's job system one that isn't answering (two of its employers so far, none of them answered,
+        while something else did)? It isn't asked then."""
+        system = self.systems.get(name, "")
+        return (bool(system) and system not in self.answered and bool(self.answered)
+                and sum(self.systems[n] == system for n in self.failed) >= 2)
+
+    def say(self, errors: dict[str, str]) -> None:
+        """Put what the search learned into its errors, in the person's words."""
+        if (len(self.failed) == len(self.systems) and not self.answered
+                and len({self.systems[n] or n for n in self.failed}) >= 2):
+            errors.clear()
+            errors["Your connection"] = ("Your computer couldn't reach any employer's site. Check your internet "
+                                         "connection, then press Find jobs again.")
+            return
+        said: set[str] = set()
+        for system in sorted({s for s in self.systems.values() if s}):
+            names = [n for n, s in self.systems.items() if s == system]
+            failed = [n for n in names if n in self.failed]
+            if (not self.answered or system in self.answered or len(failed) < 2
+                    or any(n not in self.failed and n in errors for n in names)):
+                continue
+            for n in failed:
+                errors.pop(n, None)
+            said.update(failed)
+            errors[ATS_NAMES[system]] = (f"{ATS_NAMES[system]}, the job system {len(names)} of your employers use, "
+                                         "isn't answering. Nothing to do: the desk looks again at each search.")
+        for name, host in self.failed.items():
+            if name not in said:
+                errors[name] = unanswered(host)
 
 
 class NoPlaceFilter(SearchError):
@@ -3816,8 +3896,11 @@ async def search_companies(
     near: Place | None = None,
     *,
     fresh: bool = False,
+    reach: Reach | None = None,
 ) -> dict[str, Any]:
-    """`fresh`: ask every site again (an hourly employer's answer by place is otherwise kept a few hours: _Keep;
+    """`reach`: the caller's record of which sites answered, to be said by it (Reach.say) once its own browser
+    searches are done; without one, it's said here.
+    `fresh`: ask every site again (an hourly employer's answer by place is otherwise kept a few hours: _Keep;
     never with JOB_APPLY_NEVER_SUBMIT=1, the live check's).
     `near` (the person's home town): an hourly employer's openings are kept nearest it first (_each_title_in_turn).
     `strict_titles` (casefolded): the query's titles the desk added for the kinds of hourly work the person chose
@@ -3833,6 +3916,12 @@ async def search_companies(
     needs_browser: list[dict[str, Any]] = []
     sem = asyncio.Semaphore(EMPLOYERS_AT_ONCE)
     keep = _Keep(fresh or config.never_submit())
+    whose = reach or Reach()
+    for company in companies:  # (all of them first: a system's count is of every employer asked)
+        for k in company.get("search") or {}:
+            if k in SEARCHERS or k in BROWSER_SEARCHES:
+                whose.add(company["name"], k)
+                break
 
     async def one(company: dict[str, Any]) -> None:
         search = company.get("search") or {}
@@ -3856,6 +3945,7 @@ async def search_companies(
             _SO_FAR.set(so_far)
         wordings = [""] if once else wordings_for(kind, query)
         failed: list[str] = []
+        unreached: list[str] = []  # (the hosts of the failures that were no answer at all)
         tried = 0
 
         async def in_turn() -> None:
@@ -3875,6 +3965,10 @@ async def search_companies(
                 # no site there to answer: nor for its next wordings
                 except (httpx.ConnectError, httpx.ConnectTimeout) as e:
                     failed.append(f"{type(e).__name__}: {str(e)[:200]}")
+                    host = ""
+                    with contextlib.suppress(RuntimeError):  # (an error raised with no request: no host to name)
+                        host = e.request.url.host
+                    unreached.append(host or urlsplit(company.get("careers_url") or "").hostname or "")
                     return
                 except Exception as e:  # an odd response must not sink the other searches
                     failed.append(f"{type(e).__name__}: {str(e)[:200]}")
@@ -3886,6 +3980,8 @@ async def search_companies(
                 paced_site(f"https://{site}/")
         else:
             async with sem:
+                if whose.given_up(company["name"]):
+                    return
                 in_time = await _within(in_turn(), seconds)
             # a whole answer by place, before the titles are applied (an employer with several sites keeps none:
             # one site down and the other answering reads as no failure, _workday)
@@ -3912,6 +4008,11 @@ async def search_companies(
             errors[company["name"]] = failed[0] + (
                 f" ({len(failed)} of {len(wordings)} searches failed; the others' results are listed)"
                 if partial else "")
+        if kept is None:
+            if unreached and not found and len(unreached) == len(failed):
+                whose.note(company["name"], unreached[0])
+            elif in_time or found:
+                whose.note(company["name"], None)
         results.extend(keep_listings(company["name"], found, terms, kept_limit(company, limit), query,
                                      posted_within_days, matches))
 
@@ -3922,5 +4023,7 @@ async def search_companies(
         _PLACES_READ.reset(places_read)
         if own:
             await client.aclose()
+    if reach is None:
+        whose.say(errors)
     results.sort(key=lambda r: (r["company"], not r.get("title_match", True), r["title"]))
     return {"results": results, "errors": errors, "browser_only": browser_only, "needs_browser": needs_browser}

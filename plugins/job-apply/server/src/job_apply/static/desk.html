@@ -4298,6 +4298,7 @@ const problemSaid = (html) => "Problem: " + String(html).replace(/^(The|Your|A|T
 function searchWords(e, otherwise = "its job list couldn't be read") {
   const t = String(e || "");
   if (/^its searches took over/.test(t)) return t;  // (the desk's words already)
+  if (/desk looks again|^Your computer/.test(t)) return t;  // (search.py's Reach: which site didn't answer)
   // (search.py's "(2 of 4 searches failed; the others' results are listed)" and "(... the earlier ones' results are
   // listed)", server.py's browser searches' "(2 of 4 searches failed)", said only when some found openings)
   const listed = /(results are listed|\d+ of \d+ searches failed)\)$/.test(t) ? " (the others' results are listed)" : "";
@@ -4565,7 +4566,8 @@ function renderHeader() {
   const skipped = sr.browser_only || [], errs = Object.entries(sr.errors || {});
   const sites = skipped.length || errs.length ? `<details><summary>Not searched automatically (${skipped.length + errs.length})</summary>
     ${skipped.map((b) => `<div>${esc(b.company)}: ${link(b.careers_url, "search their site")}</div>`).join("")}
-    ${errs.map(([c, e]) => `<div>${esc(c)}: <span title="${esc(e)}">${esc(searchWords(e))}</span></div>`).join("")}</details>` : "";
+    ${errs.map(([c, e]) => e.startsWith(c + ", ") || c === "Your connection" ? `<div>${esc(e)}</div>`
+      : `<div>${esc(c)}: <span title="${esc(e)}">${esc(searchWords(e))}</span></div>`).join("")}</details>` : "";
   if ($("skipped-sites").dataset.html !== sites) {  // redrawn only when it changes: an opened list stays open
     $("skipped-sites").innerHTML = sites;
     $("skipped-sites").dataset.html = sites;

@@ -43,7 +43,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from .systems import SYSTEMS
 from . import learned as learned_buttons
-from .search import every_employer
+from .search import every_employer, no_answer, unreached_at
 from .tracker import city_key, title_key
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board, shared_system
 from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_label, documents_asked, documents_named,
@@ -5120,7 +5120,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         run.opened_tabs = [t for t in run.opened_tabs if not t.is_closed() and t is not run.page] + [run.page]
         if "error" in opened or opened.get("navigation_error"):
             run.status = "failed"
-            run.reason = f"Couldn't open the page: {opened.get('error') or opened.get('navigation_error')}"
+            said = opened.get("error") or opened.get("navigation_error") or ""
+            run.reason = f"Couldn't open the page: {said}"
+            if "error" not in opened and no_answer(said):
+                self._log(run, run.reason)  # (the browser's own words, for Report a problem)
+                job = srv.tracker().get(run.job_id, with_description=False) or {}
+                host = unreached_at(said) or host_of(job.get("apply_url") or job.get("url"))
+                run.reason = _no_answer_says(said, host)
             self._log(run, run.reason)
             return False
         self._log(run, f"opened {opened['url']}")
@@ -8882,6 +8888,16 @@ def _oracle_email_step(data: dict[str, Any]) -> bool:
     return (detect_ats(url) == "oracle_hcm" and urlparse(url).path.rstrip("/").endswith("/apply/email")
             and any(f.get("kind") in ("text", "email") and re.search(r"e-?mail", f.get("label") or "", re.I)
                     for f in data.get("fields") or []))
+
+
+def _no_answer_says(error: str, host: str) -> str:
+    """A job's page that never opened because nothing answered, in the person's words: which site, or their own
+    connection where the browser says it had none. Never why the site didn't answer: it isn't known."""
+    if re.search(r"INTERNET_DISCONNECTED|NETWORK_CHANGED", error):
+        return ("Your computer's internet connection dropped, so the job's page didn't open. Nothing was sent. Check "
+                "the connection, then press Try again.")
+    return (f"{host or 'The site'} didn't answer, so the job's page didn't open. Nothing was sent. The desk looks "
+            "again at the next search; you can also press Try again.")
 
 
 def _may_email(run: Run, data: dict[str, Any], kind: str, view: str | None, finish: dict[str, Any] | None) -> bool:

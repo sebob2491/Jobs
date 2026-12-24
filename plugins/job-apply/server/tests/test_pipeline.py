@@ -21107,3 +21107,37 @@ def test_oracles_email_step_is_pressed_again_only_where_nothing_answered(srv, mo
 def test_only_oracles_own_email_step_is_known_by_its_address(url, box, expected):
     fields = [{"kind": "text", "label": box}, {"kind": "text", "label": "Enter text to search for help guides"}]
     assert pipeline._oracle_email_step({"url": url, "fields": fields}) is expected
+
+
+@pytest.mark.parametrize("error, says", [
+    ("Page.goto: net::ERR_NAME_NOT_RESOLVED at https://careers-x.icims.com/jobs/1/job",
+     "careers-x.icims.com didn't answer, so the job's page didn't open. Nothing was sent. The desk looks again at the "
+     "next search; you can also press Try again."),
+    ("Page.goto: net::ERR_INTERNET_DISCONNECTED at https://careers-x.icims.com/jobs/1/job",
+     "Your computer's internet connection dropped, so the job's page didn't open. Nothing was sent. Check the "
+     "connection, then press Try again."),
+    ("Page.goto: net::ERR_CERT_DATE_INVALID at https://careers-x.icims.com/jobs/1/job",  # (the site answered)
+     "Couldn't open the page: Page.goto: net::ERR_CERT_DATE_INVALID at https://careers-x.icims.com/jobs/1/job"),
+])
+def test_a_page_that_never_opened_says_which_site_didnt_answer(srv, monkeypatch, job_apply_home, error, says):
+    """The browser's "net::ERR_NAME_NOT_RESOLVED" reached the person raw on the card (iCIMS, offline from Dec 17)."""
+    job = srv.add_job(url="https://careers-x.icims.com/jobs/1/job", title="FSE", company="Example Fab")["job"]
+
+    async def no_page(**_):
+        return {"url": "chrome-error://chromewebdata/", "navigation_error": error}
+
+    monkeypatch.setattr(srv, "open_application", no_page)
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status == "failed", about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert r.reason == says, (r.reason, r.log)
+    assert any(error in line for line in r.log), r.log

@@ -943,7 +943,8 @@ def test_a_search_the_site_refused_or_was_out_for_is_the_sites_night_not_an_erro
                  "SearchError: HTTP 429 from https://x.wd1.myworkdayjobs.com/wday/cxs/x/y/jobs",
                  "careers-x.icims.com is down right now (HTTP 504); try again later",
                  "ConnectTimeout:  (the site didn't answer, so its other 3 searches weren't tried)",
-                 "SearchError: myhiring.example.com says its job board is unavailable right now"):
+                 "SearchError: myhiring.example.com says its job board is unavailable right now",
+                 "careers-x.icims.com didn't answer. The desk looks again at the next search."):
         assert lc.search_outcome(search_rec("X", az=0, error=said)) == Result(lc.SITE_DOWN, said), said
     # an answer the desk couldn't use is still the desk's to look at
     for said in ("SearchError: HTTP 422 from https://x.wd3.myworkdayjobs.com/wday/cxs/x/y/jobs",
