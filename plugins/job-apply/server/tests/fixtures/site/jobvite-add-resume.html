@@ -14,6 +14,9 @@
      listed beside those words, and isn't taken (?alert: said as an alert; ?after=<n>: only the file
      given after the first n); ?apart=<why>: the words stand in a line of
      their own, and no file is listed. ?letter: the cover letter's part stands under the same heading, listing its file.
+     ?t=[[ms, html], ...]: what the list shows, in turn, once a file is in ("*" for its name). ?top, ?end=<html>: what
+     is then drawn at the top, or the end, of the form. ?note=<words>: a line there on what the site takes. ?box=<label>:
+     a plain file box of its own, so labelled.
      A file may be dropped on the resume's part, or pasted on the page. The files' names go to sessionStorage.sent as
      it's sent, and the files given for the resume, in order, are window.given. -->
 <h1>Corporate HR Recruiter</h1>
@@ -77,10 +80,24 @@
     const letters = document.getElementById('letters');
     if (letters) letters.innerHTML = `<li>${e.target.files[0].name}</li>`;
   });
+  if (params.has('note')) files.insertAdjacentHTML('beforebegin', `<p>${params.get('note')}</p>`);
+  if (params.has('box')) {
+    document.getElementById('cover').insertAdjacentHTML('beforebegin',
+      `<label for="other">${params.get('box')}</label><input id="other" type="file">`);
+  }
   window.given = [];
   const take = (name) => {
     window.given.push(name);
     if (params.has('ignores')) return;
+    const drawn = (what) => params.get(what).replaceAll('*', name);
+    if (params.has('top')) document.querySelector('h1').insertAdjacentHTML('afterend', drawn('top'));
+    if (params.has('end')) document.getElementById('f').insertAdjacentHTML('beforeend', drawn('end'));
+    if (params.has('t')) {
+      for (const [ms, html] of JSON.parse(params.get('t'))) {
+        setTimeout(() => { files.innerHTML = html.replaceAll('*', name); }, ms);
+      }
+      return;
+    }
     if (apart) files.insertAdjacentHTML('beforebegin', `<p>${apart}</p>`);
     else if (refuses && window.given.length === Number(params.get('after') || window.given.length - 1) + 1) {
       files.innerHTML = `<li><span>${name}</span> <span${params.has('alert') ? ' role="alert" class="error"' : ''}>${refuses}</span></li>`;

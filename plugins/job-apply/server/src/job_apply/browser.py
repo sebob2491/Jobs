@@ -15,6 +15,7 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -789,9 +790,11 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         # it was last read (browser_uploads: _file_in, their_files)
         self._files_in: dict[Page, list[str]] = {}
         self._files_listed: dict[Page, set[str]] = {}
-        # and the words that stood there before a file went in, and the site's words where it refused the person's own
-        # file, by the box's label
-        self._files_words: dict[Page, set[str]] = {}
+        # and how often each of the words there stood by a box before a file went in (by the box's label; the page's
+        # errors under ""), the person's own files, and the site's words where it refused one of those (by the box's
+        # label)
+        self._files_words: dict[Page, Counter[tuple[str, str]]] = {}
+        self._files_theirs: dict[Page, set[str]] = {}
         self._files_refused: dict[Page, dict[str, str]] = {}
         # the tabs whose boxes the person changes are heard (mark_touches): the DevTools session, the main frame's id
         # and each marked frame's isolated world
@@ -1066,8 +1069,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 result["empty_frame"] = True  # (Workday's application frame with nothing in it yet: formjs's unmounted)
             result["frame_headings"][prefix] = list(data.get("headings", []))
             result["frame_urls"][prefix] = frame.url
-        self._file_in(page, result["fields"])
-        self.files_listed(page, result["fields"])
+        self._file_in(page, result["fields"], result["errors"])
+        self.files_listed(page, result["fields"], result["errors"])
         self._fields = {f["id"]: f for f in result["fields"]}
         self._actions = {a["id"]: a for a in result["actions"]}
         return result
@@ -1347,7 +1350,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     urls[self._frame_prefix(frame, tab)] = frame.url
                 if text:
                     parts.append(text)
-            self._file_in(tab, data["fields"])
+            self._file_in(tab, data["fields"], data["errors"])
             loading = await tab.evaluate("() => document.readyState !== 'complete'")
             return ({"url": tab.url, "title": await tab.title(), **data, "frame_urls": urls, "challenge": challenge,
                      "loading": loading},
@@ -2094,7 +2097,9 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 with contextlib.suppress(NotShown):  # (it went in, and the page says so in words of its own: _file_in)
                     await self._upload_through(page, loc, path)
                 self._files_in.setdefault(page, []).append(path.name)
+                self._files_theirs.get(page, set()).discard(path.name)
                 await self._mark_given(page, field, before)
+                await self._once_in(page, field)
                 return f"uploaded {path.name}" + (f" {AGAIN}" if again else "")
             # Once a page: UKG Pro (Nikon's, live run 13) empties its upload box once it has the file, so it read as
             # never uploaded, and each upload set its resume reading going again, which emptied Address 1 and Zip

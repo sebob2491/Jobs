@@ -908,17 +908,39 @@ EXTRACT_JS = r"""
   // read as a box nor a dropdown's. A site may keep its button after an upload, so the files named under the heading
   // are `listed`: which of them is this box's (never a line on how to name it, nor a file kept from an earlier visit)
   // is the browser's to say (browser_uploads: _file_in). `listed_beside`: the words on each one's own row, a site's
-  // refusal of the file among them ("resume.pdf Upload failed"); `listed_near`: the other words under the heading.
+  // refusal of the file among them ("resume.pdf Upload failed", "resume.pdf (upload failed)"); `listed_marks`: what the
+  // icons there are named; `listed_near`: the other words under the heading; `listed_words`: all of these, once
+  // each.
   // `given`: a file was put in through this box since the page was loaded, by the desk or the person, whatever the page
   // says of it: the names listed there before (window.__jaFilesGiven: _mark_given), or null. A button offering
   // "another" one, with none named there, has its file already
   const RESUME_ASKED = /^(?:(?:add|attach|upload|select|choose)\s+)?(?:(?:a|an|your|my)\s+)?(?:resume|cv)(?:\s*(?:\/|or)\s*(?:resume|cv))?$/i;
-  const FILE_NAMED = /^[^\n:]{0,150}[^\s.,(\/]\.(?:pdf|docx?|rtf|odt|pages|txt)(?:\s*\([^)]*\))?$/i;
+  const FILE_NAMED = /^[^\n:]{0,150}[^\s.,(\/]\.(?:pdf|docx?|rtf|odt|pages|txt)(?:\s*\(([^)]*)\))?$/i;
   const SAYS_UPLOADED = /\s+(?:(?:was |is |successfully )*(?:uploaded|attached)(?: successfully)?)[.!]?$/i;
   // (the next part of the form: what it lists isn't this heading's)
   const NEXT_PART = 'h1, h2, h3, h4, h5, h6, legend, [role="heading"], input:not([type="hidden"]), select, textarea, [aria-haspopup]';
+  const NONE_LISTED = {listed: [], listed_beside: [], listed_marks: [], listed_near: [], listed_words: []};
   const listedFiles = (heading, button) => {
-    const files = [], words = [];
+    const files = [], words = [], marks = [];
+    const menus = [];  // (a listed file's own "...", which ends nothing: the words after it are still its row's)
+    const file = (name, at) => {
+      files.push({name, at});
+      const said = FILE_NAMED.exec(name)[1];  // ("resume.pdf (upload failed)")
+      if (said) words.push({said, at});
+    };
+    const rowMenu = (n) => {
+      if (!files.length || !n.matches('button, a, [role="button"]') || n.getAttribute('aria-haspopup') === 'listbox'
+          || /^(?:select|add|attach|upload|choose|browse)\b/i.test(clean(n.getAttribute('aria-label') || txt(n)))) return false;
+      let up = files[files.length - 1].at.parentElement;
+      while (up && !up.contains(n)) up = up.parentElement;
+      return !!up && !up.contains(heading) && !up.contains(button);
+    };
+    const iconSays = (n) => {
+      const svg = n.tagName.toLowerCase() === 'svg';
+      if (!svg && !n.matches('img, [role="img"]') && /\p{L}/u.test(n.textContent) || n.closest('button, a, [role="button"]')) return '';
+      return clean(n.getAttribute('aria-label') || n.getAttribute('title') || n.getAttribute('alt')
+                   || (svg && (n.querySelector('title') || {}).textContent) || '');
+    };
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
     walk.currentNode = heading;
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
@@ -926,28 +948,38 @@ EXTRACT_JS = r"""
       if (n.nodeType === Node.TEXT_NODE) {
         const whole = clean(n.textContent), said = whole.replace(SAYS_UPLOADED, '');  // ("resume.pdf uploaded")
         if (!whole || n.parentElement.getClientRects().length === 0) continue;
-        if (FILE_NAMED.test(said)) files.push({name: said, at: n});
-        else if (!button.contains(n)) words.push({said: whole, at: n});
+        if (FILE_NAMED.test(said)) file(said, n);
+        else if (!button.contains(n) && !menus.some((m) => m.contains(n))) words.push({said: whole, at: n});
         continue;
       }
       if (n.getClientRects().length === 0 || n === button) continue;
-      if (n.matches(NEXT_PART)) break;
+      if (n.matches(NEXT_PART)) {
+        if (!n.matches('[aria-haspopup]') || !rowMenu(n)) break;
+        menus.push(n);
+        continue;
+      }
+      const icon = iconSays(n);
+      if (icon) marks.push({said: icon, at: n});
       const m = /^(?:delete|remove)(?: file)?:?\s+(.+)$/i.exec(n.getAttribute('aria-label') || '');
-      if (m && FILE_NAMED.test(clean(m[1]))) files.push({name: clean(m[1]), at: n});
+      if (m && FILE_NAMED.test(clean(m[1]))) file(clean(m[1]), n);
     }
     // (a file's row: the most that stands around its name without the heading, the button, another part or another file)
     for (const f of files) {
       f.row = f.at.parentElement;
       for (let up = f.row.parentElement; up && up !== document.body; up = up.parentElement) {
-        if (up.contains(heading) || up.contains(button) || up.querySelector(NEXT_PART)
+        if (up.contains(heading) || up.contains(button)
+            || [...up.querySelectorAll(NEXT_PART)].some((n) => !menus.includes(n))
             || files.some((o) => o.name !== f.name && up.contains(o.at))) break;
         f.row = up;
       }
     }
+    const said = (some) => some.map((w) => w.said.slice(0, 200));
     return {
       listed: files.map((f) => f.name),
-      listed_beside: files.map((f) => words.filter((w) => f.row.contains(w.at)).map((w) => w.said.slice(0, 200))),
-      listed_near: words.filter((w) => !files.some((f) => f.row.contains(w.at))).map((w) => w.said.slice(0, 200)),
+      listed_beside: files.map((f) => said(words.filter((w) => f.row.contains(w.at)))),
+      listed_marks: files.map((f) => said(marks.filter((w) => f.row.contains(w.at)))),
+      listed_near: said(words.filter((w) => !files.some((f) => f.row.contains(w.at)))),
+      listed_words: said(words),
     };
   };
   for (const b of document.querySelectorAll('[aria-haspopup][aria-labelledby]')) {
@@ -959,7 +991,7 @@ EXTRACT_JS = r"""
     if (b.getAttribute('aria-required') !== 'true' && !/[*✱＊∗]|\(required\)/i.test(said)) continue;
     if (fields.some((f) => f.kind === 'file' && f.label === said)) continue;
     const heading = byId((b.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)[0]);
-    const there = heading ? listedFiles(heading, b) : {listed: [], listed_beside: [], listed_near: []};
+    const there = heading ? listedFiles(heading, b) : NONE_LISTED;
     if (/\banother\b/i.test(txt(b)) && !there.listed.length) continue;
     const f = { id: idOf(b), kind: 'file', label: said, value: '', ...there,
                 given: (window.__jaFilesGiven || {})[said] || null, opens_dialog: true, required: true };
@@ -2669,8 +2701,8 @@ PEEK_JS = ("([form, prefix]) => ({found: form ? (" + EXTRACT_JS.strip() + ")(pre
 # counted value alone (never a value; nothing on the element nor on the page's window).
 # A file the person puts in (chosen in a file box, dropped or pasted: trusted events) is kept by its name alone, with the
 # heading of the button whose menu took it (a resume's, formjs's listedFiles): the file box that menu brought up, or,
-# where it brought up none, the last button pressed. null where that isn't known: a file dropped or pasted, or chosen
-# after a press on something else.
+# where it brought up none, the last button pressed; else the file box's own label ("Transcript"). null where none of
+# these is known: a file dropped or pasted, or chosen in a box with no label.
 # Known: a site's script that types into the very box the person just pressed, within the second, is still heard as
 # theirs; the offer shows the value and is kept only on their Yes.
 # TOUCHED_JS, in the same world, gives the ids (data-ja-id, a group's data-ja-gid-member) of the boxes changed so
@@ -2706,6 +2738,9 @@ TOUCH_MARK_JS = """(() => {
     opener = {el, heading, before: shownFiles(), brought: false};
   };
   const names = (files) => Array.from(files || []).map((f) => String(f.name));
+  const named = (box) => (box.getAttribute('aria-labelledby') || '').split(/\\s+/).filter(Boolean)
+    .map((i) => words(document.getElementById(i))).join(' ').trim() || box.getAttribute('aria-label')
+    || Array.from(box.labels || []).map(words).join(' ').trim() || null;
   const aim = (e) => {
     try {
       if (e instanceof Event && e.isTrusted && e.target instanceof Element) {
@@ -2747,7 +2782,8 @@ TOUCH_MARK_JS = """(() => {
   window.addEventListener('change', (e) => {
     const box = e.target;
     if (!e.isTrusted || !(box instanceof HTMLInputElement) || box.type !== 'file' || !box.files.length) return;
-    filed.push({heading: from.get(box) || (opener && !opener.brought ? opener.heading : null), names: names(box.files)});
+    filed.push({heading: from.get(box) || (opener && !opener.brought ? opener.heading : named(box)),
+                names: names(box.files)});
   }, true);
   for (const [kind, from] of [['drop', 'dataTransfer'], ['paste', 'clipboardData']]) {
     window.addEventListener(kind, (e) => {

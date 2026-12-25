@@ -2940,7 +2940,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return
         if not await browser.mark_touches(tab):  # (in a world of the desk's own, out of the page's reach)
             return
-        browser.files_listed(tab, data.get("fields") or [])
+        browser.files_listed(tab, data.get("fields") or [], data.get("errors") or [])
         shown = {str(f.get("id")): f.get("value") for f in data.get("fields") or [] if isinstance(f, dict)}
         asks = {str(f.get("id")): _asks(f) for f in data.get("fields") or [] if isinstance(f, dict)}
         run.left_page = {"boxes": {place: shown.get(fid) for fid, place in _places_of(run, data).items()},
@@ -2978,7 +2978,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
     async def _files_only(self, tab: Any) -> None:
         data, _ = await self.srv.browser.peek(tab)
-        await self.srv.browser.their_files(tab, data.get("fields") or [])
+        await self.srv.browser.their_files(tab, data.get("fields") or [], data.get("errors") or [])
 
     async def _heard(self, run: Run, tab: Any, left: dict[str, Any]) -> None:
         browser, over = self.srv.browser, run.went_in.over
@@ -2988,7 +2988,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
         if any(f.get("kind") == "password" for f in fields) or browser.acts(tab) != left["acts"]:
             return
-        await browser.their_files(tab, fields)  # (a resume they added under its heading is that box's value now)
+        # (a resume they added under its heading is that box's value now)
+        await browser.their_files(tab, fields, data.get("errors") or [])
         places = _places_of(run, data)
         for f in fields:
             place = places.get(str(f.get("id")), "")

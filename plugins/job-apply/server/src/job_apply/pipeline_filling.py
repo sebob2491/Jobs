@@ -279,7 +279,8 @@ class FillingMixin:
             run.cards_theirs.extend(_card_key(c) for c in await self.srv.browser.job_cards())
             with contextlib.suppress(Exception):  # (a tab mid-way through loading: nothing of theirs is told there)
                 data, _ = await self.srv.browser.peek(run.page)
-                await self.srv.browser.their_files(run.page, data["fields"])
+                await self.srv.browser.their_files(run.page, data["fields"], data["errors"])
+                await self.srv.browser.once_theirs_are_in(run.page, data["fields"])
 
     async def _end_held_jobs(self, run: Run, data: dict[str, Any]) -> bool:
         """A job the person still holds, ended by the site's reading of the resume (UKG Pro makes a card of each job,

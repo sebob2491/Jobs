@@ -9,7 +9,7 @@ import re
 import threading
 import time
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urlparse
+from urllib.parse import parse_qsl, quote, urlencode, urlparse
 
 import pytest
 import yaml
@@ -646,6 +646,7 @@ def test_a_create_your_profile_with_a_resume_box_is_the_application_as_before(sr
     assert (r.status, last) == ("ready", "1729"), (r.code, r.reason, r.log)
 
 
+UNTOLD = "the page doesn't say which file is in \u201cAdd Resume\u201d, or whether one is"
 LISTS_OLD = "\u201cAdd Resume\u201d lists \u201c{}\u201d, and the desk can't tell that it's the resume to send"
 
 
@@ -769,7 +770,7 @@ def test_a_resume_the_person_added_is_never_overwritten_however_the_page_names_i
     assert given == [["resume.pdf", name]] * 2, r.log
     assert r.status == status, (r.code, r.reason, r.look_at, r.log)
     untold = "* uploaded" not in query and "says" in query
-    assert r.look_at == (["the page doesn't say which file is in \u201cAdd Resume\u201d"] if untold else []), r.look_at
+    assert r.look_at == ([UNTOLD] if untold else []), r.look_at
 
 
 @pytest.mark.parametrize("query, theirs, submit, status", [
@@ -801,7 +802,7 @@ def test_a_resume_the_person_added_after_loading_the_page_again_is_never_overwri
     assert given == [mine.name if theirs else "resume.pdf"], r.log
     assert r.status == status, (r.code, r.reason, r.look_at, r.log)
     untold = "says" in query
-    assert r.look_at == (["the page doesn't say which file is in \u201cAdd Resume\u201d"] if untold else []), r.look_at
+    assert r.look_at == ([UNTOLD] if untold else []), r.look_at
 
 
 def test_an_old_resume_listed_after_the_stop_is_never_taken_for_the_persons(srv, monkeypatch):
@@ -832,7 +833,7 @@ def test_a_resume_that_went_in_never_stops_the_job_for_the_pages_words_for_it(sr
     r, _ = _jobvite_run(srv, monkeypatch, f"?keeps&says={says}", submit=submit)
     assert (r.status, r.questions) == (status, []), (r.code, r.reason, r.look_at, r.log)
     untold = LISTS_OLD.format(says) if says.endswith(".pdf") else \
-        "the page doesn't say which file is in \u201cAdd Resume\u201d"
+        UNTOLD
     assert r.look_at == ([untold] if status == "ready" else []), r.look_at
 
 
@@ -899,6 +900,175 @@ def test_words_by_a_resume_that_dont_say_it_is_in_are_left_to_the_person(srv, mo
     r, _ = _jobvite_run(srv, monkeypatch, query, submit=True)
     said = f"the page said \u201c{look}\u201d by \u201cAdd Resume\u201d, so the desk can't tell that your resume is in"
     assert (r.status, r.look_at) == ("ready", [said]), r.log
+
+
+def _row(*shown):
+    """?t= for _jobvite_run: the file's row with these words beside its name, each from its time (ms) on."""
+    return "&t=" + quote(json.dumps([[ms, f"<li><span>*</span> <span>{words}</span></li>"] for ms, words in shown]))
+
+
+CANT_TELL = "the page said \u201c{}\u201d by \u201cAdd Resume\u201d, so the desk can't tell that your resume is in"
+
+
+@pytest.mark.parametrize("words", ["Virus scan passed", "No virus found", "Uploaded, no errors", "0 errors",
+                                   "Upload complete", "Uploaded just now", "Uploaded today at 7:44 PM", "2 pages",
+                                   "Your resume has been received"])
+def test_usual_words_beside_a_resume_that_is_in_hold_nothing(srv, monkeypatch, words):
+    """"virus" and "errors" alone read as a refusal: the job stopped with "The site turned down the file: 'Virus scan
+    passed'", and stopped again at each Carry on. "Upload complete" held the application (the fourth check)."""
+    r, _ = _jobvite_run(srv, monkeypatch, "?keeps" + _row((0, words)), submit=True)
+    assert (r.status, r.look_at) == ("submitted", []), (r.code, r.reason, r.log)
+
+
+@pytest.mark.parametrize("words", ["Maximum file size: 5 MB", "Only one file can be attached",
+                                   "Not the right file? Remove it", "Your resume must be reviewed before you submit"])
+def test_a_rule_beside_a_resume_that_is_in_is_held_never_a_stop(srv, monkeypatch, words):
+    """A rule on what the site takes names no failure: the job is ready, never stopped at a box the person can't get
+    past, and the words are theirs to look at (the fourth check)."""
+    r, _ = _jobvite_run(srv, monkeypatch, "?keeps" + _row((0, words)), submit=True)
+    assert (r.status, r.look_at) == ("ready", [CANT_TELL.format(words)]), (r.code, r.reason, r.log)
+
+
+@pytest.mark.parametrize("words", ["Uploading 45%", "Processing", "Virus scan in progress"])
+@pytest.mark.parametrize("then, status", [("", "submitted"), ("Upload failed", "needs_you")])
+def test_a_resume_still_on_its_way_is_waited_for(srv, monkeypatch, words, then, status):
+    """The row was read once, while the file was going up: a good one was held for words that cleared seconds later, and
+    one refused after its scan was only held as "Uploading 45%" (the fourth check)."""
+    r, _ = _jobvite_run(srv, monkeypatch, "?keeps" + _row((0, words), (2500, then)), submit=True)
+    assert (r.status, r.look_at) == (status, []), (r.code, r.reason, r.log)
+    assert (then or "Submitted") in r.reason, r.reason
+
+
+def test_a_resume_on_its_way_for_good_is_held(srv, monkeypatch):
+    monkeypatch.setattr(browser_module, "UPLOAD_SHOWN_WAIT", 1)
+    r, _ = _jobvite_run(srv, monkeypatch, "?keeps" + _row((0, "Scanning for viruses")), submit=True)
+    assert (r.status, r.look_at) == ("ready", [CANT_TELL.format("Scanning for viruses")]), (r.code, r.reason, r.log)
+
+
+REFUSED_ELSEWHERE = {
+    "brackets": ("t", "<li>* (upload failed)</li>", "needs_you"),
+    "brackets, infected": ("t", "<li>* (rejected: virus found)</li>", "needs_you"),
+    "past the row's menu": ("t", "<li><span>*</span> <button type='button' aria-haspopup='true'>More</button> "
+                                 "<span>Upload failed</span></li>", "needs_you"),
+    "an icon": ("t", "<li><span>*</span> <span role='img' aria-label='Upload failed'>!</span></li>", "needs_you"),
+    "an svg": ("t", "<li><span>*</span> <svg width='9' height='9'><title>Upload failed</title></svg></li>",
+               "needs_you"),
+    "the top": ("top", "<div role='alert'>Your resume could not be uploaded</div>", "ready"),
+    "the top, by name": ("top", "<div role='alert'>* could not be uploaded</div>", "ready"),
+    "the end": ("end", "<div role='alert'>Resume upload failed</div>", "ready")}
+
+
+@pytest.mark.parametrize("where", list(REFUSED_ELSEWHERE))
+def test_a_refusal_said_anywhere_is_never_missed(srv, monkeypatch, where):
+    """Each was taken as in, and Submit for me sent the application with nothing to look at (the fourth check)."""
+    how, html, status = REFUSED_ELSEWHERE[where]
+    drawn = f"&t={quote(json.dumps([[0, html]]))}" if how == "t" else f"&{how}={quote(html)}"
+    r, _ = _jobvite_run(srv, monkeypatch, "?keeps" + drawn, submit=True)
+    assert r.status == status, (r.code, r.reason, r.look_at, r.log)
+    if status == "ready":
+        said = re.sub("<.*?>", "", html).replace("*", "resume.pdf")
+        assert r.look_at == [CANT_TELL.format(said)], r.look_at
+
+
+@pytest.mark.parametrize("html", [
+    "<li><span>*</span> <img alt='PDF' src='data:,'> <button type='button' aria-haspopup='true'>More</button></li>",
+    "<li>* (18.2 KB)</li>", "<li>* (Uploaded)</li>"])
+def test_a_row_with_an_icon_a_menu_or_its_size_in_brackets_is_in(srv, monkeypatch, html):
+    r, _ = _jobvite_run(srv, monkeypatch, f"?keeps&t={quote(json.dumps([[0, html]]))}", submit=True)
+    assert (r.status, r.look_at) == ("submitted", []), (r.code, r.reason, r.log)
+
+
+@pytest.mark.parametrize("end", ["<div role='alert'>Cover letter upload failed</div>",
+                                 "<div role='alert'>Resume saved</div>"])
+def test_an_alert_about_another_thing_holds_nothing(srv, monkeypatch, end):
+    r, _ = _jobvite_run(srv, monkeypatch, f"?keeps&end={quote(end)}", submit=True)
+    assert (r.status, r.look_at) == ("submitted", []), (r.code, r.reason, r.log)
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_a_hint_said_again_on_the_files_own_row_is_about_the_file(srv, monkeypatch, again):
+    """The line that stood under the heading from the start says nothing of the file; the same words drawn on its row
+    once it's in are the site's reason for turning it down (the fourth check)."""
+    hint = "Your file must be under 2 MB"
+    r, _ = _jobvite_run(srv, monkeypatch, f"?keeps&note={quote(hint)}" + (_row((0, hint)) if again else ""),
+                        submit=True)
+    assert (r.status, r.look_at) == (("ready", [CANT_TELL.format(hint)]) if again else ("submitted", [])), r.log
+
+
+@pytest.mark.parametrize("query, status, look", [
+    (_row((0, "Virus scan in progress"), (3000, "")), "submitted", None),
+    (_row((0, "Not yet scanned"), (3000, "")), "submitted", None),
+    (_row((0, "Virus scan passed")), "submitted", None),
+    (_row((0, "Your file must be under 2 MB")), "ready", CANT_TELL.format("Your file must be under 2 MB")),
+    ("&top=" + quote("<div role='alert'>* could not be uploaded</div>"), "ready",
+     CANT_TELL.format("Taylor CV.pdf could not be uploaded"))])
+def test_the_persons_own_resume_is_replaced_only_where_the_site_says_it_failed(srv, monkeypatch, tmp_path, query,
+                                                                               status, look):
+    """They add their resume at a stop and press Carry on while the site scans it: "Virus scan in progress" read as a
+    refusal, the desk's own went in over theirs, and the card said the site had turned theirs down (the fourth
+    check)."""
+    mine = tmp_path / "Taylor CV.pdf"
+    mine.write_bytes(b"theirs")
+
+    async def then(applier, r):
+        await listening(r)
+        await r.page.reload()
+        await r.page.click("#resume")
+        await r.page.set_input_files("#file-0", str(mine))
+        await r.page.wait_for_timeout(200)
+        given.append(await r.page.evaluate("() => given"))
+        await _carry_on(applier, r)
+
+    given = []
+    r, (names, _, _) = _jobvite_run(srv, monkeypatch, "?ask&keeps" + query, then=then, submit=True)
+    assert given == [[mine.name]] and names.startswith(mine.name), (names, r.log)
+    assert (r.status, r.look_at) == (status, [look] if look else []), (r.code, r.reason, r.log)
+
+
+def test_the_persons_own_resume_refused_after_a_scan_is_said(srv, monkeypatch, tmp_path):
+    """Refused in so many words only once the site had looked at it, after Carry on: the desk's own goes in, and that's
+    said on the card, as where it was refused at once."""
+    mine = tmp_path / "Taylor CV.pdf"
+    mine.write_bytes(b"theirs")
+
+    async def then(applier, r):
+        await listening(r)
+        await r.page.click("#resume")
+        await r.page.set_input_files("#file-0", str(mine))
+        await r.page.evaluate("""() => {
+          const li = document.querySelector('#files li');
+          li.innerHTML = 'Taylor CV.pdf <span>Scanning for viruses</span>';
+          setTimeout(() => { li.querySelector('span').textContent = 'Virus found'; }, 2500);
+        }""")
+        await _carry_on(applier, r)
+
+    r, (names, _, _) = _jobvite_run(srv, monkeypatch, "?ask&keeps", then=then, submit=True)
+    assert (r.status, names) == ("ready", "resume.pdf"), (r.code, r.reason, r.log)
+    assert r.look_at == ["the site turned down the file you added to \u201cAdd Resume\u201d "
+                         "(\u201cVirus found\u201d), so the desk put its own in"], r.look_at
+
+
+@pytest.mark.parametrize("label, given_to_resume", [("Transcript", ["resume.pdf"]), ("Writing sample", ["resume.pdf"]),
+                                                    ("File", []), ("Upload your resume", [])])
+def test_a_file_put_in_a_box_with_its_own_label_never_keeps_the_resume_out(srv, monkeypatch, tmp_path, label,
+                                                                           given_to_resume):
+    """After loading the page again they add a file in a plain box labelled "Transcript": the desk left its resume out,
+    and the card said only that the page doesn't say which file is in the resume's box (the fourth check). A box whose
+    label doesn't say, or names a resume, may hold theirs: nothing is put over it, and it's held."""
+    mine = tmp_path / "Taylor.pdf"
+    mine.write_bytes(b"theirs")
+
+    async def then(applier, r):
+        await listening(r)
+        await r.page.reload()
+        await r.page.set_input_files("#other", str(mine))
+        await _carry_on(applier, r)
+        got.append(await r.page.evaluate("() => window.given || [sessionStorage.sent]"))
+
+    got = []
+    r, _ = _jobvite_run(srv, monkeypatch, f"?ask&keeps&box={quote(label)}", then=then, submit=not given_to_resume)
+    assert (r.status, got) == ("ready", [given_to_resume]), (r.code, r.reason, r.log)
+    assert (UNTOLD in r.look_at) == (not given_to_resume), r.look_at
 
 
 def test_a_resume_of_the_persons_the_site_refused_is_said(srv, monkeypatch, tmp_path):
@@ -1041,7 +1211,7 @@ def test_a_resume_dropped_or_pasted_after_loading_the_page_again_is_never_overwr
     given = []
     r, _ = _jobvite_run(srv, monkeypatch, "?ask&keeps&says=1 file attached", then=then, submit=True)
     assert given == [mine.name if how == "drop" else "image.png"], r.log
-    assert (r.status, r.look_at) == ("ready", ["the page doesn't say which file is in \u201cAdd Resume\u201d"]), r.log
+    assert (r.status, r.look_at) == ("ready", [UNTOLD]), r.log
 
 
 def test_a_resume_added_in_practice_mode_is_never_overwritten(srv, monkeypatch, tmp_path):
@@ -11983,14 +12153,16 @@ PRIVACY_WORDS = "Example Semi handles your details as its privacy notice says."
     ("Any claim arising out of your application is subject to binding arbitration. " + "Example Semi makes parts. " * 25
      + "Our Terms of Use say how to use this site.", "I agree", False),
     (PRIVACY_WORDS, "I agree", True),
+    # (what a site does with a court's order, and to verify the account, is no waiver and no sign-up for texts)
+    ("We may release your personal information in response to a subpoena, court order or legal process, to protect our "
+     "rights, or to defend us from claims.", "I agree to the Terms and Conditions", True),
+    ("We may send texts to your phone to verify your account.", "I agree to the Terms and Conditions", True),
     (PRIVACY_WORDS, "I agree to the Terms and Conditions", True)])
 def test_an_account_forms_terms_box_under_words_never_agreed_to_is_the_persons(srv, monkeypatch, job_apply_home, words,
                                                                                label, ticked):
     """The Create Account page with no Apply goes to the accounts step, which read a terms box by its own label: the
     desk ticked it, and made the account, under a jury trial given up. Under a privacy notice it still does, and keeps
     the words it agreed to."""
-    from urllib.parse import quote
-
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     saved_password(monkeypatch)
     manage_accounts(job_apply_home)
@@ -12010,7 +12182,7 @@ def test_an_account_forms_terms_box_under_words_never_agreed_to_is_the_persons(s
     r, (checked, as_made) = run(go())
     assert (checked, bool(as_made)) == (ticked, ticked), (r.code, r.reason, r.log, r.agreed)
     if ticked:
-        assert [PRIVACY_WORDS in a["words"] for a in r.agreed if a["heading"] == label] == [True], r.agreed
+        assert [words in a["words"] for a in r.agreed if a["heading"] == label] == [True], r.agreed
     else:
         assert r.status == "needs_you" and r.agreed == [], (r.code, r.reason, r.agreed)
 
@@ -17406,6 +17578,40 @@ def test_with_manage_accounts_an_email_first_site_makes_the_account_with_the_ema
     assert any(line.startswith("created your account on") and "the code it emailed you" in line for line in r.log), log
     assert any(line.startswith("filled") for line in r.log) and asked and set(asked) == {"code"}, (asked, log)
     assert r.status != "submitted", (r.status, r.reason)
+
+
+@pytest.mark.parametrize("words, made", [
+    ("Any claim arising out of your application is subject to binding arbitration, and you waive your right to a jury "
+     "trial.", False), ("Example Corp handles your details as its privacy notice says.", True)])
+def test_an_email_first_sites_agreement_step_is_read_with_the_words_above_its_box(srv, monkeypatch, job_apply_home,
+                                                                                  words, made):
+    """The other two ways to make an account read a terms box with the words it answers to; this one ticked "I have read
+    and agree to the Privacy Policy" under a jury trial given up, and pressed Submit (the fourth check)."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    manage_accounts(job_apply_home)
+    inbox_with_code(monkeypatch)
+    job = srv.add_job(url=fixture_url(EIGHTFOLD) + f"?words={quote(words)}", title="Financial Analyst",
+                      company="Example Corp")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.code == "account_theirs" or r.need == "questions" or r.status == "ready",
+                        about=state(r))
+            return r, await r.page.evaluate("() => [sessionStorage.getItem('account'), "
+                                            "(document.getElementById('consent-checkbox') || {}).checked ?? null]")
+        finally:
+            await applier.stop()
+
+    r, (account, ticked) = run(go())
+    if made:
+        assert account == "sam.rivera@example.com", (r.code, r.reason, r.log)
+        assert [words in a["words"] for a in r.agreed if a["what"] == "account box"] == [True], r.agreed
+    else:
+        assert (r.code, account, ticked, r.agreed) == ("account_theirs", None, False, []), (r.reason, r.log)
+        assert "\u201cI have read and agree to the Privacy Policy\u201d" in r.reason, r.reason
 
 
 @pytest.mark.parametrize("words, pressed", [("Check your email. We sent a code to your email.", True),

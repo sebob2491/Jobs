@@ -40,7 +40,7 @@ SAID = {
     "applying_agrees": "the page says applying agrees to more: {why}",
     "entry": "{label} shows {shows}, which isn't in your profile",
     "resume": "{label} holds {shows}, a file the site kept from before",
-    "which_file": "the page doesn't say which file is in {label}",
+    "which_file": "the page doesn't say which file is in {label}, or whether one is",
     "listed_file": "{label} lists {shows}, and the desk can't tell that it's the resume to send",
     "file_words": "the page says \u201c{why}\u201d by {label}, so the desk can't tell that your resume is in",
     "file_refused": "the site turned down the file you added to {label} (\u201c{why}\u201d), so the desk put its own "
@@ -1511,25 +1511,70 @@ _BESIDE_FILE = re.compile(
     r"|[^a-z\u00c0-\u024f]+", re.I)
 
 
-# What a site says of a file it refused, and what else it may say on its row of one that's in
+# What a site says beside a file. That nothing is wrong with it ("No virus found", "0 errors", "Virus scan passed"),
+# taken out first, so that its "virus" and "errors" are no refusal's
+_NOTHING_WRONG = re.compile(
+    r"\b(?:no|0|zero|without(?: any)?|free of) (?:[a-z-]+ ){0,2}?(?:error|virus|threat|problem|issue|malware|"
+    r"infect|fail|reject)\w*(?: (?:was |were )?(?:found|detected|reported))?(?![\w'\u2019])|"
+    r"\b(?:virus|error)[- ]free\b|"
+    r"\b(?:(?:virus|security|malware) )?(?:scan(?:ned|ning)?|check(?:ed|ing)?|(?:up)?loading|upload|processing|parsing)"
+    r"(?: (?:is|was|has))? (?:passed|completed?|finished|done|clean|success(?:ful(?:ly)?)?|ok)\b|"
+    r"\breport (?:an? )?(?:error|problem|issue)s?\b", re.I)
+# that it's still on its way: read again until it isn't
+_ON_ITS_WAY = re.compile(
+    r"\b(?:(?:up)?loading|processing|scanning|checking|verifying|analy[sz]ing|parsing|saving|importing|queued|"
+    r"in progress|please wait|not yet)\b|\bscan pending\b|\bpending (?:\w+ )?scan\b|"
+    r"(?<![\d.])\d{1,2}(?:\.\d+)?\s?%", re.I)
+# that it didn't take it, in so many words: never a rule on what it takes ("Maximum file size: 5 MB", "Only one file can
+# be attached"), nor what may or must be done with it ("You can't add another", "Not the right file?")
+_TAKEN = (r"(?:(?:been|be|we|successfully|properly) ){0,3}(?:upload|attach|add|read|open|process|accept|support|allow|"
+          r"permit|sav|stor|receiv|import|load|recogni[sz]|us)(?:e?d|e)?\b(?! (?:another|more|any|other|additional|"
+          r"further|a second|multiple|until|unless|yet|again|for|by|to)\b)")
 _REFUSED_FILE = re.compile(
-    r"\b(?:fail\w*|errors?|not|cannot|cant|couldnt|unable|unsupported|invalid|incorrect|wrong|corrupt\w*|damaged|"
-    r"infected|virus|empty|too (?:large|big|long|small|many)|larger|exceed\w*|max(?:imum)?|limit\w*|must|only|allowed|"
-    r"reject\w*|refused|denied|declined|try again|problem|unsuccessful\w*)\b|n['\u2019]t\b", re.I)
-_IN_ALREADY = re.compile(r"\b(?:success(?:ful(?:ly)?)?|completed?|done|size|type|added|selected|pdf|docx?|rtf|odt|"
-                         r"txt)\b", re.I)
+    r"\bfail(?:ed|ure)\b(?! uploads\b)|\berror\b|\bunsuccessful(?:ly)?\b|\bwent wrong\b|\bthere (?:was|is) a problem\b|"
+    r"\b(?:unsupported|invalid|incorrect|wrong|bad)(?: \w+)? (?:file|type|format|document|size|extension)s?\b|"
+    r"\bnot (?:a )?(?:valid|supported|accepted|allowed|permitted|recogni[sz]ed)\b(?! (?:until|unless|yet|to|for)\b)|"
+    r"\b(?:corrupt(?:ed)?|damaged|infected|rejected|refused|denied|declined)\b|\bis empty\b|"
+    r"\bvirus(?:es)? (?:was |were )?(?:found|detected)\b|\bcontains? (?:a |\w+ )?virus|"
+    r"\btoo (?:large|big|long|small|many)\b|\bexceed(?:s|ed)\b|"
+    r"(?<!\byou )\b(?:(?:could|did|was|were|is|are|has|have|does)(?:n['\u2019]?t| not)|can(?:['\u2019]?t|not| not)|"
+    rf"unable to|(?<!\bdo )not) {_TAKEN}", re.I)
+# (a rule for any file, a condition or a question, which say nothing of the one that went in)
+_FOR_ANY_FILE = re.compile(r"\b(?:if|when|unless|until|in case|once|files|documents|attachments|resumes)\b[^.;!]*|"
+                           r"[^.;!]*\?", re.I)
+# and what else it may say on its row of one that's in
+_IN_ALREADY = re.compile(r"\b(?:(?:has |have )?(?:been )?(?:uploaded|attached|added|received|parsed)|"
+                         r"success(?:ful(?:ly)?)?|completed?|done|size|type|added|selected|pdf|docx?|rtf|odt|txt|"
+                         r"last updated|just now|today|yesterday|(?:(?:a few|an?) )?(?:seconds?|minutes?|hours?|days?) "
+                         r"ago|at|by you|pages?|ready(?! (?:to|for)\b)|clear|x)\b", re.I)
 
 
 def beside_file(words: Iterable[str]) -> tuple[str, str]:
-    """What the words on a listed file's row say of it: "" where they're only its size, its date, its kind, that it's
-    in and its buttons, "refused" where the site says it didn't take it, else "unsure"; and the words that say so."""
-    unsure = ""
+    """What the words on a listed file's row say of it, and the words that say so: "" where they're only its size, its
+    date, its kind, that it's in and its buttons; "refused" where the site says in so many words that it didn't take it;
+    "busy" where it's still on its way; else "unsure" (a rule on what the site takes among them): the file is left where
+    it is, for the person to look at."""
+    found = dict[str, str]()
     for said in words:
-        if _REFUSED_FILE.search(said):
+        plain = _NOTHING_WRONG.sub(" ", said)
+        if _REFUSED_FILE.search(_FOR_ANY_FILE.sub(" ", plain)):
             return "refused", said
-        if _BESIDE_FILE.sub("", _IN_ALREADY.sub(" ", said)):
-            unsure = unsure or said
-    return ("unsure", unsure) if unsure else ("", "")
+        if _ON_ITS_WAY.search(plain):
+            found.setdefault("busy", said)
+        elif _BESIDE_FILE.sub("", _IN_ALREADY.sub(" ", plain)):
+            found.setdefault("unsure", said)
+    return next(((state, found[state]) for state in ("busy", "unsure") if state in found), ("", ""))
+
+
+def file_refused(errors: Iterable[str], names: Collection[str]) -> str:
+    """An alert or an error of the page's, wherever it stands, that says a file, or the resume, didn't go in ("Your
+    resume could not be uploaded"), or "": never another document's alone ("cover letter")."""
+    for said in errors:
+        named = any(n and n.casefold() in said.casefold() for n in names)
+        if (named or re.search(r"\bfiles?\b|\bdocument\b|\battachment\b|\bupload\w*\b", said, re.I)
+                and not _OTHER_FILE.search(said) or _RESUME_BOX.search(said)) and beside_file([said])[0] == "refused":
+            return said
+    return ""
 
 
 def _bare(name: str) -> str:

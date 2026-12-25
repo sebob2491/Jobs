@@ -12,6 +12,7 @@
         being considered for other open positions (Northrop's); ?contact=optional: the same, not
         required. ?late: its Submit is drawn a moment after its boxes (Northrop's, live). ?question: also a
         required choice between two ("Preferred contact method": Email or Phone), which is the person's.
+        ?words=<text>: words above its box.
      3. "Create an account": the email (kept from the sign-in), Continue. An email it has an account
         for gets "An account already exists with this email." (?exists).
      4. "Check your email": a box per digit of the emailed code (123456), Submit. Then the application
@@ -58,6 +59,7 @@
 
   function consent() {
     view.innerHTML = '<div class="consentContainer-3hcDK"><h2 id="head">Please review before continuing</h2>'
+      + (params.has('words') ? '<p>' + params.get('words') + '</p>' : '')
       + '<div><input id="consent-checkbox" type="checkbox" value="label" '
       + 'aria-label="I have read and agree to the Privacy Policy"><label for="consent-checkbox"><span></span></label>'
       + '<span>I have read and agree to the <a href="privacy.html" target="_blank">Privacy Policy'

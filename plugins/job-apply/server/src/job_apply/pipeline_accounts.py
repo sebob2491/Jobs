@@ -498,7 +498,18 @@ class AccountsMixin:
                                         f"I couldn't find the button that goes on with making your account "
                                         f"on {site}", code="no_step_button")
         if view == "consent":
-            ticked = pipeline._consent_boxes(data)
+            agrees = pipeline._consent_boxes(data)
+            ticked = await self._said_terms(agrees)  # (read with the words it answers to, as any account's terms box)
+            if len(ticked) < len(agrees):
+                other = next(f for f in agrees if str(f["id"]) not in {str(t["id"]) for t in ticked})
+                return await self._account_theirs(run, data, f"{pipeline._cap(site)} has no account for your email "
+                                            f"yet, and to make one it asks for \u201c{self._choice_said(other)}\u201d, "
+                                            "whose words agree to more than the site's terms, or couldn't be read. The "
+                                            "desk never agrees to that for you: read them, and tick it and press its "
+                                            f"\u201c{button['text'].strip()}\u201d in the desk's browser window if "
+                                            "you're happy to (or sign in with the email you use there). The desk then "
+                                            "makes the account with your email and the code it emails you, and carries "
+                                            "on", tail=False, code="account_theirs")
             run.did("picked", ticked)
             if ticked and not (await srv.fill_form([{"id": f["id"], "value": True} for f in ticked])).get("ok"):
                 return await self._account_theirs(run, data,

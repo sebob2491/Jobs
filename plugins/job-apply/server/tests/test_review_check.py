@@ -2184,3 +2184,31 @@ def test_a_right_given_up_is_held_however_its_put(clause):
 @pytest.mark.parametrize("line", OF_THE_WORK)
 def test_the_works_own_words_are_no_right_given_up(line):
     assert _terms_box(line) == ""
+
+
+@pytest.mark.parametrize("state, words", [
+    ("refused", ["This file could not be uploaded", "Your file couldn\u2019t be uploaded", "Upload failed",
+                 "rejected: virus found", "We couldn't read that file", "Unsupported file type", "Invalid file",
+                 "File type not supported", "File is too large. Maximum size is 2 MB", "Error: please try again",
+                 "0 uploaded, 1 failed", "An error occurred while processing your file"]),
+    ("busy", ["Uploading 45%", "45%", "Virus scan in progress", "Checking for errors", "Not yet scanned",
+              "Scan pending"]),
+    ("", ["Virus scan passed", "No virus found", "0 errors", "Uploaded, no errors", "Upload complete", "100%",
+          "Uploaded today at 7:44 PM", "Uploaded by you", "Last updated: Dec 25, 2026", "Ready", "Parsed", "Clear", "x",
+          "Your resume has been received", "Processing complete", "Uploaded 2 minutes ago"]),
+    ("unsure", ["Maximum file size: 5 MB", "Only one file can be attached", "Not the right file? Remove it",
+                "Your file must be under 2 MB", "If the upload fails, try again", "You can't add another file",
+                "Your resume cannot be changed once uploaded", "Files over 5 MB are not accepted", "Ready to upload",
+                "Upload", "Cancel", "Pending review", "We could not scan this file", "Not complete"])])
+def test_what_the_words_beside_a_file_say_of_it(state, words):
+    """Loose words ("virus", "errors", "not", "only") read as a refusal, whatever they said: the desk stopped at a good
+    upload, or put its own resume in over the person's. A refusal is one in so many words; a rule, and a button a file
+    has while it's still going up or waiting to ("Cancel", "Upload"), leave it to the person."""
+    assert {w: rc.beside_file([w])[0] for w in words} == dict.fromkeys(words, state)
+
+
+def test_an_alert_that_the_resume_didnt_go_in_is_known_from_one_about_another_thing():
+    said = ["resume.pdf could not be uploaded", "Your resume could not be uploaded", "File upload failed"]
+    assert [rc.file_refused([s], ["resume.pdf"]) for s in said] == said
+    assert rc.file_refused(["Resume is required", "Cover letter upload failed", "transcript.pdf could not be uploaded",
+                         "Invalid email address", "Something went wrong"], ["resume.pdf"]) == ""
