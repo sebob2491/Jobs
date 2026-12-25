@@ -3006,6 +3006,18 @@ def _local_or_relocate(prof: Profile, job: dict, label: str = "") -> Any:
     return None
 
 
+# A question of whether, or how much, the person would travel; and one that only has the word in it: an employer's name,
+# a policy, a trip taken (Allegiant Travel Company's "Do you consent to Allegiant sharing your ... information",
+# answered Yes, Dec 25 2026)
+_WOULD_TRAVEL = re.compile(
+    r"\b(willing\w*|able|ability|available|availability|open|comfortable|ok|okay|prepared|ready|can|could|will|would|"
+    r"interested|prefer\w*|expect\w*|requir\w*|needs?|needed|necessary|percent\w*|how (much|often|far)|amount|up to|"
+    r"travels|involv\w*|includ\w*)\b|^travel\w*( for work)?$")
+_TRAVEL_BY_NAME = re.compile(
+    r"\btravel (compan|cent(er|re)s?\b|agen|polic|deal|industr|insurance|nurs|leisure|expens|reimburs|offer|news|"
+    r"document|histor|services?\b|group\b|inc\b|llc\b)|\btravell?ed\b|\btravel (and|&) (leisure|tourism|expense)")
+
+
 def _travel(prof: Profile, job: dict, label: str = "") -> Any:
     """Willing to travel: not whether anything stops the person travelling, nor a passport, nor
     travel abroad, which a willingness to travel (some of the time) doesn't say."""
@@ -3015,7 +3027,9 @@ def _travel(prof: Profile, job: dict, label: str = "") -> Any:
                  # customer's site, which is the travel asked about: the review of 0.3.187)
                  r"(reliable|own|dependable|personal) transportation|commut|to and from (work|home|the (job|"
                  r"work) ?site)|travel to work\b(?! at| on| in| with)|travel to the (job|work) ?site",
-                 norm(label)):
+                 norm(label)) or _TRAVEL_BY_NAME.search(norm(label)):
+        return None
+    if label and "%" not in label and not _WOULD_TRAVEL.search(norm(label)):
         return None
     v = prof.get("preferences.willing_to_travel")
     percent = r"(\d+) ?(?:%|percent|per cent)"
@@ -4847,6 +4861,20 @@ _DECLINE_BOX = re.compile(r"^\s*i (?:decline|prefer not|do not wish|don'?t wish)
                           r"self-identify|identify)\b[\s:,-]*(\S.{1,150}?)\s*$", re.I)
 
 
+# A question that asks the person to agree to something, or whether something may be done with them or their details
+_ASKS_CONSENT = re.compile(r"\b(consents?|consenting|agree|agreeing|authori[sz]e|permit|permission|allow|opt(ing)? in|"
+                           r"(may|can) (we|our)|acknowledge|accept|sign (me )?up|"
+                           r"(like|want|wish|interested) (to|in) (receiv\w*|join\w*|hear\w*|be contacted))\b", re.I)
+
+
+def _yes_to_what_the_desk_never_agrees_to(label: str, ans: Answer) -> bool:
+    """Is this a rule's own Yes, from a word the question happens to have ("travel", "relocation"), to a consent the
+    desk never gives (never.py: their details shared, texts, marketing, a waiver)? What the person answered themselves
+    is theirs."""
+    return not ans.rule.startswith("answers[") and polarity(str(ans.value)) is True \
+        and bool(_ASKS_CONSENT.search(label)) and bool(_never_for_them(label))
+
+
 def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inputs_on_page: int = 1,
                   unmatched: list[Answer] | None = None) -> Answer | None:
     """The answer for a field, or None. A self-identification answer the profile gives but the
@@ -4856,6 +4884,8 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
     ans = _dated(field, _resolve_field(field, prof, job, file_inputs_on_page, unmatched))
     kind = field.get("kind", "text")
     label = field.get("label") or field.get("name") or ""
+    if ans is not None and _yes_to_what_the_desk_never_agrees_to(f"{label} {field.get('around') or ''}", ans):
+        return None
     # (never a box asking for an explanation: "If you were ever terminated from a job, please explain" is no place for
     # the common question's "No"; a list's "If yes, please explain" is only its hint, and its choice is answered. Nor a
     # question a rule leaves to the person on purpose: a past job's pay, a move under way: the review of 0.3.187)

@@ -1664,7 +1664,8 @@ def test_choices_nothing_names_are_asked_by_all_the_words_before_them(srv, tmp_p
     their own in the next one. Ten of them, each starred, were read with no name and not as required. And a Lever
     card's, whose own block is a level further off."""
     long = "Are you able to pass a drug screening? " + "Everyone offered a job is asked to take one before it. " * 6
-    lever = ('<li><div><div class="application-label"><div class="text">Are you at least 18?<span>\u2731</span></div></div>'
+    lever = ('<li><div><div class="application-label"><div class="text">Are you at least 18?<span>\u2731</span>'
+             '</div></div>'
              '<div class="application-field"><ul><li><label><input type="radio" name="z"><span>Yes</span></label></li>'
              '<li><label><input type="radio" name="z"><span>No</span></label></li></ul></div></div></li>')
     got = fields_of(srv, tmp_path, (
@@ -1687,7 +1688,7 @@ def test_choices_nothing_names_are_asked_by_all_the_words_before_them(srv, tmp_p
     f'<table><tr><td>Your name <input id="n"></td><td>{picks("a")}</td></tr></table>',
     f'<table><tr><td>About you</td><td><input id="n" aria-label="Middle name">{picks("a")}</td></tr></table>',
     f'<table><tr><td>{"Our policy is long and says a great deal. " * 60}</td><td>{picks("a")}</td></tr></table>',
-    f'<form><p>Welcome to our careers page.</p><div><div><div><div><div>{picks("a")}</div></div></div></div></div></form>',
+    f'<form><p>Welcome to our careers page.</p><div><div><div><div>{picks("a")}</div></div></div></div></form>',
     f'<table><tr><td><div>Yes No</div></td><td>{picks("a", said=("", ""))}</td></tr></table>',
     # (a lone choice agrees to something: what stands before it is the person's to read)
     f'<table><tr><td>* I waive a jury trial.</td><td>{picks("a", said=("I agree",))}</td></tr></table>',
