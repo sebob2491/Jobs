@@ -1156,8 +1156,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
 
     async def words_apart(self) -> list[str]:
         """The words all_words puts after the page's own text wherever they are drawn (a child frame's, a web
-        component's, a read-only box's), and those of a section folded shut, one part a frame, and each window's not
-        opened yet that a link beside a box to tick opens (Unopened): they can't be placed above or below a box."""
+        component's, a read-only box's), one part a frame, each section's folded shut, and each window's not opened yet
+        that a link beside a box to tick opens (Unopened): they can't be placed above or below a box."""
         async with self._lock:
             page, parts = await self.page(), []
             for frame in page.frames:
@@ -1167,7 +1167,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 # (a frame that can't be read is passed over; the page itself never, which leaves its boxes theirs)
                 with contextlib.suppress(*() if own else (PlaywrightError, _Hung)):
                     parts.append(str(await _bounded(frame.evaluate(ALL_WORDS_JS, own or "frame"))) or "")
-                    parts += map(Unopened, await _bounded(frame.evaluate(UNOPENED_TERMS_JS)))
+                    unseen = await _bounded(frame.evaluate(UNOPENED_TERMS_JS))
+                    parts += [*unseen["folded"], *map(Unopened, unseen["opened"])]
             return [p for p in parts if p]
 
     async def still_there(self, ids: Collection[str]) -> set[str]:

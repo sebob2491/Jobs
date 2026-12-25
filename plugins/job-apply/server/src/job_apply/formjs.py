@@ -1616,21 +1616,9 @@ VISIBLE_TEXT_JS = r"""
 ALL_WORDS_JS = r"""
 (apart) => {
   // `apart`: only the words that aren't the page's own text, so that what's drawn elsewhere can be told apart (true), or
-  // all of a frame's ("frame"); with either, a section folded shut is read too
+  // all of a frame's ("frame")
   const parts = apart === true || !document.body ? [] : [document.body.innerText];
   const drawn = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
-  const unseen = (el) => {  // the words of what isn't drawn (innerText has none), a line to a block
-    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    let said = '', was = null;
-    while (walk.nextNode()) {
-      const at = walk.currentNode.parentElement;
-      if (/^(style|script|summary|button)$/i.test(at.tagName)) continue;
-      const block = at.closest('p, li, div, h1, h2, h3, h4, h5, h6, td, section, details');
-      said += (block === was ? '' : '\n') + walk.currentNode.data.replace(/\s+/g, ' ');
-      was = block;
-    }
-    return said;
-  };
   const roots = [document];
   while (roots.length) {
     const root = roots.pop();
@@ -1641,7 +1629,6 @@ ALL_WORDS_JS = r"""
       }
       if ((el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' && el.type === 'text') && (el.readOnly || el.disabled)
           && el.value.length >= 40 && drawn(el)) parts.push(el.value);
-      if (apart && el.tagName === 'DETAILS' && !el.open && drawn(el)) parts.push(unseen(el));
     }
   }
   return parts.join('\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
@@ -1652,7 +1639,8 @@ class Unopened(str):
     """The words of a window of the page that hasn't been opened (UNOPENED_TERMS_JS)."""
 
 
-# The words of each window not opened yet that a link beside a box to tick opens: what the box's terms say, on no page
+# The words out of sight of a page: of each section folded shut, and of each window not opened yet that a link beside a
+# box to tick opens: what the box's terms say, on no page
 # the person has seen (Oracle's "I agree with the terms and conditions": Station Casinos' hold a release)
 UNOPENED_TERMS_JS = r"""
 () => {
@@ -1670,26 +1658,41 @@ UNOPENED_TERMS_JS = r"""
     }
     return said;
   };
-  const plain = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-  const links = [...document.querySelectorAll('a, button, [role=button], [role=link]')].filter((a) => {
-    if (!drawn(a)) return false;
-    let near = a.closest('label') || a;
-    for (let d = 0; near && d < 8 && near.textContent.length < 1500; d++, near = near.parentElement) {
-      if (near.tagName === 'LABEL' || near.querySelector('input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]')) return true;
-    }
-    return false;
+  const windows = 'dialog, [role=dialog], [role=alertdialog], .modal, [aria-modal=true]';
+  // (never one inside another that isn't drawn either: that one's words hold it)
+  const shut = [...document.querySelectorAll(windows)].filter((d) => {
+    const over = d.parentElement.closest(windows);
+    return !drawn(d) && !(over && !drawn(over));
   });
-  for (const d of document.querySelectorAll('dialog, [role=dialog], [role=alertdialog], .modal')) {
-    if (drawn(d) || d.parentElement.closest('dialog, [role=dialog], [role=alertdialog], .modal')) continue;
-    const by = d.getAttribute('aria-labelledby'), head = d.querySelector('h1, h2, h3, h4, .modal-title');
-    const names = [d.getAttribute('aria-label'), by && document.getElementById(by.split(/\s+/)[0])?.textContent, head && head.textContent].map(plain).filter((n) => n.length > 4);
-    if (links.some((a) => {
-      const at = [a.getAttribute('href'), a.getAttribute('aria-controls'), a.dataset.target, a.dataset.bsTarget].map((s) => String(s || '').replace(/^#/, ''));
-      const said = plain(a.textContent);
-      return d.id && at.includes(d.id) || said.length > 4 && names.some((n) => n.includes(said) || said.includes(n));
-    })) parts.push(unseen(d));
+  const plain = (s) => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+  const text = (id) => document.getElementById(id)?.textContent;
+  const names = new Map(shut.map((d) => [d, [d, ...d.querySelectorAll(windows)].flatMap((w) => [w.getAttribute('aria-label'),
+    text((w.getAttribute('aria-labelledby') || '').split(/\s+/)[0]), w.querySelector('h1, h2, h3, h4, .modal-title')?.textContent]).map(plain).filter((n) => n.length > 4)]));
+  const ticks = 'input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]';
+  const links = new Set();
+  for (const t of document.querySelectorAll(ticks)) {  // the links in a box's label, or beside it
+    let near = t.closest('label') || t;
+    for (let d = 0; near && d < 6; d++, near = near.parentElement) {
+      const found = near.querySelectorAll('a, button, [role=button], [role=link]');
+      if (found.length > 20 || (near.innerText || '').length > 1500) break;
+      for (const a of found) if (drawn(a)) links.add(a);
+      if (found.length) break;
+    }
+    for (const l of t.labels || []) for (const a of l.querySelectorAll('a, button, [role=button], [role=link]')) if (drawn(a)) links.add(a);
   }
-  return parts.map((p) => p.replace(/[ \t]+/g, ' ').replace(/\n\s*\n/g, '\n').trim());
+  const opened = new Set();
+  for (const a of links) {
+    const said = plain(a.textContent);
+    for (const at of [a.getAttribute('href'), a.getAttribute('aria-controls'), a.dataset.target, a.dataset.bsTarget]) {
+      const id = String(at || '').replace(/^[^#]*#/, ''), el = id && document.getElementById(id);
+      if (el && !drawn(el)) opened.add(shut.find((d) => d.contains(el)) || el);
+    }
+    if (said.length > 4) for (const d of shut) if (names.get(d).some((n) => n.includes(said) || said.includes(n))) opened.add(d);
+  }
+  for (const d of opened) parts.push(unseen(d));
+  const folded = [...document.querySelectorAll('details:not([open])')].filter(drawn).map(unseen);
+  const tidy = (p) => p.replace(/[ \t]+/g, ' ').replace(/\n\s*\n/g, '\n').trim();
+  return {opened: parts.map(tidy), folded: folded.map(tidy)};
 }
 """
 # Which of these ids' boxes are still in the page's document, drawn or not

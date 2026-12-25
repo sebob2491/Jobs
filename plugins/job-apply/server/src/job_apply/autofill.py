@@ -585,7 +585,8 @@ def _another_kind(said: str, option: str, kind: str) -> bool:
     Applied Science, for a Bachelor of Science)? `option`: norm()'s of `said`. A level with some of its kinds beside it
     ("Bachelor's Degree (BA, BS)", "Masters/MBA") is the level."""
     kinds = _degree_kinds(option)
-    if len(kinds) > 1 and _DEGREE_LIST.search(said) or _LEVEL_OR_KIND.match(said):
+    if not re.search(r"\bhonou?rs\b", option) and (
+            len(kinds) > 1 and _DEGREE_LIST.search(said) or _LEVEL_OR_KIND.match(said)):
         return False
     return kind not in kinds and bool(kinds or _MORE_THAN_BARE.search(option))
 

@@ -299,13 +299,19 @@ _ONLY_THIS = re.compile(r"\bonly\b", re.I)
 # A question that asks what is so of the person ("Are you currently subject to a non-compete?", "Have you worked for
 # Linde or its affiliates?"): its Yes states a fact and agrees to nothing, unless its words ask that. A veteran's is
 # a fact too, whose words speak of badges "authorized" and "campaigns": only agreeing or consenting in it counts
+_BOUND_BY = r"(?:non-?\s?(?:compete|competition|solicit\w*)|restrictive|confidentiality)"
 _ASKS_A_FACT = re.compile(r"^\W*(?:are you (?:currently |now |presently )?(?:related|subject|bound|a party|"
                           r"(?:obligated )?under)|have you (?:ever|entered|previously|signed (?:an?|any))|"
-                          r"is there (?:an?|any)|does (?:an?|any)|"
                           r"do you (?:currently |now |presently )?(?:have|hold|work)|did you|were you|"
-                          r"can you (?:read|speak|write|understand))\b", re.I)
+                          r"can you (?:read|speak|write|understand))\b|"
+                          # (one that binds them already: never "Is there any interest in job alerts?")
+                          rf"^\W*(?:is there|does) (?:an?|any) {_BOUND_BY}\b"
+                          r"(?![^?]*\b(?:willing|interest|work for you)\b)"
+                          r"[^?]{0,80}\b(?:restrict|prevent|prohibit|limit|bind|appl(?:y|ies) to you)", re.I)
 _A_VETERAN = re.compile(r"\bveteran\b", re.I)
-_A_VISA_WAIVER = re.compile(r"\b(?:visa|[jh]-?\d\w?)\b[^.?;]{0,20}\bwaivers?\b|\bwaivers?\b[^.?;]{0,20}\bvisa\b", re.I)
+# An immigration waiver ("without a J-1 waiver"), never a waiver of something else beside a visa's name
+_A_VISA_WAIVER = re.compile(r"\b(?:visa|[jh]-?\d\w?)(?: visa)?(?: (?:program|home residency|two-year))? waivers?\b"
+                            r"(?! of\b)", re.I)
 _TICKED = {"true", "ticked"}
 # What a Yes agrees to however the question is put: a sign-up, a legal right given up, the terms of the job, their data
 # kept. The rest of never.py's kinds are words a question of fact or of work has too ("affiliates", "offers"),
@@ -342,7 +348,9 @@ def agrees_to(f: dict[str, Any], answer: Any) -> str | None:
     kind = f.get("kind") or "text"
     if answer is None or answer == "" or _REFUSED.match(str(answer)):
         return None
-    label = _A_VISA_WAIVER.sub("visa", clean_label(f.get("label") or ""))
+    label = clean_label(f.get("label") or "")
+    if not re.search(r"\b(?:agree|accept|consent|confirm)", label, re.I):
+        label = _A_VISA_WAIVER.sub("visa", label)
     f = {**f, "label": label}
     fact = bool(_ASKS_A_FACT.search(label) and not _AGREEING.search(label))
     if not fact and (named_so := _never_for_them(label, only=_IN_SO_MANY_WORDS)):
@@ -980,6 +988,14 @@ GOES_ON = 1500  # characters of a paragraph that a sentence of it which agrees b
 NEAR_ITS_LABEL = 5000  # characters after a box's label within which its own words or choices are looked for
 BELOW_LINES = 6  # lines read below a box that doesn't say its terms are there, down to the page's own button
 _THE_BUTTONS = re.compile(r"^\W*(?:submit|next|continue|save|apply|back|cancel|send)\b.{0,25}$", re.I | re.M)
+# A clause that gives something up, however it is put, not a word of the work or the pay
+_GIVES_UP = re.compile(
+    r"\bwaiv(?:e|es|ed|ing)\b|\breleas(?:e|es|ed|ing)\b.{0,80}\b(?:liab|claim|part(?:y|ies)|compan|employer)|"
+    r"\bhold\b.{0,60}\bharmless\b|\bindemnif|\b(?:claims?|disputes?|controvers(?:y|ies))\b.{0,200}\barbitrat|"
+    r"\barbitrat\w*\b.{0,200}\b(?:claims?|disputes?|controvers(?:y|ies))\b.{0,80}\b(?:me|my|you|your|parties|"
+    r"applicants?|appl(?:ying|ication))\b|\b(?:binding|agreement to|mutual|final) arbitrat|"
+    r"\b(?:jury trial|trial by jury|class action)|\bemploy(?:ment|ed)\b.{0,120}\bat[- ]will\b|"
+    r"\bat[- ]will\b.{0,60}\bemploy", re.I)
 A_CLAUSE = 6  # words of a line without a full stop that says something, not a heading or a link
 LONG = 1500  # characters of a sentence read as one; a longer one is read around each of its agreeing words
 AROUND = (300, 900)  # characters read before and after such a word
@@ -1378,12 +1394,16 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
                    and (i := text.find(f"\n{w}", start - 1)) >= 0] or [len(text)])
         below = text[start:end]
         if not re.search(r"\bbelow\b|\bfollowing\b", label, re.I):
-            below = _THE_BUTTONS.split("\n".join(below.splitlines()[:BELOW_LINES]), maxsplit=1)[0]
+            below = "\n".join(below.splitlines()[:BELOW_LINES])
+            covered += [s for s in _terms_say(below, own, rights=True) if _GIVES_UP.search(s)]
+            below = _THE_BUTTONS.split(below, maxsplit=1)[0]  # (a footer's sign-up is no term of the box)
         # (from the last box of any kind above: what stands over that one is its own)
         near = _boxes_before(text, at, others, (*_TICKS, "text", "textarea", "file"))
         covered += _terms_say(f"{text[near:at]}\n{below}", own)
         # (a name to type, or an optional tick, between a clause and the box that accepts the terms changes nothing)
-        covered += _terms_say(text[0 if takes_all else before:at], own, rights=True)
+        # (nor does a posting's text above the form: "will represent the company in arbitration", "a tuition waiver")
+        covered += [s for s in _terms_say(text[0 if takes_all else before:at], own, rights=True)
+                    if _GIVES_UP.search(s)]
         mine = clean_label(label)[:CUT_MATCHES]
         beside = "\n".join(part for part in apart if not isinstance(part, Unopened) and (not mine or mine not in part))
         covered += [*_terms_say(beside, own), *_terms_say(beside, own, rights=True)]
@@ -1391,7 +1411,7 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
         # person's name, and a right given up however it is put)
         unopened = "\n".join(part for part in apart if isinstance(part, Unopened))
         covered += [s for s in [*_terms_say(unopened, own), *_terms_say(unopened, own, rights=True)]
-                    if _IN_THEIR_NAME.search(s) or _never_for_them(s, only=_RIGHTS)]
+                    if _IN_THEIR_NAME.search(s) or _GIVES_UP.search(s)]
     return _the_first_that_counts(covered)[:ABOUT_WHOLE]
 
 

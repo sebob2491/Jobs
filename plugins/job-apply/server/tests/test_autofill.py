@@ -7980,6 +7980,7 @@ def test_a_dotted_nursing_degree_is_another_field(tmp_path, nursing):
     ("Bachelor of Arts", "English", ["Bachelor of Applied Science", "Bachelor of Science"]),
     ("Bachelor of Science", "Business", ["Bachelor of Arts", "Bachelor's equivalent experience"]),
     ("Bachelor of Science", "Business", ["Bachelor of Arts", "Bachelor's Degree with Honors"]),
+    ("Bachelor of Science", "Business", ["Associate's", "Bachelor's Degree/Honors"]),
 ])
 def test_the_only_choice_left_of_another_kind_is_asked(tmp_path, degree, major, options):
     assert _degree_given(_graduate(tmp_path, degree, major), options) is None

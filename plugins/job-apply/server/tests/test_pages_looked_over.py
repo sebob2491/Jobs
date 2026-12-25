@@ -486,6 +486,8 @@ _TALENT = "You will be added to our Talent Community and will receive job alerts
 _TERMS = "I agree to the Terms and Conditions"
 _TICK = '<input type=checkbox id=t required><label for=t>{}</label>'
 
+_LINKED = '<label><input type=checkbox id=t required> I agree to the <a href="{}">terms and conditions</a></label>'
+
 
 def box_page(srv, html, plain=_RELEASE):
     """A page of an application (`html`) and what the desk does with its required boxes under
@@ -528,12 +530,23 @@ def box_page(srv, html, plain=_RELEASE):
     'conditions</a></span></span></x-i18n></span></span></label>'
     f'<div role=dialog aria-label="Terms and Conditions" style="display:none"><h1>Terms and Conditions</h1><p>Please '
     f'read this statement.</p><p>{_RELEASE}</p><button>Close</button></div>',
-    '<label><input type=checkbox id=t required> I agree to the <a href="#legal">legal terms</a></label>'
-    f'<div class=modal id=legal style="display:none"><p>{_RELEASE}</p></div>',
+    f'{_LINKED.format("#legal")}<div class=modal id=legal style="display:none"><p>{_RELEASE}</p></div>',
+    f'{_LINKED.format("/apply.html#legal")}<div id=legal style="display:none"><p>{_RELEASE}</p></div>',
+    f'<div role=dialog aria-label="Apply">{_LINKED.format("#")}<div role=dialog aria-label="Terms &amp; Conditions" '
+    f'style="display:none"><p>{_RELEASE}</p></div></div>',
+    f'{_LINKED.format("#")}<div class=modal style="display:none"><div role=dialog aria-label="Terms and Conditions">'
+    f'<p>{_RELEASE}</p></div></div>',
+    f'<div>{_TICK.format("I agree to the terms and conditions")} <a href="#">Terms and Conditions</a>'
+    f'<div role=dialog aria-label="Terms and Conditions" style="display:none"><p>{_RELEASE}</p>'
+    f'<p>{"More words of them. " * 90}</p></div></div>',
+    f'{_LINKED.format("#legal")}<div class=modal id=legal style="display:none"><p>{_AT_WILL}</p></div>',
+    f"{_TICK.format(_TERMS)}<br><button>Submit</button><p>{_ARBITRATION}</p>",
     "<fieldset><legend>I certify that the information below is true and I agree to the terms</legend>"
     f"<p>{_RELEASE}</p>" + _TICK.format("Yes") + "</fieldset>",
 ], ids=["arbitration", "autodial", "at-will", "talent", "frame", "textarea", "shadow", "folded", "below-said", "below",
-        "legend", "past-a-name", "past-a-tick", "list", "window", "window-by-id", "legend-yes"])
+        "legend", "past-a-name", "past-a-tick", "list", "window", "window-by-id", "by-address",
+        "window-in-window", "window-around",
+        "link-beside", "window-at-will", "under-the-button", "legend-yes"])
 def test_terms_wherever_they_stand_leave_the_box_to_the_person(srv, html):
     r, left, ticked = box_page(srv, html)
     assert not ticked and r.agreed == [] and len(left) == 1, r.log
@@ -563,6 +576,23 @@ def test_what_a_terms_box_doesnt_answer_to_leaves_it_ticked(srv):
                   f'aria-label="Terms of Use" style="display:none"><p>{policy}</p></div>'):
         r, left, ticked = box_page(srv, terms + after)
         assert ticked and left == [], (after, left)
+
+
+@pytest.mark.parametrize("line", [
+    "Physicians on a J-1 visa waiver are welcome to apply for this job.",
+    "You will represent the company in arbitration and mediation of labor matters",
+    "Medical plan with a tuition waiver for employees and their dependents", "This position is at-will."])
+def test_a_postings_words_above_the_form_leave_the_terms_box_ticked(srv, line):
+    page = f"<p>{line}</p><label for=n>Full name</label><input id=n><br>" + _TICK.format(_TERMS)
+    r, left, ticked = box_page(srv, page)
+    assert ticked and left == [], left
+
+
+def test_terms_folded_shut_in_the_forms_own_frame_leave_the_box_to_the_person(srv):
+    inner = (f"<details><summary>Read the terms</summary><p>{_RELEASE}</p></details>" + _TICK.format(_TERMS)
+             ).replace("'", "&#39;")
+    r, left, ticked = box_page(srv, f"<iframe width=600 height=300 srcdoc='{inner}'></iframe>")
+    assert r.agreed == [] and len(left) == 1, r.log
 
 
 def test_a_bare_i_agree_keeps_the_words_above_it_on_its_card(srv):

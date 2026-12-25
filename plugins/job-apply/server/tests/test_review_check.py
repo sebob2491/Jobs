@@ -1915,6 +1915,11 @@ ONLY_MINE = "Recruiters can contact me for ONLY the roles I apply to."
     ({"label": "I agree", "kind": "checkbox", "words_before": "You release Example Fab from all liability."}, "Yes"),
     ({"label": "Release of liability: I release Example Fab from any and all claims", "kind": "text"}, "Yes"),
     ({"label": "Have you signed the arbitration agreement?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Is there any interest in joining our Talent Community?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Does a mutual arbitration agreement work for you?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Is there a non-compete you would be willing to sign?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Do you accept the J-1 program waiver of liability?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Do you confirm the waiver of claims for visa applicants?", "kind": "radio_group"}, "Yes"),
     ({"label": "Would you be willing to sign a non-compete agreement?", "kind": "radio_group"}, "Yes"),
 ])
 def test_an_answer_that_agrees_to_what_the_desk_never_does_is_named(field, answer):
