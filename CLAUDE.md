@@ -165,8 +165,9 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - It forces a fake profile and `JOB_APPLY_NEVER_SUBMIT=1`, so nothing can be submitted. The fake profile has
     `accept_cookies` on, so a banner with no way to decline (Texas Instruments') is accepted (the owner asked, Oct 13).
   - Each application goes as far as the rules let it, for the most to fix from (the owner, Oct 13): 5 minutes a round,
-    up to 5 rounds of questions answered, and one Resume pressed on a stop. Keep it so: what the rules leave to the
-    person (bot checks, CAPTCHAs, submitting) still stops it.
+    up to 5 rounds of questions answered, and one Resume pressed on a stop (none where an Oracle site said "try again
+    later": its refusal stands). Keep it so: what the rules leave to the person (bot checks, CAPTCHAs, submitting)
+    still stops it.
     The fake profile has a test resume made for the run. With `LIVE_TEST_EMAIL` set, the employers
     that refuse its example.com address (`live_identity.INBOX_AT`: Onto Innovation, Robert Half) get
     the test inbox's address instead (masked; still no accounts, no mail read: the owner's call, Oct 11).
@@ -300,6 +301,8 @@ this file says otherwise, it wins.
     what they changed in the desk's window themselves is theirs;
   - no name of theirs on it, no resume where it asks for one (if the profile names one), another file than the desk's or
     theirs, or a job, school, date or degree on its review page that isn't the profile's;
+  - a job the person still holds shown as ended on its card (UKG Pro's reading of the resume), where the desk couldn't
+    take that end date off, or left it as it may be the person's own;
   - anything it agrees to that the desk never agrees to: a consent ticked on the page, given by applying, or said by the
     button; and, with `accept_notices` off, a Submit that certifies the answers for them;
   - a page of it the desk didn't see or couldn't read (a draft opened past its first pages, steps the site went past, one
