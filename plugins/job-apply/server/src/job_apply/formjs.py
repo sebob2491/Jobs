@@ -1628,6 +1628,12 @@ ALL_WORDS_JS = r"""
       }
       if ((el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' && el.type === 'text') && (el.readOnly || el.disabled)
           && el.value.length >= 40 && drawn(el)) parts.push(el.value);
+      // (terms folded away under "Read the terms": a box that agrees to them agrees to these words, seen or not)
+      if (apart && el.tagName === 'DETAILS' && !el.open && drawn(el)) {
+        const said = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), folded = [];
+        while (said.nextNode()) if (!/^(style|script|summary)$/i.test(said.currentNode.parentElement.tagName)) folded.push(said.currentNode.data);
+        parts.push(folded.join(' '));
+      }
     }
   }
   return parts.join('\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();

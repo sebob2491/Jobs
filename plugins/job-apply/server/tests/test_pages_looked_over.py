@@ -504,13 +504,14 @@ def box_page(srv, html, plain=_RELEASE):
     f"<iframe srcdoc='<p>{_RELEASE}</p>'></iframe><br>" + _TICK.format(_TERMS),
     f"<textarea readonly rows=3 cols=40>{_RELEASE}</textarea><br>" + _TICK.format(_TERMS),
     "<div id=sh></div>" + _TICK.format(_TERMS),
+    f"<details><summary>Read the terms</summary><div><p>{_RELEASE}</p></div></details>" + _TICK.format(_TERMS),
     _TICK.format("I agree to the Terms and Conditions below") + f"<p>{_RELEASE}</p>",
     _TICK.format(_TERMS) + f"<div style='height:80px;overflow:auto'><p>{_RELEASE}</p></div>",
     f"<fieldset><legend>I have read and agree to the terms and conditions</legend><p>{_RELEASE}</p>"
     + _TICK.format("I agree") + "</fieldset>",
     "<fieldset><legend>I certify that the information below is true and I agree to the terms</legend>"
     f"<p>{_RELEASE}</p>" + _TICK.format("Yes") + "</fieldset>",
-], ids=["arbitration", "autodial", "at-will", "talent", "frame", "textarea", "shadow", "below-said", "below",
+], ids=["arbitration", "autodial", "at-will", "talent", "frame", "textarea", "shadow", "folded", "below-said", "below",
         "legend", "legend-yes"])
 def test_terms_wherever_they_stand_leave_the_box_to_the_person(srv, html):
     r, left, ticked = box_page(srv, html)

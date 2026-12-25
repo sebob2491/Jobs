@@ -302,6 +302,7 @@ this file says otherwise, it wins.
     theirs, or a job, school, date or degree on its review page that isn't the profile's;
   - anything it agrees to that the desk never agrees to: a consent ticked on the page, given by applying, or said by the
     button; and, with `accept_notices` off, a Submit that certifies the answers for them;
+  - a question the desk couldn't read, a resume the site kept from before, or a window still loading over the page;
   - a page of it the desk didn't see or couldn't read (a draft opened past its first pages, steps the site went past, one
     begun before the desk restarted), a dialog over it, or a way into an application still on it.
   The desk presses only the button it looked over, in the tab it looked at. The person's own Submit on a card never
@@ -352,8 +353,9 @@ this file says otherwise, it wins.
   attestation that its information is true (or consent to the background check that comes with
   applying), logging each; with it off they're the person's. Never a newsletter, job alerts, a
   talent community, marketing, texts or automated calls, nor a legal waiver (arbitration, a jury
-  trial), and cookie banners keep their own rule. Any other dialog over the form stops the desk
-  for the person.
+  trial), and cookie banners keep their own rule. A box is read with the words it answers to, wherever they stand
+  (above it, in a frame or a scrolling box): where those hold any of these, the box is the person's
+  (`review_check.box_agrees`). Any other dialog over the form stops the desk for the person.
 - **Saying No to a sign-up:** with `settings.decline_sign_ups` (on unless the person turns it off; the owner's call,
   Dec 16) the desk answers No, never Yes, to a question a site won't go on without that offers marketing, a newsletter,
   job alerts, a talent community or word of future openings, and nothing else: never one about this application, its
@@ -450,6 +452,8 @@ this file says otherwise, it wins.
     under that same section, and none from elsewhere under one; one about one employer's place or one posting's terms
     ("relocate to this location", "the hours listed") only at that employer;
   - a job's number and a bare follow-up ("If yes, please explain") are for that application alone, never kept;
+  - a Yes to something the desk never agrees to, and an answer that agrees to terms or a notice or certifies the
+    answers (`review_check.agrees_to`), is for that application alone: asked each time, never given from memory;
   - an identity number typed in (Social Security, passport, tax, alien registration, EAD, a licence number:
     `autofill._ID_NUMBER`) is for that application alone: never kept, never given from memory, filled as a secret
     (never in a saved page, the page's state or "What went in"); one an earlier version kept is hidden until Show.

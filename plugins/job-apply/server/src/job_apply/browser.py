@@ -1156,7 +1156,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
 
     async def words_apart(self) -> list[str]:
         """The words all_words puts after the page's own text wherever they are drawn (a child frame's, a web
-        component's, a read-only box's), one part a frame: they can't be placed above or below a box."""
+        component's, a read-only box's), and those of a section folded shut, one part a frame: they
+        can't be placed above or below a box."""
         async with self._lock:
             page, parts = await self.page(), []
             for frame in page.frames:
