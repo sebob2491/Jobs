@@ -657,6 +657,8 @@ def test_an_optional_id_left_empty_on_its_card_goes_with_its_remember(srv, job_a
             await _until(lambda: len(calls) == 2, lambda: calls)
             await page.click(f"#needs [data-job='{ops}'][data-job-act=save]")
             await _until(lambda: len(calls) == 3, lambda: calls)
+            # (the desk has it a moment after the page sent it)
+            await _until(lambda: desk.applier.runs[ops].asked_once, "the card's Carry on isn't taken up")
             return calls, unticked
 
     calls, unticked = run(go())
