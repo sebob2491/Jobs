@@ -955,13 +955,13 @@ EXTRACT_JS = r"""
         else if (!button.contains(n) && !menus.some((m) => m.contains(n))) words.push({said: whole, at: n});
         continue;
       }
-      if (!inSight(n) || n === button) continue;
+      if (n.getClientRects().length === 0 || n === button) continue;  // (a see-through file box is another part's)
       if (n.matches(NEXT_PART)) {
         if (!n.matches('[aria-haspopup]') || !rowMenu(n)) break;
         menus.push(n);
         continue;
       }
-      const icon = iconSays(n);
+      const icon = inSight(n) ? iconSays(n) : '';
       if (icon) marks.push({said: icon, at: n});
       const m = /^(?:delete|remove)(?: file)?:?\s+(.+)$/i.exec(n.getAttribute('aria-label') || '');
       if (m && FILE_NAMED.test(clean(m[1]))) file(clean(m[1]), n);

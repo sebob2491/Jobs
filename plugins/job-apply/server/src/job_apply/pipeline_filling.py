@@ -50,6 +50,8 @@ class FillingMixin:
 
         def _log(self, run: Run, text: str) -> None: ...
 
+        def _keep_heading(self, run: Run) -> None: ...
+
         async def _look(self, text: bool = True) -> tuple[dict[str, Any], str]: ...
 
     async def _fill_once(self, run: Run, data: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -266,6 +268,7 @@ class FillingMixin:
         asked = {pipeline.question_key(str(q.get("label") or "")) for q in run.questions or [] if isinstance(q, dict)}
         answered = {*run.once, *run.asked_once, *run.asked_once.values(), *asked} - {""}
         result = await self.srv.autofill(job_id=run.job_id, answered=sorted(answered), **how)
+        self._keep_heading(run)
         self._said_uploads(run, result)
         self._said_declined(run, result)
         return result

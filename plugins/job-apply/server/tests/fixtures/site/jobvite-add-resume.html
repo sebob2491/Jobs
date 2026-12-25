@@ -16,7 +16,7 @@
      their own, and no file is listed. ?letter: the cover letter's part stands under the same heading, listing its file.
      ?t=[[ms, html], ...]: what the list shows, in turn, once a file is in ("*" for its name). ?top, ?end=<html>: what
      is then drawn at the top, or the end, of the form. ?note=<words>: a line there on what the site takes. ?box=<label>:
-     a plain file box of its own, so labelled.
+     a plain file box of its own, so labelled. ?draft: opened again once it has a file, it shows no part for the resume.
      A file may be dropped on the resume's part, or pasted on the page. The files' names go to sessionStorage.sent as
      it's sent, and the files given for the resume, in order, are window.given. -->
 <h1>Corporate HR Recruiter</h1>
@@ -85,6 +85,10 @@
     document.getElementById('cover').insertAdjacentHTML('beforebegin',
       `<label for="other">${params.get('box')}</label><input id="other" type="file">`);
   }
+  if (params.has('draft') && localStorage.cv) {
+    document.getElementById('resume-header').remove();
+    part.remove();
+  }
   window.given = [];
   const take = (name) => {
     window.given.push(name);
@@ -118,6 +122,7 @@
     document.getElementById('resume-menu').hidden = true;
     document.getElementById('pick').hidden = !q.includes('keeps');
     take(input.files[0].name);
+    if (params.has('draft')) localStorage.cv = 1;
   });
   document.getElementById('f').addEventListener('submit', (e) => {
     e.preventDefault();

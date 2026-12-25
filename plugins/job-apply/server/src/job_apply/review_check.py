@@ -1526,15 +1526,19 @@ _BESIDE_FILE = re.compile(
 # taken out first, so that its "virus" and "errors" are no refusal's
 _NOTHING_WRONG = re.compile(
     # (never the end of a size: "18.0 KB - Failed", "2.0 MB upload failed")
-    r"(?<![\d.,])\b(?:no|0|zero|without(?: any)?|free of) (?!(?:[kmg]?b|bytes)\b)(?:[a-z][a-z-]* ){0,2}?"
+    r"(?:\b(?:no|zero|without(?: any)?|free of)|(?<![\d.,])\b0) (?!(?:[kmg]?b|bytes)\b)(?:[a-z][a-z-]* ){0,2}?"
     r"(?:error|virus|threat|problem|issue|malware|infect|fail|reject)\w*"
     r"(?: (?:was |were )?(?:found|detected|reported))?(?![\w'\u2019])|"
     r"\b(?:virus|error)[- ]free\b|"
     r"\b(?:(?:virus|security|malware) )?(?:scan(?:ned|ning)?|check(?:ed|ing)?|(?:up)?loading|upload|processing|parsing)"
     r"(?: (?:is|was|has))? (?:passed|completed?|finished|done|clean|success(?:ful(?:ly)?)?|ok)\b|"
     r"\breport (?:an? )?(?:error|problem|issue)s?\b|"
-    # (nor what it says of a picture of the file, or of what it read out of it)
-    r"[^.;!\n]*\b(?:previews?|thumbnails?|details|fields|sections)\b[^.;!\n]*", re.I)
+    # (nor that it has no picture of the file to show, or couldn't read every detail out of it)
+    r"\b(?:failed to|unable to|could(?: not|n['\u2019]t)|can(?:not|['\u2019]t)) (?:load|show|display|generate) "
+    r"(?:(?:the|a|this|your|file|document) ){0,2}(?:preview|thumbnail)s?\b|"
+    r"\b(?:preview|thumbnail)s? (?:(?:is|are) )?(?:not (?:supported|available)|unavailable|unsupported)\b|"
+    r"\bsome (?:details|fields|sections) could(?: not|n['\u2019]t) be read\b"
+    r"(?: from (?:your|the) (?:resume|cv|file|document)\b)?", re.I)
 # that it's still on its way: read again until it isn't
 _ON_ITS_WAY = re.compile(
     r"\b(?:(?:up)?loading|processing|scanning|checking|verifying|analy[sz]ing|parsing|saving|importing|queued|"

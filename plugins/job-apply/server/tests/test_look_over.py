@@ -511,7 +511,8 @@ def looked(srv, *looks, ours=frozenset(), reads=(), **run_kw):
     async def read_again():
         return again.pop(0) if len(again) > 1 else again[0]
 
-    applier = Applier(SimpleNamespace(browser=SimpleNamespace(all_words=all_words, steps_bar=steps_bar,
+    applier = Applier(SimpleNamespace(browser=SimpleNamespace(resume_headings={}, all_words=all_words,
+                                                              steps_bar=steps_bar,
                                                               still_there=still_there, read_again=read_again),
                                       tracker=lambda: SimpleNamespace(get=lambda job_id: {})))
     r = pipeline.Run(1, "Technician", "Example Fab", **run_kw)

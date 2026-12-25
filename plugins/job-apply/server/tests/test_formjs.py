@@ -1680,6 +1680,17 @@ def test_a_heading_that_asks_for_the_resume_itself_is_the_resumes_file_box(srv, 
     assert resumes(got) == [("file", label, "", True)], got
 
 
+def test_a_see_through_box_under_a_resume_heading_is_another_part(srv, tmp_path):
+    """A page's own file box laid see-through under its button (Transcript's) ends the resume's part: its file and its
+    words are never the resume's. What's see-through beside the resume itself says nothing (an error kept there)."""
+    body = ('<h3 id="h">Resume*</h3><ul><li>1 file attached</li></ul><p style="opacity:0">Upload failed</p>'
+            '<button type="button" aria-haspopup="true" aria-labelledby="h">Select</button>'
+            '<div><label for="t">Transcript</label><input id="t" type="file" style="opacity:0">'
+            '<span>transcript.pdf</span> <span>Upload failed</span></div><button type="submit">Send</button>')
+    box = next(f for f in fields_of(srv, tmp_path, body) if "listed" in f)
+    assert (box["listed"], [w for w in box["listed_words"] if "Upload" in w]) == ([], []), box
+
+
 @pytest.mark.parametrize("listed", ['<ul><li>Sam_Rivera_Resume.pdf <button type="button">x</button></li></ul>',
                                     "<span>Sam Rivera Resume.docx</span>", "<b>Sam Rivera Resume.odt</b>",
                                     "<i>Sam Rivera Resume.pages</i>", "<p>Sam_Rivera_Resume.pdf uploaded</p>",

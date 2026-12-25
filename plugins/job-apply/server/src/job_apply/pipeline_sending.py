@@ -331,7 +331,7 @@ class SendingMixin:
         is stopping to ask the person about. Whatever goes wrong here, the page is one that wasn't looked over, and
         that's a thing to look at too."""
         over = run.went_in.over
-        over.by_heading = self.srv.browser.resume_headings.get(run.page) or over.by_heading
+        self._keep_heading(run)
         with contextlib.suppress(Exception):  # (not read again: the window is said, as one that stays is)
             data = await self._past_loading(over, data)
         fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
@@ -414,6 +414,14 @@ class SendingMixin:
                      {k[1] for k in over.looks if k[0] == step})
             if page == "application":
                 over.just_opened = False  # (the page itself is said: never also that there were some before the next)
+
+    def _keep_heading(self, run: Run) -> None:
+        """That the application has a resume box read from its heading (Browser.resume_headings), by the box's label: in
+        the job's folder too, as a draft gone on with after the desk was restarted may show that page no more."""
+        over, label = run.went_in.over, self.srv.browser.resume_headings.get(run.page)
+        if label and label != over.by_heading:
+            over.by_heading, over.noted = label, True
+            note_found(self.srv, run.job_id, label)
 
     async def _past_loading(self, over: LookedOver, data: dict[str, Any]) -> dict[str, Any]:
         """The page once a window over it that says only that the site is loading has gone (the site may still be
@@ -596,8 +604,9 @@ class SendingMixin:
                 looks.append(Look("no_name"))
             if way := pipeline._way_in_left(data):
                 looks.append(Look("way_in", label=way))
-            if over.by_heading and not any(look.code in OF_A_HEADING for look in boxes_looks):
-                looks.append(Look("check_file", pipeline.clean_label(over.by_heading) or "Resume"))
+            if (heading := over.by_heading or heading_kept(self.srv, run.job_id)) \
+                    and not any(look.code in OF_A_HEADING for look in boxes_looks):
+                looks.append(Look("check_file", pipeline.clean_label(heading) or "Resume"))
             if over.resume_asked and not over.resume_in and prof.get("documents.resume"):
                 looks.append(Look("no_resume"))
         except Exception:
@@ -656,14 +665,23 @@ def _found_file(srv: Any, job_id: int) -> Path | None:
     return Path(job["folder"]) / FOUND_FILE if job.get("folder") else None
 
 
-def note_found(srv: Any, job_id: int) -> None:
-    """Kept in the job's folder: that something on its application is for the person to look at (never what)."""
+def note_found(srv: Any, job_id: int, heading: str = "") -> None:
+    """Kept in the job's folder: that something on its application is for the person to look at (never what), and the
+    label of a resume box it has only as a heading (`heading`)."""
     try:
-        if (path := _found_file(srv, job_id)) is not None and not path.is_file():
+        if (path := _found_file(srv, job_id)) is not None and (heading or not path.is_file()):
             path.parent.mkdir(parents=True, exist_ok=True)
-            config.write_text_atomic(path, json.dumps({"found": True}))
+            config.write_text_atomic(path, json.dumps({"found": True, **({"heading": heading} if heading else {})}))
     except Exception:
         logging.getLogger(__name__).warning("couldn't keep that job %s has something to look at", job_id, exc_info=True)
+
+
+def heading_kept(srv: Any, job_id: int) -> str:
+    """The label of the resume box an application has only as a heading, as note_found kept it; "" where it has none."""
+    path = _found_file(srv, job_id)
+    if path is None or not path.is_file():
+        return ""
+    return str(json.loads(path.read_text(encoding="utf-8")).get("heading") or "")
 
 
 def begun_before(srv: Any, run: Run) -> bool:

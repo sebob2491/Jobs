@@ -958,6 +958,9 @@ REFUSED_ELSEWHERE = {
     "the top": ("top", "<div role='alert'>Your resume could not be uploaded</div>", "ready"),
     "the top, by name": ("top", "<div role='alert'>* could not be uploaded</div>", "ready"),
     "the end": ("end", "<div role='alert'>Resume upload failed</div>", "ready"),
+    "with a link to more": ("t", "<li><span>*</span> <span>Upload failed - view details</span></li>", "needs_you"),
+    "with what to do now": ("t", "<li><span>*</span> <span>Unable to read your resume, please fill in the details "
+                                 "manually</span></li>", "needs_you"),
     "a size that ends in 0": ("t", "<li><span>*</span> <span>18.0 KB - Failed</span></li>", "needs_you")}
 
 
@@ -985,6 +988,41 @@ def test_a_refusal_the_desk_cant_read_is_never_sent_by_itself(srv, monkeypatch, 
     drawn = f"&t={quote(json.dumps([[0, html]]))}" if how == "t" else f"&{how}={quote(html)}"
     r, _ = _jobvite_run(srv, monkeypatch, "?keeps" + drawn, submit=True)
     assert r.status == "ready" and r.look_at, (r.code, r.reason, r.log)
+
+
+@pytest.mark.parametrize("again", ["the same run", "the desk restarted", "the card removed"])
+def test_a_draft_gone_on_with_never_loses_that_its_resume_box_is_only_a_heading(srv, monkeypatch, again):
+    """The site kept the draft and shows no resume box in it any more: after the desk was restarted, or the job taken
+    off its page and applied to again, nothing said there had been one, and Submit for me sent it (the check of that
+    rule's first version)."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    job = srv.add_job(url=fixture_url("site/jobvite-add-resume.html") + "?keeps&draft", title="Recruiter",
+                      company="Example Freight")["job"]
+
+    async def go():
+        applier = Applier(srv)
+        applier.auto_submit = True
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"], submit=True)
+            await until(lambda: r.status in ("needs_you", "ready", "submitted"), about=state(r))
+            assert (r.status, r.look_at) == ("ready", [LISTED]), r.log
+            await r.page.close()
+            if again == "the desk restarted":
+                await applier.stop()
+                applier = Applier(srv)
+                applier.auto_submit = True
+                applier.start()
+            elif again == "the card removed":
+                applier.runs.pop(job["id"])
+            r = applier.enqueue(job["id"], submit=True)
+            await until(lambda: r.status in ("needs_you", "ready", "submitted"), about=state(r))
+            assert await r.page.locator("#resume-header").count() == 0
+            assert r.status == "ready" and LISTED in r.look_at, (r.look_at, r.log)
+        finally:
+            await applier.stop()
+
+    run(go())
 
 
 @pytest.mark.parametrize("html", [
@@ -1016,7 +1054,7 @@ def test_a_hint_said_again_on_the_files_own_row_is_about_the_file(srv, monkeypat
 @pytest.mark.parametrize("query, look", [
     (_row((0, "Virus scan in progress"), (3000, "")), LISTED),
     (_row((0, "Not yet scanned"), (3000, "")), LISTED),
-    (_row((0, "Virus scan passed")), LISTED),
+    (_row((0, "Virus scan passed")), LISTED), (_row((0, "Scan complete.No virus found")), LISTED),
     (_row((0, "Your file must be under 2 MB")), CANT_TELL.format("Your file must be under 2 MB")),
     ("&top=" + quote("<div role='alert'>* could not be uploaded</div>"),
      CANT_TELL.format("Taylor CV.pdf could not be uploaded"))])
@@ -2316,6 +2354,7 @@ def test_a_job_skipped_while_submit_for_me_checks_it_isnt_submitted(srv):
     class Stub:
         class browser:
             current_job_id = None
+            resume_headings: dict = {}
 
             @staticmethod
             def use_tab(page):
