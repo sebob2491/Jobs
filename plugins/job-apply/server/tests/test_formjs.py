@@ -1,5 +1,7 @@
 """How the page script reads forms: labels, required marks, groups, blocks and ids."""
 
+import re
+
 import pytest
 from conftest import browser_available, fixture_url, run
 
@@ -1650,6 +1652,79 @@ def test_a_block_whose_legend_is_its_own_key_is_still_another_persons(srv, tmp_p
                         '<label>Phone <input type="text"></label></fieldset><fieldset id="jsqData.emergencyContact">'
                         '<legend>emergencyContact</legend><label>Email <input type="text"></label></fieldset>')
     assert [f.get("section") for f in fields] == ["references", "References", "emergencyContact"], fields
+
+
+def resumes(got):
+    return [(f["kind"], f["label"], f["value"], f["required"]) for f in got if f["kind"] == "file"]
+
+
+@pytest.mark.parametrize("label", ["May we share your resume with other hiring teams? *",
+                                   "Did you attach your resume to this application? *",
+                                   "Which resume should we use? *", "Resume language *",
+                                   "Do you have a current resume?*"])
+def test_a_question_that_mentions_a_resume_is_never_read_as_the_resumes_file_box(srv, tmp_path, label):
+    """A required dropdown or menu button whose question mentions a resume was read as an empty required file box
+    too (the review of the stops package): asked twice, and the person's answer never went in."""
+    for popup in ("listbox", "true", "menu"):
+        got = fields_of(srv, tmp_path, f'<div><label id="q">{label}</label><button type="button" '
+                                       f'aria-haspopup="{popup}" aria-labelledby="q">Select one</button></div>')
+        assert resumes(got) == [], (popup, got)
+
+
+@pytest.mark.parametrize("label", ["Add Resume*", "Resume *", "Resume/CV (required)", "Upload your CV *",
+                                   "Attach a Resume or CV*"])
+def test_a_heading_that_asks_for_the_resume_itself_is_the_resumes_file_box(srv, tmp_path, label):
+    got = fields_of(srv, tmp_path, f'<h3 id="h">{label}</h3><button type="button" aria-haspopup="true" '
+                                   'aria-labelledby="h">Select</button><h3>About you</h3><label for="a">Name</label>'
+                                   '<input id="a">')
+    assert resumes(got) == [("file", label, "", True)], got
+
+
+def test_a_see_through_box_under_a_resume_heading_is_another_part(srv, tmp_path):
+    """A page's own file box laid see-through under its button (Transcript's) ends the resume's part: its file and its
+    words are never the resume's. What's see-through beside the resume itself says nothing (an error kept there)."""
+    body = ('<h3 id="h">Resume*</h3><ul><li>1 file attached</li></ul><p style="opacity:0">Upload failed</p>'
+            '<button type="button" aria-haspopup="true" aria-labelledby="h">Select</button>'
+            '<div><label for="t">Transcript</label><input id="t" type="file" style="opacity:0">'
+            '<span>transcript.pdf</span> <span>Upload failed</span></div><button type="submit">Send</button>')
+    box = next(f for f in fields_of(srv, tmp_path, body) if "listed" in f)
+    assert (box["listed"], [w for w in box["listed_words"] if "Upload" in w]) == ([], []), box
+
+
+@pytest.mark.parametrize("listed", ['<ul><li>Sam_Rivera_Resume.pdf <button type="button">x</button></li></ul>',
+                                    "<span>Sam Rivera Resume.docx</span>", "<b>Sam Rivera Resume.odt</b>",
+                                    "<i>Sam Rivera Resume.pages</i>", "<p>Sam_Rivera_Resume.pdf uploaded</p>",
+                                    '<button type="button" aria-label="Remove Sam_Rivera_Resume.pdf">x</button>'])
+def test_a_file_the_desk_didnt_put_in_is_listed_and_fills_nothing(srv, tmp_path, listed):
+    """A site may keep its button after an upload, with the file named beside it. The name alone doesn't say whose the
+    file is: the box is empty until the desk put that file in, or the person did (Browser._file_in): that very one, of
+    its own kind, since a "Resume.docx" may be an old one beside the desk's "Resume.pdf"."""
+    kind = re.search(r"Resume(\.\w+)", listed)[1]
+    for button in ("Select", "Upload another file"):
+        body = (f'<h3 id="h">Resume*</h3>{listed}<button type="button" aria-haspopup="true" aria-labelledby="h">'
+                f'{button}</button>')
+        got = fields_of(srv, tmp_path, body)
+        assert [(f["value"], len(f["listed"])) for f in got if f["kind"] == "file"] == [("", 1)], got
+        tab = srv.browser.current_tab
+        for put_in, its in (("LastName-FirstName.pdf", False), ("Sam Rivera Resume.rtf", False),
+                            (f"Sam Rivera Resume{kind}", True)):
+            srv.browser._files_in[tab] = [put_in]
+            again = run(srv.browser.inspect(include_dropdown_options=False))["fields"]
+            assert [f[2] != "" for f in resumes(again)] == [its], again
+        del srv.browser._files_in[tab]
+
+
+def test_a_resume_button_offering_another_file_is_no_empty_box(srv, tmp_path):
+    got = fields_of(srv, tmp_path, '<h3 id="h">Resume*</h3><button type="button" aria-haspopup="true" '
+                                   'aria-labelledby="h">Upload another file</button>')
+    assert resumes(got) == [], got
+
+
+def test_a_file_hint_or_another_sections_file_doesnt_fill_the_resume_box(srv, tmp_path):
+    got = fields_of(srv, tmp_path, '<h3 id="h">Resume*</h3><p>PDF, DOC or DOCX files up to 5 MB, such as .pdf</p>'
+                                   '<button type="button" aria-haspopup="true" aria-labelledby="h">Select</button>'
+                                   '<h3>Cover letter</h3><ul><li>Letter.pdf</li></ul>')
+    assert resumes(got) == [("file", "Resume*", "", True)], got
 
 
 def picks(name, kind="radio", said=("Yes", "No")):

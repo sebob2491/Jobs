@@ -189,11 +189,12 @@ companies:
     confidence: high          # live check, Oct 2026: 41 openings, all in Arizona
     search: {workday: https://bcbsaz.wd1.myworkdayjobs.com/BCBSAZCareers}
   - name: Edward Jones
-    careers_url: https://careers.edwardjones.com/job-search-results/
-    ats: custom               # its search is a Google Cloud Talent proxy (jobsapi-google.m-cloud.io); apply is on Brassring
+    careers_url: https://edwardjones-iaynqy.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1001
+    ats: oracle_hcm           # careers.edwardjones.com's job links go on to this Oracle Recruiting site (live check, Dec 2026)
     az_sites: Tempe (HQ campus)
-    confidence: high          # live check, Oct 2026: Tempe finance openings (financial analysts, tax, payroll)
-    search: {mcloud: {company: companies/676b1209-7c4c-4a96-8991-69f52e2705a1}}  # its page's own search
+    confidence: high          # live check, Dec 2026: 5 openings in Tempe for the finance titles, and the first step of one
+    search: {oracle: {host: edwardjones-iaynqy.fa.ocs.oraclecloud.com, site: CX_1001}}
+    mail_domains: [edwardjones.com]   # its own domain, trusted before its careers address moved to Oracle's host
   - name: PayPal
     careers_url: https://paypal.wd1.myworkdayjobs.com/jobs
     ats: workday              # careers.pypl.com answers with a Cloudflare challenge; its postings are on Workday

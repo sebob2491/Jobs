@@ -944,3 +944,57 @@ def test_arbitration_and_a_release_by_other_names_are_never_agreed_to(words, kin
     "I was honorably discharged from the Army.", "Claims are answered no later than Friday."])
 def test_a_privacy_notices_own_words_are_no_waiver(words):
     assert _never_for_them(words, only={"arbitration", "waiver"}) is None
+
+
+@pytest.mark.parametrize("said, kind", [
+    ("Opt in for texts to this number", "texts or calls"),
+    ("Do you agree to receive texts?", "texts or calls"),
+    ("I consent to texts from Example Corp", "texts or calls"),
+    ("May Example Corp send texts to your cell phone?", "texts or calls"),
+    ("Texts to this number are OK", "texts or calls"),
+    ("Text opt-in", "texts or calls"),
+    ("Texts OK?", "texts or calls"),
+    ("OK to text?", "texts or calls"),
+    ("Is it ok to contact you by text?", "texts or calls"),
+    ("Is this a mobile number we can text?", "texts or calls"),
+    ("Which texts have you read?", None),
+    # (what an account sends to verify itself, and word of this application, in the site's voice; never one agreed to,
+    # nor with more in it)
+    ("We may send texts to your phone to verify your account.", None),
+    ("You may get text notifications about your application status.", None),
+    ("By checking this box, you may get text notifications about your application status.", "texts or calls"),
+    ("By applying, we may send texts to your phone about your application.", "texts or calls"),
+    ("You agree that we may send texts to your phone to verify your account.", "texts or calls"),
+    ("We may send texts to your phone to verify your account and to share our news.", "texts or calls"),
+    ("You may get text notifications about your application status and new jobs.", "texts or calls"),
+    ("Would you like text updates about your application?", "texts or calls"),
+    ("I agree to the following texts of the policy", None),
+    ("List the texts and manuals you have worked from", None),
+    # (a release, its list of who is released at any length, within its sentence)
+    ("I release Example Fab, its agents, and all persons and organizations that give it information about me from all "
+     "liability.", "waiver"),
+    ("I discharge Example Fab, Inc., its officers, employees, agents, and all persons, schools, companies and "
+     "organizations supplying such information from any and all claims.", "waiver"),
+    # (and its semicolons)
+    ("I hereby release Example Fab; its officers, directors and employees; and every person or company that gives "
+     "information about me from all liability for doing so.", "waiver"),
+    ("I release: (a) Example Fab and its agents; (b) my past employers and schools; and (c) any other person who gives "
+     "information, from any and all liability.", "waiver"),
+    ("I hereby discharge Example Fab; its agents and employees; from all claims.", "waiver"),
+    ("I release and forever discharge Example Fab, Inc., its parents, subsidiaries, affiliates, successors and "
+     "assigns, and all of their officers, directors, employees and agents, together with all former employers, "
+     "schools, credit bureaus, law enforcement agencies and any other persons or organizations contacted in the course "
+     "of the investigation from any and all liability.", "waiver"),
+    ("We may release your personal information in response to a subpoena, court order or legal process, to protect our "
+     "rights, or to defend us from claims.", None),
+    ("We may release or disclose personal data where we believe it necessary to protect Example Fab, our users and the "
+     "public from liability.", None),
+    ("I authorize the release of my school records to Example Fab. It will keep them, and my application, apart from "
+     "claims records.", None),
+    ("I authorize the release of my records. Example Fab is insured, as the law asks, from any liability of its own.",
+     None),
+])
+def test_consent_to_texts_and_a_long_release_are_known(said, kind):
+    """Paycom's texts question was remembered as Yes and given on every later application; a release naming everyone it
+    lets off, before the word liability, was ticked."""
+    assert _never_for_them(said, only={"texts or calls", "waiver"}) == kind

@@ -1,0 +1,52 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Field Service Associate I</title></head>
+<body>
+<!-- like Ebara's Paycom posting (live check, Dec 23): Apply opens "Getting You Started" boxes beside the posting's own
+     Apply, which stays; the texts question's star stands after its own words, its group says aria-required="false" and
+     its legend is empty. "Continue To Application" goes to the application. ?plain: the paragraph before the choices is
+     no question and has no star of its own (nothing required about the texts). ?ticked: the site ticked Yes itself.
+     The choice it went on with is kept as sessionStorage.texts. -->
+<h1>Field Service Associate I</h1>
+<button type="button" id="apply">Apply</button>
+<div id="start" hidden>
+  <h2>Getting You Started</h2>
+  <label for="fn">Legal First Name *</label><input id="fn" required>
+  <label for="ln">Legal Last Name *</label><input id="ln" required>
+  <label for="em">Email Address *</label><input id="em" required>
+  <label for="ph">Primary Phone Number</label><input id="ph" required>
+  <div id="words"></div>
+  <style>.x{}</style>
+  <div id="texts-opt-in"><fieldset><legend></legend>
+    <div role="radiogroup" aria-label="Opt in for texts to this number" aria-required="false">
+      <label><input type="radio" name="texts-opt-in" value="Y">Yes</label>
+      <label><input type="radio" name="texts-opt-in" value="N">No</label>
+    </div>
+  </fieldset></div>
+  <button type="button" id="go">Continue To Application</button>
+</div>
+<script>
+  const words = document.getElementById('words');
+  const p = document.createElement('p');
+  p.textContent = location.search.includes('plain')
+    ? 'Message frequency may vary and data rates may apply. * marks a required box.'
+    : 'Do you consent to receiving text messages about your application? Data rates may apply.';
+  if (!location.search.includes('plain')) {
+    const star = document.createElement('span');
+    star.textContent = ' * ';
+    p.appendChild(star);
+  }
+  words.replaceWith(p);
+  document.getElementById('apply').addEventListener('click', () => {
+    sessionStorage.applied = (Number(sessionStorage.applied || 0) + 1);
+    document.getElementById('start').hidden = false;
+  });
+  if (location.search.includes('ticked')) document.querySelector('[name=texts-opt-in][value=Y]').checked = true;
+  document.getElementById('go').addEventListener('click', () => {
+    sessionStorage.texts = (document.querySelector('[name=texts-opt-in]:checked') || {}).value || '';
+    document.body.innerHTML = '<h1>Application</h1><form><label for="c">City *</label><input id="c" required>'
+      + '<button type="submit">Submit Application</button></form>';
+  });
+</script>
+</body>
+</html>

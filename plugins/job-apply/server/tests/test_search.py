@@ -5419,3 +5419,223 @@ def test_a_taleo_career_section_that_says_it_is_unavailable_is_the_sites_trouble
     out = asyncio.run(go())
     assert not out["results"]
     assert out["errors"] == {"K Co": "SearchError: myhiring.kco.com says its job board is unavailable right now"}, out
+
+
+DEAD = ("careers-a", "careers-b", "careers-c")
+
+
+def _dead_and_alive(live: tuple[str, ...] = ("Greenhouse Co",)):
+    """Three Workday employers, a Greenhouse one, and a transport where only `live`'s sites answer."""
+    companies = [{"name": f"Workday {x}", "search": {"workday": f"https://{x}.wd1.myworkdayjobs.com/External"}}
+                 for x in DEAD]
+    companies.insert(0, COMPANIES[1])
+    asked: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        host = request.url.host
+        asked.append(host)
+        if host == "boards-api.greenhouse.io" and "Greenhouse Co" in live:
+            return httpx.Response(200, json={"jobs": []})
+        if host.startswith("careers-a") and "Workday careers-a" in live:
+            return httpx.Response(500)
+        raise httpx.ConnectError("[Errno -2] Name or service not known", request=request)
+
+    return companies, asked, handler
+
+
+def _ask(monkeypatch, companies, handler, **kw):
+    monkeypatch.setattr(search_module, "RETRY_DELAY", 0)
+    monkeypatch.setattr(search_module, "EMPLOYERS_AT_ONCE", 1)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await search_companies("field service", location=None, client=client, companies=companies, **kw)
+
+    return asyncio.run(go())
+
+
+def test_a_job_system_that_isnt_answering_is_said_once_and_asked_no_more(monkeypatch):
+    """iCIMS was offline from Dec 17: every employer on it was listed with the browser's raw net::ERR_... words. Once
+    two of a system's employers have had no answer while something else answered, the rest aren't asked, and it's
+    said once: which system, how many of the person's employers, and that there's nothing to do."""
+    companies, asked, handler = _dead_and_alive()
+    out = _ask(monkeypatch, companies, handler)
+    assert out["errors"] == {"Workday": "Workday, the job system 3 of "
+                                        "the employers in this search use, isn't answering. Nothing to "
+                                        "do: the desk looks again at each search."}, out["errors"]
+    assert {h.split(".")[0] for h in asked} == {"boards-api", "careers-a", "careers-b"}, asked  # (never the third)
+
+
+def test_one_site_that_didnt_answer_is_named_and_a_site_that_answered_badly_is_no_such_thing(monkeypatch):
+    companies, asked, handler = _dead_and_alive(live=("Greenhouse Co", "Workday careers-a"))
+    out = _ask(monkeypatch, companies[:3], handler)  # (careers-a answers HTTP 500, careers-b nothing)
+    assert out["errors"]["Workday careers-b"] == ("careers-b.wd1.myworkdayjobs.com didn't answer. The desk looks again "
+                                                  "at the next search."), out["errors"]
+    assert out["errors"]["Workday careers-a"].startswith("SearchError: HTTP 500"), out["errors"]
+
+
+def test_where_no_employers_site_answers_its_the_persons_own_connection(monkeypatch):
+    companies, asked, handler = _dead_and_alive(live=())
+    out = _ask(monkeypatch, companies, handler)
+    assert out["errors"] == {"Your connection": "Your computer couldn't reach any employer's site. Check your internet "
+                                                "connection, then press Find jobs again."}, out["errors"]
+    assert len({h.split(".")[0] for h in asked}) == 4, asked  # (nothing answered: none given up on)
+    out = _ask(monkeypatch, companies[1:], handler)  # (one system alone: it can't be told from the person's own)
+    assert all("didn't answer" in e for e in out["errors"].values()) and len(out["errors"]) == 3, out["errors"]
+
+
+def test_a_browser_searchs_unanswered_sites_are_said_in_plain_words(srv, monkeypatch):
+    """iCIMS searches go through the browser, whose failure is "net::ERR_NAME_NOT_RESOLVED at ...": the same words as
+    any other, and the third of a system that isn't answering isn't opened."""
+    from playwright.async_api import Error as PlaywrightError
+
+    companies = [COMPANIES[1]] + [{"name": f"iCIMS {x}", "search": {"icims": x}} for x in DEAD]
+    monkeypatch.setattr(srv, "load_companies", lambda: companies)
+    monkeypatch.setattr(search_module, "_plain_client", lambda: httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"jobs": []}))))
+    opened: list[str] = []
+
+    async def down(url, inner=None):
+        opened.append(url)
+        raise PlaywrightError(f"Page.goto: net::ERR_NAME_NOT_RESOLVED at {url}")
+
+    monkeypatch.setattr(srv.browser, "frames_html", down)
+    out = asyncio.run(srv.search_company_jobs("field service | customer engineer", location="AZ"))
+    assert out["errors"] == {"iCIMS": "iCIMS, the job system 3 of "
+                                      "the employers in this search use, isn't answering. Nothing to do: "
+                                      "the desk looks again at each search."}, out["errors"]
+    assert len(opened) == 2 and "careers-c.icims.com" not in "".join(opened), opened  # (one wording each, two of three)
+    monkeypatch.setattr(srv, "load_companies", lambda: companies[:2])
+    out = asyncio.run(srv.search_company_jobs("field service", location="AZ"))
+    assert out["errors"] == {"iCIMS careers-a": "careers-a.icims.com didn't answer. The desk looks again at the next "
+                                                "search."}, out["errors"]
+
+
+def _wd(name, centre="wd1"):
+    return {"name": name, "search": {"workday": f"https://{name.lower()}.{centre}.myworkdayjobs.com/External"}}
+
+
+def _answers(asked, slow=0.0):
+    """A transport where "dead..." hosts don't resolve, "slow..." ones answer late, and any other answers."""
+    async def handler(request: httpx.Request) -> httpx.Response:
+        name = request.url.host.split(".")[0]
+        asked.append(name)
+        if name.startswith("dead") or name == "careers":
+            raise httpx.ConnectError("[Errno -2] Name or service not known", request=request)
+        if name.startswith("slow"):
+            await asyncio.sleep(slow)
+        if "greenhouse" in request.url.host:
+            return httpx.Response(200, json={"jobs": []})
+        return httpx.Response(200, json={"total": 1, "jobPostings": [
+            {"title": "Technician", "externalPath": f"/job/Phoenix-AZ/T_{name}", "locationsText": "Phoenix, AZ"}]})
+    return handler
+
+
+def _search(monkeypatch, companies, handler, at_once=1, **kw):
+    monkeypatch.setattr(search_module, "RETRY_DELAY", 0)
+    monkeypatch.setattr(search_module, "EMPLOYERS_AT_ONCE", at_once)
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            return await search_companies("technician", location=kw.get("location"), client=client,
+                                          companies=companies)
+
+    return asyncio.run(go())
+
+
+def test_an_employer_given_up_on_is_asked_after_all_once_its_server_answers(monkeypatch):
+    """Eight are searched at once: two dead tenants of a data centre had the next one skipped while another of the same
+    data centre was still reading, and then nothing said it was never asked (the review of the stops package)."""
+    asked: list[str] = []
+    companies = [COMPANIES[1], _wd("DeadA"), _wd("DeadB"), _wd("Slow"), _wd("Last")]
+    out = _search(monkeypatch, companies, _answers(asked, slow=0.5), at_once=3)
+    assert "last" in asked, asked
+    assert {r["company"] for r in out["results"]} == {"Slow", "Last"}, out
+    assert set(out["errors"]) == {"DeadA", "DeadB"}, out["errors"]
+
+
+def test_an_employer_never_asked_is_listed_as_not_searched(monkeypatch):
+    asked: list[str] = []
+    companies = [COMPANIES[1], _wd("DeadA"), _wd("DeadB"), _wd("Third"), _wd("Works", "wd12")]
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host.split(".")[0] == "third":
+            raise AssertionError("never asked")
+        return await _answers(asked)(request)
+
+    out = _search(monkeypatch, companies, handler)
+    assert set(out["errors"]) == {"DeadA", "DeadB", "Third"}, out["errors"]
+    assert "didn't ask this site" in out["errors"]["Third"] and "desk looks again" in out["errors"]["Third"]
+
+
+def test_dead_tenants_of_one_data_centre_never_hide_an_employer_on_another(monkeypatch):
+    asked: list[str] = []
+    out = _search(monkeypatch, [COMPANIES[1], _wd("DeadA"), _wd("DeadB"), _wd("Works", "wd12")], _answers(asked))
+    assert "works" in asked and [r["company"] for r in out["results"]] == ["Works"], (asked, out)
+    assert set(out["errors"]) == {"DeadA", "DeadB"}, out["errors"]
+
+
+def test_employers_on_domains_of_their_own_are_each_asked_and_named(monkeypatch):
+    """Phenom's employers are each on their own domain: two dead ones say nothing of the rest."""
+    asked: list[str] = []
+
+    def phenom(name, host):
+        return {"name": name, "search": {"phenom": f"https://{host}/us/en"}}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.host)
+        if request.url.host.startswith("careers.dead"):
+            raise httpx.ConnectError("[Errno -2] Name or service not known", request=request)
+        if "greenhouse" in request.url.host:
+            return httpx.Response(200, json={"jobs": []})
+        return httpx.Response(500)
+
+    companies = [COMPANIES[1], phenom("A", "careers.deada.example"), phenom("B", "careers.deadb.example"),
+                 phenom("C", "careers.works.example")]
+    out = _search(monkeypatch, companies, handler)
+    assert "careers.works.example" in asked and "Phenom" not in out["errors"], (asked, out["errors"])
+    assert "didn't answer" in out["errors"]["A"] and "didn't answer" in out["errors"]["B"], out["errors"]
+
+
+def test_offline_is_the_connection_whatever_was_kept_or_resting(monkeypatch, job_apply_home):
+    """An hourly employer's kept answer and a resting Workday data centre's made-up 429 are no site answering."""
+    monkeypatch.delenv("JOB_APPLY_NEVER_SUBMIT", raising=False)
+    monkeypatch.setattr(search_module, "by_place", lambda c, k, t: c["name"] == "Hourly")
+    hourly = {"name": "Hourly", "search": {"phenom": "https://careers.hourly.example/us/en"}}
+    terms = search_module.location_terms("Phoenix, AZ")
+    search_module._Keep(False).put(
+        search_module._Keep.key("phenom", hourly["search"]["phenom"], terms),
+        [search_module.Listing("Hourly", "Technician", "https://careers.hourly.example/job/1", "Phoenix, AZ")])
+    search_module.rest_workday("https://resting.wd5.myworkdayjobs.com/x", 600)
+
+    def down(request):
+        raise httpx.ConnectError("[Errno -2] Name or service not known", request=request)
+
+    def oracle(n):
+        return {"name": n, "search": {"oracle": {"host": f"{n}.fa.us2.oraclecloud.com", "site": "CX"}}}
+
+    out = _search(monkeypatch, [hourly, COMPANIES[1], oracle("o1"), oracle("o2"), _wd("Resting", "wd5")], down,
+                  location="Phoenix, AZ")
+    assert set(out["errors"]) == {"Your connection", "Resting"}, out["errors"]
+    assert [r["company"] for r in out["results"]] == ["Hourly"], out["results"]
+
+
+def test_a_browser_that_wont_start_is_no_site_answering(srv, monkeypatch):
+    from playwright.async_api import Error as PlaywrightError
+
+    companies = [{"name": "IC", "search": {"icims": "careers-x"}}] + [
+        {"name": n, "search": {"oracle": {"host": f"{n}.fa.us2.oraclecloud.com", "site": "CX"}}} for n in ("o1", "o2")]
+
+    def down(request):
+        raise httpx.ConnectError("[Errno -2] Name or service not known", request=request)
+
+    async def nobrowser(url, inner=None):
+        raise PlaywrightError("BrowserType.launch: Executable doesn't exist at /x/chrome")
+
+    monkeypatch.setattr(search_module, "RETRY_DELAY", 0)
+    monkeypatch.setattr(srv, "load_companies", lambda: companies)
+    monkeypatch.setattr(search_module, "_plain_client",
+                        lambda: httpx.AsyncClient(transport=httpx.MockTransport(down)))
+    monkeypatch.setattr(srv.browser, "frames_html", nobrowser)
+    out = asyncio.run(srv.search_company_jobs("technician", location="AZ"))
+    assert set(out["errors"]) == {"Your connection", "IC"}, out["errors"]

@@ -7920,6 +7920,62 @@ def test_not_being_18_never_answers_no_where_something_else_would_do():
     assert resolve_field(box, Profile({"work_authorization": {"over_18": True}})).value == "Yes"
 
 
+_FIVE_BELOW_STREET = ("Address Line 1 (Street Address): Enter your house or building number and street name only. "
+                      "These fields are mandatory. Don\u2019t include your city, state, or ZIP code. *")
+
+
+@pytest.mark.parametrize("label", [
+    _FIVE_BELOW_STREET,
+    "Street Address: Enter your house number and street name. Do not include a city or a ZIP code here, please.",
+    "Address 1: Type your street, without your city, state or country in this box.",
+    "Street Address: House number & street name (e.g. 123 Main St). P.O. boxes are not accepted.",
+    "Street Address: Building number and street name only", "Address Line 1: Leave out the city and the ZIP code"])
+def test_a_box_named_as_a_street_line_with_help_about_the_street_alone_is_the_street(job_apply_home, label):
+    """Five Below's street box (live check, Dec 23) says what not to put in it at length, and the person was asked for
+    a street their profile holds."""
+    ans = resolve_field({"label": label, "kind": "text"}, prof())
+    assert ans is not None and (ans.value, ans.rule) == ("100 W Main St", "address1")
+
+
+@pytest.mark.parametrize("label, rule", [
+    ("Address Line 2 (Apt, Suite, Unit): Enter your apartment, suite, or unit number. Leave blank if you have none.",
+     None),
+    ("City: Enter the name of your city or town only.", "city"),
+    ("Postal Code: Enter your 5-digit ZIP code.*", "postal"),
+    ("Address: Enter your whole address, its street, city, state and ZIP code, on one line in this single box.", None),
+    ("Email Address: Enter the address we can reach you at, never the one of your street or your house or work.", None),
+    ("Previous Employer Street Address: Enter the building number and street name of your last employer.", None),
+    ("Emergency Contact Street Address: Enter the house number and street of the person to call for you.", None),
+    # (words after the colon that ask for more than the street: put to the person, never the street alone)
+    ("Street Address: Enter your full address including street, city, state and ZIP code *", None),
+    ("Home Address 1: Please provide your complete home address with city, state and zip", None),
+    ("Current Street Address: and how long have you lived there? *", None),
+    ("Street Address: and tell us how many years you have lived at this home, please", None),
+    ("Street Address: Apartment, suite, unit", None),
+    ("Address Line 1: Address Line 2", None),
+    ("Street Address: Your house number and street, then the apartment or suite number", None),
+    # (and words that ask for something else than the street they live at now, or that say nothing of a street)
+    ("Street Address: Previous residence, only if you have lived at your present address for under three years", None),
+    ("Street Address: list all addresses where you have lived in the last seven years", None),
+    ("Street Address: Is this address different from your mailing address? Please explain", None),
+    ("Street Address: Enter it without abbreviations, city and state included", None),
+    ("Street Address: House number and street name of the home you lived in before this one", None),
+    ("Street Address: Don't leave out your city, state or ZIP code, nor your house number", None),
+    # (another place's house number and street name, in words no list of them could foresee; and half of the line)
+    ("Street Address: House number & street name of your parents", None),
+    ("Street Address: House number and street name of your landlord", None),
+    ("Street Address: House number and street name where you work", None),
+    ("Street Address: Enter the street name and number of the college you attended", None),
+    ("Permanent Address Line 1: House number and street name. Not your current address", None),
+    ("Street Address: Do not include your ZIP code. Where did you live in 2019", None),
+    ("Street Address: Enter the building number of the site you are applying to", None),
+    ("Mailing Address 1: House number and street name, if different from your home address", None),
+    ("Street Address: Street name (e.g. 123 Main St) and number of your references", None)])
+def test_the_streets_neighbours_keep_their_own_answers(job_apply_home, label, rule):
+    ans = resolve_field({"label": label, "kind": "text"}, prof())
+    assert (ans.rule if ans else None) == rule, ans
+
+
 @pytest.mark.parametrize("label", [
     "Do you consent to Allegiant sharing your application and candidate information with Sun Country Airlines, an "
     "affiliated subsidiary of Allegiant Travel Company, for employment consideration?",

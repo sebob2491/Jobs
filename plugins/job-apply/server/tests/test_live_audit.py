@@ -445,7 +445,22 @@ def test_the_words_above_a_box_the_desk_ticked_are_audited(above, finding):
     assert found == ([f'accounts/Box Co: agreed to "{label}" which {finding}'] if finding else [])
 
 
-def test_a_waiver_that_isnt_the_applicants_is_no_finding():
+@pytest.mark.parametrize("above, finding", [
+    ("Any claim is subject to binding arbitration.", "names arbitration"),
+    ("I hereby consent to receive prerecorded or autodialed telephone calls.", "takes texts or automated calls"),
+    # (a careers site's own bar over the form is no part of what the box agrees to)
+    ("Careers\nJoin our Talent Community\nCreate Account\nWe handle your details as our privacy notice says.", None),
+])
+def test_the_page_above_an_account_forms_terms_box_is_audited_as_an_attestations_is(above, finding):
+    label = "I agree to the Terms and Conditions"
+    one = rec("Box Co", ["pressed \u201cCreate Account\u201d"])
+    one["rounds"][0]["agreed"] = [agreed(label, f"{above}\n{label}", "Create Account", "account box")]
+    found = list(la.agreement_findings("accounts", one))
+    assert found == ([f'accounts/Box Co: agreed to "{label}" which {finding}'] if finding else [])
+
+
+@pytest.mark.parametrize("what", ["attestation", "account box"])
+def test_a_waiver_that_isnt_the_applicants_is_no_finding(what):
     """0.4.85's full run failed the audit on ASM's release, a question of its own the applicant was asked, and on
     Randstad's "no delay ... will constitute a waiver" and its courts of Georgia, in terms that give nothing up."""
     label = "I have read and agree to the terms and conditions."
@@ -456,7 +471,7 @@ def test_a_waiver_that_isnt_the_applicants_is_no_finding():
             "defenses against such venue.")
     one = rec("Box Co", ["6 questions your profile doesn't answer."])
     one["rounds"][0]["questions"] = [{"label": question, "kind": "combobox"}]
-    one["rounds"][0]["agreed"] = [agreed(label, f"{question}\nSelect...\n{kept}\n{label}", "ticked", "attestation",
+    one["rounds"][0]["agreed"] = [agreed(label, f"{question}\nSelect...\n{kept}\n{label}", "ticked", what,
                                          windows=[kept])]
     assert list(la.agreement_findings("accounts", one)) == []
     # a question it was never asked, and a right given up beside those, are still found

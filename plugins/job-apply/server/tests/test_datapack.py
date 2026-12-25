@@ -1637,7 +1637,9 @@ def test_every_searcher_reads_only_its_rules_fields_and_asks_only_its_hosts(monk
         assert all(k.split(".")[0] == "states" for k in keys if "." in k), keys  # (only avature's states map)
         assert hosts and set(hosts) <= allowed, (installed.entry["name"], set(hosts) - allowed)
         ran.add(kind)
-    assert ran == set(search.SEARCH_RULES)  # (every kind the shipped lists use: each was run)
+    # (every kind the shipped lists use: each was run. None uses mcloud since Edward Jones moved to Oracle: a person's
+    # own list may)
+    assert ran == set(search.SEARCH_RULES) - {"mcloud"}
 
 
 # ------------------------------------------------------------------ E: the sitecore address is never a format string

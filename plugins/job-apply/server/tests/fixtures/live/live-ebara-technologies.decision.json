@@ -12,6 +12,6 @@
     "Confirm Email * (text)": "filled by email",
     "Primary Phone Number (text)": "filled by phone",
     "Upload a File * Select here to upload. (file)": "filled by documents.resume",
-    "Opt in for texts to this number (radio_group)": "skipped"
+    "Opt in for texts to this number (radio_group)": "asked"
   }
 }

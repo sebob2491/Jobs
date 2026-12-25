@@ -5,13 +5,17 @@ for it."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
+from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from . import config
 from .autofill import (SIGN_UP_DECLINED, classes_only, clean_label, degree_kinds_listed, degree_not_listed, entry_of,
-                       is_empty_value, no_choice_for_no_degree, norm, site_default, typed_id, unset_choice)
+                       held_job_of, is_empty_value, no_choice_for_no_degree, norm, parse_month_year, site_default,
+                       typed_id, unset_choice)
 from .browser import final_text
+from .browser_blocks import card_dates, shows_end
 
 if TYPE_CHECKING:
     from .pipeline import Run
@@ -31,6 +35,12 @@ def _flagged(box: dict[str, Any], page: dict[str, Any]) -> bool:
                 or said and any(said in str(e).lower() for e in page.get("errors") or []))
 
 
+def _card_key(card: dict[str, Any]) -> str:
+    """A saved job card's job, by employer and start (Run.cards_ended, Run.cards_theirs)."""
+    start = parse_month_year(card_dates(card["dates"])[0])
+    return f"{norm(card['company'])} {'/'.join(str(v) for v in start)}"
+
+
 class FillingMixin:
     """Applier's filling."""
 
@@ -39,6 +49,8 @@ class FillingMixin:
         standalone: bool
 
         def _log(self, run: Run, text: str) -> None: ...
+
+        def _keep_heading(self, run: Run) -> None: ...
 
         async def _look(self, text: bool = True) -> tuple[dict[str, Any], str]: ...
 
@@ -255,10 +267,80 @@ class FillingMixin:
         # question already put to them on its card: autofill's `answered`)
         asked = {pipeline.question_key(str(q.get("label") or "")) for q in run.questions or [] if isinstance(q, dict)}
         answered = {*run.once, *run.asked_once, *run.asked_once.values(), *asked} - {""}
+        self._keep_heading(run)  # (before the resume goes in: a tab or a desk that ends midway forgets nothing)
         result = await self.srv.autofill(job_id=run.job_id, answered=sorted(answered), **how)
         self._said_uploads(run, result)
         self._said_declined(run, result)
         return result
+
+    async def _note_theirs(self, run: Run) -> None:
+        """At the start of a pass over a tab the person may have worked in (their Carry on, or in_their_hands): the job
+        cards already on the page are theirs from here on, as they may have saved or made them, so no end date is
+        taken off one. A card the desk itself goes on to afterwards is the desk's to put right. So is a file listed in
+        a resume box since the desk last read it (Browser.their_files), and the desk's own never goes in over it."""
+        if run.hands_on or run.in_their_hands:
+            run.cards_theirs.extend(_card_key(c) for c in await self.srv.browser.job_cards())
+            with contextlib.suppress(Exception):  # (a tab mid-way through loading: nothing of theirs is told there)
+                data, _ = await self.srv.browser.peek(run.page)
+                await self.srv.browser.their_files(run.page, data["fields"], data["errors"])
+                await self.srv.browser.once_theirs_are_in(run.page, data["fields"])
+
+    async def _end_held_jobs(self, run: Run, data: dict[str, Any]) -> bool:
+        """A job the person still holds, ended by the site's reading of the resume (UKG Pro makes a card of each job,
+        and ends one still held on the month of the day): the end date taken off with the card's own editor, once a card
+        a job, and the profile's title put in where the card's is the site's "<title>, <employer>". Only where the card
+        is that job for certain (autofill.held_job_of), and only while its end is this month (the site's reading puts
+        the day's month there): an end of any other date is one the person or an earlier visit gave. Never a card the
+        person had on the page at a Carry on (_note_theirs), nor any where they may have saved one at a stop and come
+        back from it (Run.cards_by_hand), or in an application begun before the desk was started; nor a saved draft, nor
+        while an editor of the cards is open (someone is at work in it). One still showing an end is noted
+        (Run.end_shown: never sent by Submit for me). The cards are read again after each save, as the site may draw its
+        list in another order. True when a card's editor was opened (the page is looked at again)."""
+        cards = await self.srv.browser.job_cards()
+        if not cards:
+            return False
+        prof = config.Profile.load()
+        # (yesterday's too: a card made just before the month turned)
+        read = {(f"{day.month:02d}", str(day.year)) for day in (date.today(), date.today() - timedelta(days=1))}
+        opened = False
+        while True:
+            theirs = run.draft or any(c["open"] for c in cards)
+            shown = False
+            for card in cards:
+                start, end = card_dates(card["dates"])
+                entry, may = held_job_of(prof, card["company"], start)
+                if not may or not shows_end(card["dates"]):
+                    continue
+                key = _card_key(card)
+                typed = f"{card['month'].zfill(2)}/{card['year']}"  # (the editor's own record agrees with what's shown)
+                if (entry is None or theirs or key in run.cards_ended
+                        or parse_month_year(typed) != parse_month_year(start) or parse_month_year(end) not in read):
+                    shown = True
+                    continue
+                if key in run.cards_theirs or run.cards_by_hand or run.begun_before:
+                    shown = True
+                    line = ("left the end date on a job you still hold, as you may have put it there: check it before "
+                            "you press Submit")
+                    if line not in run.log:
+                        self._log(run, line)
+                    continue
+                break
+            else:
+                run.end_shown = shown
+                return opened
+            run.cards_ended.append(key)
+            title = str(entry.get("title") or "").strip()
+            # (only the site's own reading of a title is replaced: any other is the person's)
+            read_as = {norm(f"{title}, {employer}") for employer in (card["company"], str(entry.get("company") or ""))}
+            run.did("pressed", "Save")
+            ended = await self.srv.browser.end_job_card(card, title if norm(card["title"]) in read_as else "")
+            opened = True
+            if ended:
+                self._log(run, "took the end date off the job you still hold, which the site had read from your resume")
+            else:
+                self._log(run, "couldn't take the end date off a job you still hold, which the site had read from your "
+                          "resume: check it before you press Submit")
+            cards = await self.srv.browser.job_cards()
 
     def _said_declined(self, run: Run, result: dict[str, Any]) -> None:
         """The No the desk said for the person to a sign-up a site wouldn't go on without an answer to
@@ -279,6 +361,9 @@ class FillingMixin:
         upload your Unofficial Transcripts”"), and a reference list the desk made from the profile's references:
         entries said as that. Never a file's name (it may hold the person's name or more), nor a reference's details."""
         for f in result.get("filled") or []:
+            if f.get("put_again"):  # (over a file of theirs, maybe, that the desk couldn't hear them add)
+                self._log(run, "the page was loaded again since the desk put your resume in, so the desk put it in "
+                               "again. If you added another file there meanwhile, check which one it shows")
             what = pipeline._document_said(str(f.get("from") or ""))
             if not f.get("uploaded") or not what:
                 continue

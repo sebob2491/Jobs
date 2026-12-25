@@ -1,0 +1,40 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Careers</title></head>
+<body>
+<!-- like Northrop Grumman's Eightfold "Create your profile" (live check, Dec 23): name, phone and place boxes and a
+     Submit that makes a profile and sends no application; its last name box filled by the site with "1729".
+     ?resume: a resume box too, so it is an application like any other. ?alerts: a job-alerts sign-up at the page's
+     foot, and ?search: a job search in a form of its own above; neither makes it the application. -->
+<h2>Profile Bootstrapping</h2>
+<form id="f" novalidate>
+  <h3>Create your profile</h3>
+  <label for="fn">First Name</label><input id="fn" required>
+  <label for="ln">Last Name</label><input id="ln" required value="1729">
+  <label for="cc">Country code</label><select id="cc" required><option>United States (+1)</option></select>
+  <label for="ph">Phone number</label><input id="ph" required>
+  <label for="loc">Location</label><input id="loc">
+  <button type="submit">Submit</button>
+</form>
+<script>
+  if (location.search.includes('resume')) {
+    document.querySelector('button').insertAdjacentHTML('beforebegin',
+      '<label for="cv">Resume</label><input id="cv" type="file">');
+  }
+  if (location.search.includes('alerts')) {
+    document.body.insertAdjacentHTML('beforeend', '<footer><h4>Job alerts</h4><label for="ja">Your email for job '
+      + 'alerts</label><input id="ja"><button type="button">Sign up</button></footer>');
+  }
+  if (location.search.includes('search')) {
+    document.body.insertAdjacentHTML('afterbegin', '<form><label for="kw">Keywords</label><input id="kw">'
+      + '<label for="team">Team</label><select id="team"><option>Any</option></select>'
+      + '<label for="near">Near</label><input id="near"><button type="button">Find</button></form>');
+  }
+  document.getElementById('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    sessionStorage.submitted = 'yes';
+    document.body.innerHTML = '<h1>Thank you for applying!</h1>';
+  });
+</script>
+</body>
+</html>

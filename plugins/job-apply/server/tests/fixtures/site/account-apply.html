@@ -5,7 +5,11 @@
 <!-- like Qorvo's SuccessFactors application: Create Account and the whole application on one
      page. Pressing Apply creates the account and sends the application together.
      ?late=1500: the application below the account boxes is drawn 1.5 seconds after them;
-     ?late=input: once an email address is typed. -->
+     ?late=input: once an email address is typed.
+     ?only: like EY's: the same boxes (a name, phone and country among them) under a "Create Account" button, with no
+     Apply or Submit anywhere: an account first, the application after it. ?only&late=1500: the page draws its Apply
+     (and drops that button) 1.5 seconds later. ?only&words=<text>&label=<text>: those words, and a required box of that
+     label under them; window.ticked says whether it was ticked as the account was made. -->
 <h1>Career Opportunities: Equipment Technician (10555)</h1>
 <form id="apply" novalidate>
   <label for="em">Email Address: *</label><input id="em" type="text" required>
@@ -24,11 +28,29 @@
   </div>
 </form>
 <script>
-  const late = new URLSearchParams(location.search).get('late');
+  const query = new URLSearchParams(location.search);
+  const late = query.get('late');
+  const only = query.has('only');
   const application = document.getElementById('application');
-  if (late) application.hidden = true;
+  if (only) {
+    const apply = application.querySelector('button[type=submit]');
+    const create = document.createElement('button');
+    create.type = 'button';
+    create.textContent = 'Create Account';
+    create.addEventListener('click', () => { window.created = (window.created || 0) + 1; });
+    apply.replaceWith(create);
+    if (query.has('words')) {
+      create.insertAdjacentHTML('beforebegin', '<h4>Terms</h4><p></p><input type="checkbox" id="tc" required>'
+        + '<label for="tc"></label>');
+      application.querySelector('p').textContent = query.get('words');
+      application.querySelector('label[for=tc]').textContent = query.get('label');
+      create.addEventListener('click', () => { window.ticked = document.getElementById('tc').checked; });
+    }
+    document.getElementById('privacy').remove();
+    if (late) setTimeout(() => create.replaceWith(apply), Number(late));
+  } else if (late) application.hidden = true;
   if (late === 'input') document.getElementById('em').addEventListener('input', () => { application.hidden = false; });
-  else if (late) setTimeout(() => { application.hidden = false; }, Number(late));
+  else if (late && !only) setTimeout(() => { application.hidden = false; }, Number(late));
   document.getElementById('apply').addEventListener('submit', (e) => {
     e.preventDefault();
     document.body.innerHTML = '<h1>Thank you for applying!</h1>';

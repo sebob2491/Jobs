@@ -32,6 +32,8 @@ KNOWN = {
     # (made up for test_report's note tests: an employer's, a referrer's and an applicant's address a note takes out)
     "talent@acme.test", "pat.lee@acmesemi.test", "jordan.q@mailbox.test",
     "x.fa.sender@workflow.email.us-phoenix-1.ocs.oraclecloud.com",
+    # (made up for test_mailbox's hourly employers: a no-reply sender on each one's own mail domain)
+    "no-reply@autozone.com", "no-reply@jobs.starbucks.com", "no-reply@marriotthiring.com", "no-reply@thekrogerco.com",
 }
 # Phone numbers looked at: an employer's published HR line its captured pages carry (Lam Research's)
 KNOWN_PHONES = {"510-572-4477"}

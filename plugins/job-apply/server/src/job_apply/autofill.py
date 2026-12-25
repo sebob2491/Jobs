@@ -3905,7 +3905,7 @@ _SIGN_UP_OFFER = re.compile(
     r".{0,80}?\b(?:e ?mails?|texts?|sms|messages?|calls?|newsletters?|alerts?|updates|communications?|"
     r"opportunit\w*|talent (?:community|network|pool)|mailing list|marketing|offers|news)\b|"
     r"^(?:please )?(?:sign me up|subscribe me|opt me in|keep me (?:informed|updated|posted))\b|"
-    r"^(?:can|may|could) we (?:text|call|e ?mail|message) you\b")
+    r"^(?:can|may|could) we (?:(?:text|call|e ?mail|message) you|(?:contact|reach) you (?:by|via) (?:text|sms))\b")
 _SIGN_UP_NAME = re.compile(
     r"(?:stay in touch|(?:mobile|job|text|sms|e ?mail) alerts?|(?:text message|sms|marketing) (?:consent|opt ?in)|"
     r"(?:join|subscribe to) (?:our|the) (?:mailing list|newsletter|job alerts?|talent (?:community|network|pool))|"
@@ -4539,6 +4539,23 @@ def undated_jobs(prof: Profile) -> list[str]:
     return out
 
 
+def held_job_of(prof: Profile, company: str, start: str) -> tuple[dict | None, bool]:
+    """For a saved card of a job (its company and start, as the card has them): the profile's entry for the job the
+    person still holds that the card is, where that's certain (that employer's by the test _entry_blocks uses, exactly
+    one of the employer's entries still held, its start month and year the card's, and no other entry there starting
+    the same month), else None; and whether the card may be a job still held (its company and start are a held entry's),
+    so an end date shown on it may be wrong."""
+    month, year = parse_month_year(start)
+    if not month or not year or not company.strip():
+        return None, False
+    there = [e for e in profile_entries(prof, "work_history")
+             if choose_option(str(e.get("company") or ""), [company], names=True) is not None]
+    held = [e for e in there if is_present(entry_dates(e)[1]) or e.get("current") is True]
+    began = [e for e in there if parse_month_year(entry_dates(e)[0]) == (month, year)]
+    may = any(e in held for e in began)
+    return (held[0] if may and len(held) == 1 and len(began) == 1 else None), may
+
+
 def profile_entries(prof: Profile, key: str) -> list[dict]:
     entries = [e for e in _listed(prof.get(key)) if isinstance(e, dict)]
     if not entries and key == "education_history" and prof.get("education.school"):
@@ -5139,6 +5156,9 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         listed, named = _worked_for_listed(field, prof, job)
         if listed:
             return Answer(named, "work_history") if named is not None else None
+    if ans is None and kind in ("text", "textarea") and not someone_else and _names_street_line(raw_label):
+        # (before the rules, which read only a short label: Five Below's street box says at length what not to put in)
+        ans = Answer(prof.get("personal.address.line1"), "address1")
     if ans is None:
         left, ans = _rule_answer(field, prof, job, kind, asked, raw_label, label, someone_else)
         if left:
@@ -5174,6 +5194,46 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         ans.value = next((k for k, v in US_STATES.items() if norm(v) == norm(ans.value)), ans.value)
 
     return _choose_from_options(field, prof, job, ans, kind, label, section, unmatched)
+
+
+# A box named as a street line by the words before its colon ("Address Line 1 (Street Address): Enter your house or
+# building number and street name only ... Don't include your city, state, or ZIP code"). Never a bare "Address:", which
+# may ask the whole address, nor a second line's
+_STREET_LINE = re.compile(r"(?:(?:home|mailing|current|residential|permanent) )?"
+                          r"(?:address(?: line)? 1(?: street(?: address)?)?|street address(?:(?: line)? 1)?)")
+
+
+# The parts of an address that aren't its street, and what a street line's help says of leaving them out of it ("Don't
+# include your city, state, or ZIP code"): those parts alone ("without abbreviations, city and state included" asks for
+# them)
+_NOT_STREET = (r"(?:city|town|state|province|county|country|zip|postal|apartment|apt|suite|unit|line 2|address 2)\b"
+               r"(?: (?:codes?|numbers?|names?)\b)?")
+_LEFT_OUT = re.compile(r"(?:\b(?:do not|don'?t|not|never) (?:include|enter|add|put|type|list|give)"
+                       r"|(?<!not )(?<!n't )(?<!dont )(?<!never )\b(?:leave out|omit|exclude)|\bwithout)"
+                       rf"(?:(?:\W+(?:your|the|an?|any|or|and|nor))*\W+{_NOT_STREET})+")
+# ... an example of a street line; and that a P.O. box won't do, or that the box is required
+_STREET_EXAMPLE = re.compile(r"\b(?:e\.? ?g\b\.?|i\.? ?e\b\.?|for example|example|such as)[\s:,]*\d+(?: [a-z.]+){1,3}?"
+                             r" (?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|boulevard|way|ct|court)\b\.?")
+_STREET_NOTE = re.compile(r"\bno p\.? ?o\.? box(?:es)?\b|"
+                          r"\bp\.? ?o\.? box(?:es)? (?:(?:is|are) )?not (?:accepted|allowed|permitted)\b|"
+                          r"\b(?:these fields are|this field is) (?:mandatory|required)\b")
+# ... and the only words the rest of it may hold: any other may ask for another street than the one the person lives on
+# now (a home before it, a parent's, an employer's), or for more than a street
+_STREET_HELP = frozenset("please enter type provide your the current house building street number name and or only in "
+                          "this here box field line".split())
+
+
+def _names_street_line(label: str) -> bool:
+    """Do the words before a label's colon name the street line, with help after it that is about the street alone: it
+    asks for a number and a street's name, or says which parts of an address to leave out, and says nothing else? Any
+    other help may ask for something else (a home before this one, a parent's street, every address of seven years)."""
+    head, colon, help_ = label.partition(":")
+    if not colon or _STREET_LINE.fullmatch(norm(clean_label(head))) is None:
+        return False
+    said = help_.lower().replace("\u2019", "'")
+    rest = _LEFT_OUT.sub(" ", said)
+    words = set(re.findall(r"[^\W_]+|\?", _STREET_NOTE.sub(" ", _STREET_EXAMPLE.sub(" ", rest))))
+    return (rest != said or {"number", "street", "name"} <= words) and words <= _STREET_HELP
 
 
 # A file box for a job-matching feature, by its own label: "Upload ... your resume here to get recommended jobs",

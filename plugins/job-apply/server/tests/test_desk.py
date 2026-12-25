@@ -6651,7 +6651,13 @@ def test_the_desks_words_name_its_buttons_and_the_window(srv, job_apply_home):
                                "Wait Co": "SearchError: HTTP 429 from x (3 of 4 searches failed; the others' "
                                           "results are listed)",
                                "Shut Co": "SearchError: HTTP 403 from x",
-                               "Closed Co": "SearchError: x says its job board is unavailable right now"})
+                               "Closed Co": "SearchError: x says its job board is unavailable right now",
+                               # (search.py's Reach: a site, a job system, the person's own connection)
+                               "Gone Co": "careers.goneco.example didn't answer. The desk looks again at the next "
+                                          "search.",
+                               "iCIMS": "iCIMS, the job system 9 of "
+                                        "the employers in this search use, isn't answering. Nothing to "
+                                        "do: the desk looks again at each search."})
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -6667,7 +6673,7 @@ def test_the_desks_words_name_its_buttons_and_the_window(srv, job_apply_home):
                 applied = await page.eval_on_selector_all("[data-job-act=applied]", "bs => bs.map((b) => b.innerText)")
                 await press_menu(page, "openings")
                 errs = await page.eval_on_selector_all("#skipped-sites details div", """ds => ds.map((d) => [d.textContent.trim(),
-                    d.querySelector('[title]').title])""")  # noqa: E501
+                    (d.querySelector('[title]') || {}).title || ''])""")  # noqa: E501
                 await press_menu(page, "help")
                 how = await page.inner_text("section[aria-labelledby=how-h]")
                 await browser.close()
@@ -6692,7 +6698,12 @@ def test_the_desks_words_name_its_buttons_and_the_window(srv, job_apply_home):
                      "SearchError: HTTP 429 from x (3 of 4 searches failed; the others' results are listed)"],
                     ["Shut Co: the site turned the search away", "SearchError: HTTP 403 from x"],
                     ["Closed Co: the site says its job board is unavailable for now",
-                     "SearchError: x says its job board is unavailable right now"]], errs
+                     "SearchError: x says its job board is unavailable right now"],
+                    ["Gone Co: careers.goneco.example didn't answer. The desk looks again at the next search.",
+                     "careers.goneco.example didn't answer. The desk looks again at the next search."],
+                    ["iCIMS, the job system 9 of "
+                     "the employers in this search use, isn't answering. Nothing to do: the desk looks "
+                     "again at each search.", ""]], errs
     assert "the desk's browser window" in how and "automation" not in how, how
 
 
@@ -7556,7 +7567,33 @@ def test_find_jobs_keeps_up_to_forty_openings_of_an_hourly_employer_and_ten_of_t
     assert search_module._HOURLY_LIMIT.get() == 0  # (only while the search runs)
 
 
+def test_an_employer_on_the_host_that_met_bot_checks_is_queued_after_the_others(srv, job_apply_home):
+    """The checks went by the host: every employer on wd5.myworkdayjobs.com met one, none on wd12. An employer the desk
+    has no history at, on the host where one of the person's own employers met bot checks more often than not, goes
+    after those on other hosts, before the ones that need the person anyway. An employer it has history at keeps its
+    own place, and without bot checks in the history nothing moves."""
+    from job_apply import desk as desk_module
+
+    def job(company, tenant, centre):
+        return {"company": company, "url": f"https://{tenant}.{centre}.myworkdayjobs.com/en-US/careers/job/1"}
+
+    jobs = [job("Never Seen Five", "neverfive", "wd5"), job("Checked Fab", "checked", "wd5"),
+            job("Through Fab", "through", "wd5"), job("Never Seen Twelve", "nevertwelve", "wd12"),
+            {"company": "Own Site", "url": "https://careers.ownsite.example/jobs/1"}]
+    order = [j["company"] for j in desk_module.likely_order(jobs)]
+    assert order == [j["company"] for j in jobs], order  # (no history: the person's own order)
+    now = time.time()
+    lines = [_history_line(now, 2, 1.0, job_id=1, company="Checked Fab", title="FSE", outcome="needs_you",
+                           need="bot_check", host="checked.wd5.myworkdayjobs.com"),
+             _history_line(now, 1, 1.0, job_id=2, company="Through Fab", title="FSE", outcome="ready",
+                           host="through.wd5.myworkdayjobs.com")]
+    (job_apply_home / "runs.jsonl").write_text("".join(json.dumps(e) + "\n" for e in lines), encoding="utf-8")
+    order = [j["company"] for j in desk_module.likely_order(jobs)]
+    assert order == ["Through Fab", "Never Seen Twelve", "Own Site", "Never Seen Five", "Checked Fab"], order
+
+
 WAIVER = "I release Example Fab and its representatives from any and all liability for checking my application."
+TEXTS = "Opt in for texts to this number"  # Paycom's (Ebara, Konami)
 ROLES = "By proceeding, I would like to be considered for roles at Example Fab and to be contacted as follows:"
 
 
@@ -7566,6 +7603,7 @@ ROLES = "By proceeding, I would like to be considered for roles at Example Fab a
                                                       "Recruiters can contact me for ONLY the roles I apply to."]},
      "Recruiters can contact me for ANY open position."),
     ({"kind": "checkbox", "label": "I agree", "about": WAIVER}, "Yes"),
+    ({"kind": "radio_group", "label": TEXTS, "options": ["Yes", "No"]}, "Yes"),
 ])
 def test_a_yes_to_an_agreement_on_the_card_is_for_that_application_alone(srv, job_apply_home, box, value):
     """One Yes to a release of liability, remembered, was given by the desk on the next application there."""
@@ -7620,6 +7658,7 @@ SAFETY = "I have read the safety rules of the plant."
     ({"kind": "combobox", "label": "At-Will Employment Acknowledgment", "options": ["Acknowledged"]},
      "Acknowledged"),
     ({"kind": "text", "label": "Type your initials to agree to binding arbitration"}, "SR"),
+    ({"kind": "radio_group", "label": TEXTS, "options": ["Yes", "No"]}, "Yes"),
     # (a tick that only says it agrees: each page's own words say to what)
     ({"kind": "checkbox", "label": "I acknowledge", "about": SAFETY}, "Yes"),
 ])

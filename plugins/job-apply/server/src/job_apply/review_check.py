@@ -40,6 +40,13 @@ SAID = {
     "applying_agrees": "the page says applying agrees to more: {why}",
     "entry": "{label} shows {shows}, which isn't in your profile",
     "resume": "{label} holds {shows}, a file the site kept from before",
+    "which_file": "the page doesn't say which file is in {label}, or whether one is",
+    "listed_file": "{label} lists {shows}, and the desk can't tell that it's the resume to send",
+    "file_words": "the page says \u201c{why}\u201d by {label}, so the desk can't tell that your resume is in",
+    "check_file": "check that your resume is in {label}, with no problem said of it: the desk can't be sure of that on "
+                  "a page like this one",
+    "file_refused": "the site turned down the file you added to {label} (\u201c{why}\u201d), so the desk put its own "
+                    "in",
     "unnamed": "a question with choices was left empty, and the desk couldn't read what it asks",
     "no_resume": "it asks for a resume, and none went in",
     "no_name": "your name isn't on any page of it the desk saw, so it may not be the application",
@@ -646,6 +653,22 @@ def _unnamed(f: dict[str, Any]) -> bool:
         and not any(clean_label(str(f.get(k) or "")) for k in ("label", "sublabel"))
 
 
+def _by_its_heading(f: dict[str, Any], label: str, where: str) -> Look:
+    """What to look at in a resume box read from its heading and the words under it (browser_uploads._file_in): there is
+    always something. No box there says which file it holds, and a site has too many ways to say it refused one (an
+    alert, an icon, a size of 0) for the desk to send it by itself, however well the words read. (One the site takes
+    away once a file is in: LookedOver.by_heading.)"""
+    if f.get("which_file"):  # (one went in, and the page doesn't say so in so many words)
+        file, words = f["which_file"]
+        return Look("file_words" if words else "listed_file" if file else "which_file", label, file, why=words,
+                    section=where)
+    if f.get("theirs_refused"):
+        return Look("file_refused", label, why=f["theirs_refused"], section=where)
+    if f.get("listed_too"):
+        return Look("listed_file", label, f["listed_too"][0], section=where)
+    return Look("check_file", label, section=where)
+
+
 def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mine: Mapping[str, Put | None],
           theirs: Collection[str] = (), attests: Callable[[dict[str, Any]], bool] = lambda f: False,
           agreed_only: bool = False) -> Iterator[tuple[str, Look]]:
@@ -678,6 +701,10 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
             yield fid, Look("unnamed")  # (nothing says whether it's required, so it may be: SCREEN's, live, Dec 24)
             continue
         if f.get("disabled") or f.get("kind") == "password" or _nothing_in(f):
+            continue
+        if "listed" in f:  # (whoever put the file in)
+            if not agreed_only:
+                yield fid, _by_its_heading(f, _label(f) or "Resume", _cut(clean_label(section)))
             continue
         put = mine.get(fid)
         if _accounted(f, mine, theirs):
@@ -1493,6 +1520,80 @@ _BESIDE_FILE = re.compile(
     r"documents?|files?|attach(?:ed|ments?)|names?|my|your|r[e\u00e9]sum[e\u00e9]s?|cv|cover letter|on|"
     r"[ap]m|[kmg]?b|bytes|jan\w*|feb\w*|mar\w*|apr\w*|may|june?|july?|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\b"
     r"|[^a-z\u00c0-\u024f]+", re.I)
+
+
+# What a site says beside a file. That nothing is wrong with it ("No virus found", "0 errors", "Virus scan passed"),
+# taken out first, so that its "virus" and "errors" are no refusal's
+_NOTHING_WRONG = re.compile(
+    # (never the end of a size: "18.0 KB - Failed", "2.0 MB upload failed")
+    r"(?:\b(?:no|zero|without(?: any)?|free of)|(?<![\d.,])\b0) (?!(?:[kmg]?b|bytes)\b)(?:[a-z][a-z-]* ){0,2}?"
+    r"(?:error|virus|threat|problem|issue|malware|infect|fail|reject)\w*"
+    r"(?: (?:was |were )?(?:found|detected|reported))?(?![\w'\u2019])|"
+    r"\b(?:virus|error)[- ]free\b|"
+    r"\b(?:(?:virus|security|malware) )?(?:scan(?:ned|ning)?|check(?:ed|ing)?|(?:up)?loading|upload|processing|parsing)"
+    r"(?: (?:is|was|has))? (?:passed|completed?|finished|done|clean|success(?:ful(?:ly)?)?|ok)\b|"
+    r"\breport (?:an? )?(?:error|problem|issue)s?\b|"
+    # (nor that it has no picture of the file to show, or couldn't read every detail out of it)
+    r"\b(?:failed to|unable to|could(?: not|n['\u2019]t)|can(?:not|['\u2019]t)) (?:load|show|display|generate) "
+    r"(?:(?:the|a|this|your|file|document) ){0,2}(?:preview|thumbnail)s?\b|"
+    r"\b(?:preview|thumbnail)s? (?:(?:is|are) )?(?:not (?:supported|available)|unavailable|unsupported)\b|"
+    r"\bsome (?:details|fields|sections) could(?: not|n['\u2019]t) be read\b"
+    r"(?: from (?:your|the) (?:resume|cv|file|document)\b)?", re.I)
+# that it's still on its way: read again until it isn't
+_ON_ITS_WAY = re.compile(
+    r"\b(?:(?:up)?loading|processing|scanning|checking|verifying|analy[sz]ing|parsing|saving|importing|queued|"
+    r"in progress|please wait|not yet)\b|\bscan pending\b|\bpending (?:\w+ )?scan\b|"
+    r"(?<![\d.])\d{1,2}(?:\.\d+)?\s?%", re.I)
+# that it didn't take it, in so many words: never a rule on what it takes ("Maximum file size: 5 MB", "Only one file can
+# be attached"), nor what may or must be done with it ("You can't add another", "Not the right file?")
+_TAKEN = (r"(?:(?:been|be|we|successfully|properly) ){0,3}(?:upload|attach|add|read|open|process|accept|support|allow|"
+          r"permit|sav|stor|receiv|import|load|recogni[sz]|us)(?:e?d|e)?\b(?! (?:another|more|any|other|additional|"
+          r"further|a second|multiple|until|unless|yet|again|for|by|to)\b)")
+_REFUSED_FILE = re.compile(
+    r"\bfail(?:ed|ure)\b(?! uploads\b)|\berror\b|\bunsuccessful(?:ly)?\b|\bwent wrong\b|\bthere (?:was|is) a problem\b|"
+    r"\b(?:unsupported|invalid|incorrect|wrong|bad)(?: \w+)? (?:file|type|format|document|size|extension)s?\b|"
+    r"\bnot (?:a )?(?:valid|supported|accepted|allowed|permitted|recogni[sz]ed)\b(?! (?:until|unless|yet|to|for)\b)|"
+    r"\b(?:corrupt(?:ed)?|damaged|infected|rejected|refused|denied|declined)\b|\bis empty\b|"
+    r"\bvirus(?:es)? (?:was |were )?(?:found|detected)\b|\bcontains? (?:a |\w+ )?virus|"
+    r"\btoo (?:large|big|long|small|many)\b|\bexceed(?:s|ed)\b|"
+    r"(?<!\byou )\b(?:(?:could|did|was|were|is|are|has|have|does)(?:n['\u2019]?t| not)|can(?:['\u2019]?t|not| not)|"
+    rf"unable to|(?<!\bdo )not) {_TAKEN}", re.I)
+# (a rule for any file, a condition or a question, which say nothing of the one that went in)
+_FOR_ANY_FILE = re.compile(r"\b(?:if|when|unless|until|in case|once|files|documents|attachments|resumes)\b[^.;!]*|"
+                           r"[^.;!]*\?", re.I)
+# and what else it may say on its row of one that's in
+_IN_ALREADY = re.compile(r"\b(?:(?:has |have )?(?:been )?(?:uploaded|attached|added|received|parsed)|"
+                         r"success(?:ful(?:ly)?)?|completed?|done|size|type|added|selected|pdf|docx?|rtf|odt|txt|"
+                         r"last updated|just now|today|yesterday|(?:(?:a few|an?) )?(?:seconds?|minutes?|hours?|days?) "
+                         r"ago|at|by you|pages?|ready(?! (?:to|for)\b)|clear|x)\b", re.I)
+
+
+def beside_file(words: Iterable[str]) -> tuple[str, str]:
+    """What the words on a listed file's row say of it, and the words that say so: "" where they're only its size, its
+    date, its kind, that it's in and its buttons; "refused" where the site says in so many words that it didn't take it;
+    "busy" where it's still on its way; else "unsure" (a rule on what the site takes among them): the file is left where
+    it is, for the person to look at."""
+    found = dict[str, str]()
+    for said in words:
+        plain = _NOTHING_WRONG.sub(" ", said)
+        if _REFUSED_FILE.search(_FOR_ANY_FILE.sub(" ", plain)):
+            return "refused", said
+        if _ON_ITS_WAY.search(plain):
+            found.setdefault("busy", said)
+        elif _BESIDE_FILE.sub("", _IN_ALREADY.sub(" ", plain)):
+            found.setdefault("unsure", said)
+    return next(((state, found[state]) for state in ("busy", "unsure") if state in found), ("", ""))
+
+
+def file_refused(errors: Iterable[str], names: Collection[str]) -> str:
+    """An alert or an error of the page's, wherever it stands, that says a file, or the resume, didn't go in ("Your
+    resume could not be uploaded"), or "": never another document's alone ("cover letter")."""
+    for said in errors:
+        named = any(n and n.casefold() in said.casefold() for n in names)
+        if (named or re.search(r"\bfiles?\b|\bdocument\b|\battachment\b|\bupload\w*\b", said, re.I)
+                and not _OTHER_FILE.search(said) or _RESUME_BOX.search(said)) and beside_file([said])[0] == "refused":
+            return said
+    return ""
 
 
 def _bare(name: str) -> str:

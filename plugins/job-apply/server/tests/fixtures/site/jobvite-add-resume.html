@@ -1,0 +1,134 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Careers - Apply for Corporate HR Recruiter</title></head>
+<body>
+<!-- like Knight-Swift's Jobvite application (live check, Dec 23): the resume is asked by the heading "Add Resume*" and a
+     "Select" button, which opens a hidden menu (role="dialog") holding the file box, labelled only "File". The cover
+     letter has a menu of its own. The page's Submit is pressed only by a person.
+     ?optional: no star and nothing required. ?none: the menu has no file box. ?keeps: the "Select" button stays
+     after the upload, beside the file's name. ?hint: a line there says how to name the file. ?kept: a file from an
+     earlier visit is listed there, and the button is still on offer (?another: as "Upload another file"). ?ask: a
+     question of the site's own. ?says=<words>: what the page shows once a file is in, "*" for its name (nothing for
+     ""). ?late: a file from an earlier visit is listed too, once the page's window hears "late". ?old=<name>: a file of
+     that name from an earlier visit is listed there. ?ignores: a file given changes nothing there. ?refuses=<why>: it's
+     listed beside those words, and isn't taken (?alert: said as an alert; ?after=<n>: only the file
+     given after the first n); ?apart=<why>: the words stand in a line of
+     their own, and no file is listed. ?letter: the cover letter's part stands under the same heading, listing its file.
+     ?t=[[ms, html], ...]: what the list shows, in turn, once a file is in ("*" for its name). ?top, ?end=<html>: what
+     is then drawn at the top, or the end, of the form. ?note=<words>: a line there on what the site takes. ?box=<label>:
+     a plain file box of its own, so labelled. ?draft: opened again once it has a file, it shows no part for the resume.
+     A file may be dropped on the resume's part, or pasted on the page. The files' names go to sessionStorage.sent as
+     it's sent, and the files given for the resume, in order, are window.given. -->
+<h1>Corporate HR Recruiter</h1>
+<form id="f" novalidate>
+  <h3 id="resume-header">Add Resume*</h3>
+  <div id="attachResume">
+    <div id="pick"><button type="button" id="resume" aria-haspopup="true" aria-required="true"
+                           aria-labelledby="resume-header">Select</button></div>
+    <ul id="files"></ul>
+  </div>
+  <h3>Personal Information</h3>
+  <label for="fn">First Name*</label><input id="fn" required>
+  <label for="ln">Last Name*</label><input id="ln" required>
+  <label for="em">Email Address*</label><input id="em" required>
+  <button type="button" id="cover" aria-haspopup="true">Add Cover Letter</button>
+  <button type="submit">Send Application</button>
+</form>
+<div id="resume-menu" role="dialog" aria-label="Attachment Options" hidden>
+  <label for="file-0">File</label><input id="file-0" type="file">
+</div>
+<div id="cover-menu" role="dialog" aria-label="Attachment Options" hidden>
+  <label for="file-1">File</label><input id="file-1" type="file">
+</div>
+<script>
+  const q = location.search;
+  if (q.includes('optional')) {
+    document.getElementById('resume-header').textContent = 'Add Resume';
+    document.getElementById('resume').removeAttribute('aria-required');
+  }
+  if (q.includes('none')) document.getElementById('file-0').remove();
+  if (/hint|kept|another/.test(q)) {
+    document.getElementById('files').insertAdjacentHTML('beforebegin', q.includes('hint')
+      ? '<p>Please name your file LastName-FirstName.pdf</p>' : '');
+    if (!q.includes('hint')) document.getElementById('files').innerHTML = '<li>taylor-old-cv-2019.pdf</li>';
+  }
+  if (q.includes('another')) document.getElementById('resume').textContent = 'Upload another file';
+  if (q.includes('ask')) {
+    document.getElementById('cover').insertAdjacentHTML('beforebegin',
+      '<label for="dock">Which dock would you like to work at?*</label><input id="dock" required>');
+  }
+  document.getElementById('resume').addEventListener('click', () => {
+    document.getElementById('resume-menu').hidden = false;
+  });
+  document.getElementById('cover').addEventListener('click', () => {
+    document.getElementById('cover-menu').hidden = false;
+  });
+  const input = document.getElementById('file-0');
+  const params = new URLSearchParams(q);
+  const says = params.get('says'), refuses = params.get('refuses'), apart = params.get('apart');
+  const files = document.getElementById('files'), part = document.getElementById('attachResume');
+  if (params.has('old')) files.innerHTML = `<li>${params.get('old')}</li>`;
+  if (params.has('letter')) {
+    part.insertAdjacentHTML('beforeend',
+      '<div><b>Cover letter</b> <button type="button" id="pick-letter">Pick a letter</button><ul id="letters"></ul></div>');
+    document.getElementById('pick-letter').addEventListener('click', () => {
+      document.getElementById('cover-menu').hidden = false;
+    });
+  }
+  document.getElementById('file-1').addEventListener('change', (e) => {
+    document.getElementById('cover-menu').hidden = true;
+    const letters = document.getElementById('letters');
+    if (letters) letters.innerHTML = `<li>${e.target.files[0].name}</li>`;
+  });
+  if (params.has('note')) files.insertAdjacentHTML('beforebegin', `<p>${params.get('note')}</p>`);
+  if (params.has('box')) {
+    document.getElementById('cover').insertAdjacentHTML('beforebegin',
+      `<label for="other">${params.get('box')}</label><input id="other" type="file">`);
+  }
+  if (params.has('draft') && localStorage.cv) {
+    document.getElementById('resume-header').remove();
+    part.remove();
+  }
+  window.given = [];
+  const take = (name) => {
+    window.given.push(name);
+    if (params.has('ignores')) return;
+    const drawn = (what) => params.get(what).replaceAll('*', name);
+    if (params.has('top')) document.querySelector('h1').insertAdjacentHTML('afterend', drawn('top'));
+    if (params.has('end')) document.getElementById('f').insertAdjacentHTML('beforeend', drawn('end'));
+    if (params.has('t')) {
+      for (const [ms, html] of JSON.parse(params.get('t'))) {
+        setTimeout(() => { files.innerHTML = html.replaceAll('*', name); }, ms);
+      }
+      return;
+    }
+    if (apart) files.insertAdjacentHTML('beforebegin', `<p>${apart}</p>`);
+    else if (refuses && window.given.length === Number(params.get('after') || window.given.length - 1) + 1) {
+      files.innerHTML = `<li><span>${name}</span> <span${params.has('alert') ? ' role="alert" class="error"' : ''}>${refuses}</span></li>`;
+    } else files.innerHTML = '<li>' + (says ?? '*').replace('*', name) + '</li>';
+  };
+  part.addEventListener('dragover', (e) => e.preventDefault());
+  part.addEventListener('drop', (e) => {
+    e.preventDefault();
+    take(e.dataTransfer.files[0].name);
+  });
+  document.addEventListener('paste', (e) => {
+    if (e.clipboardData.files.length) take(e.clipboardData.files[0].name);
+  });
+  window.addEventListener('late', () => {
+    document.getElementById('files').insertAdjacentHTML('beforeend', '<li>taylor-old-cv-2019.pdf</li>');
+  });
+  if (input) input.addEventListener('change', () => {
+    document.getElementById('resume-menu').hidden = true;
+    document.getElementById('pick').hidden = !q.includes('keeps');
+    take(input.files[0].name);
+    if (params.has('draft')) localStorage.cv = 1;
+  });
+  document.getElementById('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    sessionStorage.sent = document.getElementById('files').textContent;
+    document.body.innerHTML = '<h1>Thank you for applying!</h1>';
+  });
+</script>
+</body>
+</html>

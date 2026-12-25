@@ -255,7 +255,8 @@ FAST_WAITS = {
     "search": {"WORKDAY_PAUSE": 0.01, "WORKDAY_REST": 0.1},
     "browser": {"SETTLE_WAIT": 4, "CONFIRM_WAIT": 5, "UPLOAD_SHOWN_WAIT": 6, "UPLOAD_RELOAD_START": 0.3,
                 "FRAME_WAIT": 4, "LOST_FILL_WAIT": 0.15, "SAVED_DRAW_WAIT": 500,
-                "BLOCK_DRAW_WAIT": 1500, "SETTLE_STATE": "load", "SETTLE_QUIET": 120, "SUBMIT_SETTLE": 300,
+                "BLOCK_DRAW_WAIT": 1500, "CARD_EDIT_WAIT": 2000, "SETTLE_STATE": "load", "SETTLE_QUIET": 120,
+                "SUBMIT_SETTLE": 300,
                 "CONFIRM_LOOK": 0.25,
                 # (the menu reader's, in ms: a mock's list shows its choices at once, or the test sets its own wait)
                 "LIST_OPEN_WAIT": 600, "COMBO_OPEN_WAIT": 300, "LIST_PLACEHOLDER_WAIT": 1200, "PICK_OPEN_WAIT": 600,

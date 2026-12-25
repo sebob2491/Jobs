@@ -24,6 +24,17 @@ from collections.abc import Collection
 # 83; the review of 0.3.165)
 CALLS_OR_TEXTS = (r"\btexting\b|\btext (?:messag\w*|me|you)\b|\bcall(?:s|ing)? (?:or|and|&) text\w*\b|autodial\w*|"
                   r"\bautomated (?:calls?|calling|dial\w*|messag\w*|texts?)\b|pre-?recorded|\bwhatsapp\b")
+# And the texts themselves, where they're what is sent (Paycom's "Opt in for texts to this number", Ebara's, Konami's:
+# a Yes to it was remembered and given at every employer): opted in for, received, got, sent or consented to, or sent to
+# a number; never a text to read ("Which texts have you read?", "agree to the following texts")
+_TEXTS = (r"\bopt(?:s|ed|ing)?[- ]?in\b[^.;?]{0,20}\b(?:for|to) (?:\w+ ){0,3}?texts\b|"
+          r"\b(?:receiv\w*|get(?:ting)?|send\w*|want|(?:consent|agree)\w* to)\b[^.;?]{0,30}(?<!\bthe )(?<!\bthese )"
+          r"(?<!\bfollowing )\btexts\b|"
+          r"\btexts (?:to|at|on) (?:this|my|your|the) (?:\w+ ){0,2}(?:number|phone|cell|mobile)\b|"
+          r"\btext (?:alerts?|updates?|notifications?|reminders?)\b|"
+          # (and the short questions that ask for it: "Text opt-in", "OK to text?", "a mobile number we can text?")
+          r"\btexts? opt[- ]?in\b|\b(?:ok|okay) to text\b|\btexts (?:ok|okay)\b|"
+          r"\bcontact(?:ed)? (?:(?:you|me) )?(?:by|via) text\b|\bwe (?:can|may) text\b")
 
 # The kinds read only where their words were read before 0.3.208 (each path says which it reads)
 # - a Create Account box's own words that take in more than the site's terms ("... and receive updates", "... with a
@@ -128,6 +139,7 @@ _NOT_TO = (rf"\bnot to compete\b|{_PROMISE_NOT}\s+compet\w*{_DIRECTLY}\s+(?:with
 # An abbreviation's stop, which ends no clause ("hold Example Inc. harmless", "Example L.L.C.", "Example U.S.")
 _ABBREVIATED = r"\b(?:inc|corp|co|ltd|llc|l\.l\.c|u\.s|no|e\.g|i\.e|etc)\."
 _HOLD = r"\b(?:holds?|holding|held)\b"
+_RELEASES = r"\b(?:releas|discharg)\w*"
 
 # By kind, in the order a match is named. Every word each path's own list held before is here (the tests keep those
 # lists, word for word, and check each path still refuses them)
@@ -153,8 +165,13 @@ NEVER: dict[str, re.Pattern[str]] = {kind: re.compile(words, re.I | re.S) for ki
               # (from the nearest "hold" before it: from each of a page's, one said over and over took half a second)
               rf"{_HOLD}(?:(?!{_HOLD})(?:{_ABBREVIATED}|[^.;:!?])){{0,250}}?\bharmless\b|"
               r"\breleas\w*\b[^.]{0,80}\b(?:from|of) (?:any |all )?(?:and all )?(?:liabilit\w*|claims?|damages)\b|"
-              r"\breleas\w*\b[^.]{80,300}\bfrom (?:any and all |any |all )(?:liabilit\w*|claims?|damages)\b|"
               r"\bdischarg\w*\b[^.]{0,80}\bfrom (?:any |all )?(?:and all )?(?:liabilit\w*|claims?)\b|"
+              # (and past a long list of who is released, within the sentence, its semicolons too: "I release Example
+              # Fab; its agents; and all persons that give it information about me from all liability"; read from the
+              # nearest such word before it. So far apart, only from "any" or "all" of it: "We may release your personal
+              # information in response to a subpoena, ... or to defend us from claims" gives nothing up)
+              rf"{_RELEASES}(?:(?!{_RELEASES})(?:{_ABBREVIATED}|[^.!?])){{0,600}}?"
+              r"\bfrom (?:any and all |any |all )(?:liabilit\w*|claims?|damages)\b|"
               r"\bnot (?:to )?hold\b[^.;:!?]{0,80}\bliable\b|"
               r"\bclass(?: or collective)? actions?\b|\bclass[- ]wide\b|\bcollective actions?\b|"
               r"\b(?:class or collective|class,? collective,? or representative) (?:proceedings?|basis)\b|"
@@ -204,7 +221,7 @@ NEVER: dict[str, re.Pattern[str]] = {kind: re.compile(words, re.I | re.S) for ki
     EMAILS: r"\breceiv\w*\b.{0,40}\b(?:communications?|updates?|news\w*|offers)\b|"
             r"\b(?:e-?mail|marketing|promotional) communications?\b|\bupdates? (?:about|on|from)\b",
     MAIL: r"\breceiv\w*\b.{0,40}\b(?:e-?mails?|messages?|information about|texts?)\b",
-    "texts or calls": CALLS_OR_TEXTS + r"|text messages?|\bsms\b",
+    "texts or calls": CALLS_OR_TEXTS + r"|text messages?|\bsms\b|" + _TEXTS,
     "being contacted": r"contact(?:ed)? me|be contacted|send me",
     "other roles": r"other (?:\w+ )?(?:roles|positions|jobs|openings|opportunities)",
     FUTURE_ROLES: r"future (?:job |career )?(?:opportunities|openings|roles|positions)",
@@ -269,6 +286,30 @@ def _about_the_application(tail: str) -> bool:
         and not re.search(r"other|opportunit|jobs|offers|roles|positions|newsletter|events", rest[:120], re.I)
 
 
+_CALLS_WORDS = re.compile(CALLS_OR_TEXTS + r"|text messages?|\bsms\b", re.I)
+_CLAUSE_END = re.compile(r"[.;?!\n]")
+_MAY_BE_SENT = re.compile(r"\b(?:you|we) (?:may|might|will|can|could)\b(?! text\b)|\bwe send\b", re.I)
+_SAYS_YES = re.compile(r"\b(?:agree\w*|consent\w*|opt\w*|permi\w*|authori[sz]\w*|accept\w*|acknowledg\w*|allow\w*|"
+                       r"want|wish|like|sign\w*|enrol\w*|subscrib\w*|by (?:\w+ ){0,2}?\w+ing)\b", re.I)
+_VERIFYING = re.compile(r"\bto (?:verify|confirm) (?:your |the )?(?:account|identity|sign[- ]?up|registration|phone|"
+                        r"(?:phone |mobile )?number|e-?mail)\W*$", re.I)
+
+
+def _texts_in_passing(text: str) -> bool:
+    """Do the words speak of texts (_TEXTS) only as what the site's own account or this application sends, in the site's
+    voice, with nothing asked or agreed to in that clause ("We may send texts to your phone to verify your account",
+    "You may get text notifications about your application status")?"""
+    if _CALLS_WORDS.search(text):
+        return False
+    for m in NEVER["texts or calls"].finditer(text):
+        end = _CLAUSE_END.search(text, m.end())
+        said = text[max(text.rfind(stop, 0, m.start()) for stop in ".;?!\n") + 1:end.start() if end else len(text)]
+        if end and end[0] == "?" or not _MAY_BE_SENT.search(said) or _SAYS_YES.search(said) \
+                or not (_VERIFYING.search(said) or _about_the_application(text[m.end():end.start() if end else None])):
+            return False
+    return True
+
+
 def _never_for_them(text: str, *, only: Collection[str] | None = None, but: Collection[str] = ()) -> str | None:
     """The first kind (NEVER's) these words hold of what the desk never agrees to, ticks or presses for the person, or
     None. The paths ask only whether there's one; the kind is what the tests hold each path to, kind by kind. `only`
@@ -279,6 +320,6 @@ def _never_for_them(text: str, *, only: Collection[str] | None = None, but: Coll
         if kind in (EMAILS, MAIL):
             if any(not _about_the_application(text[m.end():]) for m in words.finditer(text)):
                 return kind
-        elif words.search(text):
+        elif words.search(text) and not (kind == "texts or calls" and _texts_in_passing(text)):
             return kind
     return None

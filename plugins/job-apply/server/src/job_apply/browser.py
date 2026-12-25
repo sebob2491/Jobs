@@ -15,6 +15,7 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -41,11 +42,12 @@ from .browser_blocks import BlocksMixin
 from .browser_dates import DatesMixin
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin
-from .browser_uploads import UploadsMixin
-from .formjs import (ACTED_JS, ALL_WORDS_JS, STILL_THERE_JS,
+from .browser_uploads import AGAIN, NotShown, UploadsMixin
+from .formjs import (ACTED_JS, ALL_WORDS_JS, CARDS_TOUCHED_JS, STILL_THERE_JS,
                      CHALLENGE_JS, CHOICE_ON_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
                      LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, QUIET_JS, STEPS_BAR_JS, TOUCH_MARK_JS,
                      TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, VISIBLE_TEXT_JS, WORKDAY_PROMPT_JS, Unopened)
+from .review_check import _is_own
 
 SUBMIT_RE = re.compile(r"\bsubmit\b|send (my )?application|finish (my )?application|complete (my )?application", re.I)
 # A form's own submit button with one of these labels is the final step too ("Apply", "Send").
@@ -114,6 +116,7 @@ LIST_NEW_WAIT = 1500  # the entries a choice opens as a group of its own (Workda
 # s a frame's form read (EXTRACT_JS) is waited on: a page whose script has hung answers never
 READ_TIMEOUT = 20
 TOUCH_WAIT = 1.0  # seconds a frame is given to set or read the mark of the boxes the person changes (mark_touches)
+TOUCH_WORLD = "jobdesk-touch"  # the isolated world it is set in
 # Months a date picker's calendar is moved on (or back) at most to reach the day to pick: two years
 DATE_PICKER_MONTHS = 24
 # Is this box's list open with nothing in it yet: the box (or a wrapper up to 4 above it, as FIELD_OPTIONS_JS looks)
@@ -289,6 +292,7 @@ LOST_FILL_WAIT = 0.5  # seconds after filling for a page to mark the boxes whose
 LOST_FILL_TRIES = 3  # times a box is typed again on a page, at most (one the page refuses stays marked)
 BLOCK_DRAW_WAIT = 6000  # ms for blocks just added (Workday's Education 2) to draw their boxes, at most
 SAVED_DRAW_WAIT = 2500  # ms an experience page is given to draw its saved blocks before any is added
+CARD_EDIT_WAIT = 8000  # ms a saved job card's editor is given to open, and to save and close (end_job_card), at most
 # A section's Add button that a click can't reach (a toast or a re-render drawn over it for a moment, Workday's My
 # Experience, issue #112, note 32): pressed up to this many times, each for this many ms, and between them
 # the page is given a little longer each time (this many ms times the try) to clear
@@ -782,6 +786,18 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         # how many times the desk's or Claude's tools took each tab to act in or read (page()): a box changed in a tab
         # while this count moved may be theirs, never taken for the person's (pipeline.Applier.corrections)
         self._acts: dict[Page, int] = {}
+        # the files put in through a resume box read from its heading, in each tab, and the names such a box listed as
+        # it was last read (browser_uploads: _file_in, their_files)
+        self._files_in: dict[Page, list[str]] = {}
+        self._files_listed: dict[Page, set[str]] = {}
+        # and how often each of the words there stood by a box before a file went in (by the box's label; the page's
+        # errors under ""), the person's own files, and the site's words where it refused one of those (by the box's
+        # label)
+        self._files_words: dict[Page, Counter[tuple[str, str]]] = {}
+        self._files_theirs: dict[Page, set[str]] = {}
+        self._files_refused: dict[Page, dict[str, str]] = {}
+        # and the label of such a box each tab has shown: a site may take the box away once it has a file
+        self.resume_headings: dict[Page, str] = {}
         # the tabs whose boxes the person changes are heard (mark_touches): the DevTools session, the main frame's id
         # and each marked frame's isolated world
         self._touch_marks: dict[Page, tuple[Any, str, dict[str, int]]] = {}
@@ -1055,6 +1071,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 result["empty_frame"] = True  # (Workday's application frame with nothing in it yet: formjs's unmounted)
             result["frame_headings"][prefix] = list(data.get("headings", []))
             result["frame_urls"][prefix] = frame.url
+        self._file_in(page, result["fields"], result["errors"])
+        self.files_listed(page, result["fields"], result["errors"])
         self._fields = {f["id"]: f for f in result["fields"]}
         self._actions = {a["id"]: a for a in result["actions"]}
         return result
@@ -1334,6 +1352,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     urls[self._frame_prefix(frame, tab)] = frame.url
                 if text:
                     parts.append(text)
+            self._file_in(tab, data["fields"], data["errors"])
             loading = await tab.evaluate("() => document.readyState !== 'complete'")
             return ({"url": tab.url, "title": await tab.title(), **data, "frame_urls": urls, "challenge": challenge,
                      "loading": loading},
@@ -1353,8 +1372,10 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         of each of its form frames (a DevTools session of the tab's own: Page.createIsolatedWorld), out of the page's
         scripts' reach. False where the page itself couldn't be marked so (no DevTools session, a frame that refused):
         then nothing the person does there is heard. A frame of another process (another site's) isn't marked: its
-        boxes are never heard. The session lives until unmark (read at Carry on, the pass going on, the job ended, the
-        tab closed); one this call doesn't hand over, cancelled or failed, is detached before it ends."""
+        boxes are never heard. A page loaded again, or gone on to, in the tab is listened to from its start, for a file
+        the person puts in alone (_files_heard): its boxes are never heard. The session lives until unmark (read at
+        Carry on, the pass going on, the job ended, the tab closed); one this call doesn't hand over, cancelled or
+        failed, is detached before it ends."""
         await self.unmark(tab)
         for gone in [t for t in self._touch_marks if t.is_closed()]:
             await self.unmark(gone)
@@ -1382,7 +1403,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         continue
                     try:
                         world = await _bounded(session.send("Page.createIsolatedWorld",
-                                                            {"frameId": fid, "worldName": "jobdesk-touch"}), TOUCH_WAIT)
+                                                            {"frameId": fid, "worldName": TOUCH_WORLD}), TOUCH_WAIT)
                         context = int(world["executionContextId"])
                         done = await _bounded(session.send("Runtime.evaluate", {
                             "expression": TOUCH_MARK_JS, "contextId": context, "returnByValue": True}), TOUCH_WAIT)
@@ -1393,6 +1414,10 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         worlds[fid] = context
                     elif fid == main:
                         return False
+                with contextlib.suppress(Exception):  # (the page alone, never a frame that loads later: a bot check's)
+                    await _bounded(session.send("Page.enable"), TOUCH_WAIT)
+                    await _bounded(session.send("Page.addScriptToEvaluateOnNewDocument", {
+                        "source": f"if (window === window.top) {TOUCH_MARK_JS}", "worldName": TOUCH_WORLD}), TOUCH_WAIT)
                 if tab.is_closed():
                     return False
                 self._touch_marks[tab] = (session, main, worlds)
@@ -1440,6 +1465,22 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 if fid == main and said is False:
                     heard = False
             return heard
+
+    async def at_job_cards(self, tab: Page) -> bool:
+        """May the person have pressed or typed in one of the tab's job cards (job_cards) since mark_touches? True too
+        where that can't be told: the tab wasn't listened to, or a page or frame of it that was is gone. (Read as the
+        mark is let go, so it never waits on the lock: see unmark.)"""
+        if (mark := self._touch_marks.get(tab)) is None:
+            return True
+        for context in mark[2].values():
+            try:
+                got = await _bounded(mark[0].send("Runtime.evaluate", {
+                    "expression": CARDS_TOUCHED_JS, "contextId": context, "returnByValue": True}), TOUCH_WAIT)
+            except Exception:
+                return True
+            if got.get("exceptionDetails") or (got.get("result") or {}).get("value") is not False:
+                return True
+        return False
 
     async def touched(self, tab: Page) -> set[str] | None:
         """The ids of the boxes the person changed by hand since mark_touches (as peek's fields have them), or None
@@ -2049,6 +2090,19 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if len(paths) > 1:
                 return await self._upload_several(page, loc, paths)
             path = paths[0]
+            if "listed" in field:  # (its own value says whether the file is in: the page may name it all the same)
+                if _is_own(str(field.get("value") or ""), {path.name}, ()):
+                    return "already uploaded on this page"
+                # (put in before, and gone with the page it was on: said on the job's card, Applier._said_uploads)
+                again = field.get("given") is None and path.name in self._files_in.get(page, [])
+                before = await self._listed_now(page, field)
+                with contextlib.suppress(NotShown):  # (it went in, and the page says so in words of its own: _file_in)
+                    await self._upload_through(page, loc, path)
+                self._files_in.setdefault(page, []).append(path.name)
+                self._files_theirs.get(page, set()).discard(path.name)
+                await self._mark_given(page, field, before)
+                await self._once_in(page, field)
+                return f"uploaded {path.name}" + (f" {AGAIN}" if again else "")
             # Once a page: UKG Pro (Nikon's, live run 13) empties its upload box once it has the file, so it read as
             # never uploaded, and each upload set its resume reading going again, which emptied Address 1 and Zip
             # after they were filled. Remembered on the box, so a reloaded page (its form reset) gets it again

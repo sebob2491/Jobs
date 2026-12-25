@@ -71,6 +71,7 @@ companies:
     az_sites: Phoenix, Scottsdale, Chandler
     confidence: high          # live check, Dec 2026: Barista and Guest Service Representative openings in Phoenix and Chandler, a seasonal In-Room Dining Cashier in Scottsdale
     search: {oracle: {host: ejwl.fa.us2.oraclecloud.com, site: CX}}
+    mail_domains: [marriotthiring.com]  # its Oracle's sign-up code mails from here (live check, Dec 23)
   - name: Michaels
     careers_url: https://careers.michaels.com/us/en/
     ats: phenom               # careers.michaels.com is a Phenom site (Dec 2026)
@@ -120,6 +121,7 @@ companies:
     az_sites: Phoenix, Glendale, Gilbert, Mesa, Surprise
     confidence: high          # live check, Dec 2026: 35 Arizona openings, Cashier in Glendale, Phoenix, Gilbert, Surprise and Mesa
     search: {oracle: {host: eluq.fa.us2.oraclecloud.com, site: CX_2001}}
+    mail_domains: [thekrogerco.com]  # its Oracle's sign-up code mails from here (live check, Dec 23)
   - name: Bashas' (Food City, AJ's Fine Foods)
     careers_url: https://fa-epss-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1
     ats: oracle_hcm           # bashas.com/careers links to this Oracle Recruiting site (live check, Dec 2026)
@@ -144,6 +146,7 @@ companies:
     az_sites: Chandler
     confidence: medium        # live check, Dec 2026: one opening in the Phoenix area, an Assistant Store Manager in Chandler
     search: {oracle: {host: egud.fa.us2.oraclecloud.com, site: CX_1}}
+    mail_domains: [autozone.com]  # its Oracle's sign-up code mails from here (live check, Dec 23)
   - name: Panera Bread
     careers_url: https://careers.panerabread.com/global/en
     ats: phenom               # careers.panerabread.com is a Phenom site (live check, Dec 2026)
@@ -156,6 +159,7 @@ companies:
     az_sites: Phoenix, Mesa, Queen Creek
     confidence: medium        # live check, Dec 2026: barista openings in Phoenix, Mesa and Queen Creek (and Yuma)
     search: {eightfold: {host: starbucks.eightfold.ai, domain: starbucks.com}}
+    mail_domains: [starbucks.com]  # its Eightfold site's sign-up code mails from jobs.starbucks.com (live check, Dec 23)
   - name: Five Guys
     careers_url: https://careers.fiveguys.com/us/en/
     ats: phenom               # careers.fiveguys.com is a Phenom site (live check, Dec 2026)

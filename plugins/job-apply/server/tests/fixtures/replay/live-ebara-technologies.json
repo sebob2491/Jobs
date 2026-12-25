@@ -84,7 +84,7 @@
     {
       "label": "Opt in for texts to this number",
       "kind": "radio_group",
-      "required": false,
+      "required": true,
       "plan": "ask",
       "why": "no answer in the profile"
     }

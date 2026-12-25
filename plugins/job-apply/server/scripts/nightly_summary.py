@@ -160,6 +160,10 @@ def trend_lines(trend: live_compare.Trend, runs: int = live_compare.TREND_SHOWN)
                    "R at the review page or search works, x not, - not checked; oldest first):")
         for check, found in flip.items():
             out += [f"  {check}: {name} {said} ({n} changes)" for name, said, n in found]
+    if alike := live_compare.failing_alike(trend):
+        out.append(f"searches that failed the same way in each of their last {live_compare.TREND_FAILED} runs "
+                   "(not a 429):")
+        out += [f"  {name}: {way}" for name, way in alike]
     return out
 
 
@@ -245,6 +249,8 @@ CODE_WHY: dict[str, tuple[str, str]] = {
     "notice_theirs": ("AI or privacy notice", "Accepted for you (accept_notices); practice runs leave it"),
     "agreement_theirs": ("Privacy notice to accept", "Accepted for you (accept_notices)"),
     "sends_first": ("Sends your name and email first", "Press its Apply yourself"),
+    "profile_dialog": ("Asks you to create a profile first",
+                       "Press its Submit (it sends no application), then Carry on"),
     "practice_stop": ("Practice mode stops at a button that sends", "Press it yourself (practice sends nothing)"),
     "assessment": ("An assessment to take", "Take it, then press Carry on"),
     "screening": ("A tax credit screening", "Fill it in, then press Carry on"),
