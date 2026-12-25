@@ -5,6 +5,7 @@ JOB_APPLY_UPDATE_REPLAY=1: look the diff over)."""
 
 import json
 import os
+import random
 import socket
 import threading
 import time
@@ -51,16 +52,17 @@ class _Listener:
     """A port on this computer standing in for the site: every connection made to it counted (a raw TCP accept, before
     anything is asked: a frame's address is connected to before a request is routed), and closed. The same port's UDP
     twin hears datagrams. On Windows that UDP port may be held by another program or kept back by Windows (WinError
-    10013: CI's Windows run): then both are closed and the pair chosen again, PAIR_TRIES times at most. `make` makes a
-    socket (socket.socket: a test hands in its own)."""
+    10013: CI's Windows run): then both are closed and the pair chosen again, PAIR_TRIES times at most, from anywhere:
+    Windows keeps ports back a hundred in a row and hands out the next one each time, so 40 in turn were
+    all refused. `make` makes a socket (socket.socket: a test hands in its own)."""
 
     def __init__(self, make=socket.socket) -> None:
         last: OSError | None = None
-        for _ in range(PAIR_TRIES):
+        for tries in range(PAIR_TRIES):
             tcp = make(socket.AF_INET, socket.SOCK_STREAM)
             udp = None
             try:
-                tcp.bind(("127.0.0.1", 0))
+                tcp.bind(("127.0.0.1", random.randrange(10_000, 60_000) if tries else 0))
                 port = tcp.getsockname()[1]
                 udp = make(socket.AF_INET, socket.SOCK_DGRAM)  # (and a STUN request a script's WebRTC sends)
                 udp.bind(("127.0.0.1", port))
@@ -127,6 +129,7 @@ def test_the_stand_in_site_chooses_its_ports_again_when_the_udp_twin_is_refused(
     try:
         assert len(made) == 6 and all(m.fileno() == -1 for m in made[:4])  # (the first two pairs closed)
         assert listener.sock is made[4] and listener.udp is made[5] and listener.udp.getsockname()[1] == listener.port
+        assert 10_000 <= listener.port < 60_000  # (from anywhere, once one was refused)
     finally:
         listener.close()
 
