@@ -18,10 +18,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _employer_key, _entry_slot, _may_be_employer, _partial_study,
-                       _with_context, choose_option, clean_label, degree_key, entry_date, entry_dates, is_empty_value,
-                       is_present, month_and_year, norm, plain_letters, polarity, profile_entries, resolve_field,
-                       said_the_same, same_date, shows_the_profiles, still_held, still_to_come, typed_id, unset_choice)
+from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _degree_words, _employer_key, _entry_slot, _may_be_employer,
+                       _partial_study, _with_context, choose_option, clean_label, degree_key, entry_date, entry_dates,
+                       is_empty_value, is_present, month_and_year, norm, plain_letters, polarity, profile_entries,
+                       resolve_field, said_the_same, same_date, shows_the_profiles, still_held, still_to_come,
+                       typed_id, unset_choice)
 from .config import Profile
 from .never import (BEYOND_CHECK, EMAILS, FUTURE_ROLES, JOB_NEWS, MAIL, PARAGRAPH_WORDS, PRECISE, _never_for_them)
 
@@ -1384,7 +1385,7 @@ def profile_values(prof: Mapping[str, Any]) -> dict[str, Any]:
     degrees = (prof.get("education") or {}).get("degrees_earned") or []
     return _Values({"name": " ".join(str(personal.get(k) or "") for k in ("first_name", "last_name")).strip(),
                     "work": entries("work_history", ("title", "company", "start", "end")),
-                    "education": entries("education_history", ("school", "degree", "start", "end")),
+                    "education": entries("education_history", ("school", "degree", "major", "start", "end")),
                     "levels": sorted({str(d["level"]) for d in degrees if isinstance(d, dict) and d.get("level")})},
                    prof)
 
@@ -1603,6 +1604,31 @@ def _another_level(text: str, at: int, levels: Collection[str], highest: bool = 
     return f"a {there[0].replace('_', ' ')} degree (\u201c{' '.join(said.split()[:3])}\u201d)"
 
 
+# A degree's own name and then what it's in, joined by "in" or "and" ("Bachelor of Science and Nursing"), or an
+# abbreviation that says so ("BSN")
+_IN_A_FIELD = re.compile(r"(?:bachelor|master|associate|doctor)\w*(?: s\b)?(?: degree)?(?: of (?:applied )?\w+)?"
+                         r"(?: degree)? (?:in|and) (?P<field>\w+(?: \w+)?)|\b(?P<short>bsn|msn|bsee|bsme|bsed|bsw)\b")
+
+
+def _another_field(text: str, at: int, schools: list[dict[str, str]]) -> str:
+    """The words of the degree the page shows where it names a field that is none of these schools' degrees or majors;
+    "" otherwise, and where the profile names no degree to compare with. A field is read where the words say it is one
+    (after "in" or "and", or an abbreviation such as BSN), so that what a row shows next isn't taken for one."""
+    label = _DEGREE.match(text, at)
+    begins = label.end() if label else at
+    # ("Bachelor of Arts in Education" is the degree's own words, not the next section's heading)
+    ends = next((m for m in _AFTER_DEGREE.finditer(text, begins, begins + SCHOOL_WINDOW)
+                 if not (m[0] == "Education" and text[:m.start()].endswith((" in ", " and ")))), None)
+    said = " ".join(text[begins:ends.start() if ends else begins + SCHOOL_WINDOW].split())
+    found = _IN_A_FIELD.match(norm(said))
+    held = [f"{e.get('degree') or ''} {e.get('major') or ''}" for e in schools if e.get("degree")]
+    if not found or not held or _partial_study(norm(said)):
+        return ""
+    first = (found["short"] or found["field"]).split()[0]
+    named = _degree_words(first)
+    return " ".join(said.split()[:8]) if named and not any(named <= _degree_words(h) for h in held) else ""
+
+
 # Between a school's name and a degree's label: another school's own row
 _ANOTHER_SCHOOL = re.compile(r"\bEducation \d|\bSchool(?: ?(?:or|/) ?University| Name| ?[*:])")
 
@@ -1707,6 +1733,9 @@ def page_findings(text: str, profile: dict[str, Any]) -> Iterator[str]:
             held = [str(e.get("degree") or "") for e in schools if e.get("school") == school]
             if (own := _own_levels(held)) and (another := _another_level(text, at, own)):
                 yield f"{where}the review page shows {another}; the profile's there: {', '.join(held)}"
+        its = [e for e in schools if not school or e.get("school") == school]
+        if another := _another_field(text, at, its):
+            yield f"{where}the review page shows a degree in another field (\u201c{another}\u201d)"
     if isinstance(profile, _Values):
         levels |= {profile.highest} if profile.highest else set()
         for at in shown.highest if levels else ():

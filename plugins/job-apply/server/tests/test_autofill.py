@@ -314,6 +314,74 @@ def test_dates_and_degrees():
         "Bachelor of Science"
 
 
+@pytest.mark.parametrize("answer, other", [
+    ("Bachelor of Science", "Bachelor of Science and Nursing"), ("Bachelor of Science", "BSN"),
+    ("Master of Science", "Master of Science in Nursing"),
+    ("Associate of Applied Science", "Associate of Science in Nursing"),
+    ("Bachelor of Arts", "Bachelor of Arts in Education"), ("Bachelor's Degree", "BA in Education"),
+    ("PhD", "Juris Doctor"),
+])
+def test_a_degree_in_a_field_the_person_didnt_study_is_never_picked(answer, other):
+    """Banner Health's Workday (the full run of 0.4.84): a business graduate's "Bachelor of Science" went in as
+    "Bachelor of Science and Nursing", the one choice of its kind, onto the review page."""
+    levels = {"Bachelor": ["Associate Degree", "Bachelor's Degree", "Master's Degree"],
+              "Master": ["Associate Degree", "Bachelor's Degree", "Master's Degree"],
+              "Associate": ["Associate Degree", "Bachelor's Degree", "Master's Degree"],
+              "PhD": ["Master's Degree", "Doctorate"]}[answer.split("'")[0].split()[0]]
+    options = [*levels[:-1], other, levels[-1]]
+    bare = next(o for o in levels if autofill.degree_key(o) == autofill.degree_key(answer))
+    assert choose_option(answer, options, major="Business Administration") == bare
+    assert choose_option(answer, options) == bare
+    # with no plain choice of the level left, the person's to say
+    assert choose_option(answer, [o for o in options if o != bare], major="Business Administration") is None
+
+
+def test_a_degree_in_the_persons_own_field_is_picked():
+    options = ["Associate Degree", "Bachelor's Degree", "Bachelor of Science in Electrical Engineering",
+               "Bachelor of Science and Nursing"]
+    assert choose_option("Bachelor of Science", options, major="Electrical Engineering") == options[2]
+    assert choose_option("BSEE", options) == options[2]
+    assert choose_option("Bachelor of Science in Electrical Engineering", options) == options[2]
+    assert choose_option("Bachelor of Science", options, major="Business Administration") == options[1]
+    # (not knowing the major, a field is picked only where the answer names it)
+    assert choose_option("Bachelor of Science", options) == options[1]
+    only = ["Bachelor of Science in Nursing", "Bachelor of Arts in Education", "Master's Degree"]
+    assert choose_option("Bachelor of Science", only, major="Business Administration") is None
+    assert choose_option("Master's Degree", ["Masters/MBA", "PhD"]) == "Masters/MBA"
+    assert choose_option("Bachelor's Degree", ["Bachelor of Business Administration", "Doctorate"],
+                         major="Finance") is None
+
+
+def test_a_degree_of_another_kind_isnt_taken_where_the_bare_level_is_listed():
+    options = ["Bachelor of Arts", "Bachelor's Degree", "Master's Degree"]
+    assert choose_option("Bachelor of Science", options) == "Bachelor's Degree"
+    assert choose_option("Bachelor of Science", ["B.A.", "Bachelor of Arts", "Master's Degree"]) is None
+
+
+@pytest.mark.parametrize("path", ["highest", "entry"])
+def test_the_plan_gives_a_degree_its_major(path):
+    school = {"school": "Example State University", "degree": "Bachelor of Science",
+              "major": "Electrical Engineering", "start": 2016, "end": 2020}
+    p = Profile({"education_history": [school]})
+    options = ["Bachelor's Degree", "Bachelor of Science in Electrical Engineering"]
+    field = {"id": "1", "kind": "select", "label": "Degree", "options": options, "value": "",
+             **({"section": "Education 1"} if path == "entry" else {})}
+    assert resolve_field(field, p).value == options[1]
+    other = {**field, "options": ["Bachelor's Degree", "Bachelor of Science in Nursing"]}
+    assert resolve_field(other, p).value == "Bachelor's Degree"
+
+
+def test_a_list_picked_while_filling_takes_the_degrees_major_too():
+    """A list whose entries aren't read until the fill (a search prompt, a list opened then) is picked by the same
+    rule: the fill item carries the major."""
+    from job_apply.browser import _choose, _inner_choice
+
+    options = ["Bachelor of Science in Electrical Engineering", "Bachelor of Science in Nursing"]
+    assert _choose("Bachelor of Science", options, {"major": "Electrical Engineering"}) == options[0]
+    assert _choose("Bachelor of Science", options, {}) is None
+    assert _inner_choice("Bachelor of Science", "Degrees", options, major="Electrical Engineering") == options[0]
+
+
 def test_work_and_education_entries():
     p = prof()
 

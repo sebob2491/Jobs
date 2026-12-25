@@ -453,8 +453,9 @@ def test_a_block_with_another_employer_or_another_date_is_said(company, start):
 @pytest.mark.parametrize("degree, right, wrong", [
     ("Associate of Applied Science", ["Associate's Degree", "Associates", "AAS", "Associate (AA/AAS)"],
      ["Bachelor's Degree", "Associate of Arts", "Associate degree in progress"]),
-    ("Bachelor of Science", ["Bachelor's Degree", "BS", "B.S.", "Bachelor's (BA/BS)", "BSEE"],
-     ["Bachelor of Arts", "Master of Science", "Some bachelor's coursework"]),
+    # (a BSEE names a field: not this profile's, which says none)
+    ("Bachelor of Science", ["Bachelor's Degree", "BS", "B.S.", "Bachelor's (BA/BS)"],
+     ["Bachelor of Arts", "Master of Science", "Some bachelor's coursework", "BSEE"]),
     ("GED", ["GED", "High School Diploma or GED", "High School"], ["High School Diploma", "Associate's Degree"]),
 ])
 def test_a_degree_the_profile_doesnt_have_is_said(degree, right, wrong):
@@ -1300,6 +1301,34 @@ def test_a_review_page_showing_a_degree_the_profile_lacks_is_said():
     assert list(rc.page_findings(page.format("Associate of Applied Science"), values)) == []
     [said] = rc.page_findings(page.format("Bachelor of Science"), values)
     assert "bachelor degree" in said and "associate, high_school" in said
+
+
+def _business_graduate():
+    return prof(education_history=[{"school": "Mesa Community College", "degree": "Bachelor of Science",
+                                    "major": "Business Administration", "start": 2016, "end": 2018}])
+
+
+@pytest.mark.parametrize("kind, more", [("select", {}), ("listbox", {}), ("combobox", {"search": True}),
+                                        ("text", {})])
+def test_a_degree_in_another_field_on_a_page_is_said(kind, more):
+    at = {"section": "Education 1", **more}
+    school = box("School or University", "Mesa Community College", section="Education 1")
+    who = _business_graduate()
+    for right in ("Bachelor of Science in Business Administration", "Bachelor's Degree"):
+        assert looks(school, box("Degree", right, kind, **at), prof=who) == [], right
+    [look] = looks(school, box("Degree", "Bachelor of Science and Nursing", kind, **at), prof=who)
+    assert look.code == "other_answer"
+
+
+def test_a_review_page_showing_a_degree_in_another_field_is_said():
+    page = ("Education 1 School or University Mesa Community College Degree {} From 2016 To 2018")
+    values = rc.profile_values(_business_graduate().data)
+    for right in ("Bachelor of Science", "Bachelor of Science in Business Administration", "Bachelor's Degree GPA 3.5",
+                  "Bachelor of Arts and Sciences"):
+        assert list(rc.page_findings(page.format(right), values)) == [], right
+    for wrong in ("Bachelor of Science and Nursing", "Bachelor of Arts in Education", "BSN"):
+        [said] = rc.page_findings(page.format(wrong), values)
+        assert "another field" in said, wrong
 
 
 def test_one_box_from_and_to_is_read_as_both_ends():

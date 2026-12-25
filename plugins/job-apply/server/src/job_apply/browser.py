@@ -378,7 +378,7 @@ def _bare_choice(text: str) -> str:
 
 
 def _inner_choice(value: Any, picked: str, inner: list[str], names: bool = False,
-                  no_status: bool = False) -> str | None:
+                  no_status: bool = False, major: str = "") -> str | None:
     """The choice to pick in the list a choice opened: the answer, if it's there; else the one named as
     the choice picked; else the only one (Workday's "<employer> website ›" opens a list of one, named
     alike: live test 2, issue #112, note 15)."""
@@ -387,7 +387,7 @@ def _inner_choice(value: Any, picked: str, inner: list[str], names: bool = False
     # word. Any other list's entries are as they were: "National job board", "Resident referral")
     if no_status:
         inner = [o for o in inner if not names_a_status(o) or norm(o) == norm(value)]
-    entry = choose_option(value, inner, names=names)
+    entry = choose_option(value, inner, names=names, major=major)
     if entry is not None:
         return entry
     # (never just any lone entry: "Job Board ›" opening ["Indeed"] isn't the profile's answer)
@@ -583,7 +583,8 @@ def _choose(text: str, options: list[str], field: dict, exact_only: bool = False
         place = choose_place(text, options, field["near"])
         if place is not None:
             return place
-    return choose_option(text, options, exact_only=exact_only, names=bool(field.get("names")))
+    return choose_option(text, options, exact_only=exact_only, names=bool(field.get("names")),
+                         major=str(field.get("major") or ""))
 
 
 def questions_shown(fields: list[dict]) -> str:
@@ -1701,6 +1702,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                             await self._keep_secret(page, field["id"])
                         if item.get("names"):  # a school or an employer: matched by name only
                             field = {**field, "names": True}
+                        if item.get("major"):  # a degree: what it's in, so that one of another field isn't picked
+                            field = {**field, "major": item["major"]}
                         if item.get("near"):  # an address part: the rest of the address, for a place lookup
                             field = {**field, "near": item["near"]}
                         if item.get("pick_only"):  # a self-identification answer: picked from the list, never typed
@@ -2060,7 +2063,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             wanted = value if isinstance(value, list) else [value]
             picked = []
             for w in wanted:
-                choice = choose_option(w, field.get("options") or [])
+                choice = choose_option(w, field.get("options") or [], major=str(field.get("major") or ""))
                 if choice is None:
                     raise ValueError(f"{w!r} doesn't match any option: {field.get('options')}")
                 idx = field["options"].index(choice)
@@ -2073,7 +2076,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     "el => Array.from(el.options).map((o) => (o.text || '').replace(/\\s+/g, ' ').trim())") if o]
             except PlaywrightError:
                 options = field.get("options") or []
-            choice = choose_option(value, options)
+            choice = choose_option(value, options, major=str(field.get("major") or ""))
             if choice is None:
                 raise ValueError(f"{value!r} doesn't match any option: {options[:40]}")
             await loc.select_option(label=choice)
