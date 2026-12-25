@@ -190,13 +190,17 @@ class BlocksMixin:
         """Takes the end date off one saved job card (job_cards') with the card's own editor: its pencil, the To month
         set to its empty choice, the To year emptied, the title put right where it isn't `title` ("" leaves it), and
         the editor's own Save. True once the card shows no end. Anything else (no editor, a refusal) is cancelled with
-        the editor's own Cancel, and the card left as it was."""
+        the editor's own Cancel, and the card left as it was. The card is found by its place in the list, so it is read
+        again before its pencil, and its company and start again in the editor: a list drawn again in another order
+        never has another job changed."""
         async with self._lock:
             page = await self.page()
             frames = self._form_frames(page)
             if card["frame"] >= len(frames):
                 return False
-            item = frames[card["frame"]].locator(_JOB_CARDS).nth(card["at"])
+            listed = frames[card["frame"]].locator(_JOB_CARDS)
+            item = listed.nth(card["at"])
+            job = ("company", "month", "year")
             editor = item.locator('[data-automation="work-experience-item"]')
             box = {name: item.locator(f'[data-automation="{name}"]')
                    for name in ("job-title-textbox", "to-month-dropdown", "to-year-textbox")}
@@ -209,8 +213,14 @@ class BlocksMixin:
                     item.get_by_role("button", name=words, exact=True))
 
             try:
+                now = await listed.evaluate_all(_CARDS_JS)
+                if card["at"] >= len(now) or any(now[card["at"]][k] != card[k] for k in (*job, "dates")):
+                    return False
                 await item.locator('[data-automation="edit-button"]').click(timeout=wait)
                 await box["to-year-textbox"].wait_for(state="visible", timeout=wait)
+                for k, name in zip(job, ("company-textbox", "from-month-dropdown", "from-year-textbox"), strict=True):
+                    if (await item.locator(f'[data-automation="{name}"]').input_value(timeout=wait)).strip() != card[k]:
+                        raise PlaywrightError("the editor is another job's")  # (cancelled below, nothing changed)
                 await box["to-month-dropdown"].select_option(value="", timeout=wait)
                 await box["to-year-textbox"].fill("", timeout=wait)
                 await box["to-year-textbox"].blur()  # (the card's record takes a box's words on its change)
@@ -226,8 +236,9 @@ class BlocksMixin:
                     await button("cancel-button", "Cancel").click(timeout=wait)
                     await editor.wait_for(state="hidden", timeout=wait)
                     return False
-                end = await item.locator('[data-automation="date-range-label"]').inner_text(timeout=wait)
-                return not shows_end(end)
+                # (found again by its job: the site may have moved the saved card)
+                ends = [c["dates"] for c in await listed.evaluate_all(_CARDS_JS) if all(c[k] == card[k] for k in job)]
+                return bool(ends) and not any(shows_end(end) for end in ends)
             return False
 
     async def added_blocks(self) -> list[str]:

@@ -11,6 +11,7 @@
      save and says why. ?keeps: it saves and shows the card as it was. The editor's Save and Cancel are drawn only while it's open, as UKG
      draws them (no saved page holds the work editor's, so their names are those of the page's other panels);
      ?bare: without those names, only their words. ?question: a question only the person can answer.
+     ?reorder: a saved card moves to the end of the list. ?walk: as "step1.html".
      The line "From .. To .." under each card is this page's own, for the live check's reading of a review page
      (live_audit.page_findings). As "step1.html" (the walk's application): a first step with a question and "Save and
      continue", then the cards and Submit, as UKG Pro's two steps were. Submit is reported to nothing here: the desk
@@ -42,7 +43,7 @@
      toMonth: '2', toYear: '2021'}];
   window.records = cards;
   window.pressed = [];
-  const walk = location.pathname.endsWith('step1.html');
+  const walk = location.pathname.endsWith('step1.html') || q.has('walk');
   if (walk) {
     document.getElementById('second').hidden = true;
     const next = document.createElement('button');
@@ -135,6 +136,7 @@
         show();
         load();
         open(false);
+        if (q.has('reorder')) li.parentElement.appendChild(li);
       }, 200);
     };
     load();

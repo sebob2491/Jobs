@@ -209,3 +209,66 @@ def test_nothing_is_touched_on_a_saved_draft_or_while_an_editor_is_open(srv, job
 
     r, pressed, records, _ = walk(srv, job_apply_home, "?question", change=change)
     assert (pressed, records[0]["toYear"]) == ([], str(TODAY.year)), (pressed, r.log)
+
+
+@browser
+def test_a_card_the_person_saved_before_the_desk_ever_saw_it_is_left_as_they_left_it(srv, job_apply_home):
+    """The desk stopped on a first step; in its window the person answered, went on to the cards and saved one of their
+    own making, then pressed Carry on. The desk removed their end date and put the profile's title over theirs (the
+    review of the stops package): a card on the page at a Carry on is theirs."""
+    mine = {"title": "Senior Equipment Technician", "toMonth": "12", "toYear": str(TODAY.year)}
+
+    async def change(desk, applier, r):
+        await r.page.select_option("#ot", "Yes")
+        await r.page.get_by_role("button", name="Save and continue").click()
+        card = r.page.locator('li[data-automation="panel-list-item"]').first
+        await card.locator('[data-automation="edit-button"]').click()
+        await card.locator('[data-automation="job-title-textbox"]').fill(mine["title"])
+        await card.locator('[data-automation="to-month-dropdown"]').select_option(mine["toMonth"])
+        await card.locator('[data-automation="to-year-textbox"]').fill(mine["toYear"])
+        await card.locator('[data-automation="save-button"]').click()
+        await card.locator('[data-automation="work-experience-item"]').wait_for(state="hidden")
+        applier.resume(r.job_id)
+
+    r, pressed, records, _ = walk(srv, job_apply_home, "?walk", change=change, submit=True)
+    assert {k: records[0][k] for k in mine} == mine, (records[0], r.log)
+    assert pressed == ["edit Intel", "save"], pressed  # (the person's own two presses, and no Submit)
+    assert DONE not in r.log, r.log
+    assert "a job you still hold may show an end date" in r.reason, r.reason
+
+
+@browser
+def test_a_title_that_isnt_the_sites_own_reading_is_never_replaced(srv, job_apply_home):
+    r, pressed, records, _ = walk(srv, job_apply_home, cards=[held(title="Senior Equipment Technician"), ENDED])
+    assert (records[0]["title"], records[0]["toYear"]) == ("Senior Equipment Technician", ""), (records[0], r.log)
+    assert pressed == ["edit Intel", "save"], pressed
+
+
+@browser
+def test_a_list_drawn_again_after_a_save_never_has_another_job_edited(srv, job_apply_home):
+    """With two held jobs, a site that moved the saved card to the end of its list had the desk edit the next one by
+    its old place: a job the person left lost its end date and took the other job's title (the review)."""
+    diner = {"title": "Cook, Example Diner", "company": "Example Diner", "fromMonth": "5", "fromYear": "2022",
+             "toMonth": str(TODAY.month), "toYear": str(TODAY.year)}
+    fab = dict(ENDED)
+    work = [job(), job("Example Diner", "2022-05", title="Cook"),
+            job("Example Fab Services", "2018-06", "2021-02", "Maintenance Technician")]
+    r, pressed, records, _ = walk(srv, job_apply_home, "?reorder", cards=[held(), diner, fab], work=work)
+    saved = {c["company"]: (c["title"], c["toYear"]) for c in records}
+    assert saved == {"Intel": ("Equipment Technician", ""), "Example Diner": ("Cook", ""),
+                     "Example Fab Services": ("Maintenance Technician", "2021")}, (saved, r.log)
+    assert pressed == ["edit Intel", "save", "edit Example Diner", "save"], pressed
+    assert r.status == "ready" and "end date" not in r.reason, (r.status, r.reason, r.log)
+
+
+@browser
+def test_a_card_that_isnt_the_one_judged_is_never_opened(srv, job_apply_home):
+    """(end_job_card itself: the card at that place is read again before its pencil.)"""
+    async def go():
+        await srv.browser.goto(fixture_url("site/ukg-cards.html"))
+        cards = await srv.browser.job_cards()
+        ended = await srv.browser.end_job_card({**cards[0], "at": 1}, "")
+        return ended, await (await srv.browser.page()).evaluate("() => window.pressed")
+
+    ended, pressed = run(go())
+    assert (ended, pressed) == (False, [])

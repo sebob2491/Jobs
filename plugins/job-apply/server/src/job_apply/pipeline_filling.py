@@ -34,6 +34,12 @@ def _flagged(box: dict[str, Any], page: dict[str, Any]) -> bool:
                 or said and any(said in str(e).lower() for e in page.get("errors") or []))
 
 
+def _card_key(card: dict[str, Any]) -> str:
+    """A saved job card's job, by employer and start (Run.cards_ended, Run.cards_theirs)."""
+    start = parse_month_year(card_dates(card["dates"])[0])
+    return f"{norm(card['company'])} {'/'.join(str(v) for v in start)}"
+
+
 class FillingMixin:
     """Applier's filling."""
 
@@ -263,46 +269,68 @@ class FillingMixin:
         self._said_declined(run, result)
         return result
 
+    async def _note_their_cards(self, run: Run) -> None:
+        """At the start of a pass over a tab the person may have worked in (their Carry on, or in_their_hands): the job
+        cards already on the page are theirs from here on, as they may have saved or made them, so no end date is
+        taken off one. A card the desk itself goes on to afterwards is the desk's to put right."""
+        if run.hands_on or run.in_their_hands:
+            run.cards_theirs.update(_card_key(c) for c in await self.srv.browser.job_cards())
+
     async def _end_held_jobs(self, run: Run, data: dict[str, Any]) -> bool:
         """A job the person still holds, ended by the site's reading of the resume (UKG Pro makes a card of each job,
         and ends one still held on the month of the day): the end date taken off with the card's own editor, once a
-        card a job, and the profile's title put in where the card's isn't it. Only where the card is that job for
-        certain (autofill.held_job_of), and only while its end is this month (the site's reading puts the day's month
-        there): an end of any other date is one the person or an earlier visit gave. Never on a saved draft, nor while
-        an editor of the cards is open (someone is at work in it). One still showing an end is noted (Run.end_shown:
-        never sent by Submit for me). True when a card's editor was opened (the page is looked at again)."""
+        card a job, and the profile's title put in where the card's is the site's "<title>, <employer>". Only where the
+        card is that job for certain (autofill.held_job_of), and only while its end is this month (the site's reading
+        puts the day's month there): an end of any other date is one the person or an earlier visit gave. Never a card
+        the person had on the page at a Carry on (_note_their_cards), nor a saved draft, nor while an editor of the
+        cards is open (someone is at work in it). One still showing an end is noted (Run.end_shown: never sent by
+        Submit for me). The cards are read again after each save, as the site may draw its list in another order. True
+        when a card's editor was opened (the page is looked at again)."""
         cards = await self.srv.browser.job_cards()
         if not cards:
             return False
         prof = config.Profile.load()
-        theirs = run.draft or any(c["open"] for c in cards)
         # (yesterday's too: a card made just before the month turned)
         read = {(f"{day.month:02d}", str(day.year)) for day in (date.today(), date.today() - timedelta(days=1))}
-        opened = shown = False
-        for card in cards:
-            start, end = card_dates(card["dates"])
-            entry, may = held_job_of(prof, card["company"], start)
-            if not may or not shows_end(card["dates"]):
-                continue
-            key = f"{norm(card['company'])} {'/'.join(str(v) for v in parse_month_year(start))}"
-            typed = f"{card['month'].zfill(2)}/{card['year']}"  # (the editor's own record agrees with what's shown)
-            if (entry is None or theirs or key in run.cards_ended
-                    or parse_month_year(typed) != parse_month_year(start) or parse_month_year(end) not in read):
-                shown = True
-                continue
+        opened = False
+        while True:
+            theirs = run.draft or any(c["open"] for c in cards)
+            shown = False
+            for card in cards:
+                start, end = card_dates(card["dates"])
+                entry, may = held_job_of(prof, card["company"], start)
+                if not may or not shows_end(card["dates"]):
+                    continue
+                key = _card_key(card)
+                typed = f"{card['month'].zfill(2)}/{card['year']}"  # (the editor's own record agrees with what's shown)
+                if (entry is None or theirs or key in run.cards_ended
+                        or parse_month_year(typed) != parse_month_year(start) or parse_month_year(end) not in read):
+                    shown = True
+                    continue
+                if key in run.cards_theirs:
+                    shown = True
+                    line = ("left the end date on a job you still hold, as you'd worked in its tab: check it before "
+                            "you press Submit")
+                    if line not in run.log:
+                        self._log(run, line)
+                    continue
+                break
+            else:
+                run.end_shown = shown
+                return opened
             run.cards_ended.append(key)
             title = str(entry.get("title") or "").strip()
+            # (only the site's own reading of a title is replaced: any other is the person's)
+            read_as = {norm(f"{title}, {employer}") for employer in (card["company"], str(entry.get("company") or ""))}
             run.did("pressed", "Save")
-            ended = await self.srv.browser.end_job_card(card, title if norm(title) != norm(card["title"]) else "")
+            ended = await self.srv.browser.end_job_card(card, title if norm(card["title"]) in read_as else "")
             opened = True
             if ended:
                 self._log(run, "took the end date off the job you still hold, which the site had read from your resume")
             else:
-                shown = True
                 self._log(run, "couldn't take the end date off a job you still hold, which the site had read from your "
                           "resume: check it before you press Submit")
-        run.end_shown = shown
-        return opened
+            cards = await self.srv.browser.job_cards()
 
     def _said_declined(self, run: Run, result: dict[str, Any]) -> None:
         """The No the desk said for the person to a sign-up a site wouldn't go on without an answer to
