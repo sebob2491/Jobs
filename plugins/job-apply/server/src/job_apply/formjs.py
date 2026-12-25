@@ -287,8 +287,12 @@ EXTRACT_JS = r"""
     const said = new Set(options.map((o) => clean(o).toLowerCase()));
     let all = members[0].parentElement;
     while (all && !members.every((m) => all.contains(m))) all = all.parentElement;
+    // (the choices' own list may end in the box its last one opens: Lever's Pronouns, "Custom" and the box for it)
+    const last = members[members.length - 1];
+    const own = !all || !all.matches('ul, ol') ? []
+      : [...all.querySelectorAll(CONTROL)].filter((c) => last.compareDocumentPosition(c) & 4);
     for (let up = 0; all && up < 10 && !all.matches('body, html, form, main, [role="dialog"]'); all = all.parentElement, up++) {
-      if ([...all.querySelectorAll(CONTROL)].some((c) => !members.includes(c))) return '';
+      if ([...all.querySelectorAll(CONTROL)].some((c) => !members.includes(c) && !own.includes(c))) return '';
       const words = [], walk = document.createTreeWalker(all, NodeFilter.SHOW_TEXT);
       for (let n = walk.nextNode(); n && !(members[0].compareDocumentPosition(n) & 4); n = walk.nextNode()) {
         if (clean(n.data) && n.parentElement && !n.parentElement.closest('script, style') && visible(n.parentElement)) words.push(n.data);
@@ -628,8 +632,9 @@ EXTRACT_JS = r"""
       // question is the list's aria-label, its choices that list's buttons)
       if (pill && !isRadio) container = el.closest('.cx-select-pills-container');
       if (!container && isRadio && !el.name) {
-        // ARIA radios with no name and no group: one question's options share a wrapper
-        for (let n = el.parentElement, d = 0; n && d < 3 && !container; n = n.parentElement, d++) {
+        // ARIA radios with no name and no group: one question's options share a wrapper (each three elements deep in
+        // it on TEKsystems' own form, where every choice was read as a question of its own with no name, Dec 25 2026)
+        for (let n = el.parentElement, d = 0; n && d < 5 && !container; n = n.parentElement, d++) {
           if (n.querySelectorAll('[role="radio"], input[type="radio"]').length > 1) container = n;
         }
       }

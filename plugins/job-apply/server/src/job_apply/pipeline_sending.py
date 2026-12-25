@@ -178,6 +178,7 @@ class LookedOver:
     asked_who: bool = False  # and a page of it asked for their name, or how to reach them
     resume_asked: bool = False
     resume_in: bool = False
+    resume_put: bool = False  # the desk put this job's resume in itself (the site may say it holds one ever after)
 
     def again(self) -> LookedOver:
         """The same, for the application opened afresh: what was found stands until that page is looked at again. A site
@@ -299,12 +300,12 @@ def _put_a_resume_in(run: Run, prof: config.Profile, job: dict[str, Any]) -> boo
     """Did the desk put a resume in this application itself?"""
     ours = own_files(prof, job)
     return any(a.get("kind") == "file" and str(a.get("value") or "").casefold() in ours
-               and re.search(r"r[e\u00e9]sum[e\u00e9]|\bcv\b",
-                             f"{a.get('label')} {a.get('section')} {a.get('value')}", re.I)
+               and re.search(r"r[e\u00e9]sum[e\u00e9]|\bcv\b", f"{a.get('label')} {a.get('value')}", re.I)
                for a in run.went_in.answers.values())
 
 
-NOBODYS = {"no_source", "resume"}  # the Looks that say an answer or a file is nobody's
+# The Looks that say an answer or a file is nobody's, or that there is none
+NOBODYS = {"no_source", "resume", "unnamed"}
 
 
 class SendingMixin:
@@ -378,8 +379,12 @@ class SendingMixin:
                               text, own_files(prof, job), str(prof.full_name).split())
                           if not any(file in value for value in shown)]
                 # (said in the site's words, not by a file's name: the desk's own only where it put one in for this job)
-                if (kept := kept_resume(text)) and not _put_a_resume_in(run, prof, job):
+                over.resume_put = over.resume_put or _put_a_resume_in(run, prof, job)
+                if (kept := kept_resume(text)) and not over.resume_put:
                     words.append(Look("resume", "Resume", kept, page=name))
+                elif over.resume_put:  # (and the one it kept, seen before the desk's own went in its place)
+                    over.looks = {k: look for k, look in over.looks.items()
+                                  if not (k[0] == "words" and look.code == "resume" and kept_resume(look.shows))}
             folded = {k[1] for k in over.looks if k[0] == step} - {*here, "unread"}
             still = await self.srv.browser.still_there(folded) if folded else set()
             over.put(step, here, {box: replace(look, page=name) for box, look in found.items()}, words, still)

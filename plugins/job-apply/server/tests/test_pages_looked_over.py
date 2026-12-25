@@ -8,7 +8,7 @@ import json
 import pytest
 
 from job_apply import browser as browser_module
-from job_apply import never_reached, pipeline
+from job_apply import config, never_reached, pipeline
 from job_apply.pipeline import Applier
 
 from conftest import fixture_url
@@ -102,6 +102,51 @@ def test_whats_on_a_page_of_it_holds_it(srv, plan, then, said):
     r, sent = goes_through(srv, plan, then)
     assert r.status == "ready" and sent is None, (r.reason, r.log)
     assert said in " ".join(r.look_at), r.look_at
+
+
+async def reopens(applier, r):
+    """The tab lost at a stop, and the answer given on the card: the desk opens the application again."""
+    await r.page.close()
+    await answers(applier, r)
+
+
+async def deletes(applier, r):
+    """The person deletes the file the site kept, at a stop."""
+    await listening(r)
+    await r.page.click("#del")
+    await answers(applier, r)
+
+
+async def picks_and_goes_on(applier, r):
+    """The person picks an answer to a question the desk couldn't read, and presses the page's own way on."""
+    await listening(r)
+    await r.page.click("#q11")
+    await applier.hear(r.job_id)  # (as the desk does by itself while it waits: before the page goes on)
+    await types(applier, r, locker="The north one", go=True)
+
+
+@pytest.mark.parametrize("plan, then", [("reopened", reopens), ("deleted", deletes), ("unread", picks_and_goes_on)])
+def test_the_desks_own_resume_and_the_persons_own_pick_hold_nothing(srv, plan, then):
+    """What the site says it holds is the desk's own file, put in before the application was opened again or since the
+    old one was deleted; and a question read with no name was answered by the person."""
+    r, sent = goes_through(srv, plan, [then])
+    assert r.status == "submitted" and sent is not None, (r.reason, r.look_at, r.log)
+
+
+def test_a_cover_letter_put_in_is_no_resume(srv, monkeypatch, tmp_path):
+    """The old resume the site kept still goes, beside the desk's own cover letter under one heading for the two."""
+    letter = tmp_path / "letter.pdf"
+    letter.write_bytes(b"%PDF-1.4 a letter")
+    load = config.Profile.load
+
+    def with_letter(*a, **kw):
+        prof = load(*a, **kw)
+        prof.data["documents"]["cover_letter"] = str(letter)
+        return prof
+    monkeypatch.setattr(config.Profile, "load", staticmethod(with_letter))
+    r, sent = goes_through(srv, "covers")
+    assert [a["value"] for a in r.went_in.answers.values() if a["kind"] == "file"] == ["letter.pdf"], r.log
+    assert r.status == "ready" and sent is None and "a file the site kept from before" in " ".join(r.look_at), r.look_at
 
 
 def test_a_starred_question_beside_its_choices_is_asked_before_it_goes(srv):

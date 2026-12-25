@@ -1696,3 +1696,29 @@ def test_choices_nothing_names_are_asked_by_all_the_words_before_them(srv, tmp_p
 def test_choices_the_words_before_dont_ask_about_stay_unnamed(srv, tmp_path, page):
     got = [f for f in fields_of(srv, tmp_path, page) if f["kind"] == "radio_group"]
     assert [f["label"] for f in got] == [""], got
+
+
+def test_lone_radios_of_one_question_are_one_question(srv, tmp_path):
+    """TEKsystems' own form (live, Dec 25 2026): radios with no name, each three elements deep, under a heading that
+    asks. Each choice was read as a question of its own, with no name."""
+    def asks(n, words, said):
+        return f'<div><h1>{words}<span>*</span></h1><div>' + "".join(
+            f'<div><x-radio><span><input type="radio" role="radio" id="{n}{i}"><label for="{n}{i}">{one}</label></span>'
+            f'</x-radio></div>' for i, one in enumerate(said)) + "</div></div>"
+    got = fields_of(srv, tmp_path, asks("a", "How many years?", ("None", "1-3 years", "4 or more"))
+                    + asks("b", "Can you give two references?", ("Yes", "No")))
+    assert [(f["label"], f["options"], f["required"]) for f in got] == [
+        ("How many years?*", ["None", "1-3 years", "4 or more"], True),
+        ("Can you give two references?*", ["Yes", "No"], True)], got
+
+
+def test_a_choice_with_a_box_of_its_own_at_the_end_of_the_list_is_still_named(srv, tmp_path):
+    """Lever's Pronouns (Allegiant's, live): its list ends in "Custom" and the box that opens. With no name read, no
+    application there would ever go by itself."""
+    ticks = "".join(f'<div><li><label><input type="checkbox" name="pro" value="{w}"><span>{w}</span></label></li></div>'
+                    for w in ("He/him", "She/her", "They/them"))
+    got = fields_of(srv, tmp_path, (
+        f'<ul><li><div>Pronouns</div><div><ul>{ticks}<li><label><input type="checkbox" id="own"><span>Custom</span>'
+        '</label><input type="text" id="typed" placeholder="Type your own"></li></ul></div></li></ul>'))
+    group = next(f for f in got if f["kind"] == "checkbox_group")
+    assert (group["label"], group["required"]) == ("Pronouns", False), got
