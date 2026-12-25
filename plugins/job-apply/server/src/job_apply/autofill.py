@@ -279,6 +279,61 @@ def degree_key(s: str) -> str | None:
     return None
 
 
+# Field names that a degree's abbreviation carries: "BSN" is a nursing degree, "BSEE" an electrical engineering one
+_FIELD_ABBREVIATIONS = {
+    "bsn": "nursing", "msn": "nursing", "bsee": "electrical engineering", "msee": "electrical engineering",
+    "bsme": "mechanical engineering", "msme": "mechanical engineering", "bsce": "civil engineering",
+    "bsed": "education", "bse": "engineering", "beng": "engineering", "meng": "engineering", "m eng": "engineering",
+    "bsw": "social work", "msw": "social work", "bsba": "business administration", "adn": "nursing",
+}
+# (the kinds that are a field too: said only where the choice names no other degree beside them, "Masters/MBA")
+_KINDS_WITH_A_FIELD = {"bba": "business administration", "mba": "business administration", "bfa": "fine"}
+# Words of a degree's own name, or of how far it went, that name no field
+_NO_FIELD = frozenset("""a an the of in and or with without to for on s degree degrees diploma ged level levels
+    science sciences arts art applied general graduate graduated graduation undergraduate post postgraduate college
+    university school high secondary complete completed completion earned obtained received attained holder have has
+    some no not yes year years higher above more less than equal equivalent equivalency experience relevant related
+    any other similar type program programme field major study professional technical vocational trade academic honors
+    honours accelerated two four as aa aas bs ba bsc bas ms ma msc us associate associates bachelor bachelors master
+    masters doctor doctorate doctoral doctors phd dphil edd etc foreign hons over junior med certificate awarded
+    conferred discipline licenciatura gpa overall""".split())
+# Words that are no field only as a whole phrase ("Doctor of Philosophy" is the PhD; "Arts in Philosophy" a field)
+_NO_FIELD_PHRASES = re.compile(r"\b(?:doctor|doctorate) (?:of|in) philosophy\b|\bunited states(?: of america)?\b")
+# A bracketed list of degrees' abbreviations ("(PhD, MD, JD)"): which ones a level holds, never a field
+_DEGREE_LIST = re.compile(r"\((?:\s*(?:a\.?a\.?s?|a\.?s|b\.?a|b\.?s|m\.?a|m\.?s|m\.?b\.?a|m\.?ed|ph\.?\s?d|ed\.?d|"
+                          r"m\.?d|j\.?d|etc)\.?\s*(?:[,/&]|\bor\b|(?=\))))+\)", re.I)
+
+
+def _degree_words(said: str) -> set[str]:
+    """The words of a degree (or a major) that name a field: what is left once its level, its kind and the words of a
+    degree's own name are gone. An abbreviation that carries a field is spelled out first."""
+    n = f" {_NO_FIELD_PHRASES.sub(' ', norm(_DEGREE_LIST.sub(' ', said)))} "
+    # ("B.S.N." is norm()'s "b s n": single letters joined, then read as the abbreviation)
+    n = re.sub(r"(?<= )(?:[a-z] ){2,}", lambda m: m[0].replace(" ", "") + " ", n)
+    for short, spelled in _FIELD_ABBREVIATIONS.items():
+        n = n.replace(f" {short} ", f" {spelled} ")
+    kinds = _degree_kinds(n)
+    for kind, spelled in _KINDS_WITH_A_FIELD.items():
+        if kind in kinds:
+            pattern = dict(_DEGREE_KINDS)[kind]
+            rest = re.sub(pattern, " ", n)
+            # (the short form alone: "Master of Business Administration" keeps its words, which name the field)
+            if re.search(rf"(?<!\w){kind}(?!\w)", n):
+                n = rest if degree_key(rest) else f"{rest} {spelled} "
+    n = re.sub(r"\bph ?d\b|\bed ?d\b|\bd ?phil\b", " ", n)
+    return {w for w in n.split() if len(w) > 1 and not w.isdigit() and w not in _NO_FIELD}
+
+
+def _names_another_field(option: str, answer: str, major: str) -> bool:
+    """Does a degree a form offers (or shows) name a field that is neither in the answer's words nor in the major
+    ("Bachelor of Science and Nursing" for a Bachelor of Science in Business)? That one is another degree. A high school
+    has no field. With no major known, only a field the answer itself names counts."""
+    level = degree_key(option)
+    if level in (None, "high_school"):
+        return False
+    return not _degree_words(option) <= _degree_words(answer) | _degree_words(major)
+
+
 # A diploma's equivalents (on norm()'s text)
 _GED = re.compile(r"\b(ged|equivalen\w*|hiset|tasc|hsed)\b")
 
@@ -371,11 +426,13 @@ class _Choice(NamedTuple):
     normed: list[tuple[str, str]]
 
 
-def choose_option(desired: Any, options: list[str], exact_only: bool = False, names: bool = False) -> str | None:
+def choose_option(desired: Any, options: list[str], exact_only: bool = False, names: bool = False,
+                  major: str = "") -> str | None:
     """Pick the option that best matches `desired`, or None if nothing does. With
     exact_only, only the same text (or an alias: AZ ~ Arizona) counts. With names (a school
     or an employer), one name must contain the other: sharing words isn't enough, since
-    "University of Arizona" is not "Arizona State University"."""
+    "University of Arizona" is not "Arizona State University". `major`: what a degree is in, where the caller knows
+    it: a degree of another field is never picked."""
     opts = [o for o in options if o and not _PLACEHOLDER_VALUES.match(o.strip())]
     if not opts or desired is None or desired == "":
         return None
@@ -425,7 +482,7 @@ def choose_option(desired: Any, options: list[str], exact_only: bool = False, na
         return stage.option
 
     # 4. degrees: "BS Electrical Engineering" ~ "Bachelor's Degree"
-    stage = _degree_choice(want, normed)
+    stage = _degree_choice(want, normed, major)
     if stage.done:
         return stage.option
     normed = stage.normed
@@ -514,25 +571,54 @@ def _yes_no_choice(want: str, normed: list[tuple[str, str]], pol: bool | None) -
     return _Choice(False, None, normed)
 
 
-def _degree_choice(want: str, normed: list[tuple[str, str]]) -> _Choice:
+# Words that make a choice more than its level's bare name ("Bachelor of Applied Science", "with Honors", "equivalent
+# experience"); "or equivalent" and "4-year college" add nothing
+_MORE_THAN_BARE = re.compile(r"\bapplied\b|\bhonou?rs\b|\bequivalent (?:work )?experience\b|"
+                             r"\b(?:bachelor|master|associate)s?(?: s)?(?: degree)? of (?!college\b)\w+")
+
+
+_LEVEL_OR_KIND = re.compile(r"\W*(?:associate|bachelor|master)['\u2019]?s?['\u2019]?(?: degree)?\s*/\s*\w", re.I)
+
+
+def _another_kind(said: str, option: str, kind: str) -> bool:
+    """Is this the only choice of the level, and one of another kind than the answer's (a Bachelor of Arts, or of
+    Applied Science, for a Bachelor of Science)? `option`: norm()'s of `said`. A level with some of its kinds beside it
+    ("Bachelor's Degree (BA, BS)", "Masters/MBA") is the level."""
+    kinds = _degree_kinds(option)
+    if not re.search(r"\bhonou?rs\b", option) and (
+            len(kinds) > 1 and _DEGREE_LIST.search(said) or _LEVEL_OR_KIND.match(said)):
+        return False
+    return kind not in kinds and bool(kinds or _MORE_THAN_BARE.search(option))
+
+
+def _degree_choice(want: str, normed: list[tuple[str, str]], major: str = "") -> _Choice:
     """For a degree: the choice of its level (and of its kind, where the list has several), or the choices narrowed
-    to that level."""
+    to that level. Never a choice in a field that is neither the answer's nor the major's."""
     dk = degree_key(want)
     if dk:
+        listed = normed
+        normed = [(o, n) for o, n in normed if not _names_another_field(o, want, major)]
         same = [(o, n) for o, n in normed if degree_key(n) == dk and _same_schooling(want, n)]
-        if not same and any(degree_key(n) for _, n in normed):
+        if not same and any(degree_key(n) for _, n in listed):
             # a level the list lacks is never another level, nor a GED a diploma ("Bachelor's Degree" among Master's,
             # Doctorate and Other was Master's, by the words they share: the review of Oct 15): the person's to say
             return _Choice(True, None, normed)
+        kind = degree_kind(want)
         if len(same) == 1:
-            return _Choice(True, same[0][0], normed)
+            return _Choice(True, None if kind and _another_kind(*same[0], kind) else same[0][0], normed)
         # several of that level ("Bachelor of Arts", "Bachelor of Science"): the kind the answer names, however
         # each writes it ("Bachelor of Science" is "BS", "B.S." or "Bachelor's - BS"); none named, none picked
-        kind = degree_kind(want)
         if kind and len(same) > 1:
             of_kind = [o for o, n in same if degree_kind(n) == kind]
             if len(of_kind) == 1:
                 return _Choice(True, of_kind[0], normed)
+        if kind and len(same) > 1 and not any(degree_kind(n) == kind for _, n in same):
+            # none of the kind the answer names ("Bachelor of Science" among an Arts one and the bare level): the bare
+            # level where the list has it, else the person's to say, never the other kind
+            bare = [o for o, n in same if degree_kind(n) is None and not _MORE_THAN_BARE.search(n)]
+            if not bare:
+                return _Choice(True, None, normed)
+            return _Choice(True, next((o for o in bare if "degree" in norm(o).split()), bare[0]), normed)
         if not kind and len({degree_kind(n) for _, n in same} - {None}) > 1:
             # a bare "Bachelor's Degree" among "Bachelor's - BS" and "Bachelor's - BA": the person's to say
             return _Choice(True, None, normed)
@@ -2551,6 +2637,31 @@ def _highest_degree(prof: Profile, job: dict) -> Any:
     return value
 
 
+def degree_major(rule: str, prof: Profile) -> str:
+    """What the degree a rule answers with is in ("" for any other rule): the major of the numbered school, else of the
+    school _highest_degree takes the degree from. A degree the profile gives as its highest takes education.major and
+    the majors of its schools of that level."""
+    entry = _ENTRY_RULE.fullmatch(rule)
+    if entry and entry.group(1) == "education_history" and entry.group(3) == "degree":
+        entries = profile_entries(prof, "education_history")
+        n = int(entry.group(2))
+        return str(entries[n - 1].get("major") or "") if 0 < n <= len(entries) else ""
+    if rule != "degree":
+        return ""
+    entries = [e for e in _listed(prof.get("education_history")) if isinstance(e, dict)]
+    value = prof.get("education.highest_degree")
+    if value is None:
+        school = next((e for e in entries if not school_under_way(e) and e.get("degree")), None)
+        if school is None:
+            school = entries[0] if entries else {}
+        return str(school.get("major") or prof.get("education.major") or "")
+    level = degree_key(str(value))
+    majors = [str(prof.get("education.major") or "")] + [
+        str(e.get("major") or "") for e in entries
+        if degree_key(str(e.get("degree") or "")) == level and not school_under_way(e)]
+    return " ".join(m for m in majors if m)
+
+
 def _expected_graduation(prof: Profile, job: dict) -> Any:
     """When the person expects to graduate: the year of a school still under way, or, when
     every school the profile lists has ended, that they aren't attending (a list's "I am
@@ -3006,6 +3117,18 @@ def _local_or_relocate(prof: Profile, job: dict, label: str = "") -> Any:
     return None
 
 
+# A question of whether, or how much, the person would travel; and one that only has the word in it: an employer's name,
+# a policy, a trip taken (Allegiant Travel Company's "Do you consent to Allegiant sharing your ... information",
+# answered Yes, Dec 25 2026)
+_WOULD_TRAVEL = re.compile(
+    r"\b(willing\w*|able|ability|available|availability|open|comfortable|ok|okay|prepared|ready|can|could|will|would|"
+    r"interested|prefer\w*|expect\w*|requir\w*|needs?|needed|necessary|percent\w*|how (much|often|far)|amount|up to|"
+    r"travels|involv\w*|includ\w*)\b|^travel\w*( for work)?$")
+_TRAVEL_BY_NAME = re.compile(
+    r"\btravel (compan|cent(er|re)s?\b|agen|polic|deal|industr|insurance|nurs|leisure|expens|reimburs|offer|news|"
+    r"document|histor|services?\b|group\b|inc\b|llc\b)|\btravell?ed\b|\btravel (and|&) (leisure|tourism|expense)")
+
+
 def _travel(prof: Profile, job: dict, label: str = "") -> Any:
     """Willing to travel: not whether anything stops the person travelling, nor a passport, nor
     travel abroad, which a willingness to travel (some of the time) doesn't say."""
@@ -3015,7 +3138,9 @@ def _travel(prof: Profile, job: dict, label: str = "") -> Any:
                  # customer's site, which is the travel asked about: the review of 0.3.187)
                  r"(reliable|own|dependable|personal) transportation|commut|to and from (work|home|the (job|"
                  r"work) ?site)|travel to work\b(?! at| on| in| with)|travel to the (job|work) ?site",
-                 norm(label)):
+                 norm(label)) or _TRAVEL_BY_NAME.search(norm(label)):
+        return None
+    if label and "%" not in label and not _WOULD_TRAVEL.search(norm(label)):
         return None
     v = prof.get("preferences.willing_to_travel")
     percent = r"(\d+) ?(?:%|percent|per cent)"
@@ -4100,6 +4225,7 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
     once = bool(kept_for_one_application(label, (field or {}).get("kind", "text")))
     section = norm((field or {}).get("section"))
     contact: list[bool | None] = []  # (_profile_answers_contact of this box: read once, for an entry with no section)
+    from .review_check import agrees_to  # (review_check reads this module)
 
     def profile_answers() -> bool | None:
         if not contact:
@@ -4154,6 +4280,8 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
                 continue
         if not kept_for_here(item):
             continue  # (an ID kept for another employer, or one kept for none)
+        if agrees_to({**(field or {}), "label": (field or {}).get("label") or label}, item.get("answer")):
+            continue  # (an agreement the desk never gives: asked each time, whatever was kept before)
         return Answer(item.get("answer"), f"answers[{item['match']}]")
     return None
 
@@ -4530,7 +4658,7 @@ def degree_not_listed(field: dict, prof: Profile) -> str | None:
     said = str(entries[n - 1].get("degree") or "").strip()
     if not said or no_choice_for_no_degree(field, prof):
         return None
-    return said if choose_option(said, field["options"]) is None else None
+    return said if choose_option(said, field["options"], major=str(entries[n - 1].get("major") or "")) is None else None
 
 
 def degree_kinds_listed(field: dict, degree: str) -> list[str]:
@@ -4847,6 +4975,20 @@ _DECLINE_BOX = re.compile(r"^\s*i (?:decline|prefer not|do not wish|don'?t wish)
                           r"self-identify|identify)\b[\s:,-]*(\S.{1,150}?)\s*$", re.I)
 
 
+# A question that asks the person to agree to something, or whether something may be done with them or their details
+_ASKS_CONSENT = re.compile(r"\b(consents?|consenting|agree|agreeing|authori[sz]e|permit|permission|allow|opt(ing)? in|"
+                           r"(may|can) (we|our)|acknowledge|accept|sign (me )?up|"
+                           r"(like|want|wish|interested) (to|in) (receiv\w*|join\w*|hear\w*|be contacted))\b", re.I)
+
+
+def _yes_to_what_the_desk_never_agrees_to(label: str, ans: Answer) -> bool:
+    """Is this a rule's own Yes, from a word the question happens to have ("travel", "relocation"), to a consent the
+    desk never gives (never.py: their details shared, texts, marketing, a waiver)? What the person answered themselves
+    is theirs."""
+    return not ans.rule.startswith("answers[") and polarity(str(ans.value)) is True \
+        and bool(_ASKS_CONSENT.search(label)) and bool(_never_for_them(label))
+
+
 def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inputs_on_page: int = 1,
                   unmatched: list[Answer] | None = None) -> Answer | None:
     """The answer for a field, or None. A self-identification answer the profile gives but the
@@ -4856,6 +4998,8 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
     ans = _dated(field, _resolve_field(field, prof, job, file_inputs_on_page, unmatched))
     kind = field.get("kind", "text")
     label = field.get("label") or field.get("name") or ""
+    if ans is not None and _yes_to_what_the_desk_never_agrees_to(f"{label} {field.get('around') or ''}", ans):
+        return None
     # (never a box asking for an explanation: "If you were ever terminated from a job, please explain" is no place for
     # the common question's "No"; a list's "If yes, please explain" is only its hint, and its choice is answered. Nor a
     # question a rule leaves to the person on purpose: a past job's pay, a move under way: the review of 0.3.187)
@@ -4930,7 +5074,8 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         if isinstance(ans.value, bool):
             ans.value = "Yes" if ans.value else "No"
         if kind in {"select", "radio_group", "listbox", "checkbox_group", "combobox"} and field.get("options"):
-            chosen = choose_option(ans.value, field["options"], names=is_name_rule(ans.rule))
+            chosen = choose_option(ans.value, field["options"], names=is_name_rule(ans.rule),
+                                   major=degree_major(ans.rule, prof))
             if chosen is None and field.get("search"):
                 return ans  # a search prompt (Workday's School) lists only some: the fill searches it
             return Answer(chosen, ans.rule) if chosen else None
@@ -5358,7 +5503,8 @@ def _choose_from_options(field: dict, prof: Profile, job: dict, ans: Answer, kin
             home = _US.fullmatch(norm(prof.get("personal.address.country") or ""))
             return Answer(us[0], ans.rule) if home and len(us) == 1 else None
         chosen = (ans.rule in _PLACE_RULES and choose_place(ans.value, options, place_words(ans.rule, prof))
-                  or choose_option(ans.value, options, names=is_name_rule(ans.rule)))
+                  or choose_option(ans.value, options, names=is_name_rule(ans.rule),
+                                   major=degree_major(ans.rule, prof)))
         if chosen is None and is_how_heard(ans.rule, label):
             chosen = _own_website(ans.value, options, job)
         if chosen is None and ans.rule == "start_date":
@@ -5962,7 +6108,7 @@ def _differs(f: dict, prof: Profile, job: dict | None, file_inputs: int, blocks:
         # is not "Yes, up to 25%", which a loose match of the two words took for it); with no options read, the two
         # words alone, matched as a choice is
         options = [str(o) for o in f.get("options") or [] if not is_empty_value(o)]
-        picked = choose_option(given, options) if options else None
+        picked = choose_option(given, options, major=degree_major(ans.rule, prof)) if options else None
         if picked is not None:
             return None if norm(picked) == norm(said) else ans
         if choose_option(given, [said], exact_only=True) is not None:
@@ -6043,15 +6189,17 @@ def _same_full_name(said: str, prof: Profile) -> bool:
     return between == [w[0] for w in middle] if middle else len(between) == 1 and len(between[0]) == 1
 
 
-def _same_degree(said: str, given: str) -> bool:
+def _same_degree(said: str, given: str, major: str = "") -> bool:
     """The same degree, in the form's own words: its level ("Bachelor's Degree" for a Bachelor of Science), as far as it
-    went, and its kind where both name one. Never a diploma for a GED, nor a Bachelor of Arts for one of Science."""
+    went, and its kind where both name one. Never a diploma for a GED, nor a Bachelor of Arts for one of Science, nor a
+    degree in a field that is neither the answer's nor the major's."""
     a, b = norm(said), norm(given)
     kinds, due = _degree_kinds(a), _degree_kinds(b)
     if degree_key(a) is None and degree_key(b) is None:  # ("Some college (no degree)" and a list's "Some College")
         return _partial_level(a) is not None and _partial_level(a) == _partial_level(b)
     return degree_key(b) is not None and degree_key(a) == degree_key(b) and _partial_study(a) == _partial_study(b) \
-        and _same_schooling(b, a) and (not kinds or not due or bool(set(kinds) & set(due)))
+        and _same_schooling(b, a) and not _names_another_field(a, b, major) \
+        and (not kinds or not due or bool(set(kinds) & set(due)))
 
 
 def _in_another_form(f: dict, rule: str, said: str, given: str, prof: Profile) -> bool:
@@ -6070,7 +6218,7 @@ def _in_another_form(f: dict, rule: str, said: str, given: str, prof: Profile) -
     if of in ("full_name", "signature"):
         return _same_full_name(said, prof)
     if of == "degree":
-        return _same_degree(said, given)
+        return _same_degree(said, given, degree_major(rule, prof))
     if of == "current_location":  # (a list of countries takes the country alone: Axon's)
         return _same_place(said, given) or f.get("kind") not in ("text", "textarea") \
             and same_country(said, prof.get("personal.address.country") or given)
@@ -6172,6 +6320,10 @@ def shows_the_profiles(f: dict, prof: Profile, job: dict | None, file_inputs: in
     if _ENTRY_RULE.fullmatch(ans.rule) and str(f.get("section") or "") not in blocks:
         return None
     given = str(ans.value)
+    major = degree_major(ans.rule, prof)
+    if len(held) == 1 and re.fullmatch(r"degree|education_history\[\d+\]\.degree", ans.rule) \
+            and degree_key(held[0]) and norm(held[0]) != norm(given) and _names_another_field(held[0], given, major):
+        return False  # (a degree in another field, however the box lists it)
     if len(held) == 1 and (norm(plain_letters(held[0])) == norm(plain_letters(given))
                            or _in_another_form(f, ans.rule, held[0], given, prof)):
         return True
@@ -6183,7 +6335,7 @@ def shows_the_profiles(f: dict, prof: Profile, job: dict | None, file_inputs: in
     if is_eeo_rule(ans.rule) or is_how_heard(ans.rule, clean_label(f.get("label") or "")) \
             or f.get("kind") not in _REFRESHED_KINDS or f.get("search") or f.get("multiple"):
         # (never put right by the desk, or held with others: the profile's answer among what it shows, or nothing said)
-        return True if choose_option(given, held) is not None else None
+        return True if choose_option(given, held, major=major) is not None else None
     if re.fullmatch(r"\+\s?\d{1,3}", held[0].strip()) and same_country(given, "United States"):
         return re.sub(r"\D", "", held[0]) == "1"  # (its dial code alone: a phone's country list, Greenhouse's)
     said = polarity(given)
@@ -6195,7 +6347,7 @@ def shows_the_profiles(f: dict, prof: Profile, job: dict | None, file_inputs: in
     if str(ans.rule).startswith("answers[") and f.get("kind") in ("text", "textarea"):
         return True if said is not None and polarity(held[0]) == said else None
     return True if not str(ans.rule).startswith("answers[") or _saved_for(f, ans, prof) \
-        or choose_option(given, held) is not None else None
+        or choose_option(given, held, major=major) is not None else None
 
 
 _DOCUMENT_RULES = {"documents.resume": "resume", "documents.cover_letter": "cover_letter"}
@@ -6363,7 +6515,8 @@ def _plan_field(f: dict, fields: list[dict], prof: Profile, job: dict | None, ov
                                        or (str(ans.value).strip() == str(f.get("value")).strip()
                                            and f.get("role") != "spinbutton"
                                            if f.get("kind") == "text"
-                                           else choose_option(str(ans.value), [str(f.get("value"))]) is not None)):
+                                           else choose_option(str(ans.value), [str(f.get("value"))],
+                                                              major=degree_major(ans.rule, prof)) is not None)):
         return _Planned(key, blocks, already=True)  # (nothing else to give it, or the same answer: left to the person)
     if ans is not None and ans.value == SKIP:
         return _Planned(key, blocks)

@@ -7554,3 +7554,113 @@ def test_find_jobs_keeps_up_to_forty_openings_of_an_hourly_employer_and_ten_of_t
     asyncio.run(Desk(srv).find_jobs())
     assert seen == [(10, search_module.HOURLY_KEEP)] and search_module.HOURLY_KEEP == 40
     assert search_module._HOURLY_LIMIT.get() == 0  # (only while the search runs)
+
+
+WAIVER = "I release Example Fab and its representatives from any and all liability for checking my application."
+ROLES = "By proceeding, I would like to be considered for roles at Example Fab and to be contacted as follows:"
+
+
+@pytest.mark.parametrize("box, value", [
+    ({"kind": "combobox", "label": WAIVER, "options": ["Yes"]}, "Yes"),
+    ({"kind": "combobox", "label": ROLES, "options": ["Recruiters can contact me for ANY open position.",
+                                                      "Recruiters can contact me for ONLY the roles I apply to."]},
+     "Recruiters can contact me for ANY open position."),
+    ({"kind": "checkbox", "label": "I agree", "about": WAIVER}, "Yes"),
+])
+def test_a_yes_to_an_agreement_on_the_card_is_for_that_application_alone(srv, job_apply_home, box, value):
+    """One Yes to a release of liability, remembered, was given by the desk on the next application there."""
+    from job_apply.pipeline import Run, question_key
+
+    desk = Desk(srv)
+    box = {"id": "w", "required": True, **box}
+    job = srv.add_job(url="https://example.com/w", title="Operator", company="Example Fab")["job"]
+    run = Run(job["id"], "Operator", "Example Fab", status="needs_you", need="questions", questions=[box])
+    desk.applier.runs[job["id"]] = run
+    note = desk.answer(job["id"], [{"label": box["label"], "value": value, "remember": True}])
+    assert note and "used for this application only" in note and "each time" in note
+    assert config.saved_answers() == [] and run.once[question_key(box["label"])] == value
+
+
+def test_a_no_to_an_agreement_is_kept_and_a_yes_kept_before_is_never_given(srv, job_apply_home):
+    box = {"id": "w", "kind": "combobox", "label": WAIVER, "options": ["Yes", "No"], "required": True}
+    fill = {"company": "Example Fab"}
+    config.save_answer(WAIVER, "Yes", "Example Fab")  # (as an earlier version kept it)
+    assert autofill.resolve_field(box, config.Profile.load(), fill) is None
+    config.save_answer(WAIVER, "No", "Example Fab")
+    assert autofill.resolve_field(box, config.Profile.load(), fill).value == "No"
+
+
+def test_a_card_says_an_agreeing_answer_is_asked_each_time(srv, job_apply_home):
+    from job_apply.pipeline import Run
+
+    desk = Desk(srv)
+    job = srv.add_job(url="https://example.com/c", title="Operator", company="Example Fab")["job"]
+    run = Run(job["id"], "Operator", "Example Fab")
+    desk.applier.runs[job["id"]] = run
+    desk.applier._pause(run, "questions", "Answer these.", [
+        {"id": "w", "kind": "combobox", "label": WAIVER, "options": ["Yes"]},
+        {"id": "s", "kind": "text", "label": "Desired shift"}], code="questions")
+    assert [q.get("each_time", False) for q in run.questions] == [True, False]
+
+
+PRIVACY_TICK = "I agree to the Terms and Conditions"
+SAFETY = "I have read the safety rules of the plant."
+
+
+@pytest.mark.parametrize("box, value", [
+    # (the release quoted on the card, under a label that names only the terms: Microchip's and Panera's)
+    ({"kind": "checkbox", "label": PRIVACY_TICK, "about": WAIVER}, "Yes"),
+    ({"kind": "combobox", "label": "I have read and accept the Terms and Conditions", "options": ["I agree"]},
+     "I agree"),
+    # (a question that names the waiver itself, agreed to in other words)
+    ({"kind": "combobox", "label": "Release of all claims against Example Fab",
+      "options": ["I understand and agree"]}, "I understand and agree"),
+    ({"kind": "combobox", "label": "Release of liability", "options": ["Acknowledged"]}, "Acknowledged"),
+    ({"kind": "combobox", "label": "Mutual Arbitration Agreement", "options": ["Confirmed"]}, "Confirmed"),
+    ({"kind": "combobox", "label": "At-Will Employment Acknowledgment", "options": ["Acknowledged"]},
+     "Acknowledged"),
+    ({"kind": "text", "label": "Type your initials to agree to binding arbitration"}, "SR"),
+    # (a tick that only says it agrees: each page's own words say to what)
+    ({"kind": "checkbox", "label": "I acknowledge", "about": SAFETY}, "Yes"),
+])
+def test_an_agreement_however_it_is_put_is_asked_each_time(srv, job_apply_home, box, value):
+    from job_apply.pipeline import Run
+    from job_apply.review_check import yes_agrees
+
+    desk = Desk(srv)
+    box = {"id": "w", "required": True, **box}
+    job = srv.add_job(url="https://example.com/w", title="Operator", company="Example Fab")["job"]
+    desk.applier.runs[job["id"]] = Run(job["id"], "Operator", "Example Fab", status="needs_you", need="questions",
+                                       questions=[box])
+    note = desk.answer(job["id"], [{"label": box["label"], "value": value, "remember": True}])
+    assert note and "each time" in note and config.saved_answers() == [], note
+    assert box["kind"] == "text" or yes_agrees(box)
+    config.save_answer(box["label"], value, "Example Fab")  # (as an earlier version kept it)
+    given = {k: v for k, v in box.items() if k != "about"}
+    assert autofill.resolve_field(given, config.Profile.load(), {"company": "Example Fab"}) is None
+
+
+@pytest.mark.parametrize("box, value", [
+    ({"kind": "combobox", "label": "May we contact your previous employers?", "options": ["Yes", "No"]}, "Yes"),
+    ({"kind": "combobox", "label": "May we contact your previous employers for references?",
+      "options": ["Yes", "No"]}, "Yes"),
+    ({"kind": "combobox", "label": "How would you like to be contacted?", "options": ["Email", "Text message"]},
+     "Text message"),
+    ({"kind": "combobox", "label": "Preferred contact method", "options": ["Email", "Text message"]}, "Text message"),
+    ({"kind": "combobox", "label": "Can you read and send text messages in English?", "options": ["Yes", "No"]},
+     "Yes"),
+    ({"kind": "checkbox_group", "label": "Which skills do you have?", "options": ["Marketing", "Welding"]},
+     ["Marketing", "Welding"]),
+])
+def test_a_preference_or_a_fact_is_still_remembered(srv, job_apply_home, box, value):
+    from job_apply.review_check import agrees_to
+
+    assert agrees_to(box, value) is None
+
+
+@pytest.mark.parametrize("label", ["May we text you about this job?", "Can we contact your previous employers and "
+                                   "may they release your records?"])
+def test_a_consent_beside_them_still_is_not_remembered(label):
+    from job_apply.review_check import agrees_to
+
+    assert agrees_to({"kind": "combobox", "label": label, "options": ["Yes", "No"]}, "Yes")

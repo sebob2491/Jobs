@@ -6,8 +6,9 @@ import asyncio
 import logging
 
 import pytest
+from types import SimpleNamespace
 
-from job_apply import pipeline
+from job_apply import config, pipeline
 from job_apply.pipeline import Applier
 
 from conftest import fixture_url
@@ -488,7 +489,7 @@ def test_an_application_opened_again_at_a_later_step_keeps_what_was_seen_before(
         assert (r.status, r.look_at) == ("submitted", []), (r.reason, r.look_at, r.log)
 
 
-def looked(srv, *looks, ours=frozenset(), **run_kw):
+def looked(srv, *looks, ours=frozenset(), reads=(), **run_kw):
     """The things to look at after each of these looks at a page ((the page's data, its words, and _look_over's own
     arguments), ...), with a browser that shows just that. `ours`: the boxes the desk ticked on an account's page."""
     from types import SimpleNamespace
@@ -505,8 +506,13 @@ def looked(srv, *looks, ours=frozenset(), **run_kw):
     async def still_there(ids):
         return set()
 
+    again = list(reads)  # (what the page reads as, each time it's read again; the last one stands)
+
+    async def read_again():
+        return again.pop(0) if len(again) > 1 else again[0]
+
     applier = Applier(SimpleNamespace(browser=SimpleNamespace(all_words=all_words, steps_bar=steps_bar,
-                                                              still_there=still_there),
+                                                              still_there=still_there, read_again=read_again),
                                       tracker=lambda: SimpleNamespace(get=lambda job_id: {})))
     r = pipeline.Run(1, "Technician", "Example Fab", **run_kw)
     r.went_in.over.ours |= ours
@@ -559,3 +565,70 @@ def test_a_page_the_person_passes_by_hand_after_a_stop_keeps_what_was_on_it(srv)
     assert first["code"] == "questions", (first, r.log)
     assert (r.status, sent) == ("ready", 0) and len(r.look_at) == 1 and "Years of welding" in r.look_at[0], \
         (r.look_at, r.log)
+
+
+def test_a_loading_window_over_the_page_is_waited_for_and_one_that_stays_is_said(srv, monkeypatch):
+    """SCREEN's page was looked over, and saved, with the site's "Loading, please wait" window over it (its reading of
+    the resume), which may write over boxes after the look."""
+    monkeypatch.setattr(pipeline, "LOADING_WAIT", 1)
+    fields = [{"id": "a1", "kind": "text", "label": "Years of welding", "required": True, "value": ""}]
+    over = {"fields": fields, "loading_window": True}
+    written = {"fields": [{**fields[0], "value": "12"}]}  # (what the site wrote once it was done)
+    look = (over, "Your application", {})
+    assert looked(srv, look, reads=[over, written]) == [["no_source"]]
+    assert looked(srv, look, reads=[over]) == [["loading"]]
+
+
+def test_what_the_site_took_from_the_resume_and_folded_away_is_said(srv):
+    words = ("Profile Information 5 5 total item(s) Tailor your profile with ease - import from your resume or input "
+             "manually. Experience 1 1 item(s) Skills 3 3 item(s) Review my information")
+    fields = [{"id": "a1", "kind": "text", "label": "Years of welding", "value": ""}]
+    assert looked(srv, ({"fields": fields}, words, {})) == [["folded"]]
+    assert looked(srv, ({"fields": fields}, words.replace("5 5 total", "0 0 total"), {})) == [[]]
+
+
+def test_the_persons_yes_stays_theirs_when_a_heading_appears_after_it(srv):
+    """The person answered a release Yes on the card, the site then drew a heading below it, and the box was said to
+    be "already set on the page, not by the desk"."""
+    async def answer(applier, r):
+        [q] = r.questions
+        r.once[pipeline.question_key(q["label"])] = "Yes"
+        applier.resume(r.job_id)
+
+    first, r, sent = look_over_run(srv, "waiver&grows", then=answer)
+    assert first["code"] == "questions", (first, r.log)
+    assert (r.status, sent, r.look_at) == ("submitted", 1, []), (r.reason, r.log)
+
+
+@pytest.mark.parametrize("sure", [True, False])
+def test_a_no_the_person_set_by_hand_is_theirs_however_it_was_told(srv, sure):
+    """A No told from the page rather than heard for sure was said to be "not by you or the desk"."""
+    box = {"id": "l", "kind": "radio_group", "label": "I certify that the information I have given is truthful",
+           "options": ["Yes", "No"], "value": "No", "required": True}
+    data = {"url": "https://jobs.example.com/a", "title": "P", "fields": [box]}
+    applier = Applier(SimpleNamespace(tracker=lambda: SimpleNamespace(get=lambda job_id: {})))
+    r = pipeline.Run(1, "Technician", "Example Fab")
+    r.went_in.over.by_hand(pipeline._places_of(r, data)["l"], box, sure=sure, was="Yes")
+    assert applier._boxes_over(r, data, config.Profile.load(), ()) == {}
+
+
+def test_a_loading_window_that_stayed_once_is_not_waited_out_again(srv, monkeypatch):
+    monkeypatch.setattr(pipeline, "LOADING_WAIT", 1)
+    applier, r, reads = Applier(srv), pipeline.Run(1), []
+
+    async def read_again():
+        reads.append(1)
+        return {"loading_window": True}
+
+    monkeypatch.setattr(srv.browser, "read_again", read_again)
+
+    async def go():
+        for _ in range(2):
+            await applier._past_loading(r.went_in.over, {"loading_window": True})
+            yield len(reads)
+
+    async def counts():
+        return [n async for n in go()]
+
+    first, second = run(counts())
+    assert first and second == first

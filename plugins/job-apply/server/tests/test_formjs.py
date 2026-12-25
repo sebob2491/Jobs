@@ -1650,3 +1650,131 @@ def test_a_block_whose_legend_is_its_own_key_is_still_another_persons(srv, tmp_p
                         '<label>Phone <input type="text"></label></fieldset><fieldset id="jsqData.emergencyContact">'
                         '<legend>emergencyContact</legend><label>Email <input type="text"></label></fieldset>')
     assert [f.get("section") for f in fields] == ["references", "References", "emergencyContact"], fields
+
+
+def picks(name, kind="radio", said=("Yes", "No")):
+    """Choices in a table of their own."""
+    return "<div><table>" + "".join(
+        f'<tr><td><input type="{kind}" name="{name}" id="{name}{i}"></td><td>{words}</td></tr>'
+        for i, words in enumerate(said)) + "</table></div>"
+
+
+def test_choices_nothing_names_are_asked_by_all_the_words_before_them(srv, tmp_path):
+    """ApplicantStack's questions (SCREEN SPE USA's, live, Dec 24 2026): each in a cell, its Yes and No in a table of
+    their own in the next one. Ten of them, each starred, were read with no name and not as required. And a Lever
+    card's, whose own block is a level further off."""
+    long = "Are you able to pass a drug screening? " + "Everyone offered a job is asked to take one before it. " * 6
+    lever = ('<li><div><div class="application-label"><div class="text">Are you at least 18?<span>\u2731</span>'
+             '</div></div>'
+             '<div class="application-field"><ul><li><label><input type="radio" name="z"><span>Yes</span></label></li>'
+             '<li><label><input type="radio" name="z"><span>No</span></label></li></ul></div></div></li>')
+    got = fields_of(srv, tmp_path, (
+        f'<table><tr><td><font color="red">*</font> Can you climb a ladder?:</td><td>{picks("a")}</td></tr></table>'
+        f'<table><tr><td>2.</td><td>* {long}</td><td>{picks("b")}</td></tr></table>'
+        f'<table><tr><td>Which shifts?</td><td>{picks("c", "checkbox")}</td></tr></table>'
+        f'<div>Race: *{picks("d")}</div><ul>{lever}</ul>'
+        # (all of it, never a piece: the word that turns it round, and whose question it is)
+        f'<table><tr><td>Are you <u>not</u> allowed to work here?</td><td>{picks("e")}</td></tr></table>'
+        f'<div><p>About your spouse</p>Is this person allowed to work here?<div><div>{picks("f")}</div></div></div>'))
+    assert [(f["label"][:44], f["required"]) for f in got] == [
+        ("* Can you climb a ladder?:", True), ("* Are you able to pass a drug screening? Eve", True),
+        ("Which shifts?", False), ("Race: *", True), ("Are you at least 18? \u2731", True),
+        ("Are you not allowed to work here?", False), ("About your spouse Is this person allowed to ", False)], got
+    assert len(got[1]["label"]) < 300 and got[1]["around"].count("Everyone offered") == 6, got[1]
+
+
+@pytest.mark.parametrize("page", [
+    # (another question's words: a box of its own in the same block)
+    f'<table><tr><td>Your name <input id="n"></td><td>{picks("a")}</td></tr></table>',
+    f'<table><tr><td>About you</td><td><input id="n" aria-label="Middle name">{picks("a")}</td></tr></table>',
+    f'<table><tr><td>{"Our policy is long and says a great deal. " * 60}</td><td>{picks("a")}</td></tr></table>',
+    f'<form><p>Welcome to our careers page.</p><div><div><div><div>{picks("a")}</div></div></div></div></form>',
+    f'<table><tr><td><div>Yes No</div></td><td>{picks("a", said=("", ""))}</td></tr></table>',
+    # (a lone choice agrees to something: what stands before it is the person's to read)
+    f'<table><tr><td>* I waive a jury trial.</td><td>{picks("a", said=("I agree",))}</td></tr></table>',
+])
+def test_choices_the_words_before_dont_ask_about_stay_unnamed(srv, tmp_path, page):
+    got = [f for f in fields_of(srv, tmp_path, page) if f["kind"] == "radio_group"]
+    assert [f["label"] for f in got] == [""], got
+
+
+def test_lone_radios_of_one_question_are_one_question(srv, tmp_path):
+    """TEKsystems' own form (live, Dec 25 2026): radios with no name, each three elements deep, under a heading that
+    asks. Each choice was read as a question of its own, with no name."""
+    def asks(n, words, said):
+        return f'<div><h1>{words}<span>*</span></h1><div>' + "".join(
+            f'<div><x-radio><span><input type="radio" role="radio" id="{n}{i}"><label for="{n}{i}">{one}</label></span>'
+            f'</x-radio></div>' for i, one in enumerate(said)) + "</div></div>"
+    got = fields_of(srv, tmp_path, asks("a", "How many years?", ("None", "1-3 years", "4 or more"))
+                    + asks("b", "Can you give two references?", ("Yes", "No")))
+    assert [(f["label"], f["options"], f["required"]) for f in got] == [
+        ("How many years?*", ["None", "1-3 years", "4 or more"], True),
+        ("Can you give two references?*", ["Yes", "No"], True)], got
+
+
+def test_a_choice_with_a_box_of_its_own_at_the_end_of_the_list_is_still_named(srv, tmp_path):
+    """Lever's Pronouns (Allegiant's, live): its list ends in "Custom" and the box that opens. With no name read, no
+    application there would ever go by itself."""
+    ticks = "".join(f'<div><li><label><input type="checkbox" name="pro" value="{w}"><span>{w}</span></label></li></div>'
+                    for w in ("He/him", "She/her", "They/them"))
+    got = fields_of(srv, tmp_path, (
+        f'<ul><li><div>Pronouns</div><div><ul>{ticks}<li><label><input type="checkbox" id="own"><span>Custom</span>'
+        '</label><input type="text" id="typed" placeholder="Type your own"></li></ul></div></li></ul>'))
+    group = next(f for f in got if f["kind"] == "checkbox_group")
+    assert (group["label"], group["required"]) == ("Pronouns", False), got
+
+
+def test_a_window_that_only_says_the_page_is_loading_is_said_and_a_dialog_never_is(srv, tmp_path):
+    """ApplicantStack's "Loading, please wait" over the form (SCREEN's, live) while it reads the resume. A dialog with
+    something to press, or that says anything more, is the person's, never a loading window."""
+    page = tmp_path / "form.html"
+
+    def said(window: str) -> bool:
+        page.write_text(f"<!doctype html><html><body><label for=\"a\">First Name</label><input id=\"a\">{window}"
+                        "</body></html>", encoding="utf-8")
+        run(srv.browser.goto(page.resolve().as_uri()))
+        return bool(run(srv.browser.inspect(include_dropdown_options=False)).get("loading_window"))
+
+    def window(words: str, more: str = "") -> str:
+        return (f'<div class="modal show" role="dialog" aria-modal="true" style="display: block; position: fixed; '
+                f'top: 0; left: 0; width: 300px; height: 200px"><h3>{words}</h3>{more}</div>')
+
+    for words in ("Loading, please wait", "Loading...", "Processing your resume", "Uploading your file\u2026"):
+        assert said(window(words)), words
+    assert not said(window("Loading, please wait", "<button>Cancel</button>"))
+    assert not said(window("Your application is loading a talent network you may join"))
+    assert not said(window("Do you agree to the terms?"))
+    assert not said(window("Loading, please wait").replace("display: block", "display: none"))
+    assert not said("<p>Loading, please wait</p>")
+
+
+def test_a_star_written_as_html_in_an_aria_label_is_a_star_not_markup(srv, tmp_path):
+    """Linde's salary box, its star an HTML tag inside aria-label: read as optional, left empty and never asked, with
+    the tags shown to the person."""
+    name = 'Please indicate your salary expectation (annual gross salary).<a style="color: #B74743;">*</a>'
+    escaped = name.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+    [f] = fields_of(srv, tmp_path, f'<input type="text" aria-label="{escaped}" aria-required="false">')
+    assert (f["required"], f["label"]) == (True, "Please indicate your salary expectation (annual gross salary). *")
+    [g] = fields_of(srv, tmp_path, '<input type="text" aria-label="Hours &lt; 20 a week &gt; why?">')
+    assert g["label"] == "Hours < 20 a week > why?"
+
+
+def test_a_question_that_says_indicate_keeps_its_star_and_a_legends_line_has_none(srv, tmp_path):
+    got = fields_of(srv, tmp_path, '<label for="a">Please indicate your salary expectation.*</label><input id="a">'
+                                   '<label for="b">* indicates a required field</label><input id="b">'
+                                   '<label for="c">An asterisk (*) denotes a mandatory field</label><input id="c">')
+    assert [f["required"] for f in got] == [True, False, False]
+
+
+@pytest.mark.parametrize("style", [
+    "position: fixed; right: 0; bottom: 0; width: 120px; height: 40px",
+    "position: absolute; left: -5000px; top: 0; width: 300px; height: 200px",
+])
+def test_a_window_that_covers_nothing_is_no_loading_window(srv, tmp_path, style):
+    """A chat widget saying "Loading..." in a corner, or one drawn off the screen, was waited out at every look."""
+    page = tmp_path / "form.html"
+    page.write_text(f'<!doctype html><html><body><form><label for="a">First Name</label><input id="a"></form>'
+                    f'<div class="modal" role="dialog" style="{style}">Loading...</div></body></html>',
+                    encoding="utf-8")
+    run(srv.browser.goto(page.resolve().as_uri()))
+    assert not run(srv.browser.inspect(include_dropdown_options=False)).get("loading_window")

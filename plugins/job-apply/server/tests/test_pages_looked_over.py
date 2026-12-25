@@ -2,13 +2,15 @@
 before it sends it by itself. On steps.html: every step drawn at one address."""
 
 import asyncio
+import contextlib
 import functools
 import json
 
 import pytest
+from playwright.async_api import Error as PlaywrightError
 
 from job_apply import browser as browser_module
-from job_apply import never_reached, pipeline
+from job_apply import config, never_reached, pipeline
 from job_apply.pipeline import Applier
 
 from conftest import fixture_url
@@ -29,6 +31,13 @@ async def answers(applier, r):
     for q in r.questions:
         r.once[pipeline.question_key(q["label"])] = "3" if "years" in q["label"].lower() else "The north one"
     applier.resume(r.job_id)
+
+
+async def storage_reached(tab, r):
+    """What the application's tab stored once it was sent reaches this other tab a moment later."""
+    if r.status == "submitted":
+        with contextlib.suppress(PlaywrightError):
+            await tab.wait_for_function("localStorage.getItem('sent') !== null", timeout=5000)
 
 
 def goes_through(srv, plan, then=(), description=""):
@@ -54,6 +63,7 @@ def goes_through(srv, plan, then=(), description=""):
                 assert r.status == "needs_you", (r.status, r.reason, r.look_at)
                 await act(applier, r)
                 await stopped(r)
+            await storage_reached(tab, r)
             return r, json.loads(await tab.evaluate("localStorage.getItem('sent')") or "null")
         finally:
             await applier.stop()
@@ -94,11 +104,67 @@ async def types(applier, r, **boxes):
     ("readonly", [], "you agree to binding arbitration"), ("jump", [], "went past steps 2 and 3"),
     ("signs", [], "there may be pages before it"), ("contact", [], "job alerts"),
     ("upload&lists=taylor-other-resume.pdf", [], "taylor-other-resume.pdf"),
+    # (a resume the site kept from an earlier application, said by whose it is and not by its file's name)
+    ("keeps", [], "\u201cSam Rivera\u2019s Resume (pdf)\u201d, a file the site kept from before"),
+    ("nameless", [], "a question with choices was left empty, and the desk couldn't read what it asks"),
 ])
 def test_whats_on_a_page_of_it_holds_it(srv, plan, then, said):
     r, sent = goes_through(srv, plan, then)
     assert r.status == "ready" and sent is None, (r.reason, r.log)
     assert said in " ".join(r.look_at), r.look_at
+
+
+async def reopens(applier, r):
+    """The tab lost at a stop, and the answer given on the card: the desk opens the application again."""
+    await r.page.close()
+    await answers(applier, r)
+
+
+async def deletes(applier, r):
+    """The person deletes the file the site kept, at a stop."""
+    await listening(r)
+    await r.page.click("#del")
+    await answers(applier, r)
+
+
+async def picks_and_goes_on(applier, r):
+    """The person picks an answer to a question the desk couldn't read, and presses the page's own way on."""
+    await listening(r)
+    await r.page.click("#q11")
+    await applier.hear(r.job_id)  # (as the desk does by itself while it waits: before the page goes on)
+    await types(applier, r, locker="The north one", go=True)
+
+
+@pytest.mark.parametrize("plan, then", [("reopened", reopens), ("deleted", deletes), ("unread", picks_and_goes_on)])
+def test_the_desks_own_resume_and_the_persons_own_pick_hold_nothing(srv, plan, then):
+    """What the site says it holds is the desk's own file, put in before the application was opened again or since the
+    old one was deleted; and a question read with no name was answered by the person."""
+    r, sent = goes_through(srv, plan, [then])
+    assert r.status == "submitted" and sent is not None, (r.reason, r.look_at, r.log)
+
+
+def test_a_cover_letter_put_in_is_no_resume(srv, monkeypatch, tmp_path):
+    """The old resume the site kept still goes, beside the desk's own cover letter under one heading for the two."""
+    letter = tmp_path / "letter.pdf"
+    letter.write_bytes(b"%PDF-1.4 a letter")
+    load = config.Profile.load
+
+    def with_letter(*a, **kw):
+        prof = load(*a, **kw)
+        prof.data["documents"]["cover_letter"] = str(letter)
+        return prof
+    monkeypatch.setattr(config.Profile, "load", staticmethod(with_letter))
+    r, sent = goes_through(srv, "covers")
+    assert [a["value"] for a in r.went_in.answers.values() if a["kind"] == "file"] == ["letter.pdf"], r.log
+    assert r.status == "ready" and sent is None and "a file the site kept from before" in " ".join(r.look_at), r.look_at
+
+
+def test_a_starred_question_beside_its_choices_is_asked_before_it_goes(srv):
+    """SCREEN SPE USA's ten (ApplicantStack, live, Dec 24 2026), read with no name and not as required: the application
+    was called ready with all ten empty, and nothing on it to look at."""
+    r, sent = goes_through(srv, "cells")
+    assert (r.status, sent) == ("needs_you", None), (r.reason, r.log)
+    assert [q["label"] for q in r.questions] == ["* Are you able to climb a ladder?:"], r.questions
 
 
 @pytest.mark.parametrize("over, sent", [("waiver", False), ("number", False), ("sure", True), ("waiver&aside", True)])
@@ -159,6 +225,7 @@ async def waits_for_theirs(srv, out, over):
                 break
             assert r.status == "ready" and "is open over the page" in " ".join(r.look_at), (r.reason, r.look_at)
             out["pressed"] = applier.submit_now(r.job_id)
+        await storage_reached(tab, r)
         for key in ("sent", "agreed"):
             out[key] = await tab.evaluate(f"localStorage.getItem('{key}')")
         return r
@@ -304,6 +371,16 @@ def test_a_frame_that_never_answers_doesnt_hold_the_page(srv, monkeypatch):
     assert "Your details" in run(go())
 
 
+def test_the_resume_a_page_says_it_kept():
+    from job_apply.review_check import kept_resume
+
+    assert kept_resume("My Documents\nSam Rivera\u2019s Resume (pdf)\nLast Updated: 10/12/2026") \
+        == "Sam Rivera\u2019s Resume (pdf)"
+    assert kept_resume("Sam Rivera's R\u00e9sum\u00e9 (docx) View Resume")
+    for line in ("Upload your resume (pdf)", "Resume (pdf, docx)", "Sam Rivera's Cover Letter (pdf)", "", None):
+        assert kept_resume(line) == "", line
+
+
 def test_the_files_a_page_lists():
     from job_apply.review_check import other_files
 
@@ -325,3 +402,214 @@ def test_the_files_a_page_lists():
                  "Upload your résuméPDF or Word (.docx), up to 10 MB", "Download our benefits-guide.pdf\nNext",
                  "Read more in benefits-guide.pdf before you apply"):
         assert other_files(line, ours) == [], line
+
+
+# ------------------------------------------------------- a box under words the desk never agrees to (accept_notices)
+_CALLS = ("I hereby consent to receive prerecorded or autodialed telephone calls or text messages from or on behalf "
+          "of Example Health via an automated system about work-related subjects.")
+_RELEASE = ("I release from all liability Example Fab, its agents, and all persons and organizations that give it "
+            "information about me.")
+_PRIVACY = ("Example Fab collects your personal information to consider your application. We may share it with our "
+            "affiliates. See our terms of use. I certify that my answers are true and complete. I authorize Example "
+            "Fab to conduct a background check.")
+
+
+def attests(srv, words, label, extra=""):
+    """A page of an application with `words` over one required box (`label`), and what the desk does with it under
+    settings.accept_notices: the run, the questions left and whether the box is ticked."""
+    async def go():
+        page = await srv.browser.page()
+        await page.goto(fixture_url("site/steps.html") + "?plan=words")
+        await page.evaluate("""([words, label, extra]) => { document.getElementById('app').innerHTML =
+          '<h2>Voluntary Disclosures</h2><h3>Terms and Conditions</h3><p></p>' + extra
+          + '<input type=checkbox id=t required><label for=t></label><button>Submit</button>';
+          document.querySelector('#app p').textContent = words;
+          document.querySelector('#app label').textContent = label; }""", [words, label, extra])
+        applier, r = Applier(srv), pipeline.Run(1)
+        data = await srv.browser.inspect(include_dropdown_options=False)
+        pending = [f for f in data["fields"] if f.get("required")]
+        left = await applier._attest(r, pending)
+        left = await applier._said_above(left)
+        return r, left, await page.evaluate("document.getElementById('t').checked")
+    return run(go())
+
+
+@pytest.mark.parametrize("words, label, sentence", [
+    (_CALLS, "I consent to the above terms and conditions.", "autodialed"),
+    (_RELEASE, "I agree to the Terms and Conditions", "release from all liability"),
+    (_RELEASE, "Yes, I have read and consent to the terms and conditions", "release from all liability"),
+    ("I hereby release employers and schools from all liability in responding to inquiries. " + "Our history. " * 90,
+     "I have read and agree to the terms and conditions", "release employers and schools"),
+    ("By checking the box below, you consent to receive automated calls and texts from Example Fab.",
+     "I certify my answers are true", "automated calls"),
+])
+def test_a_box_under_words_the_desk_never_agrees_to_is_the_persons(srv, words, label, sentence):
+    """HonorHealth's, Microchip's and Panera's "I agree" boxes (the full runs of 0.4.82 and 0.4.84), ticked for the
+    person under autodialed calls and releases from liability."""
+    r, left, ticked = attests(srv, words, label)
+    assert not ticked and r.agreed == [], r.log
+    [q] = left
+    assert sentence in q["about"], q
+
+
+def test_a_box_under_a_privacy_notice_and_the_truth_of_the_answers_is_still_ticked(srv):
+    r, left, ticked = attests(srv, _PRIVACY, "I have read and agree to the Privacy notice and Terms of use.")
+    assert ticked and left == [], (r.log, left)
+    [agreed] = r.agreed
+    assert "Example Fab collects your personal information" in agreed["words"] \
+        and agreed["heading"].startswith("I have read"), agreed
+
+
+def test_a_box_on_a_page_the_desk_cant_read_is_the_persons(srv, monkeypatch):
+    async def unread(most):
+        raise TimeoutError("the frame never answered")
+    monkeypatch.setattr(srv.browser, "all_words", unread)
+    r, left, ticked = attests(srv, _PRIVACY, "I agree to the Terms of Use")
+    assert not ticked and len(left) == 1 and r.agreed == [], r.log
+
+
+def test_the_card_of_a_bare_i_agree_says_the_release_above_it_not_only_the_end_of_the_words(srv):
+    """Matheson's "I agree*": the end of the words above it cut off the release from liability in them."""
+    words = ("I hereby release the Company and its representatives from liability to me in performing the "
+             "investigation. " + "AT-WILL: your employment may end at any time. " * 20
+             + "I AGREE TO ALL OF THE FOREGOING.")
+    r, left, ticked = attests(srv, words, "I agree*")
+    [q] = left
+    assert not ticked and "release the Company and its representatives from liability" in q["about"], q
+
+
+_ARBITRATION = ("Any claim arising out of your application or employment is subject to binding arbitration, and not "
+                "to a trial by jury.")
+_AUTODIAL = "You will receive autodialed calls and pre-recorded messages from Example Fab at this number."
+_AT_WILL = "Employment with Example Fab is at will and may be terminated at any time, with or without cause."
+_TALENT = "You will be added to our Talent Community and will receive job alerts and marketing emails."
+_TERMS = "I agree to the Terms and Conditions"
+_TICK = '<input type=checkbox id=t required><label for=t>{}</label>'
+
+_WINDOW = f'<div role=dialog aria-label="Terms and Conditions" style="display:none"><p>{_RELEASE}</p></div>'
+_LINKED = '<label><input type=checkbox id=t required> I agree to the <a href="{}">terms and conditions</a></label>'
+
+
+def box_page(srv, html, plain=_RELEASE):
+    """A page of an application (`html`) and what the desk does with its required boxes under
+    settings.accept_notices: the run, the questions left and whether the box `t` is ticked. `plain`: the words of a
+    web component, for a div `sh`."""
+    async def go():
+        page = await srv.browser.page()
+        await page.goto(fixture_url("site/steps.html") + "?plan=words")
+        await page.evaluate("""([html, plain]) => { document.getElementById('app').innerHTML =
+          '<h2>Voluntary Disclosures</h2><h3>Terms and Conditions</h3>' + html + '<button>Submit</button>';
+          const s = document.getElementById('sh');
+          if (s) s.attachShadow({mode: 'open'}).innerHTML = s.className === 'folded'
+            ? '<details><summary>Read the terms</summary><p>' + plain + '</p></details>' : '<p>' + plain + '</p>'; }""",
+                            [html, plain])
+        await page.wait_for_timeout(200)
+        applier, r = Applier(srv), pipeline.Run(1)
+        data = await srv.browser.inspect(include_dropdown_options=True)
+        left = await applier._attest(r, [f for f in data["fields"] if f.get("required")])
+        left = await applier._said_above(left)
+        return r, left, await page.evaluate("(document.getElementById('t') || {}).checked === true")
+    return run(go())
+
+
+@pytest.mark.parametrize("html", [
+    f"<p>{_ARBITRATION}</p>" + _TICK.format(_TERMS),
+    f"<p>{_AUTODIAL}</p>" + _TICK.format("I consent to the above terms and conditions."),
+    f"<p>{_AT_WILL}</p>" + _TICK.format(_TERMS),
+    f"<p>{_TALENT}</p>" + _TICK.format(_TERMS),
+    f"<iframe srcdoc='<p>{_RELEASE}</p>'></iframe><br>" + _TICK.format(_TERMS),
+    f"<textarea readonly rows=3 cols=40>{_RELEASE}</textarea><br>" + _TICK.format(_TERMS),
+    "<div id=sh></div>" + _TICK.format(_TERMS),
+    f"<details><summary>Read the terms</summary><div><p>{_RELEASE}</p></div></details>" + _TICK.format(_TERMS),
+    _TICK.format("I agree to the Terms and Conditions below") + f"<p>{_RELEASE}</p>",
+    _TICK.format(_TERMS) + f"<div style='height:80px;overflow:auto'><p>{_RELEASE}</p></div>",
+    f"<fieldset><legend>I have read and agree to the terms and conditions</legend><p>{_RELEASE}</p>"
+    + _TICK.format("I agree") + "</fieldset>",
+    f"<p>{_ARBITRATION}</p><label for=n>Full name</label><input id=n><br>" + _TICK.format(_TERMS),
+    f"<p>{_AT_WILL}</p><input type=checkbox id=o><label for=o>Email me about this application</label><br>"
+    + _TICK.format(_TERMS),
+    f"<ul><li>{_ARBITRATION[:-1]}</li></ul><label for=n>Full name</label><input id=n><br>" + _TICK.format(_TERMS),
+    '<label><input type=checkbox id=t required><span><span><x-i18n><span>I agree with the <span><a href="#">terms and '
+    'conditions</a></span></span></x-i18n></span></span></label>'
+    f'<div role=dialog aria-label="Terms and Conditions" style="display:none"><h1>Terms and Conditions</h1><p>Please '
+    f'read this statement.</p><p>{_RELEASE}</p><button>Close</button></div>',
+    f'{_LINKED.format("#legal")}<div class=modal id=legal style="display:none"><p>{_RELEASE}</p></div>',
+    f'{_LINKED.format("/apply.html#legal")}<div id=legal style="display:none"><p>{_RELEASE}</p></div>',
+    f'<div role=dialog aria-label="Apply">{_LINKED.format("#")}<div role=dialog aria-label="Terms &amp; Conditions" '
+    f'style="display:none"><p>{_RELEASE}</p></div></div>',
+    f'{_LINKED.format("#")}<div class=modal style="display:none"><div role=dialog aria-label="Terms and Conditions">'
+    f'<p>{_RELEASE}</p></div></div>',
+    f'<div>{_TICK.format("I agree to the terms and conditions")} <a href="#">Terms and Conditions</a>'
+    f'<div role=dialog aria-label="Terms and Conditions" style="display:none"><p>{_RELEASE}</p>'
+    f'<p>{"More words of them. " * 90}</p></div></div>',
+    f'{_LINKED.format("#legal")}<div class=modal id=legal style="display:none"><p>{_AT_WILL}</p></div>',
+    f'<p>Please read our <a href="#">Terms and Conditions</a>.</p><div>{_TICK.format(_TERMS)} <a href="#p">Privacy</a>'
+    f"</div>{_WINDOW}",
+    f'<div><div><div><div><div><button>?</button>{_TICK.format(_TERMS)}</div></div></div></div><a href="#">Terms and '
+    f"Conditions</a></div>{_WINDOW}",
+    "<div id=sh class=folded></div>" + _TICK.format(_TERMS),
+    f"{_TICK.format(_TERMS)}<br><button>Submit</button><p>{_ARBITRATION}</p>",
+    "<fieldset><legend>I certify that the information below is true and I agree to the terms</legend>"
+    f"<p>{_RELEASE}</p>" + _TICK.format("Yes") + "</fieldset>",
+], ids=["arbitration", "autodial", "at-will", "talent", "frame", "textarea", "shadow", "folded", "below-said", "below",
+        "legend", "past-a-name", "past-a-tick", "list", "window", "window-by-id", "by-address",
+        "window-in-window", "window-around", "link-beside", "window-at-will", "another-link-nearer", "a-help-button",
+        "folded-in-a-component", "under-the-button", "legend-yes"])
+def test_terms_wherever_they_stand_leave_the_box_to_the_person(srv, html):
+    r, left, ticked = box_page(srv, html)
+    assert not ticked and r.agreed == [] and len(left) == 1, r.log
+
+
+def test_a_privacy_box_under_another_boxes_own_words_is_still_ticked(srv):
+    """The optional text message box's sentence and a release answered No by its own question belong to those."""
+    for above in ('<p>By checking this box, you agree to receive text messages from Example Fab.</p>'
+                  '<input type=checkbox id=s><label for=s>SMS consent (optional)</label>',
+                  '<p>I release Example Fab from any and all liability.</p><label for=q>Do you agree to this release?'
+                  '</label><select id=q><option value="">Select</option><option selected>No</option>'
+                  '<option>Yes</option></select>'):
+        r, left, ticked = box_page(srv, above + f"<h4>Privacy</h4><p>{_PRIVACY}</p>"
+                                   + _TICK.format("I have read and accept the Privacy Notice"))
+        assert ticked and left == [], (above, left)
+
+
+def test_what_a_terms_box_doesnt_answer_to_leaves_it_ticked(srv):
+    """A footer past the page's button, a window no link beside the box opens, and the privacy statement in one that a
+    link does, which speaks of what it isn't (American Express', BDO's and onsemi's saved pages)."""
+    policy = ("This statement describes our processing, or when you join a Talent Community. Example Fab does not "
+              "interview by text messages. Accepting these conditions does not represent an offer of employment.")
+    terms = f"<p>{_PRIVACY}</p>" + _TICK.format("I accept the Terms of Use")
+    for after in ("<br><button>Submit</button><footer>Join our Talent Community to receive job alerts.</footer>",
+                  f'<div role=dialog aria-label="Leave this page?" style="display:none"><p>{_RELEASE}</p></div>',
+                  f'<label><input type=checkbox id=z checked> <a href="#">Terms of Use</a></label><div role=dialog '
+                  f'aria-label="Terms of Use" style="display:none"><p>{policy}</p></div>'):
+        r, left, ticked = box_page(srv, terms + after)
+        assert ticked and left == [], (after, left)
+
+
+@pytest.mark.parametrize("line", [
+    "Physicians on a J-1 visa waiver are welcome to apply for this job.",
+    "You will represent the company in arbitration and mediation of labor matters",
+    "Medical plan with a tuition waiver for employees and their dependents", "This position is at-will."])
+def test_a_postings_words_above_the_form_leave_the_terms_box_ticked(srv, line):
+    page = f"<p>{line}</p><label for=n>Full name</label><input id=n><br>" + _TICK.format(_TERMS)
+    r, left, ticked = box_page(srv, page)
+    assert ticked and left == [], left
+
+
+def test_terms_folded_shut_in_the_forms_own_frame_leave_the_box_to_the_person(srv):
+    inner = (f"<details><summary>Read the terms</summary><p>{_RELEASE}</p></details>" + _TICK.format(_TERMS)
+             ).replace("'", "&#39;")
+    r, left, ticked = box_page(srv, f"<iframe width=600 height=300 srcdoc='{inner}'></iframe>")
+    assert r.agreed == [] and len(left) == 1, r.log
+
+
+def test_a_bare_i_agree_keeps_the_words_above_it_on_its_card(srv):
+    """Under an arbitration part with its own box, the card of the certification's "I agree" quoted the arbitration
+    alone."""
+    r, left, ticked = box_page(
+        srv, "<h4>Arbitration</h4><p>I waive my right to a jury trial and agree to binding arbitration.</p>"
+        '<input type=checkbox id=a checked><label for=a>I have read the Arbitration Agreement</label>'
+        "<h4>Certification</h4><p>I certify that the information in this application is true and complete.</p>"
+        + _TICK.format("I agree"))
+    [q] = left
+    assert "information in this application is true" in q["about"] and "jury" not in q["about"], q["about"]

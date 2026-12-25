@@ -9,6 +9,7 @@ import pytest
 
 from job_apply import review_check as rc
 from job_apply.config import Profile
+from job_apply.formjs import Unopened
 
 JOB = {"company": "Example Fab", "title": "Equipment Technician", "url": "https://jobs.example.com/apply"}
 
@@ -278,6 +279,17 @@ def test_what_the_person_changed_by_hand_is_theirs():
     assert looks(box("Last name", "Rivera-Diaz", id="b1"), theirs=["b1"]) == []
 
 
+def test_an_empty_choice_the_desk_couldnt_read_the_question_of_is_said():
+    """Nothing says whether it's required, so it may be (SCREEN SPE USA's ten, live, Dec 24 2026)."""
+    for kind, empty in (("radio_group", ""), ("checkbox_group", []), ("select", "Select..."), ("combobox", None)):
+        assert codes(box("", empty, kind, id="q", required=False)) == ["unnamed"], kind
+    assert codes(box("", "", "radio_group", id="q"), theirs={"q"}) == []
+    assert codes(box("", "", "radio_group", id="q", aside=True)) == []
+    assert codes(box("", "", "radio_group", id="q", disabled=True)) == []
+    assert codes(box("Shift", "", "radio_group", required=False)) == []
+    assert codes(box("", "", "text", id="q", required=False)) == []
+
+
 def test_a_site_first_choice_no_one_chose_is_said():
     """"Language of Application: German", the site's own (Infineon's, live, Dec 23 2026)."""
     assert codes(box("Language of application", "German", "select")) == ["no_source"]
@@ -331,7 +343,9 @@ def test_a_consent_the_site_ticked_that_the_desk_never_gives_is_said(field, why)
     how = f"set to \u201c{chose}\u201d" if chose else "ticked"
     assert f"was already {how} on the page, not by the desk: it " in look.said()
     assert why not in look.said() or why in ("arbitration", "job alerts", "texts or calls")  # (not the rule's name)
-    assert looks(field, mine={field["id"]: field["value"]}) == []  # (the person's own yes, on the desk's card)
+    assert looks(field, mine={field["id"]: field["value"]}, theirs={field["id"]}) == []  # (their own yes)
+    # (one the desk gave from the profile or from memory isn't accounted for: it was never the desk's to give)
+    assert [look.code for look in looks(field, mine={field["id"]: field["value"]})] in ([], ["consent"])
 
 
 @pytest.mark.parametrize("field", [
@@ -442,8 +456,9 @@ def test_a_block_with_another_employer_or_another_date_is_said(company, start):
 @pytest.mark.parametrize("degree, right, wrong", [
     ("Associate of Applied Science", ["Associate's Degree", "Associates", "AAS", "Associate (AA/AAS)"],
      ["Bachelor's Degree", "Associate of Arts", "Associate degree in progress"]),
-    ("Bachelor of Science", ["Bachelor's Degree", "BS", "B.S.", "Bachelor's (BA/BS)", "BSEE"],
-     ["Bachelor of Arts", "Master of Science", "Some bachelor's coursework"]),
+    # (a BSEE names a field: not this profile's, which says none)
+    ("Bachelor of Science", ["Bachelor's Degree", "BS", "B.S.", "Bachelor's (BA/BS)"],
+     ["Bachelor of Arts", "Master of Science", "Some bachelor's coursework", "BSEE"]),
     ("GED", ["GED", "High School Diploma or GED", "High School"], ["High School Diploma", "Associate's Degree"]),
 ])
 def test_a_degree_the_profile_doesnt_have_is_said(degree, right, wrong):
@@ -1291,6 +1306,34 @@ def test_a_review_page_showing_a_degree_the_profile_lacks_is_said():
     assert "bachelor degree" in said and "associate, high_school" in said
 
 
+def _business_graduate():
+    return prof(education_history=[{"school": "Mesa Community College", "degree": "Bachelor of Science",
+                                    "major": "Business Administration", "start": 2016, "end": 2018}])
+
+
+@pytest.mark.parametrize("kind, more", [("select", {}), ("listbox", {}), ("combobox", {"search": True}),
+                                        ("text", {})])
+def test_a_degree_in_another_field_on_a_page_is_said(kind, more):
+    at = {"section": "Education 1", **more}
+    school = box("School or University", "Mesa Community College", section="Education 1")
+    who = _business_graduate()
+    for right in ("Bachelor of Science in Business Administration", "Bachelor's Degree"):
+        assert looks(school, box("Degree", right, kind, **at), prof=who) == [], right
+    [look] = looks(school, box("Degree", "Bachelor of Science and Nursing", kind, **at), prof=who)
+    assert look.code == "other_answer"
+
+
+def test_a_review_page_showing_a_degree_in_another_field_is_said():
+    page = ("Education 1 School or University Mesa Community College Degree {} From 2016 To 2018")
+    values = rc.profile_values(_business_graduate().data)
+    for right in ("Bachelor of Science", "Bachelor of Science in Business Administration", "Bachelor's Degree GPA 3.5",
+                  "Bachelor of Arts and Sciences"):
+        assert list(rc.page_findings(page.format(right), values)) == [], right
+    for wrong in ("Bachelor of Science and Nursing", "Bachelor of Arts in Education", "BSN"):
+        [said] = rc.page_findings(page.format(wrong), values)
+        assert "another field" in said, wrong
+
+
 def test_one_box_from_and_to_is_read_as_both_ends():
     """"From - To 2015 - 2019" (Panera's and Dutch Bros' Phenom, live, Dec 23 2026) read as a school to 2015."""
     values = rc.profile_values(prof().data)
@@ -1817,3 +1860,327 @@ def test_every_kind_of_look_has_words_for_the_person():
 def test_a_long_label_and_a_long_answer_are_cut_short():
     [look] = looks(box("Which " + "very " * 40 + "long shift?", "Nights " * 40, "select"))
     assert len(look.label) <= rc.SHOWN and len(look.shows) <= rc.SHOWN and look.label.endswith("\u2026")
+
+
+# ----------------------------------------------------------------------------- what a box the desk would tick agrees to
+def _box(label, kind="checkbox", **more):
+    return {"id": "t", "kind": kind, "label": label, "value": True, **more}
+
+
+def test_a_box_agrees_to_what_stands_above_it_where_its_ticked():
+    release = "I release Example Fab from all liability for what it learns about me."
+    box = _box("I agree to the Terms and Conditions")
+    text = f"Terms and Conditions\n{release}\nI agree to the Terms and Conditions\nSubmit"
+    assert rc.box_agrees(text, [box], box) == release
+    # (and where the words above are a privacy notice and the answers' truth alone, nothing)
+    plain = ("We collect your information and share it with our affiliates.\nI certify my answers are true.\n"
+             "I agree to the Terms and Conditions")
+    assert rc.box_agrees(plain, [box], box) == ""
+
+
+def test_a_box_covers_a_sentence_the_page_says_agrees_either_way():
+    box = _box("I consent to the above terms")
+    said = "By submitting your application you agree to receive text messages from Example Fab."
+    assert "text messages" in rc.box_agrees(f"{said}\nI consent to the above terms", [box], box)
+    other = _box("My answers are true")
+    assert rc.box_agrees(f"{said}\nMy answers are true", [other], other) == ""  # (not the box's to answer)
+
+
+def test_a_list_that_agrees_is_read_as_a_ticked_box_is():
+    pick = _box("Acknowledgement", "select", value="I agree to the statements above",
+                options=["I agree to the statements above"])
+    text = "I release Example Fab from all liability.\nAcknowledgement\nI agree to the statements above"
+    assert "from all liability" in rc.box_agrees(text, [pick], pick)
+
+
+def test_the_release_above_a_box_is_found_however_it_is_put():
+    box = _box("I agree")
+    text = "The Company is released from any and all claims.\nMore words.\nI agree"
+    assert "released from any and all claims" in rc.waiver_above(text, box)
+    assert rc.waiver_above("Do you waive your rights?\nI agree", box) == ""
+
+
+# ------------------------------------------------------------------------------- an agreement is the person's each time
+ASM = ("I hereby authorize ASM to contact all previous employers. I also release from liability ASM and its "
+       "representatives for seeking, gathering and using such information to make employment decision.*")
+MICRON = "Terms and Conditions I release and hold the company harmless from any related liability.*"
+LAM = "By proceeding, I would like to be considered for roles at Example Fab and to be contacted as follows:"
+ANY_ROLE = "Recruiters can contact me for ANY open position at Example Fab. I can opt-out any time."
+ONLY_MINE = "Recruiters can contact me for ONLY the roles I apply to."
+
+
+@pytest.mark.parametrize("field, answer", [
+    ({"label": ASM, "kind": "combobox"}, "Yes"),
+    ({"label": MICRON, "kind": "combobox"}, "I consent to the Terms and Conditions *"),
+    ({"label": LAM, "kind": "combobox"}, ANY_ROLE),
+    ({"label": "I agree", "kind": "checkbox", "words_before": "You release Example Fab from all liability."}, "Yes"),
+    ({"label": "Release of liability: I release Example Fab from any and all claims", "kind": "text"}, "Yes"),
+    ({"label": "Have you signed the arbitration agreement?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Is there any interest in joining our Talent Community?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Does a mutual arbitration agreement work for you?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Is there a non-compete you would be willing to sign?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Is there a non-compete you would sign that would restrict you after leaving?", "kind": "radio_group"},
+     "Yes"),
+    ({"label": "Do you accept the J-1 program waiver of liability?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Do you confirm the waiver of claims for visa applicants?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Would you be willing to sign a non-compete agreement?", "kind": "radio_group"}, "Yes"),
+])
+def test_an_answer_that_agrees_to_what_the_desk_never_does_is_named(field, answer):
+    assert rc.agrees_to(field, answer)
+
+
+@pytest.mark.parametrize("field, answer", [
+    ({"label": ASM, "kind": "combobox"}, "No"),
+    ({"label": LAM, "kind": "combobox"}, ONLY_MINE),
+    ({"label": "Do you have a non-compete agreement with your employer?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Have you ever worked for Example Fab or any of its affiliates?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Are you legally authorized to work in the United States?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Campaign Veteran: served in a campaign for which a badge was authorized", "kind": "checkbox"}, True),
+    ({"label": "Years with a marketing campaign", "kind": "text"}, "3"),
+    ({"label": "Are you a party to any non-compete agreement?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Have you signed a non-compete with your current employer?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Are you currently under a non-compete agreement?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Do you presently have a non-compete?", "kind": "text"}, "Yes"),
+    ({"label": "Is there a non-compete agreement that would restrict you from working here?", "kind": "radio_group"},
+     "Yes"),
+    ({"label": "Does a non-compete agreement apply to you?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Are you authorized to work without a J-1 waiver?", "kind": "radio_group"}, "Yes"),
+])
+def test_a_no_a_fact_or_a_plain_answer_agrees_to_nothing(field, answer):
+    assert rc.agrees_to(field, answer) is None
+
+
+@pytest.mark.parametrize("label, value", [(ASM, "Yes"), (LAM, ANY_ROLE)])
+def test_an_agreement_given_from_memory_or_the_profile_is_not_accounted_for(label, value):
+    field = box(label, value, "combobox", id="w")
+    [look] = looks(field, mine={"w": value})
+    assert look.code == "consent" and look.why in ("waiver", "other roles")
+    # the person's own on this job's card or by hand, and what the desk's own rules picked, are accounted for
+    assert looks(field, mine={"w": value}, theirs={"w"}) == []
+    assert looks(field, mine={"w": rc.Put(value, value, ruled=True)}) == []
+
+
+@pytest.mark.parametrize("head", ["MY EXPERIENCEEdit", "MY EXPERIENCE Edit", "MY EXPERIENCE Edit My Experience"])
+def test_a_held_job_with_an_end_is_said_behind_a_sections_edit_button(head):
+    """Panera's review page: the job still held shown with an end date the site read from the resume, unsaid."""
+    text = (f"{head} Job title Technician Company Acme Devices Location Chandler, AZ, From - To 03/2021 - 12/2026 "
+            "Job title Assembler Company Beta Works Location Tempe, AZ, From - To 06/2018 - 02/2021")
+    assert list(rc.page_findings(text, rc.profile_values(prof().data))) == [
+        "the review page shows a job to 12/2026; the profile's are still held"]
+
+
+def test_a_heading_with_more_than_an_edit_after_it_heads_nothing():
+    text = "MY EXPERIENCE Edit this later Job title Technician Company Acme Devices From - To 03/2021 - 12/2026"
+    assert list(rc.page_findings(text, rc.profile_values(prof().data))) == []
+
+
+LINDE = "Linde - Recruitment Privacy Notice / Accuracy of Information"
+
+
+def test_a_question_that_attests_opened_on_no_by_the_site_is_said():
+    field = box(LINDE, "No", "radio_group", options=["Yes", "No"], required=False, id="l")
+    [look] = looks(field)
+    assert look.code == "unagreed" and "was already set to \u201cNo\u201d on the page" in look.said()
+    # the person's own No, or the desk's, is theirs; and a No to a sign-up, or to a plain question, is nothing
+    assert looks(field, theirs={"l"}) == [] and looks(field, mine={"l": "No"}) == []
+    assert looks({**field, "value": "Yes"}) == []
+    assert looks(box("Send me marketing about our privacy policy", "No", "radio_group", required=False)) == []
+    assert looks(box("Have you worked here before?", "No", "radio_group", required=False)) == []
+
+
+INFINEON = ("Profile Information Profile Information {n} {n} total item(s) Tailor your profile with ease - import from "
+            "your resume or input manually. About 0 0 item(s) Experience 1 1 item(s) Skills 3 3 item(s) Review my "
+            "information Additional Personal Information")
+
+
+def test_what_a_site_took_from_the_resume_and_folded_away_unread_is_counted():
+    assert rc.folded_from_resume(INFINEON.format(n=5)) == 5
+    assert rc.folded_from_resume(INFINEON.format(n=0)) == 0
+    assert rc.folded_from_resume("Upload your resume. Review my information before you send.") == 0
+    [look] = [rc.Look("folded", why="5")]
+    assert "read what the site took from your resume" in look.said()
+
+
+def test_only_a_box_to_pick_in_is_said_to_be_asked_each_time():
+    assert rc.yes_agrees({"label": ASM, "kind": "combobox", "options": ["Yes"]})
+    assert not rc.yes_agrees({"label": "Email. We send marketing messages to it.", "kind": "text"})
+
+
+@pytest.mark.parametrize("box, value", [
+    ({"label": "I agree to the Terms of Use", "kind": "checkbox"}, "Yes"),
+    ({"label": "Do you hold a forklift certification?", "kind": "radio_group", "section": "Applicant Certification"},
+     "No"),
+])
+def test_accepting_terms_is_never_from_memory_and_a_no_agrees_to_nothing(box, value):
+    assert (rc.agrees_to(box, value) is not None) is (value == "Yes")
+
+
+@pytest.mark.parametrize("label, section", [
+    ("Do you have a forklift certification?", ""), ("Do you hold an EPA 608 certification?", ""),
+    ("Have you ever been convicted of a felony?", "Applicant Certification"),
+    ("Do you require visa sponsorship?", "Acknowledgement"), ("Are you related to anyone who works here?",
+                                                               "Declaration"),
+])
+def test_a_no_to_a_question_of_fact_is_no_agreement(label, section):
+    field = {"id": "x", "kind": "radio_group", "label": label, "options": ["Yes", "No"], "value": "No",
+             "section": section}
+    assert "unagreed" not in [look.code for look in looks(field)]
+
+
+@pytest.mark.parametrize("degree", ["B.S.N.", "BS Nursing", "Bachelor of Science, Nursing",
+                                    "Bachelor of Science (Nursing)", "Bachelor of Nursing"])
+def test_a_review_page_says_another_field_however_it_is_written(degree):
+    page = f"Education 1 School or University Mesa Community College Degree {degree} From 2016 To 2018"
+    values = rc.profile_values(_business_graduate().data)
+    [said] = rc.page_findings(page, values)
+    assert "another field" in said
+
+
+# What employers' terms say in their own ways, each of which leaves the box that accepts them to the person
+GIVEN_UP = [
+    "I release Example Fab, its officers and agents from any and all liability arising from the investigation "
+    "of my background.",
+    "I hereby release from liability all persons who furnish information about me.",
+    "I release from all liability any person or organization providing such information.",
+    "Applicant releases all former employers and references from any damages that may result from furnishing "
+    "information.",
+    "I hereby release and forever discharge the Company from any damages resulting from the background inquiry.",
+    "I forever discharge Example Fab and its affiliates from any and all claims relating to my application.",
+    "The undersigned discharges all references from any liability for furnishing such information.",
+    "All former employers and references are discharged from any liability in connection with this inquiry.",
+    "I agree not to hold Example Fab or my former employers liable for any information given.",
+    "I will not hold any person, school or former employer liable for providing information about me.",
+    "All persons providing information are released from any liability or damages on account of having furnished it.",
+    "I release my references, former employers, schools and all others who are contacted in connection with "
+    "my application, including without limitation their agents, from any and all liability.",
+    "I release and hold my previous employers and any person giving references free from liability.",
+    "This authorization constitutes a full release of all persons and entities from liability.",
+    "Release of all claims against former employers is a condition of consideration.",
+    "I agree to a general release of liability for reference checks.",
+    "I agree to hold harmless Example Fab and its agents from any claims.",
+    "I shall hold the Company, its parent, its subsidiaries, its affiliated corporations, and their "
+    "respective officers harmless.",
+    "Example Fab shall be held harmless for any injury sustained during a working interview.",
+    "I will indemnify Example Fab against any loss arising from a false statement in this application.",
+    "You are responsible for the indemnification of the Company for losses arising from your use of this site.",
+    "I understand that I am giving up my right to a jury trial.",
+    "The parties give up the right to have any dispute decided in court or by a jury.",
+    "Both the applicant and Example Fab forgo a trial by judge or jury.",
+    "You and the Company relinquish the right to a trial before a jury.",
+    "No party will have the right to a jury in any proceeding relating to employment.",
+    "You will not have the right to have your case heard by a judge or jury.",
+    "I waive my right to a trial by jury in any action related to my employment.",
+    "To the extent permitted by law, the right to a jury is waived.",
+    "I waive any right to receive written notice of the release of employment records under state law.",
+    "I waive my right to notice under the Personnel Records Act.",
+    "By applying I waive any right to inspect the information obtained.",
+    "Waiver of my right to sue is a condition of employment.",
+    "This is a waiver of your legal rights.",
+    "The applicant's waiver of the right to bring a civil action applies to all matters in this application.",
+    "This application contains a waiver of important rights.",
+    "Any claim arising out of your application or employment is subject to binding arbitration.",
+    "I agree to arbitrate all disputes with Example Fab.",
+    "I agree to submit to arbitration any matter arising from my application for employment.",
+    "All employment-related matters will be resolved exclusively through arbitration.",
+    "I agree that arbitration is the exclusive remedy for any matter relating to my application.",
+    "Arbitration is the sole and exclusive forum for resolving any legal action between the applicant and the "
+    "Company.",
+    "Employees of Example Fab are required to sign an arbitration agreement as a condition of employment.",
+    "As a condition of employment, all new hires must sign an arbitration agreement.",
+    "I agree to be bound by the Example Fab Arbitration Program.",
+    "I have read and agree to the Mutual Arbitration Agreement.",
+    "I agree to the terms of the Company's Arbitration Agreement.",
+    "I understand that Example Fab has an arbitration policy that applies to applicants.",
+    "By applying you accept the Arbitration Agreement located on our careers page.",
+    "Such matters shall be finally determined by an arbitrator selected under the rules of the American "
+    "Arbitration Association.",
+    "An arbitrator, and not a judge, will decide any legal action you bring against us.",
+    "An arbitrator will decide all disputes.",
+    "Any controversy shall be settled by arbitration administered by the American Arbitration Association.",
+    "Arbitration will apply to all claims, including claims of discrimination, harassment and wages.",
+    "Arbitration shall be used to resolve any dispute between the Company and its employees.",
+    "Employment disputes are resolved through the Example Fab Dispute Resolution Program, which ends in arbitration.",
+    "You agree to the Example Fab Dispute Resolution Agreement.",
+    "Applicants agree to be bound by the Example Fab Dispute Resolution Program.",
+    "By submitting this application you enter into a Mutual Agreement to Resolve Disputes with the Company.",
+    "I agree to resolve through arbitration any and all legal issues relating to my candidacy.",
+    "The Federal Arbitration Act governs this agreement.",
+    "This agreement is governed by the Federal Arbitration Act and survives the end of my employment.",
+    "I agree to final and binding arbitration of employment matters.",
+    "I agree that all issues will be decided by neutral arbitration rather than in court.",
+    "Claims may be brought only in an individual capacity and not as a plaintiff or class member in any class "
+    "or collective proceeding.",
+    "You may not bring claims on a class or collective basis, and no class actions are permitted.",
+    "I will not participate in a class action against the Company.",
+    "No collective actions may be brought against Example Fab.",
+    "Class or collective actions are not allowed under this agreement.",
+    "Proceedings on a class-wide basis are not permitted.",
+    "There will be no right for any matter to be heard as a collective action.",
+    "I agree that any lawsuit relating to my application must be filed no more than six (6) months after the "
+    "date of the action.",
+    "Any claim or lawsuit must be filed within six months of the event, and I waive any statute of "
+    "limitations to the contrary.",
+    "Any action against Example Fab must be commenced within 180 days of the event giving rise to it.",
+    "I agree to a shorter statute of limitations of six months for any legal action against the Company.",
+    "Any suit arising from this application must be brought within one year or be barred.",
+    "Any statute of limitations that is longer than six months does not apply to me.",
+    "Employment with Example Fab is at will and may be terminated at any time, with or without cause.",
+    "If hired, my employment is at-will.",
+    "I understand that I will be an at-will employee.",
+    "My employment may be terminated by me or the Company at any time, with or without cause or notice.",
+    "I understand that either party may terminate the employment relationship at any time for any reason.",
+    "The Company may end my employment at any time for any reason.",
+    "If hired, I may resign or be discharged at any time, with or without cause.",
+    "I understand the at-will nature of the relationship.",
+    "I agree to conform to the terms and conditions of employment as changed by the Company.",
+    "I agree not to compete with Example Fab for one year after I leave.",
+    "I agree to sign a non-compete agreement if hired.",
+    "As a condition of hire you will be bound by a non-competition and non-solicitation covenant.",
+    "I agree to be bound by restrictive covenants during and after employment.",
+    "I will not solicit the Company's customers for two years after my employment ends.",
+]
+# The same words where they are the work's or the pay's, in a posting above the form
+OF_THE_WORK = [
+    "Physicians on a J-1 visa waiver are welcome to apply for this job.",
+    "You will represent the company in arbitration and mediation of labor matters",
+    "Medical plan with a tuition waiver for employees and their dependents",
+    "This position is at-will.",
+    "Experience with grievances, mediation and arbitration is preferred.",
+    "Prepares cases for arbitration hearings and works with outside counsel.",
+    "Knowledge of the rules of the American Arbitration Association is a plus.",
+    "Assists attorneys with arbitrations, trials and depositions.",
+    "Supports outside counsel in arbitration, litigation and regulatory matters.",
+    "Paid time off, jury duty leave and bereavement leave.",
+    "Benefits include paid holidays, jury duty pay and tuition waivers.",
+    "Application fee waivers are available on request.",
+    "Processes fee waivers and refunds for students.",
+    "Collects lien waivers from subcontractors before each payment.",
+    "Ensures participants sign waivers before using the equipment.",
+    "This is an at-will position.",
+    "The role is an at-will, full-time opportunity.",
+    "Serves as the arbitrator of scheduling conflicts between teams.",
+    "Medicaid waiver program experience is required.",
+    "Requests for a waiver of the vaccination requirement go to HR.",
+    "Supports HCBS waiver services for adults with disabilities.",
+    "Releases product from quarantine after inspection.",
+    "Terms and conditions of employment are set by the collective bargaining agreement.",
+    "Applicants must hold a valid license; no waivers will be granted.",
+]
+
+
+def _terms_box(above: str, *windows: str) -> str:
+    name = {"id": "n", "kind": "text", "label": "Full name", "value": ""}
+    box = {"id": "t", "kind": "checkbox", "label": "I agree to the Terms and Conditions", "value": False}
+    return rc.box_agrees(f"{above}\nFull name\nI agree to the Terms and Conditions", [name, box], box,
+                         [Unopened(w) for w in windows])
+
+
+@pytest.mark.parametrize("clause", GIVEN_UP)
+def test_a_right_given_up_is_held_however_its_put(clause):
+    assert _terms_box(clause), "past a box to type in"
+    assert _terms_box("Apply here", clause), "in a window not opened yet"
+
+
+@pytest.mark.parametrize("line", OF_THE_WORK)
+def test_the_works_own_words_are_no_right_given_up(line):
+    assert _terms_box(line) == ""

@@ -16,7 +16,23 @@ const DETAILS = ['Your details', text('fn', 'First Name') + text('ln', 'Last Nam
 const LOCKER = text('locker', 'Which locker room do you want?');
 const about = (years) => ['About this job', text(`y${years}`, 'Years of welding there', years)
   + text(`s${years}`, 'Which shift did you work there?', years && 'Days')];
+// (choices in a table of their own, in the cell beside their question's; nothing but its star says it must be answered)
+const picks = (name, words) => `<table><tr><td>${words}</td><td><div><table>` + ['Yes', 'No'].map((said, i) =>
+  `<tr><td><input type="radio" name="${name}" id="${name}${i}" value="${i}"></td><td>${said}</td></tr>`).join('') + '</table></div></td></tr></table>';
+// (a resume box the site draws its own words in the place of, once a file is in: "keptout" the box that's there again
+// once the person deletes it)
+const FILE = '<label for="cv">Resume *</label><input type="file" id="cv" required><div id="files"></div>';
+const KEPT = '<p><a href="#cv">Sam Rivera\u2019s Resume (pdf)</a></p><p>Last Updated: 10/12/2026</p>';
+const slot = (inner) => DETAILS[1] + `<div id="slot">${inner}</div>`;
 const PLANS = {
+  reopened: [['Your details', slot(localStorage.getItem('has') ? KEPT : FILE)], ['Your work', LOCKER]],
+  deleted: [['Your details', slot(KEPT + '<button type="button" id="del">Delete</button>') + LOCKER]],
+  covers: [['Your details', DETAILS[1] + `<fieldset><legend>Resume and cover letter</legend>${KEPT}`
+    + '<label for="cl">Cover letter</label><input type="file" id="cl"></fieldset>']],
+  unread: [['Your details', DETAILS[1] + picks('q1', '<img alt="" width="90" height="20">') + LOCKER]],
+  cells: [['Your details', DETAILS[1] + picks('q1', '<font color="red">*</font> Are you able to climb a ladder?:')]],
+  nameless: [['Your details', DETAILS[1] + picks('q1', '<img alt="" width="90" height="20">')]],
+  keeps: [['Your details', DETAILS[1] + KEPT]],
   jobs: [DETAILS, about('12'), about('')],
   between: [DETAILS, about('12'), ['Job 1 of 2 is saved', '<p>You can go on to the next one.</p>'], about('')],
   explains: [['Your details', DETAILS[1] + text('x1', 'If yes, please explain', 'Taken off the line at Example Corp')],
@@ -93,7 +109,10 @@ function show(n) {
   }
   if (at('host')) at('host').attachShadow({ mode: 'open' }).innerHTML = `<p>${WAIVES}</p>`;
   if (at('fold')) at('locker').addEventListener('change', () => { at('fold').style.display = 'none'; });
-  if (at('cv')) at('cv').addEventListener('change', () => {
+  const drawn = () => { localStorage.setItem('has', '1'); at('slot').innerHTML = KEPT; };
+  if (at('del')) at('del').onclick = () => { at('slot').innerHTML = FILE; at('cv').addEventListener('change', drawn); };
+  if (at('slot') && at('cv')) at('cv').addEventListener('change', drawn);
+  else if (at('cv')) at('cv').addEventListener('change', () => {
     const other = q.get('lists');
     at('files').innerHTML = (other ? `<p>Resume: ${other}</p>` : '<p>resume.pdf</p>') + '<button type="button">Remove</button>';
   });

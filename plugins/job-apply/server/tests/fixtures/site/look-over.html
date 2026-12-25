@@ -65,6 +65,8 @@
       + (has('many') ? [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => box(`kept${n}`, `Kept question ${n} *`, 'required value="12"')).join('') : '')
       + (has('signup') ? '<label for="news">Would you like to receive emails about future job openings? *</label><select id="news" '
         + 'required><option value="">Select...</option><option>Yes</option><option>No</option></select><br>' : '')
+      + (has('waiver') ? '<label for="wv">I release Example Fab and its representatives from any and all liability for checking my application. *</label><select id="wv" required '
+        + 'onchange="if(' + has('grows') + ' && this.value) document.getElementById(\'more\').innerHTML=\'<h3>Release accepted</h3>\'"><option value="">Select...</option><option>Yes</option><option>No</option></select><div id="more"></div>' : '')
       + (has('ask') ? box('locker', 'Which locker room do you want? *', 'required') : '')
       + (has('texts') ? '<input type="checkbox" id="sms" checked><label for="sms">I agree to receive text messages about '
         + 'future openings</label><br>' : '')
