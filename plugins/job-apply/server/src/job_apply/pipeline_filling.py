@@ -5,6 +5,7 @@ for it."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
@@ -276,8 +277,9 @@ class FillingMixin:
         a resume box since the desk last read it (Browser.their_files), and the desk's own never goes in over it."""
         if run.hands_on or run.in_their_hands:
             run.cards_theirs.extend(_card_key(c) for c in await self.srv.browser.job_cards())
-            data, _ = await self.srv.browser.peek(run.page)
-            self.srv.browser.their_files(run.page, data["fields"])
+            with contextlib.suppress(Exception):  # (a tab mid-way through loading: nothing of theirs is told there)
+                data, _ = await self.srv.browser.peek(run.page)
+                self.srv.browser.their_files(run.page, data["fields"])
 
     async def _end_held_jobs(self, run: Run, data: dict[str, Any]) -> bool:
         """A job the person still holds, ended by the site's reading of the resume (UKG Pro makes a card of each job,

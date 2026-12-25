@@ -3025,10 +3025,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         go, once it's known whether they were at its job cards (Run.cards_by_hand). Never raises."""
         if run.page is not None:
             with contextlib.suppress(Exception):
-                if run.cards_open and self.srv.browser.marked(run.page):
-                    run.cards_by_hand = await self.srv.browser.at_job_cards(run.page) or run.cards_by_hand
-                    run.cards_open = False
-                await asyncio.shield(self.srv.browser.unmark(run.page))
+                try:
+                    if run.cards_open and self.srv.browser.marked(run.page):
+                        run.cards_by_hand = await self.srv.browser.at_job_cards(run.page) or run.cards_by_hand
+                        run.cards_open = False
+                finally:
+                    await asyncio.shield(self.srv.browser.unmark(run.page))
 
     def _let_go_mark(self, run: Run | None) -> None:
         """_drop_mark from code that can't wait (a job removed, or marked as sent): begun on the desk's loop, if one
