@@ -2936,6 +2936,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return
         if not await browser.mark_touches(tab):  # (in a world of the desk's own, out of the page's reach)
             return
+        browser.files_listed(tab, data.get("fields") or [])
         shown = {str(f.get("id")): f.get("value") for f in data.get("fields") or [] if isinstance(f, dict)}
         asks = {str(f.get("id")): _asks(f) for f in data.get("fields") or [] if isinstance(f, dict)}
         run.left_page = {"boxes": {place: shown.get(fid) for fid, place in _places_of(run, data).items()},
@@ -2975,7 +2976,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
         if any(f.get("kind") == "password" for f in fields) or browser.acts(tab) != left["acts"]:
             return
-        browser.their_files(tab, fields)  # (a resume they added under its heading is that box's value now)
+        await browser.their_files(tab, fields)  # (a resume they added under its heading is that box's value now)
         places = _places_of(run, data)
         for f in fields:
             place = places.get(str(f.get("id")), "")

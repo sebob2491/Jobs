@@ -34,6 +34,7 @@ SAID = {
     "applying_agrees": "the page says applying agrees to more: {why}",
     "entry": "{label} shows {shows}, which isn't in your profile",
     "resume": "{label} holds {shows}, a file the site kept from before",
+    "which_file": "the page doesn't say which file is in {label}",
     "unnamed": "a question with choices was left empty, and the desk couldn't read what it asks",
     "no_resume": "it asks for a resume, and none went in",
     "no_name": "your name isn't on any page of it the desk saw, so it may not be the application",
@@ -539,6 +540,9 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
             yield fid, Look("consent", label, chose, why=kind, section=where)
             continue
         if agreed_only:
+            continue
+        if f.get("which_file"):  # (a file went in there, and the page doesn't name it: browser_uploads._file_in)
+            yield fid, Look("which_file", label or "Resume", section=where)
             continue
         if f.get("kind") == "file":
             named = f"{label} {clean_label(section)}"

@@ -11,9 +11,13 @@ from typing import TYPE_CHECKING, Any
 
 from playwright.async_api import Error as PlaywrightError, Frame, Locator, Page, TimeoutError as PlaywrightTimeout
 
-from .formjs import (KEPT_DELETE_JS, KEPT_ROWS_JS, KEPT_STATE_JS, UNKEPT_DELETE_JS, UNKEPT_FORGET_JS,
+from .formjs import (FILED_JS, KEPT_DELETE_JS, KEPT_ROWS_JS, KEPT_STATE_JS, UNKEPT_DELETE_JS, UNKEPT_FORGET_JS,
                      UNKEPT_PRESSED_SHOWN_JS, UNKEPT_SHOWN_JS, UPLOAD_NOT_KEPT_JS, UPLOAD_STATE_JS)
 from .review_check import _is_own
+
+
+class NotShown(ValueError):
+    """A file went into a site's own upload, and the page didn't then show it by its name."""
 
 
 class UploadsMixin:
@@ -25,6 +29,7 @@ class UploadsMixin:
 
         _files_in: dict[Page, list[str]]
         _files_listed: dict[Page, set[str]]
+        _touch_marks: dict[Page, tuple[Any, str, dict[str, int]]]
 
         async def page(self) -> Page: ...
 
@@ -39,22 +44,62 @@ class UploadsMixin:
         """The value of a resume box read from its heading (formjs's `listed`: the files named under it): the last file
         the desk put in through it in this tab, or the person added there (their_files), where it's still listed. Any
         other name there may be a line on how to name the file, or one the site kept from an earlier visit: the box is
-        empty, and the desk's own goes in."""
+        empty, and the desk's own goes in, once. With a file `given` through it already and neither listed (the site
+        says it in other words, or shows another file since), the box holds one the desk can't name (`which_file`):
+        nothing goes in over it, and it's the person's to look at before Submit for me sends it."""
         for f in fields:
-            if f.get("listed"):
+            if "listed" in f:
                 f["value"] = next((shown for name in reversed(self._files_in.get(tab, []))
                                    for shown in f["listed"] if _is_own(shown, {name}, ())), "")
+                if not f["value"] and f.get("given"):
+                    f["value"], f["which_file"] = "uploaded", True
 
-    def their_files(self, tab: Page, fields: list[dict[str, Any]]) -> None:
+    def files_listed(self, tab: Page, fields: list[dict[str, Any]]) -> None:
+        """The files a page lists in its resume boxes now, for their_files to tell what's new there later."""
+        if boxes := [f for f in fields if "listed" in f]:
+            self._files_listed[tab] = {n for f in boxes for n in f["listed"]}
+
+    async def _mark_given(self, tab: Page, field: dict[str, Any]) -> None:
+        """A file went in through this resume box: said on the page's window, so it holds when the site draws the box
+        again, and is gone when the page is loaded again."""
+        with contextlib.suppress(KeyError, PlaywrightError):  # (its frame gone meanwhile)
+            await self._frame_for(tab, field["id"]).evaluate(
+                "(k) => { window.__jaFilesGiven = {...(window.__jaFilesGiven || {}), [k]: true}; }", field["label"])
+
+    async def their_files(self, tab: Page, fields: list[dict[str, Any]]) -> None:
         """At the person's Carry on, with a page they may have worked in since the desk last read it (`fields`, as peek
-        reads them): a file listed in a resume box the desk had read in this tab, that wasn't there then, is one they
-        added: theirs, and the box's value from here on."""
+        reads them): a file listed in a resume box that wasn't there at the stop is one they added, and the box's value
+        from here on, where they were heard at that box's own button (mark_touches). Where they weren't, it may be one
+        the site kept from an earlier visit and listed late: it's left where it is, never taken for theirs. Either way,
+        and where they were heard choosing a file there that the page doesn't name, the desk's own never goes in."""
         if (had := self._files_listed.get(tab)) is None:
             return
-        new = [n for f in fields for n in f.get("listed") or [] if n not in had]
-        self._files_in[tab] = [*self._files_in.get(tab, []), *new]
-        had.update(new)
+        pressed, filed = await self._files_heard(tab)
+        for f in fields:
+            if "listed" not in f:
+                continue
+            new = {n for n in f["listed"] if n not in had}
+            if f["label"] in pressed and len(new) == 1:
+                self._files_in.setdefault(tab, []).extend(new)
+            if new or f["label"] in pressed and filed:
+                await self._mark_given(tab, f)
+                f["given"] = True
+        self.files_listed(tab, fields)
         self._file_in(tab, fields)
+
+    async def _files_heard(self, tab: Page) -> tuple[set[str], bool]:
+        """The headings of the resume boxes whose button the person pressed since mark_touches, and whether they chose
+        a file in any file box; none where the tab wasn't listened to, or its page is gone."""
+        pressed, filed = set[str](), False
+        if (mark := self._touch_marks.get(tab)) is not None:
+            for context in mark[2].values():
+                with contextlib.suppress(Exception):
+                    got = await browser._bounded(mark[0].send("Runtime.evaluate", {
+                        "expression": FILED_JS, "contextId": context, "returnByValue": True}), browser.TOUCH_WAIT)
+                    said = (got.get("result") or {}).get("value") or {}
+                    pressed |= {str(k) for k in said.get("menus") or []}
+                    filed = filed or said.get("filed") is True
+        return pressed, filed
 
     async def upload_not_kept(self) -> str | None:
         """The name of a file the page shows as uploaded though its own upload fields stayed empty (EMD's Phenom,
@@ -289,7 +334,7 @@ class UploadsMixin:
                 if await button.evaluate(shown, path.name, timeout=2000):
                     return f"uploaded {path.name}"
             await page.wait_for_timeout(500)
-        raise ValueError(f"the page didn't show {path.name} after its upload; check it in the desk's browser window")
+        raise NotShown(f"the page didn't show {path.name} after its upload; check it in the desk's browser window")
 
 
 # browser.py's own names (its waits, page scripts, helpers and exceptions) are read from it as browser.<name> when a

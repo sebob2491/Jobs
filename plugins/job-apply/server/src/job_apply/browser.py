@@ -41,7 +41,7 @@ from .browser_blocks import BlocksMixin
 from .browser_dates import DatesMixin
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin
-from .browser_uploads import UploadsMixin
+from .browser_uploads import NotShown, UploadsMixin
 from .formjs import (ACTED_JS, ALL_WORDS_JS, CARDS_TOUCHED_JS, STILL_THERE_JS,
                      CHALLENGE_JS, CHOICE_ON_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
                      LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, QUIET_JS, STEPS_BAR_JS, TOUCH_MARK_JS,
@@ -783,8 +783,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         # how many times the desk's or Claude's tools took each tab to act in or read (page()): a box changed in a tab
         # while this count moved may be theirs, never taken for the person's (pipeline.Applier.corrections)
         self._acts: dict[Page, int] = {}
-        # the files put in through a resume box read from its heading, in each tab, and every name such a box has listed
-        # as the tools read it (browser_uploads: _file_in, their_files)
+        # the files put in through a resume box read from its heading, in each tab, and the names such a box listed as
+        # it was last read (browser_uploads: _file_in, their_files)
         self._files_in: dict[Page, list[str]] = {}
         self._files_listed: dict[Page, set[str]] = {}
         # the tabs whose boxes the person changes are heard (mark_touches): the DevTools session, the main frame's id
@@ -1059,9 +1059,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             result["frame_headings"][prefix] = list(data.get("headings", []))
             result["frame_urls"][prefix] = frame.url
         self._file_in(page, result["fields"])
-        for f in result["fields"]:
-            if "listed" in f:
-                self._files_listed.setdefault(page, set()).update(f["listed"])
+        self.files_listed(page, result["fields"])
         self._fields = {f["id"]: f for f in result["fields"]}
         self._actions = {a["id"]: a for a in result["actions"]}
         return result
@@ -2057,8 +2055,11 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if "listed" in field:  # (its own value says whether the file is in: the page may name it all the same)
                 if _is_own(str(field.get("value") or ""), {path.name}, ()):
                     return "already uploaded on this page"
-                said = await self._upload_through(page, loc, path)
+                said = f"uploaded {path.name}"
+                with contextlib.suppress(NotShown):  # (it went in, and the page says so in words of its own: _file_in)
+                    said = await self._upload_through(page, loc, path)
                 self._files_in.setdefault(page, []).append(path.name)
+                await self._mark_given(page, field)
                 return said
             # Once a page: UKG Pro (Nikon's, live run 13) empties its upload box once it has the file, so it read as
             # never uploaded, and each upload set its resume reading going again, which emptied Address 1 and Zip

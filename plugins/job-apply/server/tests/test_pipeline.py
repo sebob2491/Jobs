@@ -693,7 +693,71 @@ def test_a_resume_the_person_added_under_the_heading_themselves_stays(srv, monke
     r, (names, cover, _) = _jobvite_run(srv, monkeypatch, query, then=then, submit=submit)
     sent = submit and heard
     assert (r.status, names, cover) == ("submitted" if sent else "ready", mine.name, 0), (r.code, r.reason, r.log)
-    assert bool(r.look_at) != heard and all(mine.name in look for look in r.look_at), r.look_at
+    assert (not r.look_at) == heard == (not any(mine.name in look for look in r.look_at)), r.look_at
+
+
+@pytest.mark.parametrize("query, name, submit, status", [
+    ("?ask&keeps", "for-this-dock.odt", True, "submitted"), ("?ask&keeps", "for-this-dock.pages", False, "ready"),
+    ("?ask&kept&keeps", "taylor-old-cv-2019.pdf", True, "submitted"),
+    ("?ask&keeps&says=* uploaded", "for-this-dock.pdf", True, "submitted"),
+    ("?ask&keeps&says=1 file attached", "for-this-dock.pdf", True, "ready"),
+    ("?ask&keeps&says=", "for-this-dock.pdf", False, "ready")])
+def test_a_resume_the_person_added_is_never_overwritten_however_the_page_names_it(srv, monkeypatch, tmp_path, query,
+                                                                                  name, submit, status):
+    """A file of a kind the reader didn't know, one named as another listed there at first, or one the page names in
+    words of its own, wasn't told as theirs: the desk put its own in over it, and Submit for me sent that (the
+    package's third check). Where the page doesn't say whose file it holds, it's left for their Submit."""
+    mine = tmp_path / name
+    mine.write_bytes(b"theirs")
+
+    async def then(applier, r):
+        await listening(r)
+        await r.page.click("#resume")
+        await r.page.set_input_files("#file-0", str(mine))
+        await applier.hear(r.job_id)
+        r.once[question_key(r.questions[0]["label"])] = "The north one"
+        given.append(await r.page.evaluate("() => given"))
+        applier.resume(r.job_id)
+        await until(lambda: r.status in ("ready", "submitted", "needs_you") and not r.questions, about=state(r))
+        given.append(await r.page.evaluate("() => given"))
+
+    given = []
+    r, _ = _jobvite_run(srv, monkeypatch, query, then=then, submit=submit)
+    assert given == [["resume.pdf", name]] * 2, r.log
+    assert r.status == status, (r.code, r.reason, r.look_at, r.log)
+    untold = "* uploaded" not in query and "says" in query
+    assert r.look_at == (["the page doesn't say which file is in \u201cAdd Resume\u201d"] if untold else []), r.look_at
+
+
+def test_an_old_resume_listed_after_the_stop_is_never_taken_for_the_persons(srv, monkeypatch):
+    """The site lists a file it kept from an earlier visit once the desk has stopped, and the person only answers the
+    question in the desk's window: it was taken for one they had added, and Submit for me sent the application with
+    nothing to look at (the package's third check)."""
+    async def then(applier, r):
+        await listening(r)
+        await r.page.evaluate("() => window.dispatchEvent(new Event('late'))")
+        await r.page.click("#dock")
+        await r.page.keyboard.type("The north one")
+        await applier.hear(r.job_id)
+        applier.resume(r.job_id)
+
+    r, (names, _, _) = _jobvite_run(srv, monkeypatch, "?ask&keeps", then=then, submit=True)
+    assert (r.status, names) == ("ready", "resume.pdftaylor-old-cv-2019.pdf"), (r.code, r.reason, r.log)
+    assert len(r.look_at) == 1 and "taylor-old-cv-2019.pdf" in r.look_at[0], r.look_at
+
+
+@pytest.mark.parametrize("says, submit, status", [
+    ("1 file attached", True, "ready"), ("Application_83A1.pdf", False, "ready"), ("", True, "ready"),
+    ("RESUME.PDF", True, "submitted"), ("* uploaded", True, "submitted")])
+def test_a_resume_that_went_in_never_stops_the_job_for_the_pages_words_for_it(srv, monkeypatch, says, submit, status):
+    """The button stays and the page shows the file in other words: the box read as empty for good, asked on the card
+    as a question no card can answer (the package's third check). It's filled; one the page doesn't name is a thing to
+    look at, never sent by Submit for me."""
+    monkeypatch.setattr(browser_module, "UPLOAD_SHOWN_WAIT", 1)
+    r, _ = _jobvite_run(srv, monkeypatch, f"?keeps&says={says}", submit=submit)
+    assert (r.status, r.questions) == (status, []), (r.code, r.reason, r.look_at, r.log)
+    untold = "the page doesn't say which file is in \u201cAdd Resume\u201d" in r.look_at
+    assert untold == (status == "ready"), r.look_at
 
 
 def test_an_optional_resume_heading_is_left_as_it_was(srv, monkeypatch):

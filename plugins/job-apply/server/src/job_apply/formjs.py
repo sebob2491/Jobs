@@ -903,10 +903,12 @@ EXTRACT_JS = r"""
   // for the document itself, never a question that mentions one ("May we share your resume?"), never a button already
   // read as a box nor a dropdown's. A site may keep its button after an upload, so the files named under the heading
   // are `listed`: which of them is this box's (never a line on how to name it, nor a file kept from an earlier visit)
-  // is the browser's to say (browser_uploads: _file_in). A button offering "another" one, with none named there, has
-  // its file already
+  // is the browser's to say (browser_uploads: _file_in). `given`: a file was put in through this box since the page was
+  // loaded, by the desk or the person, whatever the page says of it (window.__jaFilesGiven: _mark_given). A button
+  // offering "another" one, with none named there, has its file already
   const RESUME_ASKED = /^(?:(?:add|attach|upload|select|choose)\s+)?(?:(?:a|an|your|my)\s+)?(?:resume|cv)(?:\s*(?:\/|or)\s*(?:resume|cv))?$/i;
-  const FILE_NAMED = /^[^\n:]{0,150}[^\s.,(\/]\.(?:pdf|docx?|rtf|txt)(?:\s*\([^)]*\))?$/i;
+  const FILE_NAMED = /^[^\n:]{0,150}[^\s.,(\/]\.(?:pdf|docx?|rtf|odt|pages|txt)(?:\s*\([^)]*\))?$/i;
+  const SAYS_UPLOADED = /\s+(?:(?:was |is |successfully )*(?:uploaded|attached)(?: successfully)?)[.!]?$/i;
   const listedFiles = (heading, button) => {
     const files = [];
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
@@ -914,7 +916,7 @@ EXTRACT_JS = r"""
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       if (heading.contains(n)) continue;
       if (n.nodeType === Node.TEXT_NODE) {
-        const said = clean(n.textContent);
+        const said = clean(n.textContent).replace(SAYS_UPLOADED, '');  // ("resume.pdf uploaded")
         if (n.parentElement.getClientRects().length > 0 && FILE_NAMED.test(said)) files.push(said);
         continue;
       }
@@ -939,7 +941,8 @@ EXTRACT_JS = r"""
     const heading = byId((b.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)[0]);
     const listed = heading ? listedFiles(heading, b) : [];
     if (/\banother\b/i.test(txt(b)) && !listed.length) continue;
-    const f = { id: idOf(b), kind: 'file', label: said, value: '', listed, opens_dialog: true, required: true };
+    const f = { id: idOf(b), kind: 'file', label: said, value: '', listed,
+                given: !!(window.__jaFilesGiven || {})[said], opens_dialog: true, required: true };
     fields.push(f);
     fieldEls.set(f, b);
   }
@@ -2553,6 +2556,9 @@ TOUCH_MARK_JS = """(() => {
   let last = null;  // (the last trusted key or press: its target as sent, and when)
   let acted = false;  // (whether there was one at all, anywhere on the page)
   let cards = false;  // (whether one was in a saved job card or its editor: UKG Pro's, browser_blocks)
+  const menus = new Set();  // (the headings of the buttons pressed that open a menu under one: a resume's, formjs)
+  let filed = false;  // (whether a file was chosen in any file box)
+  const words = (el) => (el ? (el.innerText || el.textContent || '') : '').replace(/\\s+/g, ' ').trim();
   const said = (box) => {
     const v = (box.type === 'radio' || box.type === 'checkbox') ? String(!!box.checked) : String(box.value || '');
     let h = 2166136261;
@@ -2566,6 +2572,11 @@ TOUCH_MARK_JS = """(() => {
         acted = true;
         cards = cards || !!e.target.closest(
           'li[data-automation="panel-list-item"], [data-automation="work-experience-item"]');
+        const menu = e.target.closest('[aria-haspopup][aria-labelledby]');
+        if (menu && (e.type !== 'keydown' || e.key === 'Enter' || e.key === ' ')) {
+          menus.add(menu.getAttribute('aria-labelledby').split(/\\s+/).filter((i) => i && i !== menu.id)
+            .map((i) => words(document.getElementById(i))).join(' ').trim());
+        }
       }
     } catch (_) {}
   };
@@ -2587,6 +2598,10 @@ TOUCH_MARK_JS = """(() => {
       }
     } catch (_) {}
   }, true);
+  window.addEventListener('change', (e) => {
+    if (e.isTrusted && e.target instanceof HTMLInputElement && e.target.type === 'file') filed = true;
+  }, true);
+  globalThis.__jaFiled = () => ({menus: Array.from(menus), filed});
   globalThis.__jaActed = () => acted;
   globalThis.__jaCards = () => cards;
   globalThis.__jaRead = () => Array.from(touched).map(([el, h]) => {
@@ -2600,4 +2615,5 @@ TOUCH_MARK_JS = """(() => {
 })()"""
 ACTED_JS = "(typeof globalThis.__jaActed === 'function' ? globalThis.__jaActed() : null)"
 CARDS_TOUCHED_JS = "(typeof globalThis.__jaCards === 'function' ? globalThis.__jaCards() : null)"
+FILED_JS = "(typeof globalThis.__jaFiled === 'function' ? globalThis.__jaFiled() : null)"
 TOUCHED_JS = "(typeof globalThis.__jaRead === 'function' ? globalThis.__jaRead() : null)"

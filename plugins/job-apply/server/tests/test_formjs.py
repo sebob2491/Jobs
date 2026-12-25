@@ -1679,7 +1679,8 @@ def test_a_heading_that_asks_for_the_resume_itself_is_the_resumes_file_box(srv, 
 
 
 @pytest.mark.parametrize("listed", ['<ul><li>Sam_Rivera_Resume.pdf <button type="button">x</button></li></ul>',
-                                    "<span>Sam Rivera Resume.docx</span>",
+                                    "<span>Sam Rivera Resume.docx</span>", "<b>Sam Rivera Resume.odt</b>",
+                                    "<i>Sam Rivera Resume.pages</i>", "<p>Sam_Rivera_Resume.pdf uploaded</p>",
                                     '<button type="button" aria-label="Remove Sam_Rivera_Resume.pdf">x</button>'])
 def test_a_file_the_desk_didnt_put_in_is_listed_and_fills_nothing(srv, tmp_path, listed):
     """A site may keep its button after an upload, with the file named beside it. The name alone doesn't say whose the
