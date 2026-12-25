@@ -1781,3 +1781,59 @@ def test_a_choice_with_a_box_of_its_own_at_the_end_of_the_list_is_still_named(sr
         '</label><input type="text" id="typed" placeholder="Type your own"></li></ul></div></li></ul>'))
     group = next(f for f in got if f["kind"] == "checkbox_group")
     assert (group["label"], group["required"]) == ("Pronouns", False), got
+
+
+def test_a_window_that_only_says_the_page_is_loading_is_said_and_a_dialog_never_is(srv, tmp_path):
+    """ApplicantStack's "Loading, please wait" over the form (SCREEN's, live) while it reads the resume. A dialog with
+    something to press, or that says anything more, is the person's, never a loading window."""
+    page = tmp_path / "form.html"
+
+    def said(window: str) -> bool:
+        page.write_text(f"<!doctype html><html><body><label for=\"a\">First Name</label><input id=\"a\">{window}"
+                        "</body></html>", encoding="utf-8")
+        run(srv.browser.goto(page.resolve().as_uri()))
+        return bool(run(srv.browser.inspect(include_dropdown_options=False)).get("loading_window"))
+
+    def window(words: str, more: str = "") -> str:
+        return (f'<div class="modal show" role="dialog" aria-modal="true" style="display: block; position: fixed; '
+                f'top: 0; left: 0; width: 300px; height: 200px"><h3>{words}</h3>{more}</div>')
+
+    for words in ("Loading, please wait", "Loading...", "Processing your resume", "Uploading your file\u2026"):
+        assert said(window(words)), words
+    assert not said(window("Loading, please wait", "<button>Cancel</button>"))
+    assert not said(window("Your application is loading a talent network you may join"))
+    assert not said(window("Do you agree to the terms?"))
+    assert not said(window("Loading, please wait").replace("display: block", "display: none"))
+    assert not said("<p>Loading, please wait</p>")
+
+
+def test_a_star_written_as_html_in_an_aria_label_is_a_star_not_markup(srv, tmp_path):
+    """Linde's salary box, its star an HTML tag inside aria-label: read as optional, left empty and never asked, with
+    the tags shown to the person."""
+    name = 'Please indicate your salary expectation (annual gross salary).<a style="color: #B74743;">*</a>'
+    escaped = name.replace("&", "&amp;").replace('"', "&quot;").replace("<", "&lt;").replace(">", "&gt;")
+    [f] = fields_of(srv, tmp_path, f'<input type="text" aria-label="{escaped}" aria-required="false">')
+    assert (f["required"], f["label"]) == (True, "Please indicate your salary expectation (annual gross salary). *")
+    [g] = fields_of(srv, tmp_path, '<input type="text" aria-label="Hours &lt; 20 a week &gt; why?">')
+    assert g["label"] == "Hours < 20 a week > why?"
+
+
+def test_a_question_that_says_indicate_keeps_its_star_and_a_legends_line_has_none(srv, tmp_path):
+    got = fields_of(srv, tmp_path, '<label for="a">Please indicate your salary expectation.*</label><input id="a">'
+                                   '<label for="b">* indicates a required field</label><input id="b">'
+                                   '<label for="c">An asterisk (*) denotes a mandatory field</label><input id="c">')
+    assert [f["required"] for f in got] == [True, False, False]
+
+
+@pytest.mark.parametrize("style", [
+    "position: fixed; right: 0; bottom: 0; width: 120px; height: 40px",
+    "position: absolute; left: -5000px; top: 0; width: 300px; height: 200px",
+])
+def test_a_window_that_covers_nothing_is_no_loading_window(srv, tmp_path, style):
+    """A chat widget saying "Loading..." in a corner, or one drawn off the screen, was waited out at every look."""
+    page = tmp_path / "form.html"
+    page.write_text(f'<!doctype html><html><body><form><label for="a">First Name</label><input id="a"></form>'
+                    f'<div class="modal" role="dialog" style="{style}">Loading...</div></body></html>',
+                    encoding="utf-8")
+    run(srv.browser.goto(page.resolve().as_uri()))
+    assert not run(srv.browser.inspect(include_dropdown_options=False)).get("loading_window")

@@ -13,15 +13,16 @@ from __future__ import annotations
 import hashlib
 import itertools
 import re
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _employer_key, _entry_slot, _may_be_employer, _partial_study,
-                       _with_context, choose_option, clean_label, degree_key, entry_date, entry_dates, is_empty_value,
-                       is_present, month_and_year, norm, plain_letters, polarity, profile_entries, resolve_field,
-                       said_the_same, same_date, shows_the_profiles, still_held, still_to_come, typed_id, unset_choice)
+from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _degree_words, _employer_key, _entry_slot, _may_be_employer,
+                       _partial_study, _with_context, choose_option, clean_label, degree_key, entry_date, entry_dates,
+                       is_empty_value, is_present, month_and_year, norm, plain_letters, polarity, profile_entries,
+                       resolve_field, said_the_same, same_date, shows_the_profiles, still_held, still_to_come,
+                       typed_id, unset_choice)
 from .config import Profile
 from .never import (BEYOND_CHECK, EMAILS, FUTURE_ROLES, JOB_NEWS, MAIL, PARAGRAPH_WORDS, PRECISE, _never_for_them)
 
@@ -31,6 +32,10 @@ SAID = {
     "changed": "{label} shows {shows}, not the {yours} that went in",
     "no_source": "{label} shows {shows}, which isn't from your profile or an answer you gave the desk",
     "consent": "{label} was already {shows} on the page, not by the desk: it {why}",
+    # (a consent the desk itself put in, said in its own words: never "not by the desk")
+    "given": "{label} was {shows} by the desk, from your profile or a remembered answer: it {why}",
+    "unagreed": "{label} was already set to {shows} on the page, not by you or the desk, and it asks you to "
+                "agree to or confirm something",
     "applying_agrees": "the page says applying agrees to more: {why}",
     "entry": "{label} shows {shows}, which isn't in your profile",
     "resume": "{label} holds {shows}, a file the site kept from before",
@@ -46,6 +51,9 @@ SAID = {
     "changing": "the page kept changing as the desk was about to send it",
     "review_page": "{why}",
     "unread": "the desk couldn't read this page back",
+    "folded": "the site has folded away what it took from your resume ({why} in all), and the desk didn't read it: "
+              "read what the site took from your resume before you send",
+    "loading": "a window saying the page was loading stayed over it, so the site may have changed its answers",
     "unseen": "{why}",
     "profile": "{label} shows {shows}, from before you changed it; your answer is now {yours}",
     "forgotten": "{label} shows {shows}, which you've since taken out of your profile or the desk's remembered answers",
@@ -66,6 +74,7 @@ _IT_DOES = {
     "their data kept": "lets them keep your details",
     "profile shown": "lets employers find your profile",
     BEYOND_CHECK: "agrees to more than the background check",
+    "terms": "accepts terms that are yours to read each time",
 }
 _SIGNS_UP = "signs you up for their messages"
 
@@ -84,6 +93,7 @@ class Look:
     section: str = ""
     page: str = ""
     quiet: bool = False
+    given: bool = False  # a consent that's an answer the desk put in, from the profile or from memory
 
     def said(self, here: str | None = None) -> str:
         """In words for the person, as it was when the desk looked: they may have put it right since. `here`: the page
@@ -92,7 +102,7 @@ class Look:
                                                      ("yours", self.yours)) if v}
         if self.label and self.section and norm(self.section) != norm(self.label):
             quoted["label"] += f" (under \u201c{self.section}\u201d)"
-        said, why = SAID[self.code], self.why
+        said, why = SAID["given" if self.given else self.code], self.why
         if self.code == "consent":
             why = ("agrees to something the desk can't make out" if why == UNSAID else _IT_DOES.get(why, _SIGNS_UP))
             quoted["shows"] = f"set to {quoted['shows']}" if self.shows else "ticked"
@@ -121,6 +131,8 @@ class Put:
     its stead: accounted for whatever it shows."""
     given: Any
     shown: Any
+    ruled: bool = False  # ticked or picked by the desk's own rules (an attestation: settings.accept_notices)
+    own: bool = False  # the person's own answer on this job's card: theirs, whatever the page's headings become
 
 
 def _cut(text: Any) -> str:
@@ -214,6 +226,13 @@ _REFUSED = re.compile(r"\W*(?:please\s+)?(?:i\s+|i['\u2019]d\s+)?(?:(?:would|am|
                       r"(?:no|not|none|never|off|false|neither|do(?:n['\u2019]?t| not)|declin\w*|opt(?:ed)?[- ]?out|"
                       r"unsubscrib\w*|n/?a)\b", re.I)
 _HOW_HEARD = re.compile(r"\b(?:how|where) (?:did|have) you\b|\bsource\b", re.I)
+# What a question says that asks the person to agree or attest: a notice, terms, or that what they gave is true
+# (Linde's "Recruitment Privacy Notice / Accuracy of Information", a Yes / No the site sets to No)
+# (never a bare "certification", "declaration" or "acknowledgement": a forklift certification is a fact)
+_AGREE_OR_ATTEST = re.compile(r"\b(?:privacy (?:notice|policy|statement)|terms (?:of use|and conditions)|"
+                              r"data protection|accuracy of|attest\w*|certify|truthful|"
+                              r"true and (?:accurate|correct|complete)|i acknowledge|acknowledge that|"
+                              r"i (?:accept|agree|confirm))\b", re.I)
 # A box whose label says only that it agrees, or says yes; and words that agree to what stands above them
 _SAYS_ONLY_YES = re.compile(r"\W*(?:yes\b\W*)?(?:i\s+)?(?:(?:have\s+read|understand|acknowledge)(?:\s+(?:and|&))?\s*)*"
                             r"(?:agree|accept|consent|acknowledge)?\W*", re.I)
@@ -260,11 +279,128 @@ def _agreed_to(f: dict[str, Any]) -> str | None:
         return None
     else:  # (by its label alone: a phone's kind, chosen under "by giving your number you agree to texts", is no answer)
         found = _never_for_them(said, only=_SIGN_UPS) or _never_for_them(str(value), only={"texts or calls"})
+        chosen = str(value)
+        if found is None and _ABOUT_ME.search(chosen) and _FOR_OTHER_JOBS.search(chosen) \
+                and not _ONLY_THIS.search(chosen):
+            found = "other roles"
         return _KIND_SAID.get(found, found) if found else None
     if found is None and said and (_SAYS_ONLY_YES.fullmatch(said) or _THE_ABOVE.search(said)):
         above = f"{f.get('words_before') or ''} {around}".strip()
         found = _kind_in(above, _ABOVE) if above or kind != "checkbox" else UNSAID
     return _KIND_SAID.get(found, found) if found else None
+
+
+# A choice that puts the person up for other jobs than this one, in their own words (Lam's "Recruiters can contact me
+# for ANY open position"), and one that keeps to this one ("... for ONLY the roles I apply to")
+_ABOUT_ME = re.compile(r"\b(?:me|my|i)\b", re.I)
+_FOR_OTHER_JOBS = re.compile(r"\b(?:any|all|other|future|similar)\b[^.;]{0,30}\b(?:positions?|roles?|jobs?|openings?|"
+                             r"opportunit\w*)\b", re.I)
+_ONLY_THIS = re.compile(r"\bonly\b", re.I)
+# A question that asks what is so of the person ("Are you currently subject to a non-compete?", "Have you worked for
+# Linde or its affiliates?"): its Yes states a fact and agrees to nothing, unless its words ask that. A veteran's is
+# a fact too, whose words speak of badges "authorized" and "campaigns": only agreeing or consenting in it counts
+_ASKS_A_FACT = re.compile(r"^\W*(?:are you (?:currently |now |presently )?(?:related|subject|bound|a party|"
+                          r"(?:obligated )?under)|have you (?:ever|entered|previously|signed (?:an?|any))|"
+                          r"do you (?:currently |now |presently )?(?:have|hold|work)|did you|were you|"
+                          r"can you (?:read|speak|write|understand))\b", re.I)
+_A_VETERAN = re.compile(r"\bveteran\b", re.I)
+_TICKED = {"true", "ticked"}
+# What a Yes agrees to however the question is put: a sign-up, a legal right given up, the terms of the job, their data
+# kept. The rest of never.py's kinds are words a question of fact or of work has too ("affiliates", "offers"),
+# so a Yes to one of those agrees only where the words also ask for leave, or say they agree
+_AGREED_HOWEVER_PUT = _SIGN_UPS | {"arbitration", "waiver", "at-will", "marketing", "their data kept"}
+_ASKS_LEAVE = re.compile(r"\b(?:may we|can we|(?:would|do) you (?:like|wish)|i (?:would like|wish)|"
+                         r"willing to be considered|contact (?:me|you))\b", re.I)
+
+
+# A question whose own words are a legal right given up or the terms of the job: any answer to it but a no agrees,
+# however it's put ("Confirmed", "I understand", initials)
+_IN_SO_MANY_WORDS = frozenset({"arbitration", "waiver", "at-will"})
+# A box that accepts terms or a notice, or says the answers are true: what it agrees to stands on its page, so it's
+# never answered from memory
+_ACCEPTS = re.compile(r"\bterms (?:and|&) conditions\b|\bterms of (?:use|service)\b|"
+                      r"\b(?:above|these|following|foregoing) terms\b|\bprivacy (?:notice|policy|statement)\b|"
+                      r"\b(?:certify|attest)\b.{0,80}\b(?:true|accurate|correct|complete)\b", re.I)
+# What a sentence said with a question names that makes a Yes to it an agreement
+_SAID_WITH_IT = _SIGN_UPS | {"arbitration", "waiver", "at-will", "marketing"}
+# Questions that look like a consent and ask a preference or a fact: may employers or references be called (nothing
+# released or disclosed), and how to be reached about this application
+_CALL_THEM = re.compile(r"\b(?:may|can) we (?:contact|call)\b|\b(?:contact|call)\w*\b.{0,30}\breferences?\b", re.I)
+_EMPLOYERS = re.compile(r"\bemployers?\b|\breferences?\b", re.I)
+_RECORDS = re.compile(r"releas|disclos|provid|obtain|record", re.I)
+_HOW_REACHED = re.compile(r"\b(?:preferred|best)\b.{0,20}\b(?:contact|way to reach|method)|\bhow (?:would you like|"
+                          r"should we|do you prefer|can we)\b.{0,20}\b(?:contact|reach)|\bbest way to reach\b", re.I)
+
+
+def agrees_to(f: dict[str, Any], answer: Any) -> str | None:
+    """What giving a box this answer would agree to that the desk never agrees to for the person (never.py's kinds, or
+    UNSAID for a tick whose words above it aren't known), or None: for an answer the person gives on a card, which is
+    then that application's alone, and for one remembered, which is never given. A No agrees to nothing, nor does the
+    answer to a question of fact."""
+    kind = f.get("kind") or "text"
+    if answer is None or answer == "" or _REFUSED.match(str(answer)):
+        return None
+    label = clean_label(f.get("label") or "")
+    fact = bool(_ASKS_A_FACT.search(label) and not _AGREEING.search(label))
+    if not fact and (named_so := _never_for_them(label, only=_IN_SO_MANY_WORDS)):
+        if kind != "checkbox" or polarity(answer) is True or str(answer).lower() in _TICKED:
+            return named_so
+    agreeing = polarity(answer) is True or str(answer).lower() in _TICKED or bool(_AGREED.match(str(answer).strip()))
+    if agreeing:  # (by the words said with it on its card, and by what a box that accepts terms stands under)
+        if found := _never_for_them(str(f.get("about") or ""), only=_SAID_WITH_IT):
+            return _KIND_SAID.get(found, found)
+        if kind in _TICKS and _ACCEPTS.search(f"{label} {'' if answer is True else answer}"):
+            return _agreed_to({**f, "value": True if kind == "checkbox" else answer}) or "terms"
+    if kind == "checkbox":
+        if polarity(answer) is not True and str(answer).lower() not in _TICKED:
+            return None
+        answer = True
+    elif kind == "checkbox_group":
+        ticked = answer if isinstance(answer, (list, tuple)) else [str(answer)]
+        if all(_REFUSED.match(str(v)) for v in ticked):
+            return None
+    elif kind not in _TICKS:  # (a box to type in: only an answer that says it agrees)
+        if polarity(answer) is not True and not _AGREED.match(str(answer).strip()):
+            return None
+        kind = "combobox"
+    if fact or _A_VETERAN.search(label) and not re.search(r"\b(?:agree|consent)\w*", label, re.I):
+        return None
+    found = _agreed_to({**f, "kind": kind, "value": answer})
+    if kind == "checkbox" and _SAYS_ONLY_YES.fullmatch(label):
+        return found or UNSAID  # (what it agrees to is each page's own: the card says it's asked every time)
+    if found is None or kind == "checkbox":
+        return found
+    if found == BEYOND_CHECK and _CALL_THEM.search(label) and _EMPLOYERS.search(label) \
+            and not _RECORDS.search(label):
+        return None
+    if found == "texts or calls" and _HOW_REACHED.search(label) and not _AGREEING.search(label):
+        return None
+    if found == "marketing" and kind == "checkbox_group" and not _REACHES.search(f"{label} {answer}"):
+        return None  # (a skill or a department of that name: nothing is sent or received)
+    words = " ".join(str(f.get(k) or "") for k in ("words_before", "around", "section")) + f" {label} {answer}"
+    asked = _AGREEING.search(words) or _ASKS_LEAVE.search(words) or _AGREED.match(str(answer).strip())
+    return found if asked or _never_for_them(words, only=_AGREED_HOWEVER_PUT) else None
+
+
+def yes_agrees(q: dict[str, Any]) -> bool:
+    """Would some answer to this question on a job's card agree to what the desk never agrees to (agrees_to)? The card
+    then says that such an answer is asked each time."""
+    if q.get("kind") not in _TICKS:
+        return False  # (a box to type in, or a file's: nothing there is picked to agree)
+    f = {**q, "words_before": f"{q.get('words_before') or ''} {q.get('about') or ''}".strip()}
+    answers = [True] if q.get("kind") == "checkbox" else q.get("options") or ["Yes"]
+    return any(agrees_to(f, answer) for answer in answers)
+
+
+def _set_to_no_by_the_site(f: dict[str, Any]) -> bool:
+    """Is this a Yes / No that asks the person to agree or attest, showing a No nobody of theirs chose? (Never one
+    about something the desk never agrees to: a No there is the right answer to leave.)"""
+    said = " ".join(str(f.get(k) or "") for k in ("label", "around", "section", "words_before"))
+    label = clean_label(f.get("label") or "")
+    if _ASKS_A_FACT.search(label) and not _AGREEING.search(label):
+        return False
+    return f.get("kind") in _TICKS and f.get("kind") != "checkbox" and norm(f.get("value")) == "no" \
+        and bool(_AGREE_OR_ATTEST.search(said)) and not _never_for_them(said)
 
 
 # The profile's lists a form asks for in rows, a job or a school in each, by what a site that numbers them calls one
@@ -529,11 +665,25 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
         if not agreed_only and _unnamed(f) and fid not in theirs:
             yield fid, Look("unnamed")  # (nothing says whether it's required, so it may be: SCREEN's, live, Dec 24)
             continue
-        if f.get("disabled") or f.get("kind") == "password" or _nothing_in(f) or _accounted(f, mine, theirs):
+        if f.get("disabled") or f.get("kind") == "password" or _nothing_in(f):
             continue
         put = mine.get(fid)
+        if _accounted(f, mine, theirs):
+            # (but an agreement the desk gave from the profile or from memory: never its to give, so never accounted
+            # for. The person's own, on this job's card or by hand, is theirs, and so is what the desk's rules ticked)
+            if fid in theirs or put is None or put.ruled or put.own or (kind := agrees_to(f, value)) in (None, UNSAID):
+                continue
+            yield fid, Look("consent", _label(f),
+                            "" if f.get("kind") == "checkbox" or norm(_words(value)) in _ON else _words(value),
+                            why=kind, section=_cut(clean_label(section)), given=True)
+            continue
         left_so = put is not None and _shows(f, value, put.shown)  # (as the desk left it)
         label, where = _label(f), _cut(clean_label(section))
+        if not left_so and _set_to_no_by_the_site(f) \
+                and shows_the_profiles(placed.get(i, f), prof, job, files,
+                                       {placed[i]["section"]} if i in placed else set()) is not True:
+            yield fid, Look("unagreed", label, _words(value), section=where)
+            continue
         shows = "" if typed_id(f) or str(value).strip() in ("(set)", "(unconfirmed)") else _words(value)
         if not left_so and (kind := _agreed_to(f)) and not (kind == UNSAID and attests(f)):
             chose = "" if f.get("kind") == "checkbox" or norm(shows) in _ON else shows
@@ -822,10 +972,13 @@ _BY_ANSWERING = re.compile(r"\W*by (?:selecting|choosing|checking|ticking|markin
                            r"\b(?:yes|agree|box)\b", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"\u201c(*])")
 WHY_SAID = 200  # characters of a sentence of the page said
+ABOUT_WHOLE = 600  # characters of a sentence said with a question on its card: enough to see what it is
 LIST_LINES = 12  # lines read of a list under a line that ends in a colon
 GO_ON = 2  # paragraphs read as going on from one that agrees by applying, and again after each that does
 LIST_GOES_ON = 12  # and after one that agrees to what follows, or what's below
 GOES_ON = 1500  # characters of a paragraph that a sentence of it which agrees by applying goes on for
+NEAR_ITS_LABEL = 5000  # characters after a box's label within which its own words or choices are looked for
+BELOW_LINES = 6  # lines read below a box that doesn't say its terms are there
 LONG = 1500  # characters of a sentence read as one; a longer one is read around each of its agreeing words
 AROUND = (300, 900)  # characters read before and after such a word
 NEAR = 150  # characters after it whose agreeing words are read with it
@@ -888,15 +1041,19 @@ def _signed(fields: Collection[dict[str, Any]], text: str) -> int:
         label = clean_label(f.get("label") or "") if isinstance(f, dict) else ""
         if not label or f.get("aside") or _nothing_in(f):
             continue
-        at = text.rfind(label[:CUT_MATCHES])
+        at = _box_at(text, f) if label[:CUT_MATCHES] in text else -1
         section, typed = clean_label(f.get("section") or ""), f.get("kind") in ("text", "textarea")
         if typed and (_SIGNATURE.search(f"{label} {section}") or _TO_SIGN.fullmatch(label)):
             return len(text)
         if typed and _ANY_NAME.match(label) and _SIGNED_PART.search(section):
             end = max(end, text.find(label[:CUT_MATCHES], max(text.rfind(section[:CUT_MATCHES]), 0)))
         agrees = _AGREES.search(label) if f.get("kind") == "checkbox" and f.get("value") is True else None
+        chosen = str(f.get("value"))
+        picked = f.get("kind") in _TICKS and f.get("kind") != "checkbox" \
+            and (polarity(chosen) is True or _AGREED.match(chosen.strip())) \
+            and _AGREES.search(f"{label} {chosen}") and _TO_IT.search(f"{label} {chosen}")
         if f.get("kind") == "text" and _FULL_NAME.match(label) and _SIGN_HERE.search(text, 0, max(at, 0)) \
-                or agrees and _TO_IT.search(label, agrees.end()):
+                or agrees and _TO_IT.search(label, agrees.end()) or picked:
             end = max(end, at)
     return end
 
@@ -1017,12 +1174,13 @@ def _says_no(f: dict[str, Any]) -> bool:
     return _nothing_in(f) or str(f.get("value")).lower() == "false" or bool(_REFUSED.match(_text(f.get("value"))))
 
 
-def _agreements(text: str, fields: Collection[dict[str, Any]]) -> Iterator[str]:
-    """The sentences of a page that applying_agrees looks for, in its order."""
+def _agreements(text: str, fields: Collection[dict[str, Any]], signed_to: int = 0) -> Iterator[str]:
+    """The sentences of a page that applying_agrees looks for, in its order. `signed_to`: how far down the page's words
+    something agrees to them, beside what _signed finds (a box the desk would tick: box_agrees)."""
     questions, paragraphs = _questions_words(fields), [(at, lines, " ".join(lines)) for at, lines in _paragraphs(text)]
     drawn_with = [w for w in questions if len(w) >= CUT_MATCHES]  # (a tick's words, on one line with what's beside it)
     its_boxes = [f for f in fields if isinstance(f, dict) and not f.get("aside")]
-    agreed = max([_signed(fields, text), *(at for at, _, words in paragraphs if _THE_ABOVE.search(words)
+    agreed = max([signed_to, _signed(fields, text), *(at for at, _, words in paragraphs if _THE_ABOVE.search(words)
                                            and _BY_DOING.search(words) and _AGREEING.search(words))])
     # (what each sentence says, and whether it's a question's, once for one said over and over)
     read: dict[tuple[str, int], str | None] = {}
@@ -1094,13 +1252,159 @@ def applying_agrees(text: str, fields: Collection[dict[str, Any]] = ()) -> str:
     name over their signature; "" where none does. The first of them, or the first that waives a right. An agreement to
     the site's terms or privacy notice, or that the answers are true, isn't one, nor is a question's own words, which
     its answer agrees to or not. `fields`: the page's boxes."""
+    said = _the_first_that_counts(_agreements(text or "", fields))
+    return said if len(said) <= WHY_SAID else said[:WHY_SAID - 1].rstrip() + "\u2026"
+
+
+def _the_first_that_counts(found: Iterable[str]) -> str:
+    """The first of a page's sentences that agree, or the first that waives a right; "" where there is none."""
     said = ""
-    for found in _agreements(text or "", fields):
-        waives = _never_for_them(found, only=_RIGHTS)
-        said = found if waives else said or found
+    for each in found:
+        waives = _never_for_them(each, only=_RIGHTS)
+        said = each if waives else said or each
         if waives:
             break
-    return said if len(said) <= WHY_SAID else said[:WHY_SAID - 1].rstrip() + "\u2026"
+    return said
+
+
+# A sentence that says the box it stands beside is what agrees ("By checking the box below, you consent ...")
+_BY_THE_BOX = re.compile(r"\b(?:check(?:ing)?|tick(?:ing)?|select(?:ing)?|mark(?:ing)?|click(?:ing)?)\b[^.;]{0,30}"
+                         r"\b(?:box|below)\b|\b(?:box|checkbox) (?:below|above)\b", re.I)
+
+
+def _box_at(text: str, box: dict[str, Any]) -> int:
+    """Where a box stands in the page's words, or their end where its label isn't among them: what stands above it
+    can't then be told apart, so all of them are. A box's label may be its group's heading (a fieldset's legend), with
+    the terms between it and the box, so it stands where the last of its label, its own words and its choices do."""
+    label = clean_label(box.get("label") or "")
+    at = text.rfind(label[:CUT_MATCHES]) if label else -1
+    if at < 0:
+        return len(text)
+    for own in [box.get("own"), *(box.get("options") or [])]:
+        words = clean_label(str(own or ""))[:CUT_MATCHES]
+        found = text.find(words, at + len(label[:CUT_MATCHES])) if len(words) > 2 else -1
+        if at < found < at + NEAR_ITS_LABEL:
+            at = found
+    return at
+
+
+def _boxes_before(text: str, at: int, others: list[dict[str, Any]], kinds: Collection[str] = _TICKS) -> int:
+    """Where the last box above this one stands: the last of the other boxes' labels (of these `kinds`, the ticks and
+    choices unless said), at the start of a line, before `at`; 0 where none does."""
+    found = 0
+    for f in others:
+        label = clean_label(f.get("label") or "")[:CUT_MATCHES]
+        if f.get("kind") in kinds and len(label) > 8 and (i := text.rfind(f"\n{label}", 0, at)) > found:
+            found = i + 1
+    return found
+
+
+def _sentences(words: str) -> Iterator[str]:
+    for line in words.splitlines():
+        yield from (s for s in _SENTENCE.split(" ".join(line.split())) if s)
+
+
+# "No delay in exercising a right will constitute a waiver of it": a site's terms keeping their own rights, not the
+# person giving one up
+_NO_WAIVER = re.compile(r"\b(?:no|not|nor)\b[^.]{0,200}\b(?:constitute|operate as|be (?:deemed|construed)"
+                        r"(?: as| to be)?)\s+(?:a )?waiver\b", re.I)
+# Marketing counts where the person is to receive it: a privacy notice names the employer's own ("campaigns",
+# "advertisements"), which is its practices
+_SENT_TO_THEM = re.compile(r"\breceiv\w*|\bsend\w* (?:\w+ )?(?:you|me)\b|\be-?mail (?:you|me)\b", re.I)
+
+
+def _terms_say(words: str, own: Collection[str]) -> list[str]:
+    """The sentences of a box's terms that never.py reads as a right given up, the terms of the job, a sign-up, texts or
+    calls, or marketing sent to the person, whoever they speak of ("Any claim is subject to binding arbitration").
+    Never a question, one of another box's own words, a heading or a link (no full stop), what is denied, or a waiver
+    of objections or of the site's own rights."""
+    found = []
+    for s in _sentences(words):
+        if not s.rstrip().endswith((".", "!", ";")) or _is_a_questions(s, own):
+            continue
+        plain = _NO_WAIVER.sub(" ", _OF_THE_PLACE.sub(" ", _NOT_AGREEING.sub(" ", s)))
+        kinds = _SAID_WITH_IT if _SENT_TO_THEM.search(plain) else _SAID_WITH_IT - {"marketing"}
+        if _never_for_them(plain, only=kinds):
+            found.append(s)
+    return found
+
+
+def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any], apart: Collection[str] = ()) -> str:
+    """What ticking a box, or picking its agreement, would agree to that the desk never agrees to for the person: a
+    sentence of the page (a waiver first), or "" where none does. The words above the box are read as they would be with
+    it ticked, whatever kind of box it is: a sentence the page only has with the box ticked, or one it has either way
+    that the box's words answer to (they speak of the terms or what is above, or say only that they agree, and the
+    sentence is above the box; or the sentence says that the box is what agrees). A box that answers to the terms is
+    also read for what they say in the employer's voice (_terms_say): above it, between its heading and it, below it
+    where it says so or they come right after, and in the frames, shadow roots and read-only boxes (`apart`), whose
+    words come after the page's own wherever they are drawn."""
+    at = _box_at(text, box)
+    others = [f for f in fields if isinstance(f, dict) and f.get("id") != box.get("id")]
+    ticked = {**box, "kind": "checkbox", "value": True}
+    on = list(_agreements(text, [*others, ticked], signed_to=at))
+    off = set(_agreements(text, [*others, {**ticked, "value": False}]))
+    label = clean_label(box.get("label") or "")
+    chosen = box.get("value") if isinstance(box.get("value"), (str, list)) else ""
+    refers = bool(_TO_IT.search(f"{label} {chosen}") or _SAYS_ONLY_YES.fullmatch(label)
+                  or re.search(r"\bnotice\b|\bprivacy\b", label, re.I) and _AGREES.search(label))
+    before = _boxes_before(text, at, others)
+    takes_all = bool(re.search(r"\b(?:above|foregoing|preceding|terms)\b", label, re.I)
+                     or _SAYS_ONLY_YES.fullmatch(label))
+
+    def its_own(s: str) -> bool:
+        """Not a sentence of the box above it: one that says its own box agrees, or speaks in the person's name, with a
+        box between it and this one."""
+        where = text.find(s[:CUT_MATCHES])
+        return takes_all or not -1 < where < before or not (_BY_THE_BOX.search(s) or _IN_THEIR_NAME.search(s))
+
+    covered = [s for s in on if its_own(s) and (s not in off or refers and -1 < text.find(s[:CUT_MATCHES]) <= at)]
+    # (a sentence that says ticking the box is what agrees: the box's own words needn't answer to it, and the look
+    # reads it as that box's answer to give)
+    # (never another box's own question, "By clicking the 'I agree' button below, you are consenting to Texting")
+    own = [*_questions_words(others), label, *(str(o) for o in box.get("options") or [])]
+    covered += [s for line in text[:at].splitlines() for s in _SENTENCE.split(line.strip())
+                if _BY_THE_BOX.search(s) and _never_for_them(s, only=_AGREEMENT_KINDS | {EMAILS})
+                and not _is_a_questions(s, own) and its_own(s)]
+    if refers:
+        # (below it: where the box says so, or right after it, down to the next box)
+        start = text.find("\n", at) + 1 or len(text)
+        end = min([i for f in others if f.get("kind") in _TICKS
+                   and len(w := clean_label(f.get("label") or "")[:CUT_MATCHES]) > 8
+                   and (i := text.find(f"\n{w}", start - 1)) >= 0] or [len(text)])
+        below = text[start:end]
+        if not re.search(r"\bbelow\b|\bfollowing\b", label, re.I):
+            below = "\n".join(below.splitlines()[:BELOW_LINES])
+        # (from the last box of any kind above: what stands over that one is its own)
+        near = _boxes_before(text, at, others, (*_TICKS, "text", "textarea", "file"))
+        covered += _terms_say(f"{text[near:at]}\n{below}", own)
+        mine = clean_label(label)[:CUT_MATCHES]
+        covered += _terms_say("\n".join(part for part in apart if not mine or mine not in part), own)
+    return _the_first_that_counts(covered)[:ABOUT_WHOLE]
+
+
+def words_above(text: str, box: dict[str, Any], most: int, apart: Collection[str] = ()) -> str:
+    """A page's words down to a box, the `most` characters nearest it first and the rest after: what's kept with an
+    agreement keeps its first words whole and, past them, those around a waiver's (pipeline.Run.keep_agreed)."""
+    above = text[:_box_at(text, box) + CUT_MATCHES]
+    return "\n".join([above[-most:], *apart, above[:-most]])
+
+
+def from_the_box_before(text: str, box: dict[str, Any], others: Collection[dict[str, Any]]) -> str:
+    """A page's words from the last other box above this one: what stands above that one is that box's."""
+    return text[_boxes_before(text, _box_at(text, box), [f for f in others if f.get("id") != box.get("id")]):]
+
+
+def waiver_above(text: str, box: dict[str, Any], others: Collection[dict[str, Any]] = ()) -> str:
+    """The sentence nearest above a box that waives a right (never.py's), however it is put, or "": for the card of a
+    box the desk leaves to the person, so that the person reads it, not only the words just above the box. Never one
+    above another box (`others`): that box's."""
+    at = _box_at(text, box)
+    before = _boxes_before(text, at, [f for f in others if f.get("id") != box.get("id")])
+    for line in reversed(text[before:at].splitlines()):
+        for said in reversed(_SENTENCE.split(line.strip())):
+            if said and not said.endswith("?") and _never_for_them(said, only=_RIGHTS):
+                return said[:ABOUT_WHOLE]
+    return ""
 
 
 # ----------------------------------------------------------------- whose application it is, and the resume it asks for
@@ -1189,6 +1493,18 @@ _KEPT_RESUME = re.compile(r"[\w.' \u2019-]{1,80}['\u2019]s "
                           r"(?:r[e\u00e9]sum[e\u00e9]|cv) \((?:pdf|docx?|rtf|odt|txt)\)", re.I)
 
 
+# A form that counts what the site read from the resume into a part folded away, to be reviewed (Infineon's "Profile
+# Information 5 total item(s) ... import from your resume or input manually ... Review my information", live): a job,
+# a school or skills the desk neither opened nor read
+_FOLDED = re.compile(r"\b(\d{1,3})(?: \d{1,3})? total item(?:\(s\)|s)?\b[^.]{0,100}?"
+                     r"\bfrom your (?:resume|r\u00e9sum\u00e9|cv)\b.{0,700}?\breview my information\b", re.I)
+
+
+def folded_from_resume(text: str) -> int:
+    """How many things a page says it took from the resume into a part folded away unread; 0 for none."""
+    return max((int(m[1]) for m in _FOLDED.finditer(" ".join(text.split()))), default=0)
+
+
 def kept_resume(text: str) -> str:
     """The resume a page says it holds in the site's own words for it, no file's name (SuccessFactors' "Sam Rivera's
     Resume (pdf)", over "Last Updated: 10/12/2026": Amkor's, live, Dec 24 2026), or "" for none."""
@@ -1258,6 +1574,9 @@ _AFTER_SCHOOL = (r"\b(?:Degree|Level of Education|(?:Field|Area) of [Ss]tudy|Maj
 _THEIR_JOBS = (r"(?:(?:My|Professional) Experience|(?:MY|PROFESSIONAL|WORK) EXPERIENCE|"
                r"(?:Work|Job|Employment) History|(?:WORK|JOB|EMPLOYMENT) HISTORY)")
 _TELLS = r" Please (?:provide|enter|include|add|list)\b[^.]{0,90}\."
+# A section's own Edit button after its heading, drawn with or without a space ("MY EXPERIENCEEdit Job title": Panera's
+# Phenom review page), with the heading it edits where it's named; nothing more may stand between
+_EDIT = rf"(?: ?Edit\b(?: (?:{_THEIR_JOBS}|Work Experience|Experience|Education|EDUCATION)\b)?)?"
 _GRADUATED = rf"Graduated:? {_DATE}"
 LINE_WINDOW = 160  # the chars between a row's own words and its dates, where these have no label
 # (each begins with one of these, the start of a word: tried at every letter of the page, they took it 20 times as long)
@@ -1278,11 +1597,11 @@ _ON_A_REVIEW = re.compile(r"(?<!\w)(?=[\x01AC-HJL-PR-TVWh]|\d{1,4}[/-])(?:" + "|
     rf"(?P<span>(?<![\w/-])(?P<first>{_WITH_MONTH}) ?(?:[-\u2013\u2014]|to|until) ?(?P<last>{_WITH_MONTH}|{_NOW}))",
     rf"(?P<from>\b(?:From|Start Date){_EXPECTED} (?P<start>{_DATE}))",
     rf"(?P<to>\b(?:To{_EXPECTED} (?P<end>{_DATE})|End Date{_EXPECTED} (?P<ended>{_DATE}|{_NOW})))",
-    rf"(?P<work>\b(?:Work (?:Experience\b|experience(?= ?:| Job [Tt]itle\b))|"
-    rf"{_THEIR_JOBS}(?= ?:? (?:\d{{1,2}} )?(?:Job [Tt]itle\b|{_BLANK}))|"
-    r"(?:Employment|EMPLOYMENT)(?= ?:? (?:\d{1,2} )?Job [Tt]itle\b)|"
+    rf"(?P<work>\b(?:Work (?:Experience\b|experience(?={_EDIT} ?:| Job [Tt]itle\b|{_EDIT} Job [Tt]itle\b))|"
+    rf"{_THEIR_JOBS}(?={_EDIT} ?:? (?:\d{{1,2}} )?(?:Job [Tt]itle\b|{_BLANK}))|"
+    rf"(?:Employment|EMPLOYMENT)(?={_EDIT} ?:? (?:\d{{1,2}} )?Job [Tt]itle\b)|"
     rf"(?:Experience|EXPERIENCE|Work History|WORK HISTORY){_TELLS}))",
-    r"(?P<school>\b(?:Education|EDUCATION)(?:(?: ?:)? (?:\d{1,2} )?"
+    rf"(?P<school>\b(?:Education|EDUCATION)(?:{_EDIT}(?: ?:)? (?:\d{{1,2}} )?"
     rf"(?={_BLANK}|(?:School|University|College|Institution)\b)|{_TELLS}|"
     # (UKG's, its rows closed: "Education Example College Bachelor of Science, Business Graduated Jan 2020", live)
     rf"(?= [^.?!*:]{{1,{LINE_WINDOW}}}? {_GRADUATED})))",
@@ -1388,7 +1707,7 @@ def profile_values(prof: Mapping[str, Any]) -> dict[str, Any]:
     degrees = (prof.get("education") or {}).get("degrees_earned") or []
     return _Values({"name": " ".join(str(personal.get(k) or "") for k in ("first_name", "last_name")).strip(),
                     "work": entries("work_history", ("title", "company", "start", "end")),
-                    "education": entries("education_history", ("school", "degree", "start", "end")),
+                    "education": entries("education_history", ("school", "degree", "major", "start", "end")),
                     "levels": sorted({str(d["level"]) for d in degrees if isinstance(d, dict) and d.get("level")})},
                    prof)
 
@@ -1607,6 +1926,46 @@ def _another_level(text: str, at: int, levels: Collection[str], highest: bool = 
     return f"a {there[0].replace('_', ' ')} degree (\u201c{' '.join(said.split()[:3])}\u201d)"
 
 
+# A degree's own name and then what it's in, joined by "in" or "and" ("Bachelor of Science and Nursing"), or an
+# abbreviation that says so ("BSN")
+_IN_A_FIELD = re.compile(r"(?:bachelor|master|associate|doctor)\w*(?: s\b)?(?: degree)?(?: of (?:applied )?\w+)?"
+                         r"(?: degree)? (?:in|and) (?P<field>\w+(?: \w+)?)|\b(?P<short>bsn|msn|bsee|bsme|bsed|bsw)\b")
+
+
+# The other ways a field is written beside a degree: "B.S.N.", "BS Nursing", "Bachelor of Science, Nursing",
+# "Bachelor of Science (Nursing)", "Bachelor of Nursing"
+_DEGREE_NAMED = r"(?:Bachelor|Master|Associate|Doctor)(?:['\u2019]?s)?(?: [Dd]egree)?"
+_FIELD_PUT_OTHERWISE = re.compile(
+    r"((?i:\b(?:[bm]\.\s?s\.\s?n|a\.\s?d\.\s?n|b\.\s?s\.\s?(?:e\.\s?e|m\.\s?e|b\.\s?a|e\.\s?d|w))\b\.?|adn\b))|"
+    r"(?:BSc?|BA|MS|B\.S\.|B\.A\.|M\.S\.) ([A-Z][a-z]{3,})|"
+    rf"{_DEGREE_NAMED}(?: of(?: Applied)? [A-Z]\w+)?(?:\s*[,(]\s*|\s[-\u2013]\s)([A-Z][a-z]{{3,}})(?!\w| \d)|"
+    rf"{_DEGREE_NAMED} of (?!Applied\b|Science|Arts)([A-Z][a-z]{{3,}})")
+
+
+def _another_field(text: str, at: int, schools: list[dict[str, str]]) -> str:
+    """The words of the degree the page shows where it names a field that is none of these schools' degrees or majors;
+    "" otherwise, and where the profile names no degree to compare with. A field is read where the words say it is one
+    (after "in" or "and", or an abbreviation such as BSN), so that what a row shows next isn't taken for one."""
+    label = _DEGREE.match(text, at)
+    begins = label.end() if label else at
+    # ("Bachelor of Arts in Education" is the degree's own words, not the next section's heading)
+    ends = next((m for m in _AFTER_DEGREE.finditer(text, begins, begins + SCHOOL_WINDOW)
+                 if not (m[0] == "Education" and text[:m.start()].endswith((" in ", " and ")))), None)
+    said = " ".join(text[begins:ends.start() if ends else begins + SCHOOL_WINDOW].split())
+    found = _IN_A_FIELD.match(norm(said))
+    held = [f"{e.get('degree') or ''} {e.get('major') or ''}" for e in schools if e.get("degree")]
+    if not held or _partial_study(norm(said)):
+        return ""
+    if found:
+        field_ = (found["short"] or found["field"]).split()[0]
+    elif other := _FIELD_PUT_OTHERWISE.match(said):
+        field_ = next(g for g in other.groups() if g)
+    else:
+        return ""
+    named = _degree_words(field_)
+    return " ".join(said.split()[:8]) if named and not any(named <= _degree_words(h) for h in held) else ""
+
+
 # Between a school's name and a degree's label: another school's own row
 _ANOTHER_SCHOOL = re.compile(r"\bEducation \d|\bSchool(?: ?(?:or|/) ?University| Name| ?[*:])")
 
@@ -1711,6 +2070,9 @@ def page_findings(text: str, profile: dict[str, Any]) -> Iterator[str]:
             held = [str(e.get("degree") or "") for e in schools if e.get("school") == school]
             if (own := _own_levels(held)) and (another := _another_level(text, at, own)):
                 yield f"{where}the review page shows {another}; the profile's there: {', '.join(held)}"
+        its = [e for e in schools if not school or e.get("school") == school]
+        if another := _another_field(text, at, its):
+            yield f"{where}the review page shows a degree in another field (\u201c{another}\u201d)"
     if isinstance(profile, _Values):
         levels |= {profile.highest} if profile.highest else set()
         for at in shown.highest if levels else ():

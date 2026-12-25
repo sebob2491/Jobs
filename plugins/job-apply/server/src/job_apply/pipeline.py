@@ -63,7 +63,7 @@ from .pipeline_letters import LettersMixin
 from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (LAST_LOOKS, LookedOver, OwnPress, SendingMixin, _asks, _asks_the_same, begun_before,
                                boxes_as_shown, its_submit, lines_said, looks_said, step_numbers, own_press, things_said)
-from .review_check import Look, Put
+from .review_check import (Look, Put, box_agrees, from_the_box_before, waiver_above, words_above, yes_agrees)
 
 
 # ---------------------------------------------------------- timings and limits
@@ -92,6 +92,7 @@ BLANK_RELOADS = 2
 SIGN_IN_STEP_WAIT = 25  # Workday's sign-in step can take longer to draw its buttons (Applied's)
 LEFT_SIGN_IN_SETTLE = 3  # seconds before a sign-in page that led elsewhere is taken for one with no sign-in
 ACCOUNT_DRAW_WAIT = 4  # for the application below a Create Account form to be drawn (Qorvo's)
+LOADING_WAIT = 20  # for a window that says the site is loading to go, before the page is looked over
 # seconds between the looks of the waits above (a page's change, its step, a sign-in settling, an account made: half
 # this for a change and an emailing step's answer, a quarter for a new tab). The tests look more often (conftest's
 # FAST_WAITS): their mock sites answer at once
@@ -240,6 +241,7 @@ _ANYWHERE_WORDS = re.compile("|".join(f"(?:{NEVER[kind].pattern})" for kind in s
 # A job that went in keeps its tab (its confirmation, for the person to see) while it's among the newest
 # this many: one tab per job adds up over a long queue
 DONE_TABS_KEPT = 3
+PAGE_WORDS = 200_000  # characters of a page read for what stands above a box; a longer page isn't read whole
 ABOUT_SAID = 400  # characters of the words above a box that says little, on its question card (their end)
 ABOUT_LOOKS = 6  # and how many such boxes on one card are looked at (one gone since takes a few seconds)
 SHARED_LOOK_BACK = 30  # seconds looked back for a job's code while an earlier job waits on the same sender
@@ -5117,7 +5119,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if code not in WATCHED_STOPS:
             run.carried_from = ""
         run.no_retry = run.seen_sent = False  # (a stop that's never tried again by itself says so after this)
-        run.questions = questions or []
+        # (one whose agreeing answer is never remembered says so on the card)
+        run.questions = [{**q, "each_time": True} if yes_agrees(q) else q for q in questions or []]
         if not any(q.get("account") for q in run.questions):
             run.account_answers = {}  # (answers from an account form's card go into that form alone, on the way back)
         # (paused for their hands while they're at another job's tab, filled at once with it: its turn comes next, its
@@ -7856,9 +7859,26 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         complete, or its consent to the background check that comes with applying (_attestation),
         is picked for the person and said in the log. Its answers come only from the profile and
         the person, so it is true; questions still open are theirs to answer before it's sent.
-        Returns the questions left."""
+        Never a box whose words above it agree to what the desk never agrees to (review_check.box_agrees): that one is
+        the person's, with the sentence on its card, as one on a page the desk can't read is. Returns the questions
+        left."""
         attest = {q["id"]: value for q in pending if (value := _attestation(q)) is not None}
         if not attest or not _may_accept_notices():
+            return pending
+        words, boxes, apart = await self._box_page()
+        above: dict[str, str] = {}
+        theirs: dict[str, str] = {}
+        for fid, value in attest.items():
+            box = boxes.get(str(fid))
+            if not words or box is None:
+                theirs[fid] = ""
+            elif said := box_agrees(words, list(boxes.values()), {**box, "value": value}, apart):
+                theirs[fid] = said
+            else:
+                above[fid] = words_above(words, box, AGREED_WORDS, apart)
+        attest = {fid: value for fid, value in attest.items() if fid not in theirs}
+        pending = [{**q, "about": why} if (why := theirs.get(str(q.get("id")))) else q for q in pending]
+        if not attest:
             return pending
         run.did("picked", [q for q in pending if q["id"] in attest])
         out = await self.srv.fill_form([{"id": fid, "value": value} for fid, value in attest.items()])
@@ -7872,16 +7892,32 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 value = attest[q["id"]]  # (a choice's words are what it agrees to, apart from its list's label)
                 picked = [] if value is True else [str(v) for v in value] if isinstance(value, list) else [str(value)]
                 run.keep_agreed("attestation", q.get("label") or "", "; ".join(picked) or "ticked",
-                                q.get("label") or "", picked)
+                                above[q["id"]], picked)
         return [q for q in pending if q["id"] not in done]
+
+    async def _box_page(self) -> tuple[str, dict[str, dict[str, Any]], list[str]]:
+        """The page's words, all of them, its boxes by id and the words apart from its own text (words_apart), to read
+        what stands above a box: ("", {}, []) where they can't be read whole, which leaves the box to the person."""
+        try:
+            data = await self.srv.inspect_form(include_dropdown_options=False)
+            words = await self.srv.browser.all_words(PAGE_WORDS)
+            apart = await self.srv.browser.words_apart()
+        except Exception:
+            return "", {}, []
+        if len(words) >= PAGE_WORDS:
+            return "", {}, []
+        return words, {str(f.get("id")): f for f in data.get("fields") or []}, apart
 
     async def _said_above(self, pending: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """A box to tick whose own words don't say what it asks (Taylor Morrison's Workday "Acknowledgment*", run 73:
-        what it acknowledges, and certifies, is the paragraph above it) goes on the card with those words."""
+        what it acknowledges, and certifies, is the paragraph above it) goes on the card with those words. Where they
+        hold a sentence of what the desk never agrees to, a release or a sign-up, the card says that sentence whole
+        rather than only the end of the words; one _attest left the person for it keeps the sentence it gave."""
         out, looks = [], 0
+        page: tuple[str, dict[str, dict[str, Any]], list[str]] | None = None
         for q in pending:
             label = clean_label(q.get("label") or "")
-            if q.get("kind") == "checkbox" and q.get("id") and looks < ABOUT_LOOKS and (
+            if q.get("kind") == "checkbox" and q.get("id") and not q.get("about") and looks < ABOUT_LOOKS and (
                     len(label.split()) <= 3 or _BARE_AGREE.match(label) or _READ_ABOVE.search(label)
                     or _READ_UNDERSTOOD.match(label) or _UNDERSTOOD_AGREE.match(label)):
                 looks += 1
@@ -7889,6 +7925,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     above = await self.srv.browser.words_before(str(q["id"]))
                     if above and norm(above) != norm(label):
                         q = {**q, "about": above[-ABOUT_SAID:]}
+                    page = page or await self._box_page()
+                    words, boxes, apart = page
+                    box = boxes.get(str(q["id"]))
+                    others = list(boxes.values())
+                    if box is not None and (
+                            said := box_agrees(from_the_box_before(words, box, others), others, box, apart)
+                            or waiver_above(words, box, others)):
+                        # (the sentence, and beside it the words just above the box, which it may not be among)
+                        near = q.get("about") or ""
+                        q = {**q, "about": near if said in near else f"{said} \u2026 {near}" if near else said}
             out.append(q)
         return out
 
@@ -11015,7 +11061,7 @@ def _put_in(run: Run, data: dict[str, Any], ids: Iterable[str]) -> None:
     shown = {str(f.get("id")): f.get("value") for f in data.get("fields") or [] if isinstance(f, dict)}
     for fid in ids:
         if fid in places:
-            run.went_in.put_in[places[fid]] = Put(shown.get(fid), shown.get(fid))
+            run.went_in.put_in[places[fid]] = Put(shown.get(fid), shown.get(fid), ruled=True)
             run.went_in.put_asks[places[fid]] = _asks(next(f for f in data["fields"] if str(f.get("id")) == fid))
 
 
@@ -11102,11 +11148,12 @@ def _read_back(box: dict[str, Any] | None, secrets: set[str]) -> Any:
 
 @_quietly
 def _went_in(run: Run, filled: list[dict[str, Any]], *pages: dict[str, Any],
-             shown: dict[str, Any] | None = None) -> None:
+             shown: dict[str, Any] | None = None, own: bool = False) -> None:
     """What a fill put into the page (autofill's `filled`, or the person's answers that went in), kept for the job's
     "What went in" panel: each box's answer by its place (the page is the first of `pages`, read before the fill; any
     later read adds the boxes drawn since, such as blocks added), its last one standing, as the page shows it after the
-    fill where `shown` (that read) has it. Never a password, a code or a security answer (_kept_out, _guarded).
+    fill where `shown` (that read) has it. `own`: the person's own answers from this job's card.
+    Never a password, a code or a security answer (_kept_out, _guarded).
     Nothing here goes into the log, and nothing going wrong here stops the job."""
     if not filled or not pages:
         return
@@ -11123,7 +11170,7 @@ def _went_in(run: Run, filled: list[dict[str, Any]], *pages: dict[str, Any],
             continue
         key = run.went_in.key_for(url, fid, bases.get(fid) or f"{url} | {placed_key(box)} | 1", page)
         private = fid in guarded or _kept_out(box, value, secrets)
-        run.went_in.put_in[key] = None if private else Put(value, (after.get(fid) or f).get("value"))
+        run.went_in.put_in[key] = None if private else Put(value, (after.get(fid) or f).get("value"), own=own)
         run.went_in.put_asks[key] = _asks(box)
         if rule == "documents.resume":
             run.went_in.over.resume_asked = run.went_in.over.resume_in = True

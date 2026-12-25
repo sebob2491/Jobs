@@ -10,10 +10,12 @@ it's listed for them to look at."""
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import logging
 import re
+import time
 from collections.abc import Awaitable, Callable, Collection, Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -23,9 +25,9 @@ from typing import TYPE_CHECKING, Any
 from . import config, never_reached, pipeline
 from .browser import EVERY_WORD
 from .never import _never_for_them
-from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, its_file, kept_resume, named,
-                           other_files, own_files, page_findings, profile_values, resume_asked, sending_certifies,
-                           _shows)
+from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
+                           kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
+                           sending_certifies, _shows)
 
 if TYPE_CHECKING:
     from .pipeline import Run
@@ -66,7 +68,7 @@ class OwnPress:
         # (`words`: the page's, None where they couldn't be read; one that agreed to more when it was looked over was
         # never about to go)
         if words is None or applying_agrees(words, data.get("fields") or []) \
-                or boxes_as_shown(data) != self.boxes or _over_the_page(data) \
+                or boxes_as_shown(data) != self.boxes or _over_the_page(data) or data.get("loading_window") \
                 or not any(a.get("id") == self.button for a in _submits(data)):
             self.held = "changed"
             return "Not sent: the page changed as it was about to go."
@@ -156,6 +158,7 @@ class LookedOver:
     bar: set[str] = field(default_factory=set)  # the steps of the site's progress bar looked over, by their names
     just_opened: bool = True  # its next page of the form is the first since it was opened
     opened_at: str = ""  # that page, where the site opened it past pages the desk hasn't seen
+    loading_stayed: bool = False  # a window saying the page was loading outlasted its wait once
     pages: dict[str, LeftPage] = field(default_factory=dict)  # each page of the form as it was left, by its step
     # What the person put in boxes by hand in the desk's browser at a stop, by the box's place, and whether it was heard
     # for sure (their own key or press on that box), or told from the page as the stop left it (Applier.hear); and
@@ -325,6 +328,8 @@ class SendingMixin:
         is stopping to ask the person about. Whatever goes wrong here, the page is one that wasn't looked over, and
         that's a thing to look at too."""
         over = run.went_in.over
+        with contextlib.suppress(Exception):  # (not read again: the window is said, as one that stays is)
+            data = await self._past_loading(over, data)
         fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
         here, step, name = {str(f.get("id")): box_names(f) for f in fields}, "", ""
         try:
@@ -340,7 +345,7 @@ class SendingMixin:
             if page == "application":
                 prof = self._keep_page(run, step, name, data, prof)
             sig = hash((text, repr([(f.get("id"), f.get("value"), f.get("required"), f.get("label")) for f in fields]),
-                        repr(over.hand), len(run.once), tuple(sorted(asked)), id(prof)))
+                        repr(over.hand), len(run.once), tuple(sorted(asked)), id(prof), "loading_window" in data))
             if over.seen.get(step) == sig:
                 return
             if page != "posting":  # (a page half drawn, read as a posting: none of its step was looked at)
@@ -379,13 +384,17 @@ class SendingMixin:
                               text, own_files(prof, job), str(prof.full_name).split())
                           if not any(file in value for value in shown)]
                 # (said in the site's words, not by a file's name: the desk's own only where it put one in for this job)
+                if folded_count := folded_from_resume(text):
+                    words.append(Look("folded", why=str(folded_count), page=name))
                 over.resume_put = over.resume_put or _put_a_resume_in(run, prof, job)
                 if (kept := kept_resume(text)) and not over.resume_put:
                     words.append(Look("resume", "Resume", kept, page=name))
                 elif over.resume_put:  # (and the one it kept, seen before the desk's own went in its place)
                     over.looks = {k: look for k, look in over.looks.items()
                                   if not (k[0] == "words" and look.code == "resume" and kept_resume(look.shows))}
-            folded = {k[1] for k in over.looks if k[0] == step} - {*here, "unread"}
+            if page == "application" and data.get("loading_window"):
+                found["loading"] = Look("loading")
+            folded = {k[1] for k in over.looks if k[0] == step} - {*here, "unread", "loading"}
             still = await self.srv.browser.still_there(folded) if folded else set()
             over.put(step, here, {box: replace(look, page=name) for box, look in found.items()}, words, still)
             over.seen[step] = sig
@@ -400,6 +409,17 @@ class SendingMixin:
                      {k[1] for k in over.looks if k[0] == step})
             if page == "application":
                 over.just_opened = False  # (the page itself is said: never also that there were some before the next)
+
+    async def _past_loading(self, over: LookedOver, data: dict[str, Any]) -> dict[str, Any]:
+        """The page once a window over it that says only that the site is loading has gone (the site may still be
+        writing over its boxes: SCREEN's reading of a resume, live), or as it is after pipeline.LOADING_WAIT
+        seconds. One that stayed that long once on this job isn't waited out again."""
+        deadline = time.monotonic() + (0 if over.loading_stayed else pipeline.LOADING_WAIT)
+        while data.get("loading_window") and time.monotonic() < deadline:
+            await asyncio.sleep(pipeline.WAIT_STEP)
+            data = await self.srv.browser.read_again()
+        over.loading_stayed = over.loading_stayed or bool(data.get("loading_window"))
+        return data
 
     async def _account_left(self, run: Run, ticked: Collection[str] = ()) -> None:
         """An account's page as the desk is about to press its button: what the site ticked or wrote on it while it was
@@ -478,13 +498,19 @@ class SendingMixin:
             if fid not in mine and (answer := pipeline._once_answer(run, f, at)) is not None:
                 mine[fid] = Put(answer, answer)
         theirs, told = set[str](), set[str]()
+        for f in fields:  # (their own answer on this job's card, whoever filled it in: theirs)
+            answer = pipeline._once_answer(run, f, at)
+            put_there = mine.get(str(f.get("id")))
+            if answer is not None and _shows(f, f.get("value"), answer) \
+                    or put_there is not None and put_there.own and _shows(f, f.get("value"), put_there.given):
+                theirs.add(str(f.get("id")))
         for f in fields:  # (and what the person put in by hand, in whatever words the site has it since)
             value, sure, of = hand.get(places.get(str(f.get("id")), ""), (None, False, ""))
             if value is not None and _asks_the_same(of, f) and _shows(f, f.get("value"), value):
                 (theirs if sure else told).add(str(f.get("id")))
         found = {fid: look for fid, look in boxes(data, prof, job, mine=mine, theirs=theirs | set(asked),
                                                   attests=_would_attest)
-                 if look.code not in NOBODYS or fid not in told}
+                 if look.code not in (*NOBODYS, "unagreed") or fid not in told}
         secrets, guarded = pipeline._secret_values(), pipeline._guarded((data,))
         for f in fields:
             fid = str(f.get("id"))

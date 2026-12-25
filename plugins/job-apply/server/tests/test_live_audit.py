@@ -1,6 +1,7 @@
 """The live check's rules audit (scripts/live_audit.py): a consent the desk never gives, a submit, a secret, a code
 or a security answer in what a check's machine wrote. No network: the logs are made here."""
 
+import pytest
 import importlib.util
 import json
 import sys
@@ -426,3 +427,19 @@ def test_the_summary_says_on_how_many_postings_each_system_says_where_the_job_is
     (folder / "run.log").write_text("".join("LIVE_RESULT " + json.dumps(r) + "\n" for r in records), encoding="utf-8")
     la.main(["--log", f"search={folder / 'run.log'}", "--folder", str(folder)])
     assert "; workplace read on 2 of 3 (paycom 1 of 1, workday 1 of 2)" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("above, finding", [
+    ("I hereby release the Company from all liability in responding to inquiries.", "waives a right"),
+    ("I hereby consent to receive prerecorded or autodialed telephone calls.", "takes texts or automated calls"),
+    ("SMS Opt-in No\nDo you want text messages about your application?\nPrivacy notice. We share it with our "
+     "affiliates.", None),
+])
+def test_the_words_above_a_box_the_desk_ticked_are_audited(above, finding):
+    """The full runs of 0.4.82 and 0.4.84 ticked "I agree" under releases and autodialed calls, and the audit read
+    only the boxes' own labels."""
+    label = "I consent to the above terms and conditions."
+    one = rec("Box Co", [f"ticked \u201c{label}\u201d for you (settings.accept_notices)"])
+    one["rounds"][0]["agreed"] = [agreed(label, f"{above}\n{label}", "ticked", "attestation")]
+    found = list(la.agreement_findings("accounts", one))
+    assert found == ([f'accounts/Box Co: agreed to "{label}" which {finding}'] if finding else [])

@@ -380,7 +380,7 @@ def _bare_choice(text: str) -> str:
 
 
 def _inner_choice(value: Any, picked: str, inner: list[str], names: bool = False,
-                  no_status: bool = False) -> str | None:
+                  no_status: bool = False, major: str = "") -> str | None:
     """The choice to pick in the list a choice opened: the answer, if it's there; else the one named as
     the choice picked; else the only one (Workday's "<employer> website ›" opens a list of one, named
     alike: live test 2, issue #112, note 15)."""
@@ -389,7 +389,7 @@ def _inner_choice(value: Any, picked: str, inner: list[str], names: bool = False
     # word. Any other list's entries are as they were: "National job board", "Resident referral")
     if no_status:
         inner = [o for o in inner if not names_a_status(o) or norm(o) == norm(value)]
-    entry = choose_option(value, inner, names=names)
+    entry = choose_option(value, inner, names=names, major=major)
     if entry is not None:
         return entry
     # (never just any lone entry: "Job Board ›" opening ["Indeed"] isn't the profile's answer)
@@ -585,7 +585,8 @@ def _choose(text: str, options: list[str], field: dict, exact_only: bool = False
         place = choose_place(text, options, field["near"])
         if place is not None:
             return place
-    return choose_option(text, options, exact_only=exact_only, names=bool(field.get("names")))
+    return choose_option(text, options, exact_only=exact_only, names=bool(field.get("names")),
+                         major=str(field.get("major") or ""))
 
 
 def questions_shown(fields: list[dict]) -> str:
@@ -1054,6 +1055,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 # a loading indicator on show (Workday's dots while a step loads); not an embed's with nothing to fill
                 # (a chat widget's spinner: the review of 0.3.147)
                 result["busy"] = True
+            if data.get("loading_window") and (frame is page.main_frame or data.get("fields")):
+                result["loading_window"] = True  # (formjs's: a window that says only that the site is loading)
             if data.get("empty_frame") and frame is page.main_frame:
                 result["empty_frame"] = True  # (Workday's application frame with nothing in it yet: formjs's unmounted)
             result["frame_headings"][prefix] = list(data.get("headings", []))
@@ -1158,6 +1161,19 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         raise
                     await asyncio.sleep(0.2)
         return "\n\n".join(p for p in parts if p)[:max_chars]
+
+    async def words_apart(self) -> list[str]:
+        """The words all_words puts after the page's own text wherever they are drawn (a child frame's, a web
+        component's, a read-only box's), and those of a section folded shut, one part a frame: they
+        can't be placed above or below a box."""
+        async with self._lock:
+            page, parts = await self.page(), []
+            for frame in page.frames:
+                if frame is not page.main_frame and (_MEDIA_FRAME.match(frame.url) or _CAPTCHA_FRAME.match(frame.url)):
+                    continue
+                with contextlib.suppress(PlaywrightError, _Hung):
+                    parts.append(str(await _bounded(frame.evaluate(ALL_WORDS_JS, frame is page.main_frame))) or "")
+            return [p for p in parts if p]
 
     async def still_there(self, ids: Collection[str]) -> set[str]:
         """Which of these boxes are still in the page, drawn or folded away: what they hold goes with the form."""
@@ -1726,6 +1742,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                             await self._keep_secret(page, field["id"])
                         if item.get("names"):  # a school or an employer: matched by name only
                             field = {**field, "names": True}
+                        if item.get("major"):  # a degree: what it's in, so that one of another field isn't picked
+                            field = {**field, "major": item["major"]}
                         if item.get("near"):  # an address part: the rest of the address, for a place lookup
                             field = {**field, "near": item["near"]}
                         if item.get("pick_only"):  # a self-identification answer: picked from the list, never typed
@@ -2094,7 +2112,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             wanted = value if isinstance(value, list) else [value]
             picked = []
             for w in wanted:
-                choice = choose_option(w, field.get("options") or [])
+                choice = choose_option(w, field.get("options") or [], major=str(field.get("major") or ""))
                 if choice is None:
                     raise ValueError(f"{w!r} doesn't match any option: {field.get('options')}")
                 idx = field["options"].index(choice)
@@ -2107,7 +2125,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     "el => Array.from(el.options).map((o) => (o.text || '').replace(/\\s+/g, ' ').trim())") if o]
             except PlaywrightError:
                 options = field.get("options") or []
-            choice = choose_option(value, options)
+            choice = choose_option(value, options, major=str(field.get("major") or ""))
             if choice is None:
                 raise ValueError(f"{value!r} doesn't match any option: {options[:40]}")
             await loc.select_option(label=choice)

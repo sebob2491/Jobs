@@ -142,7 +142,7 @@ class FillingMixin:
                                        ": this box takes a number" if number else ", and emptied the box again")}
         filled -= set(failed) | dropped
         pipeline._went_in(run, [{"id": fid, "value": run.once.get(key)} for fid, key in sent.items() if key in filled],
-                          first, data, shown=data)
+                          first, data, shown=data, own=True)
         if filled:
             self._log(run, f"filled {len(filled)} answer(s) you gave for this application")
         if failed:

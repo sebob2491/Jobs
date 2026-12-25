@@ -31,8 +31,8 @@ from . import workplace as wplace
 from .never import _never_for_them
 from .ats import ATS_NAMES, detect_ats, greenhouse_form_url, host_of, shared_system, workday_parts
 from .autofill import common_questions as bank_questions
-from .autofill import (SIGN_UP_DECLINED, documents_asked, is_eeo_rule, is_empty_value, is_how_heard, is_name_rule,
-                       is_school_rule, norm, place_words, plan_autofill, profile_entries, resolve_field)
+from .autofill import (SIGN_UP_DECLINED, degree_major, documents_asked, is_eeo_rule, is_empty_value, is_how_heard,
+                       is_name_rule, is_school_rule, norm, place_words, plan_autofill, profile_entries, resolve_field)
 from .browser import BrowserSession, BrowserUnavailable, SiteDown, SubmitBlocked, final_text
 from .mailbox import MailboxError, site_domain
 from .postings import FetchError, Posting, fetch_posting, finalize, parse_html
@@ -1249,6 +1249,7 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
             for f in held if f["id"] in on_page]]
     results = await browser.fill([{"id": f["id"], "value": f["value"], "names": is_name_rule(f.get("rule") or ""),
                                    "near": place_words(f.get("rule") or "", prof),
+                                   "major": degree_major(f.get("rule") or "", prof),
                                    "pick_only": is_eeo_rule(f.get("rule") or ""),
                                    # (a citizenship's country, in a list of countries that open their statuses: the
                                    # country picked, and its statuses chosen among apart, never by the country's name)

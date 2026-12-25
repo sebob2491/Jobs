@@ -342,7 +342,9 @@ def test_a_consent_the_site_ticked_that_the_desk_never_gives_is_said(field, why)
     how = f"set to \u201c{chose}\u201d" if chose else "ticked"
     assert f"was already {how} on the page, not by the desk: it " in look.said()
     assert why not in look.said() or why in ("arbitration", "job alerts", "texts or calls")  # (not the rule's name)
-    assert looks(field, mine={field["id"]: field["value"]}) == []  # (the person's own yes, on the desk's card)
+    assert looks(field, mine={field["id"]: field["value"]}, theirs={field["id"]}) == []  # (their own yes)
+    # (one the desk gave from the profile or from memory isn't accounted for: it was never the desk's to give)
+    assert [look.code for look in looks(field, mine={field["id"]: field["value"]})] in ([], ["consent"])
 
 
 @pytest.mark.parametrize("field", [
@@ -453,8 +455,9 @@ def test_a_block_with_another_employer_or_another_date_is_said(company, start):
 @pytest.mark.parametrize("degree, right, wrong", [
     ("Associate of Applied Science", ["Associate's Degree", "Associates", "AAS", "Associate (AA/AAS)"],
      ["Bachelor's Degree", "Associate of Arts", "Associate degree in progress"]),
-    ("Bachelor of Science", ["Bachelor's Degree", "BS", "B.S.", "Bachelor's (BA/BS)", "BSEE"],
-     ["Bachelor of Arts", "Master of Science", "Some bachelor's coursework"]),
+    # (a BSEE names a field: not this profile's, which says none)
+    ("Bachelor of Science", ["Bachelor's Degree", "BS", "B.S.", "Bachelor's (BA/BS)"],
+     ["Bachelor of Arts", "Master of Science", "Some bachelor's coursework", "BSEE"]),
     ("GED", ["GED", "High School Diploma or GED", "High School"], ["High School Diploma", "Associate's Degree"]),
 ])
 def test_a_degree_the_profile_doesnt_have_is_said(degree, right, wrong):
@@ -1302,6 +1305,34 @@ def test_a_review_page_showing_a_degree_the_profile_lacks_is_said():
     assert "bachelor degree" in said and "associate, high_school" in said
 
 
+def _business_graduate():
+    return prof(education_history=[{"school": "Mesa Community College", "degree": "Bachelor of Science",
+                                    "major": "Business Administration", "start": 2016, "end": 2018}])
+
+
+@pytest.mark.parametrize("kind, more", [("select", {}), ("listbox", {}), ("combobox", {"search": True}),
+                                        ("text", {})])
+def test_a_degree_in_another_field_on_a_page_is_said(kind, more):
+    at = {"section": "Education 1", **more}
+    school = box("School or University", "Mesa Community College", section="Education 1")
+    who = _business_graduate()
+    for right in ("Bachelor of Science in Business Administration", "Bachelor's Degree"):
+        assert looks(school, box("Degree", right, kind, **at), prof=who) == [], right
+    [look] = looks(school, box("Degree", "Bachelor of Science and Nursing", kind, **at), prof=who)
+    assert look.code == "other_answer"
+
+
+def test_a_review_page_showing_a_degree_in_another_field_is_said():
+    page = ("Education 1 School or University Mesa Community College Degree {} From 2016 To 2018")
+    values = rc.profile_values(_business_graduate().data)
+    for right in ("Bachelor of Science", "Bachelor of Science in Business Administration", "Bachelor's Degree GPA 3.5",
+                  "Bachelor of Arts and Sciences"):
+        assert list(rc.page_findings(page.format(right), values)) == [], right
+    for wrong in ("Bachelor of Science and Nursing", "Bachelor of Arts in Education", "BSN"):
+        [said] = rc.page_findings(page.format(wrong), values)
+        assert "another field" in said, wrong
+
+
 def test_one_box_from_and_to_is_read_as_both_ends():
     """"From - To 2015 - 2019" (Panera's and Dutch Bros' Phenom, live, Dec 23 2026) read as a school to 2015."""
     values = rc.profile_values(prof().data)
@@ -1828,3 +1859,166 @@ def test_every_kind_of_look_has_words_for_the_person():
 def test_a_long_label_and_a_long_answer_are_cut_short():
     [look] = looks(box("Which " + "very " * 40 + "long shift?", "Nights " * 40, "select"))
     assert len(look.label) <= rc.SHOWN and len(look.shows) <= rc.SHOWN and look.label.endswith("\u2026")
+
+
+# ----------------------------------------------------------------------------- what a box the desk would tick agrees to
+def _box(label, kind="checkbox", **more):
+    return {"id": "t", "kind": kind, "label": label, "value": True, **more}
+
+
+def test_a_box_agrees_to_what_stands_above_it_where_its_ticked():
+    release = "I release Example Fab from all liability for what it learns about me."
+    box = _box("I agree to the Terms and Conditions")
+    text = f"Terms and Conditions\n{release}\nI agree to the Terms and Conditions\nSubmit"
+    assert rc.box_agrees(text, [box], box) == release
+    # (and where the words above are a privacy notice and the answers' truth alone, nothing)
+    plain = ("We collect your information and share it with our affiliates.\nI certify my answers are true.\n"
+             "I agree to the Terms and Conditions")
+    assert rc.box_agrees(plain, [box], box) == ""
+
+
+def test_a_box_covers_a_sentence_the_page_says_agrees_either_way():
+    box = _box("I consent to the above terms")
+    said = "By submitting your application you agree to receive text messages from Example Fab."
+    assert "text messages" in rc.box_agrees(f"{said}\nI consent to the above terms", [box], box)
+    other = _box("My answers are true")
+    assert rc.box_agrees(f"{said}\nMy answers are true", [other], other) == ""  # (not the box's to answer)
+
+
+def test_a_list_that_agrees_is_read_as_a_ticked_box_is():
+    pick = _box("Acknowledgement", "select", value="I agree to the statements above",
+                options=["I agree to the statements above"])
+    text = "I release Example Fab from all liability.\nAcknowledgement\nI agree to the statements above"
+    assert "from all liability" in rc.box_agrees(text, [pick], pick)
+
+
+def test_the_release_above_a_box_is_found_however_it_is_put():
+    box = _box("I agree")
+    text = "The Company is released from any and all claims.\nMore words.\nI agree"
+    assert "released from any and all claims" in rc.waiver_above(text, box)
+    assert rc.waiver_above("Do you waive your rights?\nI agree", box) == ""
+
+
+# ------------------------------------------------------------------------------- an agreement is the person's each time
+ASM = ("I hereby authorize ASM to contact all previous employers. I also release from liability ASM and its "
+       "representatives for seeking, gathering and using such information to make employment decision.*")
+MICRON = "Terms and Conditions I release and hold the company harmless from any related liability.*"
+LAM = "By proceeding, I would like to be considered for roles at Example Fab and to be contacted as follows:"
+ANY_ROLE = "Recruiters can contact me for ANY open position at Example Fab. I can opt-out any time."
+ONLY_MINE = "Recruiters can contact me for ONLY the roles I apply to."
+
+
+@pytest.mark.parametrize("field, answer", [
+    ({"label": ASM, "kind": "combobox"}, "Yes"),
+    ({"label": MICRON, "kind": "combobox"}, "I consent to the Terms and Conditions *"),
+    ({"label": LAM, "kind": "combobox"}, ANY_ROLE),
+    ({"label": "I agree", "kind": "checkbox", "words_before": "You release Example Fab from all liability."}, "Yes"),
+    ({"label": "Release of liability: I release Example Fab from any and all claims", "kind": "text"}, "Yes"),
+    ({"label": "Have you signed the arbitration agreement?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Would you be willing to sign a non-compete agreement?", "kind": "radio_group"}, "Yes"),
+])
+def test_an_answer_that_agrees_to_what_the_desk_never_does_is_named(field, answer):
+    assert rc.agrees_to(field, answer)
+
+
+@pytest.mark.parametrize("field, answer", [
+    ({"label": ASM, "kind": "combobox"}, "No"),
+    ({"label": LAM, "kind": "combobox"}, ONLY_MINE),
+    ({"label": "Do you have a non-compete agreement with your employer?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Have you ever worked for Example Fab or any of its affiliates?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Are you legally authorized to work in the United States?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Campaign Veteran: served in a campaign for which a badge was authorized", "kind": "checkbox"}, True),
+    ({"label": "Years with a marketing campaign", "kind": "text"}, "3"),
+    ({"label": "Are you a party to any non-compete agreement?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Have you signed a non-compete with your current employer?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Are you currently under a non-compete agreement?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Do you presently have a non-compete?", "kind": "text"}, "Yes"),
+])
+def test_a_no_a_fact_or_a_plain_answer_agrees_to_nothing(field, answer):
+    assert rc.agrees_to(field, answer) is None
+
+
+@pytest.mark.parametrize("label, value", [(ASM, "Yes"), (LAM, ANY_ROLE)])
+def test_an_agreement_given_from_memory_or_the_profile_is_not_accounted_for(label, value):
+    field = box(label, value, "combobox", id="w")
+    [look] = looks(field, mine={"w": value})
+    assert look.code == "consent" and look.why in ("waiver", "other roles")
+    # the person's own on this job's card or by hand, and what the desk's own rules picked, are accounted for
+    assert looks(field, mine={"w": value}, theirs={"w"}) == []
+    assert looks(field, mine={"w": rc.Put(value, value, ruled=True)}) == []
+
+
+@pytest.mark.parametrize("head", ["MY EXPERIENCEEdit", "MY EXPERIENCE Edit", "MY EXPERIENCE Edit My Experience"])
+def test_a_held_job_with_an_end_is_said_behind_a_sections_edit_button(head):
+    """Panera's review page: the job still held shown with an end date the site read from the resume, unsaid."""
+    text = (f"{head} Job title Technician Company Acme Devices Location Chandler, AZ, From - To 03/2021 - 12/2026 "
+            "Job title Assembler Company Beta Works Location Tempe, AZ, From - To 06/2018 - 02/2021")
+    assert list(rc.page_findings(text, rc.profile_values(prof().data))) == [
+        "the review page shows a job to 12/2026; the profile's are still held"]
+
+
+def test_a_heading_with_more_than_an_edit_after_it_heads_nothing():
+    text = "MY EXPERIENCE Edit this later Job title Technician Company Acme Devices From - To 03/2021 - 12/2026"
+    assert list(rc.page_findings(text, rc.profile_values(prof().data))) == []
+
+
+LINDE = "Linde - Recruitment Privacy Notice / Accuracy of Information"
+
+
+def test_a_question_that_attests_opened_on_no_by_the_site_is_said():
+    field = box(LINDE, "No", "radio_group", options=["Yes", "No"], required=False, id="l")
+    [look] = looks(field)
+    assert look.code == "unagreed" and "was already set to \u201cNo\u201d on the page" in look.said()
+    # the person's own No, or the desk's, is theirs; and a No to a sign-up, or to a plain question, is nothing
+    assert looks(field, theirs={"l"}) == [] and looks(field, mine={"l": "No"}) == []
+    assert looks({**field, "value": "Yes"}) == []
+    assert looks(box("Send me marketing about our privacy policy", "No", "radio_group", required=False)) == []
+    assert looks(box("Have you worked here before?", "No", "radio_group", required=False)) == []
+
+
+INFINEON = ("Profile Information Profile Information {n} {n} total item(s) Tailor your profile with ease - import from "
+            "your resume or input manually. About 0 0 item(s) Experience 1 1 item(s) Skills 3 3 item(s) Review my "
+            "information Additional Personal Information")
+
+
+def test_what_a_site_took_from_the_resume_and_folded_away_unread_is_counted():
+    assert rc.folded_from_resume(INFINEON.format(n=5)) == 5
+    assert rc.folded_from_resume(INFINEON.format(n=0)) == 0
+    assert rc.folded_from_resume("Upload your resume. Review my information before you send.") == 0
+    [look] = [rc.Look("folded", why="5")]
+    assert "read what the site took from your resume" in look.said()
+
+
+def test_only_a_box_to_pick_in_is_said_to_be_asked_each_time():
+    assert rc.yes_agrees({"label": ASM, "kind": "combobox", "options": ["Yes"]})
+    assert not rc.yes_agrees({"label": "Email. We send marketing messages to it.", "kind": "text"})
+
+
+@pytest.mark.parametrize("box, value", [
+    ({"label": "I agree to the Terms of Use", "kind": "checkbox"}, "Yes"),
+    ({"label": "Do you hold a forklift certification?", "kind": "radio_group", "section": "Applicant Certification"},
+     "No"),
+])
+def test_accepting_terms_is_never_from_memory_and_a_no_agrees_to_nothing(box, value):
+    assert (rc.agrees_to(box, value) is not None) is (value == "Yes")
+
+
+@pytest.mark.parametrize("label, section", [
+    ("Do you have a forklift certification?", ""), ("Do you hold an EPA 608 certification?", ""),
+    ("Have you ever been convicted of a felony?", "Applicant Certification"),
+    ("Do you require visa sponsorship?", "Acknowledgement"), ("Are you related to anyone who works here?",
+                                                               "Declaration"),
+])
+def test_a_no_to_a_question_of_fact_is_no_agreement(label, section):
+    field = {"id": "x", "kind": "radio_group", "label": label, "options": ["Yes", "No"], "value": "No",
+             "section": section}
+    assert "unagreed" not in [look.code for look in looks(field)]
+
+
+@pytest.mark.parametrize("degree", ["B.S.N.", "BS Nursing", "Bachelor of Science, Nursing",
+                                    "Bachelor of Science (Nursing)", "Bachelor of Nursing"])
+def test_a_review_page_says_another_field_however_it_is_written(degree):
+    page = f"Education 1 School or University Mesa Community College Degree {degree} From 2016 To 2018"
+    values = rc.profile_values(_business_graduate().data)
+    [said] = rc.page_findings(page, values)
+    assert "another field" in said

@@ -391,3 +391,152 @@ def test_the_files_a_page_lists():
                  "Upload your résuméPDF or Word (.docx), up to 10 MB", "Download our benefits-guide.pdf\nNext",
                  "Read more in benefits-guide.pdf before you apply"):
         assert other_files(line, ours) == [], line
+
+
+# ------------------------------------------------------- a box under words the desk never agrees to (accept_notices)
+_CALLS = ("I hereby consent to receive prerecorded or autodialed telephone calls or text messages from or on behalf "
+          "of Example Health via an automated system about work-related subjects.")
+_RELEASE = ("I release from all liability Example Fab, its agents, and all persons and organizations that give it "
+            "information about me.")
+_PRIVACY = ("Example Fab collects your personal information to consider your application. We may share it with our "
+            "affiliates. See our terms of use. I certify that my answers are true and complete. I authorize Example "
+            "Fab to conduct a background check.")
+
+
+def attests(srv, words, label, extra=""):
+    """A page of an application with `words` over one required box (`label`), and what the desk does with it under
+    settings.accept_notices: the run, the questions left and whether the box is ticked."""
+    async def go():
+        page = await srv.browser.page()
+        await page.goto(fixture_url("site/steps.html") + "?plan=words")
+        await page.evaluate("""([words, label, extra]) => { document.getElementById('app').innerHTML =
+          '<h2>Voluntary Disclosures</h2><h3>Terms and Conditions</h3><p></p>' + extra
+          + '<input type=checkbox id=t required><label for=t></label><button>Submit</button>';
+          document.querySelector('#app p').textContent = words;
+          document.querySelector('#app label').textContent = label; }""", [words, label, extra])
+        applier, r = Applier(srv), pipeline.Run(1)
+        data = await srv.browser.inspect(include_dropdown_options=False)
+        pending = [f for f in data["fields"] if f.get("required")]
+        left = await applier._attest(r, pending)
+        left = await applier._said_above(left)
+        return r, left, await page.evaluate("document.getElementById('t').checked")
+    return run(go())
+
+
+@pytest.mark.parametrize("words, label, sentence", [
+    (_CALLS, "I consent to the above terms and conditions.", "autodialed"),
+    (_RELEASE, "I agree to the Terms and Conditions", "release from all liability"),
+    (_RELEASE, "Yes, I have read and consent to the terms and conditions", "release from all liability"),
+    ("I hereby release employers and schools from all liability in responding to inquiries. " + "Our history. " * 90,
+     "I have read and agree to the terms and conditions", "release employers and schools"),
+    ("By checking the box below, you consent to receive automated calls and texts from Example Fab.",
+     "I certify my answers are true", "automated calls"),
+])
+def test_a_box_under_words_the_desk_never_agrees_to_is_the_persons(srv, words, label, sentence):
+    """HonorHealth's, Microchip's and Panera's "I agree" boxes (the full runs of 0.4.82 and 0.4.84), ticked for the
+    person under autodialed calls and releases from liability."""
+    r, left, ticked = attests(srv, words, label)
+    assert not ticked and r.agreed == [], r.log
+    [q] = left
+    assert sentence in q["about"], q
+
+
+def test_a_box_under_a_privacy_notice_and_the_truth_of_the_answers_is_still_ticked(srv):
+    r, left, ticked = attests(srv, _PRIVACY, "I have read and agree to the Privacy notice and Terms of use.")
+    assert ticked and left == [], (r.log, left)
+    [agreed] = r.agreed
+    assert "Example Fab collects your personal information" in agreed["words"] \
+        and agreed["heading"].startswith("I have read"), agreed
+
+
+def test_a_box_on_a_page_the_desk_cant_read_is_the_persons(srv, monkeypatch):
+    async def unread(most):
+        raise TimeoutError("the frame never answered")
+    monkeypatch.setattr(srv.browser, "all_words", unread)
+    r, left, ticked = attests(srv, _PRIVACY, "I agree to the Terms of Use")
+    assert not ticked and len(left) == 1 and r.agreed == [], r.log
+
+
+def test_the_card_of_a_bare_i_agree_says_the_release_above_it_not_only_the_end_of_the_words(srv):
+    """Matheson's "I agree*": the end of the words above it cut off the release from liability in them."""
+    words = ("I hereby release the Company and its representatives from liability to me in performing the "
+             "investigation. " + "AT-WILL: your employment may end at any time. " * 20
+             + "I AGREE TO ALL OF THE FOREGOING.")
+    r, left, ticked = attests(srv, words, "I agree*")
+    [q] = left
+    assert not ticked and "release the Company and its representatives from liability" in q["about"], q
+
+
+_ARBITRATION = ("Any claim arising out of your application or employment is subject to binding arbitration, and not "
+                "to a trial by jury.")
+_AUTODIAL = "You will receive autodialed calls and pre-recorded messages from Example Fab at this number."
+_AT_WILL = "Employment with Example Fab is at will and may be terminated at any time, with or without cause."
+_TALENT = "You will be added to our Talent Community and will receive job alerts and marketing emails."
+_TERMS = "I agree to the Terms and Conditions"
+_TICK = '<input type=checkbox id=t required><label for=t>{}</label>'
+
+
+def box_page(srv, html, plain=_RELEASE):
+    """A page of an application (`html`) and what the desk does with its required boxes under
+    settings.accept_notices: the run, the questions left and whether the box `t` is ticked. `plain`: the words of a
+    web component, for a div `sh`."""
+    async def go():
+        page = await srv.browser.page()
+        await page.goto(fixture_url("site/steps.html") + "?plan=words")
+        await page.evaluate("""([html, plain]) => { document.getElementById('app').innerHTML =
+          '<h2>Voluntary Disclosures</h2><h3>Terms and Conditions</h3>' + html + '<button>Submit</button>';
+          const s = document.getElementById('sh');
+          if (s) s.attachShadow({mode: 'open'}).innerHTML = '<p>' + plain + '</p>'; }""", [html, plain])
+        await page.wait_for_timeout(200)
+        applier, r = Applier(srv), pipeline.Run(1)
+        data = await srv.browser.inspect(include_dropdown_options=True)
+        left = await applier._attest(r, [f for f in data["fields"] if f.get("required")])
+        left = await applier._said_above(left)
+        return r, left, await page.evaluate("(document.getElementById('t') || {}).checked === true")
+    return run(go())
+
+
+@pytest.mark.parametrize("html", [
+    f"<p>{_ARBITRATION}</p>" + _TICK.format(_TERMS),
+    f"<p>{_AUTODIAL}</p>" + _TICK.format("I consent to the above terms and conditions."),
+    f"<p>{_AT_WILL}</p>" + _TICK.format(_TERMS),
+    f"<p>{_TALENT}</p>" + _TICK.format(_TERMS),
+    f"<iframe srcdoc='<p>{_RELEASE}</p>'></iframe><br>" + _TICK.format(_TERMS),
+    f"<textarea readonly rows=3 cols=40>{_RELEASE}</textarea><br>" + _TICK.format(_TERMS),
+    "<div id=sh></div>" + _TICK.format(_TERMS),
+    f"<details><summary>Read the terms</summary><div><p>{_RELEASE}</p></div></details>" + _TICK.format(_TERMS),
+    _TICK.format("I agree to the Terms and Conditions below") + f"<p>{_RELEASE}</p>",
+    _TICK.format(_TERMS) + f"<div style='height:80px;overflow:auto'><p>{_RELEASE}</p></div>",
+    f"<fieldset><legend>I have read and agree to the terms and conditions</legend><p>{_RELEASE}</p>"
+    + _TICK.format("I agree") + "</fieldset>",
+    "<fieldset><legend>I certify that the information below is true and I agree to the terms</legend>"
+    f"<p>{_RELEASE}</p>" + _TICK.format("Yes") + "</fieldset>",
+], ids=["arbitration", "autodial", "at-will", "talent", "frame", "textarea", "shadow", "folded", "below-said", "below",
+        "legend", "legend-yes"])
+def test_terms_wherever_they_stand_leave_the_box_to_the_person(srv, html):
+    r, left, ticked = box_page(srv, html)
+    assert not ticked and r.agreed == [] and len(left) == 1, r.log
+
+
+def test_a_privacy_box_under_another_boxes_own_words_is_still_ticked(srv):
+    """The optional text message box's sentence and a release answered No by its own question belong to those."""
+    for above in ('<p>By checking this box, you agree to receive text messages from Example Fab.</p>'
+                  '<input type=checkbox id=s><label for=s>SMS consent (optional)</label>',
+                  '<p>I release Example Fab from any and all liability.</p><label for=q>Do you agree to this release?'
+                  '</label><select id=q><option value="">Select</option><option selected>No</option>'
+                  '<option>Yes</option></select>'):
+        r, left, ticked = box_page(srv, above + f"<h4>Privacy</h4><p>{_PRIVACY}</p>"
+                                   + _TICK.format("I have read and accept the Privacy Notice"))
+        assert ticked and left == [], (above, left)
+
+
+def test_a_bare_i_agree_keeps_the_words_above_it_on_its_card(srv):
+    """Under an arbitration part with its own box, the card of the certification's "I agree" quoted the arbitration
+    alone."""
+    r, left, ticked = box_page(
+        srv, "<h4>Arbitration</h4><p>I waive my right to a jury trial and agree to binding arbitration.</p>"
+        '<input type=checkbox id=a checked><label for=a>I have read the Arbitration Agreement</label>'
+        "<h4>Certification</h4><p>I certify that the information in this application is true and complete.</p>"
+        + _TICK.format("I agree"))
+    [q] = left
+    assert "information in this application is true" in q["about"] and "jury" not in q["about"], q["about"]

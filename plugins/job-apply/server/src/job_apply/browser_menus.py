@@ -199,7 +199,7 @@ class MenusMixin:
                     pass
 
     async def _pick_from_listbox(self, page: Page, loc: Locator, field: dict, value: Any) -> str:
-        names = bool(field.get("names"))
+        names, major = bool(field.get("names")), str(field.get("major") or "")
         if await loc.evaluate(browser.TWIN_TICKED_JS) is not None:
             return await self._tick_in_multiselect(page, loc, field, value)
         for attempt in range(2):
@@ -209,13 +209,13 @@ class MenusMixin:
                 await self._close_menus(page)
                 await self._open(page, field["id"], loc)
                 options = await self._field_options(page, field["id"], loc, browser.LIST_REOPEN_WAIT)
-            choice = choose_option(value, options, names=names)
+            choice = choose_option(value, options, names=names, major=major)
             if choice is None and not field.get("pick_only"):
                 # Long lists are virtualized; typing jumps to the entry.
                 await page.keyboard.type(str(value), delay=40)
                 await page.wait_for_timeout(400)
                 options = await self._field_options(page, field["id"], loc, browser.LIST_JUMP_WAIT)
-                choice = choose_option(value, options, names=names)
+                choice = choose_option(value, options, names=names, major=major)
             if choice is None:
                 await page.keyboard.press("Escape")
                 raise ValueError(f"{value!r} doesn't match any option: {options[:30]}")
@@ -226,7 +226,7 @@ class MenusMixin:
                 # a choice that opened a list of its own (Workday's "How Did You Hear About Us?": "<employer>
                 # website ›" > "<employer> website", live test 2, issue #112, note 15): picked inside it
                 inner = await self._new_options(page, field["id"], loc, options, browser.LIST_NEW_WAIT)
-                entry = (browser._inner_choice(value, choice, inner, names, bool(field.get("group_only")))
+                entry = (browser._inner_choice(value, choice, inner, names, bool(field.get("group_only")), major)
                          if inner and inner != options else None)
                 if entry is not None:
                     await self._click_option(page, field["id"], entry)
@@ -249,9 +249,9 @@ class MenusMixin:
         "Asian": the review's), is searched for, and the exact one taken. Oracle's cx-multi-select too (MSTS' question
         7, run 144): its choices ticked show as pills under its box, and it sets its answer only as its list closes
         (closed here after the tick, the focus taken off it)."""
-        names = bool(field.get("names"))
+        names, major = bool(field.get("names")), str(field.get("major") or "")
         options = field.get("options") or []
-        choice = choose_option(value, options, names=names) if options else None
+        choice = choose_option(value, options, names=names, major=major) if options else None
         if options and choice is None:
             raise ValueError(f"{value!r} doesn't match any option: {options[:30]}")
         if choice is not None and browser._among(choice, await loc.evaluate(browser.TWIN_TICKED_JS) or []):
@@ -260,7 +260,7 @@ class MenusMixin:
         want = str(choice if choice is not None else value)
         try:
             shown = await self._open_ticks(page, field["id"], loc, search)
-            pick = choose_option(want, shown, names=names)
+            pick = choose_option(want, shown, names=names, major=major)
             if search and (pick is None or (norm(pick) != norm(want) and len(shown) >= browser._SEARCH_PAGE)):
                 await loc.fill("")
                 await loc.press_sequentially(browser._search_words(want), delay=30)
@@ -268,7 +268,7 @@ class MenusMixin:
                 found = await self._new_options(page, field["id"], loc, shown, browser.LIST_FILTER_WAIT)
                 # the narrowed list judges better than the first page: its exact one, else its nearest
                 better = next((o for o in found if norm(o) == norm(want)), None) \
-                    or (choose_option(want, found, names=names) if found else None)
+                    or (choose_option(want, found, names=names, major=major) if found else None)
                 if better is not None:
                     pick = better
                 elif pick is not None:  # nothing nearer: its first page's, from the list opened afresh
@@ -533,7 +533,7 @@ class MenusMixin:
             inner = await self._new_options(page, field["id"], loc, options, browser.LIST_NEW_WAIT)
             # (a group's own name given, a citizenship's country: never an entry of it taken by those words, which
             # can name a status the person doesn't have, "Permanent Resident of the United States": its entries asked)
-            entry = (browser._inner_choice(text, choice, inner, names)
+            entry = (browser._inner_choice(text, choice, inner, names, major=str(field.get("major") or ""))
                      if inner and inner != options and not field.get("group_only") else None)
             if entry is not None:  # the answer is in the group it opened (Onto's "ONTO Website" > "ONTO Website")
                 await self._click_option(page, field["id"], entry)

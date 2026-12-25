@@ -243,8 +243,10 @@ EXTRACT_JS = r"""
     if (l && txt(l)) return txt(l);
     const lb = labelledBy(el);
     if (lb) return lb;
-    const al = el.getAttribute('aria-label');
-    if (al) return clean(al);
+    // (a site may write its star as HTML in the name, Linde's salary box "...?<a style=...>*</a>": the tags out, the
+    // star left for isRequired and nothing of the markup shown to the person)
+    const al = (el.getAttribute('aria-label') || '').replace(/<\/?[a-z][^<>]*>/gi, ' ');
+    if (clean(al)) return clean(al);
     if (el.placeholder) return clean(el.placeholder);
     if (el.title) return clean(el.title);
     // a file box inside an upload widget labelled for it: Workday's questionnaire, its "...-FileUpload" wrapper
@@ -383,8 +385,10 @@ EXTRACT_JS = r"""
     // (and SAP's Gigya screen sets: data-required, their star a label of its own beside the question's, Edwards
     // Vacuum's "Make my profile visible to:", run 61)
     if (el.required || el.getAttribute('aria-required') === 'true' || el.getAttribute('data-required') === 'true') return true;
-    // "First Name *", "* First Name", "Email * (work)", Lever's "Full name ✱"; not "* indicates a required field"
-    if ((/[*✱＊∗]/.test(label || '') && !/indicates?|denotes?|required fields?/i.test(label))
+    // "First Name *", "* First Name", "Email * (work)", Lever's "Full name ✱"; not "* indicates a required field" (that
+    // alone: a question that asks the person to "indicate" their salary has a star of its own, Linde's)
+    const legend = /[*✱＊∗]\s*(?:[)\]:=-]\s*)?(?:indicates?|denotes?)\b|\b(?:indicates?|denotes?)\b[^.?!]{0,30}\b(?:required|mandatory)\b|required fields?/i;
+    if ((/[*✱＊∗]/.test(label || '') && !legend.test(label))
         || /\(required\)/i.test(label || '')) return true;
     // the box's own label drawn required by its class (its star drawn by CSS: "<label class="required">")
     const own = labelEl(el);
@@ -970,6 +974,9 @@ EXTRACT_JS = r"""
         ? clean(first.title) : '';
       if (titled) label = titled;
       const single = { id: idOf(first), kind: 'checkbox', label, required: isRequired(first, label), value: checkedOf(first) };
+      // (the box's own words where its label is another's, a fieldset's legend: where the box itself stands)
+      const ownWords = first.labels && first.labels[0] ? txt(first.labels[0]) : '';
+      if (ownWords && ownWords !== label) single.own = ownWords.slice(0, 200);
       // one the page marks wrong while it's unticked, as a group so marked (BrassRing's "Employment At Will", Edward
       // Jones' run 89: "Required" beside it, naming nothing)
       if (first.getAttribute('aria-invalid') === 'true' && !single.value) single.invalid = true;
@@ -1563,9 +1570,37 @@ EXTRACT_JS = r"""
   };
   const busy = [...document.querySelectorAll(LOADING)].some((el) => visible(el) && !faded(el)) || bones() || drawing()
     || empty || waiting();
+  // and a window over the page that says nothing but that the site is loading (ApplicantStack's "Loading, please wait"
+  // while it reads a resume, SCREEN's, live), which may write over boxes behind it. Never a dialog with anything to
+  // press or fill in it, or one that says anything else
+  const LOADING_SAID = /^(?:(?:loading|please wait|uploading|processing|parsing|reading)(?: (?:your|the) (?:resume|cv|file|application))?[\s,.!\u2026-]*)+$/i;
+  // (on the screen, and modal or over the middle of the page or of the form, as openDialogs looks: never a chat's
+  // corner or one off the screen)
+  const covers = (el) => {
+    const r = el.getBoundingClientRect();
+    const own = document.elementFromPoint((Math.max(r.left, 0) + Math.min(r.right, innerWidth)) / 2,
+      (Math.max(r.top, 0) + Math.min(r.bottom, innerHeight)) / 2);
+    if (!own || !el.contains(own)) return false;
+    let modal = el.getAttribute('aria-modal') === 'true';
+    try { modal = modal || el.matches(':modal'); } catch (e) { /* a browser without :modal */ }
+    if (modal) return true;
+    const middles = [[innerWidth / 2, innerHeight / 2]];
+    const form = document.querySelector('form');
+    if (form) {
+      const r = form.getBoundingClientRect();
+      middles.push([(Math.max(r.left, 0) + Math.min(r.right, innerWidth)) / 2,
+        (Math.max(r.top, 0) + Math.min(r.bottom, innerHeight)) / 2]);
+    }
+    return middles.some(([x, y]) => { const hit = document.elementFromPoint(x, y); return !!hit && el.contains(hit); });
+  };
+  const loadingWindow = [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], dialog[open], .modal')]
+    .some((el) => visible(el) && !faded(el) && LOADING_SAID.test((el.innerText || '').replace(/\s+/g, ' ').trim())
+      && ![...el.querySelectorAll('button, a[href], [role="button"], input:not([type="hidden"]), select, textarea')]
+        .some((c) => c.getClientRects().length > 0) && covers(el));
   return { fields, actions, errors, ...(wanted.length ? { wanted } : {}), ...(notices.length ? { notices } : {}),
            ...(cardNotices.length ? { card_notices: cardNotices } : {}),
            headings, dialogs, ...(busy ? { busy: true } : {}),
+           ...(loadingWindow ? { loading_window: true } : {}),
            ...(empty ? { empty_frame: true } : {}) };
 }
 """.replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS).replace("/*OPEN_DIALOGS*/", OPEN_DIALOGS_JS).replace("/*PILL_ON*/", PILL_ON_JS)
@@ -1647,8 +1682,9 @@ VISIBLE_TEXT_JS = r"""
 # Every word the page shows, for a look that mustn't miss any (Browser.all_words): the drawn words, those of open shadow
 # roots (innerText leaves them out), and what a box that can't be typed in says (a site's terms in a read-only box)
 ALL_WORDS_JS = r"""
-() => {
-  const parts = [document.body ? document.body.innerText : ''];
+(apart) => {
+  // `apart`: only the words that aren't the page's own text, so that what's drawn elsewhere can be told apart
+  const parts = apart || !document.body ? [] : [document.body.innerText];
   const drawn = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const roots = [document];
   while (roots.length) {
@@ -1660,6 +1696,12 @@ ALL_WORDS_JS = r"""
       }
       if ((el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' && el.type === 'text') && (el.readOnly || el.disabled)
           && el.value.length >= 40 && drawn(el)) parts.push(el.value);
+      // (terms folded away under "Read the terms": a box that agrees to them agrees to these words, seen or not)
+      if (apart && el.tagName === 'DETAILS' && !el.open && drawn(el)) {
+        const said = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), folded = [];
+        while (said.nextNode()) if (!/^(style|script|summary)$/i.test(said.currentNode.parentElement.tagName)) folded.push(said.currentNode.data);
+        parts.push(folded.join(' '));
+      }
     }
   }
   return parts.join('\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();

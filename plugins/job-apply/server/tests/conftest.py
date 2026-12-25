@@ -247,7 +247,7 @@ FAST_WAITS = {
     "pipeline": {"LATE_BUTTONS_WAIT": 5, "SIGN_IN_SETTLE": 3, "RESET_SETTLE": 3, "STEP_SAVE_WAIT": 3,
                  "STEP_LOAD_WAIT": 8, "BLANK_PAGE_WAIT": 8, "SIGN_IN_STEP_WAIT": 8, "ACCOUNT_WAIT": 7,
                  "ACCOUNT_STEP_WAIT": 5, "NOTICE_WAIT": 3, "NEW_TAB_WAIT": 0.75, "ACCOUNT_DRAW_WAIT": 0.5,
-                 "WAIT_STEP": 0.25, "DESK_SETTLE": 5,
+                 "WAIT_STEP": 0.25, "DESK_SETTLE": 5, "LOADING_WAIT": 3,
                  # (the Applier's poll and its settles: a mock site answers at once)
                  "POLL_SECONDS": 0.3, "ONCE_SETTLE": 0.2, "REFUSAL_SETTLE": 0.5, "INDICATOR_GONE_SETTLE": 0.5,
                  "LEFT_SIGN_IN_SETTLE": 0.5},

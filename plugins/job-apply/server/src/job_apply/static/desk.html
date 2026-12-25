@@ -2936,7 +2936,9 @@ function question(jobId, q, i, repeated = false, company = "") {
   // (said to the keyboard, touch and screen reader too: the checkbox is described by the same words, unseen)
   const said = `rem-${jobId}-${i}`;
   const once = q.id_unsure ? " For this application only." : "";
-  const about = q.about ? `<span class="small">“${esc(q.about)}”</span>`
+  const eachTime = q.each_time ? `<span class="small">An answer that agrees to this is asked every time, never remembered.</span>` : "";
+  const about = q.about ? `<span class="small">“${esc(q.about)}”</span>${eachTime}`
+    : eachTime ? eachTime
     : q.account ? `<span class="small">For this account only: never remembered.</span>`
     : q.employer_id ? `<span class="small">Leave empty to skip.${once}</span>`
     : q.id_unsure ? `<span class="small">${once.trim()}</span>` : "";
