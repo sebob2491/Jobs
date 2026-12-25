@@ -4849,10 +4849,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             # (an optional question of theirs alone, an ID at this employer: Save and carry on with it left empty
             # leaves it empty)
             optional = all(q.get("employer_id") and not q.get("required") for q in pending)
+            keeps = "" if all(map(yes_agrees, pending)) \
+                else f", and remembers {them} for next time unless you untick that"
             self._pause(run, "questions", f"{_count(len(pending), 'question')} your profile doesn't answer. Answer "
-                        f"{them} here: the desk fills {them} in, and remembers {them} for next time unless you untick "
-                        "that." + (f" {'It is' if len(pending) == 1 else 'They are'} optional: to leave "
-                                   f"{them} empty, press Save and carry on." if optional else "")
+                        f"{them} here: the desk fills {them} in{keeps}."
+                        + (f" {'It is' if len(pending) == 1 else 'They are'} optional: to leave {them} empty, press "
+                           "Save and carry on." if optional else "")
                         + couldnt, pending, code="questions")
         elif unfilled:
             late = _fill_timed_out(unfilled)

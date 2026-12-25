@@ -45,7 +45,7 @@ from .browser_uploads import UploadsMixin
 from .formjs import (ACTED_JS, ALL_WORDS_JS, STILL_THERE_JS,
                      CHALLENGE_JS, CHOICE_ON_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
                      LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, QUIET_JS, STEPS_BAR_JS, TOUCH_MARK_JS,
-                     TOUCHED_JS, TWIN_TICKED_JS, VISIBLE_TEXT_JS, WORKDAY_PROMPT_JS)
+                     TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, VISIBLE_TEXT_JS, WORKDAY_PROMPT_JS, Unopened)
 
 SUBMIT_RE = re.compile(r"\bsubmit\b|send (my )?application|finish (my )?application|complete (my )?application", re.I)
 # A form's own submit button with one of these labels is the final step too ("Apply", "Send").
@@ -1156,15 +1156,18 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
 
     async def words_apart(self) -> list[str]:
         """The words all_words puts after the page's own text wherever they are drawn (a child frame's, a web
-        component's, a read-only box's), and those of a section folded shut, one part a frame: they
-        can't be placed above or below a box."""
+        component's, a read-only box's), and those of a section folded shut, one part a frame, and each window's not
+        opened yet that a link beside a box to tick opens (Unopened): they can't be placed above or below a box."""
         async with self._lock:
             page, parts = await self.page(), []
             for frame in page.frames:
                 if frame is not page.main_frame and (_MEDIA_FRAME.match(frame.url) or _CAPTCHA_FRAME.match(frame.url)):
                     continue
-                with contextlib.suppress(PlaywrightError, _Hung):
-                    parts.append(str(await _bounded(frame.evaluate(ALL_WORDS_JS, frame is page.main_frame))) or "")
+                own = frame is page.main_frame
+                # (a frame that can't be read is passed over; the page itself never, which leaves its boxes theirs)
+                with contextlib.suppress(*() if own else (PlaywrightError, _Hung)):
+                    parts.append(str(await _bounded(frame.evaluate(ALL_WORDS_JS, own or "frame"))) or "")
+                    parts += map(Unopened, await _bounded(frame.evaluate(UNOPENED_TERMS_JS)))
             return [p for p in parts if p]
 
     async def still_there(self, ids: Collection[str]) -> set[str]:

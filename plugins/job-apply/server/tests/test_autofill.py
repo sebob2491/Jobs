@@ -7999,6 +7999,10 @@ def test_the_only_choice_left_of_another_kind_is_asked(tmp_path, degree, major, 
     ("Bachelor of Science", "Business", "Bachelor's Degree/Licenciatura"),
     ("Master of Science", "Business", "Master's (MA, MS, MBA, MEd)"),
     ("Associate of Applied Science", "Welding", "Associate's Degree / Junior College"),
+    ("Associate of Applied Science", "Welding", "Associate's (AA/AS)"),
+    ("Bachelor of Fine Arts", "Painting", "Bachelor's Degree (BA, BS)"),
+    ("Master of Business Administration", "Finance", "Master's Degree (MA, MS)"),
+    ("Master of Science", "Physics", "Masters/MBA"),
 ])
 def test_an_ordinary_word_in_a_level_names_no_field(tmp_path, degree, major, choice):
     assert _degree_given(_graduate(tmp_path, degree, major), ["High School", choice]) == choice

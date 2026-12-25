@@ -1933,6 +1933,10 @@ def test_an_answer_that_agrees_to_what_the_desk_never_does_is_named(field, answe
     ({"label": "Have you signed a non-compete with your current employer?", "kind": "radio_group"}, "Yes"),
     ({"label": "Are you currently under a non-compete agreement?", "kind": "radio_group"}, "Yes"),
     ({"label": "Do you presently have a non-compete?", "kind": "text"}, "Yes"),
+    ({"label": "Is there a non-compete agreement that would restrict you from working here?", "kind": "radio_group"},
+     "Yes"),
+    ({"label": "Does a non-compete agreement apply to you?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Are you authorized to work without a J-1 waiver?", "kind": "radio_group"}, "Yes"),
 ])
 def test_a_no_a_fact_or_a_plain_answer_agrees_to_nothing(field, answer):
     assert rc.agrees_to(field, answer) is None
