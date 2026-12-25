@@ -8508,10 +8508,14 @@ def _box_name(field: dict[str, Any]) -> str:
 
 def _profile_dialog(data: dict[str, Any]) -> bool:
     """Is this the step that makes a profile on the site ("Create your profile"), holding only name, email, phone and
-    place boxes? A resume box, a question or a password makes it another page."""
+    place boxes? A resume box, a question or a password makes it another page; a sign-up's box beside it (job alerts),
+    or one in another form of the page's (a job search), doesn't."""
     heads = [str(h).strip() for h in [*(data.get("headings") or []),
                                       *(d.get("heading") or "" for d in data.get("dialogs") or [])]]
-    fields = data.get("fields") or []
+    fields = [f for f in data.get("fields") or [] if not f.get("aside")]
+    its = next((f.get("form") for f in fields if _PROFILE_NAME_BOX.match(_box_name(f))), None)
+    if its is not None:
+        fields = [f for f in fields if f.get("form") in (its, None) or f.get("kind") in ("file", "password")]
     return bool(fields) and any(_PROFILE_HEADING.match(h) for h in heads) and all(
         f.get("kind") not in ("file", "password", "checkbox", "textarea", "radio_group", "checkbox_group")
         and _PROFILE_BOX.match(_box_name(f)) for f in fields)

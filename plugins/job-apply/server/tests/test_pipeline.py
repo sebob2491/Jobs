@@ -520,12 +520,13 @@ def test_only_a_create_your_profile_of_name_phone_and_place_boxes_is_that_step()
     assert not pipeline._profile_dialog({"headings": ["Create your profile"], "fields": []})
 
 
-@pytest.mark.parametrize("auto", [False, True])
-def test_a_create_your_profile_dialog_is_never_called_ready_nor_sent(srv, monkeypatch, auto):
+@pytest.mark.parametrize("auto, beside", [(False, ""), (True, ""), (True, "?alerts"), (True, "?search")])
+def test_a_create_your_profile_dialog_is_never_called_ready_nor_sent(srv, monkeypatch, auto, beside):
     """The dialog makes a profile on the site and sends no application: the desk stops there for the person, with
-    Submit for me on too, and puts the profile's name over the site's own "1729" in its last name box."""
+    Submit for me on too, and puts the profile's name over the site's own "1729" in its last name box. A box of the
+    page's own beside it (a job-alerts sign-up, a job search) doesn't make it the application."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
-    job = srv.add_job(url=fixture_url("site/eightfold-create-profile.html"), title="Technician",
+    job = srv.add_job(url=fixture_url("site/eightfold-create-profile.html") + beside, title="Technician",
                       company="Example Aerospace")["job"]
     applier = Applier(srv)
     applier.auto_submit = auto
