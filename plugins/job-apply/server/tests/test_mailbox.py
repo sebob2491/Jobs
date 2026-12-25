@@ -697,3 +697,10 @@ def test_a_hourly_employers_code_mail_is_its_own(job_apply_home, company, host, 
     theirs = pipeline._employer_mail_domains(other, set())
     assert mailbox.pick([mail], 1000.0, mine, "code").value == "482913"
     assert mailbox.pick([mail], 1000.0, theirs, "code") is None
+
+
+def test_edward_jones_code_from_its_own_domain_is_still_taken_on_its_oracle_site(job_apply_home):
+    """Moving its careers address to its Oracle host took edwardjones.com off the senders (the review of the stops
+    package)."""
+    host = "edwardjones-iaynqy.fa.ocs.oraclecloud.com"
+    assert pipeline._employer_mail_domains("Edward Jones", {host}) == {"edwardjones.com"}

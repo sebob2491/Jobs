@@ -194,6 +194,7 @@ companies:
     az_sites: Tempe (HQ campus)
     confidence: high          # live check, Dec 2026: 5 openings in Tempe for the finance titles, and the first step of one
     search: {oracle: {host: edwardjones-iaynqy.fa.ocs.oraclecloud.com, site: CX_1001}}
+    mail_domains: [edwardjones.com]   # its own domain, trusted before its careers address moved to Oracle's host
   - name: PayPal
     careers_url: https://paypal.wd1.myworkdayjobs.com/jobs
     ats: workday              # careers.pypl.com answers with a Cloudflare challenge; its postings are on Workday

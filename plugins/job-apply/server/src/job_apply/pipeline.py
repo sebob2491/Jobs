@@ -5133,7 +5133,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 self._log(run, run.reason)  # (the browser's own words, for Report a problem)
                 job = srv.tracker().get(run.job_id, with_description=False) or {}
                 host = unreached_at(said) or host_of(job.get("apply_url") or job.get("url"))
-                run.reason = _no_answer_says(said, host)
+                run.reason = _no_answer_says(said, host, run.pressed_before)
             self._log(run, run.reason)
             return False
         self._log(run, f"opened {opened['url']}")
@@ -7490,8 +7490,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
         """Wait for a step that may email, just pressed, to answer: its page other than `looked` (a code step drawn in
         place) or the site saying to try again later. True once either shows. The wait ends, False, on an error the
         page didn't show before the press (`said`) or a CAPTCHA: the press is a stall then, and they're its to read.
-        `oracle`: the page pressed on, Oracle's email step: it has answered only once its address or its boxes are
-        other than then (a spinner or a button drawn meanwhile is the same step still)."""
+        `oracle`: the page pressed on, Oracle's email step: it has answered only once its address changes or a box it
+        didn't have is drawn (a spinner, a button, or the form hidden a moment is the same step still)."""
         moved = False
 
         async def answered() -> bool:
@@ -7503,7 +7503,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin):
                 return True
             elif oracle is not None:
                 moved = (_steady_url(data.get("url")) != _steady_url(oracle.get("url"))
-                         or questions_shown(data.get("fields") or []) != questions_shown(oracle.get("fields") or []))
+                         or bool(_box_labels(data) - _box_labels(oracle)))
             else:
                 moved = _fingerprint(data) != looked
             return moved
@@ -8904,14 +8904,22 @@ def _oracle_email_step(data: dict[str, Any]) -> bool:
                     for f in data.get("fields") or []))
 
 
-def _no_answer_says(error: str, host: str) -> str:
+def _no_answer_says(error: str, host: str, pressed: bool) -> str:
     """A job's page that never opened because nothing answered, in the person's words: which site, or their own
-    connection where the browser says it had none. Never why the site didn't answer: it isn't known."""
+    connection where the browser says it had none. Never why the site didn't answer: it isn't known. Where Submit was
+    `pressed` for the job before, it may have gone in: said first, and never "nothing was sent"."""
+    before = ("Submit was pressed for this job before and no confirmation showed, so it may have gone through: check "
+              "your email or the site first. ") if pressed else ""
+    unsent = "" if pressed else " Nothing was sent."
     if re.search(r"INTERNET_DISCONNECTED|NETWORK_CHANGED", error):
-        return ("Your computer's internet connection dropped, so the job's page didn't open. Nothing was sent. Check "
+        return (f"{before}Your computer's internet connection dropped, so the job's page didn't open.{unsent} Check "
                 "the connection, then press Try again.")
-    return (f"{host or 'The site'} didn't answer, so the job's page didn't open. Nothing was sent. The desk looks "
-            "again at the next search; you can also press Try again.")
+    return f"{before}{host or 'The site'} didn't answer, so the job's page didn't open.{unsent} Press Try again later."
+
+
+def _box_labels(data: dict[str, Any]) -> set[str]:
+    """A page's boxes by their labels, numbers left out (a ticking counter is the same box)."""
+    return {re.sub(r"\d+", "#", norm(str(f.get("label") or ""))) for f in data.get("fields") or []}
 
 
 def _may_email(run: Run, data: dict[str, Any], kind: str, view: str | None, finish: dict[str, Any] | None) -> bool:

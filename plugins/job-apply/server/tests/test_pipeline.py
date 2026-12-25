@@ -21064,6 +21064,12 @@ ORACLE_EMAIL_STEP = """<!doctype html><html><head><title>Job application form</t
         + '<button type="submit">VERIFY</button></form>';
     };
     if (mode === '?lost') { if (n >= 2) code(); return; }
+    if (mode === '?hidden' && n === 1) {  // (the step's form hidden behind "Loading..." for a second, then back)
+      const form = document.getElementById('f');
+      form.style.display = 'none';
+      form.insertAdjacentHTML('afterend', '<p id="sp">Loading...</p>');
+      setTimeout(() => { form.style.display = ''; document.getElementById('sp').remove(); }, 1000);
+    }
     if (n > 1) { page.insertAdjacentHTML('beforeend', '<div role="alert">Something went wrong. Try again later.</div>');
                  return; }
     page.insertAdjacentHTML('beforeend', '<button type="button">Cancel request</button>');
@@ -21076,7 +21082,7 @@ ORACLE_EMAIL_STEP = """<!doctype html><html><head><title>Job application form</t
 
 
 @pytest.mark.parametrize("mode, code, presses", [("refused", "try_later", "1"), ("code", "email_code", "1"),
-                                                 ("lost", "email_code", "2")])
+                                                 ("lost", "email_code", "2"), ("hidden", "try_later", "1")])
 def test_oracles_email_step_is_pressed_again_only_where_nothing_answered(srv, monkeypatch, job_apply_home, mode,
                                                                          code, presses):
     """Oracle's email step (the run of Dec 23, 18 employers): after Next the desk pressed Next again, so each try was
@@ -21118,8 +21124,7 @@ def test_only_oracles_own_email_step_is_known_by_its_address(url, box, expected)
 
 @pytest.mark.parametrize("error, says", [
     ("Page.goto: net::ERR_NAME_NOT_RESOLVED at https://careers-x.icims.com/jobs/1/job",
-     "careers-x.icims.com didn't answer, so the job's page didn't open. Nothing was sent. The desk looks again at the "
-     "next search; you can also press Try again."),
+     "careers-x.icims.com didn't answer, so the job's page didn't open. Nothing was sent. Press Try again later."),
     ("Page.goto: net::ERR_INTERNET_DISCONNECTED at https://careers-x.icims.com/jobs/1/job",
      "Your computer's internet connection dropped, so the job's page didn't open. Nothing was sent. Check the "
      "connection, then press Try again."),
@@ -21148,3 +21153,33 @@ def test_a_page_that_never_opened_says_which_site_didnt_answer(srv, monkeypatch,
     r = run(go())
     assert r.reason == says, (r.reason, r.log)
     assert any(error in line for line in r.log), r.log
+
+
+@pytest.mark.parametrize("error", ["Page.goto: net::ERR_NAME_NOT_RESOLVED at https://careers-x.icims.com/jobs/1/job",
+                                   "Page.goto: net::ERR_INTERNET_DISCONNECTED at https://careers-x.icims.com/jobs/1"])
+def test_a_job_whose_submit_was_pressed_is_never_told_nothing_was_sent(srv, monkeypatch, job_apply_home, error):
+    """After a restart, a job whose Submit was pressed with no confirmation was carried on, its site didn't answer, and
+    the card said "Nothing was sent." over the warning that it may have gone in (the review of the stops package)."""
+    job = srv.add_job(url="https://careers-x.icims.com/jobs/1/job", title="FSE", company="Example Fab")["job"]
+
+    async def no_page(**_):
+        return {"url": "chrome-error://chromewebdata/", "navigation_error": error}
+
+    monkeypatch.setattr(srv, "open_application", no_page)
+    applier = Applier(srv)
+    r = pipeline.Run(job["id"], "FSE", "Example Fab", status="needs_you", need="check_submit",
+                     reason=pipeline.RESTART_CHECK, code="check_submit", pressed_before=True, started=True)
+
+    async def go():
+        applier.start()
+        try:
+            applier.runs[job["id"]] = r
+            applier.resume(job["id"])
+            await until(lambda: r.status == "failed", about=state(r))
+        finally:
+            await applier.stop()
+
+    run(go())
+    assert "Nothing was sent" not in r.reason, r.reason
+    assert r.reason.startswith("Submit was pressed for this job before and no confirmation showed, so it may have "
+                               "gone through: check your email or the site first. "), r.reason
