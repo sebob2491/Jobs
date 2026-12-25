@@ -201,6 +201,13 @@ class BlocksMixin:
             box = {name: item.locator(f'[data-automation="{name}"]')
                    for name in ("job-title-textbox", "to-month-dropdown", "to-year-textbox")}
             wait = browser.CARD_EDIT_WAIT
+
+            def button(name: str, words: str) -> Any:
+                # (drawn only while the editor is open, so no saved page holds them: the name UKG's other panels give
+                # theirs, or else the card's own button that says just that)
+                return item.locator(f'[data-automation="{name}"]').or_(
+                    item.get_by_role("button", name=words, exact=True))
+
             try:
                 await item.locator('[data-automation="edit-button"]').click(timeout=wait)
                 await box["to-year-textbox"].wait_for(state="visible", timeout=wait)
@@ -210,13 +217,13 @@ class BlocksMixin:
                 if title and await box["job-title-textbox"].input_value(timeout=wait) != title:
                     await box["job-title-textbox"].fill(title, timeout=wait)
                     await box["job-title-textbox"].blur()
-                await item.locator('[data-automation="save-button"]').click(timeout=wait)
+                await button("save-button", "Save").click(timeout=wait)
                 await editor.wait_for(state="hidden", timeout=wait)
             except PlaywrightError:
                 pass  # (looked at below: an editor still open is cancelled)
             with contextlib.suppress(PlaywrightError):
                 if await editor.is_visible():
-                    await item.locator('[data-automation="cancel-button"]').click(timeout=wait)
+                    await button("cancel-button", "Cancel").click(timeout=wait)
                     await editor.wait_for(state="hidden", timeout=wait)
                     return False
                 end = await item.locator('[data-automation="date-range-label"]').inner_text(timeout=wait)

@@ -109,6 +109,18 @@ def test_the_end_date_the_site_read_is_taken_off_the_job_still_held_before_the_r
 
 
 @browser
+@pytest.mark.parametrize("query, ended", [("?bare", True), ("?bare&refuse", False)])
+def test_the_editors_own_save_and_cancel_are_found_by_their_words_where_they_arent_named(srv, job_apply_home, query,
+                                                                                         ended):
+    """No saved page holds the work editor's Save and Cancel (UKG draws them as it opens): where they carry no
+    data-automation, the card's buttons that say Save and Cancel are pressed."""
+    r, pressed, records, _ = walk(srv, job_apply_home, query)
+    assert r.status == "ready", (r.status, r.reason, r.log)
+    assert (records[0]["toYear"] == "") is ended, (pressed, records[0], r.log)
+    assert pressed == ["edit Intel", "save"] + ([] if ended else ["cancel"]), pressed
+
+
+@browser
 def test_submit_for_me_sends_once_the_end_date_is_off(srv, job_apply_home):
     """(The control for the holds below: with the card put right, "Submit for me" presses Submit.)"""
     r, pressed, records, _ = walk(srv, job_apply_home, submit=True)
