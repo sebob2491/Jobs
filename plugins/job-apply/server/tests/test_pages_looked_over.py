@@ -391,3 +391,77 @@ def test_the_files_a_page_lists():
                  "Upload your résuméPDF or Word (.docx), up to 10 MB", "Download our benefits-guide.pdf\nNext",
                  "Read more in benefits-guide.pdf before you apply"):
         assert other_files(line, ours) == [], line
+
+
+# ------------------------------------------------------- a box under words the desk never agrees to (accept_notices)
+_CALLS = ("I hereby consent to receive prerecorded or autodialed telephone calls or text messages from or on behalf "
+          "of Example Health via an automated system about work-related subjects.")
+_RELEASE = ("I release from all liability Example Fab, its agents, and all persons and organizations that give it "
+            "information about me.")
+_PRIVACY = ("Example Fab collects your personal information to consider your application. We may share it with our "
+            "affiliates. See our terms of use. I certify that my answers are true and complete. I authorize Example "
+            "Fab to conduct a background check.")
+
+
+def attests(srv, words, label, extra=""):
+    """A page of an application with `words` over one required box (`label`), and what the desk does with it under
+    settings.accept_notices: the run, the questions left and whether the box is ticked."""
+    async def go():
+        page = await srv.browser.page()
+        await page.goto(fixture_url("site/steps.html") + "?plan=words")
+        await page.evaluate("""([words, label, extra]) => { document.getElementById('app').innerHTML =
+          '<h2>Voluntary Disclosures</h2><h3>Terms and Conditions</h3><p></p>' + extra
+          + '<input type=checkbox id=t required><label for=t></label><button>Submit</button>';
+          document.querySelector('#app p').textContent = words;
+          document.querySelector('#app label').textContent = label; }""", [words, label, extra])
+        applier, r = Applier(srv), pipeline.Run(1)
+        data = await srv.browser.inspect(include_dropdown_options=False)
+        pending = [f for f in data["fields"] if f.get("required")]
+        left = await applier._attest(r, pending)
+        left = await applier._said_above(left)
+        return r, left, await page.evaluate("document.getElementById('t').checked")
+    return run(go())
+
+
+@pytest.mark.parametrize("words, label, sentence", [
+    (_CALLS, "I consent to the above terms and conditions.", "autodialed"),
+    (_RELEASE, "I agree to the Terms and Conditions", "release from all liability"),
+    (_RELEASE, "Yes, I have read and consent to the terms and conditions", "release from all liability"),
+    ("I hereby release employers and schools from all liability in responding to inquiries. " + "Our history. " * 90,
+     "I have read and agree to the terms and conditions", "release employers and schools"),
+    ("By checking the box below, you consent to receive automated calls and texts from Example Fab.",
+     "I certify my answers are true", "automated calls"),
+])
+def test_a_box_under_words_the_desk_never_agrees_to_is_the_persons(srv, words, label, sentence):
+    """HonorHealth's, Microchip's and Panera's "I agree" boxes (the full runs of 0.4.82 and 0.4.84), ticked for the
+    person under autodialed calls and releases from liability."""
+    r, left, ticked = attests(srv, words, label)
+    assert not ticked and r.agreed == [], r.log
+    [q] = left
+    assert sentence in q["about"], q
+
+
+def test_a_box_under_a_privacy_notice_and_the_truth_of_the_answers_is_still_ticked(srv):
+    r, left, ticked = attests(srv, _PRIVACY, "I have read and agree to the Privacy notice and Terms of use.")
+    assert ticked and left == [], (r.log, left)
+    [agreed] = r.agreed
+    assert "Example Fab collects your personal information" in agreed["words"] \
+        and agreed["heading"].startswith("I have read"), agreed
+
+
+def test_a_box_on_a_page_the_desk_cant_read_is_the_persons(srv, monkeypatch):
+    async def unread(most):
+        raise TimeoutError("the frame never answered")
+    monkeypatch.setattr(srv.browser, "all_words", unread)
+    r, left, ticked = attests(srv, _PRIVACY, "I agree to the Terms of Use")
+    assert not ticked and len(left) == 1 and r.agreed == [], r.log
+
+
+def test_the_card_of_a_bare_i_agree_says_the_release_above_it_not_only_the_end_of_the_words(srv):
+    """Matheson's "I agree*": the end of the words above it cut off the release from liability in them."""
+    words = ("I hereby release the Company and its representatives from liability to me in performing the "
+             "investigation. " + "AT-WILL: your employment may end at any time. " * 20
+             + "I AGREE TO ALL OF THE FOREGOING.")
+    r, left, ticked = attests(srv, words, "I agree*")
+    [q] = left
+    assert not ticked and "release the Company and its representatives from liability" in q["about"], q

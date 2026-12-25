@@ -1857,3 +1857,41 @@ def test_every_kind_of_look_has_words_for_the_person():
 def test_a_long_label_and_a_long_answer_are_cut_short():
     [look] = looks(box("Which " + "very " * 40 + "long shift?", "Nights " * 40, "select"))
     assert len(look.label) <= rc.SHOWN and len(look.shows) <= rc.SHOWN and look.label.endswith("\u2026")
+
+
+# ----------------------------------------------------------------------------- what a box the desk would tick agrees to
+def _box(label, kind="checkbox", **more):
+    return {"id": "t", "kind": kind, "label": label, "value": True, **more}
+
+
+def test_a_box_agrees_to_what_stands_above_it_where_its_ticked():
+    release = "I release Example Fab from all liability for what it learns about me."
+    box = _box("I agree to the Terms and Conditions")
+    text = f"Terms and Conditions\n{release}\nI agree to the Terms and Conditions\nSubmit"
+    assert rc.box_agrees(text, [box], box) == release
+    # (and where the words above are a privacy notice and the answers' truth alone, nothing)
+    plain = ("We collect your information and share it with our affiliates.\nI certify my answers are true.\n"
+             "I agree to the Terms and Conditions")
+    assert rc.box_agrees(plain, [box], box) == ""
+
+
+def test_a_box_covers_a_sentence_the_page_says_agrees_either_way():
+    box = _box("I consent to the above terms")
+    said = "By submitting your application you agree to receive text messages from Example Fab."
+    assert "text messages" in rc.box_agrees(f"{said}\nI consent to the above terms", [box], box)
+    other = _box("My answers are true")
+    assert rc.box_agrees(f"{said}\nMy answers are true", [other], other) == ""  # (not the box's to answer)
+
+
+def test_a_list_that_agrees_is_read_as_a_ticked_box_is():
+    pick = _box("Acknowledgement", "select", value="I agree to the statements above",
+                options=["I agree to the statements above"])
+    text = "I release Example Fab from all liability.\nAcknowledgement\nI agree to the statements above"
+    assert "from all liability" in rc.box_agrees(text, [pick], pick)
+
+
+def test_the_release_above_a_box_is_found_however_it_is_put():
+    box = _box("I agree")
+    text = "The Company is released from any and all claims.\nMore words.\nI agree"
+    assert "released from any and all claims" in rc.waiver_above(text, box)
+    assert rc.waiver_above("Do you waive your rights?\nI agree", box) == ""

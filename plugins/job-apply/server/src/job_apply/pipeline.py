@@ -63,7 +63,7 @@ from .pipeline_letters import LettersMixin
 from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (LAST_LOOKS, LookedOver, OwnPress, SendingMixin, _asks, _asks_the_same, begun_before,
                                boxes_as_shown, its_submit, lines_said, looks_said, step_numbers, own_press, things_said)
-from .review_check import Look, Put
+from .review_check import Look, Put, box_agrees, waiver_above, words_above
 
 
 # ---------------------------------------------------------- timings and limits
@@ -240,6 +240,7 @@ _ANYWHERE_WORDS = re.compile("|".join(f"(?:{NEVER[kind].pattern})" for kind in s
 # A job that went in keeps its tab (its confirmation, for the person to see) while it's among the newest
 # this many: one tab per job adds up over a long queue
 DONE_TABS_KEPT = 3
+PAGE_WORDS = 200_000  # characters of a page read for what stands above a box; a longer page isn't read whole
 ABOUT_SAID = 400  # characters of the words above a box that says little, on its question card (their end)
 ABOUT_LOOKS = 6  # and how many such boxes on one card are looked at (one gone since takes a few seconds)
 SHARED_LOOK_BACK = 30  # seconds looked back for a job's code while an earlier job waits on the same sender
@@ -7799,9 +7800,26 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         complete, or its consent to the background check that comes with applying (_attestation),
         is picked for the person and said in the log. Its answers come only from the profile and
         the person, so it is true; questions still open are theirs to answer before it's sent.
-        Returns the questions left."""
+        Never a box whose words above it agree to what the desk never agrees to (review_check.box_agrees): that one is
+        the person's, with the sentence on its card, as one on a page the desk can't read is. Returns the questions
+        left."""
         attest = {q["id"]: value for q in pending if (value := _attestation(q)) is not None}
         if not attest or not _may_accept_notices():
+            return pending
+        words, boxes = await self._box_page()
+        above: dict[str, str] = {}
+        theirs: dict[str, str] = {}
+        for fid, value in attest.items():
+            box = boxes.get(str(fid))
+            if not words or box is None:
+                theirs[fid] = ""
+            elif said := box_agrees(words, list(boxes.values()), {**box, "value": value}):
+                theirs[fid] = said
+            else:
+                above[fid] = words_above(words, box, AGREED_WORDS)
+        attest = {fid: value for fid, value in attest.items() if fid not in theirs}
+        pending = [{**q, "about": why} if (why := theirs.get(str(q.get("id")))) else q for q in pending]
+        if not attest:
             return pending
         run.did("picked", [q for q in pending if q["id"] in attest])
         out = await self.srv.fill_form([{"id": fid, "value": value} for fid, value in attest.items()])
@@ -7815,16 +7833,31 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 value = attest[q["id"]]  # (a choice's words are what it agrees to, apart from its list's label)
                 picked = [] if value is True else [str(v) for v in value] if isinstance(value, list) else [str(value)]
                 run.keep_agreed("attestation", q.get("label") or "", "; ".join(picked) or "ticked",
-                                q.get("label") or "", picked)
+                                above[q["id"]], picked)
         return [q for q in pending if q["id"] not in done]
+
+    async def _box_page(self) -> tuple[str, dict[str, dict[str, Any]]]:
+        """The page's words, all of them, and its boxes by id, to read what stands above a box: ("", {}) where either
+        can't be read whole, which leaves the box to the person."""
+        try:
+            data = await self.srv.inspect_form(include_dropdown_options=False)
+            words = await self.srv.browser.all_words(PAGE_WORDS)
+        except Exception:
+            return "", {}
+        if len(words) >= PAGE_WORDS:
+            return "", {}
+        return words, {str(f.get("id")): f for f in data.get("fields") or []}
 
     async def _said_above(self, pending: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """A box to tick whose own words don't say what it asks (Taylor Morrison's Workday "Acknowledgment*", run 73:
-        what it acknowledges, and certifies, is the paragraph above it) goes on the card with those words."""
+        what it acknowledges, and certifies, is the paragraph above it) goes on the card with those words. Where they
+        hold a sentence of what the desk never agrees to, a release or a sign-up, the card says that sentence whole
+        rather than only the end of the words; one _attest left the person for it keeps the sentence it gave."""
         out, looks = [], 0
+        page: tuple[str, dict[str, dict[str, Any]]] | None = None
         for q in pending:
             label = clean_label(q.get("label") or "")
-            if q.get("kind") == "checkbox" and q.get("id") and looks < ABOUT_LOOKS and (
+            if q.get("kind") == "checkbox" and q.get("id") and not q.get("about") and looks < ABOUT_LOOKS and (
                     len(label.split()) <= 3 or _BARE_AGREE.match(label) or _READ_ABOVE.search(label)
                     or _READ_UNDERSTOOD.match(label) or _UNDERSTOOD_AGREE.match(label)):
                 looks += 1
@@ -7832,6 +7865,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     above = await self.srv.browser.words_before(str(q["id"]))
                     if above and norm(above) != norm(label):
                         q = {**q, "about": above[-ABOUT_SAID:]}
+                    page = page or await self._box_page()
+                    words, boxes = page
+                    box = boxes.get(str(q["id"]))
+                    if box is not None and (said := box_agrees(words, list(boxes.values()), box)
+                                            or waiver_above(words, box)):
+                        q = {**q, "about": said}
             out.append(q)
         return out
 

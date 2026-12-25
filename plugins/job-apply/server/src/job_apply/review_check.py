@@ -13,7 +13,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import re
-from collections.abc import Callable, Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -819,6 +819,7 @@ _BY_ANSWERING = re.compile(r"\W*by (?:selecting|choosing|checking|ticking|markin
                            r"\b(?:yes|agree|box)\b", re.I)
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"\u201c(*])")
 WHY_SAID = 200  # characters of a sentence of the page said
+ABOUT_WHOLE = 600  # characters of a sentence said with a question on its card: enough to see what it is
 LIST_LINES = 12  # lines read of a list under a line that ends in a colon
 GO_ON = 2  # paragraphs read as going on from one that agrees by applying, and again after each that does
 LIST_GOES_ON = 12  # and after one that agrees to what follows, or what's below
@@ -1014,12 +1015,13 @@ def _says_no(f: dict[str, Any]) -> bool:
     return _nothing_in(f) or str(f.get("value")).lower() == "false" or bool(_REFUSED.match(_text(f.get("value"))))
 
 
-def _agreements(text: str, fields: Collection[dict[str, Any]]) -> Iterator[str]:
-    """The sentences of a page that applying_agrees looks for, in its order."""
+def _agreements(text: str, fields: Collection[dict[str, Any]], signed_to: int = 0) -> Iterator[str]:
+    """The sentences of a page that applying_agrees looks for, in its order. `signed_to`: how far down the page's words
+    something agrees to them, beside what _signed finds (a box the desk would tick: box_agrees)."""
     questions, paragraphs = _questions_words(fields), [(at, lines, " ".join(lines)) for at, lines in _paragraphs(text)]
     drawn_with = [w for w in questions if len(w) >= CUT_MATCHES]  # (a tick's words, on one line with what's beside it)
     its_boxes = [f for f in fields if isinstance(f, dict) and not f.get("aside")]
-    agreed = max([_signed(fields, text), *(at for at, _, words in paragraphs if _THE_ABOVE.search(words)
+    agreed = max([signed_to, _signed(fields, text), *(at for at, _, words in paragraphs if _THE_ABOVE.search(words)
                                            and _BY_DOING.search(words) and _AGREEING.search(words))])
     # (what each sentence says, and whether it's a question's, once for one said over and over)
     read: dict[tuple[str, int], str | None] = {}
@@ -1091,13 +1093,74 @@ def applying_agrees(text: str, fields: Collection[dict[str, Any]] = ()) -> str:
     name over their signature; "" where none does. The first of them, or the first that waives a right. An agreement to
     the site's terms or privacy notice, or that the answers are true, isn't one, nor is a question's own words, which
     its answer agrees to or not. `fields`: the page's boxes."""
+    said = _the_first_that_counts(_agreements(text or "", fields))
+    return said if len(said) <= WHY_SAID else said[:WHY_SAID - 1].rstrip() + "\u2026"
+
+
+def _the_first_that_counts(found: Iterable[str]) -> str:
+    """The first of a page's sentences that agree, or the first that waives a right; "" where there is none."""
     said = ""
-    for found in _agreements(text or "", fields):
-        waives = _never_for_them(found, only=_RIGHTS)
-        said = found if waives else said or found
+    for each in found:
+        waives = _never_for_them(each, only=_RIGHTS)
+        said = each if waives else said or each
         if waives:
             break
-    return said if len(said) <= WHY_SAID else said[:WHY_SAID - 1].rstrip() + "\u2026"
+    return said
+
+
+# A sentence that says the box it stands beside is what agrees ("By checking the box below, you consent ...")
+_BY_THE_BOX = re.compile(r"\b(?:check(?:ing)?|tick(?:ing)?|select(?:ing)?|mark(?:ing)?|click(?:ing)?)\b[^.;]{0,30}"
+                         r"\b(?:box|below)\b|\b(?:box|checkbox) (?:below|above)\b", re.I)
+
+
+def _box_at(text: str, box: dict[str, Any]) -> int:
+    """Where a box stands in the page's words (by its label), or their end where the label isn't among them: what stands
+    above it can't then be told apart, so all of them are."""
+    label = clean_label(box.get("label") or "")
+    at = text.rfind(label[:CUT_MATCHES]) if label else -1
+    return len(text) if at < 0 else at
+
+
+def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any]) -> str:
+    """What ticking a box, or picking its agreement, would agree to that the desk never agrees to for the person: a
+    sentence of the page (a waiver first), or "" where none does. The words above the box are read as they would be with
+    it ticked, whatever kind of box it is: a sentence the page only has with the box ticked, or one it has either way
+    that the box's words answer to (they speak of the terms or what is above, or say only that they agree, and the
+    sentence is above the box; or the sentence says that the box is what agrees)."""
+    at = _box_at(text, box)
+    others = [f for f in fields if isinstance(f, dict) and f.get("id") != box.get("id")]
+    ticked = {**box, "kind": "checkbox", "value": True}
+    on = list(_agreements(text, [*others, ticked], signed_to=at))
+    off = set(_agreements(text, [*others, {**ticked, "value": False}]))
+    label = clean_label(box.get("label") or "")
+    chosen = box.get("value") if isinstance(box.get("value"), (str, list)) else ""
+    refers = bool(_TO_IT.search(f"{label} {chosen}") or _SAYS_ONLY_YES.fullmatch(label))
+    covered = [s for s in on if s not in off or refers and -1 < text.find(s[:CUT_MATCHES]) <= at]
+    # (a sentence that says ticking the box is what agrees: the box's own words needn't answer to it, and the look
+    # reads it as that box's answer to give)
+    # (never another box's own question, "By clicking the 'I agree' button below, you are consenting to Texting")
+    own = [*_questions_words(others), label, *(str(o) for o in box.get("options") or [])]
+    covered += [s for line in text[:at].splitlines() for s in _SENTENCE.split(line.strip())
+                if _BY_THE_BOX.search(s) and _never_for_them(s, only=_AGREEMENT_KINDS | {EMAILS})
+                and not _is_a_questions(s, own)]
+    return _the_first_that_counts(covered)[:ABOUT_WHOLE]
+
+
+def words_above(text: str, box: dict[str, Any], most: int) -> str:
+    """A page's words down to a box, the `most` characters nearest it first and the rest after: what's kept with an
+    agreement keeps its first words whole and, past them, those around a waiver's (pipeline.Run.keep_agreed)."""
+    above = text[:_box_at(text, box) + CUT_MATCHES]
+    return f"{above[-most:]}\n{above[:-most]}"
+
+
+def waiver_above(text: str, box: dict[str, Any]) -> str:
+    """The sentence nearest above a box that waives a right (never.py's), however it is put, or "": for the card of a
+    box the desk leaves to the person, so that the person reads it, not only the words just above the box."""
+    for line in reversed(text[:_box_at(text, box)].splitlines()):
+        for said in reversed(_SENTENCE.split(line.strip())):
+            if said and not said.endswith("?") and _never_for_them(said, only=_RIGHTS):
+                return said[:ABOUT_WHOLE]
+    return ""
 
 
 # ----------------------------------------------------------------- whose application it is, and the resume it asks for

@@ -186,7 +186,10 @@ def record_findings(check: str, rec: dict[str, Any]) -> Iterator[str]:
 # for a waiver alone, as the choices picked are read for the rest
 AGREED_KINDS = ANYWHERE
 _GATE_KINDS = frozenset({"arbitration", "waiver"})
-_AGREED_SAYS = {"arbitration": "names arbitration", "waiver": "waives a right", "signs up": "signs the applicant up"}
+_CALLS = frozenset({"texts or calls"})
+_AUTOMATED = re.compile(r"autodial\w*|pre-?recorded", re.I)
+_AGREED_SAYS = {"arbitration": "names arbitration", "waiver": "waives a right", "signs up": "signs the applicant up",
+                "texts or calls": "takes texts or automated calls"}
 
 
 def agreements(rec: dict[str, Any]) -> list[dict[str, Any]]:
@@ -205,8 +208,12 @@ def _texts_read(a: dict[str, Any]) -> list[tuple[str, frozenset[str]]]:
     choices = [str(c) for c in a.get("choices") or []]
     if what == "terms gate":  # (its words the whole page's: a footer's talent community is none of the gate's)
         return [(t, _GATE_KINDS) for t in (heading, button, *words)]
-    if what == "attestation":  # (a list's or a group's label for a waiver; a box's own label, and each choice, whole)
-        return [(heading, _GATE_KINDS if choices else AGREED_KINDS), *((c, AGREED_KINDS) for c in choices)]
+    if what == "attestation":  # (a list's or a group's label for a waiver; a box's own label, and each choice, whole;
+        # and the words above the box, which its tick agrees to: for a waiver, and for the calls a consent names in
+        # words no question of the page's has, since a question about texts stands above many a box)
+        above = [(t, _GATE_KINDS) for t in words]
+        return [(heading, _GATE_KINDS if choices else AGREED_KINDS), *((c, AGREED_KINDS) for c in choices), *above,
+                *((m[0], _CALLS) for t in words if (m := _AUTOMATED.search(t)))]
     if what == "account box":  # (its label, the choice given and the words above it)
         return [(t, AGREED_KINDS) for t in (heading, *choices, *words)]
     return [(t, AGREED_KINDS) for t in (heading, button, *choices, *words)]  # (a notice)
