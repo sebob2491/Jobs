@@ -486,6 +486,7 @@ _TALENT = "You will be added to our Talent Community and will receive job alerts
 _TERMS = "I agree to the Terms and Conditions"
 _TICK = '<input type=checkbox id=t required><label for=t>{}</label>'
 
+_WINDOW = f'<div role=dialog aria-label="Terms and Conditions" style="display:none"><p>{_RELEASE}</p></div>'
 _LINKED = '<label><input type=checkbox id=t required> I agree to the <a href="{}">terms and conditions</a></label>'
 
 
@@ -499,7 +500,9 @@ def box_page(srv, html, plain=_RELEASE):
         await page.evaluate("""([html, plain]) => { document.getElementById('app').innerHTML =
           '<h2>Voluntary Disclosures</h2><h3>Terms and Conditions</h3>' + html + '<button>Submit</button>';
           const s = document.getElementById('sh');
-          if (s) s.attachShadow({mode: 'open'}).innerHTML = '<p>' + plain + '</p>'; }""", [html, plain])
+          if (s) s.attachShadow({mode: 'open'}).innerHTML = s.className === 'folded'
+            ? '<details><summary>Read the terms</summary><p>' + plain + '</p></details>' : '<p>' + plain + '</p>'; }""",
+                            [html, plain])
         await page.wait_for_timeout(200)
         applier, r = Applier(srv), pipeline.Run(1)
         data = await srv.browser.inspect(include_dropdown_options=True)
@@ -540,13 +543,18 @@ def box_page(srv, html, plain=_RELEASE):
     f'<div role=dialog aria-label="Terms and Conditions" style="display:none"><p>{_RELEASE}</p>'
     f'<p>{"More words of them. " * 90}</p></div></div>',
     f'{_LINKED.format("#legal")}<div class=modal id=legal style="display:none"><p>{_AT_WILL}</p></div>',
+    f'<p>Please read our <a href="#">Terms and Conditions</a>.</p><div>{_TICK.format(_TERMS)} <a href="#p">Privacy</a>'
+    f"</div>{_WINDOW}",
+    f'<div><div><div><div><div><button>?</button>{_TICK.format(_TERMS)}</div></div></div></div><a href="#">Terms and '
+    f"Conditions</a></div>{_WINDOW}",
+    "<div id=sh class=folded></div>" + _TICK.format(_TERMS),
     f"{_TICK.format(_TERMS)}<br><button>Submit</button><p>{_ARBITRATION}</p>",
     "<fieldset><legend>I certify that the information below is true and I agree to the terms</legend>"
     f"<p>{_RELEASE}</p>" + _TICK.format("Yes") + "</fieldset>",
 ], ids=["arbitration", "autodial", "at-will", "talent", "frame", "textarea", "shadow", "folded", "below-said", "below",
         "legend", "past-a-name", "past-a-tick", "list", "window", "window-by-id", "by-address",
-        "window-in-window", "window-around",
-        "link-beside", "window-at-will", "under-the-button", "legend-yes"])
+        "window-in-window", "window-around", "link-beside", "window-at-will", "another-link-nearer", "a-help-button",
+        "folded-in-a-component", "under-the-button", "legend-yes"])
 def test_terms_wherever_they_stand_leave_the_box_to_the_person(srv, html):
     r, left, ticked = box_page(srv, html)
     assert not ticked and r.agreed == [] and len(left) == 1, r.log

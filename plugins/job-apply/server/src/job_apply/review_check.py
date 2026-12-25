@@ -306,7 +306,8 @@ _ASKS_A_FACT = re.compile(r"^\W*(?:are you (?:currently |now |presently )?(?:rel
                           r"can you (?:read|speak|write|understand))\b|"
                           # (one that binds them already: never "Is there any interest in job alerts?")
                           rf"^\W*(?:is there|does) (?:an?|any) {_BOUND_BY}\b"
-                          r"(?![^?]*\b(?:willing|interest|work for you)\b)"
+                          r"(?![^?]*\b(?:willing|interest|work for you|"
+                          r"you(?: would|'d| will| can) (?:sign|accept|abide))\b)"
                           r"[^?]{0,80}\b(?:restrict|prevent|prohibit|limit|bind|appl(?:y|ies) to you)", re.I)
 _A_VETERAN = re.compile(r"\bveteran\b", re.I)
 # An immigration waiver ("without a J-1 waiver"), never a waiver of something else beside a visa's name
@@ -991,11 +992,33 @@ _THE_BUTTONS = re.compile(r"^\W*(?:submit|next|continue|save|apply|back|cancel|s
 # A clause that gives something up, however it is put, not a word of the work or the pay
 _GIVES_UP = re.compile(
     r"\bwaiv(?:e|es|ed|ing)\b|\breleas(?:e|es|ed|ing)\b.{0,80}\b(?:liab|claim|part(?:y|ies)|compan|employer)|"
-    r"\bhold\b.{0,60}\bharmless\b|\bindemnif|\b(?:claims?|disputes?|controvers(?:y|ies))\b.{0,200}\barbitrat|"
+    r"\bh[eo]ld\b.{0,250}\bharmless\b|\bindemnif|\b(?:claims?|disputes?|controvers(?:y|ies))\b.{0,200}\barbitrat|"
     r"\barbitrat\w*\b.{0,200}\b(?:claims?|disputes?|controvers(?:y|ies))\b.{0,80}\b(?:me|my|you|your|parties|"
     r"applicants?|appl(?:ying|ication))\b|\b(?:binding|agreement to|mutual|final) arbitrat|"
     r"\b(?:jury trial|trial by jury|class action)|\bemploy(?:ment|ed)\b.{0,120}\bat[- ]will\b|"
-    r"\bat[- ]will\b.{0,60}\bemploy", re.I)
+    r"\bat[- ]will\b.{0,60}\bemploy|\bemploy(?:ment|ed)\b.{0,120}\bat any time\b|\bwith or without cause\b", re.I)
+# Such a word where it is the work's or the pay's own ("will represent the company in arbitration", "a tuition waiver"),
+# in a sentence that binds nobody
+_OF_THE_WORK = re.compile(
+    r"^(?!.*\b(?:shall|must be|exclusive\w*|agree\w*|bound|rights?)\b).*(?:"
+    r"\b(?:tuition|fees?|visa|[jh]-?\d\w?|lien|medicaid|hcbs|premium|vaccin\w+)\b.{0,30}\bwaive(?:rs?|d)\b|"
+    r"\bwaivers? of (?:the |an? |any )?(?:tuition|fees?|premiums?|vaccin\w+|\w+ requirements?)\b|"
+    r"\b(?:collects?|process\w*|reviews?|requests?|granted|ensures?(?: \w+)? sign) (?:\w+ ){0,2}waivers?\b|"
+    r"\bno waivers? (?:will|can)\b|"
+    r"\bjury (?:duty|service)\b|"
+    r"\b(?:represent(?:s|ing)?|experience|knowledge|prepar(?:es?|ing)|handl(?:es?|ing)|assist(?:s|ing)?|"
+    r"support(?:s|ing)?|manag(?:es?|ing)|serves? as|grievances?,? (?:and|or|mediation))\b.{0,80}\barbitrat|"
+    r"\bmanag(?:es?|ing)\b.{0,40}\bclass actions?\b|"
+    r"\b(?:position|role|job|opportunity)\b.{0,30}\bat[- ]will\b|"
+    r"\bat[- ]will\b.{0,20}\b(?:position|role|job|opportunity)\b)", re.I)
+
+
+def _gives_up(said: str) -> bool:
+    """Whether a sentence _terms_say found gives a right up, or is the person's own word, not one of the work's."""
+    return bool(_GIVES_UP.search(said) or _IN_THEIR_NAME.search(said)
+                or _never_for_them(said, only=_RIGHTS) and not _OF_THE_WORK.search(said))
+
+
 A_CLAUSE = 6  # words of a line without a full stop that says something, not a heading or a link
 LONG = 1500  # characters of a sentence read as one; a longer one is read around each of its agreeing words
 AROUND = (300, 900)  # characters read before and after such a word
@@ -1395,7 +1418,7 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
         below = text[start:end]
         if not re.search(r"\bbelow\b|\bfollowing\b", label, re.I):
             below = "\n".join(below.splitlines()[:BELOW_LINES])
-            covered += [s for s in _terms_say(below, own, rights=True) if _GIVES_UP.search(s)]
+            covered += [s for s in _terms_say(below, own, rights=True) if _gives_up(s)]
             below = _THE_BUTTONS.split(below, maxsplit=1)[0]  # (a footer's sign-up is no term of the box)
         # (from the last box of any kind above: what stands over that one is its own)
         near = _boxes_before(text, at, others, (*_TICKS, "text", "textarea", "file"))
@@ -1403,7 +1426,7 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
         # (a name to type, or an optional tick, between a clause and the box that accepts the terms changes nothing)
         # (nor does a posting's text above the form: "will represent the company in arbitration", "a tuition waiver")
         covered += [s for s in _terms_say(text[0 if takes_all else before:at], own, rights=True)
-                    if _GIVES_UP.search(s)]
+                    if _gives_up(s)]
         mine = clean_label(label)[:CUT_MATCHES]
         beside = "\n".join(part for part in apart if not isinstance(part, Unopened) and (not mine or mine not in part))
         covered += [*_terms_say(beside, own), *_terms_say(beside, own, rights=True)]
@@ -1411,7 +1434,7 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
         # person's name, and a right given up however it is put)
         unopened = "\n".join(part for part in apart if isinstance(part, Unopened))
         covered += [s for s in [*_terms_say(unopened, own), *_terms_say(unopened, own, rights=True)]
-                    if _IN_THEIR_NAME.search(s) or _GIVES_UP.search(s)]
+                    if _gives_up(s)]
     return _the_first_that_counts(covered)[:ABOUT_WHOLE]
 
 

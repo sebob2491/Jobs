@@ -9,6 +9,7 @@ import pytest
 
 from job_apply import review_check as rc
 from job_apply.config import Profile
+from job_apply.formjs import Unopened
 
 JOB = {"company": "Example Fab", "title": "Equipment Technician", "url": "https://jobs.example.com/apply"}
 
@@ -1918,6 +1919,8 @@ ONLY_MINE = "Recruiters can contact me for ONLY the roles I apply to."
     ({"label": "Is there any interest in joining our Talent Community?", "kind": "radio_group"}, "Yes"),
     ({"label": "Does a mutual arbitration agreement work for you?", "kind": "radio_group"}, "Yes"),
     ({"label": "Is there a non-compete you would be willing to sign?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Is there a non-compete you would sign that would restrict you after leaving?", "kind": "radio_group"},
+     "Yes"),
     ({"label": "Do you accept the J-1 program waiver of liability?", "kind": "radio_group"}, "Yes"),
     ({"label": "Do you confirm the waiver of claims for visa applicants?", "kind": "radio_group"}, "Yes"),
     ({"label": "Would you be willing to sign a non-compete agreement?", "kind": "radio_group"}, "Yes"),
@@ -2031,3 +2034,153 @@ def test_a_review_page_says_another_field_however_it_is_written(degree):
     values = rc.profile_values(_business_graduate().data)
     [said] = rc.page_findings(page, values)
     assert "another field" in said
+
+
+# What employers' terms say in their own ways, each of which leaves the box that accepts them to the person
+GIVEN_UP = [
+    "I release Example Fab, its officers and agents from any and all liability arising from the investigation "
+    "of my background.",
+    "I hereby release from liability all persons who furnish information about me.",
+    "I release from all liability any person or organization providing such information.",
+    "Applicant releases all former employers and references from any damages that may result from furnishing "
+    "information.",
+    "I hereby release and forever discharge the Company from any damages resulting from the background inquiry.",
+    "I forever discharge Example Fab and its affiliates from any and all claims relating to my application.",
+    "The undersigned discharges all references from any liability for furnishing such information.",
+    "All former employers and references are discharged from any liability in connection with this inquiry.",
+    "I agree not to hold Example Fab or my former employers liable for any information given.",
+    "I will not hold any person, school or former employer liable for providing information about me.",
+    "All persons providing information are released from any liability or damages on account of having furnished it.",
+    "I release my references, former employers, schools and all others who are contacted in connection with "
+    "my application, including without limitation their agents, from any and all liability.",
+    "I release and hold my previous employers and any person giving references free from liability.",
+    "This authorization constitutes a full release of all persons and entities from liability.",
+    "Release of all claims against former employers is a condition of consideration.",
+    "I agree to a general release of liability for reference checks.",
+    "I agree to hold harmless Example Fab and its agents from any claims.",
+    "I shall hold the Company, its parent, its subsidiaries, its affiliated corporations, and their "
+    "respective officers harmless.",
+    "Example Fab shall be held harmless for any injury sustained during a working interview.",
+    "I will indemnify Example Fab against any loss arising from a false statement in this application.",
+    "You are responsible for the indemnification of the Company for losses arising from your use of this site.",
+    "I understand that I am giving up my right to a jury trial.",
+    "The parties give up the right to have any dispute decided in court or by a jury.",
+    "Both the applicant and Example Fab forgo a trial by judge or jury.",
+    "You and the Company relinquish the right to a trial before a jury.",
+    "No party will have the right to a jury in any proceeding relating to employment.",
+    "You will not have the right to have your case heard by a judge or jury.",
+    "I waive my right to a trial by jury in any action related to my employment.",
+    "To the extent permitted by law, the right to a jury is waived.",
+    "I waive any right to receive written notice of the release of employment records under state law.",
+    "I waive my right to notice under the Personnel Records Act.",
+    "By applying I waive any right to inspect the information obtained.",
+    "Waiver of my right to sue is a condition of employment.",
+    "This is a waiver of your legal rights.",
+    "The applicant's waiver of the right to bring a civil action applies to all matters in this application.",
+    "This application contains a waiver of important rights.",
+    "Any claim arising out of your application or employment is subject to binding arbitration.",
+    "I agree to arbitrate all disputes with Example Fab.",
+    "I agree to submit to arbitration any matter arising from my application for employment.",
+    "All employment-related matters will be resolved exclusively through arbitration.",
+    "I agree that arbitration is the exclusive remedy for any matter relating to my application.",
+    "Arbitration is the sole and exclusive forum for resolving any legal action between the applicant and the "
+    "Company.",
+    "Employees of Example Fab are required to sign an arbitration agreement as a condition of employment.",
+    "As a condition of employment, all new hires must sign an arbitration agreement.",
+    "I agree to be bound by the Example Fab Arbitration Program.",
+    "I have read and agree to the Mutual Arbitration Agreement.",
+    "I agree to the terms of the Company's Arbitration Agreement.",
+    "I understand that Example Fab has an arbitration policy that applies to applicants.",
+    "By applying you accept the Arbitration Agreement located on our careers page.",
+    "Such matters shall be finally determined by an arbitrator selected under the rules of the American "
+    "Arbitration Association.",
+    "An arbitrator, and not a judge, will decide any legal action you bring against us.",
+    "An arbitrator will decide all disputes.",
+    "Any controversy shall be settled by arbitration administered by the American Arbitration Association.",
+    "Arbitration will apply to all claims, including claims of discrimination, harassment and wages.",
+    "Arbitration shall be used to resolve any dispute between the Company and its employees.",
+    "Employment disputes are resolved through the Example Fab Dispute Resolution Program, which ends in arbitration.",
+    "You agree to the Example Fab Dispute Resolution Agreement.",
+    "Applicants agree to be bound by the Example Fab Dispute Resolution Program.",
+    "By submitting this application you enter into a Mutual Agreement to Resolve Disputes with the Company.",
+    "I agree to resolve through arbitration any and all legal issues relating to my candidacy.",
+    "The Federal Arbitration Act governs this agreement.",
+    "This agreement is governed by the Federal Arbitration Act and survives the end of my employment.",
+    "I agree to final and binding arbitration of employment matters.",
+    "I agree that all issues will be decided by neutral arbitration rather than in court.",
+    "Claims may be brought only in an individual capacity and not as a plaintiff or class member in any class "
+    "or collective proceeding.",
+    "You may not bring claims on a class or collective basis, and no class actions are permitted.",
+    "I will not participate in a class action against the Company.",
+    "No collective actions may be brought against Example Fab.",
+    "Class or collective actions are not allowed under this agreement.",
+    "Proceedings on a class-wide basis are not permitted.",
+    "There will be no right for any matter to be heard as a collective action.",
+    "I agree that any lawsuit relating to my application must be filed no more than six (6) months after the "
+    "date of the action.",
+    "Any claim or lawsuit must be filed within six months of the event, and I waive any statute of "
+    "limitations to the contrary.",
+    "Any action against Example Fab must be commenced within 180 days of the event giving rise to it.",
+    "I agree to a shorter statute of limitations of six months for any legal action against the Company.",
+    "Any suit arising from this application must be brought within one year or be barred.",
+    "Any statute of limitations that is longer than six months does not apply to me.",
+    "Employment with Example Fab is at will and may be terminated at any time, with or without cause.",
+    "If hired, my employment is at-will.",
+    "I understand that I will be an at-will employee.",
+    "My employment may be terminated by me or the Company at any time, with or without cause or notice.",
+    "I understand that either party may terminate the employment relationship at any time for any reason.",
+    "The Company may end my employment at any time for any reason.",
+    "If hired, I may resign or be discharged at any time, with or without cause.",
+    "I understand the at-will nature of the relationship.",
+    "I agree to conform to the terms and conditions of employment as changed by the Company.",
+    "I agree not to compete with Example Fab for one year after I leave.",
+    "I agree to sign a non-compete agreement if hired.",
+    "As a condition of hire you will be bound by a non-competition and non-solicitation covenant.",
+    "I agree to be bound by restrictive covenants during and after employment.",
+    "I will not solicit the Company's customers for two years after my employment ends.",
+]
+# The same words where they are the work's or the pay's, in a posting above the form
+OF_THE_WORK = [
+    "Physicians on a J-1 visa waiver are welcome to apply for this job.",
+    "You will represent the company in arbitration and mediation of labor matters",
+    "Medical plan with a tuition waiver for employees and their dependents",
+    "This position is at-will.",
+    "Experience with grievances, mediation and arbitration is preferred.",
+    "Prepares cases for arbitration hearings and works with outside counsel.",
+    "Knowledge of the rules of the American Arbitration Association is a plus.",
+    "Assists attorneys with arbitrations, trials and depositions.",
+    "Supports outside counsel in arbitration, litigation and regulatory matters.",
+    "Paid time off, jury duty leave and bereavement leave.",
+    "Benefits include paid holidays, jury duty pay and tuition waivers.",
+    "Application fee waivers are available on request.",
+    "Processes fee waivers and refunds for students.",
+    "Collects lien waivers from subcontractors before each payment.",
+    "Ensures participants sign waivers before using the equipment.",
+    "This is an at-will position.",
+    "The role is an at-will, full-time opportunity.",
+    "Serves as the arbitrator of scheduling conflicts between teams.",
+    "Medicaid waiver program experience is required.",
+    "Requests for a waiver of the vaccination requirement go to HR.",
+    "Supports HCBS waiver services for adults with disabilities.",
+    "Releases product from quarantine after inspection.",
+    "Terms and conditions of employment are set by the collective bargaining agreement.",
+    "Applicants must hold a valid license; no waivers will be granted.",
+]
+
+
+def _terms_box(above: str, *windows: str) -> str:
+    name = {"id": "n", "kind": "text", "label": "Full name", "value": ""}
+    box = {"id": "t", "kind": "checkbox", "label": "I agree to the Terms and Conditions", "value": False}
+    return rc.box_agrees(f"{above}\nFull name\nI agree to the Terms and Conditions", [name, box], box,
+                         [Unopened(w) for w in windows])
+
+
+@pytest.mark.parametrize("clause", GIVEN_UP)
+def test_a_right_given_up_is_held_however_its_put(clause):
+    assert _terms_box(clause), "past a box to type in"
+    assert _terms_box("Apply here", clause), "in a window not opened yet"
+
+
+@pytest.mark.parametrize("line", OF_THE_WORK)
+def test_the_works_own_words_are_no_right_given_up(line):
+    assert _terms_box(line) == ""

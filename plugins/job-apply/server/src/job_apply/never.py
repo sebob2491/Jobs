@@ -151,11 +151,13 @@ NEVER: dict[str, re.Pattern[str]] = {kind: re.compile(words, re.I | re.S) for ki
     "waiver": rf"\bwaive|\bjury\b|{_RESTRICTS}|{_NOT_TO}|\brestrictive covenants?\b|"
               r"\bindemnif(?:y|ies|ied|ying|ication)\b|"
               # (from the nearest "hold" before it: from each of a page's, one said over and over took half a second)
-              rf"{_HOLD}(?:(?!{_HOLD})(?:{_ABBREVIATED}|[^.;:!?])){{0,80}}?\bharmless\b|"
+              rf"{_HOLD}(?:(?!{_HOLD})(?:{_ABBREVIATED}|[^.;:!?])){{0,250}}?\bharmless\b|"
               r"\breleas\w*\b[^.]{0,80}\b(?:from|of) (?:any |all )?(?:and all )?(?:liabilit\w*|claims?|damages)\b|"
+              r"\breleas\w*\b[^.]{80,300}\bfrom (?:any and all |any |all )(?:liabilit\w*|claims?|damages)\b|"
               r"\bdischarg\w*\b[^.]{0,80}\bfrom (?:any |all )?(?:and all )?(?:liabilit\w*|claims?)\b|"
               r"\bnot (?:to )?hold\b[^.;:!?]{0,80}\bliable\b|"
               r"\bclass(?: or collective)? actions?\b|\bclass[- ]wide\b|\bcollective actions?\b|"
+              r"\b(?:class or collective|class,? collective,? or representative) (?:proceedings?|basis)\b|"
               r"\b(?:lawsuits?|suits?|claims?|actions?)\b[^.]{0,60}\b(?:filed|brought|commenced)\b[^.]{0,30}"
               r"\b(?:within|no (?:more|later) than)\b|"
               r"\bstatutes? of limitations?\b",

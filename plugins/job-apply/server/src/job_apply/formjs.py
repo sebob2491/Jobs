@@ -1661,7 +1661,7 @@ UNOPENED_TERMS_JS = r"""
   const windows = 'dialog, [role=dialog], [role=alertdialog], .modal, [aria-modal=true]';
   // (never one inside another that isn't drawn either: that one's words hold it)
   const shut = [...document.querySelectorAll(windows)].filter((d) => {
-    const over = d.parentElement.closest(windows);
+    const over = d.parentElement?.closest(windows);
     return !drawn(d) && !(over && !drawn(over));
   });
   const plain = (s) => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -1669,16 +1669,15 @@ UNOPENED_TERMS_JS = r"""
   const names = new Map(shut.map((d) => [d, [d, ...d.querySelectorAll(windows)].flatMap((w) => [w.getAttribute('aria-label'),
     text((w.getAttribute('aria-labelledby') || '').split(/\s+/)[0]), w.querySelector('h1, h2, h3, h4, .modal-title')?.textContent]).map(plain).filter((n) => n.length > 4)]));
   const ticks = 'input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]';
-  const links = new Set();
-  for (const t of document.querySelectorAll(ticks)) {  // the links in a box's label, or beside it
-    let near = t.closest('label') || t;
-    for (let d = 0; near && d < 6; d++, near = near.parentElement) {
-      const found = near.querySelectorAll('a, button, [role=button], [role=link]');
-      if (found.length > 20 || (near.innerText || '').length > 1500) break;
-      for (const a of found) if (drawn(a)) links.add(a);
-      if (found.length) break;
+  const links = new Set(), seen = new Set(), pressed = 'a, button, [role=button], [role=link]';
+  const take = (el) => { for (const a of el.querySelectorAll(pressed)) if (drawn(a)) links.add(a); };
+  for (const t of document.querySelectorAll(ticks)) {  // the links in a box's label, or near it, whatever stands between
+    for (const l of t.labels || []) take(l);
+    for (let near = t.closest('label') || t; near && !seen.has(near); near = near.parentElement) {
+      seen.add(near);
+      if ((near.innerText || '').length > 1500) break;
+      take(near);
     }
-    for (const l of t.labels || []) for (const a of l.querySelectorAll('a, button, [role=button], [role=link]')) if (drawn(a)) links.add(a);
   }
   const opened = new Set();
   for (const a of links) {
@@ -1690,7 +1689,14 @@ UNOPENED_TERMS_JS = r"""
     if (said.length > 4) for (const d of shut) if (names.get(d).some((n) => n.includes(said) || said.includes(n))) opened.add(d);
   }
   for (const d of opened) parts.push(unseen(d));
-  const folded = [...document.querySelectorAll('details:not([open])')].filter(drawn).map(unseen);
+  const folded = [];
+  for (const roots = [document]; roots.length;) {  // (a web component's too)
+    const root = roots.pop();
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) roots.push(el.shadowRoot);
+      if (el.tagName === 'DETAILS' && !el.open && drawn(el)) folded.push(unseen(el));
+    }
+  }
   const tidy = (p) => p.replace(/[ \t]+/g, ' ').replace(/\n\s*\n/g, '\n').trim();
   return {opened: parts.map(tidy), folded: folded.map(tidy)};
 }
