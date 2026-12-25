@@ -647,6 +647,9 @@ def test_a_create_your_profile_with_a_resume_box_is_the_application_as_before(sr
 
 
 UNTOLD = "the page doesn't say which file is in \u201cAdd Resume\u201d, or whether one is"
+# (a file listed under a heading, however well it reads, is never sent by the desk itself: review_check._by_its_heading)
+LISTED = "check that your resume is in \u201cAdd Resume\u201d, with no problem said of it: the desk can't be sure of " \
+         "that on a page like this one"
 LISTS_OLD = "\u201cAdd Resume\u201d lists \u201c{}\u201d, and the desk can't tell that it's the resume to send"
 
 
@@ -709,8 +712,8 @@ def test_a_file_named_under_the_heading_that_nobody_put_in_never_stands_for_the_
     desk left its own off, called the application ready and Submit for me sent it (the package's last check)."""
     r, (names, cover, _) = _jobvite_run(srv, monkeypatch, query, submit=submit)
     assert (names, cover) == ("resume.pdf", 0), (r.status, r.code, r.reason, r.log)
-    # (the line on naming it reads as another file on the page to the look before it's sent: left for their Submit)
-    assert r.status == ("submitted" if submit and "hint" not in query else "ready"), (r.reason, r.look_at)
+    # (and where the site takes the box away once it has a file, too)
+    assert r.status == "ready" and (LISTED in r.look_at or not submit), (r.reason, r.look_at)
 
 
 @pytest.mark.parametrize("query, submit, heard", [("?ask&keeps", True, True), ("?ask&keeps", False, True),
@@ -718,8 +721,7 @@ def test_a_file_named_under_the_heading_that_nobody_put_in_never_stands_for_the_
 def test_a_resume_the_person_added_under_the_heading_themselves_stays(srv, monkeypatch, tmp_path, query, submit,
                                                                       heard):
     """At a stop they put another file there, in the desk's browser: it's the box's, the desk's own never goes in over
-    it, and it is theirs for the look before Submit for me sends it. Where the desk couldn't hear them do it, it stays
-    as well, and is a thing to look at."""
+    it. Where the desk couldn't hear them do it, it stays as well, and the card says it can't tell whose it is."""
     mine = tmp_path / "for-this-dock.pdf"
     mine.write_bytes(b"%PDF-1.4 theirs")
 
@@ -735,19 +737,18 @@ def test_a_resume_the_person_added_under_the_heading_themselves_stays(srv, monke
         applier.resume(r.job_id)
 
     r, (names, cover, _) = _jobvite_run(srv, monkeypatch, query, then=then, submit=submit)
-    sent = submit and heard
-    assert (r.status, names, cover) == ("submitted" if sent else "ready", mine.name, 0), (r.code, r.reason, r.log)
-    assert (not r.look_at) == heard == (not any(mine.name in look for look in r.look_at)), r.look_at
+    assert (r.status, names, cover) == ("ready", mine.name, 0), (r.code, r.reason, r.log)
+    assert (r.look_at == [LISTED]) == heard and r.look_at, r.look_at
 
 
-@pytest.mark.parametrize("query, name, submit, status", [
-    ("?ask&keeps", "for-this-dock.odt", True, "submitted"), ("?ask&keeps", "for-this-dock.pages", False, "ready"),
-    ("?ask&kept&keeps", "taylor-old-cv-2019.pdf", True, "submitted"),
-    ("?ask&keeps&says=* uploaded", "for-this-dock.pdf", True, "submitted"),
-    ("?ask&keeps&says=1 file attached", "for-this-dock.pdf", True, "ready"),
-    ("?ask&keeps&says=", "for-this-dock.pdf", False, "ready")])
+@pytest.mark.parametrize("query, name, submit", [
+    ("?ask&keeps", "for-this-dock.odt", True), ("?ask&keeps", "for-this-dock.pages", False),
+    ("?ask&kept&keeps", "taylor-old-cv-2019.pdf", True),
+    ("?ask&keeps&says=* uploaded", "for-this-dock.pdf", True),
+    ("?ask&keeps&says=1 file attached", "for-this-dock.pdf", True),
+    ("?ask&keeps&says=", "for-this-dock.pdf", False)])
 def test_a_resume_the_person_added_is_never_overwritten_however_the_page_names_it(srv, monkeypatch, tmp_path, query,
-                                                                                  name, submit, status):
+                                                                                  name, submit):
     """A file of a kind the reader didn't know, one named as another listed there at first, or one the page names in
     words of its own, wasn't told as theirs: the desk put its own in over it, and Submit for me sent that (the
     package's third check). Where the page doesn't say whose file it holds, it's left for their Submit."""
@@ -768,17 +769,17 @@ def test_a_resume_the_person_added_is_never_overwritten_however_the_page_names_i
     given = []
     r, _ = _jobvite_run(srv, monkeypatch, query, then=then, submit=submit)
     assert given == [["resume.pdf", name]] * 2, r.log
-    assert r.status == status, (r.code, r.reason, r.look_at, r.log)
+    assert r.status == "ready", (r.code, r.reason, r.look_at, r.log)
     untold = "* uploaded" not in query and "says" in query
-    assert r.look_at == ([UNTOLD] if untold else []), r.look_at
+    assert r.look_at == [UNTOLD if untold else LISTED], r.look_at
 
 
-@pytest.mark.parametrize("query, theirs, submit, status", [
-    ("?ask&keeps&says=1 file attached", True, True, "ready"), ("?ask&keeps&says=", True, False, "ready"),
-    ("?ask&kept&keeps&says=1 file attached", True, True, "ready"), ("?ask&keeps", True, True, "submitted"),
-    ("?ask&keeps", False, True, "submitted")])
+@pytest.mark.parametrize("query, theirs, submit", [
+    ("?ask&keeps&says=1 file attached", True, True), ("?ask&keeps&says=", True, False),
+    ("?ask&kept&keeps&says=1 file attached", True, True), ("?ask&keeps", True, True),
+    ("?ask&keeps", False, True)])
 def test_a_resume_the_person_added_after_loading_the_page_again_is_never_overwritten(srv, monkeypatch, tmp_path, query,
-                                                                                     theirs, submit, status):
+                                                                                     theirs, submit):
     """The page loaded again at a stop is empty of the desk's resume, and the person puts another file there: nothing
     was heard of it, so where the page doesn't name the file the desk's own went in over it. Loaded again with none
     added, the desk's own goes in, as before."""
@@ -800,9 +801,9 @@ def test_a_resume_the_person_added_after_loading_the_page_again_is_never_overwri
     given = []
     r, _ = _jobvite_run(srv, monkeypatch, query, then=then, submit=submit)
     assert given == [mine.name if theirs else "resume.pdf"], r.log
-    assert r.status == status, (r.code, r.reason, r.look_at, r.log)
+    assert r.status == "ready", (r.code, r.reason, r.look_at, r.log)
     untold = "says" in query
-    assert r.look_at == ([UNTOLD] if untold else []), r.look_at
+    assert r.look_at == [UNTOLD if untold else LISTED], r.look_at
 
 
 def test_an_old_resume_listed_after_the_stop_is_never_taken_for_the_persons(srv, monkeypatch):
@@ -819,22 +820,20 @@ def test_an_old_resume_listed_after_the_stop_is_never_taken_for_the_persons(srv,
 
     r, (names, _, _) = _jobvite_run(srv, monkeypatch, "?ask&keeps", then=then, submit=True)
     assert (r.status, names) == ("ready", "resume.pdftaylor-old-cv-2019.pdf"), (r.code, r.reason, r.log)
-    assert len(r.look_at) == 1 and "taylor-old-cv-2019.pdf" in r.look_at[0], r.look_at
+    assert any("taylor-old-cv-2019.pdf" in look for look in r.look_at), r.look_at
 
 
-@pytest.mark.parametrize("says, submit, status", [
-    ("1 file attached", True, "ready"), ("Application_83A1.pdf", False, "ready"), ("", True, "ready"),
-    ("RESUME.PDF", True, "submitted"), ("* uploaded", True, "submitted")])
-def test_a_resume_that_went_in_never_stops_the_job_for_the_pages_words_for_it(srv, monkeypatch, says, submit, status):
+@pytest.mark.parametrize("says, submit, look", [
+    ("1 file attached", True, UNTOLD), ("Application_83A1.pdf", False, LISTS_OLD.format("Application_83A1.pdf")),
+    ("", True, UNTOLD), ("RESUME.PDF", True, LISTED),
+    ("* uploaded", True, LISTED)])
+def test_a_resume_that_went_in_never_stops_the_job_for_the_pages_words_for_it(srv, monkeypatch, says, submit, look):
     """The button stays and the page shows the file in other words: the box read as empty for good, asked on the card
     as a question no card can answer (the package's third check). It's filled; one the page doesn't name is a thing to
     look at, never sent by Submit for me."""
     monkeypatch.setattr(browser_module, "UPLOAD_SHOWN_WAIT", 1)
     r, _ = _jobvite_run(srv, monkeypatch, f"?keeps&says={says}", submit=submit)
-    assert (r.status, r.questions) == (status, []), (r.code, r.reason, r.look_at, r.log)
-    untold = LISTS_OLD.format(says) if says.endswith(".pdf") else \
-        UNTOLD
-    assert r.look_at == ([untold] if status == "ready" else []), r.look_at
+    assert (r.status, r.questions, r.look_at) == ("ready", [], [look]), (r.code, r.reason, r.log)
 
 
 async def _carry_on(applier, r):
@@ -877,7 +876,7 @@ def test_the_desks_resume_under_the_sites_own_name_for_it_is_in(srv, monkeypatch
     """A name the site made of the desk's, listed only once it went in, is the desk's; and so is one with its size, its
     date and its buttons beside it."""
     r, _ = _jobvite_run(srv, monkeypatch, f"?keeps&says=<span>{says}</span>", submit=True)
-    assert (r.status, r.look_at) == ("submitted", []), (r.code, r.reason, r.log)
+    assert (r.status, r.look_at) == ("ready", [LISTED]), (r.code, r.reason, r.log)
 
 
 @pytest.mark.parametrize("alert", ["", "&alert"])
@@ -912,12 +911,15 @@ CANT_TELL = "the page said \u201c{}\u201d by \u201cAdd Resume\u201d, so the desk
 
 @pytest.mark.parametrize("words", ["Virus scan passed", "No virus found", "Uploaded, no errors", "0 errors",
                                    "Upload complete", "Uploaded just now", "Uploaded today at 7:44 PM", "2 pages",
-                                   "Your resume has been received"])
-def test_usual_words_beside_a_resume_that_is_in_hold_nothing(srv, monkeypatch, words):
+                                   "Your resume has been received", "Preview is not supported",
+                                   "Failed to load preview", "Some details could not be read from your resume",
+                                   "18.0 KB", "<i style='visibility:hidden'>Upload failed</i>",
+                                   "<i style='opacity:0'>Upload failed</i>"])
+def test_usual_words_beside_a_resume_that_is_in_never_stop_it(srv, monkeypatch, words):
     """"virus" and "errors" alone read as a refusal: the job stopped with "The site turned down the file: 'Virus scan
     passed'", and stopped again at each Carry on. "Upload complete" held the application (the fourth check)."""
     r, _ = _jobvite_run(srv, monkeypatch, "?keeps" + _row((0, words)), submit=True)
-    assert (r.status, r.look_at) == ("submitted", []), (r.code, r.reason, r.log)
+    assert (r.status, r.look_at) == ("ready", [LISTED]), (r.code, r.reason, r.log)
 
 
 @pytest.mark.parametrize("words", ["Maximum file size: 5 MB", "Only one file can be attached",
@@ -930,13 +932,13 @@ def test_a_rule_beside_a_resume_that_is_in_is_held_never_a_stop(srv, monkeypatch
 
 
 @pytest.mark.parametrize("words", ["Uploading 45%", "Processing", "Virus scan in progress"])
-@pytest.mark.parametrize("then, status", [("", "submitted"), ("Upload failed", "needs_you")])
+@pytest.mark.parametrize("then, status", [("", "ready"), ("Upload failed", "needs_you")])
 def test_a_resume_still_on_its_way_is_waited_for(srv, monkeypatch, words, then, status):
     """The row was read once, while the file was going up: a good one was held for words that cleared seconds later, and
     one refused after its scan was only held as "Uploading 45%" (the fourth check)."""
     r, _ = _jobvite_run(srv, monkeypatch, "?keeps" + _row((0, words), (2500, then)), submit=True)
-    assert (r.status, r.look_at) == (status, []), (r.code, r.reason, r.log)
-    assert (then or "Submitted") in r.reason, r.reason
+    assert (r.status, r.look_at) == (status, [] if then else [LISTED]), (r.code, r.reason, r.log)
+    assert then in r.reason, r.reason
 
 
 def test_a_resume_on_its_way_for_good_is_held(srv, monkeypatch):
@@ -955,7 +957,8 @@ REFUSED_ELSEWHERE = {
                "needs_you"),
     "the top": ("top", "<div role='alert'>Your resume could not be uploaded</div>", "ready"),
     "the top, by name": ("top", "<div role='alert'>* could not be uploaded</div>", "ready"),
-    "the end": ("end", "<div role='alert'>Resume upload failed</div>", "ready")}
+    "the end": ("end", "<div role='alert'>Resume upload failed</div>", "ready"),
+    "a size that ends in 0": ("t", "<li><span>*</span> <span>18.0 KB - Failed</span></li>", "needs_you")}
 
 
 @pytest.mark.parametrize("where", list(REFUSED_ELSEWHERE))
@@ -970,19 +973,33 @@ def test_a_refusal_said_anywhere_is_never_missed(srv, monkeypatch, where):
         assert r.look_at == [CANT_TELL.format(said)], r.look_at
 
 
+@pytest.mark.parametrize("how, html", [
+    ("top", "<div role='alert'>File is larger than 5 MB</div>"), ("top", "<div role='alert'>Upload timed out</div>"),
+    ("top", "<div role='alert'>The files could not be uploaded</div>"),
+    ("top", "<div>Your resume could not be uploaded</div>"),
+    ("t", "<li><span>*</span> <button type='button' aria-label='Upload failed, retry'>&#8635;</button></li>"),
+    ("t", "<li title='Upload failed'>*</li>"), ("t", "<li><span>*</span> <span>0 KB</span></li>")])
+def test_a_refusal_the_desk_cant_read_is_never_sent_by_itself(srv, monkeypatch, how, html):
+    """Said in words, or in a way, that no list of the desk's has: Submit for me sent each without its resume (the last
+    check before 0.4.86). A file listed under a heading is always left for the person's own Submit."""
+    drawn = f"&t={quote(json.dumps([[0, html]]))}" if how == "t" else f"&{how}={quote(html)}"
+    r, _ = _jobvite_run(srv, monkeypatch, "?keeps" + drawn, submit=True)
+    assert r.status == "ready" and r.look_at, (r.code, r.reason, r.log)
+
+
 @pytest.mark.parametrize("html", [
     "<li><span>*</span> <img alt='PDF' src='data:,'> <button type='button' aria-haspopup='true'>More</button></li>",
     "<li>* (18.2 KB)</li>", "<li>* (Uploaded)</li>"])
 def test_a_row_with_an_icon_a_menu_or_its_size_in_brackets_is_in(srv, monkeypatch, html):
     r, _ = _jobvite_run(srv, monkeypatch, f"?keeps&t={quote(json.dumps([[0, html]]))}", submit=True)
-    assert (r.status, r.look_at) == ("submitted", []), (r.code, r.reason, r.log)
+    assert (r.status, r.look_at) == ("ready", [LISTED]), (r.code, r.reason, r.log)
 
 
 @pytest.mark.parametrize("end", ["<div role='alert'>Cover letter upload failed</div>",
                                  "<div role='alert'>Resume saved</div>"])
-def test_an_alert_about_another_thing_holds_nothing(srv, monkeypatch, end):
+def test_an_alert_about_another_thing_is_never_said_of_the_resume(srv, monkeypatch, end):
     r, _ = _jobvite_run(srv, monkeypatch, f"?keeps&end={quote(end)}", submit=True)
-    assert (r.status, r.look_at) == ("submitted", []), (r.code, r.reason, r.log)
+    assert (r.status, r.look_at) == ("ready", [LISTED]), (r.code, r.reason, r.log)
 
 
 @pytest.mark.parametrize("again", [False, True])
@@ -992,18 +1009,19 @@ def test_a_hint_said_again_on_the_files_own_row_is_about_the_file(srv, monkeypat
     hint = "Your file must be under 2 MB"
     r, _ = _jobvite_run(srv, monkeypatch, f"?keeps&note={quote(hint)}" + (_row((0, hint)) if again else ""),
                         submit=True)
-    assert (r.status, r.look_at) == (("ready", [CANT_TELL.format(hint)]) if again else ("submitted", [])), r.log
+    assert (r.status, r.look_at) == (
+        "ready", [CANT_TELL.format(hint) if again else LISTED]), r.log
 
 
-@pytest.mark.parametrize("query, status, look", [
-    (_row((0, "Virus scan in progress"), (3000, "")), "submitted", None),
-    (_row((0, "Not yet scanned"), (3000, "")), "submitted", None),
-    (_row((0, "Virus scan passed")), "submitted", None),
-    (_row((0, "Your file must be under 2 MB")), "ready", CANT_TELL.format("Your file must be under 2 MB")),
-    ("&top=" + quote("<div role='alert'>* could not be uploaded</div>"), "ready",
+@pytest.mark.parametrize("query, look", [
+    (_row((0, "Virus scan in progress"), (3000, "")), LISTED),
+    (_row((0, "Not yet scanned"), (3000, "")), LISTED),
+    (_row((0, "Virus scan passed")), LISTED),
+    (_row((0, "Your file must be under 2 MB")), CANT_TELL.format("Your file must be under 2 MB")),
+    ("&top=" + quote("<div role='alert'>* could not be uploaded</div>"),
      CANT_TELL.format("Taylor CV.pdf could not be uploaded"))])
 def test_the_persons_own_resume_is_replaced_only_where_the_site_says_it_failed(srv, monkeypatch, tmp_path, query,
-                                                                               status, look):
+                                                                               look):
     """They add their resume at a stop and press Carry on while the site scans it: "Virus scan in progress" read as a
     refusal, the desk's own went in over theirs, and the card said the site had turned theirs down (the fourth
     check)."""
@@ -1022,7 +1040,7 @@ def test_the_persons_own_resume_is_replaced_only_where_the_site_says_it_failed(s
     given = []
     r, (names, _, _) = _jobvite_run(srv, monkeypatch, "?ask&keeps" + query, then=then, submit=True)
     assert given == [[mine.name]] and names.startswith(mine.name), (names, r.log)
-    assert (r.status, r.look_at) == (status, [look] if look else []), (r.code, r.reason, r.log)
+    assert (r.status, r.look_at) == ("ready", [look]), (r.code, r.reason, r.log)
 
 
 def test_the_persons_own_resume_refused_after_a_scan_is_said(srv, monkeypatch, tmp_path):
@@ -1117,7 +1135,7 @@ def test_a_cover_letter_added_after_a_look_at_the_resumes_menu_is_never_the_resu
     if where:  # (listed under the resume's heading, by a button nothing says is the letter's: theirs to look at)
         assert (r.status, given, r.look_at) == ("ready", [], [LISTS_OLD.format(letter.name)]), r.log
     else:
-        assert (r.status, given) == ("submitted", ["resume.pdf"]), (r.look_at, r.log)
+        assert (r.status, given, r.look_at) == ("ready", ["resume.pdf"], [LISTED]), r.log
     assert any("loaded again since" in line for line in r.log) == (not where), r.log
 
 
@@ -1166,7 +1184,7 @@ def test_a_look_at_the_resumes_menu_never_makes_the_next_file_listed_theirs(srv,
 
     r, (names, _, _) = _jobvite_run(srv, monkeypatch, "?ask&keeps", then=then, submit=True)
     assert (r.status, names) == ("ready", "resume.pdftaylor-old-cv-2019.pdf"), (r.code, r.reason, r.log)
-    assert len(r.look_at) == 1 and "taylor-old-cv-2019.pdf" in r.look_at[0], r.look_at
+    assert any("taylor-old-cv-2019.pdf" in look for look in r.look_at), r.look_at
 
 
 async def _drop(page, path):

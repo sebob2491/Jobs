@@ -66,6 +66,7 @@ class UploadsMixin:
         _files_words: dict[Page, Counter[tuple[str, str]]]
         _files_theirs: dict[Page, set[str]]
         _files_refused: dict[Page, dict[str, str]]
+        resume_headings: dict[Page, str]
         _touch_marks: dict[Page, tuple[Any, str, dict[str, int]]]
 
         async def page(self) -> Page: ...
@@ -110,6 +111,7 @@ class UploadsMixin:
         for f in fields:
             if "listed" not in f:
                 continue
+            self.resume_headings[tab] = str(f.get("label") or "")
             before = f.get("given")  # (None: nothing went in since the page was loaded)
             rows, near = self._beside(tab, f)
             last = (self._files_in.get(tab) or [""])[-1]

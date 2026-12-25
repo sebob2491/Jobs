@@ -935,6 +935,9 @@ EXTRACT_JS = r"""
       while (up && !up.contains(n)) up = up.parentElement;
       return !!up && !up.contains(heading) && !up.contains(button);
     };
+    // (a site may keep its error there from the start, hidden or see-through)
+    const inSight = (n) => n.getClientRects().length > 0
+      && (!n.checkVisibility || n.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}));
     const iconSays = (n) => {
       const svg = n.tagName.toLowerCase() === 'svg';
       if (!svg && !n.matches('img, [role="img"]') && /\p{L}/u.test(n.textContent) || n.closest('button, a, [role="button"]')) return '';
@@ -947,12 +950,12 @@ EXTRACT_JS = r"""
       if (heading.contains(n)) continue;
       if (n.nodeType === Node.TEXT_NODE) {
         const whole = clean(n.textContent), said = whole.replace(SAYS_UPLOADED, '');  // ("resume.pdf uploaded")
-        if (!whole || n.parentElement.getClientRects().length === 0) continue;
+        if (!whole || !inSight(n.parentElement)) continue;
         if (FILE_NAMED.test(said)) file(said, n);
         else if (!button.contains(n) && !menus.some((m) => m.contains(n))) words.push({said: whole, at: n});
         continue;
       }
-      if (n.getClientRects().length === 0 || n === button) continue;
+      if (!inSight(n) || n === button) continue;
       if (n.matches(NEXT_PART)) {
         if (!n.matches('[aria-haspopup]') || !rowMenu(n)) break;
         menus.push(n);

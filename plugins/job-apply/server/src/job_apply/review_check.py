@@ -43,6 +43,8 @@ SAID = {
     "which_file": "the page doesn't say which file is in {label}, or whether one is",
     "listed_file": "{label} lists {shows}, and the desk can't tell that it's the resume to send",
     "file_words": "the page says \u201c{why}\u201d by {label}, so the desk can't tell that your resume is in",
+    "check_file": "check that your resume is in {label}, with no problem said of it: the desk can't be sure of that on "
+                  "a page like this one",
     "file_refused": "the site turned down the file you added to {label} (\u201c{why}\u201d), so the desk put its own "
                     "in",
     "unnamed": "a question with choices was left empty, and the desk couldn't read what it asks",
@@ -651,6 +653,22 @@ def _unnamed(f: dict[str, Any]) -> bool:
         and not any(clean_label(str(f.get(k) or "")) for k in ("label", "sublabel"))
 
 
+def _by_its_heading(f: dict[str, Any], label: str, where: str) -> Look:
+    """What to look at in a resume box read from its heading and the words under it (browser_uploads._file_in): there is
+    always something. No box there says which file it holds, and a site has too many ways to say it refused one (an
+    alert, an icon, a size of 0) for the desk to send it by itself, however well the words read. (One the site takes
+    away once a file is in: LookedOver.by_heading.)"""
+    if f.get("which_file"):  # (one went in, and the page doesn't say so in so many words)
+        file, words = f["which_file"]
+        return Look("file_words" if words else "listed_file" if file else "which_file", label, file, why=words,
+                    section=where)
+    if f.get("theirs_refused"):
+        return Look("file_refused", label, why=f["theirs_refused"], section=where)
+    if f.get("listed_too"):
+        return Look("listed_file", label, f["listed_too"][0], section=where)
+    return Look("check_file", label, section=where)
+
+
 def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mine: Mapping[str, Put | None],
           theirs: Collection[str] = (), attests: Callable[[dict[str, Any]], bool] = lambda f: False,
           agreed_only: bool = False) -> Iterator[tuple[str, Look]]:
@@ -684,6 +702,10 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
             continue
         if f.get("disabled") or f.get("kind") == "password" or _nothing_in(f):
             continue
+        if "listed" in f:  # (whoever put the file in)
+            if not agreed_only:
+                yield fid, _by_its_heading(f, _label(f) or "Resume", _cut(clean_label(section)))
+            continue
         put = mine.get(fid)
         if _accounted(f, mine, theirs):
             # (but an agreement the desk gave from the profile or from memory: never its to give, so never accounted
@@ -707,17 +729,6 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
             yield fid, Look("consent", label, chose, why=kind, section=where)
             continue
         if agreed_only:
-            continue
-        if f.get("which_file"):  # (one went in, and the page doesn't say so in so many words: browser_uploads._file_in)
-            file, words = f["which_file"]
-            yield fid, Look("file_words" if words else "listed_file" if file else "which_file", label or "Resume", file,
-                            why=words, section=where)
-            continue
-        if f.get("theirs_refused"):
-            yield fid, Look("file_refused", label or "Resume", why=f["theirs_refused"], section=where)
-            continue
-        if f.get("listed_too"):
-            yield fid, Look("listed_file", label or "Resume", f["listed_too"][0], section=where)
             continue
         if f.get("kind") == "file":
             named = f"{label} {clean_label(section)}"
@@ -1514,12 +1525,16 @@ _BESIDE_FILE = re.compile(
 # What a site says beside a file. That nothing is wrong with it ("No virus found", "0 errors", "Virus scan passed"),
 # taken out first, so that its "virus" and "errors" are no refusal's
 _NOTHING_WRONG = re.compile(
-    r"\b(?:no|0|zero|without(?: any)?|free of) (?:[a-z-]+ ){0,2}?(?:error|virus|threat|problem|issue|malware|"
-    r"infect|fail|reject)\w*(?: (?:was |were )?(?:found|detected|reported))?(?![\w'\u2019])|"
+    # (never the end of a size: "18.0 KB - Failed", "2.0 MB upload failed")
+    r"(?<![\d.,])\b(?:no|0|zero|without(?: any)?|free of) (?!(?:[kmg]?b|bytes)\b)(?:[a-z][a-z-]* ){0,2}?"
+    r"(?:error|virus|threat|problem|issue|malware|infect|fail|reject)\w*"
+    r"(?: (?:was |were )?(?:found|detected|reported))?(?![\w'\u2019])|"
     r"\b(?:virus|error)[- ]free\b|"
     r"\b(?:(?:virus|security|malware) )?(?:scan(?:ned|ning)?|check(?:ed|ing)?|(?:up)?loading|upload|processing|parsing)"
     r"(?: (?:is|was|has))? (?:passed|completed?|finished|done|clean|success(?:ful(?:ly)?)?|ok)\b|"
-    r"\breport (?:an? )?(?:error|problem|issue)s?\b", re.I)
+    r"\breport (?:an? )?(?:error|problem|issue)s?\b|"
+    # (nor what it says of a picture of the file, or of what it read out of it)
+    r"[^.;!\n]*\b(?:previews?|thumbnails?|details|fields|sections)\b[^.;!\n]*", re.I)
 # that it's still on its way: read again until it isn't
 _ON_ITS_WAY = re.compile(
     r"\b(?:(?:up)?loading|processing|scanning|checking|verifying|analy[sz]ing|parsing|saving|importing|queued|"

@@ -181,6 +181,7 @@ class LookedOver:
     asked_who: bool = False  # and a page of it asked for their name, or how to reach them
     resume_asked: bool = False
     resume_in: bool = False
+    by_heading: str = ""  # a resume box one of its pages had only as a heading, by its label (_by_its_heading)
     resume_put: bool = False  # the desk put this job's resume in itself (the site may say it holds one ever after)
 
     def again(self) -> LookedOver:
@@ -309,6 +310,8 @@ def _put_a_resume_in(run: Run, prof: config.Profile, job: dict[str, Any]) -> boo
 
 # The Looks that say an answer or a file is nobody's, or that there is none
 NOBODYS = {"no_source", "resume", "unnamed"}
+# Those that say what to look at in a resume box read from its heading: always one of them (_by_its_heading)
+OF_A_HEADING = {"check_file", "which_file", "listed_file", "file_words", "file_refused"}
 
 
 class SendingMixin:
@@ -328,6 +331,7 @@ class SendingMixin:
         is stopping to ask the person about. Whatever goes wrong here, the page is one that wasn't looked over, and
         that's a thing to look at too."""
         over = run.went_in.over
+        over.by_heading = self.srv.browser.resume_headings.get(run.page) or over.by_heading
         with contextlib.suppress(Exception):  # (not read again: the window is said, as one that stays is)
             data = await self._past_loading(over, data)
         fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
@@ -592,6 +596,8 @@ class SendingMixin:
                 looks.append(Look("no_name"))
             if way := pipeline._way_in_left(data):
                 looks.append(Look("way_in", label=way))
+            if over.by_heading and not any(look.code in OF_A_HEADING for look in boxes_looks):
+                looks.append(Look("check_file", pipeline.clean_label(over.by_heading) or "Resume"))
             if over.resume_asked and not over.resume_in and prof.get("documents.resume"):
                 looks.append(Look("no_resume"))
         except Exception:

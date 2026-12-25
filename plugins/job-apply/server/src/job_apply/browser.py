@@ -796,6 +796,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         self._files_words: dict[Page, Counter[tuple[str, str]]] = {}
         self._files_theirs: dict[Page, set[str]] = {}
         self._files_refused: dict[Page, dict[str, str]] = {}
+        # and the label of such a box each tab has shown: a site may take the box away once it has a file
+        self.resume_headings: dict[Page, str] = {}
         # the tabs whose boxes the person changes are heard (mark_touches): the DevTools session, the main frame's id
         # and each marked frame's isolated world
         self._touch_marks: dict[Page, tuple[Any, str, dict[str, int]]] = {}
