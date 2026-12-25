@@ -2,10 +2,12 @@
 before it sends it by itself. On steps.html: every step drawn at one address."""
 
 import asyncio
+import contextlib
 import functools
 import json
 
 import pytest
+from playwright.async_api import Error as PlaywrightError
 
 from job_apply import browser as browser_module
 from job_apply import config, never_reached, pipeline
@@ -31,6 +33,13 @@ async def answers(applier, r):
     applier.resume(r.job_id)
 
 
+async def storage_reached(tab, r):
+    """What the application's tab stored once it was sent reaches this other tab a moment later."""
+    if r.status == "submitted":
+        with contextlib.suppress(PlaywrightError):
+            await tab.wait_for_function("localStorage.getItem('sent') !== null", timeout=5000)
+
+
 def goes_through(srv, plan, then=(), description=""):
     """An application on steps.html (`plan`) with Submit for me on, and what the person does at each stop. The run, and
     what was sent (None: nothing)."""
@@ -54,6 +63,7 @@ def goes_through(srv, plan, then=(), description=""):
                 assert r.status == "needs_you", (r.status, r.reason, r.look_at)
                 await act(applier, r)
                 await stopped(r)
+            await storage_reached(tab, r)
             return r, json.loads(await tab.evaluate("localStorage.getItem('sent')") or "null")
         finally:
             await applier.stop()
@@ -215,6 +225,7 @@ async def waits_for_theirs(srv, out, over):
                 break
             assert r.status == "ready" and "is open over the page" in " ".join(r.look_at), (r.reason, r.look_at)
             out["pressed"] = applier.submit_now(r.job_id)
+        await storage_reached(tab, r)
         for key in ("sent", "agreed"):
             out[key] = await tab.evaluate(f"localStorage.getItem('{key}')")
         return r
@@ -481,6 +492,9 @@ _TALENT = "You will be added to our Talent Community and will receive job alerts
 _TERMS = "I agree to the Terms and Conditions"
 _TICK = '<input type=checkbox id=t required><label for=t>{}</label>'
 
+_WINDOW = f'<div role=dialog aria-label="Terms and Conditions" style="display:none"><p>{_RELEASE}</p></div>'
+_LINKED = '<label><input type=checkbox id=t required> I agree to the <a href="{}">terms and conditions</a></label>'
+
 
 def box_page(srv, html, plain=_RELEASE):
     """A page of an application (`html`) and what the desk does with its required boxes under
@@ -492,7 +506,9 @@ def box_page(srv, html, plain=_RELEASE):
         await page.evaluate("""([html, plain]) => { document.getElementById('app').innerHTML =
           '<h2>Voluntary Disclosures</h2><h3>Terms and Conditions</h3>' + html + '<button>Submit</button>';
           const s = document.getElementById('sh');
-          if (s) s.attachShadow({mode: 'open'}).innerHTML = '<p>' + plain + '</p>'; }""", [html, plain])
+          if (s) s.attachShadow({mode: 'open'}).innerHTML = s.className === 'folded'
+            ? '<details><summary>Read the terms</summary><p>' + plain + '</p></details>' : '<p>' + plain + '</p>'; }""",
+                            [html, plain])
         await page.wait_for_timeout(200)
         applier, r = Applier(srv), pipeline.Run(1)
         data = await srv.browser.inspect(include_dropdown_options=True)
@@ -515,10 +531,36 @@ def box_page(srv, html, plain=_RELEASE):
     _TICK.format(_TERMS) + f"<div style='height:80px;overflow:auto'><p>{_RELEASE}</p></div>",
     f"<fieldset><legend>I have read and agree to the terms and conditions</legend><p>{_RELEASE}</p>"
     + _TICK.format("I agree") + "</fieldset>",
+    f"<p>{_ARBITRATION}</p><label for=n>Full name</label><input id=n><br>" + _TICK.format(_TERMS),
+    f"<p>{_AT_WILL}</p><input type=checkbox id=o><label for=o>Email me about this application</label><br>"
+    + _TICK.format(_TERMS),
+    f"<ul><li>{_ARBITRATION[:-1]}</li></ul><label for=n>Full name</label><input id=n><br>" + _TICK.format(_TERMS),
+    '<label><input type=checkbox id=t required><span><span><x-i18n><span>I agree with the <span><a href="#">terms and '
+    'conditions</a></span></span></x-i18n></span></span></label>'
+    f'<div role=dialog aria-label="Terms and Conditions" style="display:none"><h1>Terms and Conditions</h1><p>Please '
+    f'read this statement.</p><p>{_RELEASE}</p><button>Close</button></div>',
+    f'{_LINKED.format("#legal")}<div class=modal id=legal style="display:none"><p>{_RELEASE}</p></div>',
+    f'{_LINKED.format("/apply.html#legal")}<div id=legal style="display:none"><p>{_RELEASE}</p></div>',
+    f'<div role=dialog aria-label="Apply">{_LINKED.format("#")}<div role=dialog aria-label="Terms &amp; Conditions" '
+    f'style="display:none"><p>{_RELEASE}</p></div></div>',
+    f'{_LINKED.format("#")}<div class=modal style="display:none"><div role=dialog aria-label="Terms and Conditions">'
+    f'<p>{_RELEASE}</p></div></div>',
+    f'<div>{_TICK.format("I agree to the terms and conditions")} <a href="#">Terms and Conditions</a>'
+    f'<div role=dialog aria-label="Terms and Conditions" style="display:none"><p>{_RELEASE}</p>'
+    f'<p>{"More words of them. " * 90}</p></div></div>',
+    f'{_LINKED.format("#legal")}<div class=modal id=legal style="display:none"><p>{_AT_WILL}</p></div>',
+    f'<p>Please read our <a href="#">Terms and Conditions</a>.</p><div>{_TICK.format(_TERMS)} <a href="#p">Privacy</a>'
+    f"</div>{_WINDOW}",
+    f'<div><div><div><div><div><button>?</button>{_TICK.format(_TERMS)}</div></div></div></div><a href="#">Terms and '
+    f"Conditions</a></div>{_WINDOW}",
+    "<div id=sh class=folded></div>" + _TICK.format(_TERMS),
+    f"{_TICK.format(_TERMS)}<br><button>Submit</button><p>{_ARBITRATION}</p>",
     "<fieldset><legend>I certify that the information below is true and I agree to the terms</legend>"
     f"<p>{_RELEASE}</p>" + _TICK.format("Yes") + "</fieldset>",
 ], ids=["arbitration", "autodial", "at-will", "talent", "frame", "textarea", "shadow", "folded", "below-said", "below",
-        "legend", "legend-yes"])
+        "legend", "past-a-name", "past-a-tick", "list", "window", "window-by-id", "by-address",
+        "window-in-window", "window-around", "link-beside", "window-at-will", "another-link-nearer", "a-help-button",
+        "folded-in-a-component", "under-the-button", "legend-yes"])
 def test_terms_wherever_they_stand_leave_the_box_to_the_person(srv, html):
     r, left, ticked = box_page(srv, html)
     assert not ticked and r.agreed == [] and len(left) == 1, r.log
@@ -534,6 +576,37 @@ def test_a_privacy_box_under_another_boxes_own_words_is_still_ticked(srv):
         r, left, ticked = box_page(srv, above + f"<h4>Privacy</h4><p>{_PRIVACY}</p>"
                                    + _TICK.format("I have read and accept the Privacy Notice"))
         assert ticked and left == [], (above, left)
+
+
+def test_what_a_terms_box_doesnt_answer_to_leaves_it_ticked(srv):
+    """A footer past the page's button, a window no link beside the box opens, and the privacy statement in one that a
+    link does, which speaks of what it isn't (American Express', BDO's and onsemi's saved pages)."""
+    policy = ("This statement describes our processing, or when you join a Talent Community. Example Fab does not "
+              "interview by text messages. Accepting these conditions does not represent an offer of employment.")
+    terms = f"<p>{_PRIVACY}</p>" + _TICK.format("I accept the Terms of Use")
+    for after in ("<br><button>Submit</button><footer>Join our Talent Community to receive job alerts.</footer>",
+                  f'<div role=dialog aria-label="Leave this page?" style="display:none"><p>{_RELEASE}</p></div>',
+                  f'<label><input type=checkbox id=z checked> <a href="#">Terms of Use</a></label><div role=dialog '
+                  f'aria-label="Terms of Use" style="display:none"><p>{policy}</p></div>'):
+        r, left, ticked = box_page(srv, terms + after)
+        assert ticked and left == [], (after, left)
+
+
+@pytest.mark.parametrize("line", [
+    "Physicians on a J-1 visa waiver are welcome to apply for this job.",
+    "You will represent the company in arbitration and mediation of labor matters",
+    "Medical plan with a tuition waiver for employees and their dependents", "This position is at-will."])
+def test_a_postings_words_above_the_form_leave_the_terms_box_ticked(srv, line):
+    page = f"<p>{line}</p><label for=n>Full name</label><input id=n><br>" + _TICK.format(_TERMS)
+    r, left, ticked = box_page(srv, page)
+    assert ticked and left == [], left
+
+
+def test_terms_folded_shut_in_the_forms_own_frame_leave_the_box_to_the_person(srv):
+    inner = (f"<details><summary>Read the terms</summary><p>{_RELEASE}</p></details>" + _TICK.format(_TERMS)
+             ).replace("'", "&#39;")
+    r, left, ticked = box_page(srv, f"<iframe width=600 height=300 srcdoc='{inner}'></iframe>")
+    assert r.agreed == [] and len(left) == 1, r.log
 
 
 def test_a_bare_i_agree_keeps_the_words_above_it_on_its_card(srv):

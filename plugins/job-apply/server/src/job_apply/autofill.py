@@ -577,10 +577,17 @@ _MORE_THAN_BARE = re.compile(r"\bapplied\b|\bhonou?rs\b|\bequivalent (?:work )?e
                              r"\b(?:bachelor|master|associate)s?(?: s)?(?: degree)? of (?!college\b)\w+")
 
 
-def _another_kind(option: str, kind: str) -> bool:
+_LEVEL_OR_KIND = re.compile(r"\W*(?:associate|bachelor|master)['\u2019]?s?['\u2019]?(?: degree)?\s*/\s*\w", re.I)
+
+
+def _another_kind(said: str, option: str, kind: str) -> bool:
     """Is this the only choice of the level, and one of another kind than the answer's (a Bachelor of Arts, or of
-    Applied Science, for a Bachelor of Science)? `option`: norm()'s."""
+    Applied Science, for a Bachelor of Science)? `option`: norm()'s of `said`. A level with some of its kinds beside it
+    ("Bachelor's Degree (BA, BS)", "Masters/MBA") is the level."""
     kinds = _degree_kinds(option)
+    if not re.search(r"\bhonou?rs\b", option) and (
+            len(kinds) > 1 and _DEGREE_LIST.search(said) or _LEVEL_OR_KIND.match(said)):
+        return False
     return kind not in kinds and bool(kinds or _MORE_THAN_BARE.search(option))
 
 
@@ -598,7 +605,7 @@ def _degree_choice(want: str, normed: list[tuple[str, str]], major: str = "") ->
             return _Choice(True, None, normed)
         kind = degree_kind(want)
         if len(same) == 1:
-            return _Choice(True, None if kind and _another_kind(same[0][1], kind) else same[0][0], normed)
+            return _Choice(True, None if kind and _another_kind(*same[0], kind) else same[0][0], normed)
         # several of that level ("Bachelor of Arts", "Bachelor of Science"): the kind the answer names, however
         # each writes it ("Bachelor of Science" is "BS", "B.S." or "Bachelor's - BS"); none named, none picked
         if kind and len(same) > 1:

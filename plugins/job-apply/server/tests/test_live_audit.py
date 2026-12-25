@@ -457,3 +457,27 @@ def test_the_page_above_an_account_forms_terms_box_is_audited_as_an_attestations
     one["rounds"][0]["agreed"] = [agreed(label, f"{above}\n{label}", "Create Account", "account box")]
     found = list(la.agreement_findings("accounts", one))
     assert found == ([f'accounts/Box Co: agreed to "{label}" which {finding}'] if finding else [])
+
+
+@pytest.mark.parametrize("what", ["attestation", "account box"])
+def test_a_waiver_that_isnt_the_applicants_is_no_finding(what):
+    """0.4.85's full run failed the audit on ASM's release, a question of its own the applicant was asked, and on
+    Randstad's "no delay ... will constitute a waiver" and its courts of Georgia, in terms that give nothing up."""
+    label = "I have read and agree to the terms and conditions."
+    question = ("I hereby authorize Example Fab to verify the information in this application. I also release from "
+                "liability Example Fab and its representatives for seeking such information.*")
+    kept = ("waiver\n\nNo delay or failure to exercise any right that Example Fab may exercise under these terms "
+            "will constitute a waiver of that right by Example Fab. Users waive any and all objections or "
+            "defenses against such venue.")
+    one = rec("Box Co", ["6 questions your profile doesn't answer."])
+    one["rounds"][0]["questions"] = [{"label": question, "kind": "combobox"}]
+    one["rounds"][0]["agreed"] = [agreed(label, f"{question}\nSelect...\n{kept}\n{label}", "ticked", what,
+                                         windows=[kept])]
+    assert list(la.agreement_findings("accounts", one)) == []
+    # a question it was never asked, and a right given up beside those, are still found
+    said = [f'accounts/Box Co: agreed to "{label}" which waives a right']
+    one["rounds"][0]["agreed"][0]["words"] += "\nYou waive your right to a jury trial."
+    assert list(la.agreement_findings("accounts", one)) == said
+    one["rounds"][0]["agreed"][0]["words"] = f"{question}\n{label}"
+    one["rounds"][0]["questions"] = []
+    assert list(la.agreement_findings("accounts", one)) == said

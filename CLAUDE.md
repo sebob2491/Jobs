@@ -300,7 +300,8 @@ this file says otherwise, it wins.
     "Saying No to a sign-up", is the one exception), or one the person has since changed in the profile or taken back;
     what they changed in the desk's window themselves is theirs;
   - no name of theirs on it, no resume where it asks for one (if the profile names one), another file than the desk's or
-    theirs, a file box whose page doesn't name the file, or a job, school, date or degree on its review page that isn't
+    theirs, one the site turned down, a file box whose page doesn't name the file or lists one the desk can't tell is
+    the resume, or a job, school, date or degree on its review page that isn't
     the profile's;
   - a job the person still holds shown as ended on its card (UKG Pro's reading of the resume), where the desk couldn't
     take that end date off, or left it as it may be the person's own;
@@ -358,8 +359,8 @@ this file says otherwise, it wins.
   applying), logging each; with it off they're the person's. Never a newsletter, job alerts, a
   talent community, marketing, texts or automated calls, nor a legal waiver (arbitration, a jury
   trial), and cookie banners keep their own rule. A box is read with the words it answers to, wherever they stand
-  (above it, in a frame or a scrolling box): where those hold any of these, the box is the person's
-  (`review_check.box_agrees`). Any other dialog over the form stops the desk for the person.
+  (above it, in a frame or a scrolling box, folded shut, or in the window its link opens): where those hold any of
+  these, the box is the person's (`review_check.box_agrees`). Any other dialog over the form stops the desk for the person.
 - **Saying No to a sign-up:** with `settings.decline_sign_ups` (on unless the person turns it off; the owner's call,
   Dec 16) the desk answers No, never Yes, to a question a site won't go on without that offers marketing, a newsletter,
   job alerts, a talent community or word of future openings, and nothing else: never one about this application, its

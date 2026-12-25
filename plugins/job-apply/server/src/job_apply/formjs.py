@@ -1699,8 +1699,9 @@ VISIBLE_TEXT_JS = r"""
 # roots (innerText leaves them out), and what a box that can't be typed in says (a site's terms in a read-only box)
 ALL_WORDS_JS = r"""
 (apart) => {
-  // `apart`: only the words that aren't the page's own text, so that what's drawn elsewhere can be told apart
-  const parts = apart || !document.body ? [] : [document.body.innerText];
+  // `apart`: only the words that aren't the page's own text, so that what's drawn elsewhere can be told apart (true), or
+  // all of a frame's ("frame")
+  const parts = apart === true || !document.body ? [] : [document.body.innerText];
   const drawn = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const roots = [document];
   while (roots.length) {
@@ -1712,15 +1713,76 @@ ALL_WORDS_JS = r"""
       }
       if ((el.tagName === 'TEXTAREA' || el.tagName === 'INPUT' && el.type === 'text') && (el.readOnly || el.disabled)
           && el.value.length >= 40 && drawn(el)) parts.push(el.value);
-      // (terms folded away under "Read the terms": a box that agrees to them agrees to these words, seen or not)
-      if (apart && el.tagName === 'DETAILS' && !el.open && drawn(el)) {
-        const said = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), folded = [];
-        while (said.nextNode()) if (!/^(style|script|summary)$/i.test(said.currentNode.parentElement.tagName)) folded.push(said.currentNode.data);
-        parts.push(folded.join(' '));
-      }
     }
   }
   return parts.join('\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+}
+"""
+
+class Unopened(str):
+    """The words of a window of the page that hasn't been opened (UNOPENED_TERMS_JS)."""
+
+
+# The words out of sight of a page: of each section folded shut, and of each window not opened yet that a link beside a
+# box to tick opens: what the box's terms say, on no page
+# the person has seen (Oracle's "I agree with the terms and conditions": Station Casinos' hold a release)
+UNOPENED_TERMS_JS = r"""
+() => {
+  const parts = [];
+  const drawn = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const unseen = (el) => {  // the words of what isn't drawn (innerText has none), a line to a block
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let said = '', was = null;
+    while (walk.nextNode()) {
+      const at = walk.currentNode.parentElement;
+      if (/^(style|script|summary|button)$/i.test(at.tagName)) continue;
+      const block = at.closest('p, li, div, h1, h2, h3, h4, h5, h6, td, section, details');
+      said += (block === was ? '' : '\n') + walk.currentNode.data.replace(/\s+/g, ' ');
+      was = block;
+    }
+    return said;
+  };
+  const windows = 'dialog, [role=dialog], [role=alertdialog], .modal, [aria-modal=true]';
+  // (never one inside another that isn't drawn either: that one's words hold it)
+  const shut = [...document.querySelectorAll(windows)].filter((d) => {
+    const over = d.parentElement?.closest(windows);
+    return !drawn(d) && !(over && !drawn(over));
+  });
+  const plain = (s) => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
+  const text = (id) => document.getElementById(id)?.textContent;
+  const names = new Map(shut.map((d) => [d, [d, ...d.querySelectorAll(windows)].flatMap((w) => [w.getAttribute('aria-label'),
+    text((w.getAttribute('aria-labelledby') || '').split(/\s+/)[0]), w.querySelector('h1, h2, h3, h4, .modal-title')?.textContent]).map(plain).filter((n) => n.length > 4)]));
+  const ticks = 'input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]';
+  const links = new Set(), seen = new Set(), pressed = 'a, button, [role=button], [role=link]';
+  const take = (el) => { for (const a of el.querySelectorAll(pressed)) if (drawn(a)) links.add(a); };
+  for (const t of document.querySelectorAll(ticks)) {  // the links in a box's label, or near it, whatever stands between
+    for (const l of t.labels || []) take(l);
+    for (let near = t.closest('label') || t; near && !seen.has(near); near = near.parentElement) {
+      seen.add(near);
+      if ((near.innerText || '').length > 1500) break;
+      take(near);
+    }
+  }
+  const opened = new Set();
+  for (const a of links) {
+    const said = plain(a.textContent);
+    for (const at of [a.getAttribute('href'), a.getAttribute('aria-controls'), a.dataset.target, a.dataset.bsTarget]) {
+      const id = String(at || '').replace(/^[^#]*#/, ''), el = id && document.getElementById(id);
+      if (el && !drawn(el)) opened.add(shut.find((d) => d.contains(el)) || el);
+    }
+    if (said.length > 4) for (const d of shut) if (names.get(d).some((n) => n.includes(said) || said.includes(n))) opened.add(d);
+  }
+  for (const d of opened) parts.push(unseen(d));
+  const folded = [];
+  for (const roots = [document]; roots.length;) {  // (a web component's too)
+    const root = roots.pop();
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) roots.push(el.shadowRoot);
+      if (el.tagName === 'DETAILS' && !el.open && drawn(el)) folded.push(unseen(el));
+    }
+  }
+  const tidy = (p) => p.replace(/[ \t]+/g, ' ').replace(/\n\s*\n/g, '\n').trim();
+  return {opened: parts.map(tidy), folded: folded.map(tidy)};
 }
 """
 # Which of these ids' boxes are still in the page's document, drawn or not

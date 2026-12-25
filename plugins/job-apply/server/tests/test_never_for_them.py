@@ -613,6 +613,11 @@ def test_job_picks_in_other_words_are_job_alerts(words):
     ("New employees may be dismissed without cause.", "at-will"),
     ("I release the District and all persons from any liability for furnishing such information.", "waiver"),
     ("I hereby release and hold harmless Example School District from all claims.", "waiver"),
+    ("I release my references, former employers, schools and all others who are contacted in connection with my "
+     "application, including without limitation their agents, from any and all liability.", "waiver"),
+    ("I shall hold the Company, its parent, its subsidiaries, its affiliated corporations, and their respective "
+     "officers harmless.", "waiver"),
+    ("Claims may be brought only as an individual and not in any class or collective proceeding.", "waiver"),
     ("I agree not to participate in any class action against the District.", "waiver"),
     ("Any claim will be brought individually and not as a class or collective action.", "waiver"),
     ("I agree not to compete with the District for one year after employment ends.", "waiver"),
@@ -909,7 +914,7 @@ def test_the_slow_words_of_the_list_are_read_as_before_and_at_once():
               "Example Fab shall be held, and the applicant holds Example L.L.C. and its agents, harmless")
     assert all(_never_for_them(words, only={"waiver"}) for words in waives)
     assert not _never_for_them("Please hold. It is a harmless test.", only={"waiver"})
-    assert not _never_for_them("hold " + "the line and " * 7 + "harmless", only={"waiver"})
+    assert not _never_for_them("hold " + "the line and " * 25 + "harmless", only={"waiver"})
     kept = {PARAGRAPH_WORDS}
     for words in ("We keep your data", "by keeping my personal data", "keepkeeping your data", "upkeep your data"):
         assert _never_for_them(words, only=kept), words

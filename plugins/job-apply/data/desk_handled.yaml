@@ -2,7 +2,7 @@
 # account there and the common questions answered) to the application's review page, or to its last button.
 # The desk's "Only where the desk goes all the way" switch shows these employers' openings alone.
 # Refresh it from each full nightly before a release: `uv run python scripts/nightly_summary.py --handled`.
-as_of: "2026-12-25: full run of Dec 25 (main da8bfa0, 0.4.84): none added or dropped; off until a run truly reaches them: SCREEN SPE USA, the UKG employers, eight Phenom postings, Ebara, Northrop Grumman, Knight-Swift; bot checks and refusals kept"
+as_of: "2026-12-25: full run of Dec 25 (main 1419daa, 0.4.85): SCREEN SPE USA added; off until a run truly reaches them: the UKG employers, eight Phenom postings, Ebara, Northrop Grumman, Knight-Swift; bot checks and refusals kept"
 employers:
   - "Air Liquide"
   - "Air Products"
@@ -62,6 +62,7 @@ employers:
   - "Resorts World Las Vegas"
   - "Robert Half"
   - "Safeway (Albertsons)"
+  - "SCREEN SPE USA"
   - "Sysco"
   - "Thermo Fisher Scientific"
   - "TJX (TJ Maxx, Marshalls, HomeGoods)"
