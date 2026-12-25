@@ -23,8 +23,9 @@ from typing import TYPE_CHECKING, Any
 from . import config, never_reached, pipeline
 from .browser import EVERY_WORD
 from .never import _never_for_them
-from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, its_file, named, other_files,
-                           own_files, page_findings, profile_values, resume_asked, sending_certifies, _shows)
+from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, its_file, kept_resume, named,
+                           other_files, own_files, page_findings, profile_values, resume_asked, sending_certifies,
+                           _shows)
 
 if TYPE_CHECKING:
     from .pipeline import Run
@@ -294,6 +295,15 @@ def _form_begins(data: dict[str, Any], prof: config.Profile) -> bool:
         and not any(_SIGNS.search(str(h)) for h in [data.get("title"), *(data.get("headings") or [])])
 
 
+def _put_a_resume_in(run: Run, prof: config.Profile, job: dict[str, Any]) -> bool:
+    """Did the desk put a resume in this application itself?"""
+    ours = own_files(prof, job)
+    return any(a.get("kind") == "file" and str(a.get("value") or "").casefold() in ours
+               and re.search(r"r[e\u00e9]sum[e\u00e9]|\bcv\b",
+                             f"{a.get('label')} {a.get('section')} {a.get('value')}", re.I)
+               for a in run.went_in.answers.values())
+
+
 NOBODYS = {"no_source", "resume"}  # the Looks that say an answer or a file is nobody's
 
 
@@ -367,6 +377,9 @@ class SendingMixin:
                 words += [Look("resume", "Resume", file, page=name) for file in other_files(
                               text, own_files(prof, job), str(prof.full_name).split())
                           if not any(file in value for value in shown)]
+                # (said in the site's words, not by a file's name: the desk's own only where it put one in for this job)
+                if (kept := kept_resume(text)) and not _put_a_resume_in(run, prof, job):
+                    words.append(Look("resume", "Resume", kept, page=name))
             folded = {k[1] for k in over.looks if k[0] == step} - {*here, "unread"}
             still = await self.srv.browser.still_there(folded) if folded else set()
             over.put(step, here, {box: replace(look, page=name) for box, look in found.items()}, words, still)

@@ -1650,3 +1650,48 @@ def test_a_block_whose_legend_is_its_own_key_is_still_another_persons(srv, tmp_p
                         '<label>Phone <input type="text"></label></fieldset><fieldset id="jsqData.emergencyContact">'
                         '<legend>emergencyContact</legend><label>Email <input type="text"></label></fieldset>')
     assert [f.get("section") for f in fields] == ["references", "References", "emergencyContact"], fields
+
+
+def picks(name, kind="radio", said=("Yes", "No")):
+    """Choices in a table of their own."""
+    return "<div><table>" + "".join(
+        f'<tr><td><input type="{kind}" name="{name}" id="{name}{i}"></td><td>{words}</td></tr>'
+        for i, words in enumerate(said)) + "</table></div>"
+
+
+def test_choices_nothing_names_are_asked_by_all_the_words_before_them(srv, tmp_path):
+    """ApplicantStack's questions (SCREEN SPE USA's, live, Dec 24 2026): each in a cell, its Yes and No in a table of
+    their own in the next one. Ten of them, each starred, were read with no name and not as required. And a Lever
+    card's, whose own block is a level further off."""
+    long = "Are you able to pass a drug screening? " + "Everyone offered a job is asked to take one before it. " * 6
+    lever = ('<li><div><div class="application-label"><div class="text">Are you at least 18?<span>\u2731</span></div></div>'
+             '<div class="application-field"><ul><li><label><input type="radio" name="z"><span>Yes</span></label></li>'
+             '<li><label><input type="radio" name="z"><span>No</span></label></li></ul></div></div></li>')
+    got = fields_of(srv, tmp_path, (
+        f'<table><tr><td><font color="red">*</font> Can you climb a ladder?:</td><td>{picks("a")}</td></tr></table>'
+        f'<table><tr><td>2.</td><td>* {long}</td><td>{picks("b")}</td></tr></table>'
+        f'<table><tr><td>Which shifts?</td><td>{picks("c", "checkbox")}</td></tr></table>'
+        f'<div>Race: *{picks("d")}</div><ul>{lever}</ul>'
+        # (all of it, never a piece: the word that turns it round, and whose question it is)
+        f'<table><tr><td>Are you <u>not</u> allowed to work here?</td><td>{picks("e")}</td></tr></table>'
+        f'<div><p>About your spouse</p>Is this person allowed to work here?<div><div>{picks("f")}</div></div></div>'))
+    assert [(f["label"][:44], f["required"]) for f in got] == [
+        ("* Can you climb a ladder?:", True), ("* Are you able to pass a drug screening? Eve", True),
+        ("Which shifts?", False), ("Race: *", True), ("Are you at least 18? \u2731", True),
+        ("Are you not allowed to work here?", False), ("About your spouse Is this person allowed to ", False)], got
+    assert len(got[1]["label"]) < 300 and got[1]["around"].count("Everyone offered") == 6, got[1]
+
+
+@pytest.mark.parametrize("page", [
+    # (another question's words: a box of its own in the same block)
+    f'<table><tr><td>Your name <input id="n"></td><td>{picks("a")}</td></tr></table>',
+    f'<table><tr><td>About you</td><td><input id="n" aria-label="Middle name">{picks("a")}</td></tr></table>',
+    f'<table><tr><td>{"Our policy is long and says a great deal. " * 60}</td><td>{picks("a")}</td></tr></table>',
+    f'<form><p>Welcome to our careers page.</p><div><div><div><div><div>{picks("a")}</div></div></div></div></div></form>',
+    f'<table><tr><td><div>Yes No</div></td><td>{picks("a", said=("", ""))}</td></tr></table>',
+    # (a lone choice agrees to something: what stands before it is the person's to read)
+    f'<table><tr><td>* I waive a jury trial.</td><td>{picks("a", said=("I agree",))}</td></tr></table>',
+])
+def test_choices_the_words_before_dont_ask_about_stay_unnamed(srv, tmp_path, page):
+    got = [f for f in fields_of(srv, tmp_path, page) if f["kind"] == "radio_group"]
+    assert [f["label"] for f in got] == [""], got

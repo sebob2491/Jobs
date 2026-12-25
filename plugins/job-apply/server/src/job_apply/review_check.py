@@ -34,6 +34,7 @@ SAID = {
     "applying_agrees": "the page says applying agrees to more: {why}",
     "entry": "{label} shows {shows}, which isn't in your profile",
     "resume": "{label} holds {shows}, a file the site kept from before",
+    "unnamed": "a question with choices was left empty, and the desk couldn't read what it asks",
     "no_resume": "it asks for a resume, and none went in",
     "no_name": "your name isn't on any page of it the desk saw, so it may not be the application",
     "way_in": "{label} is still on the page, so it may be the job's posting, not your application",
@@ -489,6 +490,13 @@ def box_names(f: dict[str, Any]) -> set[str]:
     return {_label(f), _label(f) or "Resume", _cut(clean_label(str(f.get("section") or "")))}
 
 
+def _unnamed(f: dict[str, Any]) -> bool:
+    """A list or a group of choices with no words of its own the reader found, and nothing chosen in it."""
+    return f.get("kind") in ("radio_group", "checkbox_group", "select", "listbox", "combobox") \
+        and not f.get("disabled") and _nothing_in(f) \
+        and not any(clean_label(str(f.get(k) or "")) for k in ("label", "sublabel"))
+
+
 def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mine: Mapping[str, Put | None],
           theirs: Collection[str] = (), attests: Callable[[dict[str, Any]], bool] = lambda f: False,
           agreed_only: bool = False) -> Iterator[tuple[str, Look]]:
@@ -517,6 +525,9 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
     ours: set[str] | None = None
     for i, f in enumerate(fields):
         value, fid, section = f.get("value"), str(f.get("id")), str(f.get("section") or "")
+        if not agreed_only and _unnamed(f) and fid not in theirs:
+            yield fid, Look("unnamed")  # (nothing says whether it's required, so it may be: SCREEN's, live, Dec 24)
+            continue
         if f.get("disabled") or f.get("kind") == "password" or _nothing_in(f) or _accounted(f, mine, theirs):
             continue
         put = mine.get(fid)
@@ -1168,6 +1179,16 @@ def other_files(text: str, ours: Collection[str], names: Collection[str] = ()) -
 # (read once from where each word begins: from every letter of it, a long run without a space or an "@" held the desk
 # up for minutes)
 _ADDRESS = re.compile(r"(?<!\S)[^\s@]*@\S*|https?://\S+|\b(?:www\.|linkedin\.com)\S*", re.I)
+
+
+_KEPT_RESUME = re.compile(r"[\w.' \u2019-]{1,80}['\u2019]s "
+                          r"(?:r[e\u00e9]sum[e\u00e9]|cv) \((?:pdf|docx?|rtf|odt|txt)\)", re.I)
+
+
+def kept_resume(text: str) -> str:
+    """The resume a page says it holds in the site's own words for it, no file's name (SuccessFactors' "Sam Rivera's
+    Resume (pdf)", over "Last Updated: 10/12/2026": Amkor's, live, Dec 24 2026), or "" for none."""
+    return next((m[0].strip() for line in (text or "").splitlines() if (m := _KEPT_RESUME.search(line[:300]))), "")
 
 
 def _shown(data: dict[str, Any], text: str) -> str:

@@ -278,6 +278,17 @@ def test_what_the_person_changed_by_hand_is_theirs():
     assert looks(box("Last name", "Rivera-Diaz", id="b1"), theirs=["b1"]) == []
 
 
+def test_an_empty_choice_the_desk_couldnt_read_the_question_of_is_said():
+    """Nothing says whether it's required, so it may be (SCREEN SPE USA's ten, live, Dec 24 2026)."""
+    for kind, empty in (("radio_group", ""), ("checkbox_group", []), ("select", "Select..."), ("combobox", None)):
+        assert codes(box("", empty, kind, id="q", required=False)) == ["unnamed"], kind
+    assert codes(box("", "", "radio_group", id="q"), theirs={"q"}) == []
+    assert codes(box("", "", "radio_group", id="q", aside=True)) == []
+    assert codes(box("", "", "radio_group", id="q", disabled=True)) == []
+    assert codes(box("Shift", "", "radio_group", required=False)) == []
+    assert codes(box("", "", "text", id="q", required=False)) == []
+
+
 def test_a_site_first_choice_no_one_chose_is_said():
     """"Language of Application: German", the site's own (Infineon's, live, Dec 23 2026)."""
     assert codes(box("Language of application", "German", "select")) == ["no_source"]

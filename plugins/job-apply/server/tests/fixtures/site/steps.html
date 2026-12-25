@@ -16,7 +16,13 @@ const DETAILS = ['Your details', text('fn', 'First Name') + text('ln', 'Last Nam
 const LOCKER = text('locker', 'Which locker room do you want?');
 const about = (years) => ['About this job', text(`y${years}`, 'Years of welding there', years)
   + text(`s${years}`, 'Which shift did you work there?', years && 'Days')];
+// (choices in a table of their own, in the cell beside their question's; nothing but its star says it must be answered)
+const picks = (name, words) => `<table><tr><td>${words}</td><td><div><table>` + ['Yes', 'No'].map((said, i) =>
+  `<tr><td><input type="radio" name="${name}" id="${name}${i}" value="${i}"></td><td>${said}</td></tr>`).join('') + '</table></div></td></tr></table>';
 const PLANS = {
+  cells: [['Your details', DETAILS[1] + picks('q1', '<font color="red">*</font> Are you able to climb a ladder?:')]],
+  nameless: [['Your details', DETAILS[1] + picks('q1', '<img alt="" width="90" height="20">')]],
+  keeps: [['Your details', DETAILS[1] + '<p><a href="#cv">Sam Rivera\u2019s Resume (pdf)</a></p><p>Last Updated: 10/12/2026</p>']],
   jobs: [DETAILS, about('12'), about('')],
   between: [DETAILS, about('12'), ['Job 1 of 2 is saved', '<p>You can go on to the next one.</p>'], about('')],
   explains: [['Your details', DETAILS[1] + text('x1', 'If yes, please explain', 'Taken off the line at Example Corp')],

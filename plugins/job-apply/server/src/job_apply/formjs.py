@@ -275,6 +275,32 @@ EXTRACT_JS = r"""
   };
   // (the containers taken as a group for their label alone: any other group keeps its legend or its name first)
   const byLabel = new WeakSet();
+  // The question of choices nothing else names (SCREEN SPE USA's on ApplicantStack, live, Dec 24 2026: ten starred
+  // questions, each in the cell before its choices' own table, read with no name, and the application called ready with
+  // all ten empty; a Lever card's, a level past what preceding() climbs): every word drawn before the first choice in
+  // the smallest block around them that has any and holds no other box. All of them, never a piece ("not" in a tag of
+  // its own turns a question round; whose question it is may stand in the line before it), and none where they're too
+  // many to be a question's, or the choice is a lone one (an agreement's): the person's to read
+  const WORDS_BEFORE = 2000;
+  const wordsBefore = (members, options) => {
+    if (members.length < 2) return '';
+    const said = new Set(options.map((o) => clean(o).toLowerCase()));
+    let all = members[0].parentElement;
+    while (all && !members.every((m) => all.contains(m))) all = all.parentElement;
+    for (let up = 0; all && up < 10 && !all.matches('body, html, form, main, [role="dialog"]'); all = all.parentElement, up++) {
+      if ([...all.querySelectorAll(CONTROL)].some((c) => !members.includes(c))) return '';
+      const words = [], walk = document.createTreeWalker(all, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n && !(members[0].compareDocumentPosition(n) & 4); n = walk.nextNode()) {
+        if (clean(n.data) && n.parentElement && !n.parentElement.closest('script, style') && visible(n.parentElement)) words.push(n.data);
+      }
+      const t = clean(words.join(' ')).replace(/^\(?\d{1,3}[.):]\s+/, '');
+      if (!/[a-z\u00c0-\uffff]/i.test(t) || said.has(t.toLowerCase())) continue;
+      // (a grid's own headings, "Yes No", ask nothing)
+      if (t.length > WORDS_BEFORE || /^(?:(?:yes|no|n\/a|true|false)\W*)+$/i.test(t)) return '';
+      return t;
+    }
+    return '';
+  };
   const groupQuestion = (container, first) => {
     if (container) {
       const own = byLabel.has(container) ? containerLabel(container) : null;
@@ -901,7 +927,12 @@ EXTRACT_JS = r"""
       options.push(ol);
       if (checkedOf(m)) { if (g.isRadio) value = ol; else value.push(ol); }
     });
-    const label = groupQuestion(g.container, first);
+    let label = groupQuestion(g.container, first);
+    let whole = '';  // (a long one, cut as preceding() cuts it, and read whole for what the desk never agrees to)
+    if (!label && (label = wordsBefore(g.members, options)).length >= 300) {
+      whole = label;
+      label = label.slice(0, 297).replace(/\s+\S*$/, '') + '\u2026';
+    }
     const group = {
       id: gid, kind: g.isRadio ? 'radio_group' : 'checkbox_group', label, options, value,
       required: g.members.some((m) => isRequired(m, '')) || isRequired(g.container || first, label),
@@ -926,6 +957,7 @@ EXTRACT_JS = r"""
       const around = outer ? groupQuestion(outer, first) : '';
       if (around && around !== label && around !== section && !idOnly(outer, around)) group.around = around.slice(0, 2000);
     }
+    if (whole) group.around = whole;
     fields.push(group);
     fieldEls.set(group, first);
   }

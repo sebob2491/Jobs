@@ -94,11 +94,22 @@ async def types(applier, r, **boxes):
     ("readonly", [], "you agree to binding arbitration"), ("jump", [], "went past steps 2 and 3"),
     ("signs", [], "there may be pages before it"), ("contact", [], "job alerts"),
     ("upload&lists=taylor-other-resume.pdf", [], "taylor-other-resume.pdf"),
+    # (a resume the site kept from an earlier application, said by whose it is and not by its file's name)
+    ("keeps", [], "\u201cSam Rivera\u2019s Resume (pdf)\u201d, a file the site kept from before"),
+    ("nameless", [], "a question with choices was left empty, and the desk couldn't read what it asks"),
 ])
 def test_whats_on_a_page_of_it_holds_it(srv, plan, then, said):
     r, sent = goes_through(srv, plan, then)
     assert r.status == "ready" and sent is None, (r.reason, r.log)
     assert said in " ".join(r.look_at), r.look_at
+
+
+def test_a_starred_question_beside_its_choices_is_asked_before_it_goes(srv):
+    """SCREEN SPE USA's ten (ApplicantStack, live, Dec 24 2026), read with no name and not as required: the application
+    was called ready with all ten empty, and nothing on it to look at."""
+    r, sent = goes_through(srv, "cells")
+    assert (r.status, sent) == ("needs_you", None), (r.reason, r.log)
+    assert [q["label"] for q in r.questions] == ["* Are you able to climb a ladder?:"], r.questions
 
 
 @pytest.mark.parametrize("over, sent", [("waiver", False), ("number", False), ("sure", True), ("waiver&aside", True)])
@@ -302,6 +313,16 @@ def test_a_frame_that_never_answers_doesnt_hold_the_page(srv, monkeypatch):
             await srv.browser.all_words(10_000)
         return said
     assert "Your details" in run(go())
+
+
+def test_the_resume_a_page_says_it_kept():
+    from job_apply.review_check import kept_resume
+
+    assert kept_resume("My Documents\nSam Rivera\u2019s Resume (pdf)\nLast Updated: 10/12/2026") \
+        == "Sam Rivera\u2019s Resume (pdf)"
+    assert kept_resume("Sam Rivera's R\u00e9sum\u00e9 (docx) View Resume")
+    for line in ("Upload your resume (pdf)", "Resume (pdf, docx)", "Sam Rivera's Cover Letter (pdf)", "", None):
+        assert kept_resume(line) == "", line
 
 
 def test_the_files_a_page_lists():
