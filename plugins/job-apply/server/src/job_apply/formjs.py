@@ -2552,6 +2552,7 @@ TOUCH_MARK_JS = """(() => {
   const touched = new Map();  // (box -> a hash of what the person's act left in it)
   let last = null;  // (the last trusted key or press: its target as sent, and when)
   let acted = false;  // (whether there was one at all, anywhere on the page)
+  let cards = false;  // (whether one was in a saved job card or its editor: UKG Pro's, browser_blocks)
   const said = (box) => {
     const v = (box.type === 'radio' || box.type === 'checkbox') ? String(!!box.checked) : String(box.value || '');
     let h = 2166136261;
@@ -2563,6 +2564,8 @@ TOUCH_MARK_JS = """(() => {
       if (e instanceof Event && e.isTrusted && e.target instanceof Element) {
         last = {el: e.target, at: performance.now()};
         acted = true;
+        cards = cards || !!e.target.closest(
+          'li[data-automation="panel-list-item"], [data-automation="work-experience-item"]');
       }
     } catch (_) {}
   };
@@ -2585,6 +2588,7 @@ TOUCH_MARK_JS = """(() => {
     } catch (_) {}
   }, true);
   globalThis.__jaActed = () => acted;
+  globalThis.__jaCards = () => cards;
   globalThis.__jaRead = () => Array.from(touched).map(([el, h]) => {
     if (!el.isConnected || said(el) !== h) return '';
     const g = el.closest('[data-ja-gid-member]');
@@ -2595,4 +2599,5 @@ TOUCH_MARK_JS = """(() => {
   return true;
 })()"""
 ACTED_JS = "(typeof globalThis.__jaActed === 'function' ? globalThis.__jaActed() : null)"
+CARDS_TOUCHED_JS = "(typeof globalThis.__jaCards === 'function' ? globalThis.__jaCards() : null)"
 TOUCHED_JS = "(typeof globalThis.__jaRead === 'function' ? globalThis.__jaRead() : null)"

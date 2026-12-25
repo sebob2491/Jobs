@@ -42,11 +42,11 @@ from .browser_dates import DatesMixin
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin
 from .browser_uploads import UploadsMixin
-from .review_check import _is_own
-from .formjs import (ACTED_JS, ALL_WORDS_JS, STILL_THERE_JS,
+from .formjs import (ACTED_JS, ALL_WORDS_JS, CARDS_TOUCHED_JS, STILL_THERE_JS,
                      CHALLENGE_JS, CHOICE_ON_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
                      LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, QUIET_JS, STEPS_BAR_JS, TOUCH_MARK_JS,
                      TOUCHED_JS, TWIN_TICKED_JS, VISIBLE_TEXT_JS, WORKDAY_PROMPT_JS)
+from .review_check import _is_own
 
 SUBMIT_RE = re.compile(r"\bsubmit\b|send (my )?application|finish (my )?application|complete (my )?application", re.I)
 # A form's own submit button with one of these labels is the final step too ("Apply", "Send").
@@ -1431,6 +1431,22 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 if fid == main and said is False:
                     heard = False
             return heard
+
+    async def at_job_cards(self, tab: Page) -> bool:
+        """May the person have pressed or typed in one of the tab's job cards (job_cards) since mark_touches? True too
+        where that can't be told: the tab wasn't listened to, or a page or frame of it that was is gone. (Read as the
+        mark is let go, so it never waits on the lock: see unmark.)"""
+        if (mark := self._touch_marks.get(tab)) is None:
+            return True
+        for context in mark[2].values():
+            try:
+                got = await _bounded(mark[0].send("Runtime.evaluate", {
+                    "expression": CARDS_TOUCHED_JS, "contextId": context, "returnByValue": True}), TOUCH_WAIT)
+            except Exception:
+                return True
+            if got.get("exceptionDetails") or (got.get("result") or {}).get("value") is not False:
+                return True
+        return False
 
     async def touched(self, tab: Page) -> set[str] | None:
         """The ids of the boxes the person changed by hand since mark_touches (as peek's fields have them), or None

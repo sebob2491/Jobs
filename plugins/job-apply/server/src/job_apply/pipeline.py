@@ -1717,6 +1717,10 @@ class Run:
     cards_ended: list[str] = field(default_factory=list)
     cards_theirs: list[str] = field(default_factory=list)  # (on the page at a Carry on: _note_theirs)
     end_shown: bool = False
+    # A stop from which the person may go on by hand to the job cards, save one and come back, not looked at yet; and
+    # that they may have, at any stop so far (Applier._drop_mark, _drive): an end date there may be theirs
+    cards_open: bool = False
+    cards_by_hand: bool = False
     # the employer's own mail domains, from its list (looked up once), and _another_employers_mail's answer for this
     # job (False: not looked up yet): the desk's own, never in public() (a frozenset and a function aren't JSON's)
     employer_mail: frozenset[str] | None = None
@@ -1854,6 +1858,7 @@ class Run:
                                 "account_page", "account_finished", "verifying", "verify_resent", "mail_looks",
                                 "mail_last", "entries_short", "entries_told", "entries_ok", "account_answers",
                                 "employer_mail", "others_mail", "went_in", "left_page", "begun_before",
+                                "cards_open", "cards_by_hand",
                                 "agreed", "draft_pages",
                                 "submit_pressed",
                                 "sending", "cut_short", "started", "pass_steps", "rounds", "resumes", "marked",
@@ -2910,7 +2915,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         await self._drop_mark(run)  # (an earlier stop's, if any: the pass is over, whatever it ended in)
         try:
             heard = run.status == "needs_you" and run.code in HEARD or run.status == "ready" and bool(run.look_at)
-            if not heard or not self._corrections_on() or run.page is None or self.srv.browser.lost(run.page):
+            run.cards_open = heard or run.status in ("needs_you", "ready") and run.seen_form
+            if not heard or run.page is None or self.srv.browser.lost(run.page):
+                return
+            if not self._corrections_on():  # (nothing kept nor offered: only whether they were at its job cards)
+                await _bounded(self.srv.browser.mark_touches(run.page), CORRECTIONS_WAIT)
                 return
             await _bounded(self._keep_boxes(run, run.page), CORRECTIONS_WAIT)
         except asyncio.CancelledError:
@@ -3013,9 +3022,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
     async def _drop_mark(self, run: Run) -> None:
         """The job's tab no longer listened to for the person's own changes (Browser.unmark): its DevTools session let
-        go. Never raises."""
+        go, once it's known whether they were at its job cards (Run.cards_by_hand). Never raises."""
         if run.page is not None:
             with contextlib.suppress(Exception):
+                if run.cards_open and self.srv.browser.marked(run.page):
+                    run.cards_by_hand = await self.srv.browser.at_job_cards(run.page) or run.cards_by_hand
+                    run.cards_open = False
                 await asyncio.shield(self.srv.browser.unmark(run.page))
 
     def _let_go_mark(self, run: Run | None) -> None:
@@ -5348,6 +5360,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.status, run.need, run.reason = "running", "", "Working on it"
         run.learned_press = None
         await self._drop_mark(run)  # (the stop is over: the person's changes are no longer listened for)
+        if run.cards_open and (run.hands_on or run.in_their_hands):  # (nor were they: what they did there isn't known)
+            run.cards_by_hand = True
+        run.cards_open = False
         if run.hand_stop is not None or run.hand_listening:
             await self._stop_hearing(run)  # (the stop that listened is over: what was pressed is looked at, first lap)
         if self.tailoring_on() and not run.usual_resume:

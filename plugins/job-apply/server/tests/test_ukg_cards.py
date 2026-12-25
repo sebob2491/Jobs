@@ -255,6 +255,90 @@ def test_a_card_the_person_saved_before_the_desk_ever_saw_it_is_left_as_they_lef
     assert "a job you still hold may show an end date" in r.reason, r.reason
 
 
+async def saves_a_card_and_goes_back(r, back=True, edits=True):
+    """On the walk's first step, in the desk's browser: the person answers its question themselves, goes on to the cards
+    and ends the job they hold this month, then goes back to the first step (the site's own way back)."""
+    from test_pipeline import listening
+
+    await listening(r)
+    await r.page.click("#ot")
+    await r.page.select_option("#ot", "Yes")
+    if not edits:
+        return
+    first = await r.page.evaluate_handle("() => [document.getElementById('extra').innerHTML,"
+                                         " document.querySelector('form > button')]")
+    await r.page.get_by_role("button", name="Save and continue").click()
+    card = r.page.locator('li[data-automation="panel-list-item"]').first
+    await card.locator('[data-automation="edit-button"]').click()
+    await card.locator('[data-automation="to-month-dropdown"]').select_option(str(TODAY.month))
+    await card.locator('[data-automation="to-year-textbox"]').fill(str(TODAY.year))
+    await card.locator('[data-automation="save-button"]').click()
+    await card.locator('[data-automation="work-experience-item"]').wait_for(state="hidden")
+    if back:
+        await first.evaluate("([html, next]) => { document.getElementById('second').hidden = true;"
+                             " document.getElementById('extra').innerHTML = html;"
+                             " document.getElementById('ot').value = 'Yes';"
+                             " document.getElementById('apply').appendChild(next); }")
+
+
+@browser
+@pytest.mark.parametrize("how", ["carry-on", "straight-on", "practice"])
+def test_an_end_date_the_person_put_on_a_card_and_came_back_from_is_theirs(srv, job_apply_home, how):
+    """They went on to the cards by hand, ended the job they hold this month themselves, and went back a step before
+    Carry on: the desk found the cards a step later, took their end for the site's reading and took it off, and called
+    the application ready with nothing said (the package's last check)."""
+    if how == "practice":
+        profile = yaml.safe_load((job_apply_home / "profile.yaml").read_text(encoding="utf-8"))
+        profile["settings"] = {**(profile.get("settings") or {}), "submit_mode": "dry_run"}
+        (job_apply_home / "profile.yaml").write_text(yaml.safe_dump(profile), encoding="utf-8")
+
+    async def change(desk, applier, r):
+        if how == "practice":
+            from test_pipeline import until
+            await until(lambda: srv.browser.marked(r.page))
+            r.left_page = {}  # (nothing of the page is kept there: only that the tab is listened to)
+        await saves_a_card_and_goes_back(r)
+        if how == "carry-on":  # (as the desk's Carry on: what they typed heard, a fix offered, and the pass)
+            await applier.hear(r.job_id)
+            await applier.corrections(r.job_id)
+        applier.resume(r.job_id)
+
+    r, pressed, records, _ = walk(srv, job_apply_home, "?walk", change=change, submit=True)
+    assert (records[0]["toMonth"], records[0]["toYear"]) == (str(TODAY.month), str(TODAY.year)), (pressed, r.log)
+    assert pressed == ["edit Intel", "save"], pressed  # (their own two presses, and no Submit)
+    assert r.status == "ready" and "a job you still hold may show an end date" in r.reason, (r.status, r.reason)
+    assert any(line.startswith("left the end date on a job you still hold") for line in r.log), r.log
+
+
+@browser
+@pytest.mark.parametrize("how", ["on the card", "in the window"])
+def test_a_question_answered_before_the_cards_leaves_them_to_the_desk(srv, job_apply_home, how):
+    """The nearest that must not change: the person answered the first step on the desk's card, or typed the answer in
+    the desk's browser, and never went on to the cards. The end date there is the site's, and comes off."""
+    async def change(desk, applier, r):
+        if how == "on the card":
+            desk.answer(r.job_id, [{"label": q["label"], "value": "Yes", "remember": False} for q in r.questions])
+            return
+        await saves_a_card_and_goes_back(r, edits=False)
+        await applier.hear(r.job_id)
+        await applier.corrections(r.job_id)
+        applier.resume(r.job_id)
+
+    r, pressed, records, _ = walk(srv, job_apply_home, "?walk", change=change, submit=True)
+    assert (records[0]["toYear"], pressed) == ("", ["edit Intel", "save", "submit"]), (records[0], r.log)
+
+
+@browser
+def test_a_card_in_an_application_begun_before_the_desk_started_is_left_as_it_is(srv, job_apply_home, monkeypatch):
+    """What the person did there before the desk was started isn't known, and the site may show no sign of a draft."""
+    from job_apply import pipeline
+
+    monkeypatch.setattr(pipeline, "begun_before", lambda srv, run: True)
+    r, pressed, records, _ = walk(srv, job_apply_home, submit=True)
+    assert (records[0]["toYear"], pressed) == (str(TODAY.year), []), (pressed, r.log)
+    assert r.status == "ready" and "a job you still hold may show an end date" in r.reason, (r.status, r.reason)
+
+
 @browser
 def test_a_title_that_isnt_the_sites_own_reading_is_never_replaced(srv, job_apply_home):
     r, pressed, records, _ = walk(srv, job_apply_home, cards=[held(title="Senior Equipment Technician"), ENDED])

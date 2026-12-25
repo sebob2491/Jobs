@@ -281,14 +281,15 @@ class FillingMixin:
 
     async def _end_held_jobs(self, run: Run, data: dict[str, Any]) -> bool:
         """A job the person still holds, ended by the site's reading of the resume (UKG Pro makes a card of each job,
-        and ends one still held on the month of the day): the end date taken off with the card's own editor, once a
-        card a job, and the profile's title put in where the card's is the site's "<title>, <employer>". Only where the
-        card is that job for certain (autofill.held_job_of), and only while its end is this month (the site's reading
-        puts the day's month there): an end of any other date is one the person or an earlier visit gave. Never a card
-        the person had on the page at a Carry on (_note_theirs), nor a saved draft, nor while an editor of the
-        cards is open (someone is at work in it). One still showing an end is noted (Run.end_shown: never sent by
-        Submit for me). The cards are read again after each save, as the site may draw its list in another order. True
-        when a card's editor was opened (the page is looked at again)."""
+        and ends one still held on the month of the day): the end date taken off with the card's own editor, once a card
+        a job, and the profile's title put in where the card's is the site's "<title>, <employer>". Only where the card
+        is that job for certain (autofill.held_job_of), and only while its end is this month (the site's reading puts
+        the day's month there): an end of any other date is one the person or an earlier visit gave. Never a card the
+        person had on the page at a Carry on (_note_theirs), nor any where they may have saved one at a stop and come
+        back from it (Run.cards_by_hand), or in an application begun before the desk was started; nor a saved draft, nor
+        while an editor of the cards is open (someone is at work in it). One still showing an end is noted
+        (Run.end_shown: never sent by Submit for me). The cards are read again after each save, as the site may draw its
+        list in another order. True when a card's editor was opened (the page is looked at again)."""
         cards = await self.srv.browser.job_cards()
         if not cards:
             return False
@@ -310,9 +311,9 @@ class FillingMixin:
                         or parse_month_year(typed) != parse_month_year(start) or parse_month_year(end) not in read):
                     shown = True
                     continue
-                if key in run.cards_theirs:
+                if key in run.cards_theirs or run.cards_by_hand or run.begun_before:
                     shown = True
-                    line = ("left the end date on a job you still hold, as you'd worked in its tab: check it before "
+                    line = ("left the end date on a job you still hold, as you may have put it there: check it before "
                             "you press Submit")
                     if line not in run.log:
                         self._log(run, line)
