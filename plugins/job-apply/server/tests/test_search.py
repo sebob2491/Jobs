@@ -5460,7 +5460,8 @@ def test_a_job_system_that_isnt_answering_is_said_once_and_asked_no_more(monkeyp
     said once: which system, how many of the person's employers, and that there's nothing to do."""
     companies, asked, handler = _dead_and_alive()
     out = _ask(monkeypatch, companies, handler)
-    assert out["errors"] == {"Workday": "Workday, the job system 3 of the employers in this search use, isn't answering. Nothing to "
+    assert out["errors"] == {"Workday": "Workday, the job system 3 of "
+                                        "the employers in this search use, isn't answering. Nothing to "
                                         "do: the desk looks again at each search."}, out["errors"]
     assert {h.split(".")[0] for h in asked} == {"boards-api", "careers-a", "careers-b"}, asked  # (never the third)
 
@@ -5500,7 +5501,8 @@ def test_a_browser_searchs_unanswered_sites_are_said_in_plain_words(srv, monkeyp
 
     monkeypatch.setattr(srv.browser, "frames_html", down)
     out = asyncio.run(srv.search_company_jobs("field service | customer engineer", location="AZ"))
-    assert out["errors"] == {"iCIMS": "iCIMS, the job system 3 of the employers in this search use, isn't answering. Nothing to do: "
+    assert out["errors"] == {"iCIMS": "iCIMS, the job system 3 of "
+                                      "the employers in this search use, isn't answering. Nothing to do: "
                                       "the desk looks again at each search."}, out["errors"]
     assert len(opened) == 2 and "careers-c.icims.com" not in "".join(opened), opened  # (one wording each, two of three)
     monkeypatch.setattr(srv, "load_companies", lambda: companies[:2])

@@ -4998,11 +4998,13 @@ _STREET_LINE = re.compile(r"(?:(?:home|mailing|current|residential|permanent) )?
 
 
 # what a street line's help says of what not to put in it ("Don't include your city, state, or ZIP code")
-_LEFT_OUT = re.compile(r"(?:\b(?:do not|don'?t|not|never) (?:include|enter|add|put|type|list|give)\b|\bwithout\b)[^.;]*")
+_LEFT_OUT = re.compile(r"(?:\b(?:do not|don'?t|not|never) (?:include|enter|add|put|type|list|give)\b"
+                       r"|\bwithout\b)[^.;]*")
 # ... and, in what is left of it, what asks for more than the street: the whole address, its other lines or parts, or a
 # second question
-_MORE_THAN_STREET = re.compile(r"\b(?:full|complete|whole|entire) (?:\w+ ){0,2}address\b|\b(?:city|town|state|county|zip|"
-                               r"postal|apartment|apt|suite|unit|line 2|address 2|how (?:long|many))\b")
+_MORE_THAN_STREET = re.compile(r"\b(?:full|complete|whole|entire) (?:\w+ ){0,2}address\b"
+                               r"|\b(?:city|town|state|county|zip|postal|apartment|apt|suite|unit|line 2|address 2"
+                               r"|how (?:long|many))\b")
 
 
 def _names_street_line(label: str) -> bool:
