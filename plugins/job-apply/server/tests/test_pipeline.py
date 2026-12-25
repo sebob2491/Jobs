@@ -729,6 +729,38 @@ def test_a_resume_the_person_added_is_never_overwritten_however_the_page_names_i
     assert r.look_at == (["the page doesn't say which file is in \u201cAdd Resume\u201d"] if untold else []), r.look_at
 
 
+@pytest.mark.parametrize("query, theirs, submit, status", [
+    ("?ask&keeps&says=1 file attached", True, True, "ready"), ("?ask&keeps&says=", True, False, "ready"),
+    ("?ask&kept&keeps&says=1 file attached", True, True, "ready"), ("?ask&keeps", True, True, "submitted"),
+    ("?ask&keeps", False, True, "submitted")])
+def test_a_resume_the_person_added_after_loading_the_page_again_is_never_overwritten(srv, monkeypatch, tmp_path, query,
+                                                                                     theirs, submit, status):
+    """The page loaded again at a stop is empty of the desk's resume, and the person puts another file there: nothing
+    was heard of it, so where the page doesn't name the file the desk's own went in over it. Loaded again with none
+    added, the desk's own goes in, as before."""
+    mine = tmp_path / "for-this-dock.pdf"
+    mine.write_bytes(b"%PDF-1.4 theirs")
+
+    async def then(applier, r):
+        await listening(r)
+        await r.page.reload()
+        if theirs:
+            await r.page.click("#resume")
+            await r.page.set_input_files("#file-0", str(mine))
+        await applier.hear(r.job_id)
+        r.once[question_key(r.questions[0]["label"])] = "The north one"
+        applier.resume(r.job_id)
+        await until(lambda: r.status in ("ready", "submitted", "needs_you") and not r.questions, about=state(r))
+        given.extend(await r.page.evaluate("() => given"))
+
+    given = []
+    r, _ = _jobvite_run(srv, monkeypatch, query, then=then, submit=submit)
+    assert given == [mine.name if theirs else "resume.pdf"], r.log
+    assert r.status == status, (r.code, r.reason, r.look_at, r.log)
+    untold = "says" in query
+    assert r.look_at == (["the page doesn't say which file is in \u201cAdd Resume\u201d"] if untold else []), r.look_at
+
+
 def test_an_old_resume_listed_after_the_stop_is_never_taken_for_the_persons(srv, monkeypatch):
     """The site lists a file it kept from an earlier visit once the desk has stopped, and the person only answers the
     question in the desk's window: it was taken for one they had added, and Submit for me sent the application with

@@ -300,7 +300,8 @@ this file says otherwise, it wins.
     "Saying No to a sign-up", is the one exception), or one the person has since changed in the profile or taken back;
     what they changed in the desk's window themselves is theirs;
   - no name of theirs on it, no resume where it asks for one (if the profile names one), another file than the desk's or
-    theirs, or a job, school, date or degree on its review page that isn't the profile's;
+    theirs, a file box whose page doesn't name the file, or a job, school, date or degree on its review page that isn't
+    the profile's;
   - a job the person still holds shown as ended on its card (UKG Pro's reading of the resume), where the desk couldn't
     take that end date off, or left it as it may be the person's own;
   - anything it agrees to that the desk never agrees to: a consent ticked on the page, given by applying, or said by the

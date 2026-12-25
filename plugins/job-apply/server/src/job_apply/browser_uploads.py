@@ -89,10 +89,16 @@ class UploadsMixin:
 
     async def _files_heard(self, tab: Page) -> tuple[set[str], bool]:
         """The headings of the resume boxes whose button the person pressed since mark_touches, and whether they chose
-        a file in any file box; none where the tab wasn't listened to, or its page is gone."""
+        a file in any file box, on the page listened to or the one the tab was loaded to since (its world is made as it
+        loads, and asked for by its name); none where the tab wasn't listened to."""
         pressed, filed = set[str](), False
         if (mark := self._touch_marks.get(tab)) is not None:
-            for context in mark[2].values():
+            contexts = set(mark[2].values())
+            with contextlib.suppress(Exception):
+                world = await browser._bounded(mark[0].send("Page.createIsolatedWorld", {
+                    "frameId": mark[1], "worldName": browser.TOUCH_WORLD}), browser.TOUCH_WAIT)
+                contexts.add(int(world["executionContextId"]))
+            for context in contexts:
                 with contextlib.suppress(Exception):
                     got = await browser._bounded(mark[0].send("Runtime.evaluate", {
                         "expression": FILED_JS, "contextId": context, "returnByValue": True}), browser.TOUCH_WAIT)

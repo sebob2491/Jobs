@@ -115,6 +115,7 @@ LIST_NEW_WAIT = 1500  # the entries a choice opens as a group of its own (Workda
 # s a frame's form read (EXTRACT_JS) is waited on: a page whose script has hung answers never
 READ_TIMEOUT = 20
 TOUCH_WAIT = 1.0  # seconds a frame is given to set or read the mark of the boxes the person changes (mark_touches)
+TOUCH_WORLD = "jobdesk-touch"  # the isolated world it is set in
 # Months a date picker's calendar is moved on (or back) at most to reach the day to pick: two years
 DATE_PICKER_MONTHS = 24
 # Is this box's list open with nothing in it yet: the box (or a wrapper up to 4 above it, as FIELD_OPTIONS_JS looks)
@@ -1358,8 +1359,10 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         of each of its form frames (a DevTools session of the tab's own: Page.createIsolatedWorld), out of the page's
         scripts' reach. False where the page itself couldn't be marked so (no DevTools session, a frame that refused):
         then nothing the person does there is heard. A frame of another process (another site's) isn't marked: its
-        boxes are never heard. The session lives until unmark (read at Carry on, the pass going on, the job ended, the
-        tab closed); one this call doesn't hand over, cancelled or failed, is detached before it ends."""
+        boxes are never heard. A page loaded again, or gone on to, in the tab is listened to from its start, for a file
+        the person puts in alone (_files_heard): its boxes are never heard. The session lives until unmark (read at
+        Carry on, the pass going on, the job ended, the tab closed); one this call doesn't hand over, cancelled or
+        failed, is detached before it ends."""
         await self.unmark(tab)
         for gone in [t for t in self._touch_marks if t.is_closed()]:
             await self.unmark(gone)
@@ -1387,7 +1390,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         continue
                     try:
                         world = await _bounded(session.send("Page.createIsolatedWorld",
-                                                            {"frameId": fid, "worldName": "jobdesk-touch"}), TOUCH_WAIT)
+                                                            {"frameId": fid, "worldName": TOUCH_WORLD}), TOUCH_WAIT)
                         context = int(world["executionContextId"])
                         done = await _bounded(session.send("Runtime.evaluate", {
                             "expression": TOUCH_MARK_JS, "contextId": context, "returnByValue": True}), TOUCH_WAIT)
@@ -1398,6 +1401,10 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         worlds[fid] = context
                     elif fid == main:
                         return False
+                with contextlib.suppress(Exception):  # (the page alone, never a frame that loads later: a bot check's)
+                    await _bounded(session.send("Page.enable"), TOUCH_WAIT)
+                    await _bounded(session.send("Page.addScriptToEvaluateOnNewDocument", {
+                        "source": f"if (window === window.top) {TOUCH_MARK_JS}", "worldName": TOUCH_WORLD}), TOUCH_WAIT)
                 if tab.is_closed():
                     return False
                 self._touch_marks[tab] = (session, main, worlds)
