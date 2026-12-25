@@ -342,7 +342,9 @@ def test_a_consent_the_site_ticked_that_the_desk_never_gives_is_said(field, why)
     how = f"set to \u201c{chose}\u201d" if chose else "ticked"
     assert f"was already {how} on the page, not by the desk: it " in look.said()
     assert why not in look.said() or why in ("arbitration", "job alerts", "texts or calls")  # (not the rule's name)
-    assert looks(field, mine={field["id"]: field["value"]}) == []  # (the person's own yes, on the desk's card)
+    assert looks(field, mine={field["id"]: field["value"]}, theirs={field["id"]}) == []  # (their own yes)
+    # (one the desk gave from the profile or from memory isn't accounted for: it was never the desk's to give)
+    assert [look.code for look in looks(field, mine={field["id"]: field["value"]})] in ([], ["consent"])
 
 
 @pytest.mark.parametrize("field", [
@@ -1895,3 +1897,47 @@ def test_the_release_above_a_box_is_found_however_it_is_put():
     text = "The Company is released from any and all claims.\nMore words.\nI agree"
     assert "released from any and all claims" in rc.waiver_above(text, box)
     assert rc.waiver_above("Do you waive your rights?\nI agree", box) == ""
+
+
+# ------------------------------------------------------------------------------- an agreement is the person's each time
+ASM = ("I hereby authorize ASM to contact all previous employers. I also release from liability ASM and its "
+       "representatives for seeking, gathering and using such information to make employment decision.*")
+MICRON = "Terms and Conditions I release and hold the company harmless from any related liability.*"
+LAM = "By proceeding, I would like to be considered for roles at Example Fab and to be contacted as follows:"
+ANY_ROLE = "Recruiters can contact me for ANY open position at Example Fab. I can opt-out any time."
+ONLY_MINE = "Recruiters can contact me for ONLY the roles I apply to."
+
+
+@pytest.mark.parametrize("field, answer", [
+    ({"label": ASM, "kind": "combobox"}, "Yes"),
+    ({"label": MICRON, "kind": "combobox"}, "I consent to the Terms and Conditions *"),
+    ({"label": LAM, "kind": "combobox"}, ANY_ROLE),
+    ({"label": "I agree", "kind": "checkbox", "words_before": "You release Example Fab from all liability."}, "Yes"),
+    ({"label": "Release of liability: I release Example Fab from any and all claims", "kind": "text"}, "Yes"),
+])
+def test_an_answer_that_agrees_to_what_the_desk_never_does_is_named(field, answer):
+    assert rc.agrees_to(field, answer)
+
+
+@pytest.mark.parametrize("field, answer", [
+    ({"label": ASM, "kind": "combobox"}, "No"),
+    ({"label": LAM, "kind": "combobox"}, ONLY_MINE),
+    ({"label": "Do you have a non-compete agreement with your employer?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Have you ever worked for Example Fab or any of its affiliates?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Are you legally authorized to work in the United States?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Campaign Veteran: served in a campaign for which a badge was authorized", "kind": "checkbox"}, True),
+    ({"label": "I agree to the Terms of Use", "kind": "checkbox"}, "Yes"),
+    ({"label": "Years with a marketing campaign", "kind": "text"}, "3"),
+])
+def test_a_no_a_fact_or_a_plain_answer_agrees_to_nothing(field, answer):
+    assert rc.agrees_to(field, answer) is None
+
+
+@pytest.mark.parametrize("label, value", [(ASM, "Yes"), (LAM, ANY_ROLE)])
+def test_an_agreement_given_from_memory_or_the_profile_is_not_accounted_for(label, value):
+    field = box(label, value, "combobox", id="w")
+    [look] = looks(field, mine={"w": value})
+    assert look.code == "consent" and look.why in ("waiver", "other roles")
+    # the person's own on this job's card or by hand, and what the desk's own rules picked, are accounted for
+    assert looks(field, mine={"w": value}, theirs={"w"}) == []
+    assert looks(field, mine={"w": rc.Put(value, value, ruled=True)}) == []

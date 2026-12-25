@@ -478,6 +478,10 @@ class SendingMixin:
             if fid not in mine and (answer := pipeline._once_answer(run, f, at)) is not None:
                 mine[fid] = Put(answer, answer)
         theirs, told = set[str](), set[str]()
+        for f in fields:  # (their own answer on this job's card, whoever filled it in: theirs)
+            answer = pipeline._once_answer(run, f, at)
+            if answer is not None and _shows(f, f.get("value"), answer):
+                theirs.add(str(f.get("id")))
         for f in fields:  # (and what the person put in by hand, in whatever words the site has it since)
             value, sure, of = hand.get(places.get(str(f.get("id")), ""), (None, False, ""))
             if value is not None and _asks_the_same(of, f) and _shows(f, f.get("value"), value):

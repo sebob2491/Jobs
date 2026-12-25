@@ -45,6 +45,7 @@ from .browser import _cookie_setting
 from .desk_open import DEFAULT_PORT, _desk_window, main, watch_path
 from .desk_open import running_desk as running_desk  # (kept here too, where they've always been)
 from .desk_open import window_address as window_address
+from .review_check import agrees_to
 from .systems import SYSTEMS
 from .pipeline import (_KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, MAIL_WATCH_MAX, OFFERS_GONE, QUEUE_NO_LOCK,
                        Applier, _may_accept_notices, _may_manage_accounts, _secret,
@@ -2393,7 +2394,11 @@ class Desk:
                     continue
                 employer = {"company": run.company}
                 card_box = on_card.get(question_key(label)) or {"label": label}
-                if why := autofill.kept_for_one_application(label, str(card_box.get("kind") or "text")):
+                why = autofill.kept_for_one_application(label, str(card_box.get("kind") or "text"))
+                words = f"{card_box.get('words_before') or ''} {card_box.get('about') or ''}".strip()
+                if not why and agrees_to({**card_box, "words_before": words}, value):
+                    why = "an agreement like this is yours to give each time."
+                if why:
                     # (a job's number, a bare follow-up, an identity number: never given again from memory, so never
                     # kept, nor listed on the Your answers page as if it were)
                     said = f'Your answer to "{label}" is used for this application only: {why}'

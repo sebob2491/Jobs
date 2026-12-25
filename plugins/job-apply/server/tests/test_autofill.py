@@ -1250,7 +1250,7 @@ def test_a_question_remembered_from_a_long_notice_is_the_same_question_in_anothe
     alerts = acme.replace(ask, "Do you want job alerts by email?")
     entry = config.save_answer(acme, "Yes", "Acme")
     assert entry["core"] == ask and entry["question"] == acme
-    assert remembered(acme, "Acme") == "Yes"  # the same wording, as before
+    assert remembered(acme, "Acme") is None  # a Yes to a talent community is never given again, even there
     # (the review's: a Yes to a talent community, a consent or terms never goes to another employer's by its question)
     assert remembered(example, "Example Fab") is None
     config.save_answer(acme, "No", "Acme")

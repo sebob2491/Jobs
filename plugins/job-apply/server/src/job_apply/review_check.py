@@ -121,6 +121,7 @@ class Put:
     its stead: accounted for whatever it shows."""
     given: Any
     shown: Any
+    ruled: bool = False  # ticked or picked by the desk's own rules (an attestation: settings.accept_notices)
 
 
 def _cut(text: Any) -> str:
@@ -260,11 +261,76 @@ def _agreed_to(f: dict[str, Any]) -> str | None:
         return None
     else:  # (by its label alone: a phone's kind, chosen under "by giving your number you agree to texts", is no answer)
         found = _never_for_them(said, only=_SIGN_UPS) or _never_for_them(str(value), only={"texts or calls"})
+        chosen = str(value)
+        if found is None and _ABOUT_ME.search(chosen) and _FOR_OTHER_JOBS.search(chosen) \
+                and not _ONLY_THIS.search(chosen):
+            found = "other roles"
         return _KIND_SAID.get(found, found) if found else None
     if found is None and said and (_SAYS_ONLY_YES.fullmatch(said) or _THE_ABOVE.search(said)):
         above = f"{f.get('words_before') or ''} {around}".strip()
         found = _kind_in(above, _ABOVE) if above or kind != "checkbox" else UNSAID
     return _KIND_SAID.get(found, found) if found else None
+
+
+# A choice that puts the person up for other jobs than this one, in their own words (Lam's "Recruiters can contact me
+# for ANY open position"), and one that keeps to this one ("... for ONLY the roles I apply to")
+_ABOUT_ME = re.compile(r"\b(?:me|my|i)\b", re.I)
+_FOR_OTHER_JOBS = re.compile(r"\b(?:any|all|other|future|similar)\b[^.;]{0,30}\b(?:positions?|roles?|jobs?|openings?|"
+                             r"opportunit\w*)\b", re.I)
+_ONLY_THIS = re.compile(r"\bonly\b", re.I)
+# A question that asks what is so of the person ("Are you currently subject to a non-compete?", "Have you worked for
+# Linde or its affiliates?"): its Yes states a fact and agrees to nothing, unless its words ask that. A veteran's is
+# a fact too, whose words speak of badges "authorized" and "campaigns": only agreeing or consenting in it counts
+_ASKS_A_FACT = re.compile(r"^\W*(?:are you (?:currently |now |presently )?(?:related|subject|bound)|"
+                          r"have you (?:ever|entered|previously)|do you (?:currently |now )?(?:have|work)|did you|"
+                          r"were you)\b", re.I)
+_A_VETERAN = re.compile(r"\bveteran\b", re.I)
+_TICKED = {"true", "ticked"}
+# What a Yes agrees to however the question is put: a sign-up, a legal right given up, the terms of the job, their data
+# kept. The rest of never.py's kinds are words a question of fact or of work has too ("affiliates", "offers"),
+# so a Yes to one of those agrees only where the words also ask for leave, or say they agree
+_AGREED_HOWEVER_PUT = _SIGN_UPS | {"arbitration", "waiver", "at-will", "marketing", "their data kept"}
+_ASKS_LEAVE = re.compile(r"\b(?:may we|can we|(?:would|do) you (?:like|wish)|i (?:would like|wish)|"
+                         r"willing to be considered|contact (?:me|you))\b", re.I)
+
+
+def agrees_to(f: dict[str, Any], answer: Any) -> str | None:
+    """What giving a box this answer would agree to that the desk never agrees to for the person (never.py's kinds, or
+    UNSAID for a tick whose words above it aren't known), or None: for an answer the person gives on a card, which is
+    then that application's alone, and for one remembered, which is never given. A No agrees to nothing, nor does the
+    answer to a question of fact."""
+    kind = f.get("kind") or "text"
+    if answer is None or answer == "" or _REFUSED.match(str(answer)):
+        return None
+    if kind == "checkbox":
+        if polarity(answer) is not True and str(answer).lower() not in _TICKED:
+            return None
+        answer = True
+    elif kind == "checkbox_group":
+        ticked = answer if isinstance(answer, (list, tuple)) else [str(answer)]
+        if all(_REFUSED.match(str(v)) for v in ticked):
+            return None
+    elif kind not in _TICKS:  # (a box to type in: only an answer that says it agrees)
+        if polarity(answer) is not True and not _AGREED.match(str(answer).strip()):
+            return None
+        kind = "combobox"
+    label = clean_label(f.get("label") or "")
+    if _ASKS_A_FACT.search(label) and not _AGREEING.search(label) \
+            or _A_VETERAN.search(label) and not re.search(r"\b(?:agree|consent)\w*", label, re.I):
+        return None
+    if (found := _agreed_to({**f, "kind": kind, "value": answer})) is None or kind == "checkbox":
+        return found
+    words = " ".join(str(f.get(k) or "") for k in ("words_before", "around", "section")) + f" {label} {answer}"
+    asked = _AGREEING.search(words) or _ASKS_LEAVE.search(words) or _AGREED.match(str(answer).strip())
+    return found if asked or _never_for_them(words, only=_AGREED_HOWEVER_PUT) else None
+
+
+def yes_agrees(q: dict[str, Any]) -> bool:
+    """Would some answer to this question on a job's card agree to what the desk never agrees to (agrees_to)? The card
+    then says that such an answer is asked each time."""
+    f = {**q, "words_before": f"{q.get('words_before') or ''} {q.get('about') or ''}".strip()}
+    answers = [True] if q.get("kind") == "checkbox" else q.get("options") or ["Yes"]
+    return any(agrees_to(f, answer) for answer in answers)
 
 
 # The profile's lists a form asks for in rows, a job or a school in each, by what a site that numbers them calls one
@@ -529,9 +595,18 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
         if not agreed_only and _unnamed(f) and fid not in theirs:
             yield fid, Look("unnamed")  # (nothing says whether it's required, so it may be: SCREEN's, live, Dec 24)
             continue
-        if f.get("disabled") or f.get("kind") == "password" or _nothing_in(f) or _accounted(f, mine, theirs):
+        if f.get("disabled") or f.get("kind") == "password" or _nothing_in(f):
             continue
         put = mine.get(fid)
+        if _accounted(f, mine, theirs):
+            # (but an agreement the desk gave from the profile or from memory: never its to give, so never accounted
+            # for. The person's own, on this job's card or by hand, is theirs, and so is what the desk's rules ticked)
+            if fid in theirs or put is None or put.ruled or (kind := agrees_to(f, value)) in (None, UNSAID):
+                continue
+            yield fid, Look("consent", _label(f),
+                            "" if f.get("kind") == "checkbox" or norm(_words(value)) in _ON else _words(value),
+                            why=kind, section=_cut(clean_label(section)))
+            continue
         left_so = put is not None and _shows(f, value, put.shown)  # (as the desk left it)
         label, where = _label(f), _cut(clean_label(section))
         shows = "" if typed_id(f) or str(value).strip() in ("(set)", "(unconfirmed)") else _words(value)

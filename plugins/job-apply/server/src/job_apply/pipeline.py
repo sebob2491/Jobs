@@ -63,7 +63,7 @@ from .pipeline_letters import LettersMixin
 from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (LAST_LOOKS, LookedOver, OwnPress, SendingMixin, _asks, _asks_the_same, begun_before,
                                boxes_as_shown, its_submit, lines_said, looks_said, step_numbers, own_press, things_said)
-from .review_check import Look, Put, box_agrees, waiver_above, words_above
+from .review_check import Look, Put, box_agrees, waiver_above, words_above, yes_agrees
 
 
 # ---------------------------------------------------------- timings and limits
@@ -5083,7 +5083,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if code not in WATCHED_STOPS:
             run.carried_from = ""
         run.no_retry = run.seen_sent = False  # (a stop that's never tried again by itself says so after this)
-        run.questions = questions or []
+        # (one whose agreeing answer is never remembered says so on the card)
+        run.questions = [{**q, "each_time": True} if yes_agrees(q) else q for q in questions or []]
         if not any(q.get("account") for q in run.questions):
             run.account_answers = {}  # (answers from an account form's card go into that form alone, on the way back)
         # (paused for their hands while they're at another job's tab, filled at once with it: its turn comes next, its
@@ -10886,7 +10887,7 @@ def _put_in(run: Run, data: dict[str, Any], ids: Iterable[str]) -> None:
     shown = {str(f.get("id")): f.get("value") for f in data.get("fields") or [] if isinstance(f, dict)}
     for fid in ids:
         if fid in places:
-            run.went_in.put_in[places[fid]] = Put(shown.get(fid), shown.get(fid))
+            run.went_in.put_in[places[fid]] = Put(shown.get(fid), shown.get(fid), ruled=True)
             run.went_in.put_asks[places[fid]] = _asks(next(f for f in data["fields"] if str(f.get("id")) == fid))
 
 

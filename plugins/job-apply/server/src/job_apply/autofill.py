@@ -4197,6 +4197,7 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
     once = bool(kept_for_one_application(label, (field or {}).get("kind", "text")))
     section = norm((field or {}).get("section"))
     contact: list[bool | None] = []  # (_profile_answers_contact of this box: read once, for an entry with no section)
+    from .review_check import agrees_to  # (review_check reads this module)
 
     def profile_answers() -> bool | None:
         if not contact:
@@ -4251,6 +4252,8 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
                 continue
         if not kept_for_here(item):
             continue  # (an ID kept for another employer, or one kept for none)
+        if agrees_to({**(field or {}), "label": (field or {}).get("label") or label}, item.get("answer")):
+            continue  # (an agreement the desk never gives: asked each time, whatever was kept before)
         return Answer(item.get("answer"), f"answers[{item['match']}]")
     return None
 
