@@ -4,12 +4,15 @@ two update commands; a copy run from the source code says a version is out, and 
 network or starts a program: the check is handed a transport, and the update a Popen and a run of its own."""
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
 import subprocess
 import sys
+import threading
 import time
+import traceback
 from pathlib import Path
 
 import httpx
@@ -1209,8 +1212,26 @@ def test_no_claude_command_makes_the_kind_manual(copy, monkeypatch):
 # ------------------------------------------------------------------ the two routes
 
 
-def _client(desk):
-    return httpx.AsyncClient(base_url=f"http://127.0.0.1:{desk.port}", timeout=20, trust_env=False)
+@contextlib.asynccontextmanager
+async def _client(desk):
+    """A client of the desk's. One that waits out its 20 s fails with where each thread stood after 15 (seen once, on
+    Windows, with nothing said of what the desk was doing)."""
+    stood = []
+
+    def look():
+        names = {t.ident: t.name for t in threading.enumerate()}
+        stood.extend(f"{names.get(i, i)}:\n{''.join(traceback.format_stack(f)[-12:])}"
+                     for i, f in sys._current_frames().items() if i != threading.get_ident())
+
+    timer = threading.Timer(15, look)
+    timer.start()
+    try:
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{desk.port}", timeout=20, trust_env=False) as c:
+            yield c
+    except httpx.TimeoutException as e:
+        raise AssertionError("the desk didn't answer; after 15 s its threads stood at\n" + "\n".join(stood)) from e
+    finally:
+        timer.cancel()
 
 
 def _desk(srv, check):
