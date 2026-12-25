@@ -7874,7 +7874,15 @@ def test_a_box_named_as_a_street_line_before_its_colon_is_the_street_whatever_it
     ("Address: Enter your whole address, its street, city, state and ZIP code, on one line in this single box.", None),
     ("Email Address: Enter the address we can reach you at, never the one of your street or your house or work.", None),
     ("Previous Employer Street Address: Enter the building number and street name of your last employer.", None),
-    ("Emergency Contact Street Address: Enter the house number and street of the person to call for you.", None)])
+    ("Emergency Contact Street Address: Enter the house number and street of the person to call for you.", None),
+    # (words after the colon that ask for more than the street: put to the person, never the street alone)
+    ("Street Address: Enter your full address including street, city, state and ZIP code *", None),
+    ("Home Address 1: Please provide your complete home address with city, state and zip", None),
+    ("Current Street Address: and how long have you lived there? *", None),
+    ("Street Address: and tell us how many years you have lived at this home, please", None),
+    ("Street Address: Apartment, suite, unit", None),
+    ("Address Line 1: Address Line 2", None),
+    ("Street Address: Your house number and street, then the apartment or suite number", None)])
 def test_the_streets_neighbours_keep_their_own_answers(job_apply_home, label, rule):
     ans = resolve_field({"label": label, "kind": "text"}, prof())
     assert (ans.rule if ans else None) == rule, ans
