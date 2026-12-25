@@ -452,7 +452,8 @@ def test_a_waiver_that_isnt_the_applicants_is_no_finding():
     question = ("I hereby authorize Example Fab to verify the information in this application. I also release from "
                 "liability Example Fab and its representatives for seeking such information.*")
     kept = ("waiver\n\nNo delay or failure to exercise any right that Example Fab may exercise under these terms "
-            "will constitute a waiver of that right by Example Fab. Users waive any and all objections or defenses against such venue.")
+            "will constitute a waiver of that right by Example Fab. Users waive any and all objections or "
+            "defenses against such venue.")
     one = rec("Box Co", ["6 questions your profile doesn't answer."])
     one["rounds"][0]["questions"] = [{"label": question, "kind": "combobox"}]
     one["rounds"][0]["agreed"] = [agreed(label, f"{question}\nSelect...\n{kept}\n{label}", "ticked", "attestation",
