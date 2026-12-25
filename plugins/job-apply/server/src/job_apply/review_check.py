@@ -1283,13 +1283,13 @@ def _box_at(text: str, box: dict[str, Any]) -> int:
     return at
 
 
-def _boxes_before(text: str, at: int, others: list[dict[str, Any]]) -> int:
-    """Where the last box above this one stands: the last of the other ticks' and choices' labels, at the start of a
-    line, before `at`; 0 where none does."""
+def _boxes_before(text: str, at: int, others: list[dict[str, Any]], kinds: Collection[str] = _TICKS) -> int:
+    """Where the last box above this one stands: the last of the other boxes' labels (of these `kinds`, the ticks and
+    choices unless said), at the start of a line, before `at`; 0 where none does."""
     found = 0
     for f in others:
         label = clean_label(f.get("label") or "")[:CUT_MATCHES]
-        if f.get("kind") in _TICKS and len(label) > 8 and (i := text.rfind(f"\n{label}", 0, at)) > found:
+        if f.get("kind") in kinds and len(label) > 8 and (i := text.rfind(f"\n{label}", 0, at)) > found:
             found = i + 1
     return found
 
@@ -1299,12 +1299,29 @@ def _sentences(words: str) -> Iterator[str]:
         yield from (s for s in _SENTENCE.split(" ".join(line.split())) if s)
 
 
+# "No delay in exercising a right will constitute a waiver of it": a site's terms keeping their own rights, not the
+# person giving one up
+_NO_WAIVER = re.compile(r"\b(?:no|not|nor)\b[^.]{0,200}\b(?:constitute|operate as|be (?:deemed|construed)"
+                        r"(?: as| to be)?)\s+(?:a )?waiver\b", re.I)
+# Marketing counts where the person is to receive it: a privacy notice names the employer's own ("campaigns",
+# "advertisements"), which is its practices
+_SENT_TO_THEM = re.compile(r"\breceiv\w*|\bsend\w* (?:\w+ )?(?:you|me)\b|\be-?mail (?:you|me)\b", re.I)
+
+
 def _terms_say(words: str, own: Collection[str]) -> list[str]:
     """The sentences of a box's terms that never.py reads as a right given up, the terms of the job, a sign-up, texts or
-    calls, or marketing, whoever they speak of ("Any claim is subject to binding arbitration"). Never a question, one of
-    another box's own words, a heading or a link (no full stop), what is denied, or a waiver of objections."""
-    return [s for s in _sentences(words) if s.rstrip().endswith((".", "!", ";")) and not _is_a_questions(s, own)
-            and _never_for_them(_OF_THE_PLACE.sub(" ", _NOT_AGREEING.sub(" ", s)), only=_SAID_WITH_IT)]
+    calls, or marketing sent to the person, whoever they speak of ("Any claim is subject to binding arbitration").
+    Never a question, one of another box's own words, a heading or a link (no full stop), what is denied, or a waiver
+    of objections or of the site's own rights."""
+    found = []
+    for s in _sentences(words):
+        if not s.rstrip().endswith((".", "!", ";")) or _is_a_questions(s, own):
+            continue
+        plain = _NO_WAIVER.sub(" ", _OF_THE_PLACE.sub(" ", _NOT_AGREEING.sub(" ", s)))
+        kinds = _SAID_WITH_IT if _SENT_TO_THEM.search(plain) else _SAID_WITH_IT - {"marketing"}
+        if _never_for_them(plain, only=kinds):
+            found.append(s)
+    return found
 
 
 def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any], apart: Collection[str] = ()) -> str:
@@ -1352,7 +1369,9 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
         below = text[start:end]
         if not re.search(r"\bbelow\b|\bfollowing\b", label, re.I):
             below = "\n".join(below.splitlines()[:BELOW_LINES])
-        covered += _terms_say(f"{text[before:at]}\n{below}", own)
+        # (from the last box of any kind above: what stands over that one is its own)
+        near = _boxes_before(text, at, others, (*_TICKS, "text", "textarea", "file"))
+        covered += _terms_say(f"{text[near:at]}\n{below}", own)
         mine = clean_label(label)[:CUT_MATCHES]
         covered += _terms_say("\n".join(part for part in apart if not mine or mine not in part), own)
     return _the_first_that_counts(covered)[:ABOUT_WHOLE]
