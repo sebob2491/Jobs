@@ -32,6 +32,8 @@ SAID = {
     "changed": "{label} shows {shows}, not the {yours} that went in",
     "no_source": "{label} shows {shows}, which isn't from your profile or an answer you gave the desk",
     "consent": "{label} was already {shows} on the page, not by the desk: it {why}",
+    "unagreed": "{label} was already set to {shows} on the page, not by you or the desk, and it asks you to "
+                "agree to or confirm something",
     "applying_agrees": "the page says applying agrees to more: {why}",
     "entry": "{label} shows {shows}, which isn't in your profile",
     "resume": "{label} holds {shows}, a file the site kept from before",
@@ -46,6 +48,9 @@ SAID = {
     "changing": "the page kept changing as the desk was about to send it",
     "review_page": "{why}",
     "unread": "the desk couldn't read this page back",
+    "folded": "the site has folded away what it took from your resume ({why} in all), and the desk didn't read it: "
+              "read what the site took from your resume before you send",
+    "loading": "a window saying the page was loading stayed over it, so the site may have changed its answers",
     "unseen": "{why}",
     "profile": "{label} shows {shows}, from before you changed it; your answer is now {yours}",
     "forgotten": "{label} shows {shows}, which you've since taken out of your profile or the desk's remembered answers",
@@ -215,6 +220,12 @@ _REFUSED = re.compile(r"\W*(?:please\s+)?(?:i\s+|i['\u2019]d\s+)?(?:(?:would|am|
                       r"(?:no|not|none|never|off|false|neither|do(?:n['\u2019]?t| not)|declin\w*|opt(?:ed)?[- ]?out|"
                       r"unsubscrib\w*|n/?a)\b", re.I)
 _HOW_HEARD = re.compile(r"\b(?:how|where) (?:did|have) you\b|\bsource\b", re.I)
+# What a question says that asks the person to agree or attest: a notice, terms, or that what they gave is true
+# (Linde's "Recruitment Privacy Notice / Accuracy of Information", a Yes / No the site sets to No)
+_AGREE_OR_ATTEST = re.compile(r"\b(?:privacy (?:notice|policy|statement)|terms (?:of use|and conditions)|"
+                              r"data protection|accuracy|attest\w*|certif(?:y|ication)|truthful|"
+                              r"true and (?:accurate|correct|complete)|declaration|acknowledge?ment|"
+                              r"i (?:accept|agree|certify|confirm))\b", re.I)
 # A box whose label says only that it agrees, or says yes; and words that agree to what stands above them
 _SAYS_ONLY_YES = re.compile(r"\W*(?:yes\b\W*)?(?:i\s+)?(?:(?:have\s+read|understand|acknowledge)(?:\s+(?:and|&))?\s*)*"
                             r"(?:agree|accept|consent|acknowledge)?\W*", re.I)
@@ -331,6 +342,14 @@ def yes_agrees(q: dict[str, Any]) -> bool:
     f = {**q, "words_before": f"{q.get('words_before') or ''} {q.get('about') or ''}".strip()}
     answers = [True] if q.get("kind") == "checkbox" else q.get("options") or ["Yes"]
     return any(agrees_to(f, answer) for answer in answers)
+
+
+def _set_to_no_by_the_site(f: dict[str, Any]) -> bool:
+    """Is this a Yes / No that asks the person to agree or attest, showing a No nobody of theirs chose? (Never one
+    about something the desk never agrees to: a No there is the right answer to leave.)"""
+    said = " ".join(str(f.get(k) or "") for k in ("label", "around", "section", "words_before"))
+    return f.get("kind") in _TICKS and f.get("kind") != "checkbox" and norm(f.get("value")) == "no" \
+        and bool(_AGREE_OR_ATTEST.search(said)) and not _never_for_them(said)
 
 
 # The profile's lists a form asks for in rows, a job or a school in each, by what a site that numbers them calls one
@@ -609,6 +628,9 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
             continue
         left_so = put is not None and _shows(f, value, put.shown)  # (as the desk left it)
         label, where = _label(f), _cut(clean_label(section))
+        if not left_so and _set_to_no_by_the_site(f):
+            yield fid, Look("unagreed", label, _words(value), section=where)
+            continue
         shows = "" if typed_id(f) or str(value).strip() in ("(set)", "(unconfirmed)") else _words(value)
         if not left_so and (kind := _agreed_to(f)) and not (kind == UNSAID and attests(f)):
             chose = "" if f.get("kind") == "checkbox" or norm(shows) in _ON else shows
@@ -1324,6 +1346,18 @@ _KEPT_RESUME = re.compile(r"[\w.' \u2019-]{1,80}['\u2019]s "
                           r"(?:r[e\u00e9]sum[e\u00e9]|cv) \((?:pdf|docx?|rtf|odt|txt)\)", re.I)
 
 
+# A form that counts what the site read from the resume into a part folded away, to be reviewed (Infineon's "Profile
+# Information 5 total item(s) ... import from your resume or input manually ... Review my information", live): a job,
+# a school or skills the desk neither opened nor read
+_FOLDED = re.compile(r"\b(\d{1,3})(?: \d{1,3})? total item(?:\(s\)|s)?\b[^.]{0,100}?"
+                     r"\bfrom your (?:resume|r\u00e9sum\u00e9|cv)\b.{0,700}?\breview my information\b", re.I)
+
+
+def folded_from_resume(text: str) -> int:
+    """How many things a page says it took from the resume into a part folded away unread; 0 for none."""
+    return max((int(m[1]) for m in _FOLDED.finditer(" ".join(text.split()))), default=0)
+
+
 def kept_resume(text: str) -> str:
     """The resume a page says it holds in the site's own words for it, no file's name (SuccessFactors' "Sam Rivera's
     Resume (pdf)", over "Last Updated: 10/12/2026": Amkor's, live, Dec 24 2026), or "" for none."""
@@ -1393,6 +1427,9 @@ _AFTER_SCHOOL = (r"\b(?:Degree|Level of Education|(?:Field|Area) of [Ss]tudy|Maj
 _THEIR_JOBS = (r"(?:(?:My|Professional) Experience|(?:MY|PROFESSIONAL|WORK) EXPERIENCE|"
                r"(?:Work|Job|Employment) History|(?:WORK|JOB|EMPLOYMENT) HISTORY)")
 _TELLS = r" Please (?:provide|enter|include|add|list)\b[^.]{0,90}\."
+# A section's own Edit button after its heading, drawn with or without a space ("MY EXPERIENCEEdit Job title": Panera's
+# Phenom review page), with the heading it edits where it's named; nothing more may stand between
+_EDIT = rf"(?: ?Edit\b(?: (?:{_THEIR_JOBS}|Work Experience|Experience|Education|EDUCATION)\b)?)?"
 _GRADUATED = rf"Graduated:? {_DATE}"
 LINE_WINDOW = 160  # the chars between a row's own words and its dates, where these have no label
 # (each begins with one of these, the start of a word: tried at every letter of the page, they took it 20 times as long)
@@ -1413,11 +1450,11 @@ _ON_A_REVIEW = re.compile(r"(?<!\w)(?=[\x01AC-HJL-PR-TVWh]|\d{1,4}[/-])(?:" + "|
     rf"(?P<span>(?<![\w/-])(?P<first>{_WITH_MONTH}) ?(?:[-\u2013\u2014]|to|until) ?(?P<last>{_WITH_MONTH}|{_NOW}))",
     rf"(?P<from>\b(?:From|Start Date){_EXPECTED} (?P<start>{_DATE}))",
     rf"(?P<to>\b(?:To{_EXPECTED} (?P<end>{_DATE})|End Date{_EXPECTED} (?P<ended>{_DATE}|{_NOW})))",
-    rf"(?P<work>\b(?:Work (?:Experience\b|experience(?= ?:| Job [Tt]itle\b))|"
-    rf"{_THEIR_JOBS}(?= ?:? (?:\d{{1,2}} )?(?:Job [Tt]itle\b|{_BLANK}))|"
-    r"(?:Employment|EMPLOYMENT)(?= ?:? (?:\d{1,2} )?Job [Tt]itle\b)|"
+    rf"(?P<work>\b(?:Work (?:Experience\b|experience(?={_EDIT} ?:| Job [Tt]itle\b|{_EDIT} Job [Tt]itle\b))|"
+    rf"{_THEIR_JOBS}(?={_EDIT} ?:? (?:\d{{1,2}} )?(?:Job [Tt]itle\b|{_BLANK}))|"
+    rf"(?:Employment|EMPLOYMENT)(?={_EDIT} ?:? (?:\d{{1,2}} )?Job [Tt]itle\b)|"
     rf"(?:Experience|EXPERIENCE|Work History|WORK HISTORY){_TELLS}))",
-    r"(?P<school>\b(?:Education|EDUCATION)(?:(?: ?:)? (?:\d{1,2} )?"
+    rf"(?P<school>\b(?:Education|EDUCATION)(?:{_EDIT}(?: ?:)? (?:\d{{1,2}} )?"
     rf"(?={_BLANK}|(?:School|University|College|Institution)\b)|{_TELLS}|"
     # (UKG's, its rows closed: "Education Example College Bachelor of Science, Business Graduated Jan 2020", live)
     rf"(?= [^.?!*:]{{1,{LINE_WINDOW}}}? {_GRADUATED})))",

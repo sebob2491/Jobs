@@ -1941,3 +1941,44 @@ def test_an_agreement_given_from_memory_or_the_profile_is_not_accounted_for(labe
     # the person's own on this job's card or by hand, and what the desk's own rules picked, are accounted for
     assert looks(field, mine={"w": value}, theirs={"w"}) == []
     assert looks(field, mine={"w": rc.Put(value, value, ruled=True)}) == []
+
+
+@pytest.mark.parametrize("head", ["MY EXPERIENCEEdit", "MY EXPERIENCE Edit", "MY EXPERIENCE Edit My Experience"])
+def test_a_held_job_with_an_end_is_said_behind_a_sections_edit_button(head):
+    """Panera's review page: the job still held shown with an end date the site read from the resume, unsaid."""
+    text = (f"{head} Job title Technician Company Acme Devices Location Chandler, AZ, From - To 03/2021 - 12/2026 "
+            "Job title Assembler Company Beta Works Location Tempe, AZ, From - To 06/2018 - 02/2021")
+    assert list(rc.page_findings(text, rc.profile_values(prof().data))) == [
+        "the review page shows a job to 12/2026; the profile's are still held"]
+
+
+def test_a_heading_with_more_than_an_edit_after_it_heads_nothing():
+    text = "MY EXPERIENCE Edit this later Job title Technician Company Acme Devices From - To 03/2021 - 12/2026"
+    assert list(rc.page_findings(text, rc.profile_values(prof().data))) == []
+
+
+LINDE = "Linde - Recruitment Privacy Notice / Accuracy of Information"
+
+
+def test_a_question_that_attests_opened_on_no_by_the_site_is_said():
+    field = box(LINDE, "No", "radio_group", options=["Yes", "No"], required=False, id="l")
+    [look] = looks(field)
+    assert look.code == "unagreed" and "was already set to \u201cNo\u201d on the page" in look.said()
+    # the person's own No, or the desk's, is theirs; and a No to a sign-up, or to a plain question, is nothing
+    assert looks(field, theirs={"l"}) == [] and looks(field, mine={"l": "No"}) == []
+    assert looks({**field, "value": "Yes"}) == []
+    assert looks(box("Send me marketing about our privacy policy", "No", "radio_group", required=False)) == []
+    assert looks(box("Have you worked here before?", "No", "radio_group", required=False)) == []
+
+
+INFINEON = ("Profile Information Profile Information {n} {n} total item(s) Tailor your profile with ease - import from "
+            "your resume or input manually. About 0 0 item(s) Experience 1 1 item(s) Skills 3 3 item(s) Review my "
+            "information Additional Personal Information")
+
+
+def test_what_a_site_took_from_the_resume_and_folded_away_unread_is_counted():
+    assert rc.folded_from_resume(INFINEON.format(n=5)) == 5
+    assert rc.folded_from_resume(INFINEON.format(n=0)) == 0
+    assert rc.folded_from_resume("Upload your resume. Review my information before you send.") == 0
+    [look] = [rc.Look("folded", why="5")]
+    assert "read what the site took from your resume" in look.said()

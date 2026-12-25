@@ -488,7 +488,7 @@ def test_an_application_opened_again_at_a_later_step_keeps_what_was_seen_before(
         assert (r.status, r.look_at) == ("submitted", []), (r.reason, r.look_at, r.log)
 
 
-def looked(srv, *looks, ours=frozenset(), **run_kw):
+def looked(srv, *looks, ours=frozenset(), reads=(), **run_kw):
     """The things to look at after each of these looks at a page ((the page's data, its words, and _look_over's own
     arguments), ...), with a browser that shows just that. `ours`: the boxes the desk ticked on an account's page."""
     from types import SimpleNamespace
@@ -505,8 +505,13 @@ def looked(srv, *looks, ours=frozenset(), **run_kw):
     async def still_there(ids):
         return set()
 
+    again = list(reads)  # (what the page reads as, each time it's read again; the last one stands)
+
+    async def read_again():
+        return again.pop(0) if len(again) > 1 else again[0]
+
     applier = Applier(SimpleNamespace(browser=SimpleNamespace(all_words=all_words, steps_bar=steps_bar,
-                                                              still_there=still_there),
+                                                              still_there=still_there, read_again=read_again),
                                       tracker=lambda: SimpleNamespace(get=lambda job_id: {})))
     r = pipeline.Run(1, "Technician", "Example Fab", **run_kw)
     r.went_in.over.ours |= ours
@@ -559,3 +564,23 @@ def test_a_page_the_person_passes_by_hand_after_a_stop_keeps_what_was_on_it(srv)
     assert first["code"] == "questions", (first, r.log)
     assert (r.status, sent) == ("ready", 0) and len(r.look_at) == 1 and "Years of welding" in r.look_at[0], \
         (r.look_at, r.log)
+
+
+def test_a_loading_window_over_the_page_is_waited_for_and_one_that_stays_is_said(srv, monkeypatch):
+    """SCREEN's page was looked over, and saved, with the site's "Loading, please wait" window over it (its reading of
+    the resume), which may write over boxes after the look."""
+    monkeypatch.setattr(pipeline, "LOADING_WAIT", 1)
+    fields = [{"id": "a1", "kind": "text", "label": "Years of welding", "required": True, "value": ""}]
+    over = {"fields": fields, "loading_window": True}
+    written = {"fields": [{**fields[0], "value": "12"}]}  # (what the site wrote once it was done)
+    look = (over, "Your application", {})
+    assert looked(srv, look, reads=[over, written]) == [["no_source"]]
+    assert looked(srv, look, reads=[over]) == [["loading"]]
+
+
+def test_what_the_site_took_from_the_resume_and_folded_away_is_said(srv):
+    words = ("Profile Information 5 5 total item(s) Tailor your profile with ease - import from your resume or input "
+             "manually. Experience 1 1 item(s) Skills 3 3 item(s) Review my information")
+    fields = [{"id": "a1", "kind": "text", "label": "Years of welding", "value": ""}]
+    assert looked(srv, ({"fields": fields}, words, {})) == [["folded"]]
+    assert looked(srv, ({"fields": fields}, words.replace("5 5 total", "0 0 total"), {})) == [[]]
