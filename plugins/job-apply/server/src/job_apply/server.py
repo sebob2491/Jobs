@@ -18,18 +18,17 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import httpx
-from mcp.server.mcpserver import Image, MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
 from playwright.async_api import Error as PlaywrightError
 
-from . import config, letters, pay
+from . import config, letters, never_reached, pay
 from . import employment
 from . import places as towns
 from . import workplace as wplace
+from .never import _never_for_them
 from .ats import ATS_NAMES, detect_ats, greenhouse_form_url, host_of, shared_system, workday_parts
 from .autofill import common_questions as bank_questions
 from .autofill import (SIGN_UP_DECLINED, documents_asked, is_eeo_rule, is_empty_value, is_how_heard, is_name_rule,
@@ -47,6 +46,10 @@ from .search import (ICIMS_FRAME, Reach, companies_path, eightfold_page_url, emp
 from .search import search_area as search_area_now
 from .tracker import APPLICATION_STATUSES, Tracker, standing
 
+if TYPE_CHECKING:  # (the mcp package is imported only once a tool is offered: _made_server)
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError
+
 INSTRUCTIONS = """\
 Job application assistant. Typical flow for one posting:
   ingest_job(url) -> open_application(job_id) -> autofill() -> inspect_form() ->
@@ -61,7 +64,41 @@ user. LinkedIn and Indeed applications are always submitted by the user clicking
 button themselves. Passwords go through fill_secret, never fill_form."""
 
 # the plugin's own version (plugin.json), what /mcp shows; pyproject's isn't the release's (the review of Oct 18)
-mcp = MCPServer("job-apply", instructions=INSTRUCTIONS, version=config.plugin_version() or "0")
+_VERSION = config.plugin_version() or "0"
+# Each tool as @tool met it, its options and its function, registered once `mcp` is wanted (_made_server). A desk run on
+# its own imports this module for what the tools do and never offers one, so it never loads the mcp package, which was
+# 0.6 to 0.9 s of its start
+_TOOLS: list[tuple[dict[str, Any], Any]] = []
+_server: MCPServer | None = None
+_server_lock = threading.Lock()
+
+
+def _made_server() -> MCPServer:
+    """The MCP server with every tool registered, in the order they're written here, made the first time it's wanted
+    (main, and `server.mcp`)."""
+    global _server
+    with _server_lock:
+        if _server is None:
+            from mcp.server.mcpserver import MCPServer
+
+            made = MCPServer("job-apply", instructions=INSTRUCTIONS, version=_VERSION)
+            for options, fn in _TOOLS:
+                made.tool(**options)(fn)
+            _server = made
+        return _server
+
+
+def __getattr__(name: str) -> Any:
+    if name == "mcp":
+        return _made_server()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _tool_error(said: str) -> ToolError:
+    """A failure in the tool's own words, as mcp hands it to Claude."""
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    return ToolError(said)
 
 # Failures Claude should read, not just "Error executing tool": a job id that isn't there,
 # a typo in profile.yaml, a browser that won't start. And, since the review of Oct 18, the
@@ -121,14 +158,14 @@ def tool(drives: Callable[[dict[str, Any]], bool] | bool = False, **options: Any
     def said(e: Exception, fn: Any) -> ToolError:
         if not isinstance(e, _SAID_AS_MEANT):
             _log.warning("%s failed", getattr(fn, "__name__", "a tool"), exc_info=e)
-        return ToolError(message(e))
+        return _tool_error(message(e))
 
     def check(kwargs: dict[str, Any]) -> None:
         if drives is True or (callable(drives) and drives(kwargs)):
             busy = _desk_driving()
             if busy:
-                raise ToolError(f"The Job Desk is filling {busy} in the browser right now. Wait for it to "
-                                "pause or finish that job (its page shows when), then try again.")
+                raise _tool_error(f"The Job Desk is filling {busy} in the browser right now. Wait for it to "
+                                  "pause or finish that job (its page shows when), then try again.")
 
     def register(fn: Any) -> Any:
         if inspect.iscoroutinefunction(fn):
@@ -147,7 +184,7 @@ def tool(drives: Callable[[dict[str, Any]], bool] | bool = False, **options: Any
                     return fn(*args, **kwargs)
                 except _ANTICIPATED as e:
                     raise said(e, fn) from e
-        mcp.tool(**options)(wrapper)
+        _TOOLS.append((options, wrapper))
         return fn
     return register
 browser = BrowserSession()
@@ -507,16 +544,16 @@ async def read_icims_posting(url: str) -> Posting:
 def _check_min_pay(min_pay: float | None) -> None:
     """A min_pay a tool was given: dollars a year, 0 or more (0 or none: any pay)."""
     if min_pay is not None and not (math.isfinite(min_pay) and 0 <= min_pay <= pay.MIN_PAY_MOST):
-        raise ToolError(f"min_pay is dollars a year, 0 to {pay.MIN_PAY_MOST:,} (an hourly rate × 2,080); {min_pay} "
-                        "isn't. Leave it out for any pay.")
+        raise _tool_error(f"min_pay is dollars a year, 0 to {pay.MIN_PAY_MOST:,} (an hourly rate × 2,080); {min_pay} "
+                          "isn't. Leave it out for any pay.")
 
 
 def _check_workplace(value: str | None) -> list[str]:
     """A workplace a tool was given: the workplaces it names (remote, hybrid, onsite), [] for none."""
     places = wplace.parse_choice(value)
     if places is None:
-        raise ToolError(f"workplace is remote, hybrid or onsite, or several of them (\"remote, hybrid\"); {value!r} "
-                        "isn't. Leave it out for any.")
+        raise _tool_error(f"workplace is remote, hybrid or onsite, or several of them (\"remote, hybrid\"); {value!r} "
+                          "isn't. Leave it out for any.")
     return places
 
 
@@ -526,15 +563,15 @@ def _home_for(within_miles: float | None) -> towns.Place | None:
     if within_miles is None:
         return None
     if not (math.isfinite(within_miles) and 0 < within_miles <= towns.WITHIN_MOST):
-        raise ToolError(f"within_miles is a distance in miles, over 0 (10, 25, 50); {within_miles} isn't. Leave it out "
-                        "for any distance.")
+        raise _tool_error(f"within_miles is a distance in miles, over 0 (10, 25, 50); {within_miles} isn't. "
+                          "Leave it out for any distance.")
     try:
         prof = config.Profile.load()
     except Exception as e:
-        raise ToolError(f"within_miles measures from the home town in the profile, which doesn't read: {e}") from e
+        raise _tool_error(f"within_miles measures from the home town in the profile, which doesn't read: {e}") from e
     home, problem = towns.home(prof)
     if home is None:
-        raise ToolError(f"{problem} Leave within_miles out to search at any distance.")
+        raise _tool_error(f"{problem} Leave within_miles out to search at any distance.")
     return home
 
 
@@ -601,11 +638,12 @@ async def search_company_jobs(
     places = _check_workplace(workplace)
     kinds = employment.parse_choice(employment_type)
     if kinds is None:
-        raise ToolError(f"employment_type is full_time, part_time, contract, temporary, internship or per_diem, or "
-                        f"several of them (\"full_time, contract\"); {employment_type!r} isn't. Leave it out for any.")
+        raise _tool_error(f"employment_type is full_time, part_time, contract, temporary, internship or per_diem, or "
+                          f"several of them (\"full_time, contract\"); {employment_type!r} isn't. "
+                          "Leave it out for any.")
     if posted_within_days is not None and posted_within_days < 1:
-        raise ToolError(f"posted_within_days is a number of days, 1 or more (7, 14, 30); {posted_within_days} isn't. "
-                        "Leave it out for any day.")
+        raise _tool_error(f"posted_within_days is a number of days, 1 or more (7, 14, 30); {posted_within_days} isn't. "
+                          "Leave it out for any day.")
     listed = every_employer() if every_list else load_companies()  # once: the person's own file may name several lists
     # (the titles the desk added for the kinds the person chose: an hourly employer's openings are kept by them as
     # scoring counts them, only where the opening is that job)
@@ -780,6 +818,9 @@ def list_jobs(status: str | None = None, company: str | None = None, limit: int 
     `not_interested_reason` (title, company, location, pay, other, or "" for none): ask
     before applying to it.
 
+    One with `may_never_have_reached_them: true` was taken for sent by a version before 0.4.81, whose Submit there only
+    signed the user up for job alerts: the Job Desk's Home names it, with Apply again and It went in. Tell the user.
+
     A job whose pay is listed has `pay` ("$26–$28/hr (≈$54k–$58k/yr)") and `pay_yearly` (the most it pays a year;
     for "from $X", X a year). min_pay (dollars a year; hourly pay counts 2,080 hours) leaves out a job whose pay is
     listed on its pay line (or in its own data) and below it; a job that doesn't list its pay, or whose pay is only
@@ -796,9 +837,12 @@ def list_jobs(status: str | None = None, company: str | None = None, limit: int 
     heard, days = (t.last_heard(), _follow_up_days()) if sent else ({}, config.FOLLOW_UP_DAYS_DEFAULT)
     marks = t.not_interested_marks(_listed())
     also = t.aliases() if marks else {}
+    unsent = {j["job_id"] for j in never_reached.found(t)} if sent else set()
     out = []
     for j in jobs:
         brief = _brief(j)
+        if j["id"] in unsent:
+            brief["may_never_have_reached_them"] = True
         if marks and (mark := marks.mark(job=j, aliases=also.get(j["id"], []))) is not None:
             brief.update(not_interested=True, not_interested_reason=mark["reason"])
         if j["status"] in APPLICATION_STATUSES:
@@ -1475,6 +1519,8 @@ async def screenshot(full_page: bool = False, job_id: int | None = None) -> list
     if jid is not None and (job := tracker().get(jid)):
         save = Path(job["folder"]) / f"screenshot-{datetime.now():%Y%m%d-%H%M%S}.jpg"
     data = await browser.screenshot(full_page=full_page, save_to=save)
+    from mcp.server.mcpserver import Image
+
     return [Image(data=data, format="jpeg"), f"saved: {save}" if save else "not saved (no current job)"]
 
 
@@ -1765,6 +1811,7 @@ async def _through_certify(first: dict[str, Any], review_url: str) -> tuple[dict
     reason the rest is theirs ("" when it went on), `certified` the final page's heading and button (when pressed)."""
     from .browser import _FORM_ERROR
     from .pipeline import _may_accept_notices
+    from .pipeline_sending import its_submit, own_press, things_said
 
     now = await browser.inspect(include_dropdown_options=False)
     headings = " · ".join(str(h) for h in now.get("headings") or [])
@@ -1788,8 +1835,17 @@ async def _through_certify(first: dict[str, Any], review_url: str) -> tuple[dict
     if not _may_accept_notices():
         return first, (f"This application needs your certification: read the page in the desk's browser window and "
                        f"press “{said}” yourself (settings.accept_notices is off, so certifying is yours)."), ""
+    # (the desk sending it by itself, "Submit for me": this page looked over first, as each one before it was)
+    # (what's there to look at is on the job's card, never in these words: they go to its log and the run history)
+    press, own = final[-1]["id"], own_press.get()
+    if own is not None and (n := await own.looks(now)):
+        return first, (f"This application needs your certification, and {things_said(n)}. Read the page in the desk's "
+                       f"browser window, then press “{said}” there yourself."), ""
+    if own is not None:
+        press = str((its_submit(now) or {}).get("id") or press)
+        own.looked_over(browser.current_tab, now, press)
     try:
-        second = await browser.press_submit(final[-1]["id"])
+        second = await browser.press_submit(press, **({"sure": own.sure} if own is not None else {}))
     except SubmitBlocked as e:  # (gone meanwhile: nothing more pressed)
         return first, f"I couldn't press “{said}” on the page that sends it ({e}). Press it yourself there.", ""
     return second, "", f"{headings or 'the final page'}: {said}"
@@ -1844,6 +1900,10 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
     if job_desk._desk is not None and job_desk._desk.applier.hold_submits:
         return {"submitted": False, "reason": "The Job Desk's Troubleshooting is on, so nothing is submitted. Turn it "
                 "off on the desk first."}
+    from .pipeline_sending import own_press
+    own = own_press.get()  # (the desk sending it by itself: only the button it looked over, in that tab)
+    if own is not None:
+        browser.stay_in(own.page)
     job = _job_here(job_id)
     was = job.get("status")  # (what the tracker said as this began: see before the press)
     page = await browser.inspect(include_dropdown_options=False)
@@ -1882,6 +1942,17 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
         return {"submitted": False, "reason": "Not pressed: the Job Desk carried this job on by itself after what the "
                 "person did in the desk's browser window, so its Submit is theirs. Ask the person, and submit only on "
                 "their go-ahead (user_confirmed=true)."}
+    # and one with something on it the desk left for the person to look at (pipeline's Run.look_at). Its answers stay on
+    # the desk's card: none is said here
+    if held is not None and held.look_at and not user_confirmed:
+        return {"submitted": False, "reason": f"Not pressed: the Job Desk's card for this job lists "
+                f"{len(held.look_at)} thing{'' if len(held.look_at) == 1 else 's'} for the person to look at before it "
+                "goes. Ask the person to look at the card, and submit only on their go-ahead (user_confirmed=true)."}
+    # (or one it stopped part way, with such a thing on a page it had filled: its card lists them once it's ready)
+    if held is not None and held.went_in.over.looks and not user_confirmed:
+        return {"submitted": False, "reason": "Not pressed: the Job Desk found something on this application that "
+                "isn't the person's or their profile's. Ask the person to look it over in the desk's browser window, "
+                "and submit only on their go-ahead (user_confirmed=true)."}
     empty_required = [f["label"] for f in page["fields"]
                       if f.get("required") and is_empty_value(f.get("value")) and f["kind"] != "password"]
     if empty_required and not user_confirmed:
@@ -1892,6 +1963,21 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
         return {"submitted": False, "reason": "No submit button on this page. Continue through the steps first.",
                 "no_submit_button": True, "empty_required": empty_required,
                 "actions": [a["text"] for a in page["actions"]]}
+    if own is not None:
+        buttons = [b for b in buttons if b["id"] == own.button]
+        if not buttons:
+            own.held = "changed"
+            return {"submitted": False, "reason": "Not sent: the page changed as it was about to go."}
+    else:  # (the plain one, where another agrees to more: "Submit and send me job alerts")
+        buttons = [b for b in buttons if not (b.get("cookie") or _never_for_them(str(b.get("text") or "")))] or buttons
+        if buttons[-1].get("in_dialog") and any(not b.get("in_dialog") for b in page["actions"] if b.get("is_submit")) \
+                and _never_for_them(await browser.dialog_words(buttons[-1]["id"])):
+            # (the page's own, where the window leaves it free to press)
+            buttons = [b for b in buttons if not b.get("in_dialog") and not await browser.behind_something(b["id"])]
+        if not buttons:
+            return {"submitted": False, "reason": "Not sent: a window open over the page has a Submit of its own, for "
+                    "something the desk never agrees to for you. Answer it in the desk's browser window, then press "
+                    "Submit again."}
     folder = Path(job["folder"])
     # a keepsake of the page as sent, when Chrome can take one (CI, Oct 12: "Unable to capture screenshot"
     # stopped a Submit the person had pressed)
@@ -1912,16 +1998,18 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
         earlier: str | None = record.read_text(encoding="utf-8")
     except OSError:
         earlier = None
-    _write_record(record, {"confirmed": False, "state": "pressing", "at": datetime.now().isoformat()})
+    # (`page`: where the button pressed was; `url`, once it's pressed, is where that led)
+    pressed_on = {"page": page["url"]}
+    _write_record(record, {"confirmed": False, "state": "pressing", **pressed_on, "at": datetime.now().isoformat()})
     certified = ""
     try:
-        result = await browser.press_submit(buttons[-1]["id"])
+        result = await browser.press_submit(buttons[-1]["id"], **({"sure": own.sure} if own is not None else {}))
         if _ON_TO_SUBMIT.match(final_text(buttons[-1].get("text") or "")):
             result, for_person, certified = await _through_certify(result, page["url"])
             if for_person:  # (on the page it led to, nothing more pressed: the person's, said so)
                 tracker().update(job["id"], note=f"pressed “{final_text(buttons[-1].get('text') or '')}”; the rest "
                                  "is yours")
-                _write_record(record, {**result, "confirmed": False, "state": "left to the person",
+                _write_record(record, {**result, "confirmed": False, "state": "left to the person", **pressed_on,
                                        "at": datetime.now().isoformat()})
                 return {"submitted": False, "for_person": for_person, "reason": for_person, "url": result["url"]}
     except SubmitBlocked as e:  # nothing was pressed: the record is as it was
@@ -1936,7 +2024,7 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
         tracker().update(job["id"], status="applied", note=f"submitted via {ATS_NAMES.get(ats, ats)}")
     else:
         tracker().update(job["id"], note="pressed Submit; no confirmation showed")
-    _write_record(record, {**result, "at": datetime.now().isoformat()})
+    _write_record(record, {**result, **pressed_on, "at": datetime.now().isoformat()})
     with contextlib.suppress(Exception):  # a tab the confirmation closed
         await browser.screenshot(full_page=False, save_to=folder / "after-submit.jpg")
     return {
@@ -1953,7 +2041,7 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
 
 
 def main() -> None:
-    mcp.run()
+    _made_server().run()
 
 
 if __name__ == "__main__":

@@ -110,7 +110,7 @@ from live_profile import FAKE_EMAIL, FAKE_PROFILE  # noqa: E402,F401
 
 (_HOME / "profile.yaml").write_text(yaml.safe_dump(FAKE_PROFILE), encoding="utf-8")
 
-from job_apply import pay, server, workplace  # noqa: E402
+from job_apply import pay, review_check, server, workplace  # noqa: E402
 from job_apply import fixtures as fixture_files  # noqa: E402
 from job_apply.config import Profile  # noqa: E402
 from job_apply.fixtures import convert, personal_strings, redact, scrub_others  # noqa: E402
@@ -318,22 +318,12 @@ def profile_values(path: Path | None = None) -> dict[str, Any]:
     except (OSError, yaml.YAMLError):
         return {}
 
-    def entries(key: str, fields: tuple[str, ...]) -> list[dict[str, str]]:
-        return [{k: str(e[k]) for k in fields if e.get(k) not in (None, "")}
-                for e in prof.get(key) or [] if isinstance(e, dict)]
-
     def employers(profile: dict[str, Any]) -> set[str]:
         return {str(e["company"]) for e in profile.get("work_history") or []
                 if isinstance(e, dict) and e.get("company")}
 
-    personal = prof.get("personal") or {}
-    degrees = (prof.get("education") or {}).get("degrees_earned") or []
     others = set().union(employers(FAKE_PROFILE), *(employers(r) for r in ROLES.values())) - employers(prof)
-    return {"name": " ".join(str(personal.get(k) or "") for k in ("first_name", "last_name")).strip(),
-            "work": entries("work_history", ("title", "company", "start", "end")),
-            "education": entries("education_history", ("school", "degree", "start", "end")),
-            "levels": sorted({str(d["level"]) for d in degrees if isinstance(d, dict) and d.get("level")}),
-            "others": sorted(others)}
+    return {**review_check.profile_values(prof), "others": sorted(others)}
 
 
 def start_test_identity(announce: bool = True, everywhere: bool = False, derived: bool = False) -> list[dict[str, str]]:
@@ -2605,6 +2595,7 @@ async def check_pipeline(company: dict[str, Any], out: Path, rec: dict[str, Any]
                 "page": run.page_info,
                 # what the desk agreed to for the applicant since the last round, in the words its rules read
                 "agreed": agreed_words(run.agreed, agreed),
+                "look_at": run.public()["look_at"],  # (what Submit for me would leave it for: review_check)
             })
             if run.need in ("stuck", "sign_in"):  # (an account's step it stopped on, too: UKG Pro's, Oct 2026)
                 await print_shot(company["name"], run.page)
@@ -2672,7 +2663,8 @@ async def check_pipeline(company: dict[str, Any], out: Path, rec: dict[str, Any]
                 rec["rounds"].append({"status": run.status, "need": run.need, "code": _stop_code(run),
                                       "reason": run.reason, "url": run.url,
                                       "log": list(run.log), "questions": [], "markup": [], "page": run.page_info,
-                                      "agreed": agreed_words(run.agreed, agreed)})
+                                      "agreed": agreed_words(run.agreed, agreed),
+                                      "look_at": run.public()["look_at"]})
             break
     finally:
         if TEST_IDENTITY and run is not None and (rec.get("rounds") or [{}])[-1].get("need") == "email_code":

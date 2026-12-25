@@ -1,0 +1,63 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>My Information</title></head>
+<body>
+<!-- An application of three steps drawn at one address ("My Information", "Questions", "Review"), whose answers may change
+     while it waits on the person: a phone, the right to work, sponsorship, moving, a start year and a resume are filled in
+     from the profile, "Questions" asks what only the person can answer. In the query:
+       years: a required "Years of welding" with the site's own 12 in it; site2: the site puts a 9 in a required box of
+       "Questions" a moment after a press there; list: the locker is picked from a list the site draws itself, which
+       writes the box by script; redraws: the locker's box is drawn anew as it's written; keeps: the site keeps what's
+       filled in, and opens at the step it had reached; keeps1: it keeps it, and opens at the first. -->
+<h2 id="head"></h2><div id="app"></div><div id="err" role="alert"></div>
+<script>
+const has = (w) => new URLSearchParams(location.search).has(w), app = document.getElementById('app');
+const stays = has('keeps') || has('keeps1');
+const kept = JSON.parse(stays && localStorage.getItem('kept') || '{}');
+const text = (id, label, more = 'required') =>
+  `<label for="${id}">${label}${more.includes('required') ? ' *' : ''}</label><input id="${id}" ${more}><br>`;
+const yesno = (id, label) => `<label for="${id}">${label} *</label><select id="${id}" required><option value="">Select...</option>`
+  + '<option>Yes</option><option>No</option></select><br>';
+const STEPS = {
+  'My Information': () => text('fn', 'First Name') + text('ln', 'Last Name') + text('em', 'Email') + text('ph', 'Phone Number')
+    + yesno('au', 'Are you legally authorized to work in the United States?')
+    + yesno('sp', 'Will you now or in the future require sponsorship for an employment visa?')
+    + yesno('mv', 'Are you willing to relocate?')
+    + (has('years') ? text('weld', 'Years of welding', 'required value="12"') : '')
+    + (has('file') ? '<label for="cv">Resume *</label><input type="file" id="cv" required><br>' : ''),
+  Questions: () => text('locker', 'Which locker room do you want?')
+    + (has('list') ? '<button type="button" id="open">Choose</button><div id="menu" hidden><div class="o">The north one</div>'
+      + '<div class="o">The south one</div></div>' : '')
+    + (has('site2') ? text('fork', 'Years on a forklift', '') : ''),
+};
+function show(step) {
+  document.title = document.getElementById('head').textContent = step;
+  if (stays) localStorage.setItem('at', step);
+  if (step === 'Review') {
+    app.innerHTML = `<p>Name ${kept.fn} ${kept.ln}</p><button id="send">Submit</button>`;
+    document.getElementById('send').addEventListener('click', () => {
+      localStorage.setItem('sent', JSON.stringify(kept));
+      document.title = 'Thank you'; document.body.innerHTML = '<h1>Thank you for applying!</h1>';
+    });
+    return;
+  }
+  app.innerHTML = `<form id="f" novalidate>${STEPS[step]()}<button type="submit">Save and Continue</button></form>`;
+  for (const b of app.querySelectorAll('input:not([type=file]), select')) if (kept[b.id]) b.value = kept[b.id];
+  const open = document.getElementById('open'), menu = document.getElementById('menu');
+  if (open) {
+    open.addEventListener('click', () => { menu.hidden = false; });
+    for (const o of menu.children) o.addEventListener('click', () => {
+      document.getElementById('locker').value = o.textContent; menu.hidden = true;
+    });
+  }
+  document.getElementById('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    for (const b of app.querySelectorAll('input, select')) kept[b.id] = b.type === 'file' ? (b.files[0] || {}).name || '' : b.value;
+    if (stays) localStorage.setItem('kept', JSON.stringify(kept));
+    const missing = [...app.querySelectorAll('[required]')].some((b) => !b.value);
+    document.getElementById('err').textContent = missing ? 'Error: a required field is empty' : '';
+    if (!missing) show(step === 'Questions' ? 'Review' : 'Questions');
+  });
+}
+show(has('keeps') && localStorage.getItem('at') || 'My Information');
+</script>
+</body></html>

@@ -478,7 +478,8 @@ def test_submit_for_me_in_settings_and_in_the_apply_bar_always_agree_and_setting
 
     desk = _idle_desk(srv)
     desk.listings = [_opening(1, "Example Fab", "Field Service Engineer")]
-    asks = "Submit complete applications without asking you first? You can turn this off any time."
+    asks = ("Submit applications without asking you first? The desk sends one only when every required answer on it is "
+            "your profile's or yours and nothing else on it needs a look. You can turn this off any time.")
     both = "() => [document.getElementById('set-auto').checked, document.getElementById('auto').checked]"
 
     async def go():

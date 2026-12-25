@@ -141,7 +141,7 @@ class FillingMixin:
                                        ": this box takes a number" if number else ", and emptied the box again")}
         filled -= set(failed) | dropped
         pipeline._went_in(run, [{"id": fid, "value": run.once.get(key)} for fid, key in sent.items() if key in filled],
-                          first, data)
+                          first, data, shown=data)
         if filled:
             self._log(run, f"filled {len(filled)} answer(s) you gave for this application")
         if failed:
@@ -338,6 +338,7 @@ class FillingMixin:
         for f in result.get("filled") or []:
             if f.get("from") != SIGN_UP_DECLINED:
                 continue
+            run.went_in.declined = True  # (never said to be the profile's or the person's: _call_ready)
             asked = pipeline._box_said({"label": f.get("label") or ""})["label"]
             line = (f"said {pipeline._short(str(f.get('value') or 'No'))} to \u201c{asked}\u201d for you "
                     "(the site wouldn't go on without an answer)")

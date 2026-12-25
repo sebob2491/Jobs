@@ -6,16 +6,15 @@ tools. Every API call needs the random token in the page's address and a local H
 header, so other websites open in the same browser can't reach it. The token is new at
 each start; the queue outlasts a restart of the desk (pipeline.QUEUE_FILE).
 
-    uv run --project <plugin>/server job-apply-desk      # on its own, without Claude
+    uv run --project <plugin>/server job-apply-desk      # on its own, without Claude (desk_open.py)
 """
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import atexit
 import contextlib
-import http.client
+import hashlib
 import json
 import logging
 import math
@@ -25,14 +24,13 @@ import secrets
 import socket
 import sqlite3
 import time
-import urllib.request
 import webbrowser
 from collections import Counter
 from collections.abc import Awaitable, Callable
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 import uvicorn
 from starlette.applications import Starlette
@@ -40,10 +38,13 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import (autofill, config, datapack, employers, employment, history, indeed, letters, mailbox, outcomes, pay,
-               phone, places, profile_setup, report, same_job, similar, vault, window, workplace)
+from . import (autofill, config, datapack, employers, employment, history, indeed, letters, mailbox, never_reached,
+               outcomes, pay, phone, places, profile_setup, report, same_job, similar, vault, window, workplace)
 from . import learned as learned_buttons
 from .browser import _cookie_setting
+from .desk_open import DEFAULT_PORT, _desk_window, main, watch_path
+from .desk_open import running_desk as running_desk  # (kept here too, where they've always been)
+from .desk_open import window_address as window_address
 from .systems import SYSTEMS
 from .pipeline import (_KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, MAIL_WATCH_MAX, OFFERS_GONE, QUEUE_NO_LOCK,
                        Applier, _may_accept_notices, _may_manage_accounts, _secret,
@@ -58,7 +59,6 @@ from .tracker import APPLICATION_STATUSES, NotInterested, company_key, damaged, 
 from .updates import UpdateCheck
 
 PAGE = Path(__file__).resolve().parent / "static" / "desk.html"
-DEFAULT_PORT = 8765
 HISTORY_DAYS_MAX = 366  # the most days This week (/api/history) looks back over
 HISTORY_RECENT_MAX = 200  # and the most of its newest lines it lists
 VISIT_GAP = 30 * 60  # a look at the openings this long (seconds) after the one before begins a new visit
@@ -67,16 +67,18 @@ FOUND_KEEP = 5000  # the openings whose first-found time is kept (openings_found
 WHATS_NEW_MOST = 50  # the openings whats_new lists (it counts them all)
 # a job card's buttons that start something in the browser (a pass, a Submit, a round): refused while an update holds
 # the applier (Applier.updating)
-_STARTS = frozenset({"resume", "retry", "submit", "round", "usual_resume", "letter_ok", "letters_off", "apply_anyway"})
+_STARTS = frozenset({"resume", "retry", "submit", "round", "usual_resume", "letter_ok", "letters_off", "apply_anyway",
+                     "apply_again"})
 # The job actions that are the person's own presses for a job (Applier.touched counts each); not Show, a round's tab,
 # or the report, which open or read things and decide nothing
 _TOUCHES = frozenset({"resume", "retry", "later", "skip", "unskip", "submit", "usual_resume", "letter_ok",
-                      "letters_off", "apply_anyway", "applied"})
+                      "letters_off", "apply_anyway", "applied", "apply_again", "went_in"})
 OPEN_URL_MOST = 2000  # the longest address /api/open hands to the person's usual browser
 # The desk's own window is started with a one-time code in its address, never the page's key: a program's command
 # line can be read by the computer's other accounts for as long as it runs. A code is good for one use and this many
 # seconds, and the desk keeps at most WINDOW_CODES_MOST at a time (the oldest goes first)
 STOP_WAIT = 5  # the seconds a stop waits on a watch slow to end (a look at the network closing its connection)
+ROWS_FOR = 60  # the openings' rows are made again at least this often (seconds), for what goes by the clock
 WINDOW_CODE_LIFE = 60
 WINDOW_CODES_MOST = 5
 _clock = time.monotonic  # the clock the codes' age is told by (the tests move it)
@@ -107,12 +109,6 @@ SETUP_PATHS = ("hourly", "office", "technician")  # the first-run setup's three 
 
 def _settings_path() -> Path:
     return config.home() / "desk.json"
-
-
-def watch_path(port: int) -> Path:
-    """Where a running desk keeps its port and key for Claude's watch of its mail requests (job-apply-wait-mail): the
-    person's alone to read, and gone as the desk stops. Never on a command line, where other programs see it."""
-    return config.home() / f"desk_watch_{port}.json"
 
 
 def _found_path() -> Path:
@@ -208,6 +204,34 @@ def _free_port(preferred: int) -> int:
     raise OSError("No free local port")
 
 
+def _json(said: Any) -> bytes:
+    """`said` as JSONResponse writes it."""
+    return json.dumps(said, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+
+
+def _digest(body: bytes) -> str:
+    return hashlib.blake2b(body, digest_size=9).hexdigest()
+
+
+class _Rows(list):
+    """state()'s "listings": the kept rows (Desk._rows), each with its job's run joined on. It remembers what it was
+    made from, so the page can be sent the kept rows' JSON, made once, without the runs."""
+
+    def __init__(self, made: dict[str, Any], runs: dict[int, Any]):
+        self.made = made
+        super().__init__()
+        for row in made["rows"]:
+            run = runs.get(row["job_id"]) if row["job_id"] is not None else None
+            self.append({**row, "run": run, "new": row["new"] and run is None})
+
+    def sent(self) -> tuple[str, bytes]:
+        """The kept rows' listings_rev (a hash of their JSON) and that JSON, each made once."""
+        if "wire" not in self.made:
+            body = _json(self.made["rows"])
+            self.made["wire"] = (_digest(body), body)
+        return self.made["wire"]
+
+
 def _local_day() -> date:
     """The person's calendar day: this computer's own."""
     return datetime.now().astimezone().date()
@@ -223,7 +247,9 @@ class Desk:
         self.token = secrets.token_urlsafe(18)
         self._window_codes: dict[str, float] = {}  # one-time codes for the desk's window, each with when it was made
         self.port: int | None = None
-        self.listings: list[dict[str, Any]] = []
+        self._listed = 0  # (raised each time the openings are replaced: the kept rows' key)
+        self._rows_kept: tuple[Any, dict[str, Any]] | None = None  # (_rows)
+        self.listings = []
         self.indeed_why = ""  # (why no Indeed request was made, in words)
         self.indeed = indeed.IndeedBoard()  # (what Claude found on Indeed: never applied to here)
         self.resume_given = False  # a resume was picked on the page (so one gone later is said, on the hourly path too)
@@ -268,6 +294,7 @@ class Desk:
         self.updates = UpdateCheck()  # a newer published version, said on the page
         self.datapack = datapack.DataPack()  # the list updates between versions (datapack.py)
         self._update_task: asyncio.Task | None = None
+        self._ready_task: asyncio.Task | None = None  # (what the first state needs, being read: start)
         self._server: uvicorn.Server | None = None
         # when the person last looked at the openings (the page loaded, or came to the front: saw), and the last look
         # before this visit began: an opening first saved after that one is New, all visit long (both in desk.json)
@@ -287,7 +314,19 @@ class Desk:
         self._passwords_turn = asyncio.Lock()
         # (one employer is added at a time: its test search is on the site, and the person's list is written)
         self._adding_employer = False
+        self._unsent: list[dict[str, Any]] | None = None  # (never_reached's jobs, once looked for)
+        self._unsent_as_of: tuple[int, ...] = ()  # (and what the tracker and the history held then)
         self._load()
+
+    @property
+    def listings(self) -> list[dict[str, Any]]:
+        """The openings listed (Find jobs' last results). Replaced whole, never changed in place."""
+        return self._listings
+
+    @listings.setter
+    def listings(self, found: list[dict[str, Any]]) -> None:
+        self._listings = found
+        self._listed += 1
 
     @property
     def standalone(self) -> bool:
@@ -378,6 +417,12 @@ class Desk:
         with contextlib.suppress(OSError):
             self._save_settings()
 
+    def _seen_since_at(self, now: float) -> float | None:
+        """`seen_since` as a look at `now` leaves it: the look before, where this one begins a new visit (None at the
+        very first look: nothing is news to someone who hasn't looked before)."""
+        last = self.last_seen
+        return last if last is None or now - last >= VISIT_GAP else self.seen_since
+
     def saw(self, now: float | None = None) -> None:
         """The person looked at the openings (the page loaded, or came to the front). A look VISIT_GAP or more after the
         last one begins a new visit: the openings first saved after that last look are New, and stay so all visit long
@@ -386,8 +431,7 @@ class Desk:
         now = time.time() if now is None else now
         last = self.last_seen
         visit = last is None or now - last >= VISIT_GAP
-        if visit:
-            self.seen_since = last  # (None at the very first look: nothing is news to someone who hasn't looked before)
+        self.seen_since = self._seen_since_at(now)
         self.last_seen = now
         if visit or now - self._seen_written >= SEEN_WRITE:
             self._seen_written = now
@@ -490,7 +534,8 @@ class Desk:
         # the queue kept before a restart, back before the page is served: a call from it never meets (nor writes over)
         # the queue before that
         self.applier.restore()
-        if self._serve_task is None or self._serve_task.done():
+        served = self._serve_task is None or self._serve_task.done()  # (a new server, not one asked for again)
+        if served:
             self.port = _free_port(port)
             cfg = uvicorn.Config(self.app(), host="127.0.0.1", port=self.port, log_config=None, access_log=False,
                                  log_level="warning", lifespan="off")
@@ -520,6 +565,8 @@ class Desk:
         if self.updates.unpause_queue:  # (one that didn't finish, and had paused a queue going before it)
             self.updates.unpause_queue = False
             self.applier.end_update_pause()
+        if served:  # (beside the page's loading; a first state asked for meanwhile waits for it: state_view)
+            self._ready_task = asyncio.get_running_loop().create_task(asyncio.to_thread(self._make_ready))
         if self._update_task is None or self._update_task.done():
             self._update_task = asyncio.get_running_loop().create_task(self._watch_updates())
         if self._phone_task is None or self._phone_task.done():
@@ -529,6 +576,21 @@ class Desk:
             # (with a one-time code, never the key: window_url; the profile read off the event loop, with the opening)
             await asyncio.get_running_loop().run_in_executor(None, _open_window, self.window_url())
         return self.url
+
+    def _make_ready(self) -> None:
+        """What the page's first state is made from, read before it asks: the profile, the common questions, where Find
+        jobs searches with the employer lists' sizes, and the openings' rows, which read the towns, the data files and
+        the tracker. Never the runs, which change as the desk works. Run in a thread, so the desk answers meanwhile.
+        The rows' New is that of the visit the page's look, told before its first state, will find."""
+        try:
+            prof, problem = self._profile()
+            if problem is None:
+                autofill.common_questions_now(prof)
+            search_area()
+            config.answers_problem()
+            self._rows(prof, problem, prof.settings, self.srv.tracker(), self._seen_since_at(time.time()))
+        except Exception:  # (whatever is wrong, the state meets it again and says it on the page)
+            logging.getLogger(__name__).debug("The first look wasn't made ready", exc_info=True)
 
     async def _watch_updates(self) -> None:
         """Look for a newer published version now and then (UpdateCheck keeps to its own pace)."""
@@ -595,6 +657,9 @@ class Desk:
     async def stop(self) -> None:
         self._remove_watch_file()
         await self.applier.stop()
+        if self._ready_task is not None:  # (a thread can't be cancelled: waited on before what it reads is closed)
+            await asyncio.wait({self._ready_task}, timeout=STOP_WAIT)
+            self._ready_task = None
         # (each is cancelled and waited on STOP_WAIT at most: a look at the network that is closing its connection can
         # outlast its cancel, and a stop that waited on it never ended)
         for task in (self._update_task, self._phone_task, self._search_task):
@@ -651,7 +716,13 @@ class Desk:
     async def state_view(self, request: Request) -> Response:
         if not self._allowed(request, api=True):
             return self._forbidden()
-        return JSONResponse(self.state(), headers={"Cache-Control": "no-store"})
+        if self._ready_task is not None and not self._ready_task.done():
+            await asyncio.wait({self._ready_task})  # (the rows being made now: never made a second time beside it)
+        headers = {"Cache-Control": "no-store"}
+        have, rev = request.query_params.get("have"), request.query_params.get("rev")
+        if have is None and rev is None:
+            return JSONResponse(self.state(), headers=headers)
+        return Response(self.wire(have or "", rev or ""), media_type="application/json", headers=headers)
 
     async def history_view(self, request: Request) -> Response:
         """The page's This week: what the last `days` days of the desk's history (history.HISTORY_FILE) come to, with
@@ -889,6 +960,7 @@ class Desk:
             if not isinstance(answers, list) or not all(isinstance(a, dict) for a in answers):
                 raise ValueError("answers should be a list of questions and answers")
             self.applier.touched(job_id)  # (the person's own press: counted for the history's baseline)
+            await self.applier.hear(job_id)
             note = self.answer(job_id, answers)
         except (KeyError, ValueError) as e:
             return self._bad(e)
@@ -908,6 +980,7 @@ class Desk:
             if action in _TOUCHES:  # (the person's own press: counted for the history's baseline, before the press
                 a.touched(job_id)  # writes the job's line, so the line carries it)
             if action == "resume":
+                await a.hear(job_id)
                 await a.corrections(job_id)  # (what they changed in the browser, offered to remember: before the pass)
                 a.resume(job_id)
             elif action == "remember":  # Yes or No to an offer to remember a fix made in the browser
@@ -921,6 +994,7 @@ class Desk:
             elif action == "unskip":  # Undo on a skipped job
                 await a.unskip(job_id)
             elif action == "submit":
+                await a.hear(job_id)
                 a.submit_now(job_id)
             elif action == "show":
                 if not await a.focus(job_id):
@@ -947,8 +1021,10 @@ class Desk:
             elif action == "apply_anyway":  # a job that may be one begun or applied to on another site: it isn't
                 a.apply_anyway(job_id)
             elif action == "applied":
-                self.srv.tracker().update(job_id, status="applied", note="marked applied in the Job Desk")
+                self.srv.tracker().update(job_id, status="applied", note=never_reached.MARKED)
                 a.mark_applied(job_id)
+            elif action in ("apply_again", "went_in"):  # one that may never have reached the employer
+                self._settle_unsent(job_id, again=action == "apply_again")
             elif action == "report":  # a scrubbed report to file on GitHub: shown first, filed by the person
                 job = self.srv.tracker().get(job_id)
                 if job is None:
@@ -968,6 +1044,37 @@ class Desk:
         if action in _TOUCHES and not known:
             a.touched(job_id)  # (a job with no run until this press, a Skip say: counted now it has one)
         return JSONResponse({"ok": True})
+
+    def never_reached(self, t: Any) -> list[dict[str, Any]]:
+        """The applications that may never have reached the employer (never_reached.py), for Home: looked for in
+        what this computer kept once, as the fault was an earlier version's, and while there are any, again whenever
+        something was noted on a job or a pass ended: one goes once it's settled, skipped, filled for real (its card's
+        Carry on), or an email of the employer's is logged for it."""
+        try:
+            if self._unsent is None or self._unsent:
+                noted = t.last_event(), *history.size()
+                if self._unsent is None or noted != self._unsent_as_of:
+                    self._unsent, self._unsent_as_of = never_reached.found(t), noted
+            if self._unsent:
+                still = {j["id"] for j in t.sent_unheard()}
+                self._unsent = [j for j in self._unsent if j["job_id"] in still]
+            return self._unsent
+        except Exception:  # (a tracker or a file that can't be read just now: the page goes on without it)
+            return []
+
+    def _settle_unsent(self, job_id: int, again: bool) -> None:
+        """The person's answer about one of those: Apply again (`again`: back in the queue, filled afresh up to its
+        review page, for their own Submit), or It went in (applied, and never named again). No other job: one sent
+        where applications are is never queued again."""
+        t = self.srv.tracker()
+        if job_id not in {j["job_id"] for j in self.never_reached(t)}:
+            raise ValueError("That application isn't one that may not have gone in.")
+        if again:
+            self.applier.begin_again(job_id)
+        else:
+            t.update(job_id, status="applied", note=never_reached.WENT_IN)
+            self.applier.mark_applied(job_id)
+        self._unsent = [j for j in self._unsent or [] if j["job_id"] != job_id]
 
     async def _remember_fix(self, job_id: int, body: dict[str, Any]) -> Response:
         """Yes or No to an offer on a job's card to remember an answer the person fixed in the desk's browser
@@ -1961,7 +2068,8 @@ class Desk:
                     "said": "Nothing listed: looking on Indeed is off in the desk's Settings, under Job search."}
         return self.indeed.give(results, self.listings, lambda item: score_listing(item, prof).to_dict())
 
-    def indeed_rows(self, prof: config.Profile, home: Any, own: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def indeed_rows(self, prof: config.Profile, home: Any, own: list[dict[str, Any]],
+                    listings: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The Indeed results as Openings rows: scored as the desk's own are, tagged, with an address to open on Indeed
         and no job, so nothing selects, queues or sends one (apply refuses them too)."""
         if not prof.settings.indeed_search:
@@ -1971,7 +2079,7 @@ class Desk:
         # person has as a job of their own: the tracked one shows)
         mine = {normalize_url(r["url"]) for r in own}
         for item in sorted(self.indeed.items, key=lambda i: -int((i["fit"] or {}).get("score") or 0)):
-            if normalize_url(item["url"]) in mine or indeed.is_double(item, self.listings):
+            if normalize_url(item["url"]) in mine or indeed.is_double(item, listings):
                 continue
             rows.append({
                 "url": item["url"], "title": item["title"], "company": item["company"],
@@ -2516,11 +2624,16 @@ class Desk:
         return None
 
     # ------------------------------------------------------------- state
-    def state(self) -> dict[str, Any]:
+    @staticmethod
+    def _profile() -> tuple[config.Profile, str | None]:
+        """The profile as the state reads it, and why it can't be read where it can't (an empty one then)."""
         try:
-            prof, profile_problem = config.Profile.load(), None
+            return config.Profile.load(), None
         except Exception as e:  # a typo in profile.yaml: said on the page, which keeps working
-            prof, profile_problem = config.Profile({}), _first_line(e)
+            return config.Profile({}), _first_line(e)
+
+    def state(self) -> dict[str, Any]:
+        prof, profile_problem = self._profile()
         try:
             return self._state(prof, profile_problem, self.srv.tracker(), None)
         except sqlite3.Error as e:
@@ -2528,6 +2641,27 @@ class Desk:
             # page, which keeps working without the jobs it holds, instead of failing every poll and staying blank
             # (the review of Oct 18)
             return self._state(prof, profile_problem, _NoJobs(), _first_line(e))
+
+    def wire(self, have: str, rev: str) -> bytes:
+        """The state as the page is sent it: {"same": rev} where nothing it has is out of date; else the whole of it,
+        without the openings where it has them already (`have`, their listings_rev). The openings go without their
+        runs, which go beside them for the page to join on. A state not made here (no _Rows) goes whole."""
+        said = self.state()
+        rows = said.get("listings")
+        if not isinstance(rows, _Rows):
+            return _json(said)
+        listings_rev, listed = rows.sent()
+        small = {k: v for k, v in said.items() if k != "listings"}
+        small["listings_rev"] = listings_rev
+        small["runs"] = {r["job_id"]: r["run"] for r in rows if r["run"] is not None}
+        body = _json(small)
+        now = _digest(body)
+        if now == rev:
+            return _json({"same": now})
+        head = b'{"rev":"' + now.encode() + b'",'
+        if have == listings_rev:
+            return head + body[1:]
+        return head + b'"listings":' + listed + b"," + body[1:]
 
     def _restored(self) -> str | None:
         """The notice about jobs back in the queue after a restart, with a line before it when the restart was an
@@ -2537,37 +2671,37 @@ class Desk:
             return f"The Job Desk was updated to {self.updates.updated_to}. {said}"
         return said
 
-    def _state(self, prof: config.Profile, profile_problem: str | None, t: Any,
-               tracker_problem: str | None) -> dict[str, Any]:
-        settings = prof.settings
-        runs = {jid: r.public() for jid, r in self.applier.runs.items()}
-        for asked_job, mine in runs.items():
-            if mine.get("need") == "questions" and mine.get("questions"):
-                # (the Questions sheet: the key a question shares with other jobs' that one answer may fill, and
-                # whether it's answered for this application: by the person, for it or remembered where the fill gives
-                # it here, or an account form's security answers for that form. On public()'s copies: never the answer)
-                asking = self.applier.runs[asked_job]
-                asked_for = self._run_job(asking, t)
-                mine["questions"] = [
-                    {**q, "sheet": similar.sheet_key(q, mine.get("company") or ""),
-                     **({"given": True} if self._given(asking, q, prof, asked_for) else {})}
-                    for q in mine["questions"]]
-        for waiting, shown in runs.items():  # (a job whose emailed code Claude is looking for in the person's Gmail)
-            shown["mail_wait"], shown["mail_said"] = self.applier.mail_wait(self.applier.runs[waiting])
-            shown["gmail"] = self.applier.gmail_looking(waiting)
-            shown["gmail_note"] = self.applier.gmail_note(waiting)  # (and why Claude no longer does, when it doesn't)
+    def _rows(self, prof: config.Profile, profile_problem: str | None, settings: config.Settings,
+              t: Any, since: float | None) -> dict[str, Any]:
+        """What the openings and the tracker come to (_make_rows), made again only when something it's made from has
+        changed: the openings, the tracker, the profile and the saved answers, the data files, the day. Anything else
+        that goes by the clock is at most ROWS_FOR seconds old."""
+        key = (t, t.stamp(), self._listed, len(self.listings), self.indeed.changes, len(self.found), since,
+               prof.made_from, profile_problem, config.data_stamp(),
+               config.file_key(config.data_file("desk_handled.yaml")), _local_day(), int(time.time() // ROWS_FOR))
+        kept = self._rows_kept
+        if kept is not None and kept[0] == key:
+            return kept[1]
+        made = self._make_rows(prof, profile_problem, settings, t, since)
+        self._rows_kept = (key, made)  # (the key as it was before: a write made meanwhile is seen next time)
+        return made
+
+    def _make_rows(self, prof: config.Profile, profile_problem: str | None, settings: config.Settings,
+                   t: Any, since: float | None) -> dict[str, Any]:
+        """The openings' rows, without their runs (state() joins them on), with what goes with them: the job numbers
+        they cover, the person's applications, what's worked, the counts and the home town."""
         rows, seen = [], set()
+        listings = self.listings  # (replaced whole, so this stays one list though a search ends meanwhile)
         handled = config.handled_employers()  # (where the desk goes all the way, in the live check)
-        tracked_at = [t.find_by_url(item["url"]) for item in self.listings]
+        tracked_at = [t.find_by_url(item["url"]) for item in listings]
         # one row per posting: an opening on the employer's site that Claude saved from Indeed already is that job's
         # row (Apply makes them one job, applied for on the employer's site: Tracker.upsert)
-        copies = iter(t.same_posting([item for item, job in zip(self.listings, tracked_at) if job is None]))
+        copies = iter(t.same_posting([item for item, job in zip(listings, tracked_at) if job is None]))
         also = t.aliases()
         # the openings the person said Not interested in (shown only in that group of the bar), and the employers they
         # said it of for reason Company, whose other openings score lower
-        marks = t.not_interested_marks(self.listings)  # (by the job each row is too: NotInterested)
+        marks = t.not_interested_marks(listings)  # (by the job each row is too: NotInterested)
         employers = unwanted_employers(marks)
-        since = self.seen_since
         # the person's home town, for each opening's distance ("Within __ miles"), or why there's none
         home, home_problem = places.home(prof)
         if profile_problem:  # (a profile.yaml that doesn't read: not one without a home town)
@@ -2591,25 +2725,25 @@ class Desk:
             row["fit"] = worked_before(row["fit"], learned, outcomes.keys_of(said, titles, _miles(row["miles"])))
             return int(row["fit"].get("rank", row["fit"].get("score", 0)) - row["fit"].get("score", 0))
 
-        def news(url: str, job: dict[str, Any] | None, run: Any) -> tuple[float | None, bool]:
+        def news(url: str, job: dict[str, Any] | None) -> tuple[float | None, bool]:
             """When an opening was first saved (found by a search, or saved to the tracker), and whether it's New: first
-            saved since the visit before this one, and not taken up (begun, sent or skipped) since."""
+            saved since the visit before this one, and not sent or skipped since (one with a run is no news either:
+            state() joins the runs on)."""
             at = [s for s in (self.found.get(url), _iso_seconds(job.get("created_at")) if job else None)
                   if s is not None]
             first = min(at) if at else None
-            return first, (since is not None and first is not None and first > since and run is None
+            return first, (since is not None and first is not None and first > since
                            and (job is None or job.get("status") not in DONE))
 
         kinds: dict[str, str] = {}  # (each opening's employment type words, for same_job)
         moved: list[int] = []  # (each row's points of order from what worked before: lean)
-        for item, job in zip(self.listings, tracked_at):
+        for item, job in zip(listings, tracked_at):
             copy = next(copies) if job is None else None
             job = job or copy
             jid = job["id"] if job else None
             seen.add(jid)
-            run = runs.get(jid) if jid is not None else None
             said = marks.mark(item["url"], job, also.get(jid, []) if jid is not None else ()) if marks else None
-            first, new = news(item["url"], job, run)
+            first, new = news(item["url"], job)
             kinds[item["url"]] = str(item.get("employment_type") or (item.get("posting") or {}).get("employment_type")
                                      or (job or {}).get("employment_type") or "")
             rows.append({
@@ -2627,7 +2761,7 @@ class Desk:
                 # which the filters hide; never the person's own, as one Claude saved for them is, made one with it)
                 "desk_saved": bool(job and job.get("status") == "saved" and job.get("source") == "job desk"
                                    and not also.get(jid)),
-                "run": run,
+                "run": None,
                 "handled": str(item.get("company") or "").strip().casefold() in handled,
                 "also_on": _also_on(([copy["url"]] if copy else []) + (also.get(jid, []) if jid is not None else [])),
                 "saved_at": first, "new": new and not said,
@@ -2652,7 +2786,7 @@ class Desk:
                        **{k: job.get(k) for k in PAY_KEYS}}
             said = marks.mark(job["url"], job, also.get(job["id"], [])) if marks else None
             fit = score_listing(listing, prof, job.get("description") or "").to_dict()
-            first, new = news(job["url"], job, runs.get(job["id"]))
+            first, new = news(job["url"], job)
             rows.append({
                 "url": job["url"], "title": job.get("title"), "company": job.get("company"),
                 "location": job.get("location"), "posted": job.get("posted_at"),
@@ -2661,7 +2795,7 @@ class Desk:
                 "workplace": workplace_of(None, job), "job_types": job_types_of(None, job),
                 "miles": places.away(home, job.get("location")) if home else None,
                 "fit": fit if said else fit_for(fit, job.get("company"), employers), "notes": [],
-                "job_id": job["id"], "status": job["status"], "run": runs.get(job["id"]), "added": True,
+                "job_id": job["id"], "status": job["status"], "run": None, "added": True,
                 "handled": str(job.get("company") or "").strip().casefold() in handled,
                 "also_on": _also_on(also.get(job["id"], [])),
                 "saved_at": first, "new": new and not said,
@@ -2672,9 +2806,9 @@ class Desk:
             # what worked before moves rows in the list's order (the page's Fit; their scores don't change): the
             # openings by the score their search gave them and those points; the jobs added another way, kept in their
             # own order after them, by the points alone
-            opened = len(self.listings)
+            opened = len(listings)
             base = [item["fit"].get("score") or 0 if isinstance(item.get("fit"), dict) else 0
-                    for item in self.listings]
+                    for item in listings]
             rows[:opened] = [r for _, r in sorted(enumerate(rows[:opened]), key=lambda x: -(base[x[0]] + moved[x[0]]))]
             rows[opened:] = [r for _, r in sorted(enumerate(rows[opened:]), key=lambda x: -moved[opened + x[0]])]
         # the openings of one employer that are the same job (a chain's, at each store): each says where it stands
@@ -2689,7 +2823,33 @@ class Desk:
                      for j in t.sent_jobs()]
         for url, said in same_job.group_openings(rows, kinds, sent_jobs, _local_day()).items():
             by_url[url]["same_job"] = said
-        rows.extend(self.indeed_rows(prof, home, rows))  # (after the rest: nothing above treats one as a job)
+        rows.extend(self.indeed_rows(prof, home, rows, listings))  # (after the rest: nothing above treats one as a job)
+        return {"rows": rows, "seen": seen, "applications": applications, "home": home,
+                "home_problem": home_problem, "counts": t.counts(),
+                "outcomes": outcomes.summary(learned, settings.learn_from_responses, WORKED_BEFORE_CAP)}
+
+    def _state(self, prof: config.Profile, profile_problem: str | None, t: Any,
+               tracker_problem: str | None) -> dict[str, Any]:
+        settings = prof.settings
+        runs = {jid: r.public() for jid, r in self.applier.runs.items()}
+        for asked_job, mine in runs.items():
+            if mine.get("need") == "questions" and mine.get("questions"):
+                # (the Questions sheet: the key a question shares with other jobs' that one answer may fill, and
+                # whether it's answered for this application: by the person, for it or remembered where the fill gives
+                # it here, or an account form's security answers for that form. On public()'s copies: never the answer)
+                asking = self.applier.runs[asked_job]
+                asked_for = self._run_job(asking, t)
+                mine["questions"] = [
+                    {**q, "sheet": similar.sheet_key(q, mine.get("company") or ""),
+                     **({"given": True} if self._given(asking, q, prof, asked_for) else {})}
+                    for q in mine["questions"]]
+        for waiting, shown in runs.items():  # (a job whose emailed code Claude is looking for in the person's Gmail)
+            shown["mail_wait"], shown["mail_said"] = self.applier.mail_wait(self.applier.runs[waiting])
+            shown["gmail"] = self.applier.gmail_looking(waiting)
+            shown["gmail_note"] = self.applier.gmail_note(waiting)  # (and why Claude no longer does, when it doesn't)
+        made = self._rows(prof, profile_problem, settings, t, self.seen_since)
+        seen, home, home_problem = made["seen"], made["home"], made["home_problem"]
+        rows = _Rows(made, runs)
         others = []
         for jid, run in runs.items():
             if jid not in seen:
@@ -2779,10 +2939,12 @@ class Desk:
             "seen": {"since": self.seen_since, "last": self.last_seen},
             "listings": rows,
             "others": others,
-            "applications": applications,
+            "applications": [dict(a) for a in made["applications"]],
+            "never_reached": self.never_reached(t),  # (sent, it was thought, before 0.4.81: never_reached.py)
             # what's worked: the person's own outcomes by group (the What's working card; None before any is sent)
-            "outcomes": outcomes.summary(learned, settings.learn_from_responses, WORKED_BEFORE_CAP),
-            "bank": autofill.common_questions(prof),  # the common questions, with the person's answers
+            "outcomes": made["outcomes"],
+            # the common questions, with the person's answers (a profile that doesn't read: worked out each time)
+            "bank": autofill.common_questions(prof) if profile_problem else autofill.common_questions_now(prof),
             "facts": config.profile_facts(prof),  # ...and the yes/no facts about the background (the same card)
             "area": search_area(),  # where Find jobs searches
             "current": self.applier.current,
@@ -2796,7 +2958,7 @@ class Desk:
             "queue_note": self.applier.queue_note(),
             # (a queue this folder can't keep is a problem, said in red; one another desk keeps is only so)
             "queue_note_problem": self.applier.queue_note() == QUEUE_NO_LOCK,
-            "counts": t.counts(),
+            "counts": dict(made["counts"]),
             "notes": report.notes_count(),  # notes on the desk's stops, waiting to be filed
         }
 
@@ -2882,7 +3044,9 @@ class Desk:
             line("auto_submit", "Submit for me", "on",
                  "A job you apply to while it's on is submitted for you once the desk has filled it to its review page "
                  "and nothing needs you. One that still needs something (a CAPTCHA, errors on its review page, answers "
-                 "it changed from a saved draft) waits there for your Submit. LinkedIn and Indeed are always yours.",
+                 "it changed from a saved draft, an answer that isn't the one your profile gives, a required one that "
+                 "came from neither your profile nor you, a consent the desk never gives) waits there for your Submit, "
+                 "with what to look at on its card. LinkedIn and Indeed are always yours.",
                  submit_box)
         else:
             line("auto_submit", "Submit for me", "off",
@@ -3228,15 +3392,6 @@ def _profile_jobs_at_once() -> Any:
     return settings.get("jobs_at_once") if isinstance(settings, dict) else None
 
 
-def _desk_window() -> str:
-    """settings.desk_window, as the profile has it now: "app" (the desk's page in a window of its own) or "tab" (in
-    a tab of the person's usual browser); its default while the profile doesn't read."""
-    try:
-        return config.Profile.load().settings.desk_window
-    except Exception:
-        return config.DESK_WINDOW_DEFAULT
-
-
 def _open_window(url: str) -> None:
     """The desk's page at `url` in its window or a tab, as the profile's settings.desk_window says (read here: off the
     event loop, where Desk.start calls this)."""
@@ -3254,6 +3409,9 @@ def _also_on(urls: list[str]) -> list[dict[str, str]]:
 
 class _NoJobs:
     """The tracker's stand-in while tracker.db can't be read (Desk.state): no jobs, no marks."""
+
+    def stamp(self) -> None:
+        return None
 
     def find_by_url(self, url: str) -> None:
         return None
@@ -3718,76 +3876,18 @@ def get_desk(srv: Any) -> Desk:
     return _desk
 
 
-def running_desk(port: int) -> str | None:
-    """The page of a Job Desk already running on this port, or None: its watch file's key (watch_path), as the desk
-    answering on the port takes it. A second start (the Start menu's Job Desk pressed again, or one Claude's plugin
-    serves) opens that desk's page, never a second desk on another port with the same queue and browser."""
-    try:
-        said = json.loads(watch_path(port).read_text(encoding="utf-8"))
-        token = said["token"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    if not isinstance(token, str) or not token or said.get("port") != port:
-        return None
-    ask = urllib.request.Request(f"http://127.0.0.1:{port}/api/safety", headers={"x-desk-token": token})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # (127.0.0.1 is never behind a proxy)
-    try:
-        with opener.open(ask, timeout=5) as answer:
-            if answer.status != 200:
-                return None
-    except (OSError, ValueError, http.client.HTTPException):
-        return None  # nothing on the port (a desk that ended without tidying up), or something else there
-    return f"http://127.0.0.1:{port}/?t={token}"
-
-
-def window_address(url: str) -> str | None:
-    """For a second start: the running desk at `url` (running_desk's, with its key) asked for an address with a
-    one-time code (/api/window), to open its window with. None where it can't give one (a desk from before
-    /api/window, or one that doesn't answer in time): main then opens `url` itself, in a tab."""
-    parts = urlsplit(url)
-    token = parse_qs(parts.query).get("t", [""])[0]
-    # (nothing is sent after the headers: an answer that came before what was sent had been read made Windows reset
-    # the connection now and then, and the second start then opened a tab: the Windows check of Nov 10)
-    ask = urllib.request.Request(f"http://127.0.0.1:{parts.port}/api/window", data=b"", method="POST",
-                                 headers={"x-desk-token": token, "content-type": "application/json"})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # (127.0.0.1 is never behind a proxy)
-    try:
-        with opener.open(ask, timeout=5) as answer:
-            coded = json.loads(answer.read().decode("utf-8")).get("url")
-    except (OSError, ValueError, AttributeError, http.client.HTTPException):
-        return None
-    # (only the running desk's own page, with a code, is opened: whatever else answers on that port can't send the
-    # window anywhere else)
-    own = f"http://127.0.0.1:{parts.port}/?c="
-    if not isinstance(coded, str) or not re.fullmatch(re.escape(own) + r"[A-Za-z0-9_-]+", coded):
-        return None
-    return coded
-
-
-def main(argv: list[str] | None = None) -> int:
-    """Run the Job Desk on its own (without Claude Code)."""
-    ap = argparse.ArgumentParser(description="Open the Job Desk")
-    ap.add_argument("--port", type=int, default=DEFAULT_PORT)
-    ap.add_argument("--no-browser", action="store_true", help="don't open the Job Desk's window")
-    args = ap.parse_args(argv)
-    if (url := running_desk(args.port)) is not None:
-        print(f"The Job Desk is already running: {url}", flush=True)
-        if not args.no_browser:
-            coded = window_address(url)
-            if coded is not None:
-                window.open_window(coded, _desk_window())
-            else:
-                # (no code to be had: the address with the key, in a tab of the usual browser, never on a browser's
-                # command line, where a window's address goes: the review of Nov 9)
-                window.open_window(url, "tab")
-        return 0
+def serve(port: int, open_browser: bool = True) -> int:
+    """Run the Job Desk on its own (without Claude Code) until its page quits it or Ctrl+C (desk_open.main, once no
+    desk answers on the port)."""
+    # what the person's terminal is told while the desk runs on its own (the plugin's MCP server sets its own up)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     from . import server
 
     desk = get_desk(server)
     desk.standalone = True  # (the page may stop this desk: its Quit the Job Desk, /api/quit)
 
     async def run() -> None:
-        url = await desk.start(port=args.port, open_browser=not args.no_browser)
+        url = await desk.start(port=port, open_browser=open_browser)
         print(f"Job Desk: {url}\nLeave this window open while you use it; Ctrl+C stops it.", flush=True)
         try:
             await desk.quitting.wait()  # (until the page's Quit the Job Desk; Ctrl+C ends the wait too)
@@ -3802,5 +3902,5 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == "__main__":  # (python -m job_apply.desk)
     raise SystemExit(main())

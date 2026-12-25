@@ -7886,3 +7886,28 @@ def test_a_box_named_as_a_street_line_before_its_colon_is_the_street_whatever_it
 def test_the_streets_neighbours_keep_their_own_answers(job_apply_home, label, rule):
     ans = resolve_field({"label": label, "kind": "text"}, prof())
     assert (ans.rule if ans else None) == rule, ans
+
+
+@pytest.mark.parametrize("label", [
+    "Do you consent to Allegiant sharing your application and candidate information with Sun Country Airlines, an "
+    "affiliated subsidiary of Allegiant Travel Company, for employment consideration?",
+    "Do you agree to receive texts about travel deals?", "May we text you about relocation offers and marketing?",
+    "Have you ever worked for Allegiant Travel Company?", "Do you agree to our travel policy?",
+    "Have you traveled outside of Arizona in the last 14 days?",
+])
+def test_a_word_of_a_rule_in_another_question_never_answers_it_yes(label):
+    """Read at last by the words before its choices, Allegiant's consent to share the person's details was answered Yes
+    by the rule for a willingness to travel, for its company's name (live pages, Dec 25 2026)."""
+    prof = Profile({"preferences": {"willing_to_travel": True, "willing_to_relocate": True}})
+    got = resolve_field({"kind": "radio_group", "label": label, "options": ["Yes", "No"], "required": True}, prof)
+    assert got is None, got
+
+
+@pytest.mark.parametrize("label", [
+    "Are you willing to travel?", "This role requires up to 50% travel. Is that okay?", "Travel", "Willing to travel",
+    "Can you travel as needed, and do you agree to a background check?", "How much would you travel?",
+])
+def test_a_willingness_to_travel_is_still_answered(label):
+    prof = Profile({"preferences": {"willing_to_travel": True}})
+    got = resolve_field({"kind": "radio_group", "label": label, "options": ["Yes", "No"], "required": True}, prof)
+    assert got is not None and got.value == "Yes", got

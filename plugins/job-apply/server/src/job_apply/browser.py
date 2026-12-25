@@ -15,7 +15,7 @@ import json
 import os
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from pathlib import Path
@@ -42,9 +42,10 @@ from .browser_dates import DatesMixin
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin
 from .browser_uploads import UploadsMixin
-from .formjs import (CHALLENGE_JS, CHOICE_ON_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
-                     LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, QUIET_JS, TOUCH_MARK_JS, TOUCHED_JS,
-                     TWIN_TICKED_JS, VISIBLE_TEXT_JS, WORKDAY_PROMPT_JS)
+from .formjs import (ACTED_JS, ALL_WORDS_JS, STILL_THERE_JS,
+                     CHALLENGE_JS, CHOICE_ON_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
+                     LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, QUIET_JS, STEPS_BAR_JS, TOUCH_MARK_JS,
+                     TOUCHED_JS, TWIN_TICKED_JS, VISIBLE_TEXT_JS, WORKDAY_PROMPT_JS)
 
 SUBMIT_RE = re.compile(r"\bsubmit\b|send (my )?application|finish (my )?application|complete (my )?application", re.I)
 # A form's own submit button with one of these labels is the final step too ("Apply", "Send").
@@ -304,6 +305,7 @@ UPLOAD_SHOWN_WAIT = 15  # seconds for a file given through a site's own upload t
 # loads nothing), and for the page to have come back, at most (the site reads the resume first)
 UPLOAD_RELOAD_START = 0.5
 UPLOAD_RELOAD_WAIT = 30
+EVERY_WORD = 400_000  # characters of a page read where every word of it counts (all_words)
 CONFIRM_WAIT = 12  # seconds a submit's confirmation is watched for after its page goes quiet
 SUBMIT_SETTLE = 1500  # ms after a submit's page has settled before its confirmation is first looked for
 CONFIRM_LOOK = 1.0  # seconds between the looks for it
@@ -324,6 +326,9 @@ CONFIRMATION_RE = re.compile(
 # Words earlier in the sentence that make it no confirmation: "No application was submitted",
 # "after your application has been submitted, you will...", "If you have successfully applied"
 _NOT_CONFIRMED = re.compile(r"\b(no|not|never|once|after|when|if|until|before|unless)\b[^.!?]{0,40}$", re.I)
+# And a certification's: "I certify that the application submitted by me is accurate" asks, it doesn't confirm
+_CERTIFIED = re.compile(r"\b(?:certif(?:y|ies)|attest|affirm|declare|swear)\b[^.!?]*$", re.I)
+_BY_ME = re.compile(r"\s*,? by (?:me|myself|the (?:undersigned|applicant))\b", re.I)
 # A form sent back: what its errors say
 _FORM_ERROR = re.compile(r"required|invalid|error|must be|can'?t be blank|missing|"
                          r"please (enter|select|provide|fix|correct|complete|review)", re.I)
@@ -461,7 +466,8 @@ def confirmations(text: str) -> set[str]:
     """The confirmations a page's text gives, however its spaces, lines and apostrophes come."""
     flat = re.sub(r"\s+", " ", (text or "").replace("\u2019", "'").replace("\xa0", " "))
     return {m.group(0).lower() for m in CONFIRMATION_RE.finditer(flat)
-            if not _NOT_CONFIRMED.search(flat[max(0, m.start() - 60):m.start()])}
+            if not _NOT_CONFIRMED.search(flat[max(0, m.start() - 60):m.start()])
+            and not _CERTIFIED.search(flat[max(0, m.start() - 300):m.start()]) and not _BY_ME.match(flat[m.end():])}
 
 
 def _css_string(text: str) -> str:
@@ -1116,6 +1122,54 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     parts.append(t)
             return "\n\n".join(parts)[:max_chars]
 
+    async def all_words(self, max_chars: int) -> str:
+        """Every word the page shows, its frames' too, for a look that mustn't miss any (pipeline_sending): as
+        visible_text reads them with those of its web components and read-only boxes; and a frame whose words don't come
+        is an error (a player's or a bot check's has none to read), never left out: but one that never answers and has
+        none of the boxes read on the page (a chat's, whose server is down) is."""
+        async with self._lock:
+            return await self._every_word(await self.page(), max_chars)
+
+    async def _every_word(self, page: Page, max_chars: int) -> str:
+        parts = []
+        for frame in page.frames:
+            if frame is not page.main_frame and (_MEDIA_FRAME.match(frame.url) or _CAPTCHA_FRAME.match(frame.url)):
+                continue
+            for tries_left in (2, 1, 0):  # (a frame loading again as it's read has its words a moment later)
+                try:
+                    parts.append(str(await _bounded(frame.evaluate(ALL_WORDS_JS)) or ""))
+                    break
+                except _Hung:
+                    if frame is page.main_frame or any(
+                            i.startswith(self._frame_prefix(frame, page)) for i in self._fields):
+                        raise
+                    break
+                except PlaywrightError:
+                    if frame.is_detached():
+                        break
+                    if not tries_left:
+                        raise
+                    await asyncio.sleep(0.2)
+        return "\n\n".join(p for p in parts if p)[:max_chars]
+
+    async def still_there(self, ids: Collection[str]) -> set[str]:
+        """Which of these boxes are still in the page, drawn or folded away: what they hold goes with the form."""
+        async with self._lock:
+            page, found = await self.page(), set[str]()
+            for frame in page.frames if ids else ():
+                with contextlib.suppress(PlaywrightError, _Hung):
+                    found |= set(await _bounded(frame.evaluate(STILL_THERE_JS, sorted(ids))))
+            return found
+
+    async def steps_bar(self) -> list[tuple[str, str]]:
+        """The steps of the site's progress bar, in order, each with its name and "completed", "current" or "" (still to
+        come), as Workday's says them ("completed step 1 of 6", "My Information"). [] where the page has none that
+        says so."""
+        async with self._lock:
+            page = await self.page()
+            found = await _bounded(page.evaluate(STEPS_BAR_JS))
+        return [(str(name), str(state)) for name, state in found or []]
+
     async def own_frame_text(self, element_id: str, max_chars: int = 8000) -> str | None:
         """The visible words of the frame that holds this element alone (the page itself for one in no frame): a
         framed gate's own agreement, never the careers page around it (pipeline._terms_gate). None where it can't be
@@ -1346,6 +1400,27 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
     def marked(self, tab: Any) -> bool:
         """Is the person's hand being listened for in this tab (a DevTools session held for it)?"""
         return tab in self._touch_marks
+
+    async def acted(self, tab: Page) -> bool | None:
+        """Has the person pressed or typed anything at all in the tab since mark_touches? None where the page that was
+        listened to is gone (it went on to another page, or was loaded again)."""
+        async with self._lock:
+            mark = self._touch_marks.get(tab)
+            if mark is None:
+                return None
+            session, main, worlds = mark
+            heard: bool | None = None
+            for fid, context in worlds.items():
+                said = None
+                with contextlib.suppress(Exception):
+                    got = await _bounded(session.send("Runtime.evaluate", {
+                        "expression": ACTED_JS, "contextId": context, "returnByValue": True}), TOUCH_WAIT)
+                    said = None if got.get("exceptionDetails") else (got.get("result") or {}).get("value")
+                if said is True:
+                    return True
+                if fid == main and said is False:
+                    heard = False
+            return heard
 
     async def touched(self, tab: Page) -> set[str] | None:
         """The ids of the boxes the person changed by hand since mark_touches (as peek's fields have them), or None
@@ -2227,6 +2302,15 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             return [a for a in data["actions"] if a.get("is_submit") and not a.get("disabled") and not a.get("aside")
                     and not a.get("covered")]
 
+    async def behind_something(self, element_id: str) -> bool:
+        """Would a press on an element land on something over it instead (a window of the site's)? True if it's gone."""
+        async with self._lock:
+            page = await self.page()
+            try:
+                return await _bounded(_covered(self._locator(page, element_id)))
+            except (PlaywrightError, _Hung, KeyError, ValueError):
+                return True
+
     async def words_around(self, element_id: str) -> str | None:
         """The words of the smallest block around an element that also holds a text box (a code
         step's Submit: the step's own words, not the page's behind its pop-up), or None once it's gone."""
@@ -2239,6 +2323,15 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     " return (n.innerText || '').slice(0, 3000); } return ''; }", timeout=3000)
             except (PlaywrightError, PlaywrightTimeout):
                 return None
+
+    async def dialog_words(self, element_id: str) -> str:
+        """The words of the dialog a button stands in ("" for none)."""
+        async with self._lock:
+            with contextlib.suppress(PlaywrightError, PlaywrightTimeout):
+                return str(await self._locator(await self.page(), element_id).evaluate(
+                    "el => el.closest('[role=\"dialog\"], [role=\"alertdialog\"], dialog[open], [aria-modal=\"true\"]')"
+                    "?.innerText || ''", timeout=3000))[:EVERY_WORD]
+            return ""
 
     async def words_before(self, element_id: str) -> str | None:
         """The words just before a box: the nearest text before it, its own label's aside, within the blocks around
@@ -2293,7 +2386,17 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             except (PlaywrightError, PlaywrightTimeout):
                 return None
 
-    async def press_submit(self, action_id: str) -> dict[str, Any]:
+    async def read_again(self) -> dict[str, Any]:
+        """The page as it is this moment, read once (inspect waits for a form that's still being drawn)."""
+        async with self._lock:
+            page = await self.page()
+            return {"url": page.url, "title": await _page_title(page), **await self._extract(page)}
+
+    async def press_submit(self, action_id: str, sure: Callable[[dict[str, Any], str | None], str] | None = None
+                           ) -> dict[str, Any]:
+        """Press the final Submit, and wait for what the site says of it. `sure` (the desk sending by itself): asked
+        right before the click, of the page and its words as read then (None: they couldn't be), why it isn't to be
+        pressed after all ("" to press it)."""
         if config.Profile.load().settings.dry_run:  # second lock on the door, after submit_application's
             raise SubmitBlocked("Dry run: submitting is disabled")
         async with self._lock:
@@ -2310,6 +2413,18 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 # an id from before the page (or the tab) changed now names something else
                 raise SubmitBlocked(f"{info.get('label')!r} isn't a submit button; look at the page again")
             before = await self._page_text(page)
+            if sure is not None:
+                try:  # (may it be pressed at all, before it's asked: a click would wait for what's over it to go)
+                    await button.click(trial=True, timeout=8000)
+                except (PlaywrightError, PlaywrightTimeout):
+                    raise SubmitBlocked("Something on the page is over its Submit button, so the desk didn't press "
+                                        "it") from None
+                words = None
+                with contextlib.suppress(PlaywrightError, _Hung):
+                    words = await self._every_word(page, EVERY_WORD)
+                if why := sure(await self._extract(page), words):
+                    raise SubmitBlocked(why)
+            pressed_in = page
             self._follow_until = time.monotonic() + POPUP_FOLLOW  # a confirmation in a new tab
             await button.click(timeout=8000)
             try:
@@ -2326,6 +2441,13 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 text = await self._page_text(page)
                 data = await self._extract(page)
                 new = confirmations(text) - confirmations(before)
+                if not new and page is not pressed_in and not pressed_in.is_closed():
+                    # (a tab the site opened meanwhile, a survey's or an advert's: the one pressed in may say it went)
+                    said = await self._page_text(pressed_in)
+                    if confirmations(said) - confirmations(before):
+                        page, text, data = pressed_in, said, await self._extract(pressed_in)
+                        self.use_tab(pressed_in)
+                        new = confirmations(said) - confirmations(before)
                 sent_back = any(_FORM_ERROR.search(e or "") for e in data["errors"])
                 if new or sent_back or waited >= CONFIRM_WAIT:
                     break

@@ -152,7 +152,11 @@
     "company": "Example Ready",
     "status": "ready",
     "need": "",
-    "reason": "Filled and waiting on the review page.",
+    "reason": "Filled and waiting on the review page. 2 things on it are for you to look at first.",
+    "look_at": [
+     "on \u201cMy Information\u201d, \u201cDesired pay\u201d showed \u201c25\u201d, which isn't from your profile or an answer you gave the desk",
+     "it asks for a resume, and none went in"
+    ],
     "code": "",
     "blocking": false,
     "paused_at": 0.0,

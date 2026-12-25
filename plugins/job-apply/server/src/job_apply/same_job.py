@@ -6,6 +6,7 @@ place, a store's number) or when (the hours, which are kept apart); and two open
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, tzinfo
@@ -52,6 +53,7 @@ def _says_where_or_when(part: str, place: set[str]) -> bool:
     return bool(comma and _words(town) and " ".join(_words(state)) in _STATES)
 
 
+@functools.lru_cache(maxsize=8192)
 def title_key(title: str, employment_type: str = "", location: str = "") -> tuple[str, str]:
     """(base, schedule). base: the title's words, without the parts that only say where the opening is or when (its
     own place as `location` gives it, a town with its state, a store's or requisition's number, the hours alone), so

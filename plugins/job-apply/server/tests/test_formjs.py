@@ -1699,3 +1699,75 @@ def test_a_file_hint_or_another_sections_file_doesnt_fill_the_resume_box(srv, tm
                                    '<button type="button" aria-haspopup="true" aria-labelledby="h">Select</button>'
                                    '<h3>Cover letter</h3><ul><li>Letter.pdf</li></ul>')
     assert resumes(got) == [("file", "Resume*", "", True)], got
+
+
+def picks(name, kind="radio", said=("Yes", "No")):
+    """Choices in a table of their own."""
+    return "<div><table>" + "".join(
+        f'<tr><td><input type="{kind}" name="{name}" id="{name}{i}"></td><td>{words}</td></tr>'
+        for i, words in enumerate(said)) + "</table></div>"
+
+
+def test_choices_nothing_names_are_asked_by_all_the_words_before_them(srv, tmp_path):
+    """ApplicantStack's questions (SCREEN SPE USA's, live, Dec 24 2026): each in a cell, its Yes and No in a table of
+    their own in the next one. Ten of them, each starred, were read with no name and not as required. And a Lever
+    card's, whose own block is a level further off."""
+    long = "Are you able to pass a drug screening? " + "Everyone offered a job is asked to take one before it. " * 6
+    lever = ('<li><div><div class="application-label"><div class="text">Are you at least 18?<span>\u2731</span>'
+             '</div></div>'
+             '<div class="application-field"><ul><li><label><input type="radio" name="z"><span>Yes</span></label></li>'
+             '<li><label><input type="radio" name="z"><span>No</span></label></li></ul></div></div></li>')
+    got = fields_of(srv, tmp_path, (
+        f'<table><tr><td><font color="red">*</font> Can you climb a ladder?:</td><td>{picks("a")}</td></tr></table>'
+        f'<table><tr><td>2.</td><td>* {long}</td><td>{picks("b")}</td></tr></table>'
+        f'<table><tr><td>Which shifts?</td><td>{picks("c", "checkbox")}</td></tr></table>'
+        f'<div>Race: *{picks("d")}</div><ul>{lever}</ul>'
+        # (all of it, never a piece: the word that turns it round, and whose question it is)
+        f'<table><tr><td>Are you <u>not</u> allowed to work here?</td><td>{picks("e")}</td></tr></table>'
+        f'<div><p>About your spouse</p>Is this person allowed to work here?<div><div>{picks("f")}</div></div></div>'))
+    assert [(f["label"][:44], f["required"]) for f in got] == [
+        ("* Can you climb a ladder?:", True), ("* Are you able to pass a drug screening? Eve", True),
+        ("Which shifts?", False), ("Race: *", True), ("Are you at least 18? \u2731", True),
+        ("Are you not allowed to work here?", False), ("About your spouse Is this person allowed to ", False)], got
+    assert len(got[1]["label"]) < 300 and got[1]["around"].count("Everyone offered") == 6, got[1]
+
+
+@pytest.mark.parametrize("page", [
+    # (another question's words: a box of its own in the same block)
+    f'<table><tr><td>Your name <input id="n"></td><td>{picks("a")}</td></tr></table>',
+    f'<table><tr><td>About you</td><td><input id="n" aria-label="Middle name">{picks("a")}</td></tr></table>',
+    f'<table><tr><td>{"Our policy is long and says a great deal. " * 60}</td><td>{picks("a")}</td></tr></table>',
+    f'<form><p>Welcome to our careers page.</p><div><div><div><div>{picks("a")}</div></div></div></div></form>',
+    f'<table><tr><td><div>Yes No</div></td><td>{picks("a", said=("", ""))}</td></tr></table>',
+    # (a lone choice agrees to something: what stands before it is the person's to read)
+    f'<table><tr><td>* I waive a jury trial.</td><td>{picks("a", said=("I agree",))}</td></tr></table>',
+])
+def test_choices_the_words_before_dont_ask_about_stay_unnamed(srv, tmp_path, page):
+    got = [f for f in fields_of(srv, tmp_path, page) if f["kind"] == "radio_group"]
+    assert [f["label"] for f in got] == [""], got
+
+
+def test_lone_radios_of_one_question_are_one_question(srv, tmp_path):
+    """TEKsystems' own form (live, Dec 25 2026): radios with no name, each three elements deep, under a heading that
+    asks. Each choice was read as a question of its own, with no name."""
+    def asks(n, words, said):
+        return f'<div><h1>{words}<span>*</span></h1><div>' + "".join(
+            f'<div><x-radio><span><input type="radio" role="radio" id="{n}{i}"><label for="{n}{i}">{one}</label></span>'
+            f'</x-radio></div>' for i, one in enumerate(said)) + "</div></div>"
+    got = fields_of(srv, tmp_path, asks("a", "How many years?", ("None", "1-3 years", "4 or more"))
+                    + asks("b", "Can you give two references?", ("Yes", "No")))
+    assert [(f["label"], f["options"], f["required"]) for f in got] == [
+        ("How many years?*", ["None", "1-3 years", "4 or more"], True),
+        ("Can you give two references?*", ["Yes", "No"], True)], got
+
+
+def test_a_choice_with_a_box_of_its_own_at_the_end_of_the_list_is_still_named(srv, tmp_path):
+    """Lever's Pronouns (Allegiant's, live): its list ends in "Custom" and the box that opens. With no name read, no
+    application there would ever go by itself."""
+    ticks = "".join(f'<div><li><label><input type="checkbox" name="pro" value="{w}"><span>{w}</span></label></li></div>'
+                    for w in ("He/him", "She/her", "They/them"))
+    got = fields_of(srv, tmp_path, (
+        f'<ul><li><div>Pronouns</div><div><ul>{ticks}<li><label><input type="checkbox" id="own"><span>Custom</span>'
+        '</label><input type="text" id="typed" placeholder="Type your own"></li></ul></div></li></ul>'))
+    group = next(f for f in got if f["kind"] == "checkbox_group")
+    assert (group["label"], group["required"]) == ("Pronouns", False), got

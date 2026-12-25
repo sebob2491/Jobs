@@ -173,6 +173,12 @@ class IndeedBoard:
     request: IndeedRequest | None = None
     items: list[dict[str, Any]] = field(default_factory=list)
     at: float | None = None  # when the last results were listed
+    changes: int = 0  # raised each time the listed results change (the desk keeps its rows by it)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "items" and (value or getattr(self, "items", None)):  # (cleared when empty already: no change)
+            super().__setattr__("changes", self.changes + 1)
+        super().__setattr__(name, value)
 
     def ask(self, titles: list[str], place: str, now: float | None = None) -> IndeedRequest | None:
         """A new request (Find jobs ran): the one before it is replaced. The results already listed stay until the new

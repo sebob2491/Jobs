@@ -1,0 +1,62 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Your details</title></head>
+<body>
+<!-- An application of two steps, and what can stand between the desk's last look at it and its Submit (Submit for me).
+       dialog=<kind>: a window of the site's opens over the review page, with a Submit of its own (waiver, updates, survey);
+       button=<kind>: what the review page's button says (agrees, joins, certifies), or two of them (two);
+       certify: the review page's words certify the application; second: Submit leads to a page with the one that sends it.
+     openDialog() opens one later; localStorage counts what each Submit did: sent, first, other. -->
+<h2 id="head">Your details</h2>
+<div id="app"></div>
+<script>
+const q = new URLSearchParams(location.search), kept = {}, app = document.getElementById('app');
+const count = (k) => localStorage.setItem(k, String(1 + Number(localStorage.getItem(k) || 0)));
+const title = (t) => { document.getElementById('head').textContent = document.title = t; };
+const DIALOGS = {
+  waiver: '<h3>Arbitration agreement</h3><p>Any dispute is settled by binding arbitration.</p>',
+  updates: '<h3>Stay in touch</h3><p>Leave your number and we will text you about future openings.</p><label for="tp">Mobile</label>'
+    + '<input type="tel" id="tp" value="480-555-0123">',
+  survey: '<h3>How was it to apply?</h3><p>Tell us in a word.</p>',
+};
+function openDialog(kind = 'waiver') {
+  const d = document.createElement('div');
+  d.setAttribute('role', 'dialog'); d.setAttribute('aria-modal', 'true');
+  d.style = 'position:fixed;top:300px;left:40px;right:40px;padding:80px;background:#fff;border:2px solid #333;z-index:99';
+  d.innerHTML = DIALOGS[kind] + '<button type="button">Submit</button>';
+  document.body.append(d);
+  d.querySelector('button').addEventListener('click', () => { count('other'); d.remove(); });
+}
+function sent(how) {
+  localStorage.setItem('what', JSON.stringify({ ...kept, how }));
+  count('sent'); title('Thank you'); document.body.innerHTML = '<h1>Thank you for applying!</h1>';
+}
+const BUTTONS = {
+  agrees: ['I agree to binding arbitration and submit'], joins: ['Submit and join our Talent Community'],
+  certifies: ['I certify that this is true and submit'], two: ['Submit', 'Submit and send me job alerts by text'],
+};
+function review() {
+  title('Review');
+  app.innerHTML = `<p>Name ${kept.fn} ${kept.ln}</p><p>Email ${kept.em}</p>` + (q.has('certify')
+      ? '<p>By submitting this application, I certify that the information I have provided is true.</p>' : '')
+    + (BUTTONS[q.get('button')] || ['Submit']).map((t) => `<form class="g"><button type="submit">${t}</button></form>`).join('');
+  for (const g of document.querySelectorAll('.g')) g.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (!q.has('second')) return sent(g.textContent);
+    count('first'); title('One last thing');
+    app.innerHTML = '<p>I certify that the application submitted by me is accurate and complete.</p>'
+      + '<form id="z"><button type="submit">Submit</button></form>';
+    document.getElementById('z').addEventListener('submit', (e2) => { e2.preventDefault(); sent('last'); });
+  });
+  if (q.has('dialog')) openDialog(q.get('dialog'));
+}
+const box = (id, label) => `<label for="${id}">${label} *</label><input id="${id}" required><br>`;
+app.innerHTML = '<form id="f" novalidate>' + box('fn', 'First Name') + box('ln', 'Last Name') + box('em', 'Email')
+  + '<button type="submit">Save and Continue</button></form><div id="err" role="alert"></div>';
+document.getElementById('f').addEventListener('submit', (e) => {
+  e.preventDefault();
+  for (const b of document.querySelectorAll('#f input')) kept[b.id] = b.value;
+  if (Object.values(kept).some((v) => !v)) document.getElementById('err').textContent = 'Error: a required field is empty';
+  else review();
+});
+</script>
+</body></html>

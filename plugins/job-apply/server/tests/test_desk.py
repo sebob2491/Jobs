@@ -389,6 +389,50 @@ def test_a_job_the_desk_tries_again_after_the_sites_error_alerts_no_one_until_it
                       "body": f"Field Service Engineer: {LAST_WORDS}"}], shown
 
 
+def test_the_desktop_notice_of_a_ready_job_says_there_are_things_to_look_at(srv):
+    """The second review of the sending check: with Submit for me on, the notice is the one message that says why the
+    job wasn't sent; it said "ready to submit", its words cut before the sentence that tells."""
+    from job_apply.pipeline import READY_CHECKED, Run
+
+    desk = Desk(srv)
+    desk.applier.start = lambda: None
+    desk.search.update(status="done", at=time.time())
+    jobs = [srv.add_job(url=f"https://example.com/job/{n}", title="Technician", company=f"Example {n}")["job"]
+            for n in range(3)]
+    fake = """
+      window.__shown = [];
+      class FakeNotification {
+        constructor(title, opts) { window.__shown.push(title); }
+        close() {}
+      }
+      FakeNotification.permission = "granted";
+      FakeNotification.requestPermission = async () => "granted";
+      window.Notification = FakeNotification;
+    """
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await page.add_init_script(fake)
+                await open_desk(page, desk, "settings/phone")
+                await page.wait_for_selector("#alerts:text('Alerts on')")
+                for n, job in enumerate(jobs):
+                    desk.applier.runs[job["id"]] = Run(
+                        job["id"], "Technician", job["company"], status="ready", look_at=["your name isn't on it"] * n,
+                        reason=f"Filled and waiting on the review page. {READY_CHECKED}")
+                await page.wait_for_function("window.__shown.length > 2", timeout=10000)
+                shown = await page.evaluate("window.__shown")
+                await browser.close()
+                return shown
+        finally:
+            await desk.stop()
+
+    assert sorted(run(go())) == ["Example 0 ready to submit", "Example 1 has 1 thing to look at before you submit",
+                                 "Example 2 has 2 things to look at before you submit"]
+
+
 LAST_WORDS = ("Example Fab's site has refused 3 tries since 2:10 PM. It may be turning away the desk's browser. "
               "Apply on their site in your own browser, or skip this job.")
 
@@ -2464,7 +2508,7 @@ def test_a_state_asked_before_a_chip_is_pressed_never_puts_the_old_chips_back(sr
                 await open_desk(page, desk, "openings")
                 await page.wait_for_selector("text=Hybrid Technician")
                 # a state asked, then the chip pressed while it's on its way
-                async with page.expect_request("**/api/state") as asked:
+                async with page.expect_request("**/api/state*") as asked:
                     pass
                 await asked.value
                 await open_filter(page, "workplace")
@@ -3864,12 +3908,12 @@ def test_the_applications_ready_for_the_persons_submit_are_reviewed_in_one_round
     jobs = [srv.add_job(url=f"https://example.com/job/{i}", title="Technician", company=c)["job"]
             for i, c in enumerate(["Example Fab", "Example Litho"])]
     first = Run(jobs[0]["id"], "Technician", "Example Fab", status="ready",
-                reason="Filled and waiting on the review page.")
+                reason="Filled and waiting on the review page.", look_at=["it asks for a resume, and none went in"])
     second = Run(jobs[1]["id"], "Technician", "Example Litho", status="needs_you", need="your_submit",
                  reason="Its send button reads Apply.")
     first.paused_at, second.paused_at = 1000.0, 1001.0
     desk.applier.runs.update({jobs[0]["id"]: first, jobs[1]["id"]: second})
-    shown, sent, said = [], [], []
+    shown, sent, said, asked = [], [], [], []
 
     async def focus(job_id):
         shown.append(job_id)
@@ -3884,11 +3928,16 @@ def test_the_applications_ready_for_the_persons_submit_are_reviewed_in_one_round
     desk.applier.submit_now = submit_now
     desk.applier.mark_applied = lambda job_id: (said.append(job_id), setattr(second, "status", "submitted"))
 
+    async def on_dialog(d):  # (No first, then OK)
+        asked.append(d.message)
+        await (d.accept() if len(asked) > 1 else d.dismiss())
+
     async def go():
         await desk.start(port=0, open_browser=False)
         try:
             async with person_browser() as browser:
                 page = await browser.new_page()
+                page.on("dialog", on_dialog)
                 await page.goto(desk.url)
                 await page.wait_for_selector("#waits [data-act=start-all]")
                 assert "2 to submit wait for you." in await page.inner_text("#waits")
@@ -3900,10 +3949,22 @@ def test_the_applications_ready_for_the_persons_submit_are_reviewed_in_one_round
                         break
                     await page.wait_for_timeout(100)
                 assert shown == [jobs[0]["id"]], shown
+                # (what there is to look at on it is by its Submit this one, before the person presses that)
+                looks = "Look at this before you submit: It asks for a resume, and none went in. Next Stop"
+                assert looks in " ".join((await page.inner_text("#waits")).split())
+                # (and said with the button the keyboard is on, which names neither the job nor the list)
+                described = await page.evaluate("""() => document.activeElement.getAttribute('aria-describedby')
+                  .split(' ').map((id) => (document.getElementById(id) || {}).innerText || '').join(' ')""")
+                assert "Reviewing Technician (Example Fab)" in described and "none went in" in described, described
                 await page.wait_for_function("() => reviewArmed()")  # (a press meant for this line)
+                # (asked first, with how many things there are, as the card's own Submit asks: No sends nothing)
+                await page.click("#waits [data-act=review-submit]")
+                await page.wait_for_timeout(300)
+                assert (asked, sent) == (["There is 1 thing to look at on this application. Submit it now anyway?"], [])
                 await page.click("#waits [data-act=review-submit]")
                 # (its own "I submitted it", the site's last button pressed: the round is on the second)
                 await page.wait_for_selector("#waits :text('Reviewing Technician (Example Litho)')")
+                assert "before you submit" not in await page.inner_text("#waits")  # (nothing on this one)
                 # (the desk's focus is awaited after the words show: the review of Oct 15, under load)
                 for _ in range(40):
                     if len(shown) >= 2:
@@ -4567,8 +4628,8 @@ def test_after_a_restart_the_jobs_never_begun_are_queued_again_paused_and_the_be
                                     "its review page (nothing is sent), or Skip job."), r.reason
             assert after.state()["restored"] == (
                 "2 jobs from before the desk restarted are back in the queue, paused. Press Carry on with the queue. 2 "
-                "of them go in by Submit for me once they're filled; turn Submit for me off "
-                "first if you'd rather check each.")
+                "of them go in by Submit for me once they're filled, if nothing on them needs a look from you; turn "
+                "Submit for me off first if you'd rather check each.")
             assert d not in q.runs and e not in q.runs
             async with person_browser() as browser:
                 page = await browser.new_page()
@@ -4669,7 +4730,8 @@ def test_submit_for_me_goes_on_after_a_restart_only_while_it_is_still_on(srv):
         assert again.applier.runs[with_it].submit and not again.applier.runs[without].submit
         assert again.state()["restored"] == (
             "2 jobs from before the desk restarted are back in the queue, paused. Press Carry on with the queue. 1 of "
-            "them goes in by Submit for me once it's filled; turn Submit for me off first if you'd rather check each.")
+            "them goes in by Submit for me once it's filled, if nothing on it needs a look from you; turn Submit for "
+            "me off first if you'd rather check each.")
         again.applier.auto_submit = False  # turned off, then another restart
         again._save_settings()
         await again.applier.stop()
@@ -5271,6 +5333,48 @@ def test_the_desk_page_shows_each_log_lines_time_and_this_week(srv, job_apply_ho
     assert "Filled up to their review page: 1 job. Sent by the desk: 0 jobs." in week and "Example Fab" in week, week
     assert "Time with the desk (waits included; jobs at once overlap)" in week, week
     assert "at its review page (3.5 min)" in week and "a job took 3.5 minutes" in week, week
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_a_press_before_the_desks_first_answer_is_done_once_it_comes(srv, changed):
+    """The page's buttons show before the desk's first answer (a busy computer), and a press on one was dropped without
+    a word. The last one is held and done once the page is drawn, never on a button that says something else by then."""
+    desk = Desk(srv)
+    desk.applier.start = lambda: None
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                come = asyncio.Event()
+
+                async def held(route):
+                    await come.wait()
+                    await route.continue_()
+
+                await page.route("**/api/state*", held)
+                await page.goto(desk.url)
+                await page.click("#week-btn")
+                before = await page.evaluate("() => [state === null, $('week').open]")
+                if changed:
+                    await page.evaluate("() => { $('week-btn').textContent = 'Something else'; }")
+                come.set()
+                await page.wait_for_function("() => state !== null")
+                if not changed:
+                    await page.wait_for_function("() => $('week').open")
+                await page.wait_for_timeout(500)
+                after = await page.evaluate("() => $('week').open")
+                await page.evaluate("() => $('week').close()")
+                await page.evaluate("() => refresh()")  # (once, not at each refresh)
+                await page.wait_for_timeout(500)
+                again = await page.evaluate("() => $('week').open")
+                await browser.close()
+                return before, after, again
+        finally:
+            await desk.stop()
+
+    assert run(go()) == ([True, False], not changed, False)
 
 
 def test_this_week_says_untouched_sends_the_persons_time_and_bot_checks(srv, job_apply_home):

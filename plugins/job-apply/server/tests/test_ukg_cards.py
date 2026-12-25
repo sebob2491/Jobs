@@ -138,8 +138,26 @@ def test_a_card_the_desk_cant_end_is_left_as_it_was_and_said_so_and_never_sent_b
     assert ("cancel" in pressed) == (query != "?noeditor" and query != "?keeps"), pressed
     assert any(line.startswith(COULDNT) for line in r.log) and DONE not in r.log, r.log
     assert "a job you still hold may show an end date" in r.reason, r.reason
+    assert r.look_at and r.reason.count("Submit for me left it for you") == 1, (r.reason, r.look_at)
     assert not any(value in line for line in r.log if "end date" in line
                    for value in (str(TODAY.year), "Intel")), r.log
+
+
+@browser
+def test_an_end_date_still_shown_holds_it_where_the_look_over_it_has_nothing_to_say(srv, job_apply_home, monkeypatch):
+    """The desk's look over an application reads the review page's words, which may not show the job's dates: the card
+    that still shows an end holds it by itself, and the card says so, once."""
+    from job_apply.pipeline import Applier
+
+    async def nothing(self, run, data):
+        return []
+
+    monkeypatch.setattr(Applier, "_to_look_at", nothing)
+    r, pressed, _, _ = walk(srv, job_apply_home, "?refuse", submit=True)
+    assert (r.status, r.need, r.look_at) == ("ready", "", []), (r.status, r.reason, r.log)
+    assert "submit" not in pressed, pressed
+    assert "a job you still hold may show an end date" in r.reason, r.reason
+    assert r.reason.count("Submit for me left it for you") == 1, r.reason
 
 
 @browser

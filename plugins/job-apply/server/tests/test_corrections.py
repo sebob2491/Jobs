@@ -745,11 +745,13 @@ def test_carry_on_through_the_desk_looks_for_fixes_before_the_job_goes_on(srv, j
 @pytest.mark.parametrize("how", ["hangs", "raises"])
 def test_carry_on_never_waits_on_the_look_nor_fails_with_it(srv, job_apply_home, tmp_path, monkeypatch, how):
     """A tab whose look hangs (another job or Claude's tools holding the browser, a page that never answers) or fails:
-    Carry on resumes the job within CORRECTIONS_WAIT, with no offer."""
+    Carry on resumes the job within CORRECTIONS_WAIT, with no offer: one look, though it's looked at for two things."""
+    looks = []
     desk, r = _route_stop(srv, tmp_path)
     run(type_in(r.page, "#v", "6"))
 
     async def peek(*args, **kw):
+        looks.append(how)
         if how == "hangs":
             await asyncio.sleep(3600)
         raise RuntimeError("the tab went away")
@@ -759,7 +761,7 @@ def test_carry_on_never_waits_on_the_look_nor_fails_with_it(srv, job_apply_home,
     [(status, _)] = _calls(desk, [("POST", f"/api/job/{r.job_id}/resume", None)])
     took = time.monotonic() - began
     assert status == 200 and r.status == "queued" and r.remember_offers == []
-    assert took < CORRECTIONS_WAIT + 3, took
+    assert took < CORRECTIONS_WAIT + 3 and (how == "raises" or looks == ["hangs"]), (took, looks)
 
 
 def test_keeping_the_boxes_at_a_stop_never_waits_on_a_tab_that_hangs(srv, job_apply_home, tmp_path, monkeypatch):

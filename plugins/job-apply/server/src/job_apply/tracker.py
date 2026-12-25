@@ -296,6 +296,7 @@ def standing(job: dict[str, Any], heard: dict[str, Any] | None, follow_up_days: 
             "emails": heard["emails"] if heard else 0, "follow_up_due": due, "group": group}
 
 
+@functools.lru_cache(maxsize=8192)
 def normalize_url(url: str) -> str:
     """One address per posting, so the same one isn't saved twice (and applied to twice):
     tracking params, the host's case, Workday's language segment ("/en-US/") and
@@ -822,6 +823,12 @@ class Tracker:
                                      "WHERE aliases.url = ?", (url,)).fetchone())
 
     @_locked
+    def stamp(self) -> tuple[int, int]:
+        """Changes whenever the jobs may have: by a write on this connection (total_changes), or by another's commit
+        (data_version). What the desk keeps its openings' rows by."""
+        return self.conn.total_changes, self.conn.execute("PRAGMA data_version").fetchone()[0]
+
+    @_locked
     def close(self) -> None:
         self.conn.close()
 
@@ -1046,6 +1053,31 @@ class Tracker:
         return [dict(r) for r in self.conn.execute(
             "SELECT id, url, company, title, location, employment_type, status, applied_at FROM jobs "
             f"WHERE status IN ({marks}) AND applied_at != ''", SENT_STATUSES)]
+
+    @_locked
+    def sent_unheard(self) -> list[dict[str, Any]]:
+        """The jobs applied to, or filled and waiting for their Submit, with no email about the application logged for
+        them (one of another kind, a job alert's say, tells nothing), oldest first and without their folders: what
+        never_reached.py looks through."""
+        return [dict(r) for r in self.conn.execute(
+            "SELECT id, url, title, company, status, applied_at FROM jobs "
+            "WHERE status IN ('applied', 'ready_to_submit') "
+            "AND id NOT IN (SELECT job_id FROM emails WHERE category != 'other') ORDER BY id")]
+
+    @_locked
+    def last_event(self) -> int:
+        """The number of the last thing noted on any job: it goes up with each."""
+        return int(self.conn.execute("SELECT COALESCE(MAX(id), 0) FROM events").fetchone()[0])
+
+    @_locked
+    def put_back(self, job_id: int, note: str) -> None:
+        """A job taken for sent that never was (never_reached.py): saved again, with no day it went in, and `note`."""
+        now = _now()
+        self.conn.execute("UPDATE jobs SET status = 'saved', applied_at = '', updated_at = ? WHERE id = ?",
+                          (now, job_id))
+        self.conn.execute("INSERT INTO events (job_id, at, status, note) VALUES (?, ?, 'saved', ?)",
+                          (job_id, now, note))
+        self.conn.commit()
 
     @_locked
     def list(self, status: str | None = None, company: str | None = None, limit: int = 100) -> list[dict[str, Any]]:

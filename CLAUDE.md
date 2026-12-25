@@ -16,10 +16,15 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `pipeline.py`: the Job Desk's application driver, with its accounts, mail and filling parts in `pipeline_accounts.py`,
     `pipeline_mail.py` and `pipeline_filling.py` (mixins that read pipeline's names as `pipeline.X`);
   - `desk.py` and `static/desk.html`: the Job Desk page;
+  - `desk_open.py`: what `job-apply-desk` runs: a desk already running has its page opened (with config and the
+    window alone imported); otherwise it loads `desk.py` and serves one;
   - `window.py`: the desk's own window: the person's Edge or Chrome started with the page's address and a size and
     nothing else (never the browser the desk fills forms in; `settings.desk_window: tab` opens a tab instead);
   - `autofill.py`: answers from the profile;
   - `never.py`: what the desk never agrees to, ticks or presses for the person (one list, every path);
+  - `review_check.py`: what holds an application back from "Submit for me" (the rules alone, no browser; the live
+    check's values audit reads its review pages with the same ones), and `pipeline_sending.py`: the desk's look over
+    each page and the review page with them;
   - `browser.py` and `formjs.py`: the browser and the form reader; the browser's tabs, menus, dates, uploads and
     blocks are in `browser_tabs.py`, `browser_menus.py`, `browser_dates.py`, `browser_uploads.py`, `browser_blocks.py`;
   - `config.py`: paths, the profile, settings and secrets (and `live_test_identity`);
@@ -43,6 +48,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     with the messages Claude reads in Gmail for the desk's mail requests: `pipeline_mail.MailAsk`, `mail_requests`,
     `give_mail`, and `mailwatch.py`, the `job-apply-wait-mail` watch Claude runs in the background);
   - `tracker.py`: the SQLite tracker;
+  - `never_reached.py`: applications recorded as sent that may never have reached the employer (a press versions before
+    0.4.81 made on a posting's own page: Home's notice, "Apply again" and "It went in");
   - `report.py`: problem reports;
   - `history.py`: the desk's run history (`runs.jsonl`, the This week window);
   - `render.py`: a resume or cover letter as a PDF;
@@ -284,6 +291,22 @@ this file says otherwise, it wins.
 - **Submitting:** the Job Desk submits only when the person pressed Submit or turned on
   "Submit for me". LinkedIn and Indeed applications are always submitted by the person.
   Practice mode (`submit_mode: dry_run`, `JOB_APPLY_NEVER_SUBMIT=1`) never sends anything.
+  "Submit for me" sends only an application the desk looked over, each page as it left it and the last one again right
+  before the press, and found nothing on for the person to look at; any other waits for the person's own Submit, which
+  none of this holds back, with what to look at listed on its card (`review_check.py`, `pipeline_sending.py`; its answers
+  are never in a log, an alert, a report or the run history). What holds one:
+  - a required answer that came neither from the profile nor from the person (the desk's own No to a sign-up, under
+    "Saying No to a sign-up", is the one exception), or one the person has since changed in the profile or taken back;
+    what they changed in the desk's window themselves is theirs;
+  - no name of theirs on it, no resume where it asks for one (if the profile names one), another file than the desk's or
+    theirs, or a job, school, date or degree on its review page that isn't the profile's;
+  - anything it agrees to that the desk never agrees to: a consent ticked on the page, given by applying, or said by the
+    button; and, with `accept_notices` off, a Submit that certifies the answers for them;
+  - a page of it the desk didn't see or couldn't read (a draft opened past its first pages, steps the site went past, one
+    begun before the desk restarted), a dialog over it, or a way into an application still on it.
+  The desk presses only the button it looked over, in the tab it looked at. The person's own Submit on a card never
+  presses a Submit in a window the site opened over the page for something the desk never agrees to (a waiver, a sign-up):
+  the page's own is pressed where the window leaves it free, else the card says the window is theirs to answer first.
 - **Looking on Indeed:** with `settings.indeed_search` (on unless the person turns it off; the page's "Also look on
   Indeed"), when Find jobs runs the desk keeps a request (`indeed.py`: `indeed_requests`, answered with `give_indeed`) of
   the person's job titles (at most 8, none holding an "@", a run of 4 digits or more, or over 60 characters) and their

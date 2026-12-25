@@ -531,7 +531,7 @@ def test_the_tiles_and_this_week_from_fixed_applications_and_a_fixed_clock(srv, 
     paused_seen = run(look(paused))
     assert paused_seen["tiles"] == [["Needs you", "3", "Something to decide, an emailed code, something stuck", True],
                                     ["Working on", "0", "Paused", False],
-                                    ["Ready to submit", "1", "The desk submits these for you", False],
+                                    ["Ready to submit", "1", "Left for you to look at", False],
                                     ["Sent this week", "4", "7 sent in all", False]], paused_seen
 
 

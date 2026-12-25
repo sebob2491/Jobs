@@ -52,7 +52,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import copy
 import email.utils
+import functools
 import html
 import json
 import math
@@ -455,8 +457,16 @@ def employer_lists(shipped: bool = False) -> dict[str, Path]:
 
 
 def _companies_in(path: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """A list file's employers (those with a name) and the whole file, read once until it changes; the caller's own,
+    to change as it likes."""
+    mine = path == own_companies_path()  # (the person edits theirs by hand: looked at by its bytes)
+    return copy.deepcopy(config._read_once("companies", path, lambda: _parse_companies(path, mine), by_bytes=mine))
+
+
+def _parse_companies(path: Path, mine: bool) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    read = yaml.safe_load if mine else config.read_yaml  # (config.read_yaml: not for the person's own)
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = read(path.read_text(encoding="utf-8")) or {}
     except (OSError, yaml.YAMLError) as e:
         raise ValueError(f"{path} can't be read: {str(e).splitlines()[0] if str(e) else type(e).__name__}") from e
     if not isinstance(data, dict):
@@ -836,6 +846,11 @@ _TECH_TRADE_BEFORE = {"hi", "high", "ed", "edu", "fin", "ad", "bio", "health", "
 def title_words(title: str) -> str:
     """A title's words as matched, each way of saying it among them: "HR Business Partner" is
     a human resources job, and "Human Resources Generalist" an HR generalist one; "Equipment Tech" a technician's."""
+    return _words_of(str(title or ""))  # (a str, so it can be kept: a site's API may give anything)
+
+
+@functools.lru_cache(maxsize=8192)
+def _words_of(title: str) -> str:
     text = re.sub(r"\b(\d+)\s*hrs?\b", r"\1 hours", norm(title))  # a nurse's "12 Hr Nights" isn't HR
     if re.search(r"\bhuman resources?\b", text):
         text += " hr"
@@ -844,7 +859,7 @@ def title_words(title: str) -> str:
     words = set(text.split())
     for short, fulls in _TITLE_SHORT.items():
         if short in words and (short != "tech" or any(m.group(1).lower() not in _TECH_TRADE_BEFORE
-                                                       for m in _TECHNICIAN_TECH.finditer(str(title or "")))):
+                                                       for m in _TECHNICIAN_TECH.finditer(title))):
             text += "".join(f" {full}" for full in fulls)
     return text
 
@@ -872,6 +887,11 @@ def title_matches(title: str, query: str) -> bool:
     """Every word of at least one alternative appears in the title: as the start of a word
     ("engineer" ~ "engineering"), or the whole word for one of two letters ("HR" isn't "36 Hrs"). A short way of
     writing a word counts as the word, in the title (title_words) or the search ("engr" finds "Engineer")."""
+    return _matches(str(title or ""), query)
+
+
+@functools.lru_cache(maxsize=8192)
+def _matches(title: str, query: str) -> bool:
     text = f" {title_words(title)} "
 
     def has(t: str) -> bool:

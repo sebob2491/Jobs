@@ -1,0 +1,115 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>My Information</title></head>
+<body>
+<!-- An application at one address: its details, then a review page with a Submit. Each word in the query puts one thing on
+     it that the desk looks for before it sends an application by itself (review_check.py):
+       kept: a required box the site filled from an earlier application; name: another last name there already;
+       texts: a consent to text messages ticked by the site; applying: the review page says submitting agrees to them;
+       degree: the review page shows a degree the profile hasn't; noname: the applicant's name nowhere;
+       noresume: an "Add Resume" the desk finds no box behind; many: nine required boxes the site filled; signup: a list
+       that asks for a sign-up and that the site requires; ask: a required question only the person can answer, and
+       with writes the site writes that answer its own way as it takes it, with swaps it puts another in its place.
+     And posting: not an application at all, a posting with its Apply Now and a "Hear from us" form.
+     What the pages are like (pipeline_sending.py):
+       extra: a step between the two, "Questions", with a required question only the person can answer, and with kept2 one
+       the site filled; same: that step under the first one's title and heading; bar: a progress bar that names each step
+       as done, current or to come (Workday's); numbered: "Step 2 of 3" in each heading; onepage: the details with the
+       Submit on them; late: the review page has the last name in a box that can still be changed.
+     How it's come to:
+       job: a posting first, with Apply Now; jobagrees: its words say applying agrees to text messages; jobalerts: a job
+       alerts box on it says so of itself; draft: a posting with "Continue Application", which opens at Questions;
+       expires: the site goes back to such a posting once the details are filled in;
+       resumes: the site keeps what's filled in, and opens at the step it had reached. -->
+<div id="app"></div>
+<script>
+  const has = (word) => location.search.slice(1).split(/[=&,]/).includes(word);
+  const box = (id, label, extra = '') => `<label for="${id}">${label}</label><input id="${id}" ${extra}><br>`;
+  const app = document.getElementById('app');
+  const earlier = { fn: 'Sam', ln: 'Rivera', em: 'sam.rivera@example.com' };
+  const kept = JSON.parse(has('resumes') && localStorage.getItem('kept') || (has('draft') ? JSON.stringify(earlier) : '{}'));
+  const middle = has('extra') || has('same') || has('draft');
+  const steps = ['My Information', ...(middle ? ['Questions'] : []), 'Review'];
+
+  function shown(step) {
+    const at = steps.indexOf(step), name = has('same') && step === 'Questions' ? steps[0] : step;
+    document.title = name;
+    if (has('resumes')) localStorage.setItem('at', step);
+    const state = (i) => (i < at ? 'Completed' : i === at ? 'Active' : 'Inactive');
+    const bar = has('bar') ? '<ol data-automation-id="progressBar">' + steps.map((s, i) => '<li data-automation-id="progressBar'
+      + `${state(i)}Step"><label>step ${i + 1} of ${steps.length}</label> <label>${s}</label></li>`).join('') + '</ol>'
+      : has('same') ? '' : `<div>current step ${at + 1} of ${steps.length}</div>`;
+    return bar + `<h2>${has('numbered') ? `Step ${at + 1} of ${steps.length}: ` : ''}${name}</h2>`;
+  }
+  function form(step, boxes, next) {
+    app.innerHTML = shown(step) + `<form id="f" novalidate>${boxes}<button type="submit">${next ? 'Save and Continue'
+      : 'Submit'}</button></form><div id="err" role="alert"></div>`;
+    const locker = document.getElementById('locker');
+    if (locker) locker.addEventListener('change', () => {
+      if (locker.value) locker.value = has('swaps') ? 'The south one' : has('writes') ? 'The north one, building 2' : locker.value;
+    });
+    document.getElementById('f').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const all = [...document.querySelectorAll('input')];
+      for (const b of all) kept[b.id] = b.value;
+      if (has('resumes')) localStorage.setItem('kept', JSON.stringify(kept));
+      if (all.some((b) => b.required && !b.value)) {
+        document.getElementById('err').textContent = 'Error: a required field is empty';
+      } else if (next) next(); else sent();
+    });
+  }
+  function details() {
+    form('My Information', (has('noname') ? '' : box('fn', 'First Name *', 'required')
+        + box('ln', 'Last Name *', 'required ' + (has('name') ? 'value="1729"' : '')))
+      + box('em', 'Email *', 'type="email" required') + box('ph', 'Phone Number') + box('city', 'City')
+      + (has('kept') ? box('weld', 'Years of welding *', 'required value="12"') : '')
+      + (has('many') ? [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => box(`kept${n}`, `Kept question ${n} *`, 'required value="12"')).join('') : '')
+      + (has('signup') ? '<label for="news">Would you like to receive emails about future job openings? *</label><select id="news" '
+        + 'required><option value="">Select...</option><option>Yes</option><option>No</option></select><br>' : '')
+      + (has('ask') ? box('locker', 'Which locker room do you want? *', 'required') : '')
+      + (has('texts') ? '<input type="checkbox" id="sms" checked><label for="sms">I agree to receive text messages about '
+        + 'future openings</label><br>' : '')
+      + (has('noresume') ? '<button type="button">Add Resume*</button><br>' : ''),
+      has('onepage') ? null : has('expires') ? () => job(true) : middle ? questions : review);
+  }
+  function questions() {
+    form('Questions', box('locker', 'Which locker room do you want? *', `required value="${kept.locker || ''}"`)
+      + (has('kept2') ? box('forklift', 'Years on a forklift *', 'required value="9"') : ''), review);
+  }
+  function review() {
+    app.innerHTML = shown('Review') + (has('noname') ? '' : `<p>Name ${kept.fn} ${kept.ln}</p>`) + `<p>Email ${kept.em}</p>`
+      + '<p>Education 1 School or University Arizona State University Degree '
+      + (has('degree') ? 'Master of Science' : 'BS Electrical Engineering') + ' From 2016 To 2020</p>'
+      + (has('applying') ? '<p>By submitting, you agree to be contacted by text message about this and other roles.</p>' : '')
+      + `<form id="final">${has('late') ? box('ln', 'Last Name *', `required value="${kept.ln}"`) : ''}`
+      + '<button type="submit">Submit</button></form>';
+    document.getElementById('final').addEventListener('submit', (e) => { e.preventDefault(); sent(); });
+  }
+  function sent(thanks = true) {
+    localStorage.setItem('sent', String(1 + Number(localStorage.getItem('sent') || 0)));
+    if (!thanks) return;
+    document.title = 'Thank you';
+    document.body.innerHTML = '<h1>Thank you for applying!</h1>';
+  }
+  function posting() {
+    document.title = 'Technician';
+    app.innerHTML = '<h1>Technician</h1><p>Keep the line running.</p><a href="?">Apply Now</a>'
+      + '<form id="final"><h2>Hear from us by text</h2>' + box('fn', 'Full name') + box('ph', 'Mobile phone')
+      + '<button type="submit">Submit</button></form>';
+    document.getElementById('final').addEventListener('submit', (e) => { e.preventDefault(); sent(false); });
+  }
+  function job(draft) {
+    document.title = 'Technician';
+    app.innerHTML = '<h1>Technician</h1><p>Keep the line running.</p>'
+      + (has('jobagrees') ? '<p>By applying, you agree to receive text messages about this and other jobs.</p>' : '')
+      + `<button id="go" type="button">${draft ? 'Continue Application' : 'Apply Now'}</button>`
+      + (has('jobalerts') ? '<form><h2>Get job alerts</h2><p>By submitting your email, you agree to receive job alerts by '
+        + 'text message.</p>' + box('alert', 'Email', 'type="email"') + '<button type="submit">Sign up</button></form>' : '');
+    document.getElementById('go').addEventListener('click', draft ? questions : details);
+  }
+  const at = has('resumes') && localStorage.getItem('at');
+  if (has('posting')) posting();
+  else if (at) ({ 'My Information': details, Questions: questions, Review: review })[at]();
+  else if (['job', 'jobagrees', 'jobalerts', 'draft'].some(has)) job(has('draft'));
+  else details();
+</script>
+</body></html>

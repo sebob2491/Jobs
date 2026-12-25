@@ -11,7 +11,7 @@ import json
 import re
 import threading
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -106,6 +106,7 @@ class AccountsMixin:
         def _stop_for_what_is_left(self, run: Run, gaps: str, pending: list[dict[str, Any]],
                                    missing_files: list[dict[str, Any]], gap_code: str = "profile_gap") -> bool: ...
 
+        async def _account_left(self, run: Run, ticked: Collection[str] = ()) -> None: ...
         def mail_login(self) -> tuple[str, str] | None: ...
 
         def _log(self, run: Run, text: str) -> None: ...
@@ -186,6 +187,7 @@ class AccountsMixin:
         run.did("picked", boxes)
         if boxes and not (await srv.fill_form([{"id": f["id"], "value": pipeline._tick(f)} for f in boxes])).get("ok"):
             return False
+        await self._account_left(run, [str(f["id"]) for f in boxes])
         run.did("pressed", button)
         try:
             await srv.browser.click(button["id"], allow_submit=True)  # (the form's own button: it creates the account)
@@ -350,6 +352,7 @@ class AccountsMixin:
                     why = ("it shows a CAPTCHA, which is yours to solve" if pipeline._captcha_on(now) else
                            "it asks security questions too, whose answers are yours to choose")
             if pressable is not None:
+                await self._account_left(run, [str(f["id"]) for f in boxes])
                 run.did("pressed", pressable)
                 try:
                     await srv.browser.click(pressable["id"], allow_submit=True)  # (it creates the account)
@@ -519,6 +522,7 @@ class AccountsMixin:
             if str(box.get("value") or "").strip().lower() != address.strip().lower():
                 run.did("typed", box)
                 await srv.fill_form([{"id": box["id"], "value": address}])
+        await self._account_left(run, [str(f["id"]) for f in (*ticked, *pipeline._other_positions_boxes(data))])
         run.did("pressed", button)
         try:
             # (its agreement's "Submit" sends that agreement only: the application isn't on the page yet)
