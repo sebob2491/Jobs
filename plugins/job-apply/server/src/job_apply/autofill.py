@@ -5088,22 +5088,32 @@ _STREET_LINE = re.compile(r"(?:(?:home|mailing|current|residential|permanent) )?
                           r"(?:address(?: line)? 1(?: street(?: address)?)?|street address(?:(?: line)? 1)?)")
 
 
-# what a street line's help says of what not to put in it ("Don't include your city, state, or ZIP code")
-_LEFT_OUT = re.compile(r"(?:\b(?:do not|don'?t|not|never) (?:include|enter|add|put|type|list|give)\b"
-                       r"|\bwithout\b)[^.;]*")
-# ... and, in what is left of it, what asks for more than the street: the whole address, its other lines or parts, or a
-# second question
-_MORE_THAN_STREET = re.compile(r"\b(?:full|complete|whole|entire) (?:\w+ ){0,2}address\b"
-                               r"|\b(?:city|town|state|county|zip|postal|apartment|apt|suite|unit|line 2|address 2"
-                               r"|how (?:long|many))\b")
+# The parts of an address that aren't its street, and what a street line's help says of leaving them out of it ("Don't
+# include your city, state, or ZIP code"): those parts alone ("without abbreviations, city and state included" asks for
+# them)
+_NOT_STREET = (r"(?:city|town|state|province|county|country|zip|postal|apartment|apt|suite|unit|line 2|address 2)\b"
+               r"(?: (?:codes?|numbers?|names?)\b)?")
+_LEFT_OUT = re.compile(r"(?:\b(?:do not|don'?t|not|never) (?:include|enter|add|put|type|list|give)"
+                       r"|(?<!not )(?<!n't )(?<!dont )(?<!never )\b(?:leave out|omit|exclude)|\bwithout)"
+                       rf"(?:(?:\W+(?:your|the|an?|any|or|and|nor))*\W+{_NOT_STREET})+")
+_STREET_TOLD = re.compile(r"\b(?:house|building|street) (?:or \w+ )?number\b|\bstreet name\b")
+# ... and what, in the rest of it, asks for something else than the street the person lives at now: the whole address,
+# its other parts, another home or somebody else's, or a question
+_MORE_THAN_STREET = re.compile(rf"\b(?:full|complete|whole|entire) (?:\w+ ){{0,2}}address\b|\b{_NOT_STREET}|\?"
+                               r"|\b(?:addresses|how (?:long|many)|previous|former|prior|past|last|lived|employer|"
+                               r"reference|emergency|relative|spouse|parent|school)\b")
 
 
 def _names_street_line(label: str) -> bool:
-    """Do the words before a label's colon name the street line, with nothing after it that asks for more?"""
+    """Do the words before a label's colon name the street line, with help after it that is about the street alone: it
+    speaks of a house or building number or a street name, or says which parts of an address to leave out, and asks for
+    nothing more? Any other help may ask for something else (a home before this one, every address of seven years)."""
     head, colon, help_ = label.partition(":")
     if not colon or _STREET_LINE.fullmatch(norm(clean_label(head))) is None:
         return False
-    return not _MORE_THAN_STREET.search(_LEFT_OUT.sub(" ", help_.lower().replace("\u2019", "'")))
+    said = help_.lower().replace("\u2019", "'")
+    rest = _LEFT_OUT.sub(" ", said)
+    return (rest != said or _STREET_TOLD.search(said) is not None) and not _MORE_THAN_STREET.search(rest)
 
 
 # A file box for a job-matching feature, by its own label: "Upload ... your resume here to get recommended jobs",

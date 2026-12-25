@@ -7858,8 +7858,9 @@ _FIVE_BELOW_STREET = ("Address Line 1 (Street Address): Enter your house or buil
 @pytest.mark.parametrize("label", [
     _FIVE_BELOW_STREET,
     "Street Address: Enter your house number and street name. Do not include a city or a ZIP code here, please.",
-    "Address 1: Type your street, without your city, state or country in this box. It goes in the boxes below."])
-def test_a_box_named_as_a_street_line_before_its_colon_is_the_street_whatever_its_help_says(job_apply_home, label):
+    "Address 1: Type your street, without your city, state or country in this box. It goes in the boxes below.",
+    "Street Address: Building number and street name only", "Address Line 1: Leave out the city and the ZIP code"])
+def test_a_box_named_as_a_street_line_with_help_about_the_street_alone_is_the_street(job_apply_home, label):
     """Five Below's street box (live check, Dec 23) says what not to put in it at length, and the person was asked for
     a street their profile holds."""
     ans = resolve_field({"label": label, "kind": "text"}, prof())
@@ -7882,7 +7883,14 @@ def test_a_box_named_as_a_street_line_before_its_colon_is_the_street_whatever_it
     ("Street Address: and tell us how many years you have lived at this home, please", None),
     ("Street Address: Apartment, suite, unit", None),
     ("Address Line 1: Address Line 2", None),
-    ("Street Address: Your house number and street, then the apartment or suite number", None)])
+    ("Street Address: Your house number and street, then the apartment or suite number", None),
+    # (and words that ask for something else than the street they live at now, or that say nothing of a street)
+    ("Street Address: Previous residence, only if you have lived at your present address for under three years", None),
+    ("Street Address: list all addresses where you have lived in the last seven years", None),
+    ("Street Address: Is this address different from your mailing address? Please explain", None),
+    ("Street Address: Enter it without abbreviations, city and state included", None),
+    ("Street Address: House number and street name of the home you lived in before this one", None),
+    ("Street Address: Don't leave out your city, state or ZIP code, nor your house number", None)])
 def test_the_streets_neighbours_keep_their_own_answers(job_apply_home, label, rule):
     ans = resolve_field({"label": label, "kind": "text"}, prof())
     assert (ans.rule if ans else None) == rule, ans
