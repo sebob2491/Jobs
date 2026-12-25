@@ -158,6 +158,7 @@ class LookedOver:
     bar: set[str] = field(default_factory=set)  # the steps of the site's progress bar looked over, by their names
     just_opened: bool = True  # its next page of the form is the first since it was opened
     opened_at: str = ""  # that page, where the site opened it past pages the desk hasn't seen
+    loading_stayed: bool = False  # a window saying the page was loading outlasted its wait once
     pages: dict[str, LeftPage] = field(default_factory=dict)  # each page of the form as it was left, by its step
     # What the person put in boxes by hand in the desk's browser at a stop, by the box's place, and whether it was heard
     # for sure (their own key or press on that box), or told from the page as the stop left it (Applier.hear); and
@@ -328,7 +329,7 @@ class SendingMixin:
         that's a thing to look at too."""
         over = run.went_in.over
         with contextlib.suppress(Exception):  # (not read again: the window is said, as one that stays is)
-            data = await self._past_loading(data)
+            data = await self._past_loading(over, data)
         fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
         here, step, name = {str(f.get("id")): box_names(f) for f in fields}, "", ""
         try:
@@ -409,14 +410,15 @@ class SendingMixin:
             if page == "application":
                 over.just_opened = False  # (the page itself is said: never also that there were some before the next)
 
-    async def _past_loading(self, data: dict[str, Any]) -> dict[str, Any]:
+    async def _past_loading(self, over: LookedOver, data: dict[str, Any]) -> dict[str, Any]:
         """The page once a window over it that says only that the site is loading has gone (the site may still be
         writing over its boxes: SCREEN's reading of a resume, live), or as it is after pipeline.LOADING_WAIT
-        seconds."""
-        deadline = time.monotonic() + pipeline.LOADING_WAIT
+        seconds. One that stayed that long once on this job isn't waited out again."""
+        deadline = time.monotonic() + (0 if over.loading_stayed else pipeline.LOADING_WAIT)
         while data.get("loading_window") and time.monotonic() < deadline:
             await asyncio.sleep(pipeline.WAIT_STEP)
             data = await self.srv.browser.read_again()
+        over.loading_stayed = over.loading_stayed or bool(data.get("loading_window"))
         return data
 
     async def _account_left(self, run: Run, ticked: Collection[str] = ()) -> None:
@@ -498,7 +500,9 @@ class SendingMixin:
         theirs, told = set[str](), set[str]()
         for f in fields:  # (their own answer on this job's card, whoever filled it in: theirs)
             answer = pipeline._once_answer(run, f, at)
-            if answer is not None and _shows(f, f.get("value"), answer):
+            put_there = mine.get(str(f.get("id")))
+            if answer is not None and _shows(f, f.get("value"), answer) \
+                    or put_there is not None and put_there.own and _shows(f, f.get("value"), put_there.given):
                 theirs.add(str(f.get("id")))
         for f in fields:  # (and what the person put in by hand, in whatever words the site has it since)
             value, sure, of = hand.get(places.get(str(f.get("id")), ""), (None, False, ""))
@@ -506,7 +510,7 @@ class SendingMixin:
                 (theirs if sure else told).add(str(f.get("id")))
         found = {fid: look for fid, look in boxes(data, prof, job, mine=mine, theirs=theirs | set(asked),
                                                   attests=_would_attest)
-                 if look.code not in NOBODYS or fid not in told}
+                 if look.code not in (*NOBODYS, "unagreed") or fid not in told}
         secrets, guarded = pipeline._secret_values(), pipeline._guarded((data,))
         for f in fields:
             fid = str(f.get("id"))

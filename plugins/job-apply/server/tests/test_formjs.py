@@ -1764,3 +1764,17 @@ def test_a_question_that_says_indicate_keeps_its_star_and_a_legends_line_has_non
                                    '<label for="b">* indicates a required field</label><input id="b">'
                                    '<label for="c">An asterisk (*) denotes a mandatory field</label><input id="c">')
     assert [f["required"] for f in got] == [True, False, False]
+
+
+@pytest.mark.parametrize("style", [
+    "position: fixed; right: 0; bottom: 0; width: 120px; height: 40px",
+    "position: absolute; left: -5000px; top: 0; width: 300px; height: 200px",
+])
+def test_a_window_that_covers_nothing_is_no_loading_window(srv, tmp_path, style):
+    """A chat widget saying "Loading..." in a corner, or one drawn off the screen, was waited out at every look."""
+    page = tmp_path / "form.html"
+    page.write_text(f'<!doctype html><html><body><form><label for="a">First Name</label><input id="a"></form>'
+                    f'<div class="modal" role="dialog" style="{style}">Loading...</div></body></html>',
+                    encoding="utf-8")
+    run(srv.browser.goto(page.resolve().as_uri()))
+    assert not run(srv.browser.inspect(include_dropdown_options=False)).get("loading_window")

@@ -284,7 +284,7 @@ _FIELD_ABBREVIATIONS = {
     "bsn": "nursing", "msn": "nursing", "bsee": "electrical engineering", "msee": "electrical engineering",
     "bsme": "mechanical engineering", "msme": "mechanical engineering", "bsce": "civil engineering",
     "bsed": "education", "bse": "engineering", "beng": "engineering", "meng": "engineering", "m eng": "engineering",
-    "bsw": "social work", "msw": "social work", "bsba": "business administration",
+    "bsw": "social work", "msw": "social work", "bsba": "business administration", "adn": "nursing",
 }
 # (the kinds that are a field too: said only where the choice names no other degree beside them, "Masters/MBA")
 _KINDS_WITH_A_FIELD = {"bba": "business administration", "mba": "business administration", "bfa": "fine"}
@@ -295,13 +295,21 @@ _NO_FIELD = frozenset("""a an the of in and or with without to for on s degree d
     some no not yes year years higher above more less than equal equivalent equivalency experience relevant related
     any other similar type program programme field major study professional technical vocational trade academic honors
     honours accelerated two four as aa aas bs ba bsc bas ms ma msc us associate associates bachelor bachelors master
-    masters doctor doctorate doctoral doctors phd dphil edd""".split())
+    masters doctor doctorate doctoral doctors phd dphil edd etc foreign hons over junior med certificate awarded
+    conferred discipline licenciatura gpa overall""".split())
+# Words that are no field only as a whole phrase ("Doctor of Philosophy" is the PhD; "Arts in Philosophy" a field)
+_NO_FIELD_PHRASES = re.compile(r"\b(?:doctor|doctorate) (?:of|in) philosophy\b|\bunited states(?: of america)?\b")
+# A bracketed list of degrees' abbreviations ("(PhD, MD, JD)"): which ones a level holds, never a field
+_DEGREE_LIST = re.compile(r"\((?:\s*(?:a\.?a\.?s?|a\.?s|b\.?a|b\.?s|m\.?a|m\.?s|m\.?b\.?a|m\.?ed|ph\.?\s?d|ed\.?d|"
+                          r"m\.?d|j\.?d|etc)\.?\s*(?:[,/&]|\bor\b|(?=\))))+\)", re.I)
 
 
 def _degree_words(said: str) -> set[str]:
     """The words of a degree (or a major) that name a field: what is left once its level, its kind and the words of a
     degree's own name are gone. An abbreviation that carries a field is spelled out first."""
-    n = f" {norm(said)} "
+    n = f" {_NO_FIELD_PHRASES.sub(' ', norm(_DEGREE_LIST.sub(' ', said)))} "
+    # ("B.S.N." is norm()'s "b s n": single letters joined, then read as the abbreviation)
+    n = re.sub(r"(?<= )(?:[a-z] ){2,}", lambda m: m[0].replace(" ", "") + " ", n)
     for short, spelled in _FIELD_ABBREVIATIONS.items():
         n = n.replace(f" {short} ", f" {spelled} ")
     kinds = _degree_kinds(n)
@@ -563,23 +571,36 @@ def _yes_no_choice(want: str, normed: list[tuple[str, str]], pol: bool | None) -
     return _Choice(False, None, normed)
 
 
+# Words that make a choice more than its level's bare name ("Bachelor of Applied Science", "with Honors", "equivalent
+# experience"); "or equivalent" and "4-year college" add nothing
+_MORE_THAN_BARE = re.compile(r"\bapplied\b|\bhonou?rs\b|\bequivalent (?:work )?experience\b|"
+                             r"\b(?:bachelor|master|associate)s?(?: s)?(?: degree)? of (?!college\b)\w+")
+
+
+def _another_kind(option: str, kind: str) -> bool:
+    """Is this the only choice of the level, and one of another kind than the answer's (a Bachelor of Arts, or of
+    Applied Science, for a Bachelor of Science)? `option`: norm()'s."""
+    kinds = _degree_kinds(option)
+    return kind not in kinds and bool(kinds or _MORE_THAN_BARE.search(option))
+
+
 def _degree_choice(want: str, normed: list[tuple[str, str]], major: str = "") -> _Choice:
     """For a degree: the choice of its level (and of its kind, where the list has several), or the choices narrowed
     to that level. Never a choice in a field that is neither the answer's nor the major's."""
     dk = degree_key(want)
     if dk:
         listed = normed
-        normed = [(o, n) for o, n in normed if not _names_another_field(n, want, major)]
+        normed = [(o, n) for o, n in normed if not _names_another_field(o, want, major)]
         same = [(o, n) for o, n in normed if degree_key(n) == dk and _same_schooling(want, n)]
         if not same and any(degree_key(n) for _, n in listed):
             # a level the list lacks is never another level, nor a GED a diploma ("Bachelor's Degree" among Master's,
             # Doctorate and Other was Master's, by the words they share: the review of Oct 15): the person's to say
             return _Choice(True, None, normed)
+        kind = degree_kind(want)
         if len(same) == 1:
-            return _Choice(True, same[0][0], normed)
+            return _Choice(True, None if kind and _another_kind(same[0][1], kind) else same[0][0], normed)
         # several of that level ("Bachelor of Arts", "Bachelor of Science"): the kind the answer names, however
         # each writes it ("Bachelor of Science" is "BS", "B.S." or "Bachelor's - BS"); none named, none picked
-        kind = degree_kind(want)
         if kind and len(same) > 1:
             of_kind = [o for o, n in same if degree_kind(n) == kind]
             if len(of_kind) == 1:
@@ -587,7 +608,7 @@ def _degree_choice(want: str, normed: list[tuple[str, str]], major: str = "") ->
         if kind and len(same) > 1 and not any(degree_kind(n) == kind for _, n in same):
             # none of the kind the answer names ("Bachelor of Science" among an Arts one and the bare level): the bare
             # level where the list has it, else the person's to say, never the other kind
-            bare = [o for o, n in same if degree_kind(n) is None]
+            bare = [o for o, n in same if degree_kind(n) is None and not _MORE_THAN_BARE.search(n)]
             if not bare:
                 return _Choice(True, None, normed)
             return _Choice(True, next((o for o in bare if "degree" in norm(o).split()), bare[0]), normed)

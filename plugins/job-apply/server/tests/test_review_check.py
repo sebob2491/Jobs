@@ -1926,7 +1926,6 @@ def test_an_answer_that_agrees_to_what_the_desk_never_does_is_named(field, answe
     ({"label": "Have you ever worked for Example Fab or any of its affiliates?", "kind": "radio_group"}, "Yes"),
     ({"label": "Are you legally authorized to work in the United States?", "kind": "radio_group"}, "Yes"),
     ({"label": "Campaign Veteran: served in a campaign for which a badge was authorized", "kind": "checkbox"}, True),
-    ({"label": "I agree to the Terms of Use", "kind": "checkbox"}, "Yes"),
     ({"label": "Years with a marketing campaign", "kind": "text"}, "3"),
     ({"label": "Are you a party to any non-compete agreement?", "kind": "radio_group"}, "Yes"),
 ])
@@ -1988,3 +1987,33 @@ def test_what_a_site_took_from_the_resume_and_folded_away_unread_is_counted():
 def test_only_a_box_to_pick_in_is_said_to_be_asked_each_time():
     assert rc.yes_agrees({"label": ASM, "kind": "combobox", "options": ["Yes"]})
     assert not rc.yes_agrees({"label": "Email. We send marketing messages to it.", "kind": "text"})
+
+
+@pytest.mark.parametrize("box, value", [
+    ({"label": "I agree to the Terms of Use", "kind": "checkbox"}, "Yes"),
+    ({"label": "Do you hold a forklift certification?", "kind": "radio_group", "section": "Applicant Certification"},
+     "No"),
+])
+def test_accepting_terms_is_never_from_memory_and_a_no_agrees_to_nothing(box, value):
+    assert (rc.agrees_to(box, value) is not None) is (value == "Yes")
+
+
+@pytest.mark.parametrize("label, section", [
+    ("Do you have a forklift certification?", ""), ("Do you hold an EPA 608 certification?", ""),
+    ("Have you ever been convicted of a felony?", "Applicant Certification"),
+    ("Do you require visa sponsorship?", "Acknowledgement"), ("Are you related to anyone who works here?",
+                                                               "Declaration"),
+])
+def test_a_no_to_a_question_of_fact_is_no_agreement(label, section):
+    field = {"id": "x", "kind": "radio_group", "label": label, "options": ["Yes", "No"], "value": "No",
+             "section": section}
+    assert "unagreed" not in [look.code for look in looks(field)]
+
+
+@pytest.mark.parametrize("degree", ["B.S.N.", "BS Nursing", "Bachelor of Science, Nursing",
+                                    "Bachelor of Science (Nursing)", "Bachelor of Nursing"])
+def test_a_review_page_says_another_field_however_it_is_written(degree):
+    page = f"Education 1 School or University Mesa Community College Degree {degree} From 2016 To 2018"
+    values = rc.profile_values(_business_graduate().data)
+    [said] = rc.page_findings(page, values)
+    assert "another field" in said

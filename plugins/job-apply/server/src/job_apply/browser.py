@@ -1154,6 +1154,18 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     await asyncio.sleep(0.2)
         return "\n\n".join(p for p in parts if p)[:max_chars]
 
+    async def words_apart(self) -> list[str]:
+        """The words all_words puts after the page's own text wherever they are drawn (a child frame's, a web
+        component's, a read-only box's), one part a frame: they can't be placed above or below a box."""
+        async with self._lock:
+            page, parts = await self.page(), []
+            for frame in page.frames:
+                if frame is not page.main_frame and (_MEDIA_FRAME.match(frame.url) or _CAPTCHA_FRAME.match(frame.url)):
+                    continue
+                with contextlib.suppress(PlaywrightError, _Hung):
+                    parts.append(str(await _bounded(frame.evaluate(ALL_WORDS_JS, frame is page.main_frame))) or "")
+            return [p for p in parts if p]
+
     async def still_there(self, ids: Collection[str]) -> set[str]:
         """Which of these boxes are still in the page, drawn or folded away: what they hold goes with the form."""
         async with self._lock:

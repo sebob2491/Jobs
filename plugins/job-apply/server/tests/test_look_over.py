@@ -6,8 +6,9 @@ import asyncio
 import logging
 
 import pytest
+from types import SimpleNamespace
 
-from job_apply import pipeline
+from job_apply import config, pipeline
 from job_apply.pipeline import Applier
 
 from conftest import fixture_url
@@ -584,3 +585,50 @@ def test_what_the_site_took_from_the_resume_and_folded_away_is_said(srv):
     fields = [{"id": "a1", "kind": "text", "label": "Years of welding", "value": ""}]
     assert looked(srv, ({"fields": fields}, words, {})) == [["folded"]]
     assert looked(srv, ({"fields": fields}, words.replace("5 5 total", "0 0 total"), {})) == [[]]
+
+
+def test_the_persons_yes_stays_theirs_when_a_heading_appears_after_it(srv):
+    """The person answered a release Yes on the card, the site then drew a heading below it, and the box was said to
+    be "already set on the page, not by the desk"."""
+    async def answer(applier, r):
+        [q] = r.questions
+        r.once[pipeline.question_key(q["label"])] = "Yes"
+        applier.resume(r.job_id)
+
+    first, r, sent = look_over_run(srv, "waiver&grows", then=answer)
+    assert first["code"] == "questions", (first, r.log)
+    assert (r.status, sent, r.look_at) == ("submitted", 1, []), (r.reason, r.log)
+
+
+@pytest.mark.parametrize("sure", [True, False])
+def test_a_no_the_person_set_by_hand_is_theirs_however_it_was_told(srv, sure):
+    """A No told from the page rather than heard for sure was said to be "not by you or the desk"."""
+    box = {"id": "l", "kind": "radio_group", "label": "I certify that the information I have given is truthful",
+           "options": ["Yes", "No"], "value": "No", "required": True}
+    data = {"url": "https://jobs.example.com/a", "title": "P", "fields": [box]}
+    applier = Applier(SimpleNamespace(tracker=lambda: SimpleNamespace(get=lambda job_id: {})))
+    r = pipeline.Run(1, "Technician", "Example Fab")
+    r.went_in.over.by_hand(pipeline._places_of(r, data)["l"], box, sure=sure, was="Yes")
+    assert applier._boxes_over(r, data, config.Profile.load(), ()) == {}
+
+
+def test_a_loading_window_that_stayed_once_is_not_waited_out_again(srv, monkeypatch):
+    monkeypatch.setattr(pipeline, "LOADING_WAIT", 1)
+    applier, r, reads = Applier(srv), pipeline.Run(1), []
+
+    async def read_again():
+        reads.append(1)
+        return {"loading_window": True}
+
+    monkeypatch.setattr(srv.browser, "read_again", read_again)
+
+    async def go():
+        for _ in range(2):
+            await applier._past_loading(r.went_in.over, {"loading_window": True})
+            yield len(reads)
+
+    async def counts():
+        return [n async for n in go()]
+
+    first, second = run(counts())
+    assert first and second == first

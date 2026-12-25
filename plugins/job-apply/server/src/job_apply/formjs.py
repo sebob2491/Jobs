@@ -907,6 +907,9 @@ EXTRACT_JS = r"""
         ? clean(first.title) : '';
       if (titled) label = titled;
       const single = { id: idOf(first), kind: 'checkbox', label, required: isRequired(first, label), value: checkedOf(first) };
+      // (the box's own words where its label is another's, a fieldset's legend: where the box itself stands)
+      const ownWords = first.labels && first.labels[0] ? txt(first.labels[0]) : '';
+      if (ownWords && ownWords !== label) single.own = ownWords.slice(0, 200);
       // one the page marks wrong while it's unticked, as a group so marked (BrassRing's "Employment At Will", Edward
       // Jones' run 89: "Required" beside it, naming nothing)
       if (first.getAttribute('aria-invalid') === 'true' && !single.value) single.invalid = true;
@@ -1503,10 +1506,29 @@ EXTRACT_JS = r"""
   // while it reads a resume, SCREEN's, live), which may write over boxes behind it. Never a dialog with anything to
   // press or fill in it, or one that says anything else
   const LOADING_SAID = /^(?:(?:loading|please wait|uploading|processing|parsing|reading)(?: (?:your|the) (?:resume|cv|file|application))?[\s,.!\u2026-]*)+$/i;
+  // (on the screen, and modal or over the middle of the page or of the form, as openDialogs looks: never a chat's
+  // corner or one off the screen)
+  const covers = (el) => {
+    const r = el.getBoundingClientRect();
+    const own = document.elementFromPoint((Math.max(r.left, 0) + Math.min(r.right, innerWidth)) / 2,
+      (Math.max(r.top, 0) + Math.min(r.bottom, innerHeight)) / 2);
+    if (!own || !el.contains(own)) return false;
+    let modal = el.getAttribute('aria-modal') === 'true';
+    try { modal = modal || el.matches(':modal'); } catch (e) { /* a browser without :modal */ }
+    if (modal) return true;
+    const middles = [[innerWidth / 2, innerHeight / 2]];
+    const form = document.querySelector('form');
+    if (form) {
+      const r = form.getBoundingClientRect();
+      middles.push([(Math.max(r.left, 0) + Math.min(r.right, innerWidth)) / 2,
+        (Math.max(r.top, 0) + Math.min(r.bottom, innerHeight)) / 2]);
+    }
+    return middles.some(([x, y]) => { const hit = document.elementFromPoint(x, y); return !!hit && el.contains(hit); });
+  };
   const loadingWindow = [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], dialog[open], .modal')]
     .some((el) => visible(el) && !faded(el) && LOADING_SAID.test((el.innerText || '').replace(/\s+/g, ' ').trim())
       && ![...el.querySelectorAll('button, a[href], [role="button"], input:not([type="hidden"]), select, textarea')]
-        .some((c) => c.getClientRects().length > 0));
+        .some((c) => c.getClientRects().length > 0) && covers(el));
   return { fields, actions, errors, ...(wanted.length ? { wanted } : {}), ...(notices.length ? { notices } : {}),
            ...(cardNotices.length ? { card_notices: cardNotices } : {}),
            headings, dialogs, ...(busy ? { busy: true } : {}),
@@ -1592,8 +1614,9 @@ VISIBLE_TEXT_JS = r"""
 # Every word the page shows, for a look that mustn't miss any (Browser.all_words): the drawn words, those of open shadow
 # roots (innerText leaves them out), and what a box that can't be typed in says (a site's terms in a read-only box)
 ALL_WORDS_JS = r"""
-() => {
-  const parts = [document.body ? document.body.innerText : ''];
+(apart) => {
+  // `apart`: only the words that aren't the page's own text, so that what's drawn elsewhere can be told apart
+  const parts = apart || !document.body ? [] : [document.body.innerText];
   const drawn = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const roots = [document];
   while (roots.length) {

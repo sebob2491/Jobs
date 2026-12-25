@@ -2,6 +2,7 @@ import copy
 import re
 
 import pytest
+import yaml
 
 from job_apply import autofill
 
@@ -7942,3 +7943,62 @@ def test_a_willingness_to_travel_is_still_answered(label):
     prof = Profile({"preferences": {"willing_to_travel": True}})
     got = resolve_field({"kind": "radio_group", "label": label, "options": ["Yes", "No"], "required": True}, prof)
     assert got is not None and got.value == "Yes", got
+
+
+def _graduate(tmp_path, degree, major):
+    path = tmp_path / "profile.yaml"
+    path.write_text(yaml.safe_dump({"personal": {"first_name": "Sam", "last_name": "Rivera"}, "education_history": [
+        {"school": "Example State University", "degree": degree, "major": major, "start": 2016, "end": 2020}]}),
+        encoding="utf-8")
+    return Profile.load(path)
+
+
+def _degree_given(prof, options):
+    box = {"id": "d", "kind": "select", "label": "Degree", "section": "Education 1", "options": options,
+           "required": True}
+    given = autofill.resolve_field(box, prof, {"company": "Example Fab"})
+    return given and given.value
+
+
+@pytest.mark.parametrize("nursing", ["B.S.N.", "B.S.N", "A.D.N. Associate"])
+def test_a_dotted_nursing_degree_is_another_field(tmp_path, nursing):
+    level = "Associate of Science" if "A.D.N" in nursing else "Bachelor of Science"
+    prof = _graduate(tmp_path, level, "Business Administration")
+    bare = "Associate's Degree" if "A.D.N" in nursing else "Bachelor's Degree"
+    assert _degree_given(prof, [bare, nursing, "M.S."]) == bare
+
+
+@pytest.mark.parametrize("degree, major, options", [
+    ("Bachelor of Science", "Business", ["Bachelor of Science in Nursing", "Bachelor of Arts", "Master of Arts"]),
+    ("Bachelor of Arts", "Computer Science", ["Bachelor of Science in Computer Science",
+                                              "Bachelor of Arts in English"]),
+    ("Master of Science", "Business Administration", ["Bachelor's Degree", "MBA"]),
+    ("Bachelor of Business Administration", "Management",
+     ["Bachelor of Arts", "Bachelor of Science", "Bachelor of Applied Science"]),
+    ("Master of Business Administration", "Finance",
+     ["Master of Arts", "Master of Science", "Master of Applied Science"]),
+    ("Bachelor of Arts", "English", ["Bachelor of Applied Science", "Bachelor of Science"]),
+    ("Bachelor of Science", "Business", ["Bachelor of Arts", "Bachelor's equivalent experience"]),
+    ("Bachelor of Science", "Business", ["Bachelor of Arts", "Bachelor's Degree with Honors"]),
+])
+def test_the_only_choice_left_of_another_kind_is_asked(tmp_path, degree, major, options):
+    assert _degree_given(_graduate(tmp_path, degree, major), options) is None
+
+
+@pytest.mark.parametrize("degree, major, choice", [
+    ("PhD", "Physics", "Doctor of Philosophy (Ph.D)"),
+    ("PhD", "Physics", "Doctorate Degree (over 19 years)"),
+    ("PhD", "Physics", "Doctorate (PhD, MD, JD)"),
+    ("Bachelor of Science", "Business", "Bachelor's Degree (or foreign equivalent)"),
+    ("Bachelor of Science", "Business", "Bachelor's Degree (BA, BS, etc.)"),
+    ("Bachelor of Science", "Business", "Bachelors Degree (B.A., B.S., etc.)"),
+    ("Bachelor of Science", "Business", "Bachelor of Science (Hons)"),
+    ("Bachelor of Science", "Business", "Bachelor's Degree in any discipline"),
+    ("Bachelor of Science", "Business", "Bachelor\u2019s Degree (United States)"),
+    ("Bachelor of Science", "Business", "Bachelor's Degree conferred"),
+    ("Bachelor of Science", "Business", "Bachelor's Degree/Licenciatura"),
+    ("Master of Science", "Business", "Master's (MA, MS, MBA, MEd)"),
+    ("Associate of Applied Science", "Welding", "Associate's Degree / Junior College"),
+])
+def test_an_ordinary_word_in_a_level_names_no_field(tmp_path, degree, major, choice):
+    assert _degree_given(_graduate(tmp_path, degree, major), ["High School", choice]) == choice
