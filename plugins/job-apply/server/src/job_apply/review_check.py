@@ -298,9 +298,10 @@ _ONLY_THIS = re.compile(r"\bonly\b", re.I)
 # A question that asks what is so of the person ("Are you currently subject to a non-compete?", "Have you worked for
 # Linde or its affiliates?"): its Yes states a fact and agrees to nothing, unless its words ask that. A veteran's is
 # a fact too, whose words speak of badges "authorized" and "campaigns": only agreeing or consenting in it counts
-_ASKS_A_FACT = re.compile(r"^\W*(?:are you (?:currently |now |presently )?(?:related|subject|bound|a party)|"
-                          r"have you (?:ever|entered|previously)|do you (?:currently |now )?(?:have|hold|work)|did you|"
-                          r"were you|can you (?:read|speak|write|understand))\b", re.I)
+_ASKS_A_FACT = re.compile(r"^\W*(?:are you (?:currently |now |presently )?(?:related|subject|bound|a party|"
+                          r"(?:obligated )?under)|have you (?:ever|entered|previously|signed (?:an?|any))|"
+                          r"do you (?:currently |now |presently )?(?:have|hold|work)|did you|were you|"
+                          r"can you (?:read|speak|write|understand))\b", re.I)
 _A_VETERAN = re.compile(r"\bveteran\b", re.I)
 _TICKED = {"true", "ticked"}
 # What a Yes agrees to however the question is put: a sign-up, a legal right given up, the terms of the job, their data

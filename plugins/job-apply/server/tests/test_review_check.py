@@ -1914,6 +1914,8 @@ ONLY_MINE = "Recruiters can contact me for ONLY the roles I apply to."
     ({"label": LAM, "kind": "combobox"}, ANY_ROLE),
     ({"label": "I agree", "kind": "checkbox", "words_before": "You release Example Fab from all liability."}, "Yes"),
     ({"label": "Release of liability: I release Example Fab from any and all claims", "kind": "text"}, "Yes"),
+    ({"label": "Have you signed the arbitration agreement?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Would you be willing to sign a non-compete agreement?", "kind": "radio_group"}, "Yes"),
 ])
 def test_an_answer_that_agrees_to_what_the_desk_never_does_is_named(field, answer):
     assert rc.agrees_to(field, answer)
@@ -1928,6 +1930,9 @@ def test_an_answer_that_agrees_to_what_the_desk_never_does_is_named(field, answe
     ({"label": "Campaign Veteran: served in a campaign for which a badge was authorized", "kind": "checkbox"}, True),
     ({"label": "Years with a marketing campaign", "kind": "text"}, "3"),
     ({"label": "Are you a party to any non-compete agreement?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Have you signed a non-compete with your current employer?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Are you currently under a non-compete agreement?", "kind": "radio_group"}, "Yes"),
+    ({"label": "Do you presently have a non-compete?", "kind": "text"}, "Yes"),
 ])
 def test_a_no_a_fact_or_a_plain_answer_agrees_to_nothing(field, answer):
     assert rc.agrees_to(field, answer) is None
