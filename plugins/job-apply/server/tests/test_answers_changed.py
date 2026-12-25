@@ -267,11 +267,9 @@ def test_what_was_found_before_a_restart_still_holds_it(srv, card):
             assert r.code == "questions", (r.reason, r.log)
         finally:
             await first.stop()
-        # (what the site keeps reaches the other tab a moment later: a new one opened before that begins at page one)
-        for _ in range(100):
-            if await tab.evaluate("localStorage.getItem('at')"):
-                break
-            await asyncio.sleep(0.1)
+        # (what the site keeps reaches the other tab a moment later, its first page's name before the next one's: a new
+        # tab opened before that begins at page one)
+        await tab.wait_for_function("() => localStorage.getItem('at') === 'Questions'", polling=100)
         again = Applier(srv)
         again.auto_submit = True
         if card:
