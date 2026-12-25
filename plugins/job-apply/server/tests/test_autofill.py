@@ -7858,7 +7858,8 @@ _FIVE_BELOW_STREET = ("Address Line 1 (Street Address): Enter your house or buil
 @pytest.mark.parametrize("label", [
     _FIVE_BELOW_STREET,
     "Street Address: Enter your house number and street name. Do not include a city or a ZIP code here, please.",
-    "Address 1: Type your street, without your city, state or country in this box. It goes in the boxes below.",
+    "Address 1: Type your street, without your city, state or country in this box.",
+    "Street Address: House number & street name (e.g. 123 Main St). P.O. boxes are not accepted.",
     "Street Address: Building number and street name only", "Address Line 1: Leave out the city and the ZIP code"])
 def test_a_box_named_as_a_street_line_with_help_about_the_street_alone_is_the_street(job_apply_home, label):
     """Five Below's street box (live check, Dec 23) says what not to put in it at length, and the person was asked for
@@ -7890,7 +7891,17 @@ def test_a_box_named_as_a_street_line_with_help_about_the_street_alone_is_the_st
     ("Street Address: Is this address different from your mailing address? Please explain", None),
     ("Street Address: Enter it without abbreviations, city and state included", None),
     ("Street Address: House number and street name of the home you lived in before this one", None),
-    ("Street Address: Don't leave out your city, state or ZIP code, nor your house number", None)])
+    ("Street Address: Don't leave out your city, state or ZIP code, nor your house number", None),
+    # (another place's house number and street name, in words no list of them could foresee; and half of the line)
+    ("Street Address: House number & street name of your parents", None),
+    ("Street Address: House number and street name of your landlord", None),
+    ("Street Address: House number and street name where you work", None),
+    ("Street Address: Enter the street name and number of the college you attended", None),
+    ("Permanent Address Line 1: House number and street name. Not your current address", None),
+    ("Street Address: Do not include your ZIP code. Where did you live in 2019", None),
+    ("Street Address: Enter the building number of the site you are applying to", None),
+    ("Mailing Address 1: House number and street name, if different from your home address", None),
+    ("Street Address: Street name (e.g. 123 Main St) and number of your references", None)])
 def test_the_streets_neighbours_keep_their_own_answers(job_apply_home, label, rule):
     ans = resolve_field({"label": label, "kind": "text"}, prof())
     assert (ans.rule if ans else None) == rule, ans

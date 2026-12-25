@@ -5096,24 +5096,29 @@ _NOT_STREET = (r"(?:city|town|state|province|county|country|zip|postal|apartment
 _LEFT_OUT = re.compile(r"(?:\b(?:do not|don'?t|not|never) (?:include|enter|add|put|type|list|give)"
                        r"|(?<!not )(?<!n't )(?<!dont )(?<!never )\b(?:leave out|omit|exclude)|\bwithout)"
                        rf"(?:(?:\W+(?:your|the|an?|any|or|and|nor))*\W+{_NOT_STREET})+")
-_STREET_TOLD = re.compile(r"\b(?:house|building|street) (?:or \w+ )?number\b|\bstreet name\b")
-# ... and what, in the rest of it, asks for something else than the street the person lives at now: the whole address,
-# its other parts, another home or somebody else's, or a question
-_MORE_THAN_STREET = re.compile(rf"\b(?:full|complete|whole|entire) (?:\w+ ){{0,2}}address\b|\b{_NOT_STREET}|\?"
-                               r"|\b(?:addresses|how (?:long|many)|previous|former|prior|past|last|lived|employer|"
-                               r"reference|emergency|relative|spouse|parent|school)\b")
+# ... an example of a street line; and that a P.O. box won't do, or that the box is required
+_STREET_EXAMPLE = re.compile(r"\b(?:e\.? ?g\b\.?|i\.? ?e\b\.?|for example|example|such as)[\s:,]*\d+(?: [a-z.]+){1,3}?"
+                             r" (?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|boulevard|way|ct|court)\b\.?")
+_STREET_NOTE = re.compile(r"\bno p\.? ?o\.? box(?:es)?\b|"
+                          r"\bp\.? ?o\.? box(?:es)? (?:(?:is|are) )?not (?:accepted|allowed|permitted)\b|"
+                          r"\b(?:these fields are|this field is) (?:mandatory|required)\b")
+# ... and the only words the rest of it may hold: any other may ask for another street than the one the person lives on
+# now (a home before it, a parent's, an employer's), or for more than a street
+_STREET_HELP = frozenset("please enter type provide your the current house building street number name and or only in "
+                          "this here box field line".split())
 
 
 def _names_street_line(label: str) -> bool:
     """Do the words before a label's colon name the street line, with help after it that is about the street alone: it
-    speaks of a house or building number or a street name, or says which parts of an address to leave out, and asks for
-    nothing more? Any other help may ask for something else (a home before this one, every address of seven years)."""
+    asks for a number and a street's name, or says which parts of an address to leave out, and says nothing else? Any
+    other help may ask for something else (a home before this one, a parent's street, every address of seven years)."""
     head, colon, help_ = label.partition(":")
     if not colon or _STREET_LINE.fullmatch(norm(clean_label(head))) is None:
         return False
     said = help_.lower().replace("\u2019", "'")
     rest = _LEFT_OUT.sub(" ", said)
-    return (rest != said or _STREET_TOLD.search(said) is not None) and not _MORE_THAN_STREET.search(rest)
+    words = set(re.findall(r"[^\W_]+|\?", _STREET_NOTE.sub(" ", _STREET_EXAMPLE.sub(" ", rest))))
+    return (rest != said or {"number", "street", "name"} <= words) and words <= _STREET_HELP
 
 
 # A file box for a job-matching feature, by its own label: "Upload ... your resume here to get recommended jobs",
