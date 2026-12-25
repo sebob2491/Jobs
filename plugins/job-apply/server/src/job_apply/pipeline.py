@@ -1697,7 +1697,7 @@ class Run:
     # take off, once a card a job, by employer and start; and whether one of a job the person still holds still shows an
     # end (never sent by Submit for me: _finish)
     cards_ended: list[str] = field(default_factory=list)
-    cards_theirs: set[str] = field(default_factory=set)  # (on the page at a Carry on: _note_their_cards)
+    cards_theirs: list[str] = field(default_factory=list)  # (on the page at a Carry on: _note_their_cards)
     end_shown: bool = False
     # the employer's own mail domains, from its list (looked up once), and _another_employers_mail's answer for this
     # job (False: not looked up yet): the desk's own, never in public() (a frozenset and a function aren't JSON's)

@@ -274,7 +274,7 @@ class FillingMixin:
         cards already on the page are theirs from here on, as they may have saved or made them, so no end date is
         taken off one. A card the desk itself goes on to afterwards is the desk's to put right."""
         if run.hands_on or run.in_their_hands:
-            run.cards_theirs.update(_card_key(c) for c in await self.srv.browser.job_cards())
+            run.cards_theirs.extend(_card_key(c) for c in await self.srv.browser.job_cards())
 
     async def _end_held_jobs(self, run: Run, data: dict[str, Any]) -> bool:
         """A job the person still holds, ended by the site's reading of the resume (UKG Pro makes a card of each job,
