@@ -1928,6 +1928,7 @@ def test_an_answer_that_agrees_to_what_the_desk_never_does_is_named(field, answe
     ({"label": "Campaign Veteran: served in a campaign for which a badge was authorized", "kind": "checkbox"}, True),
     ({"label": "I agree to the Terms of Use", "kind": "checkbox"}, "Yes"),
     ({"label": "Years with a marketing campaign", "kind": "text"}, "3"),
+    ({"label": "Are you a party to any non-compete agreement?", "kind": "radio_group"}, "Yes"),
 ])
 def test_a_no_a_fact_or_a_plain_answer_agrees_to_nothing(field, answer):
     assert rc.agrees_to(field, answer) is None
@@ -1982,3 +1983,8 @@ def test_what_a_site_took_from_the_resume_and_folded_away_unread_is_counted():
     assert rc.folded_from_resume("Upload your resume. Review my information before you send.") == 0
     [look] = [rc.Look("folded", why="5")]
     assert "read what the site took from your resume" in look.said()
+
+
+def test_only_a_box_to_pick_in_is_said_to_be_asked_each_time():
+    assert rc.yes_agrees({"label": ASM, "kind": "combobox", "options": ["Yes"]})
+    assert not rc.yes_agrees({"label": "Email. We send marketing messages to it.", "kind": "text"})

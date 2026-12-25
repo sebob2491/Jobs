@@ -292,7 +292,7 @@ _ONLY_THIS = re.compile(r"\bonly\b", re.I)
 # A question that asks what is so of the person ("Are you currently subject to a non-compete?", "Have you worked for
 # Linde or its affiliates?"): its Yes states a fact and agrees to nothing, unless its words ask that. A veteran's is
 # a fact too, whose words speak of badges "authorized" and "campaigns": only agreeing or consenting in it counts
-_ASKS_A_FACT = re.compile(r"^\W*(?:are you (?:currently |now |presently )?(?:related|subject|bound)|"
+_ASKS_A_FACT = re.compile(r"^\W*(?:are you (?:currently |now |presently )?(?:related|subject|bound|a party)|"
                           r"have you (?:ever|entered|previously)|do you (?:currently |now )?(?:have|work)|did you|"
                           r"were you)\b", re.I)
 _A_VETERAN = re.compile(r"\bveteran\b", re.I)
@@ -339,6 +339,8 @@ def agrees_to(f: dict[str, Any], answer: Any) -> str | None:
 def yes_agrees(q: dict[str, Any]) -> bool:
     """Would some answer to this question on a job's card agree to what the desk never agrees to (agrees_to)? The card
     then says that such an answer is asked each time."""
+    if q.get("kind") not in _TICKS:
+        return False  # (a box to type in, or a file's: nothing there is picked to agree)
     f = {**q, "words_before": f"{q.get('words_before') or ''} {q.get('about') or ''}".strip()}
     answers = [True] if q.get("kind") == "checkbox" else q.get("options") or ["Yes"]
     return any(agrees_to(f, answer) for answer in answers)
