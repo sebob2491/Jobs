@@ -598,6 +598,13 @@ def test_a_resume_the_desk_cant_put_in_is_never_called_ready(srv, monkeypatch):
     assert any("resume" in words.lower() for words in said), (said, r.questions)
 
 
+def test_a_resume_listed_under_a_heading_whose_button_stays_is_in(srv, monkeypatch):
+    """A site that keeps its "Select" after an upload read as an empty box for good: never ready, whatever the person
+    did (the review of the stops package)."""
+    r, (names, cover, _) = _jobvite_run(srv, monkeypatch, "?keeps")
+    assert (r.status, names, cover) == ("ready", "resume.pdf", 0), (r.code, r.reason, r.log)
+
+
 def test_an_optional_resume_heading_is_left_as_it_was(srv, monkeypatch):
     """No star and nothing required: not read as a required box, and the page is reviewed as before."""
     r, (names, _, _) = _jobvite_run(srv, monkeypatch, "?optional")

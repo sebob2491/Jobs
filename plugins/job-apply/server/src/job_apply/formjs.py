@@ -864,16 +864,44 @@ EXTRACT_JS = r"""
 
   // A resume asked by a heading, on a button that only offers to add one (Jobvite's "Add Resume*" and "Select", its
   // file boxes in a hidden menu labelled "File": Knight-Swift, live check of Dec 23, called ready with none): read as
-  // the file box it stands for, required, and filled through the menu its own button opens. Only while it shows no
-  // file (the button goes once one is in) and only for a resume or CV, never a cover letter's
+  // the file box it stands for, required, and filled through the menu its own button opens. Only a heading that asks
+  // for the document itself, never a question that mentions one ("May we share your resume?"), never a button already
+  // read as a box nor a dropdown's. A file named under the heading is the box's value (a site may keep its button
+  // after an upload), and a button offering "another" one has its file already
+  const RESUME_ASKED = /^(?:(?:add|attach|upload|select|choose)\s+)?(?:(?:a|an|your|my)\s+)?(?:resume|cv)(?:\s*(?:\/|or)\s*(?:resume|cv))?$/i;
+  const FILE_NAMED = /^[^\n:]{0,150}[^\s.,(\/]\.(?:pdf|docx?|rtf|txt)(?:\s*\([^)]*\))?$/i;
+  const shownFile = (heading, button) => {
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    walk.currentNode = heading;
+    for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+      if (heading.contains(n)) continue;
+      if (n.nodeType === Node.TEXT_NODE) {
+        const said = clean(n.textContent);
+        if (n.parentElement.getClientRects().length > 0 && FILE_NAMED.test(said)
+            && !/\b(?:e\.g|example|such as)\b/i.test(said)) return said;
+        continue;
+      }
+      if (n.getClientRects().length === 0 || n === button) continue;
+      // (the next part of the form: what it lists isn't this heading's)
+      if (n.matches('h1, h2, h3, h4, h5, h6, legend, [role="heading"], input:not([type="hidden"]), select, textarea, [aria-haspopup]')) {
+        break;
+      }
+      const m = /^(?:delete|remove)(?: file)?:?\s+(.+)$/i.exec(n.getAttribute('aria-label') || '');
+      if (m && FILE_NAMED.test(clean(m[1]))) return clean(m[1]);
+    }
+    return '';
+  };
   for (const b of document.querySelectorAll('[aria-haspopup][aria-labelledby]')) {
     if (b.getClientRects().length === 0 || b.disabled || !b.matches('button, [role="button"]')) continue;
-    if (!/^(select|add|attach|upload|choose|browse)\b/i.test(txt(b))) continue;
+    if (b.getAttribute('aria-haspopup') === 'listbox' || [...fieldEls.values()].includes(b)) continue;
+    if (!/^(select|add|attach|upload|choose|browse)\b/i.test(txt(b)) || /\banother\b/i.test(txt(b))) continue;
     const said = labelledBy(b);
-    if (!/\b(resume|cv)\b/i.test(said) || /cover/i.test(said) || said.length > 80) continue;
+    if (!RESUME_ASKED.test(clean(said.replace(/[*✱＊∗]|\(required\)/gi, ' ')).replace(/\s*:$/, ''))) continue;
     if (b.getAttribute('aria-required') !== 'true' && !/[*✱＊∗]|\(required\)/i.test(said)) continue;
     if (fields.some((f) => f.kind === 'file' && f.label === said)) continue;
-    const f = { id: idOf(b), kind: 'file', label: said, value: '', opens_dialog: true, required: true };
+    const heading = byId((b.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)[0]);
+    const f = { id: idOf(b), kind: 'file', label: said, value: heading ? shownFile(heading, b) : '',
+                opens_dialog: true, required: true };
     fields.push(f);
     fieldEls.set(f, b);
   }

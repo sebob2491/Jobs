@@ -5,7 +5,8 @@
 <!-- like Knight-Swift's Jobvite application (live check, Dec 23): the resume is asked by the heading "Add Resume*" and a
      "Select" button, which opens a hidden menu (role="dialog") holding the file box, labelled only "File". The cover
      letter has a menu of its own. The page's Submit is pressed only by a person.
-     ?optional: no star and nothing required. ?none: the menu has no file box. -->
+     ?optional: no star and nothing required. ?none: the menu has no file box. ?keeps: the "Select" button stays
+     after the upload, beside the file's name. -->
 <h1>Corporate HR Recruiter</h1>
 <form id="f" novalidate>
   <h3 id="resume-header">Add Resume*</h3>
@@ -43,7 +44,7 @@
   const input = document.getElementById('file-0');
   if (input) input.addEventListener('change', () => {
     document.getElementById('resume-menu').hidden = true;
-    document.getElementById('pick').hidden = true;
+    document.getElementById('pick').hidden = !q.includes('keeps');
     document.getElementById('files').innerHTML = '<li>' + input.files[0].name + '</li>';
   });
   document.getElementById('f').addEventListener('submit', (e) => {

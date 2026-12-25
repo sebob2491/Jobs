@@ -1650,3 +1650,52 @@ def test_a_block_whose_legend_is_its_own_key_is_still_another_persons(srv, tmp_p
                         '<label>Phone <input type="text"></label></fieldset><fieldset id="jsqData.emergencyContact">'
                         '<legend>emergencyContact</legend><label>Email <input type="text"></label></fieldset>')
     assert [f.get("section") for f in fields] == ["references", "References", "emergencyContact"], fields
+
+
+def resumes(got):
+    return [(f["kind"], f["label"], f["value"], f["required"]) for f in got if f["kind"] == "file"]
+
+
+@pytest.mark.parametrize("label", ["May we share your resume with other hiring teams? *",
+                                   "Did you attach your resume to this application? *",
+                                   "Which resume should we use? *", "Resume language *",
+                                   "Do you have a current resume?*"])
+def test_a_question_that_mentions_a_resume_is_never_read_as_the_resumes_file_box(srv, tmp_path, label):
+    """A required dropdown or menu button whose question mentions a resume was read as an empty required file box
+    too (the review of the stops package): asked twice, and the person's answer never went in."""
+    for popup in ("listbox", "true", "menu"):
+        got = fields_of(srv, tmp_path, f'<div><label id="q">{label}</label><button type="button" '
+                                       f'aria-haspopup="{popup}" aria-labelledby="q">Select one</button></div>')
+        assert resumes(got) == [], (popup, got)
+
+
+@pytest.mark.parametrize("label", ["Add Resume*", "Resume *", "Resume/CV (required)", "Upload your CV *",
+                                   "Attach a Resume or CV*"])
+def test_a_heading_that_asks_for_the_resume_itself_is_the_resumes_file_box(srv, tmp_path, label):
+    got = fields_of(srv, tmp_path, f'<h3 id="h">{label}</h3><button type="button" aria-haspopup="true" '
+                                   'aria-labelledby="h">Select</button><h3>About you</h3><label for="a">Name</label>'
+                                   '<input id="a">')
+    assert resumes(got) == [("file", label, "", True)], got
+
+
+@pytest.mark.parametrize("listed", ['<ul><li>Sam_Rivera_Resume.pdf <button type="button">x</button></li></ul>',
+                                    "<span>Sam Rivera Resume.docx</span>",
+                                    '<button type="button" aria-label="Remove Sam_Rivera_Resume.pdf">x</button>'])
+def test_a_file_listed_under_the_resume_heading_fills_its_box(srv, tmp_path, listed):
+    """A site that keeps its button after an upload left the box empty for good: never ready (the review)."""
+    got = fields_of(srv, tmp_path, f'<h3 id="h">Resume*</h3>{listed}<button type="button" aria-haspopup="true" '
+                                   'aria-labelledby="h">Select</button>')
+    assert [f[2] != "" for f in resumes(got)] == [True], got
+
+
+def test_a_resume_button_offering_another_file_is_no_empty_box(srv, tmp_path):
+    got = fields_of(srv, tmp_path, '<h3 id="h">Resume*</h3><button type="button" aria-haspopup="true" '
+                                   'aria-labelledby="h">Upload another file</button>')
+    assert resumes(got) == [], got
+
+
+def test_a_file_hint_or_another_sections_file_doesnt_fill_the_resume_box(srv, tmp_path):
+    got = fields_of(srv, tmp_path, '<h3 id="h">Resume*</h3><p>PDF, DOC or DOCX files up to 5 MB, such as .pdf</p>'
+                                   '<button type="button" aria-haspopup="true" aria-labelledby="h">Select</button>'
+                                   '<h3>Cover letter</h3><ul><li>Letter.pdf</li></ul>')
+    assert resumes(got) == [("file", "Resume*", "", True)], got
