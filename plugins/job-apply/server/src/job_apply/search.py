@@ -312,39 +312,79 @@ def unanswered(host: str) -> str:
     return f"{host or 'The site'} didn't answer. The desk looks again at the next search."
 
 
+def fails_with(host: str) -> str:
+    """What stops answering together: every iCIMS portal (icims.com), a Workday data centre, or else the host alone."""
+    if host == "icims.com" or host.endswith(".icims.com"):
+        return "icims.com"
+    return workday_centre(host) or host
+
+
+# the host every employer of a kind is asked at, where the employers share one
+_SHARED_HOSTS = {"icims": "icims.com", "greenhouse": "boards-api.greenhouse.io", "lever": "api.lever.co",
+                 "smartrecruiters": "api.smartrecruiters.com"}
+
+# set, for one employer's search, by each response that really came back from a site (_send)
+_HEARD: contextvars.ContextVar[list[bool] | None] = contextvars.ContextVar("heard", default=None)
+
+
+def _heard() -> None:
+    if (heard := _HEARD.get()) is not None:
+        heard.append(True)
+
+
 class Reach:
     """Which employers' sites answered one search, so that a job system that isn't answering is said once, not for each
-    of its employers, the rest of them aren't asked in that search, and no site at all answering is said as the
-    person's own connection. No date and no cause: neither is known."""
+    of its employers, the rest of those on the same server aren't asked in that search, and no site at all answering is
+    said as the person's own connection. Only a site really asked over the network counts, for or against. No date and
+    no cause: neither is known."""
 
     def __init__(self) -> None:
-        self.systems: dict[str, str] = {}  # each employer asked: its job system ("" for none)
+        self.systems: dict[str, str] = {}  # each employer to ask: its job system ("" for none)
+        self.servers: dict[str, str] = {}  # ... and what it fails with, where that's known before it's asked
         self.failed: dict[str, str] = {}  # each that never answered: the host asked
         self.answered: set[str] = set()  # the job systems (or "") that answered
+        self.heard: set[str] = set()  # ... and the servers
+        self.skipped: set[str] = set()  # each not asked, as its server wasn't answering
 
-    def add(self, name: str, kind: str) -> None:
+    def add(self, name: str, kind: str, cfg: Any = None) -> None:
         system = _KIND_SYSTEM.get(kind, kind)
         self.systems[name] = system if system in ATS_NAMES and system != "company_site" else ""
+        host = _SHARED_HOSTS.get(kind, "")
+        if kind == "workday" and isinstance(cfg, str):
+            host = urlsplit(cfg).hostname or ""
+        self.servers[name] = fails_with(host) if host else ""
 
     def note(self, name: str, host: str | None) -> None:
-        """One employer's search as it ended: `host`, where it never answered; else None."""
+        """One employer's search as it ended: `host`, where it never answered; else None, for a site that did."""
         if host is None:
             self.answered.add(self.systems.get(name, ""))
+            self.heard.add(self.servers.get(name, ""))
         else:
             self.failed[name] = host
 
     def given_up(self, name: str) -> bool:
-        """Is this employer's job system one that isn't answering (two of its employers so far, none of them answered,
-        while something else did)? It isn't asked then."""
-        system = self.systems.get(name, "")
-        return (bool(system) and system not in self.answered and bool(self.answered)
-                and sum(self.systems[n] == system for n in self.failed) >= 2)
+        """Is this employer on a server that isn't answering (two of its employers so far, none of them answered, while
+        something else did)? It isn't asked then."""
+        server = self.servers.get(name, "")
+        if (not server or server in self.heard or not self.answered
+                or sum(fails_with(h) == server for h in self.failed.values()) < 2):
+            return False
+        self.skipped.add(name)
+        return True
+
+    def ask_after_all(self, name: str) -> bool:
+        """Was this employer given up on, and has its server answered since (another of its employers, asked at the
+        same time)? It's asked then."""
+        if name not in self.skipped or self.servers[name] not in self.heard:
+            return False
+        self.skipped.discard(name)
+        return True
 
     def say(self, errors: dict[str, str]) -> None:
         """Put what the search learned into its errors, in the person's words."""
-        if (len(self.failed) == len(self.systems) and not self.answered
-                and len({self.systems[n] or n for n in self.failed}) >= 2):
-            errors.clear()
+        if not self.answered and len({fails_with(h) for h in self.failed.values()}) >= 2:
+            for name in self.failed:
+                errors.pop(name, None)
             errors["Your connection"] = ("Your computer couldn't reach any employer's site. Check your internet "
                                          "connection, then press Find jobs again.")
             return
@@ -352,17 +392,23 @@ class Reach:
         for system in sorted({s for s in self.systems.values() if s}):
             names = [n for n, s in self.systems.items() if s == system]
             failed = [n for n in names if n in self.failed]
+            skipped = [n for n in names if n in self.skipped]
+            servers = {fails_with(self.failed[n]) for n in failed} | {self.servers[n] for n in skipped}
             if (not self.answered or system in self.answered or len(failed) < 2
-                    or any(n not in self.failed and n in errors for n in names)):
+                    or len(failed) + len(skipped) != len(names) or skipped and len(servers) > 1):
                 continue
             for n in failed:
                 errors.pop(n, None)
-            said.update(failed)
-            errors[ATS_NAMES[system]] = (f"{ATS_NAMES[system]}, the job system {len(names)} of your employers use, "
-                                         "isn't answering. Nothing to do: the desk looks again at each search.")
+            said.update(names)
+            errors[ATS_NAMES[system]] = (f"{ATS_NAMES[system]}, the job system {len(names)} of the employers in this "
+                                         "search use, isn't answering. Nothing to do: the desk looks again at each "
+                                         "search.")
         for name, host in self.failed.items():
             if name not in said:
                 errors[name] = unanswered(host)
+        for name in self.skipped - said:
+            errors[name] = (f"The desk didn't ask this site, as others on {self.servers[name]} didn't answer. The desk "
+                            "looks again at the next search.")
 
 
 class NoPlaceFilter(SearchError):
@@ -2008,6 +2054,7 @@ async def _careerpages(client: httpx.AsyncClient, cfg: Any, query: str, limit: i
             asked += 1
             url = f"{site}/jobs/search?" + urlencode({"page": n, "query": wording})
             r = await client.request("GET", url, headers={"Accept": "text/html"})  # once: no retries
+            _heard()
             if r.status_code == 202 or r.headers.get("x-amzn-waf-action"):
                 _CHALLENGED[site] = time.monotonic()
                 if out:
@@ -3437,6 +3484,7 @@ async def _google_careers(client: httpx.AsyncClient, cfg: Any, query: str, limit
         raise SearchError("The google_careers search names no location")
     url = f"{GOOGLE_RESULTS}?" + urlencode({"location": place})
     r = await client.request("GET", url)
+    _heard()
     if "/sorry/" in r.url.path or r.status_code == 429:
         raise SearchError("www.google.com answered with a bot check; search it on its own page")
     _raise_for(r, url)
@@ -3763,6 +3811,7 @@ async def _send(client: httpx.AsyncClient, method: str, url: str, **kw: Any) -> 
             if attempt == tries - 1:
                 raise
         else:
+            _heard()
             asked = _retry_after(r) if r.status_code in RETRY_STATUS else None
             if r.status_code == 429:  # (a data centre asked to be left alone: no request to it starts till then)
                 rest_workday(url, asked)
@@ -3920,7 +3969,7 @@ async def search_companies(
     for company in companies:  # (all of them first: a system's count is of every employer asked)
         for k in company.get("search") or {}:
             if k in SEARCHERS or k in BROWSER_SEARCHES:
-                whose.add(company["name"], k)
+                whose.add(company["name"], k, company["search"][k])
                 break
 
     async def one(company: dict[str, Any]) -> None:
@@ -3946,6 +3995,7 @@ async def search_companies(
         wordings = [""] if once else wordings_for(kind, query)
         failed: list[str] = []
         unreached: list[str] = []  # (the hosts of the failures that were no answer at all)
+        heard: list[bool] = []  # (a response that came back, whatever it said)
         tried = 0
 
         async def in_turn() -> None:
@@ -3982,6 +4032,7 @@ async def search_companies(
             async with sem:
                 if whose.given_up(company["name"]):
                     return
+                _HEARD.set(heard)
                 in_time = await _within(in_turn(), seconds)
             # a whole answer by place, before the titles are applied (an employer with several sites keeps none:
             # one site down and the other answering reads as no failure, _workday)
@@ -4009,9 +4060,10 @@ async def search_companies(
                 f" ({len(failed)} of {len(wordings)} searches failed; the others' results are listed)"
                 if partial else "")
         if kept is None:
+            # (never a resting data centre's refusal, made up here without asking: neither way)
             if unreached and not found and len(unreached) == len(failed):
                 whose.note(company["name"], unreached[0])
-            elif in_time or found:
+            elif heard or found or in_time and not failed:
                 whose.note(company["name"], None)
         results.extend(keep_listings(company["name"], found, terms, kept_limit(company, limit), query,
                                      posted_within_days, matches))
@@ -4019,6 +4071,7 @@ async def search_companies(
     places_read = _PLACES_READ.set({})  # (the employers' tasks share it: each posting is read once a run)
     try:
         await asyncio.gather(*(one(c) for c in companies))
+        await asyncio.gather(*(one(c) for c in companies if whose.ask_after_all(c["name"])))
     finally:
         _PLACES_READ.reset(places_read)
         if own:

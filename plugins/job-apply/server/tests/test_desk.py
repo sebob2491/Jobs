@@ -6551,7 +6551,7 @@ def test_the_desks_words_name_its_buttons_and_the_window(srv, job_apply_home):
                                # (search.py's Reach: a site, a job system, the person's own connection)
                                "Gone Co": "careers.goneco.example didn't answer. The desk looks again at the next "
                                           "search.",
-                               "iCIMS": "iCIMS, the job system 9 of your employers use, isn't answering. Nothing to "
+                               "iCIMS": "iCIMS, the job system 9 of the employers in this search use, isn't answering. Nothing to "
                                         "do: the desk looks again at each search."})
 
     async def go():
@@ -6596,7 +6596,7 @@ def test_the_desks_words_name_its_buttons_and_the_window(srv, job_apply_home):
                      "SearchError: x says its job board is unavailable right now"],
                     ["Gone Co: careers.goneco.example didn't answer. The desk looks again at the next search.",
                      "careers.goneco.example didn't answer. The desk looks again at the next search."],
-                    ["iCIMS, the job system 9 of your employers use, isn't answering. Nothing to do: the desk looks "
+                    ["iCIMS, the job system 9 of the employers in this search use, isn't answering. Nothing to do: the desk looks "
                      "again at each search.", ""]], errs
     assert "the desk's browser window" in how and "automation" not in how, how
 

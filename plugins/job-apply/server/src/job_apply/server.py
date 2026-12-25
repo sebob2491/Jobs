@@ -643,7 +643,7 @@ async def search_company_jobs(
         name, cfg = item["company"], item["config"]
         if reach.given_up(name):
             continue
-        found, failures, unreached = [], [], []
+        found, failures, unreached, down = [], [], [], False
         wordings = wordings_for(item["kind"], query)
         with places_read_once():  # (a posting read for one wording isn't requested again for the next)
             for wording in wordings:
@@ -665,6 +665,7 @@ async def search_company_jobs(
                         await sitecore_search(browser.capture_json, cfg, wording, found)
                 except SiteDown as e:  # the board itself is down: said plainly
                     failures.append(str(e))
+                    down = True
                 except Exception as e:  # one wording failing keeps the others' results
                     why = str(e).splitlines()[0][:150] if str(e) else ""
                     failures.append(f"browser search: {type(e).__name__}: {why}")
@@ -673,7 +674,7 @@ async def search_company_jobs(
                         break
         if unreached and len(unreached) == len(failures) and not found:
             reach.note(name, unreached[0])
-        else:
+        elif found or not failures or down:  # (a browser that wouldn't start says nothing of the site)
             reach.note(name, None)
         if failures:
             out["errors"][name] = failures[0] + (
