@@ -267,8 +267,8 @@ class FillingMixin:
         # question already put to them on its card: autofill's `answered`)
         asked = {pipeline.question_key(str(q.get("label") or "")) for q in run.questions or [] if isinstance(q, dict)}
         answered = {*run.once, *run.asked_once, *run.asked_once.values(), *asked} - {""}
+        self._keep_heading(run)  # (before the resume goes in: a tab or a desk that ends midway forgets nothing)
         result = await self.srv.autofill(job_id=run.job_id, answered=sorted(answered), **how)
-        self._keep_heading(run)
         self._said_uploads(run, result)
         self._said_declined(run, result)
         return result

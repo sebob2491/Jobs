@@ -990,7 +990,7 @@ def test_a_refusal_the_desk_cant_read_is_never_sent_by_itself(srv, monkeypatch, 
     assert r.status == "ready" and r.look_at, (r.code, r.reason, r.log)
 
 
-@pytest.mark.parametrize("again", ["the same run", "the desk restarted", "the card removed"])
+@pytest.mark.parametrize("again", ["the same run", "the desk restarted", "the card removed", "the tab died"])
 def test_a_draft_gone_on_with_never_loses_that_its_resume_box_is_only_a_heading(srv, monkeypatch, again):
     """The site kept the draft and shows no resume box in it any more: after the desk was restarted, or the job taken
     off its page and applied to again, nothing said there had been one, and Submit for me sent it (the check of that
@@ -998,6 +998,16 @@ def test_a_draft_gone_on_with_never_loses_that_its_resume_box_is_only_a_heading(
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     job = srv.add_job(url=fixture_url("site/jobvite-add-resume.html") + "?keeps&draft", title="Recruiter",
                       company="Example Freight")["job"]
+    filled = srv.autofill
+
+    async def dies(*args, **kw):  # (the resume went in, and nothing after it)
+        await filled(*args, **kw)
+        srv.autofill = filled
+        await srv.browser.current_tab.close()
+        raise RuntimeError("the tab closed")
+
+    if again == "the tab died":
+        monkeypatch.setattr(srv, "autofill", dies)
 
     async def go():
         applier = Applier(srv)
@@ -1005,9 +1015,12 @@ def test_a_draft_gone_on_with_never_loses_that_its_resume_box_is_only_a_heading(
         applier.start()
         try:
             r = applier.enqueue(job["id"], submit=True)
-            await until(lambda: r.status in ("needs_you", "ready", "submitted"), about=state(r))
-            assert (r.status, r.look_at) == ("ready", [LISTED]), r.log
-            await r.page.close()
+            await until(lambda: r.status in ("needs_you", "ready", "submitted", "failed"), about=state(r))
+            if again == "the tab died":
+                assert r.status == "failed", r.log
+            else:
+                assert (r.status, r.look_at) == ("ready", [LISTED]), r.log
+                await r.page.close()
             if again == "the desk restarted":
                 await applier.stop()
                 applier = Applier(srv)
@@ -1015,8 +1028,9 @@ def test_a_draft_gone_on_with_never_loses_that_its_resume_box_is_only_a_heading(
                 applier.start()
             elif again == "the card removed":
                 applier.runs.pop(job["id"])
-            r = applier.enqueue(job["id"], submit=True)
-            await until(lambda: r.status in ("needs_you", "ready", "submitted"), about=state(r))
+            # (Try again on the card, or Apply again on the page)
+            r = applier.resume(job["id"]) if again == "the tab died" else applier.enqueue(job["id"], submit=True)
+            await until(lambda: r.status in ("needs_you", "ready", "submitted", "failed"), about=state(r))
             assert await r.page.locator("#resume-header").count() == 0
             assert r.status == "ready" and LISTED in r.look_at, (r.look_at, r.log)
         finally:
