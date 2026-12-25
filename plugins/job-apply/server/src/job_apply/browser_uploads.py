@@ -11,13 +11,32 @@ from typing import TYPE_CHECKING, Any
 
 from playwright.async_api import Error as PlaywrightError, Frame, Locator, Page, TimeoutError as PlaywrightTimeout
 
-from .formjs import (FILED_JS, KEPT_DELETE_JS, KEPT_ROWS_JS, KEPT_STATE_JS, UNKEPT_DELETE_JS, UNKEPT_FORGET_JS,
-                     UNKEPT_PRESSED_SHOWN_JS, UNKEPT_SHOWN_JS, UPLOAD_NOT_KEPT_JS, UPLOAD_STATE_JS)
-from .review_check import _is_own
+from .formjs import (EXTRACT_JS, FILED_JS, KEPT_DELETE_JS, KEPT_ROWS_JS, KEPT_STATE_JS, UNKEPT_DELETE_JS,
+                     UNKEPT_FORGET_JS, UNKEPT_PRESSED_SHOWN_JS, UNKEPT_SHOWN_JS, UPLOAD_NOT_KEPT_JS, UPLOAD_STATE_JS)
+from .review_check import _cut, _FILE_NAME, _is_own, _OTHER_FILE, _RESUME_BOX, beside_file
+
+
+AGAIN = "again: the page was loaded since"  # an upload's result, where the desk had put the file in the page before
 
 
 class NotShown(ValueError):
     """A file went into a site's own upload, and the page didn't then show it by its name."""
+
+
+def _same_name(listed: str, name: str) -> bool:
+    """Is a listed file this very one, as the site writes its name: in other letters, with other marks for its spaces,
+    or its size after it ("RESUME.PDF (18 KB)"); never one with a number or a word put to it, which may be another."""
+    def plain(said: str) -> str:
+        end = _FILE_NAME.search(said)
+        return re.sub(r"(?:%20|[\s_+-])+", " ", said[:end.end()] if end else said).strip().casefold()
+    return plain(listed) == plain(name)
+
+
+def _another_document(name: str) -> bool:
+    """Does a file's name say it's another document than a resume ("cover-letter.pdf")?"""
+    said = re.sub(r"[\W_]+", " ", name)
+    return bool(_OTHER_FILE.search(said) or re.search(r"\b(?:cover|letter)\b", said, re.I)) \
+        and not _RESUME_BOX.search(said)
 
 
 class UploadsMixin:
@@ -29,6 +48,8 @@ class UploadsMixin:
 
         _files_in: dict[Page, list[str]]
         _files_listed: dict[Page, set[str]]
+        _files_words: dict[Page, set[str]]
+        _files_refused: dict[Page, dict[str, str]]
         _touch_marks: dict[Page, tuple[Any, str, dict[str, int]]]
 
         async def page(self) -> Page: ...
@@ -37,61 +58,126 @@ class UploadsMixin:
 
         def _locator(self, page: Page, element_id: str) -> Locator: ...
 
+        def _frame_prefix(self, frame: Frame, page: Page) -> str: ...
+
         @staticmethod
         def _check_clickable(info: dict[str, Any], url: str = "", agreement: bool = False) -> None: ...
 
     def _file_in(self, tab: Page, fields: list[dict[str, Any]]) -> None:
-        """The value of a resume box read from its heading (formjs's `listed`: the files named under it): the last file
-        the desk put in through it in this tab, or the person added there (their_files), where it's still listed. Any
-        other name there may be a line on how to name the file, or one the site kept from an earlier visit: the box is
-        empty, and the desk's own goes in, once. With a file `given` through it already and neither listed (the site
-        says it in other words, or shows another file since), the box holds one the desk can't name (`which_file`):
-        nothing goes in over it, and it's the person's to look at before Submit for me sends it."""
+        """The value of a resume box read from its heading (formjs's `listed`: the files named under it): the file that
+        went in last, put there by the desk in this tab or by the person (their_files), where it's still listed. It is
+        listed under its own name; under one with a number or a word put to it ("resume (1).pdf") only where that name
+        wasn't there before it went in, as it may be an old one the site kept. Any other name there may be a line on how
+        to name the file, or one kept from an earlier visit: the box is empty, and the desk's own goes in, once.
+        A file the site says it refused (on the file's own row: beside_file) isn't in: the box is empty, with the site's
+        words for the card (`refused`). With a file `given` through it already and not listed (the site says it in other
+        words, or shows another file since), or listed among words that don't say it's in, the box holds one the desk
+        can't tell (`which_file`: the file listed and the words, for the card): nothing goes in over it, and it's the
+        person's to look at before Submit for me sends it."""
+        known = self._files_words.get(tab) or set()
         for f in fields:
-            if "listed" in f:
-                f["value"] = next((shown for name in reversed(self._files_in.get(tab, []))
-                                   for shown in f["listed"] if _is_own(shown, {name}, ())), "")
-                if not f["value"] and f.get("given"):
-                    f["value"], f["which_file"] = "uploaded", True
+            if "listed" not in f:
+                continue
+            before = f.get("given")  # (None: nothing went in since the page was loaded)
+            rows = [(name, *beside_file(w for w in words if w not in known))
+                    for name, words in zip(f["listed"], f["listed_beside"])]
+            last = (self._files_in.get(tab) or [""])[-1]
+            new = [r for r in rows if r[0] not in (before or [])]
+            mine = [r for r in rows if last and _same_name(r[0], last)] or [
+                r for r in new if last and before is not None and _is_own(r[0], {last}, ())]
+            refused = next((r[2] for r in mine if r[1] == "refused"), "") if mine else \
+                new[0][2] if new and all(r[1] == "refused" for r in new) else ""
+            # (words of a refusal that stand under the heading, by no file's name: whose they are isn't sure)
+            near = next((w for w in f["listed_near"] if w not in known and beside_file([w])[0] == "refused"), "")
+            f["value"] = ""
+            if mine and not any(r[1] for r in mine) and not near:
+                f["value"] = mine[0][0]
+                # (and one the site kept, listed beside it under a name much like it)
+                f["listed_too"] = [n for n in f["listed"] if (before is None or n in before)
+                                   and not any(_same_name(n, name) for name in self._files_in[tab])
+                                   and _is_own(n, set(self._files_in[tab]), ())]
+            elif refused:
+                f["refused"] = _cut(refused)
+            elif mine or before is not None:
+                shown = mine or new or rows or [("", "", "")]
+                name, _, words = next((r for r in shown if r[1]), shown[0])
+                f["value"], f["which_file"] = "uploaded", (_cut(name), _cut(words or near))
+            if f["value"] and (why := (self._files_refused.get(tab) or {}).get(f["label"])):
+                f["theirs_refused"] = why
 
     def files_listed(self, tab: Page, fields: list[dict[str, Any]]) -> None:
-        """The files a page lists in its resume boxes now, for their_files to tell what's new there later."""
+        """The files a page lists in its resume boxes now, for their_files to tell what's new there later; and until a
+        file goes in, the words that stand there anyway ("PDF or Word, 2 MB at most"), which say nothing of one."""
         if boxes := [f for f in fields if "listed" in f]:
             self._files_listed[tab] = {n for f in boxes for n in f["listed"]}
+            if not self._files_in.get(tab):
+                self._files_words.setdefault(tab, set()).update(
+                    w for f in boxes for w in [*f["listed_near"], *(w for words in f["listed_beside"] for w in words
+                                                                    if beside_file([w])[0] != "refused")])
 
-    async def _mark_given(self, tab: Page, field: dict[str, Any]) -> None:
-        """A file went in through this resume box: said on the page's window, so it holds when the site draws the box
-        again, and is gone when the page is loaded again."""
+    async def _listed_now(self, tab: Page, field: dict[str, Any]) -> list[str]:
+        """The files a resume box lists as one is about to go in, with those it did when the page was read: one the
+        site drew since then was there before it too."""
+        names = list(field["listed"])
+        with contextlib.suppress(Exception):
+            frame = self._frame_for(tab, field["id"])
+            data = await browser._bounded(frame.evaluate(EXTRACT_JS, self._frame_prefix(frame, tab)))
+            names += [n for f in data["fields"] if f["label"] == field["label"] for n in f.get("listed") or []]
+        return list(dict.fromkeys(names))
+
+    async def _mark_given(self, tab: Page, field: dict[str, Any], before: list[str]) -> None:
+        """A file went in through this resume box, which listed the files `before` until then: said on the page's
+        window, so it holds when the site draws the box again, and is gone when the page is loaded again."""
         with contextlib.suppress(KeyError, PlaywrightError):  # (its frame gone meanwhile)
             await self._frame_for(tab, field["id"]).evaluate(
-                "(k) => { window.__jaFilesGiven = {...(window.__jaFilesGiven || {}), [k]: true}; }", field["label"])
+                "([k, before]) => { const had = window.__jaFilesGiven || {}; "
+                "window.__jaFilesGiven = {...had, [k]: [...new Set([...(had[k] || []), ...before])]}; }",
+                [field["label"], before])
 
     async def their_files(self, tab: Page, fields: list[dict[str, Any]]) -> None:
         """At the person's Carry on, with a page they may have worked in since the desk last read it (`fields`, as peek
         reads them): a file listed in a resume box that wasn't there at the stop is one they added, and the box's value
-        from here on, where they were heard at that box's own button (mark_touches). Where they weren't, it may be one
-        the site kept from an earlier visit and listed late: it's left where it is, never taken for theirs. Either way,
-        and where they were heard choosing a file there that the page doesn't name, the desk's own never goes in."""
+        from here on, where they were heard choosing that very file in that box's own menu (mark_touches). Any other
+        new one may be a file the site kept from an earlier visit and listed late: it's left where it is, never taken
+        for theirs. Either way, and where they were heard putting a file there that the page doesn't name, or one that
+        may be for this box, the desk's own never goes in over it; but it does in place of one the site refused, and
+        that's said. A file put in elsewhere (another box's menu, "cover-letter.pdf") says nothing of this box."""
         if (had := self._files_listed.get(tab)) is None:
             return
-        pressed, filed = await self._files_heard(tab)
+        filed = await self._files_heard(tab)
         for f in fields:
             if "listed" not in f:
                 continue
-            new = {n for n in f["listed"] if n not in had}
-            if f["label"] in pressed and len(new) == 1:
-                self._files_in.setdefault(tab, []).extend(new)
-            if new or f["label"] in pressed and filed:
-                await self._mark_given(tab, f)
-                f["given"] = True
+            here = [n for heading, names in filed if heading == f["label"] for n in names if not _another_document(n)]
+            # (a cover letter, by its name, put in here is never the resume: held for the person to look at)
+            unsure = [n for heading, names in filed for n in names
+                      if (heading == f["label"] if _another_document(n) else heading is None)]
+            other = [n for _, names in filed for n in names if n not in here and n not in unsure]
+            known = self._files_words.get(tab) or set()
+            refused = {n: said for n, words in zip(f["listed"], f["listed_beside"])
+                       if (said := beside_file(w for w in words if w not in known))[0] == "refused"}
+            new = [n for n in dict.fromkeys(f["listed"]) if n not in had and not any(_same_name(n, o) for o in other)]
+            if here and (why := next((said for n, (_, said) in refused.items() if _same_name(n, here[-1])), "")):
+                self._files_refused.setdefault(tab, {})[f["label"]] = _cut(why)
+                here, new = [], [n for n in new if n not in refused]
+            elif here:  # (the last they chose; under the site's own name for it, where it's the one new file there)
+                self._files_refused.get(tab, {}).pop(f["label"], None)
+                renamed = [n for n in new if _is_own(n, {here[-1]}, ())]
+                self._files_in.setdefault(tab, []).append(
+                    renamed[0] if len(renamed) == 1 and not any(_same_name(n, here[-1]) for n in new) else here[-1])
+            if here or unsure or new:
+                before = [n for n in f["listed"] if n not in here]
+                await self._mark_given(tab, f, before)
+                f["given"] = list(dict.fromkeys([*(f.get("given") or []), *before]))
         self.files_listed(tab, fields)
         self._file_in(tab, fields)
 
-    async def _files_heard(self, tab: Page) -> tuple[set[str], bool]:
-        """The headings of the resume boxes whose button the person pressed since mark_touches, and whether they chose
-        a file in any file box, on the page listened to or the one the tab was loaded to since (its world is made as it
-        loads, and asked for by its name); none where the tab wasn't listened to."""
-        pressed, filed = set[str](), False
+    async def _files_heard(self, tab: Page) -> list[tuple[str | None, list[str]]]:
+        """The files the person put in since mark_touches (formjs's TOUCH_MARK_JS), on the page listened to or the one
+        the tab was loaded to since (its world is made as it loads, and asked for by its name): each time, the heading
+        of the button whose menu took them, or None where that isn't known, and their names; none where the tab wasn't
+        listened to."""
+        filed: list[tuple[str | None, list[str]]] = []
         if (mark := self._touch_marks.get(tab)) is not None:
             contexts = set(mark[2].values())
             with contextlib.suppress(Exception):
@@ -102,10 +188,10 @@ class UploadsMixin:
                 with contextlib.suppress(Exception):
                     got = await browser._bounded(mark[0].send("Runtime.evaluate", {
                         "expression": FILED_JS, "contextId": context, "returnByValue": True}), browser.TOUCH_WAIT)
-                    said = (got.get("result") or {}).get("value") or {}
-                    pressed |= {str(k) for k in said.get("menus") or []}
-                    filed = filed or said.get("filed") is True
-        return pressed, filed
+                    for each in (got.get("result") or {}).get("value") or []:
+                        heading = each.get("heading")
+                        filed.append((None if heading is None else str(heading), [str(n) for n in each["names"]]))
+        return filed
 
     async def upload_not_kept(self) -> str | None:
         """The name of a file the page shows as uploaded though its own upload fields stayed empty (EMD's Phenom,

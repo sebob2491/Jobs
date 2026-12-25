@@ -34,6 +34,7 @@ from .autofill import common_questions as bank_questions
 from .autofill import (SIGN_UP_DECLINED, degree_major, documents_asked, is_eeo_rule, is_empty_value, is_how_heard,
                        is_name_rule, is_school_rule, norm, place_words, plan_autofill, profile_entries, resolve_field)
 from .browser import BrowserSession, BrowserUnavailable, SiteDown, SubmitBlocked, final_text
+from .browser_uploads import AGAIN
 from .mailbox import MailboxError, site_domain
 from .postings import FetchError, Posting, fetch_posting, finalize, parse_html
 from .recommend import avoided_title
@@ -1312,7 +1313,8 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
         # (a file the fill sent itself, "uploaded <name>": never one it found the page showing already)
         entry = {"id": r["id"], "label": src.get("label"), "value": src.get("value"), "from": src.get("rule"),
                  **({"refreshed": True} if src.get("refreshed") else {}),
-                 **({"uploaded": True} if r["ok"] and str(r.get("result") or "").startswith("uploaded ") else {})}
+                 **({"uploaded": True} if r["ok"] and str(r.get("result") or "").startswith("uploaded ") else {}),
+                 **({"put_again": True} if r["ok"] and str(r.get("result") or "").endswith(f" {AGAIN}") else {})}
         if r["ok"]:
             filled.append(entry)
         else:

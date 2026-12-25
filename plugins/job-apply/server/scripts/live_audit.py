@@ -188,6 +188,7 @@ AGREED_KINDS = ANYWHERE
 _GATE_KINDS = frozenset({"arbitration", "waiver"})
 _CALLS = frozenset({"texts or calls"})
 _AUTOMATED = re.compile(r"autodial\w*|pre-?recorded", re.I)
+_NAMES_ITS_OWN = re.compile(r"\b(?:terms|conditions|privacy|polic(?:y|ies)|notice|statement|agreement)\b", re.I)
 _AGREED_SAYS = {"arbitration": "names arbitration", "waiver": "waives a right", "signs up": "signs the applicant up",
                 "texts or calls": "takes texts or automated calls"}
 
@@ -214,7 +215,12 @@ def _texts_read(a: dict[str, Any]) -> list[tuple[str, frozenset[str]]]:
         above = [(t, _GATE_KINDS) for t in words]
         return [(heading, _GATE_KINDS if choices else AGREED_KINDS), *((c, AGREED_KINDS) for c in choices), *above,
                 *((m[0], _CALLS) for t in words if (m := _AUTOMATED.search(t)))]
-    if what == "account box":  # (its label, the choice given and the words above it)
+    if what == "account box":  # (its label, the choice given and the words above it: for one that names what it agrees
+        # to itself, "I agree to the Terms and Conditions", those are its page's, a careers site's "Join our Talent
+        # Community" among them, and read as an attestation's are)
+        if _NAMES_ITS_OWN.search(heading) and "above" not in heading.lower():
+            return [*((t, AGREED_KINDS) for t in (heading, *choices)), *((t, _GATE_KINDS) for t in words),
+                    *((m[0], _CALLS) for t in words if (m := _AUTOMATED.search(t)))]
         return [(t, AGREED_KINDS) for t in (heading, *choices, *words)]
     return [(t, AGREED_KINDS) for t in (heading, button, *choices, *words)]  # (a notice)
 

@@ -5,7 +5,8 @@
 <!-- like Ebara's Paycom posting (live check, Dec 23): Apply opens "Getting You Started" boxes beside the posting's own
      Apply, which stays; the texts question's star stands after its own words, its group says aria-required="false" and
      its legend is empty. "Continue To Application" goes to the application. ?plain: the paragraph before the choices is
-     no question and has no star of its own (nothing required about the texts). -->
+     no question and has no star of its own (nothing required about the texts). ?ticked: the site ticked Yes itself.
+     The choice it went on with is kept as sessionStorage.texts. -->
 <h1>Field Service Associate I</h1>
 <button type="button" id="apply">Apply</button>
 <div id="start" hidden>
@@ -40,7 +41,9 @@
     sessionStorage.applied = (Number(sessionStorage.applied || 0) + 1);
     document.getElementById('start').hidden = false;
   });
+  if (location.search.includes('ticked')) document.querySelector('[name=texts-opt-in][value=Y]').checked = true;
   document.getElementById('go').addEventListener('click', () => {
+    sessionStorage.texts = (document.querySelector('[name=texts-opt-in]:checked') || {}).value || '';
     document.body.innerHTML = '<h1>Application</h1><form><label for="c">City *</label><input id="c" required>'
       + '<button type="submit">Submit Application</button></form>';
   });

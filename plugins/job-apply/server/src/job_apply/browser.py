@@ -41,7 +41,7 @@ from .browser_blocks import BlocksMixin
 from .browser_dates import DatesMixin
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin
-from .browser_uploads import NotShown, UploadsMixin
+from .browser_uploads import AGAIN, NotShown, UploadsMixin
 from .formjs import (ACTED_JS, ALL_WORDS_JS, CARDS_TOUCHED_JS, STILL_THERE_JS,
                      CHALLENGE_JS, CHOICE_ON_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
                      LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, QUIET_JS, STEPS_BAR_JS, TOUCH_MARK_JS,
@@ -789,6 +789,10 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         # it was last read (browser_uploads: _file_in, their_files)
         self._files_in: dict[Page, list[str]] = {}
         self._files_listed: dict[Page, set[str]] = {}
+        # and the words that stood there before a file went in, and the site's words where it refused the person's own
+        # file, by the box's label
+        self._files_words: dict[Page, set[str]] = {}
+        self._files_refused: dict[Page, dict[str, str]] = {}
         # the tabs whose boxes the person changes are heard (mark_touches): the DevTools session, the main frame's id
         # and each marked frame's isolated world
         self._touch_marks: dict[Page, tuple[Any, str, dict[str, int]]] = {}
@@ -2080,12 +2084,14 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if "listed" in field:  # (its own value says whether the file is in: the page may name it all the same)
                 if _is_own(str(field.get("value") or ""), {path.name}, ()):
                     return "already uploaded on this page"
-                said = f"uploaded {path.name}"
+                # (put in before, and gone with the page it was on: said on the job's card, Applier._said_uploads)
+                again = field.get("given") is None and path.name in self._files_in.get(page, [])
+                before = await self._listed_now(page, field)
                 with contextlib.suppress(NotShown):  # (it went in, and the page says so in words of its own: _file_in)
-                    said = await self._upload_through(page, loc, path)
+                    await self._upload_through(page, loc, path)
                 self._files_in.setdefault(page, []).append(path.name)
-                await self._mark_given(page, field)
-                return said
+                await self._mark_given(page, field, before)
+                return f"uploaded {path.name}" + (f" {AGAIN}" if again else "")
             # Once a page: UKG Pro (Nikon's, live run 13) empties its upload box once it has the file, so it read as
             # never uploaded, and each upload set its resume reading going again, which emptied Address 1 and Zip
             # after they were filled. Remembered on the box, so a reloaded page (its form reset) gets it again

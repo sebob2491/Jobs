@@ -40,6 +40,10 @@ SAID = {
     "entry": "{label} shows {shows}, which isn't in your profile",
     "resume": "{label} holds {shows}, a file the site kept from before",
     "which_file": "the page doesn't say which file is in {label}",
+    "listed_file": "{label} lists {shows}, and the desk can't tell that it's the resume to send",
+    "file_words": "the page says \u201c{why}\u201d by {label}, so the desk can't tell that your resume is in",
+    "file_refused": "the site turned down the file you added to {label} (\u201c{why}\u201d), so the desk put its own "
+                    "in",
     "unnamed": "a question with choices was left empty, and the desk couldn't read what it asks",
     "no_resume": "it asks for a resume, and none went in",
     "no_name": "your name isn't on any page of it the desk saw, so it may not be the application",
@@ -691,8 +695,16 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
             continue
         if agreed_only:
             continue
-        if f.get("which_file"):  # (a file went in there, and the page doesn't name it: browser_uploads._file_in)
-            yield fid, Look("which_file", label or "Resume", section=where)
+        if f.get("which_file"):  # (one went in, and the page doesn't say so in so many words: browser_uploads._file_in)
+            file, words = f["which_file"]
+            yield fid, Look("file_words" if words else "listed_file" if file else "which_file", label or "Resume", file,
+                            why=words, section=where)
+            continue
+        if f.get("theirs_refused"):
+            yield fid, Look("file_refused", label or "Resume", why=f["theirs_refused"], section=where)
+            continue
+        if f.get("listed_too"):
+            yield fid, Look("listed_file", label or "Resume", f["listed_too"][0], section=where)
             continue
         if f.get("kind") == "file":
             named = f"{label} {clean_label(section)}"
@@ -1437,6 +1449,27 @@ _BESIDE_FILE = re.compile(
     r"documents?|files?|attach(?:ed|ments?)|names?|my|your|r[e\u00e9]sum[e\u00e9]s?|cv|cover letter|on|"
     r"[ap]m|[kmg]?b|bytes|jan\w*|feb\w*|mar\w*|apr\w*|may|june?|july?|aug\w*|sep\w*|oct\w*|nov\w*|dec\w*)\b"
     r"|[^a-z\u00c0-\u024f]+", re.I)
+
+
+# What a site says of a file it refused, and what else it may say on its row of one that's in
+_REFUSED_FILE = re.compile(
+    r"\b(?:fail\w*|errors?|not|cannot|cant|couldnt|unable|unsupported|invalid|incorrect|wrong|corrupt\w*|damaged|"
+    r"infected|virus|empty|too (?:large|big|long|small|many)|larger|exceed\w*|max(?:imum)?|limit\w*|must|only|allowed|"
+    r"reject\w*|refused|denied|declined|try again|problem|unsuccessful\w*)\b|n['\u2019]t\b", re.I)
+_IN_ALREADY = re.compile(r"\b(?:success(?:ful(?:ly)?)?|completed?|done|size|type|added|selected|pdf|docx?|rtf|odt|"
+                         r"txt)\b", re.I)
+
+
+def beside_file(words: Iterable[str]) -> tuple[str, str]:
+    """What the words on a listed file's row say of it: "" where they're only its size, its date, its kind, that it's
+    in and its buttons, "refused" where the site says it didn't take it, else "unsure"; and the words that say so."""
+    unsure = ""
+    for said in words:
+        if _REFUSED_FILE.search(said):
+            return "refused", said
+        if _BESIDE_FILE.sub("", _IN_ALREADY.sub(" ", said)):
+            unsure = unsure or said
+    return ("unsure", unsure) if unsure else ("", "")
 
 
 def _bare(name: str) -> str:

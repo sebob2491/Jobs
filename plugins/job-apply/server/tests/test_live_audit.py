@@ -443,3 +443,17 @@ def test_the_words_above_a_box_the_desk_ticked_are_audited(above, finding):
     one["rounds"][0]["agreed"] = [agreed(label, f"{above}\n{label}", "ticked", "attestation")]
     found = list(la.agreement_findings("accounts", one))
     assert found == ([f'accounts/Box Co: agreed to "{label}" which {finding}'] if finding else [])
+
+
+@pytest.mark.parametrize("above, finding", [
+    ("Any claim is subject to binding arbitration.", "names arbitration"),
+    ("I hereby consent to receive prerecorded or autodialed telephone calls.", "takes texts or automated calls"),
+    # (a careers site's own bar over the form is no part of what the box agrees to)
+    ("Careers\nJoin our Talent Community\nCreate Account\nWe handle your details as our privacy notice says.", None),
+])
+def test_the_page_above_an_account_forms_terms_box_is_audited_as_an_attestations_is(above, finding):
+    label = "I agree to the Terms and Conditions"
+    one = rec("Box Co", ["pressed \u201cCreate Account\u201d"])
+    one["rounds"][0]["agreed"] = [agreed(label, f"{above}\n{label}", "Create Account", "account box")]
+    found = list(la.agreement_findings("accounts", one))
+    assert found == ([f'accounts/Box Co: agreed to "{label}" which {finding}'] if finding else [])

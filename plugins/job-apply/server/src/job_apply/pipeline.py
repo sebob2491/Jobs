@@ -776,6 +776,8 @@ def _terms_above(above: str) -> bool:
 
 # A box whose own words say only that the person agrees: what it agrees to is in the words above it
 _BARE_AGREE = re.compile(r"^\W*(?:yes,? )?i (?:agree|consent|accept)\W*$", re.I)
+# (and one on a line of its own among a page's words)
+_BARE_AGREE_LINE = re.compile(_BARE_AGREE.pattern.replace(r"\W", "[^\\w\\n]"), re.I | re.M)
 # A box that says only that the words above it were understood and agreed to (BrassRing's "Employment At Will", Edward
 # Jones' run 89: "I understand and agree"): on the card with those words. Never ticked for that alone
 _UNDERSTOOD_AGREE = re.compile(r"^\W*(?:yes,? )?i (?:understand|acknowledge),? and (?:agree|accept)\W*$", re.I)
@@ -2956,19 +2958,27 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         that shows another answer than the stop left there, or than the desk left on that page of it, where they have
         pressed or typed in the tab (or gone to another page) and no tool has taken it since. Told so from the page
         alone, it's never enough for a consent, nor for another answer than their profile's: only for one that would
-        be nobody's. Never longer than CORRECTIONS_WAIT; whatever goes wrong, nothing is heard."""
+        be nobody's. In practice mode, where none of that is read, only a file they put in is heard, for the desk's own
+        never to go in over it. Never longer than CORRECTIONS_WAIT; whatever goes wrong, nothing is heard."""
         run = self.runs.get(job_id)
-        if run is None or run.left_page is None or run.page is None or run.status not in ("needs_you", "ready") \
+        if run is None or run.page is None or run.status not in ("needs_you", "ready") \
                 or self.srv.browser.lost(run.page):
             return
         try:
-            await _bounded(self._heard(run, run.page, run.left_page), CORRECTIONS_WAIT)
+            if run.left_page is not None:
+                await _bounded(self._heard(run, run.page, run.left_page), CORRECTIONS_WAIT)
+            elif self.srv.browser.marked(run.page):  # (before the listening is let go: _drop_mark)
+                await _bounded(self._files_only(run.page), CORRECTIONS_WAIT)
         except asyncio.CancelledError:
             raise
         except _Hung:
             run.stop_boxes = None  # (a tab that hangs isn't waited on again for an offer: Applier.corrections)
         except Exception:
             logging.getLogger(__name__).debug("what the person put in by hand wasn't read", exc_info=False)
+
+    async def _files_only(self, tab: Any) -> None:
+        data, _ = await self.srv.browser.peek(tab)
+        await self.srv.browser.their_files(tab, data.get("fields") or [])
 
     async def _heard(self, run: Run, tab: Any, left: dict[str, Any]) -> None:
         browser, over = self.srv.browser, run.went_in.over
@@ -4927,6 +4937,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     + (f"; I filled {_left_said(lost)}, but the page didn't keep {'it' if len(lost) == 1 else 'them'}"
                        if lost else "")
                     + (f"; the page doesn't take what's in {_left_said(refused)}" if refused else "") + "."
+                    + "".join(f" The site turned down the file put in {_left_said([f])}: \u201c{f['refused']}\u201d."
+                              for f in files if f.get("refused"))
                     + (f" Attach the file {_left_said(files)} wants there too, then press Carry on."
                        if files and boxes else ""),
                     questions,
@@ -7572,17 +7584,37 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """A Create Account form's terms boxes, less a bare one ("I agree", "I consent") or one agreeing to "the
         documents above" (Air Liquide's) whose words just above it say what it agrees to and that's more than the
         site's terms: job alerts, a talent network, texts, marketing (the safety audit of Oct 12). Those are the
-        person's (_terms_above)."""
+        person's (_terms_above); and so is any whose page has it agree to what the desk never agrees to, read as an
+        application's own box is (review_check.box_agrees: a jury trial given up, or autodialed calls taken, in the
+        words above "I agree to the Terms and Conditions"), or whose page can't be read."""
+        if not boxes:
+            return []
         kept = []
+        words, there, apart = await self._box_page()
+        others = list(there.values())
         for box in boxes:
             label = box.get("label") or ""
+            now = there.get(str(box.get("id")))
+            if not words or now is None:
+                continue
             if _BARE_AGREE.match(label) or _READ_ABOVE.search(label) or _READ_UNDERSTOOD.match(label):
                 # (gone, or not read: not ticked; agreed to, or read and understood, anything else: the person's)
                 above = await self.srv.browser.words_before(box["id"]) or ""
                 if not _terms_above(above):
                     continue
-                box = {**box, "words_above": above}  # (what it agrees to, kept with the agreement: Run.agreed)
-            kept.append(box)
+                # (from the last box above it, a bare "I agree" too; one of two boxes of the same words can't be told
+                # from the other in the page's, and is read in those just above it)
+                twins = sum(norm(f.get("label") or "") == norm(label) for f in others) > 1
+                near = f"{above}\n{label}" if twins else from_the_box_before(words, now, others)
+                own = max(near.rfind(label), 0)
+                last = max((m.end() for m in _BARE_AGREE_LINE.finditer(near, 0, own)), default=0)
+                if box_agrees(near[last:], [now] if twins else others, now, apart):
+                    continue
+            else:
+                if box_agrees(words, others, now, apart):
+                    continue
+                above = words_above(words, now, AGREED_WORDS, apart)
+            kept.append({**box, "words_above": above})  # (what it agrees to, kept with the agreement: Run.agreed)
         return kept
 
     async def _screening_pause(self, run: Run, data: dict[str, Any], form: str, also: str = "") -> None:
@@ -7912,11 +7944,23 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """A box to tick whose own words don't say what it asks (Taylor Morrison's Workday "Acknowledgment*", run 73:
         what it acknowledges, and certifies, is the paragraph above it) goes on the card with those words. Where they
         hold a sentence of what the desk never agrees to, a release or a sign-up, the card says that sentence whole
-        rather than only the end of the words; one _attest left the person for it keeps the sentence it gave."""
+        rather than only the end of the words; one _attest left the person for it keeps the sentence it gave. A choice
+        named only for its texts ("Opt in for texts to this number", Paycom's, whose question is the paragraph above
+        it) goes with those words too: which texts, and what they cost."""
         out, looks = [], 0
         page: tuple[str, dict[str, dict[str, Any]], list[str]] | None = None
         for q in pending:
             label = clean_label(q.get("label") or "")
+            if (q.get("kind") in ("radio_group", "select", "listbox", "combobox") and q.get("id")
+                    and not q.get("about") and looks < ABOUT_LOOKS
+                    and len(label.split()) <= 8 and _never_for_them(label, only={"texts or calls"})):
+                looks += 1
+                with contextlib.suppress(Exception):  # (gone, or not read: the card as it was)
+                    # (a group's id is its choices', each with its number after it)
+                    first = f"{q['id']}.0" if q["kind"] == "radio_group" else str(q["id"])
+                    above = await self.srv.browser.words_before(first)
+                    if above and norm(above) != norm(label):
+                        q = {**q, "about": above[-ABOUT_SAID:]}
             if q.get("kind") == "checkbox" and q.get("id") and not q.get("about") and looks < ABOUT_LOOKS and (
                     len(label.split()) <= 3 or _BARE_AGREE.match(label) or _READ_ABOVE.search(label)
                     or _READ_UNDERSTOOD.match(label) or _UNDERSTOOD_AGREE.match(label)):

@@ -8,7 +8,8 @@
      ?late=input: once an email address is typed.
      ?only: like EY's: the same boxes (a name, phone and country among them) under a "Create Account" button, with no
      Apply or Submit anywhere: an account first, the application after it. ?only&late=1500: the page draws its Apply
-     (and drops that button) 1.5 seconds later. -->
+     (and drops that button) 1.5 seconds later. ?only&words=<text>&label=<text>: those words, and a required box of that
+     label under them; window.ticked says whether it was ticked as the account was made. -->
 <h1>Career Opportunities: Equipment Technician (10555)</h1>
 <form id="apply" novalidate>
   <label for="em">Email Address: *</label><input id="em" type="text" required>
@@ -38,6 +39,13 @@
     create.textContent = 'Create Account';
     create.addEventListener('click', () => { window.created = (window.created || 0) + 1; });
     apply.replaceWith(create);
+    if (query.has('words')) {
+      create.insertAdjacentHTML('beforebegin', '<h4>Terms</h4><p></p><input type="checkbox" id="tc" required>'
+        + '<label for="tc"></label>');
+      application.querySelector('p').textContent = query.get('words');
+      application.querySelector('label[for=tc]').textContent = query.get('label');
+      create.addEventListener('click', () => { window.ticked = document.getElementById('tc').checked; });
+    }
     document.getElementById('privacy').remove();
     if (late) setTimeout(() => create.replaceWith(apply), Number(late));
   } else if (late) application.hidden = true;

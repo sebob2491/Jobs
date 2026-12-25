@@ -357,6 +357,9 @@ class FillingMixin:
         upload your Unofficial Transcripts”"), and a reference list the desk made from the profile's references:
         entries said as that. Never a file's name (it may hold the person's name or more), nor a reference's details."""
         for f in result.get("filled") or []:
+            if f.get("put_again"):  # (over a file of theirs, maybe, that the desk couldn't hear them add)
+                self._log(run, "the page was loaded again since the desk put your resume in, so the desk put it in "
+                               "again. If you added another file there meanwhile, check which one it shows")
             what = pipeline._document_said(str(f.get("from") or ""))
             if not f.get("uploaded") or not what:
                 continue

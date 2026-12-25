@@ -907,32 +907,48 @@ EXTRACT_JS = r"""
   // for the document itself, never a question that mentions one ("May we share your resume?"), never a button already
   // read as a box nor a dropdown's. A site may keep its button after an upload, so the files named under the heading
   // are `listed`: which of them is this box's (never a line on how to name it, nor a file kept from an earlier visit)
-  // is the browser's to say (browser_uploads: _file_in). `given`: a file was put in through this box since the page was
-  // loaded, by the desk or the person, whatever the page says of it (window.__jaFilesGiven: _mark_given). A button
-  // offering "another" one, with none named there, has its file already
+  // is the browser's to say (browser_uploads: _file_in). `listed_beside`: the words on each one's own row, a site's
+  // refusal of the file among them ("resume.pdf Upload failed"); `listed_near`: the other words under the heading.
+  // `given`: a file was put in through this box since the page was loaded, by the desk or the person, whatever the page
+  // says of it: the names listed there before (window.__jaFilesGiven: _mark_given), or null. A button offering
+  // "another" one, with none named there, has its file already
   const RESUME_ASKED = /^(?:(?:add|attach|upload|select|choose)\s+)?(?:(?:a|an|your|my)\s+)?(?:resume|cv)(?:\s*(?:\/|or)\s*(?:resume|cv))?$/i;
   const FILE_NAMED = /^[^\n:]{0,150}[^\s.,(\/]\.(?:pdf|docx?|rtf|odt|pages|txt)(?:\s*\([^)]*\))?$/i;
   const SAYS_UPLOADED = /\s+(?:(?:was |is |successfully )*(?:uploaded|attached)(?: successfully)?)[.!]?$/i;
+  // (the next part of the form: what it lists isn't this heading's)
+  const NEXT_PART = 'h1, h2, h3, h4, h5, h6, legend, [role="heading"], input:not([type="hidden"]), select, textarea, [aria-haspopup]';
   const listedFiles = (heading, button) => {
-    const files = [];
+    const files = [], words = [];
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
     walk.currentNode = heading;
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       if (heading.contains(n)) continue;
       if (n.nodeType === Node.TEXT_NODE) {
-        const said = clean(n.textContent).replace(SAYS_UPLOADED, '');  // ("resume.pdf uploaded")
-        if (n.parentElement.getClientRects().length > 0 && FILE_NAMED.test(said)) files.push(said);
+        const whole = clean(n.textContent), said = whole.replace(SAYS_UPLOADED, '');  // ("resume.pdf uploaded")
+        if (!whole || n.parentElement.getClientRects().length === 0) continue;
+        if (FILE_NAMED.test(said)) files.push({name: said, at: n});
+        else if (!button.contains(n)) words.push({said: whole, at: n});
         continue;
       }
       if (n.getClientRects().length === 0 || n === button) continue;
-      // (the next part of the form: what it lists isn't this heading's)
-      if (n.matches('h1, h2, h3, h4, h5, h6, legend, [role="heading"], input:not([type="hidden"]), select, textarea, [aria-haspopup]')) {
-        break;
-      }
+      if (n.matches(NEXT_PART)) break;
       const m = /^(?:delete|remove)(?: file)?:?\s+(.+)$/i.exec(n.getAttribute('aria-label') || '');
-      if (m && FILE_NAMED.test(clean(m[1]))) files.push(clean(m[1]));
+      if (m && FILE_NAMED.test(clean(m[1]))) files.push({name: clean(m[1]), at: n});
     }
-    return files;
+    // (a file's row: the most that stands around its name without the heading, the button, another part or another file)
+    for (const f of files) {
+      f.row = f.at.parentElement;
+      for (let up = f.row.parentElement; up && up !== document.body; up = up.parentElement) {
+        if (up.contains(heading) || up.contains(button) || up.querySelector(NEXT_PART)
+            || files.some((o) => o.name !== f.name && up.contains(o.at))) break;
+        f.row = up;
+      }
+    }
+    return {
+      listed: files.map((f) => f.name),
+      listed_beside: files.map((f) => words.filter((w) => f.row.contains(w.at)).map((w) => w.said.slice(0, 200))),
+      listed_near: words.filter((w) => !files.some((f) => f.row.contains(w.at))).map((w) => w.said.slice(0, 200)),
+    };
   };
   for (const b of document.querySelectorAll('[aria-haspopup][aria-labelledby]')) {
     if (b.getClientRects().length === 0 || b.disabled || !b.matches('button, [role="button"]')) continue;
@@ -943,10 +959,10 @@ EXTRACT_JS = r"""
     if (b.getAttribute('aria-required') !== 'true' && !/[*✱＊∗]|\(required\)/i.test(said)) continue;
     if (fields.some((f) => f.kind === 'file' && f.label === said)) continue;
     const heading = byId((b.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)[0]);
-    const listed = heading ? listedFiles(heading, b) : [];
-    if (/\banother\b/i.test(txt(b)) && !listed.length) continue;
-    const f = { id: idOf(b), kind: 'file', label: said, value: '', listed,
-                given: !!(window.__jaFilesGiven || {})[said], opens_dialog: true, required: true };
+    const there = heading ? listedFiles(heading, b) : {listed: [], listed_beside: [], listed_near: []};
+    if (/\banother\b/i.test(txt(b)) && !there.listed.length) continue;
+    const f = { id: idOf(b), kind: 'file', label: said, value: '', ...there,
+                given: (window.__jaFilesGiven || {})[said] || null, opens_dialog: true, required: true };
     fields.push(f);
     fieldEls.set(f, b);
   }
@@ -2589,6 +2605,10 @@ PEEK_JS = ("([form, prefix]) => ({found: form ? (" + EXTRACT_JS.strip() + ")(pre
 # presses and clicks are trusted too, so the mark is set only after the desk's last act at the stop, and the desk's or
 # Claude's tools acting in the tab since is told apart by Browser.acts. It keeps the elements and a short hash of each
 # counted value alone (never a value; nothing on the element nor on the page's window).
+# A file the person puts in (chosen in a file box, dropped or pasted: trusted events) is kept by its name alone, with the
+# heading of the button whose menu took it (a resume's, formjs's listedFiles): the file box that menu brought up, or,
+# where it brought up none, the last button pressed. null where that isn't known: a file dropped or pasted, or chosen
+# after a press on something else.
 # Known: a site's script that types into the very box the person just pressed, within the second, is still heard as
 # theirs; the offer shows the value and is kept only on their Yes.
 # TOUCHED_JS, in the same world, gives the ids (data-ja-id, a group's data-ja-gid-member) of the boxes changed so
@@ -2598,8 +2618,9 @@ TOUCH_MARK_JS = """(() => {
   let last = null;  // (the last trusted key or press: its target as sent, and when)
   let acted = false;  // (whether there was one at all, anywhere on the page)
   let cards = false;  // (whether one was in a saved job card or its editor: UKG Pro's, browser_blocks)
-  const menus = new Set();  // (the headings of the buttons pressed that open a menu under one: a resume's, formjs)
-  let filed = false;  // (whether a file was chosen in any file box)
+  const filed = [];  // (the files chosen, dropped or pasted: their names, and the heading of the menu that took them)
+  let opener = null;  // (the button that opens a menu, where it was the last pressed, with the file boxes shown before)
+  const from = new Map();  // (a file box a menu brought up -> the heading of that menu's button)
   const words = (el) => (el ? (el.innerText || el.textContent || '') : '').replace(/\\s+/g, ' ').trim();
   const said = (box) => {
     const v = (box.type === 'radio' || box.type === 'checkbox') ? String(!!box.checked) : String(box.value || '');
@@ -2607,6 +2628,22 @@ TOUCH_MARK_JS = """(() => {
     for (let i = 0; i < v.length; i++) { h ^= v.charCodeAt(i); h = Math.imul(h, 16777619); }
     return (h >>> 0) + ':' + v.length;
   };
+  const shownFiles = () => Array.from(document.querySelectorAll('input[type="file"]'))
+    .filter((i) => i.getClientRects().length > 0);
+  const press = (t) => {
+    const over = opener && t.closest('[role="dialog"], [role="alertdialog"], [role="menu"], dialog');
+    if (over && !over.contains(opener.el)) return;  // (in the menu it opened)
+    const el = t.closest('[aria-haspopup]');
+    if (!el) {
+      opener = null;
+      return;
+    }
+    const by = el.getAttribute('aria-labelledby');
+    const heading = by ? by.split(/\\s+/).filter((i) => i && i !== el.id)
+      .map((i) => words(document.getElementById(i))).join(' ').trim() : words(el);
+    opener = {el, heading, before: shownFiles(), brought: false};
+  };
+  const names = (files) => Array.from(files || []).map((f) => String(f.name));
   const aim = (e) => {
     try {
       if (e instanceof Event && e.isTrusted && e.target instanceof Element) {
@@ -2614,11 +2651,7 @@ TOUCH_MARK_JS = """(() => {
         acted = true;
         cards = cards || !!e.target.closest(
           'li[data-automation="panel-list-item"], [data-automation="work-experience-item"]');
-        const menu = e.target.closest('[aria-haspopup][aria-labelledby]');
-        if (menu && (e.type !== 'keydown' || e.key === 'Enter' || e.key === ' ')) {
-          menus.add(menu.getAttribute('aria-labelledby').split(/\\s+/).filter((i) => i && i !== menu.id)
-            .map((i) => words(document.getElementById(i))).join(' ').trim());
-        }
+        if (e.type !== 'keydown' || e.key === 'Enter' || e.key === ' ') press(e.target);
       }
     } catch (_) {}
   };
@@ -2640,10 +2673,28 @@ TOUCH_MARK_JS = """(() => {
       }
     } catch (_) {}
   }, true);
-  window.addEventListener('change', (e) => {
-    if (e.isTrusted && e.target instanceof HTMLInputElement && e.target.type === 'file') filed = true;
+  window.addEventListener('click', () => {
+    const o = opener;
+    if (o) setTimeout(() => {
+      for (const i of shownFiles().filter((i) => !o.before.includes(i))) {
+        o.brought = true;
+        from.set(i, o.heading);
+      }
+    }, 0);
   }, true);
-  globalThis.__jaFiled = () => ({menus: Array.from(menus), filed});
+  window.addEventListener('change', (e) => {
+    const box = e.target;
+    if (!e.isTrusted || !(box instanceof HTMLInputElement) || box.type !== 'file' || !box.files.length) return;
+    filed.push({heading: from.get(box) || (opener && !opener.brought ? opener.heading : null), names: names(box.files)});
+  }, true);
+  for (const [kind, from] of [['drop', 'dataTransfer'], ['paste', 'clipboardData']]) {
+    window.addEventListener(kind, (e) => {
+      if (!e.isTrusted || !e[from] || !e[from].files.length) return;
+      opener = null;  // (a drop on a file box is a change of it too)
+      filed.push({heading: null, names: names(e[from].files)});
+    }, true);
+  }
+  globalThis.__jaFiled = () => filed;
   globalThis.__jaActed = () => acted;
   globalThis.__jaCards = () => cards;
   globalThis.__jaRead = () => Array.from(touched).map(([el, h]) => {

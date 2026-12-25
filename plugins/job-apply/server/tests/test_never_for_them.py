@@ -939,3 +939,28 @@ def test_arbitration_and_a_release_by_other_names_are_never_agreed_to(words, kin
     "I was honorably discharged from the Army.", "Claims are answered no later than Friday."])
 def test_a_privacy_notices_own_words_are_no_waiver(words):
     assert _never_for_them(words, only={"arbitration", "waiver"}) is None
+
+
+@pytest.mark.parametrize("said, kind", [
+    ("Opt in for texts to this number", "texts or calls"),
+    ("Do you agree to receive texts?", "texts or calls"),
+    ("I consent to texts from Example Corp", "texts or calls"),
+    ("May Example Corp send texts to your cell phone?", "texts or calls"),
+    ("Texts to this number are OK", "texts or calls"),
+    ("Which texts have you read?", None),
+    ("I agree to the following texts of the policy", None),
+    ("List the texts and manuals you have worked from", None),
+    # (a release, its list of who is released at any length, within its sentence)
+    ("I release Example Fab, its agents, and all persons and organizations that give it information about me from all "
+     "liability.", "waiver"),
+    ("I discharge Example Fab, Inc., its officers, employees, agents, and all persons, schools, companies and "
+     "organizations supplying such information from any and all claims.", "waiver"),
+    ("I authorize the release of my school records to Example Fab. It will keep them, and my application, apart from "
+     "claims records.", None),
+    ("I authorize the release of my records. Example Fab is insured, as the law asks, from any liability of its own.",
+     None),
+])
+def test_consent_to_texts_and_a_long_release_are_known(said, kind):
+    """Paycom's texts question was remembered as Yes and given on every later application; a release naming everyone it
+    lets off, before the word liability, was ticked."""
+    assert _never_for_them(said, only={"texts or calls", "waiver"}) == kind

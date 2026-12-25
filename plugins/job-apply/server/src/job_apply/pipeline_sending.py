@@ -379,6 +379,7 @@ class SendingMixin:
                 job = self.srv.tracker().get(run.job_id) or {}
                 shown = {str(f.get("value")) for f in fields if f.get("kind") == "file"} \
                     | {str(value) for value, _, _ in over.hand.values()} \
+                    | {str(f["which_file"][0]) for f in fields if f.get("which_file")} \
                     | {str(put.given) for put in run.went_in.put_in.values() if put is not None}
                 words += [Look("resume", "Resume", file, page=name) for file in other_files(
                               text, own_files(prof, job), str(prof.full_name).split())

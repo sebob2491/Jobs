@@ -3898,7 +3898,7 @@ _SIGN_UP_OFFER = re.compile(
     r".{0,80}?\b(?:e ?mails?|texts?|sms|messages?|calls?|newsletters?|alerts?|updates|communications?|"
     r"opportunit\w*|talent (?:community|network|pool)|mailing list|marketing|offers|news)\b|"
     r"^(?:please )?(?:sign me up|subscribe me|opt me in|keep me (?:informed|updated|posted))\b|"
-    r"^(?:can|may|could) we (?:text|call|e ?mail|message) you\b")
+    r"^(?:can|may|could) we (?:(?:text|call|e ?mail|message) you|(?:contact|reach) you (?:by|via) (?:text|sms))\b")
 _SIGN_UP_NAME = re.compile(
     r"(?:stay in touch|(?:mobile|job|text|sms|e ?mail) alerts?|(?:text message|sms|marketing) (?:consent|opt ?in)|"
     r"(?:join|subscribe to) (?:our|the) (?:mailing list|newsletter|job alerts?|talent (?:community|network|pool))|"

@@ -1,5 +1,7 @@
 """How the page script reads forms: labels, required marks, groups, blocks and ids."""
 
+import re
+
 import pytest
 from conftest import browser_available, fixture_url, run
 
@@ -1684,14 +1686,17 @@ def test_a_heading_that_asks_for_the_resume_itself_is_the_resumes_file_box(srv, 
                                     '<button type="button" aria-label="Remove Sam_Rivera_Resume.pdf">x</button>'])
 def test_a_file_the_desk_didnt_put_in_is_listed_and_fills_nothing(srv, tmp_path, listed):
     """A site may keep its button after an upload, with the file named beside it. The name alone doesn't say whose the
-    file is: the box is empty until the desk put that file in, or the person did (Browser._file_in)."""
+    file is: the box is empty until the desk put that file in, or the person did (Browser._file_in): that very one, of
+    its own kind, since a "Resume.docx" may be an old one beside the desk's "Resume.pdf"."""
+    kind = re.search(r"Resume(\.\w+)", listed)[1]
     for button in ("Select", "Upload another file"):
         body = (f'<h3 id="h">Resume*</h3>{listed}<button type="button" aria-haspopup="true" aria-labelledby="h">'
                 f'{button}</button>')
         got = fields_of(srv, tmp_path, body)
         assert [(f["value"], len(f["listed"])) for f in got if f["kind"] == "file"] == [("", 1)], got
         tab = srv.browser.current_tab
-        for put_in, its in (("LastName-FirstName.pdf", False), ("Sam Rivera Resume.pdf", True)):
+        for put_in, its in (("LastName-FirstName.pdf", False), ("Sam Rivera Resume.rtf", False),
+                            (f"Sam Rivera Resume{kind}", True)):
             srv.browser._files_in[tab] = [put_in]
             again = run(srv.browser.inspect(include_dropdown_options=False))["fields"]
             assert [f[2] != "" for f in resumes(again)] == [its], again

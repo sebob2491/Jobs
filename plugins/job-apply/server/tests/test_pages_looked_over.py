@@ -429,6 +429,12 @@ def attests(srv, words, label, extra=""):
     (_RELEASE, "Yes, I have read and consent to the terms and conditions", "release from all liability"),
     ("I hereby release employers and schools from all liability in responding to inquiries. " + "Our history. " * 90,
      "I have read and agree to the terms and conditions", "release employers and schools"),
+    # (who is released listed at length, before the liability)
+    ("I release Example Fab, its agents, and all persons and organizations that give it information about me from all "
+     "liability.", "I agree to the Terms and Conditions", "from all liability"),
+    ("I hereby release Example Fab, its officers, employees, agents, and all persons, schools, companies and "
+     "organizations supplying such information from any and all liability.", "I agree to the Terms and Conditions",
+     "from any and all liability"),
     ("By checking the box below, you consent to receive automated calls and texts from Example Fab.",
      "I certify my answers are true", "automated calls"),
 ])

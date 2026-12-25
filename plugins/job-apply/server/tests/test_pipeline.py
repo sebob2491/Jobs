@@ -486,6 +486,46 @@ def test_paycoms_starting_boxes_ask_about_texts_and_go_on_to_the_application(srv
     assert not any(line == "clicked \u201cContinue To Application\u201d" for line in r.log), r.log
 
 
+@pytest.mark.parametrize("second, kept_before", [("Example Vacuum", False), ("Other Mill", False),
+                                                 ("Example Vacuum", True)])
+def test_a_yes_to_texts_is_for_that_application_alone(srv, monkeypatch, job_apply_home, second, kept_before):
+    """A Yes to Paycom's texts, "remember" ticked, was given by the desk on the next application, at any employer. It is
+    asked again each time, with the question's own words, and one an earlier version kept is never given."""
+    from job_apply.desk import Desk
+
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    texts = "Opt in for texts to this number"
+    if kept_before:
+        config.save_answer(texts, "Yes", "")
+    desk = Desk(srv)
+    applier = desk.applier
+    jobs = [srv.add_job(url=fixture_url("site/paycom-starting-boxes.html") + f"?n={n}", title=f"Technician {n}",
+                        company=company)["job"] for n, company in enumerate(["Example Vacuum", second])]
+
+    async def go():
+        applier.start()
+        asked = []
+        try:
+            for job in jobs:
+                r = applier.enqueue(job["id"])
+                await until(lambda r=r: r.status in ("needs_you", "ready"), about=state(r))
+                asked.append([q for q in r.questions if q["label"] == texts])
+                assert asked[-1], (job["company"], r.code, r.reason, r.log)
+                note = desk.answer(job["id"], [{"label": q["label"], "value": "Yes", "remember": True}
+                                               for q in r.questions])
+                assert "used for this application only" in (note or ""), note
+                await until(lambda r=r: r.status in ("needs_you", "ready") and not r.questions, about=state(r))
+                assert await r.page.evaluate("() => sessionStorage.texts") == "Y", r.log
+            return asked
+        finally:
+            await applier.stop()
+
+    for [q] in run(go()):
+        assert q["each_time"] and "consent to receiving text messages about your application" in q["about"], q
+    kept = [a for a in config.saved_answers() if "texts" in str(a)]
+    assert len(kept) == (1 if kept_before else 0), kept
+
+
 def test_a_radio_group_beside_words_that_are_no_question_stays_optional(srv):
     """A star in a note before the choices ("* marks a required box") asks nothing of them: the group stays as it
     says."""
@@ -604,6 +644,9 @@ def test_a_create_your_profile_with_a_resume_box_is_the_application_as_before(sr
 
     r, last = run(go())
     assert (r.status, last) == ("ready", "1729"), (r.code, r.reason, r.log)
+
+
+LISTS_OLD = "\u201cAdd Resume\u201d lists \u201c{}\u201d, and the desk can't tell that it's the resume to send"
 
 
 def _jobvite_run(srv, monkeypatch, query="", then=None, submit=False):
@@ -788,8 +831,236 @@ def test_a_resume_that_went_in_never_stops_the_job_for_the_pages_words_for_it(sr
     monkeypatch.setattr(browser_module, "UPLOAD_SHOWN_WAIT", 1)
     r, _ = _jobvite_run(srv, monkeypatch, f"?keeps&says={says}", submit=submit)
     assert (r.status, r.questions) == (status, []), (r.code, r.reason, r.look_at, r.log)
-    untold = "the page doesn't say which file is in \u201cAdd Resume\u201d" in r.look_at
-    assert untold == (status == "ready"), r.look_at
+    untold = LISTS_OLD.format(says) if says.endswith(".pdf") else \
+        "the page doesn't say which file is in \u201cAdd Resume\u201d"
+    assert r.look_at == ([untold] if status == "ready" else []), r.look_at
+
+
+async def _carry_on(applier, r):
+    """The person answers the question on the card and presses Carry on, as the desk's page has it."""
+    await applier.hear(r.job_id)
+    r.once[question_key(r.questions[0]["label"])] = "The north one"
+    await applier.corrections(r.job_id)
+    applier.resume(r.job_id)
+    await until(lambda: r.status in ("ready", "submitted", "needs_you") and not r.questions, about=state(r))
+
+
+@pytest.mark.parametrize("old", ["resume (1).pdf", "resume-2019.pdf", "resume2.pdf", "resume_copy.docx"])
+@pytest.mark.parametrize("query", ["?ask&keeps", "?keeps&ignores"])
+def test_an_old_resume_named_like_the_desks_never_stands_for_it(srv, monkeypatch, query, old):
+    """A file the site kept from an earlier visit, its name the desk's with a number or "copy" put to it, was taken for
+    the desk's own: after the page was loaded again at a stop, or where the site took no notice of the desk's upload.
+    Submit for me sent the old one with nothing to look at (the joined package's check)."""
+    async def reloaded(applier, r):
+        await listening(r)
+        await r.page.reload()
+        await _carry_on(applier, r)
+
+    monkeypatch.setattr(browser_module, "UPLOAD_SHOWN_WAIT", 1)
+    r, (names, _, _) = _jobvite_run(srv, monkeypatch, f"{query}&old={old}", submit=True,
+                                    then=reloaded if "ask" in query else None)
+    assert (r.status, names, r.look_at) == ("ready", old, [LISTS_OLD.format(old)]), (r.code, r.reason, r.log)
+
+
+def test_an_old_resume_listed_beside_the_desks_own_is_a_thing_to_look_at(srv, monkeypatch):
+    """The site lists its old file as well, under a name much like the desk's: which of them it sends isn't known."""
+    r, (names, _, _) = _jobvite_run(srv, monkeypatch, "?keeps&old=resume-2019.pdf&says=*</li><li>resume-2019.pdf",
+                                    submit=True)
+    assert (r.status, names, r.look_at) == ("ready", "resume.pdfresume-2019.pdf",
+                                            [LISTS_OLD.format("resume-2019.pdf")]), (r.reason, r.log)
+
+
+@pytest.mark.parametrize("says", ["resume (1).pdf", "*</span> <span>18 KB</span> <button type=button>Remove</button>",
+                                  "*</span> <span>Uploaded successfully Dec 25, 2026"])
+def test_the_desks_resume_under_the_sites_own_name_for_it_is_in(srv, monkeypatch, says):
+    """A name the site made of the desk's, listed only once it went in, is the desk's; and so is one with its size, its
+    date and its buttons beside it."""
+    r, _ = _jobvite_run(srv, monkeypatch, f"?keeps&says=<span>{says}</span>", submit=True)
+    assert (r.status, r.look_at) == ("submitted", []), (r.code, r.reason, r.log)
+
+
+@pytest.mark.parametrize("alert", ["", "&alert"])
+@pytest.mark.parametrize("why", ["This file could not be uploaded", "File is too large. Maximum size is 2 MB",
+                                 "Unsupported file type", "Upload failed", "Error: please try again", "Invalid file"])
+def test_a_resume_the_site_refused_is_never_taken_as_in(srv, monkeypatch, why, alert):
+    """The site refuses the file and draws the usual row, its name with the reason beside it: the name alone made the
+    box read as filled, and Submit for me sent the application with no resume (the joined package's check)."""
+    r, _ = _jobvite_run(srv, monkeypatch, f"?keeps&refuses={why}{alert}", submit=True)
+    assert (r.status, r.code) == ("needs_you", "box_not_filled"), (r.reason, r.look_at, r.log)
+    assert why in r.reason and "Add Resume" in r.reason, r.reason
+
+
+@pytest.mark.parametrize("query, look", [
+    ("?keeps&says=<span>*</span> <span>Pending review</span>", "Pending review"),
+    ("?keeps&apart=This file could not be uploaded", "This file could not be uploaded")])
+def test_words_by_a_resume_that_dont_say_it_is_in_are_left_to_the_person(srv, monkeypatch, query, look):
+    """Words beside the file that the desk can't read, or a refusal that isn't on any file's row: held, and said."""
+    monkeypatch.setattr(browser_module, "UPLOAD_SHOWN_WAIT", 1)
+    r, _ = _jobvite_run(srv, monkeypatch, query, submit=True)
+    said = f"the page said \u201c{look}\u201d by \u201cAdd Resume\u201d, so the desk can't tell that your resume is in"
+    assert (r.status, r.look_at) == ("ready", [said]), r.log
+
+
+def test_a_resume_of_the_persons_the_site_refused_is_said(srv, monkeypatch, tmp_path):
+    """Their own file is refused at a stop, its name shown: the application went by itself with no resume. The desk's
+    own goes in, and that's a thing for them to look at."""
+    mine = tmp_path / "for-this-dock.pdf"
+    mine.write_bytes(b"theirs")
+
+    async def then(applier, r):
+        await listening(r)
+        await r.page.click("#resume")
+        await r.page.set_input_files("#file-0", str(mine))
+        await _carry_on(applier, r)
+        given.extend(await r.page.evaluate("() => given"))
+
+    given = []
+    r, (names, _, _) = _jobvite_run(srv, monkeypatch, "?ask&keeps&refuses=Upload failed&after=1", then=then,
+                                    submit=True)
+    assert (r.status, names, given) == ("ready", "resume.pdf", ["resume.pdf", mine.name, "resume.pdf"]), r.log
+    assert r.look_at == ["the site turned down the file you added to \u201cAdd Resume\u201d "
+                         "(\u201cUpload failed\u201d), so the desk put its own in"], r.look_at
+
+
+@pytest.mark.parametrize("where", ["", "&letter"])
+@pytest.mark.parametrize("looked", [False, True])
+def test_a_cover_letter_added_after_a_look_at_the_resumes_menu_is_never_the_resume(srv, monkeypatch, tmp_path, looked,
+                                                                                   where):
+    """They load the page again, open the resume's menu and close it, and add only a cover letter: it was taken for
+    their resume, the desk's own was left off, and the application went with none (the joined package's check)."""
+    letter = tmp_path / "for example freight.pdf"
+    letter.write_bytes(b"letter")
+
+    async def then(applier, r):
+        await listening(r)
+        await r.page.reload()
+        if looked:
+            await r.page.click("#resume")
+            await r.page.evaluate("() => { document.getElementById('resume-menu').hidden = true; }")
+        await r.page.click("#pick-letter" if where else "#cover")
+        await r.page.set_input_files("#file-1", str(letter))
+        await _carry_on(applier, r)
+        given.extend(await r.page.evaluate("() => given"))
+
+    given = []
+    r, _ = _jobvite_run(srv, monkeypatch, f"?ask&keeps{where}", then=then, submit=True)
+    if where:  # (listed under the resume's heading, by a button nothing says is the letter's: theirs to look at)
+        assert (r.status, given, r.look_at) == ("ready", [], [LISTS_OLD.format(letter.name)]), r.log
+    else:
+        assert (r.status, given) == ("submitted", ["resume.pdf"]), (r.look_at, r.log)
+    assert any("loaded again since" in line for line in r.log) == (not where), r.log
+
+
+def test_a_file_named_as_a_cover_letter_under_the_resumes_heading_is_never_the_resume(srv, monkeypatch, tmp_path):
+    letter = tmp_path / "cover-letter.pdf"
+    letter.write_bytes(b"letter")
+
+    async def then(applier, r):
+        await listening(r)
+        await r.page.reload()
+        await r.page.click("#pick-letter")
+        await r.page.set_input_files("#file-1", str(letter))
+        await _carry_on(applier, r)
+        given.extend(await r.page.evaluate("() => given"))
+
+    given = []
+    r, _ = _jobvite_run(srv, monkeypatch, "?ask&keeps&letter", then=then)
+    assert (r.status, given) == ("ready", ["resume.pdf"]), (r.look_at, r.log)
+
+
+def test_a_cover_letter_put_in_through_the_resumes_own_menu_is_looked_at_first(srv, monkeypatch, tmp_path):
+    letter = tmp_path / "cover-letter.pdf"
+    letter.write_bytes(b"letter")
+
+    async def then(applier, r):
+        await listening(r)
+        await r.page.reload()
+        await r.page.click("#resume")
+        await r.page.set_input_files("#file-0", str(letter))
+        await _carry_on(applier, r)
+
+    r, (names, _, _) = _jobvite_run(srv, monkeypatch, "?ask&keeps", then=then, submit=True)
+    assert (r.status, names) == ("ready", "cover-letter.pdf"), (r.code, r.reason, r.log)
+    assert len(r.look_at) == 1 and "cover-letter.pdf" in r.look_at[0], r.look_at
+
+
+def test_a_look_at_the_resumes_menu_never_makes_the_next_file_listed_theirs(srv, monkeypatch):
+    """They open the menu, choose nothing, and the site lists a file it kept: it was taken for one they had added, and
+    sent with nothing to look at (the joined package's check)."""
+    async def then(applier, r):
+        await listening(r)
+        await r.page.click("#resume")
+        await r.page.evaluate("() => { document.getElementById('resume-menu').hidden = true; "
+                              "window.dispatchEvent(new Event('late')); }")
+        await _carry_on(applier, r)
+
+    r, (names, _, _) = _jobvite_run(srv, monkeypatch, "?ask&keeps", then=then, submit=True)
+    assert (r.status, names) == ("ready", "resume.pdftaylor-old-cv-2019.pdf"), (r.code, r.reason, r.log)
+    assert len(r.look_at) == 1 and "taylor-old-cv-2019.pdf" in r.look_at[0], r.look_at
+
+
+async def _drop(page, path):
+    """A file dragged from the computer onto the resume's part, as the browser itself hears it."""
+    box = await page.locator("#resume-header").bounding_box()
+    data = {"items": [], "files": [str(path)], "dragOperationsMask": 1}
+    session = await page.context.new_cdp_session(page)
+    for kind in ("dragEnter", "dragOver", "drop"):
+        await session.send("Input.dispatchDragEvent", {"type": kind, "x": box["x"] + 20, "y": box["y"] + 40,
+                                                       "data": data})
+    await page.wait_for_function("() => window.given.length > 0")
+
+
+async def _paste(page, _path):
+    """A picture of theirs on the clipboard, pasted with the keys: the browser gives it as a file ("image.png")."""
+    await page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    await page.evaluate("""async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 4;
+      const blob = await new Promise((done) => canvas.toBlob(done, 'image/png'));
+      await navigator.clipboard.write([new ClipboardItem({'image/png': blob})]);
+    }""")
+    await page.focus("#dock")
+    await page.keyboard.press("Control+V")
+    await page.wait_for_function("() => window.given.length > 0")
+
+
+@pytest.mark.parametrize("how", ["drop", "paste"])
+def test_a_resume_dropped_or_pasted_after_loading_the_page_again_is_never_overwritten(srv, monkeypatch, tmp_path, how):
+    """Only a file box's own change was heard: a resume dragged onto the page, or pasted, on a site that doesn't name
+    the file, had the desk's put in over it (the joined package's check)."""
+    mine = tmp_path / "for-this-dock.pdf"
+    mine.write_bytes(b"theirs")
+
+    async def then(applier, r):
+        await listening(r)
+        await r.page.reload()
+        await (_drop if how == "drop" else _paste)(r.page, mine)
+        await _carry_on(applier, r)
+        given.extend(await r.page.evaluate("() => given"))
+
+    given = []
+    r, _ = _jobvite_run(srv, monkeypatch, "?ask&keeps&says=1 file attached", then=then, submit=True)
+    assert given == [mine.name if how == "drop" else "image.png"], r.log
+    assert (r.status, r.look_at) == ("ready", ["the page doesn't say which file is in \u201cAdd Resume\u201d"]), r.log
+
+
+def test_a_resume_added_in_practice_mode_is_never_overwritten(srv, monkeypatch, tmp_path):
+    """In practice mode the listening was let go before the file was read: the desk's own went in over theirs."""
+    monkeypatch.setenv("JOB_APPLY_NEVER_SUBMIT", "1")
+    mine = tmp_path / "for-this-dock.pdf"
+    mine.write_bytes(b"theirs")
+
+    async def then(applier, r):
+        await until(lambda: srv.browser.marked(r.page), about=state(r))
+        await r.page.reload()
+        await r.page.click("#resume")
+        await r.page.set_input_files("#file-0", str(mine))
+        await _carry_on(applier, r)
+        given.extend(await r.page.evaluate("() => given"))
+
+    given = []
+    r, _ = _jobvite_run(srv, monkeypatch, "?ask&keeps&says=1 file attached", then=then)
+    assert (r.status, given) == ("ready", [mine.name]), (r.look_at, r.log)
 
 
 def test_an_optional_resume_heading_is_left_as_it_was(srv, monkeypatch):
@@ -11012,10 +11283,18 @@ class _Stubbed:
         async def inspect_form(include_dropdown_options=True):
             return page
 
+        async def all_words(most):
+            return "\n".join(["Create your account", *(f["label"] for f in page["fields"])])
+
+        async def words_apart():
+            return []
+
         async def nothing(*args, **kwargs):
             return None
 
         monkeypatch.setattr(applier, "_look", look)
+        monkeypatch.setattr(srv.browser, "all_words", all_words)
+        monkeypatch.setattr(srv.browser, "words_apart", words_apart)
         monkeypatch.setattr(applier, "_wait_to_leave", nothing)
         monkeypatch.setattr(srv.browser, "click", click)
         monkeypatch.setattr(srv.browser, "fill", fill)
@@ -11688,6 +11967,52 @@ def test_an_account_only_pages_account_is_made_as_at_the_other_successfactors_em
 
     r, created = run(go())
     assert created == 1 and r.code != "account_as_you_apply", (r.code, r.reason, r.log)
+
+
+PRIVACY_WORDS = "Example Semi handles your details as its privacy notice says."
+
+
+@pytest.mark.parametrize("words, label, ticked", [
+    ("Any claim arising out of your application or employment is subject to binding arbitration, and not to a trial by "
+     "jury.", "I have read and agree to the Terms and Conditions", False),
+    ("You will receive autodialed calls and pre-recorded messages from Example Semi at this number.",
+     "I consent to the terms and conditions", False),
+    ("I release Example Semi, its agents, and all persons and organizations that give it information about me from all "
+     "liability.", "I agree to the Terms and Conditions", False),
+    # (a bare "I agree" is read past the words nearest it too)
+    ("Any claim arising out of your application is subject to binding arbitration. " + "Example Semi makes parts. " * 25
+     + "Our Terms of Use say how to use this site.", "I agree", False),
+    (PRIVACY_WORDS, "I agree", True),
+    (PRIVACY_WORDS, "I agree to the Terms and Conditions", True)])
+def test_an_account_forms_terms_box_under_words_never_agreed_to_is_the_persons(srv, monkeypatch, job_apply_home, words,
+                                                                               label, ticked):
+    """The Create Account page with no Apply goes to the accounts step, which read a terms box by its own label: the
+    desk ticked it, and made the account, under a jury trial given up. Under a privacy notice it still does, and keeps
+    the words it agreed to."""
+    from urllib.parse import quote
+
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    saved_password(monkeypatch)
+    manage_accounts(job_apply_home)
+    job = srv.add_job(url=fixture_url("site/account-apply.html") + f"?only&words={quote(words)}&label={quote(label)}",
+                      title="ET", company="Example Semi")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status in ("needs_you", "ready"), about=state(r))
+            return r, await r.page.evaluate("() => [document.getElementById('tc').checked, window.ticked ?? null]")
+        finally:
+            await applier.stop()
+
+    r, (checked, as_made) = run(go())
+    assert (checked, bool(as_made)) == (ticked, ticked), (r.code, r.reason, r.log, r.agreed)
+    if ticked:
+        assert [PRIVACY_WORDS in a["words"] for a in r.agreed if a["heading"] == label] == [True], r.agreed
+    else:
+        assert r.status == "needs_you" and r.agreed == [], (r.code, r.reason, r.agreed)
 
 
 def test_a_page_that_creates_the_account_as_it_applies_is_filled_around_the_password(srv, monkeypatch):

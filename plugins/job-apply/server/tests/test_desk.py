@@ -7593,6 +7593,7 @@ def test_an_employer_on_the_host_that_met_bot_checks_is_queued_after_the_others(
 
 
 WAIVER = "I release Example Fab and its representatives from any and all liability for checking my application."
+TEXTS = "Opt in for texts to this number"  # Paycom's (Ebara, Konami)
 ROLES = "By proceeding, I would like to be considered for roles at Example Fab and to be contacted as follows:"
 
 
@@ -7602,6 +7603,7 @@ ROLES = "By proceeding, I would like to be considered for roles at Example Fab a
                                                       "Recruiters can contact me for ONLY the roles I apply to."]},
      "Recruiters can contact me for ANY open position."),
     ({"kind": "checkbox", "label": "I agree", "about": WAIVER}, "Yes"),
+    ({"kind": "radio_group", "label": TEXTS, "options": ["Yes", "No"]}, "Yes"),
 ])
 def test_a_yes_to_an_agreement_on_the_card_is_for_that_application_alone(srv, job_apply_home, box, value):
     """One Yes to a release of liability, remembered, was given by the desk on the next application there."""
@@ -7656,6 +7658,7 @@ SAFETY = "I have read the safety rules of the plant."
     ({"kind": "combobox", "label": "At-Will Employment Acknowledgment", "options": ["Acknowledged"]},
      "Acknowledged"),
     ({"kind": "text", "label": "Type your initials to agree to binding arbitration"}, "SR"),
+    ({"kind": "radio_group", "label": TEXTS, "options": ["Yes", "No"]}, "Yes"),
     # (a tick that only says it agrees: each page's own words say to what)
     ({"kind": "checkbox", "label": "I acknowledge", "about": SAFETY}, "Yes"),
 ])

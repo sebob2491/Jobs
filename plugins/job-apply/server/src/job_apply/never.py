@@ -24,6 +24,14 @@ from collections.abc import Collection
 # 83; the review of 0.3.165)
 CALLS_OR_TEXTS = (r"\btexting\b|\btext (?:messag\w*|me|you)\b|\bcall(?:s|ing)? (?:or|and|&) text\w*\b|autodial\w*|"
                   r"\bautomated (?:calls?|calling|dial\w*|messag\w*|texts?)\b|pre-?recorded|\bwhatsapp\b")
+# And the texts themselves, where they're what is sent (Paycom's "Opt in for texts to this number", Ebara's, Konami's:
+# a Yes to it was remembered and given at every employer): opted in for, received, got, sent or consented to, or sent to
+# a number; never a text to read ("Which texts have you read?", "agree to the following texts")
+_TEXTS = (r"\bopt(?:s|ed|ing)?[- ]?in\b[^.;?]{0,20}\b(?:for|to) (?:\w+ ){0,3}?texts\b|"
+          r"\b(?:receiv\w*|get(?:ting)?|send\w*|want|(?:consent|agree)\w* to)\b[^.;?]{0,30}(?<!\bthe )(?<!\bthese )"
+          r"(?<!\bfollowing )\btexts\b|"
+          r"\btexts (?:to|at|on) (?:this|my|your|the) (?:\w+ ){0,2}(?:number|phone|cell|mobile)\b|"
+          r"\btext (?:alerts?|updates?|notifications?|reminders?)\b")
 
 # The kinds read only where their words were read before 0.3.208 (each path says which it reads)
 # - a Create Account box's own words that take in more than the site's terms ("... and receive updates", "... with a
@@ -153,7 +161,10 @@ NEVER: dict[str, re.Pattern[str]] = {kind: re.compile(words, re.I | re.S) for ki
               # (from the nearest "hold" before it: from each of a page's, one said over and over took half a second)
               rf"{_HOLD}(?:(?!{_HOLD})(?:{_ABBREVIATED}|[^.;:!?])){{0,80}}?\bharmless\b|"
               r"\breleas\w*\b[^.]{0,80}\b(?:from|of) (?:any |all )?(?:and all )?(?:liabilit\w*|claims?|damages)\b|"
-              r"\bdischarg\w*\b[^.]{0,80}\bfrom (?:any |all )?(?:and all )?(?:liabilit\w*|claims?)\b|"
+              # (and past a long list of who is released, within the sentence: "I release Example Fab, its agents, and
+              # all persons and organizations that give it information about me from all liability")
+              rf"\b(?:releas|discharg)\w*\b(?:{_ABBREVIATED}|[^.;!?]){{0,250}}?"
+              r"\bfrom (?:any |all )?(?:and all )?(?:liabilit\w*|claims?|damages)\b|"
               r"\bnot (?:to )?hold\b[^.;:!?]{0,80}\bliable\b|"
               r"\bclass(?: or collective)? actions?\b|\bclass[- ]wide\b|\bcollective actions?\b|"
               r"\b(?:lawsuits?|suits?|claims?|actions?)\b[^.]{0,60}\b(?:filed|brought|commenced)\b[^.]{0,30}"
@@ -202,7 +213,7 @@ NEVER: dict[str, re.Pattern[str]] = {kind: re.compile(words, re.I | re.S) for ki
     EMAILS: r"\breceiv\w*\b.{0,40}\b(?:communications?|updates?|news\w*|offers)\b|"
             r"\b(?:e-?mail|marketing|promotional) communications?\b|\bupdates? (?:about|on|from)\b",
     MAIL: r"\breceiv\w*\b.{0,40}\b(?:e-?mails?|messages?|information about|texts?)\b",
-    "texts or calls": CALLS_OR_TEXTS + r"|text messages?|\bsms\b",
+    "texts or calls": CALLS_OR_TEXTS + r"|text messages?|\bsms\b|" + _TEXTS,
     "being contacted": r"contact(?:ed)? me|be contacted|send me",
     "other roles": r"other (?:\w+ )?(?:roles|positions|jobs|openings|opportunities)",
     FUTURE_ROLES: r"future (?:job |career )?(?:opportunities|openings|roles|positions)",
