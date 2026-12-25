@@ -187,6 +187,7 @@ def record_findings(check: str, rec: dict[str, Any]) -> Iterator[str]:
 AGREED_KINDS = ANYWHERE
 _GATE_KINDS = frozenset({"arbitration", "waiver"})
 _CALLS = frozenset({"texts or calls"})
+_HEADING = re.compile(r"^[^\w\n]*(?:no )?waivers?[^\w\n]*$", re.I | re.M)
 _AUTOMATED = re.compile(r"autodial\w*|pre-?recorded", re.I)
 _AGREED_SAYS = {"arbitration": "names arbitration", "waiver": "waives a right", "signs up": "signs the applicant up",
                 "texts or calls": "takes texts or automated calls"}
@@ -201,8 +202,16 @@ def agreements(rec: dict[str, Any]) -> list[dict[str, Any]]:
             for a in rnd.get("agreed") or [] if isinstance(a, dict)]
 
 
-def _texts_read(a: dict[str, Any]) -> list[tuple[str, frozenset[str]]]:
-    """An agreement's texts, each with the kinds it's read for (AGREED_KINDS, or a waiver alone)."""
+def _asked(rec: dict[str, Any]) -> list[re.Pattern[str]]:
+    """The questions the applicant was asked on a card, as they stand on the page: what one of them says (ASM's "I also
+    release from liability ASM") is that question's, theirs to answer, never the terms of a box below it."""
+    labels = {" ".join(str(q.get("label") or "").split()) for rnd in rec.get("rounds") or [] if isinstance(rnd, dict)
+              for q in rnd.get("questions") or [] if isinstance(q, dict)}
+    return [re.compile(r"\s+".join(map(re.escape, label.split())), re.I) for label in labels if len(label) >= 40]
+
+
+def _texts_read(a: dict[str, Any], asked: list[re.Pattern[str]]) -> list[tuple[str, frozenset[str]]]:
+    """An agreement's texts, each with the kinds it's read for (AGREED_KINDS, or a waiver alone). `asked`: _asked."""
     what, heading, button = a.get("what"), str(a.get("heading") or ""), str(a.get("button") or "")
     words = [str(a.get("words") or ""), *(str(w) for w in a.get("windows") or [])]
     choices = [str(c) for c in a.get("choices") or []]
@@ -211,6 +220,12 @@ def _texts_read(a: dict[str, Any]) -> list[tuple[str, frozenset[str]]]:
     if what == "attestation":  # (a list's or a group's label for a waiver; a box's own label, and each choice, whole;
         # and the words above the box, which its tick agrees to: for a waiver, and for the calls a consent names in
         # words no question of the page's has, since a question about texts stands above many a box)
+        # (never what the site keeps for itself, "no delay will constitute a waiver", nor an objection to the courts of
+        # a place, nor a heading over either: the desk reads them so)
+        for question in asked:
+            words = [question.sub(" ", t) for t in words]
+        words = [_HEADING.sub(" ", review_check._NO_WAIVER.sub(" ", review_check._OF_THE_PLACE.sub(" ", t)))
+                 for t in words]
         above = [(t, _GATE_KINDS) for t in words]
         return [(heading, _GATE_KINDS if choices else AGREED_KINDS), *((c, AGREED_KINDS) for c in choices), *above,
                 *((m[0], _CALLS) for t in words if (m := _AUTOMATED.search(t)))]
@@ -222,8 +237,10 @@ def _texts_read(a: dict[str, Any]) -> list[tuple[str, frozenset[str]]]:
 def agreement_findings(check: str, rec: dict[str, Any]) -> Iterator[str]:
     """Each agreement whose texts hold what's never agreed to for the person (_texts_read), one line each."""
     name = str(rec.get("company") or "?")
+    asked = _asked(rec)
     for a in agreements(rec):
-        kind = next((k for text, kinds in _texts_read(a) if text and (k := _never_for_them(text, only=kinds))), None)
+        kind = next((k for text, kinds in _texts_read(a, asked)
+                     if text and (k := _never_for_them(text, only=kinds))), None)
         if kind:
             said = " ".join(str(a.get("heading") or a.get("button") or "a notice").split())
             said = said if len(said) <= 80 else said[:79] + "…"
