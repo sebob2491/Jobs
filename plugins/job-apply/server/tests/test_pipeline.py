@@ -605,20 +605,26 @@ def test_a_create_your_profile_with_a_resume_box_is_the_application_as_before(sr
     assert (r.status, last) == ("ready", "1729"), (r.code, r.reason, r.log)
 
 
-def _jobvite_run(srv, monkeypatch, query=""):
-    """The desk's pass over site/jobvite-add-resume.html: the run, its resume box's file names and the page's title."""
+def _jobvite_run(srv, monkeypatch, query="", then=None, submit=False):
+    """The desk's pass over site/jobvite-add-resume.html (and what the person does at its stop, `then`): the run, its
+    resume box's file names, the cover letter's files and the page's title; or, once sent, the names it went with."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     job = srv.add_job(url=fixture_url("site/jobvite-add-resume.html") + query, title="Recruiter",
                       company="Example Freight")["job"]
     applier = Applier(srv)
+    applier.auto_submit = submit
 
     async def go():
         applier.start()
         try:
-            r = applier.enqueue(job["id"])
-            await until(lambda: r.status in ("needs_you", "ready"), about=state(r))
+            r = applier.enqueue(job["id"], submit=submit)
+            await until(lambda: r.status in ("needs_you", "ready", "submitted"), about=state(r))
+            if then is not None:
+                await then(applier, r)
+                await until(lambda: r.status in ("ready", "submitted"), about=state(r))
             return r, await r.page.evaluate(
-                "() => [document.getElementById('files').textContent, "
+                "() => sessionStorage.sent ? [sessionStorage.sent, 0, ''] : "
+                "[document.getElementById('files').textContent, "
                 "(document.getElementById('file-1').files || []).length, document.querySelector('h1').textContent]")
         finally:
             await applier.stop()
@@ -648,6 +654,45 @@ def test_a_resume_listed_under_a_heading_whose_button_stays_is_in(srv, monkeypat
     did (the review of the stops package)."""
     r, (names, cover, _) = _jobvite_run(srv, monkeypatch, "?keeps")
     assert (r.status, names, cover) == ("ready", "resume.pdf", 0), (r.code, r.reason, r.log)
+
+
+@pytest.mark.parametrize("submit", [False, True])
+@pytest.mark.parametrize("query", ["?hint", "?hint&keeps", "?kept", "?kept&keeps", "?another"])
+def test_a_file_named_under_the_heading_that_nobody_put_in_never_stands_for_the_resume(srv, monkeypatch, query,
+                                                                                       submit):
+    """A line on how to name the file, or a file the site kept from an earlier visit, was taken for the resume: the
+    desk left its own off, called the application ready and Submit for me sent it (the package's last check)."""
+    r, (names, cover, _) = _jobvite_run(srv, monkeypatch, query, submit=submit)
+    assert (names, cover) == ("resume.pdf", 0), (r.status, r.code, r.reason, r.log)
+    # (the line on naming it reads as another file on the page to the look before it's sent: left for their Submit)
+    assert r.status == ("submitted" if submit and "hint" not in query else "ready"), (r.reason, r.look_at)
+
+
+@pytest.mark.parametrize("query, submit, heard", [("?ask&keeps", True, True), ("?ask&keeps", False, True),
+                                                  ("?ask&kept&keeps", False, True), ("?ask&keeps", True, False)])
+def test_a_resume_the_person_added_under_the_heading_themselves_stays(srv, monkeypatch, tmp_path, query, submit,
+                                                                      heard):
+    """At a stop they put another file there, in the desk's browser: it's the box's, the desk's own never goes in over
+    it, and it is theirs for the look before Submit for me sends it. Where the desk couldn't hear them do it, it stays
+    as well, and is a thing to look at."""
+    mine = tmp_path / "for-this-dock.pdf"
+    mine.write_bytes(b"%PDF-1.4 theirs")
+
+    async def then(applier, r):
+        assert [q["label"] for q in r.questions] == ["Which dock would you like to work at?*"], r.questions
+        await listening(r)
+        assert await r.page.inner_text("#files") == "resume.pdf", r.log
+        await r.page.click("#resume")
+        await r.page.set_input_files("#file-0", str(mine))
+        if heard:
+            await applier.hear(r.job_id)
+        r.once[question_key(r.questions[0]["label"])] = "The north one"
+        applier.resume(r.job_id)
+
+    r, (names, cover, _) = _jobvite_run(srv, monkeypatch, query, then=then, submit=submit)
+    sent = submit and heard
+    assert (r.status, names, cover) == ("submitted" if sent else "ready", mine.name, 0), (r.code, r.reason, r.log)
+    assert bool(r.look_at) != heard and all(mine.name in look for look in r.look_at), r.look_at
 
 
 def test_an_optional_resume_heading_is_left_as_it_was(srv, monkeypatch):

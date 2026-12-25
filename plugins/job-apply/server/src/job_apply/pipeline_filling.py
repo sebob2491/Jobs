@@ -269,12 +269,15 @@ class FillingMixin:
         self._said_declined(run, result)
         return result
 
-    async def _note_their_cards(self, run: Run) -> None:
+    async def _note_theirs(self, run: Run) -> None:
         """At the start of a pass over a tab the person may have worked in (their Carry on, or in_their_hands): the job
         cards already on the page are theirs from here on, as they may have saved or made them, so no end date is
-        taken off one. A card the desk itself goes on to afterwards is the desk's to put right."""
+        taken off one. A card the desk itself goes on to afterwards is the desk's to put right. So is a file listed in
+        a resume box since the desk last read it (Browser.their_files), and the desk's own never goes in over it."""
         if run.hands_on or run.in_their_hands:
             run.cards_theirs.extend(_card_key(c) for c in await self.srv.browser.job_cards())
+            data, _ = await self.srv.browser.peek(run.page)
+            self.srv.browser.their_files(run.page, data["fields"])
 
     async def _end_held_jobs(self, run: Run, data: dict[str, Any]) -> bool:
         """A job the person still holds, ended by the site's reading of the resume (UKG Pro makes a card of each job,
@@ -282,7 +285,7 @@ class FillingMixin:
         card a job, and the profile's title put in where the card's is the site's "<title>, <employer>". Only where the
         card is that job for certain (autofill.held_job_of), and only while its end is this month (the site's reading
         puts the day's month there): an end of any other date is one the person or an earlier visit gave. Never a card
-        the person had on the page at a Carry on (_note_their_cards), nor a saved draft, nor while an editor of the
+        the person had on the page at a Carry on (_note_theirs), nor a saved draft, nor while an editor of the
         cards is open (someone is at work in it). One still showing an end is noted (Run.end_shown: never sent by
         Submit for me). The cards are read again after each save, as the site may draw its list in another order. True
         when a card's editor was opened (the page is looked at again)."""

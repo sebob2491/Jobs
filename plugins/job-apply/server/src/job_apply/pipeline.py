@@ -1715,7 +1715,7 @@ class Run:
     # take off, once a card a job, by employer and start; and whether one of a job the person still holds still shows an
     # end (never sent by Submit for me: _finish)
     cards_ended: list[str] = field(default_factory=list)
-    cards_theirs: list[str] = field(default_factory=list)  # (on the page at a Carry on: _note_their_cards)
+    cards_theirs: list[str] = field(default_factory=list)  # (on the page at a Carry on: _note_theirs)
     end_shown: bool = False
     # the employer's own mail domains, from its list (looked up once), and _another_employers_mail's answer for this
     # job (False: not looked up yet): the desk's own, never in public() (a frozenset and a function aren't JSON's)
@@ -2966,6 +2966,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
         if any(f.get("kind") == "password" for f in fields) or browser.acts(tab) != left["acts"]:
             return
+        browser.their_files(tab, fields)  # (a resume they added under its heading is that box's value now)
         places = _places_of(run, data)
         for f in fields:
             place = places.get(str(f.get("id")), "")
@@ -5204,7 +5205,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.opened_fresh = False
         if srv.browser.use_tab(run.page):
             srv.browser.current_job_id = run.job_id
-            await self._note_their_cards(run)  # (before the desk goes anywhere: what's on the page now)
+            await self._note_theirs(run)  # (before the desk goes anywhere: what's on the page now)
             return True
         if run.page is not None:
             # The only other time it starts over: its tab is gone, and the form with it (nothing

@@ -13,6 +13,7 @@ from playwright.async_api import Error as PlaywrightError, Frame, Locator, Page,
 
 from .formjs import (KEPT_DELETE_JS, KEPT_ROWS_JS, KEPT_STATE_JS, UNKEPT_DELETE_JS, UNKEPT_FORGET_JS,
                      UNKEPT_PRESSED_SHOWN_JS, UNKEPT_SHOWN_JS, UPLOAD_NOT_KEPT_JS, UPLOAD_STATE_JS)
+from .review_check import _is_own
 
 
 class UploadsMixin:
@@ -22,7 +23,12 @@ class UploadsMixin:
         @property
         def _lock(self) -> asyncio.Lock: ...
 
+        _files_in: dict[Page, list[str]]
+        _files_listed: dict[Page, set[str]]
+
         async def page(self) -> Page: ...
+
+        async def peek(self, tab: Page, max_chars: int = 4000) -> tuple[dict[str, Any], str]: ...
 
         def _frame_for(self, page: Page, element_id: str) -> Frame: ...
 
@@ -30,6 +36,27 @@ class UploadsMixin:
 
         @staticmethod
         def _check_clickable(info: dict[str, Any], url: str = "", agreement: bool = False) -> None: ...
+
+    def _file_in(self, tab: Page, fields: list[dict[str, Any]]) -> None:
+        """The value of a resume box read from its heading (formjs's `listed`: the files named under it): the last file
+        the desk put in through it in this tab, or the person added there (their_files), where it's still listed. Any
+        other name there may be a line on how to name the file, or one the site kept from an earlier visit: the box is
+        empty, and the desk's own goes in."""
+        for f in fields:
+            if f.get("listed"):
+                f["value"] = next((shown for name in reversed(self._files_in.get(tab, []))
+                                   for shown in f["listed"] if _is_own(shown, {name}, ())), "")
+
+    def their_files(self, tab: Page, fields: list[dict[str, Any]]) -> None:
+        """At the person's Carry on, with a page they may have worked in since the desk last read it (`fields`, as peek
+        reads them): a file listed in a resume box the desk had read in this tab, that wasn't there then, is one they
+        added: theirs, and the box's value from here on."""
+        if (had := self._files_listed.get(tab)) is None:
+            return
+        new = [n for f in fields for n in f.get("listed") or [] if n not in had]
+        self._files_in[tab] = [*self._files_in.get(tab, []), *new]
+        had.update(new)
+        self._file_in(tab, fields)
 
     async def upload_not_kept(self) -> str | None:
         """The name of a file the page shows as uploaded though its own upload fields stayed empty (EMD's Phenom,

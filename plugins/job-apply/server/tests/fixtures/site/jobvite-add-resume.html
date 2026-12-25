@@ -6,7 +6,9 @@
      "Select" button, which opens a hidden menu (role="dialog") holding the file box, labelled only "File". The cover
      letter has a menu of its own. The page's Submit is pressed only by a person.
      ?optional: no star and nothing required. ?none: the menu has no file box. ?keeps: the "Select" button stays
-     after the upload, beside the file's name. -->
+     after the upload, beside the file's name. ?hint: a line there says how to name the file. ?kept: a file from an
+     earlier visit is listed there, and the button is still on offer (?another: as "Upload another file"). ?ask: a
+     question of the site's own. The files' names go to sessionStorage.sent as it's sent. -->
 <h1>Corporate HR Recruiter</h1>
 <form id="f" novalidate>
   <h3 id="resume-header">Add Resume*</h3>
@@ -35,6 +37,16 @@
     document.getElementById('resume').removeAttribute('aria-required');
   }
   if (q.includes('none')) document.getElementById('file-0').remove();
+  if (/hint|kept|another/.test(q)) {
+    document.getElementById('files').insertAdjacentHTML('beforebegin', q.includes('hint')
+      ? '<p>Please name your file LastName-FirstName.pdf</p>' : '');
+    if (!q.includes('hint')) document.getElementById('files').innerHTML = '<li>taylor-old-cv-2019.pdf</li>';
+  }
+  if (q.includes('another')) document.getElementById('resume').textContent = 'Upload another file';
+  if (q.includes('ask')) {
+    document.getElementById('cover').insertAdjacentHTML('beforebegin',
+      '<label for="dock">Which dock would you like to work at?*</label><input id="dock" required>');
+  }
   document.getElementById('resume').addEventListener('click', () => {
     document.getElementById('resume-menu').hidden = false;
   });
@@ -49,6 +61,7 @@
   });
   document.getElementById('f').addEventListener('submit', (e) => {
     e.preventDefault();
+    sessionStorage.sent = document.getElementById('files').textContent;
     document.body.innerHTML = '<h1>Thank you for applying!</h1>';
   });
 </script>

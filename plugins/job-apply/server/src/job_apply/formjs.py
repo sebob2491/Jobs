@@ -901,19 +901,21 @@ EXTRACT_JS = r"""
   // file boxes in a hidden menu labelled "File": Knight-Swift, live check of Dec 23, called ready with none): read as
   // the file box it stands for, required, and filled through the menu its own button opens. Only a heading that asks
   // for the document itself, never a question that mentions one ("May we share your resume?"), never a button already
-  // read as a box nor a dropdown's. A file named under the heading is the box's value (a site may keep its button
-  // after an upload), and a button offering "another" one has its file already
+  // read as a box nor a dropdown's. A site may keep its button after an upload, so the files named under the heading
+  // are `listed`: which of them is this box's (never a line on how to name it, nor a file kept from an earlier visit)
+  // is the browser's to say (browser_uploads: _file_in). A button offering "another" one, with none named there, has
+  // its file already
   const RESUME_ASKED = /^(?:(?:add|attach|upload|select|choose)\s+)?(?:(?:a|an|your|my)\s+)?(?:resume|cv)(?:\s*(?:\/|or)\s*(?:resume|cv))?$/i;
   const FILE_NAMED = /^[^\n:]{0,150}[^\s.,(\/]\.(?:pdf|docx?|rtf|txt)(?:\s*\([^)]*\))?$/i;
-  const shownFile = (heading, button) => {
+  const listedFiles = (heading, button) => {
+    const files = [];
     const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
     walk.currentNode = heading;
     for (let n = walk.nextNode(); n; n = walk.nextNode()) {
       if (heading.contains(n)) continue;
       if (n.nodeType === Node.TEXT_NODE) {
         const said = clean(n.textContent);
-        if (n.parentElement.getClientRects().length > 0 && FILE_NAMED.test(said)
-            && !/\b(?:e\.g|example|such as)\b/i.test(said)) return said;
+        if (n.parentElement.getClientRects().length > 0 && FILE_NAMED.test(said)) files.push(said);
         continue;
       }
       if (n.getClientRects().length === 0 || n === button) continue;
@@ -922,21 +924,22 @@ EXTRACT_JS = r"""
         break;
       }
       const m = /^(?:delete|remove)(?: file)?:?\s+(.+)$/i.exec(n.getAttribute('aria-label') || '');
-      if (m && FILE_NAMED.test(clean(m[1]))) return clean(m[1]);
+      if (m && FILE_NAMED.test(clean(m[1]))) files.push(clean(m[1]));
     }
-    return '';
+    return files;
   };
   for (const b of document.querySelectorAll('[aria-haspopup][aria-labelledby]')) {
     if (b.getClientRects().length === 0 || b.disabled || !b.matches('button, [role="button"]')) continue;
     if (b.getAttribute('aria-haspopup') === 'listbox' || [...fieldEls.values()].includes(b)) continue;
-    if (!/^(select|add|attach|upload|choose|browse)\b/i.test(txt(b)) || /\banother\b/i.test(txt(b))) continue;
+    if (!/^(select|add|attach|upload|choose|browse)\b/i.test(txt(b))) continue;
     const said = labelledBy(b);
     if (!RESUME_ASKED.test(clean(said.replace(/[*✱＊∗]|\(required\)/gi, ' ')).replace(/\s*:$/, ''))) continue;
     if (b.getAttribute('aria-required') !== 'true' && !/[*✱＊∗]|\(required\)/i.test(said)) continue;
     if (fields.some((f) => f.kind === 'file' && f.label === said)) continue;
     const heading = byId((b.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)[0]);
-    const f = { id: idOf(b), kind: 'file', label: said, value: heading ? shownFile(heading, b) : '',
-                opens_dialog: true, required: true };
+    const listed = heading ? listedFiles(heading, b) : [];
+    if (/\banother\b/i.test(txt(b)) && !listed.length) continue;
+    const f = { id: idOf(b), kind: 'file', label: said, value: '', listed, opens_dialog: true, required: true };
     fields.push(f);
     fieldEls.set(f, b);
   }
