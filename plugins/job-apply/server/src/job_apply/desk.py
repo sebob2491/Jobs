@@ -2240,12 +2240,15 @@ class Desk:
         had, listed = item.get("posting") or {}, str(item.get("title") or "")
         was, title = had.get("seen") or {}, f"\u201c{posting.title[:100]}\u201d" if posting.title else "no job"
         elsewhere = moved(posting) and not (posting.seen["landed"] == was.get("landed") and titled(posting, listed))
-        if was.get("api") and (elsewhere or not posting.is_useful) and any(
-                "HTTP 404" in w or "HTTP 410" in w for w in posting.warnings):
+        gone = any("HTTP 404" in w or "HTTP 410" in w for w in posting.warnings)
+        if was.get("api") and (elsewhere or not posting.is_useful) and gone:
             # (its system's own word, whatever page its address then sends to: Greenhouse's board)
             return "Its site no longer posts it (read again just now).", ""
-        if _maintenance_page({"url": posting.seen.get("landed"), "title": posting.title, "headings":
-                              [] if posting.is_useful else posting.description.split("\n")}, listed):
+        if was.get("api") and not gone:  # (its system's API failed just now, and its page wasn't read at the search)
+            return "", ""
+        headings = [] if posting.is_useful else posting.description.split("\n")
+        if not posting.applies and _maintenance_page(
+                {"url": posting.seen.get("landed"), "title": posting.title, "headings": headings}, listed):
             return None
         if elsewhere:
             return "", f"its address now opens another page, {title}"

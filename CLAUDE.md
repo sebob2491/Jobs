@@ -58,7 +58,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     each search, and a site with nothing in the area is
     asked by title, each answer listing its places), and a site it counts few openings at (`WORKDAY_WHOLE` a title
     asked) is read once with no title, matched here; an hourly employer's Oracle site is asked by distance from the home town, else for the state, 200 a
-    page (8 pages, then by title, remembered a week), and its Eightfold site is sent the state; any other employer's
+    page (8 pages, then by title, remembered a week; with no distance set and no way to read the state, what is within
+    100 miles of home first, and the titles too where that is fewer than are kept), and its Eightfold site is sent the state; any other employer's
     Oracle or Eightfold site is asked for each title without the place first, which also gives the remote and
     country-wide openings, and by place only where a title finds more than one answer holds (Oracle's 200;
     Eightfold's `EIGHTFOLD_WHOLE`, and only once a read of that title's pages this week showed that each opening names

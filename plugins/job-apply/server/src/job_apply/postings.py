@@ -76,10 +76,11 @@ class Posting:
     # API gave it), or its page's "landed" (its address after any redirect: a closed job's often sends to the careers
     # home; not from the browser), "apply" (its own Apply link) and "others" (_apply_links)
     seen: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    applies: list[str] = field(default_factory=list, repr=False, compare=False)  # every Apply link on it. Never saved
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
-        del out["full_text"]
+        del out["full_text"], out["applies"]
         return out
 
     @property
@@ -413,10 +414,10 @@ _OTHER_JOBS = re.compile(r"\b(?:similar|related|recommended|other|more|featured|
                          r"roles|careers|opportunities)\b|\byou (?:may|might) (?:also )?(?:like|be interested)", re.I)
 
 
-def _apply_links(soup: BeautifulSoup, base_url: str) -> tuple[str, bool]:
+def _apply_links(soup: BeautifulSoup, base_url: str) -> tuple[str, bool, list[str]]:
     """A posting's own Apply link: the page's first, "" where none stands before a heading over other jobs. And, where
-    there is none, whether one stands after such a heading, another job's."""
-    others = False
+    there is none, whether one stands after such a heading, another job's. Last, every Apply link on it."""
+    others, first, every = False, None, []
     for a in soup.find_all(["a", "h1", "h2", "h3", "h4", "h5", "h6"]):
         if a.name != "a":
             others = others or bool(_OTHER_JOBS.search(" ".join(a.get_text(" ").split())))
@@ -428,8 +429,9 @@ def _apply_links(soup: BeautifulSoup, base_url: str) -> tuple[str, bool]:
         href = str(a["href"])
         if (re.search(r"\bapply\b", text + " " + label) and not href.startswith(("#", "javascript:", "mailto:"))
                 and not _LIST_LINK.search(text) and not _LIST_LINK.search(label)):
-            return ("", True) if others else (urljoin(base_url, href), False)
-    return "", False
+            every.append(urljoin(base_url, href))
+            first = first or (("", True) if others else (every[0], False))
+    return *(first or ("", False)), every
 
 
 # A posting's date written out: "Oct 2, 2026", "October 2, 2026" (a search's own "July  9, 2026" too: a space in a
@@ -525,7 +527,7 @@ def parse_html(raw_html: str, url: str) -> Posting:
         if site and site.get("content"):
             p.company = str(site["content"])
         p.warnings.append("No structured JobPosting data; title/company may need correcting.")
-    own, others = _apply_links(soup, url)
+    own, others, p.applies = _apply_links(soup, url)
     p.seen = {"apply": own, "others": others}
     p.apply_url = p.apply_url or ("" if _PAGE_BOUND_APPLY.search(own) else own)
     p.posted_at = p.posted_at or microdata_date(soup)
@@ -594,16 +596,19 @@ def moved(posting: Posting) -> bool:
 
 def own_apply(posting: Posting, was: dict[str, Any]) -> bool | None:
     """Whether a page read again still has its own posting's Apply link: the one it had (`was`, its Posting.seen of
-    before), or one that names the posting's number (Phenom's changes at every load, and has it inside a longer one:
+    before), wherever it stands now (a banner's "apply on the spot" may come before it), or one that names the
+    posting's number, or those that link had (Phenom's changes at every load, and has it inside a longer one:
     "jobSeqNo=PABRGLOBALJR0049145EXTERNALENGLOBAL"). False where the only Apply on it is another job's: under a heading
     over other jobs, where none stood before, or another link in its own's place. None where the page doesn't tell (its
     Apply is a button its script draws)."""
     link, had = posting.seen.get("apply") or "", was.get("apply")
+    if had and (link == had or had in posting.applies):
+        return True
     if not link:
         return False if posting.seen.get("others") and not was.get("others") else None
     said, address = (unquote(re.sub(r"^\w+://[^/]*", "", u)).casefold() for u in (link, posting.url))
-    own = _ids(address)
-    if link == had or own and all(i in _ids(said) or len(i) > 4 and i in said for i in own):
+    named = {i for i in _ids(re.sub(r"^\w+://[^/]*", "", had or "")) if len(i) > 3}
+    if any(ids and all(i in _ids(said) or len(i) > 4 and i in said for i in ids) for ids in (_ids(address), named)):
         return True
     return None if had is None else False
 

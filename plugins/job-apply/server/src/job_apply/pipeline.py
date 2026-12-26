@@ -3919,8 +3919,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 entry["submit"] = True
             if state == "queued" and run.status == "needs_you" and run.need == "tailor":
                 entry["tailor"] = True
-            if state == "queued" and run.changed_since and not run.change_ok:
-                entry["changed"] = True
+            if state == "queued" and run.changed_since:  # (its card, and whether they pressed Carry on past it)
+                entry["change_ok" if run.change_ok else "changed"] = True
             if state == "queued" and run.closed_undone:  # (put back after the desk's Skip of it: never skipped again)
                 entry["put_back"] = True
             if run.submit_pressed or run.submit_unsent:  # (and one not sent before an earlier restart: said still)
@@ -4020,7 +4020,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 out[entry["id"]] = entry
                 continue
             both = {**was, "submit": was.get("submit") is True and entry.get("submit") is True}
-            for flag in ("pressed", "may_have_gone", "tailor", "changed", "put_back"):
+            for flag in ("pressed", "may_have_gone", "tailor", "changed", "change_ok", "put_back"):
                 if entry.get(flag) is True:
                     both[flag] = True
             if entry.get("state") != "queued":
@@ -4060,6 +4060,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 run.reason = "Picked up again after the desk restarted: waiting for Carry on with the queue."
             if entry.get("changed") is True:  # (its card wasn't answered: asked again, never gone past)
                 run.changed_since = "look it over before you apply"
+            run.change_ok = entry.get("change_ok") is True and not run.changed_since
             run.closed_undone = entry.get("put_back") is True
             self._log(run, "picked up again after the desk restarted")
             return

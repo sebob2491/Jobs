@@ -1194,6 +1194,52 @@ def test_a_postings_own_apply_is_told_from_anothers():
     assert own("", had) is None  # (a button now, or none at all: the page doesn't say)
 
 
+OWN = "https://ats.example.com/connect/494282/login"
+
+
+@pytest.mark.parametrize("links, own", [
+    ([OWN], True),
+    # (a banner, or a menu's "How to apply", come to stand before it since)
+    (["https://careers.example.com/hiring-day/apply", OWN], True),
+    (["https://careers.example.com/similar/999/apply", OWN], True),
+    # (the same requisition through another service: a saved posting's, Dec 2026)
+    (["https://platform.example.net/connect/apply/x?icims_job_id=494282"], True),
+    (["https://ats.example.com/connect/999/login"], False),
+])
+def test_a_postings_own_apply_is_known_wherever_it_stands(links, own):
+    page = "<h1>Alpha Wrangler</h1>" + "".join(f'<a href="{x}">Apply</a>' for x in links) + "<p>words</p>"
+    posting = postings.parse_html(page, "https://careers.example.com/jobs/35300")
+    assert postings.own_apply(posting, {"apply": OWN, "others": False}) is own
+    assert "applies" not in posting.to_dict()
+
+
+@pytest.mark.parametrize("status", [500, 403])
+def test_an_opening_its_systems_api_gave_isnt_stopped_at_when_that_api_fails_once(srv, job_apply_home, monkeypatch,
+                                                                                  status):
+    url = "https://job-boards.greenhouse.io/acme/jobs/1234567"
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return (httpx.Response(status) if "boards-api" in str(request.url)
+                else httpx.Response(200, text=THERE.replace("Alpha Wrangler", "Vacancies")))
+    desk = one_opening(srv, monkeypatch, url, answer)
+    desk.listings[0]["posting"]["seen"] = {"api": True}
+    run, opened = at_its_turn(srv, monkeypatch, desk, url)
+    assert opened == [run.job_id]
+
+
+def test_a_closed_posting_sent_to_a_maintenance_job_is_no_site_being_down(srv, job_apply_home, monkeypatch):
+    url = "https://careers.example.com/jobs/1"
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/jobs/1":
+            return httpx.Response(302, headers={"Location": "/jobs/999/maintenance"})
+        return httpx.Response(200, text='<h1>Maintenance</h1><a href="/jobs/999/apply">Apply</a>' + "<p>words</p>" * 60)
+    desk = one_opening(srv, monkeypatch, url, answer)
+    desk.listings[0]["posting"]["seen"] = {"landed": url, "apply": "", "others": False}
+    run, opened = at_its_turn(srv, monkeypatch, desk, url)
+    assert opened == [] and run.code == "posting_changed"
+
+
 def test_what_the_search_saw_of_a_postings_page_is_kept_with_its_text(job_apply_home):
     """At the job's turn its page is told by what is new on it."""
     url = "https://careers.example.com/jobs/1"
@@ -1228,6 +1274,29 @@ def test_a_skip_of_the_desks_undone_is_theirs_after_a_restart_too(srv, job_apply
         again = one_opening(srv, monkeypatch, url, lambda r: httpx.Response(200, text=CLOSED))  # (listed again)
         again.applier._restore_queue()
         assert (await turn(again, url, opened)).status != "skipped" and opened == [run.job_id]
+    asyncio.run(go())
+
+
+def test_a_carry_on_past_a_changed_posting_is_still_theirs_after_a_restart(srv, job_apply_home, monkeypatch):
+    """Pressed, then the desk restarted before the job's turn: the same card asked again."""
+    url = "https://careers.example.com/jobs/1"
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text=THERE.replace("Field Service Engineer", "Payroll Clerk").replace(
+            "Alpha Wrangler", "Payroll Clerk"))
+    desk = one_opening(srv, monkeypatch, url, answer)
+    run, opened = at_its_turn(srv, monkeypatch, desk, url)
+    assert run.need == "posting_changed"
+
+    async def go():
+        desk.applier.resume(run.job_id)
+        desk.applier._queue_owner, desk.applier._closing = True, False
+        assert desk.applier._save_queue()
+        again = one_opening(srv, monkeypatch, url, answer)
+        again.applier._restore_queue()
+        assert again.applier.runs[run.job_id].change_ok
+        await turn(again, url, opened)
+        assert opened == [run.job_id]
     asyncio.run(go())
 
 

@@ -299,9 +299,9 @@ _WANTED: contextvars.ContextVar[tuple[int | None, Callable[[Listing], int | None
 _TITLE_FIRST: contextvars.ContextVar[bool] = contextvars.ContextVar("title_first", default=False)
 # the person's home town and the miles they will go, where the search is around it (an Oracle site is asked so)
 _NEAR: contextvars.ContextVar[tuple[Place, float] | None] = contextvars.ContextVar("near", default=None)
-# ... and that town where they set no distance, or one no site is asked by: an hourly employer's Oracle site with no
-# value for the state is then asked for what is within HOME_AREA of it (Dollar General's, live Dec 26: its titles alone
-# find 27,000 openings, none of the first 200 in Arizona)
+# ... and that town where they set no distance: an hourly employer's Oracle site that can't be read for the state is
+# then asked for what is within HOME_AREA of it (Dollar General's, live Dec 26: a title finds 27,000 openings, none of
+# the first 200 in Arizona), and by its titles too where that gives fewer of them than are kept
 _HOME: contextvars.ContextVar[Place | None] = contextvars.ContextVar("home", default=None)
 HOME_AREA = 100.0  # miles
 _WITHIN: contextvars.ContextVar[float | None] = contextvars.ContextVar("within", default=None)
@@ -1728,6 +1728,8 @@ async def _workday(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, 
             if not every:
                 raise
             notes[api]["failed"] = e
+            if getattr(e, "status", None) in REFUSED:
+                _turned_away(e)
             if not out or int(notes.get("titles") or 1) < 2:
                 raise
             break  # (what was read is listed, and the next wording reports the failure)
@@ -3905,45 +3907,56 @@ async def _oracle_by_place(ask: Callable[..., Awaitable[dict[str, Any]]], host: 
     """Every opening an Oracle site has around the home town, or else in the state, ORACLE_PAGES pages of
     ORACLE_MOST at most (NoPlaceFilter past that, and where neither can be asked: it's then searched by title).
     `spare`: the requests it may still make, where that is fewer."""
-    near, facts = _NEAR.get(), _FACTS.get()
-    # (a site with more than is read by place is remembered for a week: it's asked by title at once)
-    big = f"oracle-big|{host}|{site}|{json.dumps(sorted(terms))}|{near[1] if near else ''}"
-    if facts and facts.get(big):
-        raise NoPlaceFilter(f"{host} has more openings there than are read by place")
+    near, facts, home, spare = _NEAR.get(), _FACTS.get(), _HOME.get(), spare or (lambda: ORACLE_PAGES)
+
+    async def unless_big(where: tuple[Place, float] | None, read: Callable[[], Awaitable[Any]]) -> Any:
+        # (a site with more than is read by place is remembered for a week: it's asked by title at once)
+        around = f"{where[0].label} {where[1]:g}" if where else ""
+        big = f"oracle-big|{host}|{site}|{json.dumps(sorted(terms))}|{around}"
+        if facts and facts.get(big):
+            raise NoPlaceFilter(f"{host} has more openings there than are read by place")
+        try:
+            return await read()
+        except _TooMany:
+            if facts:
+                facts.put(big, True)
+            raise
     try:
-        return await _oracle_place(ask, host, site, terms, spare or (lambda: ORACLE_PAGES))
-    except _TooMany:
-        if facts:
-            facts.put(big, True)
+        return await unless_big(near, lambda: _oracle_place(ask, host, site, terms, spare))
+    except NoPlaceFilter:
+        notes = _NOTES.get()
+        if near is None and home is not None and notes is not None:
+            area = home, HOME_AREA
+            try:
+                notes["area"] = await unless_big(area, lambda: _oracle_around(ask, host, site, area, spare)) or []
+            except SearchError as e:  # (it can't be asked so, or has too many there: by title alone)
+                if e.status in REFUSED:
+                    raise
         raise
+
+
+async def _oracle_around(ask: Callable[..., Awaitable[dict[str, Any]]], host: str, site: str,
+                         near: tuple[Place, float], spare: Callable[[], int]) -> list[Listing] | None:
+    """The openings an Oracle site has within the miles of a town, or None where it doesn't say it searched there."""
+    facts, key = _FACTS.get(), f"oracle-radius|{host}|{site}"
+    if facts and facts.get(key):
+        return None
+    found = await _oracle_pages(ask, host, site, _oracle_near(*near), lambda a: _said_back(a, near), spare,
+                                placed_by=True)
+    if found is None and facts:
+        facts.put(key, True)  # (a site that doesn't say it searched there: not asked so again for a week)
+    return found
 
 
 async def _oracle_place(ask: Callable[..., Awaitable[dict[str, Any]]], host: str, site: str, terms: list[str],
                         spare: Callable[[], int]) -> list[Listing]:
-    """_oracle_by_place's ways: around the home town, or by the state's own value; for an hourly employer with no such
-    value, what is within HOME_AREA of the home town, where no distance was asked for."""
-    near, facts, home = _NEAR.get(), _FACTS.get(), _HOME.get()
-
-    async def around(where: tuple[Place, float]) -> list[Listing] | None:
-        key = f"oracle-radius|{host}|{site}"
-        if facts and facts.get(key):
-            return None
-        found = await _oracle_pages(ask, host, site, _oracle_near(*where), lambda a: _said_back(a, where),
-                                    spare, placed_by=True)
-        if found is None and facts:
-            facts.put(key, True)  # (a site that doesn't say it searched there: not asked so again for a week)
-        return found
-
-    async def no_state() -> list[Listing]:
-        if near is None and home is not None and spare() > 0 and (found := await around((home, HOME_AREA))) is not None:
-            return found
-        raise NoPlaceFilter(f"{host} has no filter for {' or '.join(terms)}")
-
-    if near is not None and (found := await around(near)) is not None:
+    """_oracle_by_place's two ways: around the home town, or by the state's own value."""
+    near, facts = _NEAR.get(), _FACTS.get()
+    if near is not None and (found := await _oracle_around(ask, host, site, near, spare)) is not None:
         return found
     key = f"oracle-state|{host}|{site}|{json.dumps(sorted(_area_states(terms)))}"
     if facts and facts.get(key) or len(_area_states(terms)) != 1:
-        return await no_state()
+        raise NoPlaceFilter(f"{host} has no filter for {' or '.join(terms)}")
     if spare() < 2:  # (its places, and a page of openings)
         raise NoPlaceFilter(f"{host} was asked as often as its titles were")
     place_id = _oracle_place_id((await ask(0, "")).get("items") or [], terms)
@@ -3956,7 +3969,7 @@ async def _oracle_place(ask: Callable[..., Awaitable[dict[str, Any]]], host: str
     if found is None:
         if facts:
             facts.put(key, True)
-        return await no_state()
+        raise NoPlaceFilter(f"{host} has no filter for {' or '.join(terms)}")
     return found
 
 
@@ -4817,6 +4830,7 @@ async def search_companies(
     `strict_titles` (casefolded): the query's titles the desk added for the kinds of hourly work the person chose
     (config.kind_titles), which an hourly employer's openings are kept by only where the opening is that job, as
     scoring counts them (title_in_query)."""
+    from .recommend import days_since  # (as in keep_listings)
     companies = _pick(companies if companies is not None else load_companies(), names)
     terms = location_terms(location)
     own = client is None
@@ -4863,8 +4877,7 @@ async def search_companies(
         so_far: list[Listing] = []
         kept_key = ""
         if hourly:
-            at = ((around[0].label, around[1]) if around else (town.label, HOME_AREA) if town else None) \
-                if kind == "oracle" else None
+            at = (around[0].label, around[1]) if around and kind == "oracle" else None
             kept_key = _Keep.key(kind, search[kind], terms if at is None else [*terms, f"{at[0]} {at[1]:g}"])
         kept = keep.get(kept_key) if hourly else None  # (the keep: no request, no wait, no time of the cap)
         if kept is None:
@@ -4917,6 +4930,15 @@ async def search_companies(
                     total = notes["titles"] = len(todo)
                     _ONCE.set(False)
                     so_far.clear()
+                    if area := notes.pop("area", None):  # (what is near home, nearest first; enough of it is enough)
+                        area = [x for x in area if x.in_area or location_matches(x.location, terms) is not False]
+                        near_home = _each_title_in_turn(area, query, strict_titles, _miles_from(near, terms)) \
+                            if query.strip() else area
+                        found.extend(near_home)
+                        # (counted as they will be kept: none of the next state's, nor posted too long ago)
+                        if len({x.url for x in near_home if posted_within_days is None or (
+                                days_since(x.posted) or 0) <= posted_within_days}) >= HOURLY_KEEP:
+                            tried, total, todo = 1, 1, []
                 # no site there to answer: nor for its next wordings
                 except (httpx.ConnectError, httpx.ConnectTimeout) as e:
                     failed.append(f"{type(e).__name__}: {str(e)[:200]}")
