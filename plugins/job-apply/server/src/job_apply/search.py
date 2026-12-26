@@ -1148,6 +1148,57 @@ _HOURLY_SHORT = {"rep": "representative", "reps": "representatives", "assoc": "a
 # the title, or all of it before a dash ("Warehouse - Nights", never "Warehouse Clerk")
 _WHOLE_ONLY = frozenset({"warehouse"})
 _BEFORE_DASH = re.compile(r"[\u2013\u2014]|\s-+\s*|-+\s")
+# words that put a job over the others: a lead's, a coach's, a supervisor's, a manager's or a management job. Looked
+# for where a title says what the job is (before any dash or bracket, and after a comma), never in where it is
+_OVER_OTHERS = frozenset(
+    "lead leads leader coach supervisor supervisors supervisory supv manager managers management leadperson leadman "
+    "teamlead foreman captain sergeant keyholder".split())
+# after a comma, these say so only where nothing but rank words stand with them: "Risk Management" is a department,
+# "Coach Outlet" a shop, "Captain D's" a restaurant and "Lead Hill" a town
+_OVER_BESIDE_A_RANK = frozenset("lead leads leader coach captain management".split())
+# a keyholder's job by the key's number ("3rd Key")
+_KEY_NUMBERS = frozenset("2nd 3rd second third".split())
+# the words a part after a dash or in brackets may hold and still be a rank and nothing else ("Shift Lead")
+_RANK_WORDS = _OVER_OTHERS | _KEY_NUMBERS | frozenset("team shift crew key holder assistant".split())
+# as the last word after a dash or in brackets, these make it that rank whatever stands before them ("Grocery Lead");
+# never "coach" (a shop) nor "captain" (a restaurant), which only a rank's own words can tell from a job
+_ENDS_OVER = frozenset("lead leads leader supervisor manager".split())
+_BRACKETED = re.compile(r"\([^)]*\)?|\[[^\]]*\]?")
+_DASH = re.compile(r"[\u2013\u2014]|\s-+|-+\s")
+
+
+def _over_others(title: str, own: set[str]) -> bool:
+    """A posting's title makes it a lead's, coach's, supervisor's, manager's or management job, and the kind's title
+    (`own`, its words) doesn't say so itself. "Stocker - Lead Hill" is a stocker's: what follows a dash or stands in
+    brackets is where the job is, unless it is a rank and nothing else ("Cashier - Team Lead") or ends as one
+    ("Stocker - Grocery Lead"). "Head" says so before the job's own word ("Head Cashier")."""
+    def words_of(part: str) -> list[str]:
+        return [_HOURLY_SHORT.get(w, w) for w in norm(part).split()]
+
+    over = _OVER_OTHERS - own
+
+    def says(words: list[str]) -> bool:
+        pairs = set(zip(words, words[1:]))
+        return bool(set(words) & over) or ("key", "holder") in pairs or any((n, "key") in pairs for n in _KEY_NUMBERS)
+
+    def only_a_rank(words: list[str]) -> bool:
+        kept = [w for w in words if w in _RANK_WORDS or not (w in _TITLE_DRESS or w.isdigit())]
+        return says(kept) and all(w in _RANK_WORDS for w in kept)
+
+    bare = _BRACKETED.sub(" ", title)
+    main, *after_commas = bare.split(",")
+    job, *places = _DASH.split(main)
+    words = words_of(job)
+    if says(words) or any(a == "head" and b in own for a, b in zip(words, words[1:])):
+        return True
+    for part in after_commas:
+        first, *more = _DASH.split(part)
+        said = words_of(first)
+        if set(said) & (over - _OVER_BESIDE_A_RANK) or only_a_rank(said):
+            return True
+        places += more
+    places += [p for piece in _BRACKETED.findall(title) for p in _DASH.split(piece.strip("()[]"))]
+    return any(only_a_rank(said) or bool(said) and said[-1] in _ENDS_OVER - own for said in map(words_of, places))
 
 
 def hourly_titles() -> dict[str, list[str]]:
@@ -1193,8 +1244,9 @@ def _is_the_job(words: list[str], target: list[str]) -> bool:
 
 def hourly_title_matches(title: str, ways: list[str]) -> bool:
     """A posting's title is the job one of these ways of writing a kind's title names (_is_the_job, in one of the
-    title's parts), and no part of it ends as another job ("Engineer - Server Team"). A way written with a slash
-    ("Produce/Clerk") is read as one part where the title writes it so; one in _WHOLE_ONLY only as the whole title."""
+    title's parts), no part of it ends as another job ("Engineer - Server Team"), and it isn't the job of the one over
+    them ("Lead Cashier", "Stocking Coach, Management": _over_others). A way written with a slash ("Produce/Clerk") is
+    read as one part where the title writes it so; one in _WHOLE_ONLY only as the whole title."""
     title = str(title or "")
     for way in ways:
         if "/" in way:
@@ -1202,6 +1254,8 @@ def hourly_title_matches(title: str, ways: list[str]) -> bool:
     parts = [[_HOURLY_SHORT.get(w, w) for w in norm(part).split()] for part in _TITLE_PARTS.split(title)]
     targets = [norm(way).split() for way in ways]
     own = {w for t in targets for w in t}
+    if _over_others(str(title or ""), own):
+        return False
     for part in parts:
         plain = [w for w in part if not (w in _TITLE_DRESS or w.isdigit())]
         if plain and plain[-1] in _OTHER_ROLE and plain[-1] not in own:
@@ -5049,4 +5103,5 @@ async def search_companies(
         whose.say(errors)
     results.sort(key=lambda r: (r["company"], not r.get("title_match", True), r["title"]))
     return {"results": results, "errors": errors, "browser_only": browser_only, "needs_browser": needs_browser,
+            "asked": len(companies) - len(browser_only),  # (how many were searched: all in errors, none answered)
             **({"none_kept": none_kept} if none_kept else {})}

@@ -78,6 +78,13 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `places.py`: miles from the person's home town (the desk's "Within N miles"), from `data/places.yaml`;
   - `same_job.py`: openings of one employer that are the same job (a chain's, at each store), so "Select recommended" ticks the nearest,
     and one place of a job a day (what was sent, from the tracker: `Tracker.sent_jobs`);
+  - `picks.py`: which openings the page would recommend (`hides` and `recommended`, a port of desk.html's `filtered` and
+    `toRecommend`: change them together, `tests/test_picks.py` holds the two to each other) and which of those autopilot
+    takes, and why it leaves the rest (`for_autopilot`);
+  - `autopilot.py`: the day with autopilot on: one search and pick a day (`Autopilot.tick`, on the clock it is given),
+    its settings in desk.json, why it does nothing (`why_not`), how it slows and stops itself (from the ledger and the
+    history), and `/api/autopilot`; what a restart or a closed browser does to its jobs is pipeline's
+    (`_restore_job`, `_fill_again`, `_again_later`);
   - `mailbox.py`: emailed codes, and the confirmation and password-reset links (one message's checks, `pick`, shared
     with the messages Claude reads in Gmail for the desk's mail requests: `pipeline_mail.MailAsk`, `mail_requests`,
     `give_mail`, and `mailwatch.py`, the `job-apply-wait-mail` watch Claude runs in the background);
@@ -88,6 +95,7 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `history.py`: the desk's run history (`runs.jsonl`, the This week window);
   - `render.py`: a resume or cover letter as a PDF;
   - `doctor.py`: the setup check (`job-apply-doctor`, the `doctor` tool);
+  - `startup.py`: "Start the Job Desk when I sign in" (Windows, the installed copy: the person's own Run key);
   - `updates.py`: whether a newer version is out, and the desk's Update button (the installed copy's download, checksum
     and installer; the plugin copy's two `claude` commands);
   - `datapack.py`: the list updates between versions (the `data-pack` Release; `scripts/data_pack.py` builds it,
@@ -117,7 +125,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   (`preferences.job_kinds`). Shipped with the plugin only, never in a list-updates pack. A title added for a chosen
   kind counts for a posting only where the posting is that job (`search.hourly_title_matches`: "Server" never
   recommends a "Windows Server Administrator" or a "Server Technician"; what follows a dash or stands in brackets is
-  where the job is, not what it is), and is never "near" one; `also` gives a title's other spellings ("Janitorial"
+  where the job is, not what it is), nor where the title makes it the job of the one over them ("Lead Cashier", "Stocking
+  Coach, Management", unless the kind's title says lead or the like itself), and is never "near" one; `also` gives a title's other spellings ("Janitorial"
   for Janitor). A title in the person's own list is matched as it always was.
 - `data/desk_handled.yaml`: the employers where the desk goes all the way (the live check's test applicant reached
   the review page there), for the desk's "Only where the desk goes all the way" switch. Refresh it before a release
@@ -364,6 +373,26 @@ this file says otherwise, it wins.
   The desk presses only the button it looked over, in the tab it looked at. The person's own Submit on a card never
   presses a Submit in a window the site opened over the page for something the desk never agrees to (a waiver, a sign-up):
   the page's own is pressed where the window leaves it free, else the card says the window is theirs to answer first.
+  With autopilot on, the desk also begins jobs by itself, under the rule below.
+- **Autopilot:** with `autopilot` on (off unless the person turns it on; never in practice mode, with
+  `JOB_APPLY_NEVER_SUBMIT=1` or for the live check) the desk searches, queues and fills by itself, once a day, at most
+  `daily_cap` applications a day (10 unless the person changed it, never over 25) and `per_employer_week` to an employer
+  in 7 days, counting the person's own. It sends one only with "Submit for me" on, after the person checked a first one
+  it filled and pressed "Submit, and send the next ones for me", and only where the look before a send (Submitting)
+  found nothing; otherwise it waits for the person's Submit. It takes only openings from employers on the lists (never
+  one only a list update added), whose posting it has read, never one on LinkedIn or Indeed, one the person added or
+  already has, one that may be the same job as another, or one marked Not interested. It picks only once a search has
+  ended (openings are listed as they come), and nothing at an employer whose site refused that search. A posting that
+  has changed since waits for the person's own Carry on, whatever restarts between, and one gone before it was opened
+  counts for nothing. The switches that decide a send, and the filters it picks by, are read from `desk.json` again
+  before each look, each pick and each send (another open desk may have changed them; a file that can't be read picks
+  and sends nothing, and one that couldn't be read as the desk started is taken up whole once it can be:
+  `Desk._take_up`). A step's button it pressed on a form may be the one that sends, whatever it reads: until a further
+  step of the application shows (`Applier._step_shown`), nothing but the person fills that job again, after a restart,
+  a closed browser or a site's error (`Run.maybe_sent`). Turning it off takes what it queued and hasn't begun out of the queue. It keeps
+  every other rule here as any pass does, never tries another way past a bot check or a refusal (it slows down, rests
+  that employer for a day, and says so), and stops sending after 3 sends in a day with no confirmation. Claude never
+  turns it on: the switch is the person's, on the desk's page.
 - **Looking on Indeed:** with `settings.indeed_search` (on unless the person turns it off; the page's "Also look on
   Indeed"), when Find jobs runs the desk keeps a request (`indeed.py`: `indeed_requests`, answered with `give_indeed`) of
   the person's job titles (at most 8, none holding an "@", a run of 4 digits or more, or over 60 characters) and their

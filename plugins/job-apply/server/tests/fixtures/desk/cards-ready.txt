@@ -257,7 +257,7 @@ Employers you added
 None yet. Add an employer by pasting a link to its careers page or one of its jobs.
 Add an employer
 Search by itself every 12 hours
-The desk searches again when the openings are over 12 hours old. Never while the queue is paused.
+The desk searches again when the openings are over 12 hours old. Never while the queue is paused. While autopilot runs, its daily search takes this one's place.
 Also look on Indeed
 Claude searches Indeed for your job titles and town; you open and apply to those on Indeed yourself. Needs the desk to be opened from Claude.
 Learn from what worked
@@ -267,6 +267,17 @@ Days without a reply before an application is marked for a follow-up.
 days
 Let Claude look for replies in my email
 Claude reads replies to your applications through its Gmail connector, and records where each one stands.
+
+## ap-h
+Autopilot
+Find, fill and send applications by myself, every day
+Each day the desk searches, fills up to 10 openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake. Turning it off takes its waiting applications out of the queue.
+When it searches each day
+The most applications in a day
+The most to one employer in a week
+Sending by itself
+Not yet. It fills the first ones and waits. Check one on Home and press “Submit, and send the next ones for me”.
+Autopilot works while the desk is open.
 
 ## panel-applying-h
 Submit for me

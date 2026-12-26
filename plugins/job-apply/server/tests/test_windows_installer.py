@@ -225,10 +225,16 @@ def test_the_uninstaller_takes_only_the_programs_own_folders_never_the_persons(i
                            for e in deletes), deletes
     assert all(e["Name"].startswith("{app}\\") for e in iss["InstallDelete"])
     everything = iss["text"].lower()
-    for theirs in (".job-apply", "{userdocs}", "{%home", "{userappdata}", "uninsdeletevalue", "uninsdeletekey",
-                   "deltree", "deletefile("):
+    for theirs in (".job-apply", "{userdocs}", "{%home", "{userappdata}", "uninsdeletekey", "deltree",
+                   "deletefile("):
         assert theirs not in everything.replace("~/.job-apply: profile", ""), theirs
-    assert not iss.get("Registry")  # (UV_PYTHON_INSTALL_DIR is written by [Code], and stays for the plugin)
+    # the one registry entry is the desk's own start at sign-in, taken away with it: its value alone, never made by
+    # Setup (UV_PYTHON_INSTALL_DIR is written by [Code], and stays for the plugin)
+    (entry,) = iss["Registry"]
+    assert (entry["Root"], entry["ValueName"], entry["ValueType"], entry["Flags"]) == (
+        "HKCU", "Job Desk", "none", "dontcreatekey uninsdeletevalue")
+    assert entry["Subkey"] == "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+    assert everything.count("uninsdeletevalue") == 1
     assert "StopDesk(ExpandConstant('{app}\\plugin\\setup\\windows\\stop-desk.ps1'))" in iss["code"]
     assert "CurUninstallStep = usUninstall" in iss["code"]
     stop = STOP.read_text(encoding="utf-8")

@@ -47,7 +47,7 @@ from .search import (ICIMS_FRAME, WATCH, Reach, all_alternatives, companies_path
                      places_read_once, rmk_search, search_companies, set_search_area, sfclassic_search,
                      sitecore_search, title_in_query, ukg_board_url, ukg_search, unanswered, unreached_at, wordings_for)
 from .search import search_area as search_area_now
-from .tracker import APPLICATION_STATUSES, Tracker, standing
+from .tracker import APPLICATION_STATUSES, PRESSING, Tracker, held_says, standing
 
 if TYPE_CHECKING:  # (the mcp package is imported only once a tool is offered: _made_server)
     from mcp.server.mcpserver import MCPServer
@@ -1973,6 +1973,14 @@ def _mark_ready(job: dict[str, Any], note: str) -> None:
         tracker().update(job["id"], note=note)
 
 
+def _pressed(job_id: int, state: str) -> None:
+    """tracker.pressed, never in the way of what the press did: a row left at "pressing" counts as sent."""
+    try:
+        tracker().pressed(job_id, state)
+    except sqlite3.Error:
+        _log.warning("couldn't keep how job %s's press ended", job_id, exc_info=True)
+
+
 def _write_record(path: Path, record: dict[str, Any]) -> None:
     with contextlib.suppress(OSError):  # the tracker keeps the note either way
         path.write_text(json.dumps(record, indent=2), encoding="utf-8")
@@ -2193,6 +2201,22 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
     if now != was and now in _SUBMIT_GONE:
         return {"submitted": False, "already": True,
                 "reason": "Not pressed: the job was marked as applied (or skipped) while its page was checked."}
+    # who presses, kept for autopilot's limits (tracker.may_press): asked here, at the press, so that nothing comes
+    # between the check and it. Only autopilot is ever refused; the person's press goes on even if it can't be kept
+    press = PRESSING.get()
+    # (autopilot's: a switch turned off while the page was looked over is obeyed, with nothing awaited between this and
+    # the press)
+    if press.by == "autopilot" and (stopped := press.stopped()):
+        return {"submitted": False, "held": "stopped", "reason": stopped}
+    try:
+        refused = tracker().may_press(job["id"], press.by, press.cap, press.per_employer, press.clock())
+    except sqlite3.Error:
+        if press.by != "person":
+            raise
+        _log.warning("couldn't keep job %s's press", job["id"], exc_info=True)
+        refused = ""
+    if refused:
+        return {"submitted": False, "held": refused, "reason": held_says(refused, press)}
     try:
         earlier: str | None = record.read_text(encoding="utf-8")
     except OSError:
@@ -2210,13 +2234,16 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
                                  "is yours")
                 _write_record(record, {**result, "confirmed": False, "state": "left to the person", **pressed_on,
                                        "at": datetime.now().isoformat()})
+                _pressed(job["id"], "")
                 return {"submitted": False, "for_person": for_person, "reason": for_person, "url": result["url"]}
     except SubmitBlocked as e:  # nothing was pressed: the record is as it was
         with contextlib.suppress(OSError):
             record.write_text(earlier, encoding="utf-8") if earlier is not None else record.unlink(missing_ok=True)
+        _pressed(job["id"], "")
         return {"submitted": False, "reason": str(e)}
     except Exception:
         tracker().update(job["id"], note="pressed Submit; it didn't finish, so it may or may not have gone")
+        _pressed(job["id"], "unconfirmed")
         raise
     # the tracker first: a full disk mustn't lose a confirmed submit
     if result["confirmed"]:
@@ -2224,6 +2251,7 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
     else:
         tracker().update(job["id"], note="pressed Submit; no confirmation showed")
     _write_record(record, {**result, **pressed_on, "at": datetime.now().isoformat()})
+    _pressed(job["id"], "confirmed" if result["confirmed"] else "unconfirmed")
     with contextlib.suppress(Exception):  # a tab the confirmation closed
         await browser.screenshot(full_page=False, save_to=folder / "after-submit.jpg")
     return {

@@ -1537,7 +1537,9 @@ def test_the_tailoring_switch_is_kept_and_its_waiting_jobs_listed(srv, job_apply
                             "min_pay": None, "posted_within": None, "within_miles": None, "requirements": [],
                             "workplace": [], "job_types": [], "systems": [],
                             "auto_search": False, "jobs_at_once": 1,  # (the tests' profile: one at a time)
-                            "dont_wait": False, "learn_from_me": True, "suggest_similar": True, "companies": []})
+                            "dont_wait": False, "learn_from_me": True, "suggest_similar": True, "companies": [],
+                            "autopilot": False, "autopilot_at": "09:00", "daily_cap": 10, "per_employer_week": 2,
+                            "autopilot_checked": None})
                 await desk.applier.stop()  # hold the queue still while the waiting job is set up
                 desk.applier.runs[job["id"]] = Run(job["id"], "FSE", "Example Fab", status="needs_you", need="tailor")
                 state = (await c.get("/api/state", headers=h)).json()
@@ -6505,6 +6507,8 @@ def test_desk_json_is_written_whole_or_not_at_all(srv, job_apply_home, monkeypat
     def torn(real_open):  # (a disk that fills up half way through the write)
         def opener(*args, **kwargs):
             f = real_open(*args, **kwargs)
+            if "w" not in str(args[1] if len(args) > 1 else kwargs.get("mode", "r")):
+                return f  # (read as ever: it's the write that's cut short)
 
             class Half(io.TextIOBase):
                 def __enter__(self):

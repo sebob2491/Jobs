@@ -1137,7 +1137,8 @@ def _kind_fit(kinds, title, **prefs):
 
 
 @pytest.mark.parametrize("kind, title", [
-    ("store", "Customer Service Manager"), ("store", "Retail Sales Manager"), ("store", "Retail Sales Representative"),
+    ("store", "Lead Cashier"), ("store", "Customer Service Manager"), ("store", "Retail Sales Manager"),
+    ("store", "Retail Sales Representative"),
     ("store", "Merchandise Associate Manager"), ("store", "Front End Developer"),
     ("store", "Front End Entry Level Engineer"), ("store", "Real Estate Retail Sales"),
     ("food", "Windows Server Administrator"), ("food", "SQL Server Developer"), ("food", "Server Administrator"),
@@ -1191,7 +1192,7 @@ def test_a_kind_of_hourly_work_never_counts_for_other_work(kind, title):
     ("store", "Part-Time Cashier Associate", "Cashier"), ("store", "Cashiers", "Cashier"),
     ("store", "Retail Sales Associate - Seasonal", "Sales Associate"),
     ("store", "Sales Floor Associate", "Sales Associate"), ("store", "Cashier/Stocker", "Cashier"),
-    ("store", "Lead Cashier", "Cashier"), ("store", "Overnight Stocker", "Stocker"),
+    ("store", "Senior Cashier", "Cashier"), ("store", "Overnight Stocker", "Stocker"),
     ("store", "Cashier (Part Time) - #221", "Cashier"), ("store", "Cashier Team Member", "Cashier"),
     ("store", "Team Member - Store #1234", "Team Member"), ("store", "Stocking Associate", "Stocker"),
     ("store", "Stock Clerk", "Stocker"), ("store", "Merchandising Associate", "Merchandiser"),

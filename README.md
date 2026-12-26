@@ -317,6 +317,14 @@ opens a page on your computer (served by the plugin on `127.0.0.1`):
    the desk's browser away, can't be reached or limits how often it's asked, bot checks, and
    sign-in or account steps are never tried again by themselves.
 
+**Autopilot** (Settings, Applying; off unless you turn it on) does this by itself once a day: it searches, fills up
+to 10 openings that fit, and leaves them for you. It works while the desk is open and your computer is on and awake.
+It sends nothing until you have checked one it filled and pressed **Submit, and send the next ones for me**, which
+also turns on **Submit for me**. From then on it sends the ones it is sure of and the rest wait for you. It never takes
+a LinkedIn or Indeed opening or one you added, sends at most 2 applications to one employer in 7 days (yours count),
+and slows down or stops where a site pushes back. On Windows, the installed desk can also **Start the Job Desk when I
+sign in**.
+
 #### Phone alerts
 
 The **Phone alerts** card (Settings, Phone alerts) sends a push to your phone through

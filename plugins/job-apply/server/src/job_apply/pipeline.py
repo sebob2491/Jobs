@@ -44,7 +44,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeout
 from .systems import SYSTEMS
 from . import learned as learned_buttons
 from .search import TITLE_IDEAS, every_employer, hourly_title_matches, no_answer, unreached_at
-from .tracker import city_key, title_key
+from .tracker import ONLY_A_STEP, city_key, pressed_by, title_key
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board, shared_system
 from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_label, documents_asked, documents_named,
                        entry_list_unloaded,
@@ -67,10 +67,6 @@ from .pipeline_sending import (LAST_LOOKS, LookedOver, OwnPress, SendingMixin, _
 from .review_check import (ABOUT_WHOLE, Look, Put, box_agrees, from_the_box_before, goes_on_by, going_on_agrees,
                            going_on_said, names_agreement, signatures_in, takes_it_for_them, waiver_above, words_above,
                            yes_agrees)
-
-
-# The tracker's note after a Submit that the page then showed had only gone on to a further step (Applier._nothing_sent)
-ONLY_A_STEP = "nothing was sent: that button only went on to another step of the application"
 
 # ---------------------------------------------------------- timings and limits
 TAKEN_BACK_MOST = 3  # presses on one step taken back as they landed that count as none (_Pass.taken_back)
@@ -219,6 +215,8 @@ DESK_SETTLE = 30  # seconds a paused tab may go on changing after the desk typed
 # (a queued job's card, its end, while a job left on its site waits on the person: Applier._site_free)
 _HELD_AT_SITE = "on the same site waits for you on its card. This one goes once that's done."
 _HELD_AT_CHECK = " is asking for a check on another of your applications. This one goes once that's done."
+_HELD_RESTING = "site turned the desk away, so it is left alone for a day."
+_TRIES_AGAIN = " The desk tries it once more "
 # A password reset asked for with the inbox watched: when no email has come by then, the email most
 # likely has no account there (most sites won't say), so the desk makes one instead
 RESET_MAIL_WAIT = 3 * 60
@@ -321,6 +319,11 @@ RESTART_BEGUN = ("The desk restarted before this application was finished. If yo
 RESTART_CHECK = ("Submit was pressed for this job before the desk restarted, and it may have gone in, so the desk "
                  "didn't queue it again. Check your email or the site: if it went in, press I submitted it myself; if "
                  "it didn't, press Carry on and it's filled again up to its review page (nothing is sent).")
+# and on the card of autopilot's job that may have gone in with no Submit pressed: a step's button sent it, or its tab
+# looked sent
+RESTART_MAYBE = ("This application may have gone in before the desk restarted, so the desk didn't fill it again. Check "
+                 "your email or the site: if it went in, press I submitted it myself; if it didn't, press Carry on and "
+                 "it's filled again up to its review page (nothing is sent).")
 # said on a desk that another one (another Claude session's, or one started on its own) keeps the queue for (looked at
 # again about this often, seconds: once that one has ended, this one keeps it, and picks up what it kept), or that
 # can't keep one at all
@@ -1439,6 +1442,8 @@ _BY_ITSELF_PAUSED = " The queue is paused, so the desk won't carry on by itself 
 _NOT_ONTO_A_SUBMIT = (" The page there now offers its Submit, so the desk no longer carries on by itself from this "
                       "stop: press Carry on when you're ready.")
 # Said where the desk carries on by itself and then sends nothing by itself (Run.carried_held)
+_SETTINGS_WAIT = ("The desk couldn't read its settings file just now, so it wasn't sent by itself: press Submit to "
+                  "send it.")
 _CARRIED_HELD_SAYS = ("The desk carried on by itself after what you did in the desk's browser window, so Submit is "
                       "yours to press: check the page, then press Submit.")
 # What a "try again later" stop says the person does (the card of one tried again by itself says when instead)
@@ -1463,8 +1468,28 @@ def _limited_says(reason: str) -> str:
         if reason.endswith(tail):
             return reason[:-len(tail)] + _LIMITED_SAYS
     return f"{reason} {_LIMITED_SAYS}"
+# What a changed posting's card says after a restart (what its page showed isn't kept in the queue's file)
+_CHANGED_STILL = "look it over before you apply"
 # Why a try is called off, where the job's tab says it went in (its card then offers "I submitted it myself" first)
 _WENT_IN_SAYS = "its tab says the application went in"
+# autopilot's job whose pass the browser's closing or a site that didn't answer cut short is tried once more, this
+# many seconds later (Applier._again_later)
+AGAIN_AFTER = 10 * 60
+# why a taken job is filled again and held for the person's Submit (Run.held_why; _RETRY_HELD_SAYS's place)
+_HELD_AGAIN_SAYS = {
+    "restart": ("The desk restarted before this was finished, so it filled it again. Check that it didn't go in "
+                "meanwhile (on the site or by email), then press Submit."),
+    "again": ("The desk's browser closed or the site didn't answer, so it tried once more. Check the page, then "
+              "press Submit."),
+}
+# the stops a taken job is never filled again after on its own: the site turned the desk away or asked for a person, or
+# filling it again would try a refused sign-in once more or ask the site for another email
+_STAYS_CODES = frozenset({"bot_check", "captcha", "account_captcha", "site_blocks", "try_later", "sign_in_refused",
+                          "reset_failed", "reset_pending", "verify_pending"})
+# a page that didn't open because nothing answered in time (the browser's own words)
+_NO_ANSWER = re.compile(r"(?i)timeout|timed[ _]out")
+# what a failure's card says to press, taken off where the desk tries the job once more by itself (_again_later)
+_TRY_AGAIN_SAID = re.compile(r"\s*Press Try again (?:later|to start this application again)\.")
 # Said on the review page of a job the desk tried again by itself: Submit for me waits for the person's Submit
 _RETRY_HELD_SAYS = ("Tried again by itself after the site's error: check it didn't go in meanwhile (in another tab or "
                     "your own browser), then press Submit.")
@@ -1572,6 +1597,12 @@ class Run:
     paused_host: str = ""  # and the exact address host (one employer's Workday, not any)
     hold_host: str = ""  # an account site paused on: nothing there is past the pause (amazon.jobs' passport)
     submit: bool = False  # submit once the review page is reached
+    # whose job it is: "autopilot" for one autopilot queued (its presses are limited: tracker.may_press), "person" for
+    # one the person queued, and from their own Apply on it on
+    by: str = "person"
+    # autopilot queued it unsent: the only jobs "Submit, and send the next ones for me" turns to being sent (never one
+    # whose Submit was taken off for a reason of its own: a Skip undone, a card a restart left)
+    first_wait: bool = False
     usual_resume: bool = False  # the person chose to go ahead without a tailored resume
     once: dict[str, Any] = field(default_factory=dict)  # answers for this application only, by question
     # the posting whose way in the desk pressed (its address), and the boxes and the ways on (a Next) it had then, by
@@ -1636,11 +1667,22 @@ class Run:
     changed_since: str = ""  # its posting isn't what it was when they picked it (still_posted): what it now shows
     change_ok: bool = False  # ... and they pressed Carry on
     hands_on: bool = False  # the person pressed Resume on it: what they did in the browser is never reloaded away
+    tab_touched: bool = False  # they did what its stop waited on in its tab, and the desk went on by itself
+    # a taken job filled again (after a restart, or a closed browser) is held for the person's Submit: why
+    # (_HELD_AGAIN_SAYS); and its one more try, when it's due, and whether it has had it
+    held_why: str = ""
+    again_at: float = 0.0
+    tried_again: bool = False
+    wall: bool = False  # its card a restart left was waiting on a bot check: its employer's taken jobs wait for it
+    no_answer: bool = False  # this pass's page didn't open: nothing answered in time
     # the words of a step's button the desk pressed on its form, while no further step of the application has shown
     # since: on some sites a last step's Continue sends it. With it, the last step so pressed on (_step_place; kept once
-    # a further one has shown)
+    # a further one has shown); whether it was one before the application's own, that only asks for an email; and
+    # whether the person pressed Carry on since (then autopilot's job may be opened afresh: Applier._open)
     maybe_sent: str = ""
     maybe_from: tuple[Any, ...] = ()
+    maybe_email: bool = False
+    maybe_theirs: bool = False
     # a stop that said such a press may have sent it: the page (_step_place), its thanks, and pressed_before as it was;
     # and, once the person's Carry on said that it didn't go in, that page's thanks, which say nothing more
     # (Applier.resume, _denied)
@@ -1916,6 +1958,17 @@ class Run:
     opened_tabs: list[Any] = field(default_factory=list)  # the tabs _open gave it, still open (Skip's)
     updated: float = field(default_factory=time.time)
 
+    @property
+    def maybe(self) -> tuple[str, tuple[Any, ...], bool, bool]:
+        """What a step's press may have done, as it stands (Applier._may_send): put back where a press wasn't made."""
+        return self.maybe_sent, self.maybe_from, self.maybe_email, self.maybe_theirs
+
+    @property
+    def may_have_sent(self) -> bool:
+        """Autopilot's job that a step's press may have sent: never filled again by itself, in this run of the desk or
+        after a restart (the person's own job never is: it waits on its card)."""
+        return self.by == "autopilot" and bool(self.maybe_sent) and not self.maybe_email
+
     def watched(self) -> bool:
         """Its tab is watched for the person's one act there (B2: Applier._watch), the desk carrying on by itself."""
         return bool(self.watch_for) and self.left and self.status == "needs_you"
@@ -1948,7 +2001,8 @@ class Run:
                                 "pass_presses", "refused_depth", "count_restarted", "auto_tries", "auto_trying",
                                 "turn_held", "pass_mono", "watch_for", "carried", "carried_from",
                                 "carried_stop", "carried_mark", "carried_prior",
-                                "review_retyped", "maybe_sent", "maybe_from", "thanked", "not_gone", "part_way",
+                                "review_retyped", "maybe_sent", "maybe_from", "maybe_email", "maybe_theirs",
+                                "thanked", "not_gone", "part_way",
                                 "hand_stop", "hand_press", "hand_heard", "hand_listening",
                                 "hand_bound", "learned_tried", "similar", "stop_boxes",
                                 "offer_n", "mail_told", "mail_theirs",
@@ -2364,11 +2418,25 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._last_touch: float | None = None  # (when the person last pressed something for any job: time.time())
         self._closing = False
         self._restored_ids: set[int] = set()
+        self._hold_freed = False  # autopilot's job ended a restart's pause: it comes back once only the held are left
         self._restored_days = 0
         self._taken_over = False
         self.runs: dict[int, Run] = {}
         self.tasks: deque[tuple[str, int]] = deque()
         self.auto_submit = False
+        # autopilot's limits, asked at each of its presses (tracker.may_press): the most it sends a day, and the most
+        # applications to one employer in 7 days, the person's counted
+        self.daily_cap, self.per_employer_week = 10, 2
+        # set by the desk for autopilot: the clock its ledger is stamped by, whether its jobs may go on by themselves
+        # (after a restart, or a closed browser), and whether it may send one now (on, and a first one checked)
+        self.clock: Callable[[], float] = time.time
+        self.taken_may_go: Callable[[], bool] = lambda: True
+        self.taken_sends: Callable[[], bool] = lambda: True
+        # (the desk's: its settings file read again, False where it can't be: nothing is sent by itself then)
+        self.settings_read: Callable[[], bool] = lambda: True
+        self.employer_rests: Callable[[str], bool] = lambda company: False  # (autopilot's: a refused site's day off)
+        # read again what another desk may have changed, before the queue is taken over from it (set by the desk)
+        self.before_takeover: Callable[[], object] = lambda: None
         # the desk's troubleshooting is on: nothing is sent, by the person's Submit or for them
         self.hold_submits = False
         # the openings the desk lists (set by the desk): one marked Not interested before its job was saved is that
@@ -2478,6 +2546,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._lock_refused = self._lock_refused or not self._queue_owner
         if self._queue_owner and not self._queue_restored:
             self._queue_restored = True
+            if self._lock_refused:
+                self.before_takeover()
             self._restore_queue(takeover=self._lock_refused)
         self._save_queue()  # (as it is now: anything queued before it was back is kept from here on)
 
@@ -2548,7 +2618,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         except Exception:  # (a typo in profile.yaml: said on the desk; the queue goes on, a job at a time meanwhile)
             return 1
 
-    def enqueue(self, job_id: int, submit: bool = False, front: bool = False) -> Run:
+    def enqueue(self, job_id: int, submit: bool = False, front: bool = False, by: str | None = None) -> Run:
+        """Queue a job, `front` ahead of those waiting. `by`: who asks, where it's an Apply ("person") or autopilot
+        queueing it ("autopilot"); None where the desk goes on with a job it has, which stays whose it was. A person's
+        Apply makes it theirs; autopilot never takes over one the desk already has."""
         job = self.srv.tracker().get(job_id)
         if job is None:
             raise KeyError(f"No job with id {job_id}")
@@ -2563,14 +2636,24 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if self.srv.tracker().marked_not_interested(job_id=job_id, listed=self.listed()) is not None:
             raise ValueError(f"{job.get('title') or 'That job'} is marked Not interested. Press Undo on it (under Not "
                              "interested) first.")
+        new = run is None
         run = run or Run(job_id, job.get("title", ""), job.get("company", ""))
         self.runs[job_id] = run
+        if by == "person" or new and by:
+            run.by = by
+        if by == "autopilot" and run.by == by:
+            self.srv.tracker().take(job_id, self.clock())
+            run.first_wait = not submit
+            if not self._restoring:
+                self._free_restart_hold()
         if run.status == "running" and (job_id in self._slots or job_id in self._driving):
+            self._save_queue()
             return run
         run.status, run.need, run.reason, run.blocking, run.questions = "queued", "", "", False, []
         run.begun_before = run.begun_before or run.left_at_restart
         run.left = run.cut_short = run.left_at_restart = False
         run.watch_for, run.looks_sent = None, ""  # (its stop is over: nothing is waited on in its tab)
+        run.again_at, run.wall = 0.0, False  # (going on now: no try of its own still to come, no card holding)
         self._behind.discard(job_id)  # (its pause, waiting to be brought up, is over)
         # a Submit pressed earlier with no confirmation (in this run of the desk or before it was
         # restarted) may have sent the application: Submit for me doesn't press it again
@@ -2578,7 +2661,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.submit = submit and not run.pressed_before
         run.updated = time.time()
         self._cancel(job_id)
-        (self.tasks.appendleft if front else self.tasks.append)(("apply", job_id))
+        if front:
+            self.tasks.appendleft(("apply", job_id))
+        else:
+            # (the person's own Apply goes ahead of what autopilot queued and hasn't begun)
+            at = next((i for i, (kind, j) in enumerate(self.tasks) if kind == "apply" and self.runs[j].by == "autopilot"
+                       and j not in self.pressed), len(self.tasks)) if by == "person" else len(self.tasks)
+            self.tasks.insert(at, ("apply", job_id))
         self._letter_soon(job_id)  # (its cover letter, written meanwhile: the switch on)
         self._wake.set()
         self._save_queue()
@@ -2621,6 +2710,17 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             del self.runs[job_id]
         return self.enqueue(job_id)
 
+    def _free_restart_hold(self) -> None:
+        """Autopilot queues a job into a queue paused only by a restart: the person's jobs stay held, each by itself
+        (_restored_ids), and the pause over the whole queue ends, so the taken one goes."""
+        if not (self.paused and self._restore_held):
+            return
+        self._restored_ids.update(job_id for kind, job_id in self.tasks
+                                  if kind == "apply" and job_id not in self.pressed
+                                  and self.runs[job_id].by != "autopilot")
+        self.paused = self._restore_held = False
+        self._hold_freed = True
+
     def resume(self, job_id: int) -> Run:
         """The person pressed Resume. On a sign-in card, a saved password the site refused gets one more
         press: they may have reset the password to it by hand, as the card asks. One for each such Resume;
@@ -2643,6 +2743,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.load_reloaded = True  # (what they did in the browser is never reloaded away: a loading page is said)
         if run is not None:
             run.hands_on = True  # (on any card: a questions card's Resume is for answers typed into the page itself)
+            run.maybe_theirs = True
             self._draft_off(run)  # (and a saved draft's boxes are theirs too from here on)
             # (and a try after the site's error, queued as a card left open still offered Carry on: theirs instead, in
             # their tab, never opened afresh over it; not counted, as it never opened)
@@ -2706,6 +2807,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._save_queue()
         return run
 
+    def send_the_next(self, checked: int) -> None:
+        """The person checked a first application (`checked`): autopilot's jobs not yet at their review page are sent
+        when they get there, where nothing holds them. One already waiting there is never sent by this, nor one whose
+        Submit may have gone before."""
+        for job_id, run in self.runs.items():
+            if job_id != checked and run.by == "autopilot" and run.first_wait and not run.pressed_before and (
+                    run.status in ("queued", "running")
+                    or run.status == "needs_you" and run.need not in ("captcha", "your_submit", "check_submit",
+                                                                     "submit_failed")):
+                run.submit = True
+        self._save_queue()
+
     def wake(self) -> None:
         """Look again now (a tailored resume was just written)."""
         self._wake.set()
@@ -2728,6 +2841,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._wake.set()
         self._save_queue()
 
+    def hold_as_restarted(self) -> None:
+        """A pause only a restart made, put back as that after an update paused the queue (desk._pause_for_update)."""
+        self._restore_held = True
+        self._say_watches()
+        self._save_queue()
+
     def end_update_pause(self) -> None:
         """The desk's start after an update that didn't finish, whose pause was the only one (the queue was going
         before it: updates.note_updated): the queue as any restart leaves it. Going on; or, with jobs back from before
@@ -2736,7 +2855,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         tailored resume isn't a task yet, and resuming would begin it, Submit for me and all, once its resume came."""
         if not self.paused:
             return
-        if self._restored_ids:
+        taken = {job_id for job_id in self._restored_ids
+                 if job_id in self.runs and self.runs[job_id].by == "autopilot"} if self.taken_may_go() else set()
+        if taken:  # (autopilot's go on by themselves; the person's stay held, each by itself)
+            self._restored_ids -= taken
+            self.paused = self._restore_held = False
+            self._hold_freed = True
+            self._say_watches()
+            self._wake.set()
+            self._save_queue()
+        elif self._restored_ids:
             self._restore_held = True
             self._save_queue()
         else:
@@ -2758,6 +2886,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         letter, their letters being written, or a first one waiting for their say, dropped. A pause that came only with
         a restart's jobs back ends with them; the person's own Pause queue stays. Which jobs went."""
         dropped = self.clearable()
+        self._take_out(dropped)
+        self._wake.set()
+        self._save_queue()
+        return dropped
+
+    def _take_out(self, dropped: list[int]) -> None:
+        """These jobs, never begun, taken out of the queue (clear_queue, autopilot_off)."""
         gone = set(dropped)
         self.tasks = deque(t for t in self.tasks if not (t[0] == "apply" and t[1] in gone))
         for job_id in dropped:
@@ -2778,9 +2913,6 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self.paused = self._restore_held = False
         if dropped and self.letters and not self.letters_approved:
             self._letters_next()  # (the first letter, its job gone: the next job's)
-        self._wake.set()
-        self._save_queue()
-        return dropped
 
     def restored_notice(self) -> str | None:
         """Said on the desk while jobs queued again after a restart (or picked up from a desk that has ended) wait for
@@ -2793,7 +2925,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         whose = (" the Job Desk before this one kept (it has ended)" if self._taken_over else
                  " from before the desk restarted")
         said = (f"{n} job{'s' if n != 1 else ''}{whose}{kept} {'are' if n != 1 else 'is'} back in the queue, "
-                f"{'held' if self._taken_over else 'paused'}. Press Carry on with the queue.")
+                f"{'held' if self._taken_over or not self.paused else 'paused'}. Press Carry on with the queue.")
         sends = (sum(1 for job_id in held if self.runs[job_id].submit)
                  if self.auto_submit and not self.hold_submits else 0)
         if sends and n == 1:
@@ -2804,6 +2936,24 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             said += (f" {sends} of them {goes} in by Submit for me once {filled} filled, if nothing on {it} needs a "
                      "look from you; turn Submit for me off first if you'd rather check each.")
         return said
+
+    def held_jobs(self) -> list[int]:
+        """The jobs in the queue that wait for the person's Carry on since a restart (the page counts them apart)."""
+        return [task[1] for task in self.tasks if self._held_back(task)]
+
+    def _pause_as_things_stand(self) -> None:
+        """A pause only a restart made ends where a job of autopilot's can go (its own tries, queued again, among
+        them), the person's held each by itself; and it comes back once only those are left."""
+        if self.paused and self._restore_held:
+            if any(kind == "apply" and self.runs[job_id].by == "autopilot" and job_id not in self._restored_ids
+                   for kind, job_id in self.tasks):
+                self._free_restart_hold()
+                self._save_queue()
+        elif (self._hold_freed and not self.paused and self.tasks and not self._slots
+              and len(self.held_jobs()) == len(self.tasks)):
+            self.paused = self._restore_held = True
+            self._hold_freed = False
+            self._save_queue()
 
     def _held_back(self, task: tuple[str, int]) -> bool:
         """A job queued again after a restart (or from a desk that has ended), waiting for the person's Resume queue."""
@@ -3310,6 +3460,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 self.later(run.job_id)
         self._wake.set()
 
+    def _dont_wait(self, run: Run) -> bool:
+        """Does this job's sign-in or code leave the queue going? With "Don't wait for me", and always for autopilot's:
+        a taken job never holds the others."""
+        return self.dont_wait or run.by == "autopilot"
+
     def mark_applied(self, job_id: int) -> None:
         """The person (or Claude) says this job is applied to: it leaves the queue, and any
         hold on the queue for it ends. The tracker already says so."""
@@ -3354,6 +3509,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._letter_dropped(job_id)  # (its cover letter being written, or its first one's card: dropped)
         self.srv.tracker().update(job_id, status="skipped", note="skipped by the Job Desk: posting closed" if closed
                                   else "skipped in the Job Desk")
+        if closed and run.by == "autopilot" and not run.started:
+            self.srv.tracker().untake(job_id)  # (gone before it was opened: no place of the day's or the week's used)
         # (a job on the desk, not under way: one under way has its pass's line, which says it)
         if was not in ("", "skipped") and job_id not in self._slots:
             self._note_history(run, "skipped")
@@ -3424,6 +3581,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return run
         self._log(run, "Skip undone: back in the queue")
         run.in_their_hands = run.in_their_hands or run.started  # (its tab was theirs before the Skip)
+        run.first_wait = False  # (nor by a first one checked later: it stops at its review page)
         self.enqueue(job_id)  # (submit=False: Undo is no Submit)
         if place is not None:
             self._cancel(job_id)
@@ -3465,6 +3623,67 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._log(run, why)
         self._wake.set()
 
+    # ------------------------------- autopilot's job cut short, tried once more
+    def _again_later(self, run: Run) -> None:
+        """A taken job that failed with the browser closed or no answer in time, with no Submit pressed and nothing
+        done by the person in its tab, goes to the back of the queue AGAIN_AFTER seconds on, once, held for the
+        person's Submit. A second time, it stays failed."""
+        if (run.status != "failed" or run.by != "autopilot" or run.tried_again or run.pressed_before or run.sending
+                or run.submit_pressed or _persons_hands(run) or not self.taken_may_go()):
+            return
+        job = self.srv.tracker().get(run.job_id, with_description=False)
+        if job is None or self._press_recorded(job):
+            return
+        run.again_at, run.tried_again = time.time() + AGAIN_AFTER, True
+        run.reason = _TRY_AGAIN_SAID.sub("", run.reason).strip()
+        run.reason += f"{_TRIES_AGAIN}{_when(run.again_at)}."
+        self._log(run, "the desk tries this one once more by itself")
+
+    def _again_due(self) -> None:
+        """Each taken job whose one more try is due, back at the end of the queue."""
+        for run in [r for r in self.runs.values() if r.again_at and r.again_at <= time.time()]:
+            if run.status != "failed" or not self.taken_may_go():
+                self._no_again(run)
+                continue
+            try:
+                self.enqueue(run.job_id, submit=False)
+            except (KeyError, ValueError):  # (marked applied, skipped or Not interested since)
+                self._no_again(run)
+                continue
+            run.started, run.retry_held, run.held_why = True, True, "again"
+
+    def _no_again(self, run: Run) -> None:
+        """The one more try that won't come: its card no longer promises it, and says what to press."""
+        run.again_at = 0.0
+        if _TRIES_AGAIN in run.reason and run.status == "failed":
+            run.reason = run.reason.split(_TRIES_AGAIN)[0] + " Press Try again to start this application again."
+            run.updated = time.time()
+
+    def autopilot_off(self) -> int:
+        """Autopilot was turned off: what it queued and hasn't begun leaves the queue (back to the openings, as Clear
+        the queue does, and free for it to take again), a job it was to fill again gets a card of its own, and no try
+        of its own is still to come. How many left the queue. What the person pressed goes on."""
+        def its(run: Run) -> bool:
+            return (run.by == "autopilot" and run.job_id not in self.pressed and not run.submit_pressed
+                    and run.job_id not in self._slots and run.job_id not in self._driving)
+
+        gone = [j for j in self.clearable() if its(self.runs[j])]
+        self._take_out(gone)
+        for job_id in gone:
+            self.srv.tracker().untake(job_id)
+        for run in list(self.runs.values()):
+            if its(run) and run.status == "queued" and run.started:
+                self.tasks = deque(t for t in self.tasks if t[1] != run.job_id)
+                run.status, run.need, run.code, run.paused_at = "needs_you", "restarted", "restarted", time.time()
+                run.left_at_restart, run.blocking = True, False
+                run.reason = "Autopilot is off, so the desk didn't fill this one again. Press Carry on to fill it."
+                self._restored_ids.discard(run.job_id)
+            elif run.by == "autopilot" and run.again_at:
+                self._no_again(run)
+        self._wake.set()
+        self._save_queue()
+        return len(gone)
+
     # ------------------------------------------ the site's errors, tried again
     @staticmethod
     def _site_error(run: Run, kind: str = "apply") -> bool:
@@ -3473,10 +3692,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         limit, a page read as a bot check), nor one that stopped on a step that may email the person (Run.email_step:
         a sign-in's, an account's, a reset's, an emailed code's page) or on the page right after one that asked for an
         email or a code, nor a job the person's hands were on (their Carry on, or the queue going on with it after they
-        worked in its tab)."""
+        worked in its tab), nor autopilot's where a step's press may have sent it (Run.maybe_sent)."""
         return (kind != "submit" and run.status == "needs_you" and run.need == "stuck" and run.code in SITE_ERRORS
                 and not run.questions and not run.pressed_before and not run.submit_pressed and not run.no_retry
-                and not run.email_step and not run.hands_on and not run.in_their_hands)
+                and not run.email_step and not run.hands_on and not run.in_their_hands
+                and not run.may_have_sent)
 
     def _retry_later(self, run: Run, kind: str) -> None:
         """A pass that stopped on the site's own passing trouble (_site_error): its job is tried again by itself
@@ -3718,6 +3938,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """Seconds until the next try after a site's error is due (30 at most: the worker's longest sleep). One whose
         pass hasn't ended yet isn't counted: its end wakes the worker."""
         due = [r.retry_at for r in self.runs.values() if r.retry_at and r.job_id not in self._slots]
+        due += [r.again_at for r in self.runs.values() if r.again_at]
         return min(30.0, max(min(due) - time.time(), 0.05)) if due else 30.0
 
     async def _pick_up_left(self) -> None:
@@ -3783,6 +4004,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     self._log(run, "you did that in the desk's browser window, so the desk carried on by itself")
                 self._draft_off(run)
                 run.in_their_hands = True
+                if run.need != "email_code" or run.active_at > run.paused_at:
+                    run.tab_touched = True
                 solved = run.job_id == self.round_job  # (its check solved in the desk's round, the person at its tab)
                 try:
                     self.enqueue(run.job_id, submit=run.submit, front=True)
@@ -3987,16 +4210,17 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if run.status in ("submitted", "skipped"):
             return False
         return (run.job_id in self._slots or run.status in ("running", "needs_you", "ready") or run.sending
-                or run.submit_pressed or run.status == "failed" and run.cut_short)
+                or run.submit_pressed or run.status == "failed" and (run.cut_short or bool(run.again_at)))
 
     def _saved_queue(self) -> dict[str, Any]:
         """The queue as QUEUE_FILE keeps it: the jobs begun (under way, or waiting on the person) in the order they
         began, then the queue's in its order; for each only its number, where it was ("queued" for one whose
         application was never begun: waiting its turn, for a tailored resume, or for the person's say on a posting that
-        has changed, the last two said so), whether the person put it back after the desk skipped it as closed, whether
-        Submit for me was on for it (for one never begun: the only kind it goes on for after a restart), whether the
-        person had pressed Submit for it, and whether a Submit pressed for it may have gone in; and since when the queue
-        has been kept (its age outlasts the restarts, until it empties). Nothing the person typed or a page said."""
+        has changed, the last two said so; the last of a taken job filled again too), whether the person put it back
+        after the desk skipped it as closed, whether Submit for me was on for it (for one never begun: the only kind
+        it goes on for after a restart), whether the person had pressed Submit for it, and whether a Submit pressed
+        for it may have gone in; and since when the queue has been kept (its age outlasts the restarts, until it
+        empties). Nothing the person typed or a page said."""
         in_line = list(dict.fromkeys(job_id for _, job_id in self.tasks))
         waiting = set(in_line)
         begun = sorted((r for r in self.runs.values() if r.job_id not in waiting and self._kept(r)),
@@ -4011,16 +4235,37 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             entry: dict[str, Any] = {"id": job_id, "state": state}
             if run.submit and state == "queued":
                 entry["submit"] = True
+            if run.first_wait and state == "queued":
+                entry["first_wait"] = True
+            if run.by != "person":
+                entry["by"] = run.by
             if state == "queued" and run.status == "needs_you" and run.need == "tailor":
                 entry["tailor"] = True
-            if state == "queued" and (run.changed_since or run.change_ok):  # (its card; pressed past it?)
+            if (state == "queued" or run.held_why) and (run.changed_since or run.change_ok):  # (its card, or past it)
                 entry["change_ok" if run.change_ok else "changed"] = True
             if state == "queued" and run.closed_undone:  # (put back after the desk's Skip of it: never skipped again)
                 entry["put_back"] = True
             if run.submit_pressed or run.submit_unsent:  # (and one not sent before an earlier restart: said still)
                 entry["pressed"] = True
-            if run.sending or run.pressed_before:
+            # (autopilot's is filled again after a restart, so any sign it went in counts, a press the desk made or not)
+            if run.sending or run.pressed_before or run.by == "autopilot" and (
+                    "check_submit" in (run.need, run.code) or run.seen_sent or run.looks_sent
+                    # (a bot check's card stays the person's as it is, and holds its employer's other jobs still)
+                    or run.may_have_sent and run.need != "bot_check"):
                 entry["may_have_gone"] = True
+                if not run.sending and (run.may_have_sent or run.thanked or run.reason == RESTART_MAYBE):
+                    entry["by_a_step"] = True  # (no Submit was: its card says so)
+            if run.by == "autopilot":  # (what a restart may do with a taken job: flags alone)
+                if _persons_hands(run):
+                    entry["hands"] = True
+                if (run.status == "needs_you" and (run.code in _STAYS_CODES or run.need in CHECK_NEEDS or run.no_retry)
+                        or run.status == "failed" and run.tried_again and not run.again_at
+                        or run.left_at_restart):  # (a card a restart left stays one at the next)
+                    entry["stays"] = True
+                if run.tried_again:
+                    entry["again"] = True
+            if run.status == "needs_you" and (run.need == "bot_check" or run.wall and run.need == "restarted"):
+                entry["wall"] = True
             # (counts and a time and a code: no words. Only while its stop is still the site's passing error, never
             # from a try's words of before: a stop since that's a block or a bot check is never tried after a restart)
             if (run.status == "needs_you" and (run.retry_at or run.retry_on_start or run.site_gave_up)
@@ -4032,10 +4277,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             jobs.append(entry)
         if not jobs:
             self._queue_since = None  # (emptied: the next queue's age starts with it)
-            return {"paused": self.paused, "jobs": jobs}
+            return self._paused_said({"jobs": jobs})
         if self._queue_since is None:
             self._queue_since = time.time()
-        return {"paused": self.paused, "jobs": jobs, "since": self._queue_since}
+        return self._paused_said({"jobs": jobs, "since": self._queue_since})
+
+    def _paused_said(self, rest: dict[str, Any]) -> dict[str, Any]:
+        """The kept queue's "paused", and "restart_hold" where only a restart paused it (never the person's pause)."""
+        return {"paused": self.paused, **({"restart_hold": True} if self.paused and self._restore_held else {}),
+                **rest}
 
     def _save_queue(self) -> bool:
         """Keep the queue (QUEUE_FILE) as it is now, whole or not at all, if this desk keeps it (only once it's been
@@ -4073,6 +4323,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if saved is None:
             return
         held_before = set(self._restored_ids)
+        # (paused by the person, here or before the restart: autopilot's jobs wait for them too)
+        self._person_paused = bool(self.paused and not self._restore_held
+                                   or saved["paused"] and not saved.get("restart_hold"))
         self._restoring = True  # (the kept queue isn't written over until it's all back)
         try:
             try:
@@ -4091,10 +4344,17 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._queue_since = min(t for t in (self._queue_since, saved["since"]) if t is not None)
         self._restored_days = int(max(time.time() - saved["since"], 0.0) // 86400)
         self._taken_over = takeover and self._restored_ids != held_before
-        if not takeover:
-            held = not (self.paused or saved["paused"]) and bool(self._restored_ids)
-            self.paused = self.paused or saved["paused"] or bool(self._restored_ids)
-            self._restore_held = self._restore_held or held
+        if takeover and self._person_paused:  # (the person's pause on the desk that ended holds here too)
+            self.paused, self._restore_held = True, False
+        elif not takeover:
+            going = any(kind == "apply" and job_id not in self._restored_ids and self.runs[job_id].by == "autopilot"
+                        for kind, job_id in self.tasks)
+            if self._person_paused:
+                self.paused = True
+            elif self._restored_ids and not going:  # (only the person's: the whole queue waits for them, as ever)
+                self.paused = self._restore_held = True
+            elif self._restored_ids:  # (held beside autopilot's: paused again once only they are left)
+                self._hold_freed = True
         self._wake.set()
         self._save_queue()
 
@@ -4117,7 +4377,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             both = {**was, "submit": was.get("submit") is True and entry.get("submit") is True}
             if entry.get("change_ok") is not True:
                 both.pop("change_ok", None)
-            for flag in ("pressed", "may_have_gone", "tailor", "changed", "put_back"):
+            if was.get("by") != entry.get("by"):  # (autopilot's only where every entry for it was)
+                both.pop("by", None)
+            for flag in ("pressed", "may_have_gone", "by_a_step", "tailor", "changed", "put_back", "hands",
+                         "stays", "again", "wall"):
                 if entry.get(flag) is True:
                     both[flag] = True
             if entry.get("state") != "queued":
@@ -4133,10 +4396,22 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if job is None or job.get("status") in FINISHED or job.get("status") == "skipped":
             return
         pressed = entry.get("pressed") is True
-        if entry.get("may_have_gone") is True or self._press_recorded(job):
+        by = "autopilot" if entry.get("by") == "autopilot" else "person"
+        # (autopilot's job goes on by itself while autopilot may work and the person hadn't paused the queue)
+        goes = by == "autopilot" and self.taken_may_go()
+        # (and a press the ledger holds for it, which a crash may have kept from the folder, may have gone)
+        ledger = by == "autopilot" and t.send_state(job_id) not in ("", "taken")
+        if entry.get("may_have_gone") is True or ledger or self._press_recorded(job):
             card, pressed = RESTART_CHECK, False
             said = "the desk restarted after Submit was pressed for it, so it wasn't queued again: it may have gone in"
+            if entry.get("by_a_step") is True and not ledger and not self._press_recorded(job):
+                card, said = RESTART_MAYBE, "the desk restarted, and it may have gone in, so it wasn't filled again"
         elif not pressed and self._restore_site_retry(entry, job):
+            return
+        elif (goes and not pressed and entry.get("state") != "queued" and entry.get("hands") is not True
+                and entry.get("stays") is not True
+                and t.marked_not_interested(job_id=job_id, listed=self.listed()) is None):
+            self._fill_again(job_id, entry)
             return
         elif entry.get("state") != "queued" or pressed:
             card = RESTART_BEGUN + (" Your Submit from before the restart wasn't sent." if pressed else "")
@@ -4146,29 +4421,47 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 return
             # (never begun: queued again, Submit for me only if it had it and it's still on; held for Resume queue)
             submit = entry.get("submit") is True and self.auto_submit and not self.hold_submits
-            self._restored_ids.add(job_id)
+            if not goes or self._person_paused:
+                self._restored_ids.add(job_id)
             if entry.get("tailor") is True and self.tailoring_on() and not tailored_ready(job):
                 # (waiting for its tailored resume still: listed for Claude to write it, queued once it's there)
                 run = Run(job_id, job.get("title") or "", job.get("company") or "", status="needs_you", need="tailor",
-                          reason=_TAILOR_SAYS, code="tailor", submit=submit, paused_at=time.time())
+                          reason=_TAILOR_SAYS, code="tailor", submit=submit, by=by, paused_at=time.time())
                 self.runs[job_id] = run
             else:
                 run = self.enqueue(job_id, submit=submit)
-                run.reason = "Picked up again after the desk restarted: waiting for Carry on with the queue."
+                run.by = by
+                run.first_wait = entry.get("first_wait") is True
+                run.reason = ("Picked up again after the desk restarted: waiting for Carry on with the queue."
+                              if job_id in self._restored_ids else "Picked up again after the desk restarted.")
             if entry.get("changed") is True:  # (its card wasn't answered: asked again, never gone past)
-                run.changed_since = "look it over before you apply"
+                run.changed_since = _CHANGED_STILL
             run.change_ok = entry.get("change_ok") is True and not run.changed_since
             run.closed_undone = entry.get("put_back") is True
             self._log(run, "picked up again after the desk restarted")
             return
+        check = card in (RESTART_CHECK, RESTART_MAYBE)
         run = Run(job_id, job.get("title") or "", job.get("company") or "", status="needs_you",
-                  need="check_submit" if card == RESTART_CHECK else "restarted", reason=card,
-                  code="check_submit" if card == RESTART_CHECK else "restarted",
-                  pressed_before=card == RESTART_CHECK, left_at_restart=True, started=True, submit_unsent=pressed,
-                  paused_at=time.time())
+                  need="check_submit" if check else "restarted", reason=card,
+                  code="check_submit" if check else "restarted",
+                  pressed_before=check, left_at_restart=True, started=True, submit_unsent=pressed,
+                  by=by, paused_at=time.time(), wall=entry.get("wall") is True and not check)
         self.runs[job_id] = run
         self._note_letter(run)  # (the cover letter in its folder: its card links it)
         self._log(run, said)
+
+    def _fill_again(self, job_id: int, entry: dict[str, Any]) -> None:
+        """A taken job begun before the restart, with no Submit pressed and nothing done by the person in its tab:
+        filled again up to its review page and held there for the person's Submit."""
+        run = self.enqueue(job_id, submit=False)
+        run.by, run.started, run.retry_held, run.held_why = "autopilot", True, True, "restart"
+        run.tried_again = entry.get("again") is True
+        if entry.get("changed") is True:  # (its card wasn't answered)
+            run.changed_since = _CHANGED_STILL
+        run.reason = "Picked up again after the desk restarted: it's filled again, then waits for your Submit."
+        if self._person_paused:
+            self._restored_ids.add(job_id)
+        self._log(run, "picked up again after the desk restarted, to fill again")
 
     def _restore_site_retry(self, entry: dict[str, Any], job: dict[str, Any]) -> bool:
         """A job that was waiting for the desk's own try after the site's error (its entry's "site_retry": the tries so
@@ -4193,6 +4486,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         job_id = entry["id"]
         run = Run(job_id, job.get("title") or "", job.get("company") or "", status="needs_you", need="stuck",
                   started=True, site_retries=tries, refused_at=float(since), retry_held=True, restart_retry=True,
+                  by="autopilot" if entry.get("by") == "autopilot" else "person",
                   paused_at=now, auto_tries=max(made, tries))  # (a file never grants more tries than were made)
         run.code = code  # (one of SITE_ERRORS, as checked above: the stop it waited on)
         who = _cap(_site(run, {}))
@@ -4266,7 +4560,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 entry["pages"] = len(run.pass_steps)
             entry.update(rounds=run.rounds, resumes=run.resumes,
                          jobs_at_once=at_once if at_once is not None else self.at_once(),
-                         touches=run.touches, active_seconds=round(run.active_seconds), by="person",
+                         touches=run.touches, active_seconds=round(run.active_seconds), by=run.by,
                          version=config.plugin_version())
             run.touches, run.active_seconds = 0, 0.0  # (each line carries the touches since the line before)
             if (system := detect_ats(url)) and system != "company_site":
@@ -4362,6 +4656,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._resume_tailored()
         self._letters_retry()
         await self._retry_due()  # (a job stopped on the site's error, its try by itself due: back in the queue)
+        self._again_due()
         # (and after every await below: an update's hold set meanwhile ends the tick there, nothing begun or put in)
         if self.updating:
             return
@@ -4413,6 +4708,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     # skipped (or resumed) while its tab was being looked at: a tab closed by
                     # Skip reads as moved on, and the job would start again by itself
                     return
+                if blocker.need != "email_code" or blocker.active_at > blocker.paused_at:
+                    blocker.tab_touched = True
                 try:
                     self.enqueue(blocker.job_id, submit=blocker.submit, front=True)
                     # the job under way, past its sign-in or code, carries on: Pause queue holds new jobs only (issue
@@ -4420,9 +4717,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     self.pressed.add(blocker.job_id)
                 except ValueError:  # marked applied meanwhile
                     pass
-            elif self.dont_wait and not self._desk_reads_code(blocker):
+            elif self._dont_wait(blocker) and not self._desk_reads_code(blocker):
                 # (Don't wait for me: held only while the desk read its code itself; in now, or no longer looked for)
-                self._go_on_without(blocker, "Keep other jobs going is on, so the other jobs went ahead")
+                self._go_on_without(blocker, "Keep other jobs going is on, so the other jobs went ahead"
+                                    if self.dont_wait else
+                                    "autopilot's jobs never hold the others, so the other jobs went ahead")
             elif (time.time() - max(blocker.active_at, blocker.desk_at) > HANDS_ON_IDLE
                   and blocker.job_id not in self._behind):
                 # (its idle wait begins as its tab is brought up: never while it waits its turn behind another's; and
@@ -4436,6 +4735,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         await self._pick_up_left()
         if self.updating:
             return
+        self._pause_as_things_stand()
         if not self.tasks:
             self._wake.clear()
             # with a job left waiting on the person, look at its tab again soon
@@ -4507,7 +4807,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run = self.runs.get(task[1])
             if run is None or self.paused and task[1] not in self.pressed:
                 continue
-            if task[0] == "submit" or not self._held_back(task) and self._left_on_site(run) is None:
+            if task[0] == "submit" or not (self._held_back(task) or self._resting(run)
+                                           or self._left_on_site(run) is not None):
                 return True
         return False
 
@@ -4540,8 +4841,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         settings.jobs_at_once go at once, each in its own tab."""
         cancelled = False  # (the desk stopping, or the program ending: kept as it was, for the next start)
         cut = False  # (and its pass cut short by that, not ended by itself)
+        broke = False  # (the browser closed, or the site didn't answer: autopilot's job is tried once more)
         began, at_once = time.time(), self.at_once()  # (for the pass's line in the desk's history)
         run.pass_steps = set()
+        run.no_answer = False
         run.last_action = None  # (a new pass: a stop's record never names what an earlier one did)
         ended_as: tuple[str, str, str, str] | None = None  # (how its pages ended, before its stop's page was saved)
         try:
@@ -4574,6 +4877,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         # (every tab goes with the browser: a pass the browser's closing cut short is picked up again
                         # after a restart, as one the desk's stopping cut short is)
                         run.cut_short = run.page is not None and self.srv.browser.lost(run.page) == "browser"
+                        broke = run.cut_short
                         self._log(run, run.reason)
                 except Exception as e:
                     if run.status not in ("skipped", "submitted"):
@@ -4586,10 +4890,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                       f"The desk ran into an error on {where}, so this application stopped. Press Try "
                                       "again. If it stops again, press Report a problem.")
                         self._log(run, f"stopped on an error: {_error_said(e)}")
+                        broke = isinstance(e, (PlaywrightTimeout, asyncio.TimeoutError))
                         lost = self.srv.browser.lost(run.page) if run.page is not None else ""
                         if lost == "crashed":  # (Playwright: "Page crashed")
                             run.reason = "Its tab crashed. Press Try again to start this application again."
                         elif lost == "browser":
+                            broke = True
                             # (Playwright: "Target page, context or browser has been closed", issue #112, note 36)
                             run.reason = ("The desk's browser window was closed. Press Try again "
                                           "to start this application again.")
@@ -4622,6 +4928,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if self._slots.get(run.job_id) is asyncio.current_task():
                 del self._slots[run.job_id]
             if not cancelled:  # (cut short: the queue stays as it was kept, this job under way in it)
+                if run.status == "failed" and kind != "submit" and run.may_have_sent:
+                    self._said_maybe_sent(run)
+                if (broke or run.no_answer) and kind != "submit":
+                    self._again_later(run)
                 self._save_queue()
             outcome, need, reason, code = run.status, run.need, run.reason, run.code
             if cut and outcome in ("failed", "queued", "running"):
@@ -4735,7 +5045,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run = self.runs.get(job_id)
         if run is None or job_id in self._slots:
             return run is None
-        if self._held_at_site(run):
+        if self._held_at_site(run) or self._held_resting(run):
             return False
         under_way = self._under_way()
         if not under_way:
@@ -4759,7 +5069,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return holder
         # (a bot check alone: a form's CAPTCHA before Submit is already filled, and the others there can be too. By the
         # employer, never the host: Lever's or Greenhouse's one host is every employer's, the review of Dec 14)
-        walls = [r for r in self.runs.values() if r is not run and r.status == "needs_you" and r.need == "bot_check"
+        walls = [r for r in self.runs.values() if r is not run and r.status == "needs_you"
+                 and (r.need == "bot_check" or r.wall and r.need == "restarted" and run.by == "autopilot")
                  and not (run.status == "needs_you" and r.paused_at > run.paused_at)]
         if not walls:
             return None
@@ -4770,7 +5081,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """Does a job the queue went on without wait on this one's site for the person's sign-in or emailed code, or on
         a check (_site_free)? Said on its card while it does, and no more once it doesn't."""
         holder = self._left_on_site(run)
-        if holder is not None and holder.need == "bot_check":
+        if holder is not None and (holder.need == "bot_check" or holder.wall and holder.need == "restarted"):
             who = f"{holder.company}'s site" if holder.company else "The site"
             run.reason = f"Waiting: {who}{_HELD_AT_CHECK}"
         elif holder is not None:
@@ -4780,13 +5091,29 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.reason = ""
         return holder is not None
 
+    def _resting(self, run: Run) -> bool:
+        """Is this autopilot's job, not pressed by the person, at an employer that is resting?"""
+        return (run.by == "autopilot" and run.job_id not in self.pressed and run.job_id not in self._first
+                and self.employer_rests(run.company))
+
+    def _held_resting(self, run: Run) -> bool:
+        """Is this job held while its employer rests (said on its card while it is, and no more once it isn't)?"""
+        if self._resting(run):
+            run.reason = f"Waiting: {run.company or 'the employer'}'s {_HELD_RESTING}"
+            return True
+        if run.reason.endswith(_HELD_RESTING):
+            run.reason = ""
+        return False
+
     def _site_holds_said(self) -> None:
         """Each queued job's "waits for you on its card" (_held_at_site) said again as things stand now, between jobs:
         the job left on its site may be past its stop, skipped or marked applied since, while the jobs under way fill
         every slot (the review of 0.3.240)."""
-        said = (_HELD_AT_SITE, _HELD_AT_CHECK)
-        for run in [r for r in self.runs.values() if r.status == "queued" and r.reason.endswith(said)]:
-            self._held_at_site(run)
+        for run in [r for r in self.runs.values() if r.status == "queued"]:
+            if run.reason.endswith((_HELD_AT_SITE, _HELD_AT_CHECK)):
+                self._held_at_site(run)
+            elif run.reason.endswith(_HELD_RESTING):
+                self._held_resting(run)
 
     def _submit_free(self, job_id: int) -> bool:
         """May the Submit the person pressed go now? It presses Submit in its own tab alone: never while another job
@@ -5131,16 +5458,25 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.tab_mark = mark
 
     # --------------------------- a step's button that may have sent the application
-    def _may_send(self, run: Run, data: dict[str, Any], button: str) -> None:
+    def _may_send(self, run: Run, data: dict[str, Any], button: str, email: bool = False) -> None:
         """A step's button is about to be pressed on the application's page (`data`): until a further step of it shows
-        (_step_shown), the press may have sent it."""
-        run.maybe_sent, run.maybe_from = button.strip() or "a button", _step_place(data)
+        (_step_shown), the press may have sent it. `email`: a step that only asks for an email (one after a step of the
+        application's own may be its last all the same). Autopilot's job, which a restart fills again otherwise, is kept
+        in the queue file so before the press."""
+        run.maybe_email = email and (not run.maybe_from or run.maybe_email)
+        run.maybe_sent, run.maybe_from, run.maybe_theirs = button.strip() or "a button", _step_place(data), False
+        if run.by == "autopilot":
+            self._save_queue()
 
     def _sent_nothing(self, run: Run, before: tuple[Any, ...] | None = None) -> None:
-        """That press sent nothing (a further step showed), or wasn't made: then `before`, as it was until then."""
-        run.maybe_sent, run.maybe_from = before or ("", run.maybe_from)
+        """That press sent nothing (a further step showed), or wasn't made: then `before` (Run.maybe), as it was until
+        then."""
+        run.maybe_sent, run.maybe_from, run.maybe_email, run.maybe_theirs = before or (
+            "", run.maybe_from, run.maybe_email, False)
         if before is None:
             run.not_gone = ()
+        if run.by == "autopilot":
+            self._save_queue()
 
     def _step_shown(self, run: Run, ps: _Pass, data: dict[str, Any], text: str) -> None:
         """The page as the pass looks at it, after a press that may have sent the application: does it show that nothing
@@ -5184,6 +5520,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """A step's press may have sent the application, by what its page says (`went`): no Submit for me after it, and
         the person is asked."""
         run.thanked, run.pressed_before = (_step_place(data), went, run.pressed_before), True
+
+    def _said_maybe_sent(self, run: Run) -> None:
+        """Autopilot's job whose press may have sent it, and that can't go on: a card that asks whether it went in."""
+        if not run.thanked:
+            run.thanked, run.pressed_before = (run.maybe_from, "", run.pressed_before), True
+        self._pause(run, "check_submit", f"I pressed \u201c{_short(run.maybe_sent)}\u201d and then saw no further step "
+                    "of this application, so it may have gone in. Check your email or the site: if it did, press "
+                    "\u201cI submitted it myself\u201d; if it didn't, press Carry on.", code="check_submit")
 
     @staticmethod
     def _denied(run: Run, data: dict[str, Any], went: str) -> bool:
@@ -5325,7 +5669,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # ("Don't wait for me": its card waits, the queue goes on; but not past an emailed code the desk reads itself,
         # which holds it while it's looked for, a minute as a rule: the inbox is one, and a later job's code step could
         # take this one's code, come late from the same sender, as its own: the review of 0.3.240)
-        lets_go = need in HANDS_ON and self.dont_wait and not (need == "email_code" and self._reads_mail(run))
+        lets_go = need in HANDS_ON and self._dont_wait(run) and not (need == "email_code" and self._reads_mail(run))
         held = need in HANDS_ON and not lets_go
         if held and self._person_at(run) is not None:
             self._behind.add(run.job_id)
@@ -5400,7 +5744,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """Open the job's application: in its own tab as it is, or opened again in a new one. `fresh`: tried again
         after the site's error, its own tab (as the stop left it: _touched_since_stop) opened afresh at the posting."""
         srv = self.srv
+        # (autopilot's, never opened afresh by itself once a step's press may have sent it)
+        stays = run.may_have_sent and not run.maybe_theirs
         if fresh and run.page is not None and not srv.browser.lost(run.page) and srv.browser.use_tab(run.page):
+            if stays:
+                self._said_maybe_sent(run)
+                return False
             srv.browser.current_job_id = run.job_id
             return await self._open_here(run)
         # its own tab, while that still shows this job's application: carried on with as it is,
@@ -5422,6 +5771,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             srv.browser.current_job_id = run.job_id
             await self._note_theirs(run)  # (before the desk goes anywhere: what's on the page now)
             return True
+        if stays:
+            self._said_maybe_sent(run)
+            return False
         if run.page is not None:
             # The only other time it starts over: its tab is gone, and the form with it (nothing
             # brings back a resume uploaded there). Said, as all the person sees is a fresh form,
@@ -5452,6 +5804,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if "error" in opened or opened.get("navigation_error"):
             run.status = "failed"
             said = opened.get("error") or opened.get("navigation_error") or ""
+            run.no_answer = bool(_NO_ANSWER.search(str(said)))
             run.reason = f"Couldn't open the page: {said}"
             if "error" not in opened and no_answer(said):
                 self._log(run, run.reason)  # (the browser's own words, for Report a problem)
@@ -5600,7 +5953,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # the site's error) isn't that.
         waited_out = not fresh and run.try_later and run.page is not None and not run.page.is_closed()
         run.try_later = False
-        if self.still_posted is not None and not run.started and not run.closed_undone:
+        # (and one autopilot took that it fills again by itself: opened afresh, maybe days on)
+        anew = not run.started or bool(run.held_why) and run.by == "autopilot" and not _persons_hands(run) and (
+            run.page is None or run.page.is_closed())
+        if self.still_posted is not None and anew and not run.closed_undone:
             what, said = await self.still_posted(run.job_id) or ("", "")
             if run.status != "running":  # (Skip, or "I submitted it", pressed while it was read)
                 return
@@ -5840,8 +6196,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if str(lap.data.get("url") or "").startswith("chrome-error://"):
             host = unreached_host(lap.data, lap.text)
             where = f"{host}, which" if host else "a page that"
+            gone = (f" I had just pressed \u201c{_short(run.maybe_sent)}\u201d, so it may have gone in: check your "
+                    "email or the site first." if run.maybe_sent else "")
             self._pause(run, "stuck", f"The application went on to {where} couldn't be reached, so the page "
-                        "didn't load. Press Carry on to try again, or open the posting in your own browser "
+                        f"didn't load.{gone} Press Carry on to try again, or open the posting in your own browser "
                         "to apply there.", code="site_unreachable")
             return _Then.STOP
         if (lap.kind == "page" and not lap.data.get("fields") and not run.refreshed and run.page is not None
@@ -6891,9 +7249,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 await self._look_over(run, now)
             run.went_in.over.keep_asked(now)
         run.went_in.over.going_on(lap.data)
-        before = (run.maybe_sent, run.maybe_from)
+        before = run.maybe
         if lap.kind == "form" or run.seen_form:  # (never the way in on a posting)
-            self._may_send(run, lap.data, lap.action["text"])
+            self._may_send(run, lap.data, lap.action["text"],
+                           email=_may_email(run, lap.data, lap.kind, lap.view, lap.finish))
         try:
             clicked = await self._click_as_read(
                 lap.data if lap.kind == "form" or run.seen_form else {}, lap.action["id"])
@@ -7173,7 +7532,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     or _attestation_gate(agree, data, *await self._gate_read())) \
                     and _may_accept_notices():
                 run.did("pressed", agree)
-                before = (run.maybe_sent, run.maybe_from)
+                before = run.maybe
                 if run.seen_form:  # (an attestation's page may be the last step)
                     self._may_send(run, data, said)
                 try:
@@ -7454,7 +7813,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.went_in.over.keep_asked(data)
         before, been = _step_place(data), {(k[0], k[1], k[4]) for k in ps.pressed if len(k) > 4}
         run.did("pressed", button)
-        was = (run.maybe_sent, run.maybe_from)
+        was = run.maybe
         self._may_send(run, data, words)
         try:
             clicked = await self._click_as_read(data, button["id"])
@@ -8477,6 +8836,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         srv = self.srv
         if run.status in ("skipped", "submitted"):
             return
+        run.first_wait = False  # (at its review page: a first one checked later leaves its Submit to the person)
         _note_shape(run, data)
         if await self._before_the_application(run, data):
             return
@@ -8545,8 +8905,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return self._pause(run, "captcha", "Filled. The form has a CAPTCHA: tick it in the desk's browser window, "
                                "then press Submit here." + (f" {SUBMIT_UNSENT}" if run.submit_unsent else ""),
                                code="captcha")
-        sends = (run.submit and self.auto_submit and not self.hold_submits and not run.retry_held
-                 and not run.carried_held)
+        # (settings_read first: it takes up what another desk turned off before auto_submit is asked)
+        unread = run.submit and not self.settings_read()
+        sends = (not unread and run.submit and self.auto_submit and not self.hold_submits and not run.retry_held
+                 and not run.carried_held and (run.by != "autopilot" or self.taken_sends()))
         # (jobs or schools left off, and a saved draft whose answers the desk changed to the profile's: the person's to
         # check, and to send: issue #112, note 38's review; and an application the desk opened again by itself after
         # the site's error, which may have gone in meanwhile elsewhere: Run.retry_held)
@@ -8557,6 +8919,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 and not run.end_shown):
             return await self._submit(run, by_person=False)
         self._call_ready(run, data, sends)
+        if unread:
+            run.reason += f" {_SETTINGS_WAIT}"
         self._log(run, "checked the review page: no required box is left empty, and it shows no error")
         self._log(run, "reached the review page")
 
@@ -8601,7 +8965,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if run.submit_unsent:
             run.reason += f" {SUBMIT_UNSENT}"
         if run.retry_held:
-            run.reason += f" {_RETRY_HELD_SAYS}"
+            run.reason += f" {_HELD_AGAIN_SAYS.get(run.held_why, _RETRY_HELD_SAYS)}"
         elif run.carried_held and run.submit and self.auto_submit and not self.hold_submits:
             run.reason += f" {_CARRIED_HELD_SAYS}"  # (Submit for me would have sent it: said why it didn't)
         if run.look_at:  # (last: the card lists them under it; that Submit for me left it is said once)
@@ -8702,6 +9066,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         press.looked_over(run.page, data, str((its_submit(data) or {}).get("id") or ""))
         return not looks
 
+    def _send_stopped(self) -> str:
+        """Why autopilot's job may not be sent by itself now, "" while it may: a switch turned off (here or on another
+        desk: taken_sends reads them again), Troubleshooting, or the person's Pause."""
+        if not self.taken_sends() or not self.auto_submit or self.hold_submits:
+            return "Sending by itself was turned off, so it waits for your Submit."
+        if self.paused and not self._restore_held:
+            return "You paused the queue, so it waits for your Submit."
+        return ""
+
     async def _went_to_a_step(self, before: dict[str, Any]) -> bool:
         """After the person's Submit pressed a button that might send the application or go on to a step of it (Phenom's
         newer form, formjs.PHFF_JS): does the same form show other boxes now, its own way on or its send still to press,
@@ -8718,12 +9091,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
     def _nothing_sent(self, job: dict[str, Any], record: str | None) -> None:
         """The page proves that the Submit just pressed only went on to a step (_went_to_a_step): its record goes back
-        to what it was before the press (`record`: none, or an earlier press's, which may still have gone), and the
-        tracker's note is answered, so neither says that it may have gone (_press_recorded)."""
+        to what it was before the press (`record`: none, or an earlier press's, which may still have gone), and so does
+        the ledger of sends; and the tracker's note is answered, so none says that it may have gone (_press_recorded),
+        nor counts in the employer's week."""
         with contextlib.suppress(OSError):  # (one that can't be put back stays held against the job)
             at = Path(job["folder"]) / never_reached.RECORD
             at.write_text(record, encoding="utf-8") if record is not None else at.unlink(missing_ok=True)
         self.srv.tracker().update(job["id"], note=ONLY_A_STEP)
+        self.srv.tracker().only_a_step(job["id"])
 
     async def _submit(self, run: Run, by_person: bool = True) -> None:
         """Press the final button: the person pressed Submit for this job, or (by_person
@@ -8743,7 +9118,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return
         if not by_person and run.retry_held:  # (opened again by the desk's own try: the person's Submit alone sends it)
             run.status, run.need, run.blocking = "ready", "", False
-            run.reason = f"Filled and waiting on the review page. {_RETRY_HELD_SAYS}"
+            run.reason = ("Filled and waiting on the review page. "
+                          f"{_HELD_AGAIN_SAYS.get(run.held_why, _RETRY_HELD_SAYS)}")
             self._log(run, run.reason)
             return
         if not by_person and run.carried_held:  # (carried on by itself after the person's act: theirs to send, B2)
@@ -8772,13 +9148,19 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if await self._before_the_application(run, shown):
                 return
             maybe_step = shown if (its_submit(shown) or {}).get("sends") else None
+        if not by_person and not self.settings_read():
+            run.status, run.need, run.blocking = "ready", "", False
+            run.reason = f"Filled and waiting on the review page. {_SETTINGS_WAIT}"
+            self._log(run, run.reason)
+            return
         # (the desk sending it by itself: what it presses is what it looked over, or it looks again)
         was, own = (run.submit, self.auto_submit), None
         if not by_person:
             maybe_step = None
             def may() -> bool:
-                return ((run.submit, self.auto_submit) == was and not self.hold_submits
-                        and run.status not in ("skipped", "submitted"))
+                return (self.settings_read() and (run.submit, self.auto_submit) == was and not self.hold_submits
+                        and run.status not in ("skipped", "submitted")
+                        and not (run.by == "autopilot" and self._send_stopped()))
             own = OwnPress(run.page, "", (), may, functools.partial(self._last_page_looks, run))
         result: dict[str, Any] = {}
         review = run.url  # (the page it waited on for this Submit)
@@ -8789,6 +9171,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if own is not None and not await self._last_looked_over(run, own):
                 return
             if run.status in ("skipped", "submitted"):  # skipped, or "I submitted it" pressed, while it was checked
+                return
+            # (autopilot's send, stopped up to the press: asked here, and again at the press itself)
+            if not by_person and run.by == "autopilot" and (stopped := self._send_stopped()):
+                run.status, run.need, run.blocking = "ready", "", False
+                run.reason = f"Filled and waiting on the review page. {stopped}"
+                self._log(run, run.reason)
                 return
             # kept as being pressed while it is: a restart meanwhile (the program ended mid-press) never queues it
             # again, as it may have gone. Over once the press has had its answer, or failed (its record and the
@@ -8801,13 +9189,23 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                    "being sent (is the disk full?), so a restart could send it twice. Press Submit "
                                    "yourself in the desk's browser window, then press I submitted it myself here.",
                                    code="not_submitted")
+            did = run.last_action
             run.did("pressed", "Submit")
+            # (who presses: autopilot only where the desk sends its job by itself; the person's Submit is theirs)
+            by = "autopilot" if not by_person and run.by == "autopilot" else "person"
             pressing = own_press.set(own)
             try:
-                result = await srv.submit_application(job_id=run.job_id, user_confirmed=True)
+                with pressed_by(by, self.daily_cap, self.per_employer_week, self.clock, self._send_stopped):
+                    result = await srv.submit_application(job_id=run.job_id, user_confirmed=True)
             finally:
                 run.sending = False
                 own_press.reset(pressing)
+            if result.get("held"):  # (autopilot's limits: nothing pressed, and it waits for the person's Submit)
+                run.last_action = did
+                run.status, run.need, run.blocking = "ready", "", False
+                run.reason = f"Filled and waiting on the review page. {result['reason']}"
+                self._log(run, run.reason)
+                return
             if own is None or own.held != "changed" or result.get("submitted") or result.get("for_person"):
                 break
         if own is not None and own.held and not result.get("submitted") and not result.get("for_person") \
@@ -9547,7 +9945,8 @@ def _read_queue() -> dict[str, Any] | None:
     since = kept.get("since")
     if not isinstance(since, (int, float)) or isinstance(since, bool) or since > time.time():
         since = mtime  # (a queue kept without it: as old as its file)
-    return {"paused": kept.get("paused") is True, "jobs": jobs, "since": float(since)}
+    return {"paused": kept.get("paused") is True, "restart_hold": kept.get("restart_hold") is True, "jobs": jobs,
+            "since": float(since)}
 
 
 def _texts(value: Any, skip: tuple[str, ...] = ()) -> set[str]:
@@ -9565,6 +9964,13 @@ def _texts(value: Any, skip: tuple[str, ...] = ()) -> set[str]:
 # The desk's own words for what went into a box (_went_value's), and a choice's: never hidden from a line's reason
 _DESK_WORDS = {"ticked", "not ticked", "checked", "unchecked", "selected", "yes", "no", "true", "false", "none",
                "(set)", "uploaded", "(unconfirmed)"}
+
+
+def _persons_hands(run: Run) -> bool:
+    """Has the person done anything in this job's tab, as far as the desk can tell: Carry on, boxes changed by hand,
+    or what its stop waited on there (or a change in a paused tab the desk didn't make)?"""
+    return (run.hands_on or bool(run.went_in.over.hand) or run.tab_touched
+            or run.status == "needs_you" and run.active_at > run.paused_at)
 
 
 def tailored_ready(job: dict[str, Any]) -> bool:
