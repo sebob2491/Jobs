@@ -48,10 +48,10 @@ from .desk_open import window_address as window_address
 from .review_check import agrees_to
 from .systems import SYSTEMS
 from .pipeline import (_KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, MAIL_WATCH_MAX, OFFERS_GONE, QUEUE_NO_LOCK,
-                       Applier, _closed_notice, _may_accept_notices, _may_manage_accounts, _secret,
+                       Applier, _closed_notice, _maintenance_page, _may_accept_notices, _may_manage_accounts, _secret,
                        _test_identity, password_for, placed_key, question_key)
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board
-from .postings import FetchError, Posting, fetch_posting, finalize, moved, parse_html, shown_text, titled
+from .postings import FetchError, Posting, fetch_posting, finalize, moved, own_apply, parse_html, titled
 from .recommend import (applicant_degree, days_since, keep_last, not_interested_in, read_again, recommend, reread,
                         score_listing, target_titles, with_last_posting, WORKED_BEFORE_CAP, worked_before)
 from .search import (MAX_ALTERNATIVES, alternatives, every_employer, hourly_kept, load_companies, within_distance,
@@ -2167,13 +2167,13 @@ class Desk:
         employer's own page) says nothing by a 404, so that job goes on as any, and nothing is asked. TURN_READ seconds
         at most, whatever it waits on: then the job goes on unread.
         One its site says is gone (a 404 or 410; its job system's own, where its page then holds no posting or is
-        another; a page at its address that says the job has closed) is taken out of the list, and ("gone", what to say
-        of it) returned. ("changed", what it now shows) is for the person to decide, said again until they do: one whose
-        address now opens another page (moved), another job's or a list of them, or whose page has another title than
-        the list gave and than it had, or says it has closed though it still describes the job; and one whose words
-        would no longer be preselected, where those it had were. Else None: one the site refuses, or that can't be
-        read, goes on as any, and a site that refused isn't asked so again for an hour. None ever changes where the job
-        is applied to."""
+        another; a page at its address that has lost its own Apply and says the job has closed) is taken out of the
+        list, and ("gone", what to say of it) returned. ("changed", what it now shows) is for the person to decide, said
+        again until they do: one whose address now opens another page (moved), another job's or a list of them, or whose
+        page has another title than the list gave and than it had, or has only another job's Apply (own_apply); and one
+        whose words would no longer be preselected, where those it had were. Else None: one the site refuses, or that
+        can't be read, or whose site is down, goes on as any, and a site that refused isn't asked so again for an hour.
+        None ever changes where the job is applied to."""
         t = self.srv.tracker()
         # (the job's address may be written otherwise than the listing's: by the job each row is)
         item = next((r for r in self.listings if (r.get("as_of") or r.get("posting_kept") or r.get("changed"))
@@ -2201,7 +2201,10 @@ class Desk:
             return None
         if any(s in (401, 403, 429) for s in answered):
             self._turned_away[host] = time.monotonic()
-        gone, said = self._shows_now(item, posting)
+        shown = self._shows_now(item, posting)
+        if shown is None:
+            return None
+        gone, said = shown
         if posting is None and any(s in (404, 410) for s in answered):
             gone = "Its site no longer posts it (read again just now)."
         if gone:
@@ -2226,29 +2229,35 @@ class Desk:
         return ("changed", said) if said else None
 
     @staticmethod
-    def _shows_now(item: dict[str, Any], posting: Posting | None) -> tuple[str, str]:
-        """What an opening's address showed, read again: (what to say of it where its site says it's gone, what it now
-        shows where that isn't this posting, or says the job has closed beside its description); ("", "") for the
-        posting, and for a page that says neither."""
+    def _shows_now(item: dict[str, Any], posting: Posting | None) -> tuple[str, str] | None:
+        """What an opening's address showed, read again, against what it was at the search (Posting.seen): (what to say
+        of it where its site plainly says it's gone, what it now shows where that is plainly another job); ("", "") for
+        the posting, and for a page that says neither; None for its site's own maintenance page (the job's own opening
+        says that, and tries again). While its own Apply is there, no words on it count: a site's questions, a hidden
+        note or another job's teaser say "the position has been filled" on an open posting too."""
         if posting is None or posting.parse_method.endswith("-api"):  # (a system's own API, asked by the job's number)
             return "", ""
-        elsewhere, title = moved(posting), f"\u201c{posting.title[:100]}\u201d" if posting.title else "no job"
-        if (elsewhere or not posting.is_useful) and any(
+        had, listed = item.get("posting") or {}, str(item.get("title") or "")
+        was, title = had.get("seen") or {}, f"\u201c{posting.title[:100]}\u201d" if posting.title else "no job"
+        elsewhere = moved(posting) and not (posting.seen["landed"] == was.get("landed") and titled(posting, listed))
+        if was.get("api") and (elsewhere or not posting.is_useful) and any(
                 "HTTP 404" in w or "HTTP 410" in w for w in posting.warnings):
             # (its system's own word, whatever page its address then sends to: Greenhouse's board)
             return "Its site no longer posts it (read again just now).", ""
+        if _maintenance_page({"url": posting.seen.get("landed"), "title": posting.title, "headings":
+                              [] if posting.is_useful else posting.description.split("\n")}, listed):
+            return None
         if elsewhere:
             return "", f"its address now opens another page, {title}"
-        had = item.get("posting") or {}
-        if (closed := _closed_notice({}, shown_text(posting.page)).rstrip(" .")) \
-                and not _closed_notice({}, str(had.get("description") or "")):
-            if posting.parse_method == "page-text":
-                return f"Its page says \u201c{closed}\u201d.", ""
-            return "", f"its page says \u201c{closed}\u201d"
-        if posting.is_useful and not titled(posting, str(item.get("title") or "")) \
+        own = own_apply(posting, was)
+        if was.get("apply") and not own and posting.parse_method == "page-text" and (
+                closed := _closed_notice({}, posting.description).rstrip(" .")) and not _closed_notice(
+                    {}, str(had.get("description") or "")):
+            return f"Its page says \u201c{closed}\u201d.", ""
+        if posting.is_useful and not titled(posting, listed) \
                 and autofill.norm(posting.title) != autofill.norm(str(had.get("title") or "")):
             return "", f"its page is now titled {title}"
-        return "", ""
+        return "", "its page no longer has its own Apply, only another job's" if own is False else ""
 
     def _search_rank(self) -> Callable[[str], int]:
         """Which employers a search asks first, for the openings to show the soonest: those with an opening of one of

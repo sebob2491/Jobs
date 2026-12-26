@@ -1540,7 +1540,6 @@ class _Reading:
             item["posting_kept"] = True
         if item["url"] in self.kept.plain:
             item["read_plain"] = True  # (so an address that no longer gives it says it's gone: Desk.still_posted)
-        posting.page = ""  # (a whole page, for each posting of a search: let go)
         _with_posting(item, posting)
         item["fit"] = score_listing(item, self.prof, posting.description, self.today)
 
@@ -1562,7 +1561,7 @@ def _with_posting(item: dict[str, Any], posting: Posting) -> None:
     """Put a posting read into its opening, with what it says that the list didn't. Changes `item`."""
     item["posting"] = {k: getattr(posting, k) for k in
                        ("title", "location", "description", "apply_url", "salary", "employment_type",
-                        "posted_at", "external_id", "ats", *pay.FIELDS, *workplace.FIELDS)}
+                        "posted_at", "external_id", "ats", "seen", *pay.FIELDS, *workplace.FIELDS)}
     if posting.pay_period and not item.get("pay_period"):  # (the opening's pay: shown on the desk, and scored)
         item.update({k: getattr(posting, k) for k in pay.FIELDS})
     if workplace.better(vars(posting), item):  # (where it's done, as the posting says it better than the list)

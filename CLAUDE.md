@@ -45,12 +45,15 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     a data centre still being searched, the rest by score once all have (`_Reading`); an employer whose search
     failed keeps its openings for 7 days, "as of" that day, read again at its job's turn, before the desk opens it, at
     the site's pace and 10 seconds at most (`keep_last`, `Desk.still_posted`), only where a plain read of that same
-    address gave the posting before (`read_plain`); one its site says is gone (a 404, a page that says it's filled) is
-    skipped and taken off the list; one whose address now opens another page or another title, or that now asks what
-    the person lacks, waits for their Carry on on a card, `posting_changed`, kept with the job through a search or a
-    restart; nothing read there changes where the job is applied to;
+    address gave the posting before (`read_plain`); one its site says is gone (a 404; a page that has lost the Apply
+    it had at the search, `Posting.seen`, and says it's filled) is skipped and taken off the list; one whose address now
+    opens another job's page or another title, whose page has only another job's Apply (`postings.moved`, `own_apply`),
+    or that now asks what the person lacks, waits for their Carry on on a card, `posting_changed`, kept with the job
+    through a search or a restart; no words count while its own Apply is there; nothing read there changes where the
+    job is applied to;
     a site that refuses (401, 403, 429, a bot check) isn't sent the other titles, nor asked for any of its postings
-    (`Watch.refused`), nor again at its jobs' turn within the hour;
+    (`Watch.refused`), nor again at its jobs' turn within the hour; where one of an employer's two sites, or one Workday
+    posting's own call, refused (401, 403), the sites and lists that haven't are still asked (`_refused_in_part`);
     a site is asked for less: a Workday place filter whose values name the state is found once and kept a week
     (`_Facts`, `site_facts.json`; looked up again when every title finds nothing under it; a list of towns is looked up
     each search, and a site with nothing in the area is

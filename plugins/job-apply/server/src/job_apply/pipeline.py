@@ -3899,10 +3899,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """The queue as QUEUE_FILE keeps it: the jobs begun (under way, or waiting on the person) in the order they
         began, then the queue's in its order; for each only its number, where it was ("queued" for one whose
         application was never begun: waiting its turn, for a tailored resume, or for the person's say on a posting that
-        has changed, the last two said so), whether Submit for me was on for it (for one never begun: the only kind it
-        goes on for after a restart), whether the person had pressed
-        Submit for it, and whether a Submit pressed for it may have gone in; and since when the queue has been kept (its
-        age outlasts the restarts, until it empties). Nothing the person typed or a page said."""
+        has changed, the last two said so), whether the person put it back after the desk skipped it as closed, whether
+        Submit for me was on for it (for one never begun: the only kind it goes on for after a restart), whether the
+        person had pressed Submit for it, and whether a Submit pressed for it may have gone in; and since when the queue
+        has been kept (its age outlasts the restarts, until it empties). Nothing the person typed or a page said."""
         in_line = list(dict.fromkeys(job_id for _, job_id in self.tasks))
         waiting = set(in_line)
         begun = sorted((r for r in self.runs.values() if r.job_id not in waiting and self._kept(r)),
@@ -3921,6 +3921,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 entry["tailor"] = True
             if state == "queued" and run.changed_since and not run.change_ok:
                 entry["changed"] = True
+            if state == "queued" and run.closed_undone:  # (put back after the desk's Skip of it: never skipped again)
+                entry["put_back"] = True
             if run.submit_pressed or run.submit_unsent:  # (and one not sent before an earlier restart: said still)
                 entry["pressed"] = True
             if run.sending or run.pressed_before:
@@ -4018,7 +4020,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 out[entry["id"]] = entry
                 continue
             both = {**was, "submit": was.get("submit") is True and entry.get("submit") is True}
-            for flag in ("pressed", "may_have_gone", "tailor", "changed"):
+            for flag in ("pressed", "may_have_gone", "tailor", "changed", "put_back"):
                 if entry.get(flag) is True:
                     both[flag] = True
             if entry.get("state") != "queued":
@@ -4058,6 +4060,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 run.reason = "Picked up again after the desk restarted: waiting for Carry on with the queue."
             if entry.get("changed") is True:  # (its card wasn't answered: asked again, never gone past)
                 run.changed_since = "look it over before you apply"
+            run.closed_undone = entry.get("put_back") is True
             self._log(run, "picked up again after the desk restarted")
             return
         run = Run(job_id, job.get("title") or "", job.get("company") or "", status="needs_you",

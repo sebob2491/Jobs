@@ -14,7 +14,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from typing import Any
-from urllib.parse import parse_qsl, urljoin, urlsplit
+from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -72,16 +72,14 @@ class Posting:
     # the whole text, before MAX_DESCRIPTION's cut, and the page's description: read by finalize() for the pay (often
     # the last thing a long posting says), then let go. Never saved
     full_text: str = field(default="", repr=False, compare=False)
-    # the address its page came from, after any redirect ("" where a system's own API gave it, or the browser): a closed
-    # job's often sends to the careers home (moved). Never saved
-    landed: str = field(default="", repr=False, compare=False)
-    # and that page as it came ("" from an API or the browser): read at a job's turn for a word that the job has closed
-    # (Desk.still_posted). Never saved
-    page: str = field(default="", repr=False, compare=False)
+    # how it was read, for telling at its job's turn what is new on its page (Desk.still_posted): "api" (a system's own
+    # API gave it), or its page's "landed" (its address after any redirect: a closed job's often sends to the careers
+    # home; not from the browser), "apply" (its own Apply link) and "others" (_apply_links)
+    seen: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
-        del out["full_text"], out["landed"], out["page"]
+        del out["full_text"]
         return out
 
     @property
@@ -119,14 +117,6 @@ def html_to_text(raw: str, limit: int | None = MAX_DESCRIPTION) -> str:
     text = re.sub(r"(^|\n)- *\n+(?!- )", r"\1- ", text)  # "<li>\n  Bachelor's..." keeps its bullet
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()[:limit]
-
-
-def shown_text(raw: str) -> str:
-    """A page's whole text, less what it says it keeps hidden (a message only its script would show)."""
-    soup = BeautifulSoup(raw, "html.parser")
-    for tag in soup.select('[hidden], template, [style*="display:none" i], [style*="display: none" i]'):
-        tag.decompose()
-    return html_to_text(str(soup), limit=None)
 
 
 def _first(v: Any) -> Any:
@@ -423,11 +413,13 @@ _OTHER_JOBS = re.compile(r"\b(?:similar|related|recommended|other|more|featured|
                          r"roles|careers|opportunities)\b|\byou (?:may|might) (?:also )?(?:like|be interested)", re.I)
 
 
-def _find_apply_link(soup: BeautifulSoup, base_url: str) -> str:
+def _apply_links(soup: BeautifulSoup, base_url: str) -> tuple[str, bool]:
+    """A posting's own Apply link: the page's first, "" where none stands before a heading over other jobs. And, where
+    there is none, whether one stands after such a heading, another job's."""
+    others = False
     for a in soup.find_all(["a", "h1", "h2", "h3", "h4", "h5", "h6"]):
         if a.name != "a":
-            if _OTHER_JOBS.search(" ".join(a.get_text(" ").split())):
-                return ""
+            others = others or bool(_OTHER_JOBS.search(" ".join(a.get_text(" ").split())))
             continue
         if not a.has_attr("href"):
             continue
@@ -436,8 +428,8 @@ def _find_apply_link(soup: BeautifulSoup, base_url: str) -> str:
         href = str(a["href"])
         if (re.search(r"\bapply\b", text + " " + label) and not href.startswith(("#", "javascript:", "mailto:"))
                 and not _LIST_LINK.search(text) and not _LIST_LINK.search(label)):
-            return "" if _PAGE_BOUND_APPLY.search(href) else urljoin(base_url, href)
-    return ""
+            return ("", True) if others else (urljoin(base_url, href), False)
+    return "", False
 
 
 # A posting's date written out: "Oct 2, 2026", "October 2, 2026" (a search's own "July  9, 2026" too: a space in a
@@ -533,7 +525,9 @@ def parse_html(raw_html: str, url: str) -> Posting:
         if site and site.get("content"):
             p.company = str(site["content"])
         p.warnings.append("No structured JobPosting data; title/company may need correcting.")
-    p.apply_url = p.apply_url or _find_apply_link(soup, url)
+    own, others = _apply_links(soup, url)
+    p.seen = {"apply": own, "others": others}
+    p.apply_url = p.apply_url or ("" if _PAGE_BOUND_APPLY.search(own) else own)
     p.posted_at = p.posted_at or microdata_date(soup)
     # the page's description too, for the pay: a Workday page read in the browser holds its posting there (its text
     # is drawn by script: Onto's "Base Salary Range", Intel's "Annual Salary Range")
@@ -553,33 +547,65 @@ def parse_html(raw_html: str, url: str) -> Posting:
 def sent_elsewhere(posting: Posting) -> bool:
     """Whether a posting's address sent the reader to another place: another host, or a path that isn't its own or one
     under it ("/jobs/1" gives "/jobs/1/field-engineer"), or one without what its query named. False where it isn't
-    known (Posting.landed)."""
-    if not posting.landed:
+    known (Posting.seen). Its writing alone ("Field Engineer" and "Field%20Engineer") is no other place."""
+    if not posting.seen.get("landed"):
         return False
     try:
-        asked, landed = urlsplit(posting.url), urlsplit(posting.landed)
+        asked, landed = urlsplit(posting.url), urlsplit(posting.seen["landed"])
         hosts = {str(u.hostname or "").removeprefix("www.") for u in (asked, landed)}
     except ValueError:
         return True
-    own, now = (u.path.rstrip("/").casefold() for u in (asked, landed))
+    own, now = (unquote(u.path).rstrip("/").casefold() for u in (asked, landed))
     return (len(hosts) > 1 or now != own and not (own and now.startswith(own + "/"))
             or not set(parse_qsl(asked.query)) <= set(parse_qsl(landed.query)))
 
 
+# What an address's query says of where the reader came from, or of the language, never of the job
+_NOT_THE_JOB = re.compile(r"utm_|(?:lang|locale|source|src|ref)$", re.I)
+
+
+def _ids(address: str) -> set[str]:
+    """The job's numbers in a part of an address: each run of letters and digits with a digit in it ("790298" of
+    "/job/790298-field-engineer", "R123", "85001")."""
+    return set(re.findall(r"[^\W_]*\d[^\W_]*", unquote(address).casefold()))
+
+
 def moved(posting: Posting) -> bool:
-    """Whether a posting's address sent the reader to another page that no longer names what its own address does (the
-    last part of its path, and its query's values): "/jobs/1" to "/jobs/999", or to the careers home; never to
-    "/en-us/jobs/1"."""
+    """Whether a posting's address sent the reader to another page that no longer names what its own address does: the
+    numbers in it, wherever they stand (iCIMS' end "/job", all of them), or, where it has none, the last part of its
+    path and its query's values. "/jobs/1/job" to "/jobs/999/job", or to the careers home; never to "/en-us/jobs/1" or
+    "/jobs/1-field-engineer". A number of its path counts only in the path sent to, where that has one of its own
+    ("/jobs/999?from=1" is another job)."""
     if not sent_elsewhere(posting):
         return False
     try:
-        asked, landed = urlsplit(posting.url), urlsplit(posting.landed)
-        names = {v.casefold() for v in [asked.path.rstrip("/").rsplit("/", 1)[-1],
-                                        *(v for _, v in parse_qsl(asked.query))] if v}
-        return not names or not names <= {v.casefold() for v in [*landed.path.split("/"),
-                                                                 *(v for _, v in parse_qsl(landed.query))]}
+        asked, landed = urlsplit(posting.url), urlsplit(posting.seen["landed"])
+        query = [v for k, v in parse_qsl(asked.query) if not _NOT_THE_JOB.match(k)]
+        now = [v for _, v in parse_qsl(landed.query)]
+        path, value = _ids(asked.path), _ids(" ".join(query))
+        if path or value:
+            there = _ids(landed.path)
+            return not (path <= (there or _ids(" ".join(now))) and value <= there | _ids(" ".join(now)))
+        names = {v.casefold() for v in [unquote(asked.path).rstrip("/").rsplit("/", 1)[-1], *query] if v}
+        return not names or not names <= {v.casefold() for v in [*unquote(landed.path).split("/"), *now]}
     except ValueError:
         return True
+
+
+def own_apply(posting: Posting, was: dict[str, Any]) -> bool | None:
+    """Whether a page read again still has its own posting's Apply link: the one it had (`was`, its Posting.seen of
+    before), or one that names the posting's number (Phenom's changes at every load, and has it inside a longer one:
+    "jobSeqNo=PABRGLOBALJR0049145EXTERNALENGLOBAL"). False where the only Apply on it is another job's: under a heading
+    over other jobs, where none stood before, or another link in its own's place. None where the page doesn't tell (its
+    Apply is a button its script draws)."""
+    link, had = posting.seen.get("apply") or "", was.get("apply")
+    if not link:
+        return False if posting.seen.get("others") and not was.get("others") else None
+    said, address = (unquote(re.sub(r"^\w+://[^/]*", "", u)).casefold() for u in (link, posting.url))
+    own = _ids(address)
+    if link == had or own and all(i in _ids(said) or len(i) > 4 and i in said for i in own):
+        return True
+    return None if had is None else False
 
 
 def titled(posting: Posting, title: str) -> bool:
@@ -858,9 +884,11 @@ async def _fetch_with(client: httpx.AsyncClient, url: str) -> Posting:
         if ats == "linkedin" and ("authwall" in final_url or "/login" in final_url):
             raise FetchError("LinkedIn requires sign-in for this posting")
         posting = parse_html(r.text, url)
-        posting.landed, posting.page = final_url, r.text
+        posting.seen["landed"] = final_url
         if api_error:
             posting.warnings.append(f"ATS API lookup failed ({api_error}); parsed the page instead.")
+    else:
+        posting.seen = {"api": True}
     return finalize(posting)
 
 

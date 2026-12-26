@@ -6568,17 +6568,54 @@ OTHER_CO = {"name": "Other Co", "search": {"workday": "https://other.wd5.myworkd
 def test_one_of_an_employers_two_sites_refusing_is_said_and_every_other_opening_comes(wall, unpaced, bad, status,
                                                                                      query, untried):
     """With a title left to ask it raised an IndexError, and Find jobs returned no employer's openings; with none left
-    the refusal wasn't said, so the refusing site's openings from before went."""
+    the refusal wasn't said, so the refusing site's openings from before went. And the site that answered was then never
+    asked the titles after the first."""
     asked: list = []
-    out = run_kept(two_sites(asked, bad, status), companies=(TWO_SITES, OTHER_CO), query=query)
+    refused: list[str] = []
+    out = run_kept(two_sites(asked, bad, status), companies=(TWO_SITES, OTHER_CO), query=query,
+                   on_refused=refused.append)
     good = "Entry" if bad == "Exp" else "Exp"
     titles = {r["title"] for r in out["results"]}
     assert "Alpha Wrangler Other" in titles
     # (a 429 rests the data centre they share: the second site isn't asked)
     assert (f"Alpha Wrangler {good}" in titles) is not (bad == "Exp" and status == 429)
     assert set(out["errors"]) == {"Two Co"} and f"HTTP {status}" in out["errors"]["Two Co"]
-    assert ("weren't tried" in out["errors"]["Two Co"]) is bool(untried)
-    assert not [r for r in out["results"] if r["company"] == "Two Co" and "Beta" in r["title"]]
+    ends = status == 429  # (their data centre asked to be left: no other title of either)
+    assert ("weren't tried" in out["errors"]["Two Co"]) is (ends and bool(untried))
+    assert (f"Beta Wrangler {good}" in titles) is (bool(untried) and not ends)
+    assert (ends or asked.count(bad) == 1) and refused == ["Two Co"]  # (the site that refused is asked once)
+
+
+def test_both_of_an_employers_sites_refusing_ends_its_search(wall, unpaced):
+    asked: list = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(str(request.url))
+        return httpx.Response(403)
+    out = run_kept(answer, companies=(TWO_SITES,), query="Alpha Wrangler | Beta Wrangler | Gamma Wrangler")
+    assert len(asked) == 2 and "its other 2 searches weren't tried" in out["errors"]["Two Co"]
+
+
+@pytest.mark.parametrize("empty_at", [1, 2])
+@pytest.mark.parametrize("answer_of", ["nothing found", "nothing said"])
+def test_one_empty_answer_of_a_workday_site_never_hides_its_openings_after_that_search(wall, unpaced, empty_at,
+                                                                                       answer_of):
+    """The lookup's one empty answer was kept a week as "this site has no filter for the place": every search after it
+    read each title's first openings across the country, and the state's past those were left out, with nothing said."""
+    asked: list = []
+    titles = {"Alpha Wrangler": 6, "Beta Wrangler": 6, "Gamma Wrangler": 6}
+    inner, sent = workday_titles([], titles, others=90), []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append(1)
+        if len(sent) == empty_at:
+            return httpx.Response(200, json={"total": 0, "jobPostings": []} if answer_of == "nothing found" else {})
+        return inner(request)
+    found = []
+    for _ in range(2):
+        found.append(len(workday_search(asked, answer, list(titles))))
+        wall.now += 13 * 3600
+    assert found[1] == 18, found
 
 
 def test_a_talemetry_sites_bot_check_after_a_page_is_said_and_every_other_opening_comes(wall, unpaced):
@@ -6598,8 +6635,9 @@ def test_a_talemetry_sites_bot_check_after_a_page_is_said_and_every_other_openin
 
 
 @pytest.mark.parametrize("company", ["ordinary", "hourly"])
-def test_a_workday_site_that_refuses_a_postings_place_is_asked_no_more(wall, unpaced, company):
-    """Each "3 Locations" posting's call was refused, and the next one, and the next title, asked all the same."""
+def test_a_workday_site_that_refuses_a_postings_place_is_asked_for_no_other(wall, unpaced, company):
+    """Each "3 Locations" posting's call was refused, and the next one asked all the same. Its lists haven't refused:
+    one closed posting's 403 ended every other title of its employer."""
     asked: list = []
     inner = workday_of([], total=60, where="3 Locations", titles=("Alpha Wrangler",))
 
@@ -6609,11 +6647,34 @@ def test_a_workday_site_that_refuses_a_postings_place_is_asked_no_more(wall, unp
     who = ORDINARY_WD if company == "ordinary" else HOURLY_WD
     refused: list[str] = []
     out = run_kept(answer, companies=(who,), on_refused=refused.append)
-    assert asked.count("GET") <= 4 and "POST" not in asked[asked.index("GET"):]  # (4: those sent together)
+    assert asked.count("GET") <= 4  # (those sent together)
     assert out["results"] and refused == [who["name"]] and "HTTP 403" in out["errors"][who["name"]]
     if company == "hourly":  # (its whole list was in hand: kept its few hours, so it isn't asked again any sooner)
         asked.clear()
         assert run_kept(answer, companies=(who,))["results"] and asked == []
+
+
+@pytest.mark.parametrize("status, found", [(401, 18), (403, 18), (429, 6)])
+def test_one_postings_refusal_ends_its_own_calls_never_the_other_titles(wall, unpaced, status, found):
+    asked: list = []
+    titles = {"Alpha Wrangler": 6, "Beta Wrangler": 6, "Gamma Wrangler": 6}
+    inner = workday_titles(asked, titles, others=90)
+    shut: list = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            shut.append(1)
+            return httpx.Response(status, headers={"Retry-After": "3600"} if status == 429 else {})
+        out = inner(request)
+        if json.loads(request.content)["appliedFacets"]:
+            out = httpx.Response(200, json={**out.json(), "jobPostings": [
+                {**p, "locationsText": "3 Locations"} if p["title"].endswith(" 0") else p
+                for p in out.json()["jobPostings"]]})
+        return out
+    refused: list[str] = []
+    out = run_kept(answer, companies=(ORDINARY_WD,), query=" | ".join(titles), on_refused=refused.append)
+    assert len(out["results"]) == found and len(shut) == 1 and refused == ["Plain Co"]
+    assert f"HTTP {status}" in out["errors"]["Plain Co"]
 
 
 def test_a_titles_own_answer_that_lists_no_place_in_the_area_has_no_places_read(wall, unpaced):
