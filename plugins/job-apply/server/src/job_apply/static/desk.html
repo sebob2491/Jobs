@@ -2040,6 +2040,7 @@ const STOP_WORDS = {questions: ["question card", "question cards"], sign_in: ["s
   tailor: ["tailored resume", "tailored resumes"], restarted: ["restart", "restarts"], failed: ["failure", "failures"],
   cover_letter: ["first cover letter to check", "first cover letters to check"],
   maybe_duplicate: ["job that may be one already begun", "jobs that may be ones already begun"],
+  posting_changed: ["posting that has changed", "postings that have changed"],
   other: ["other stop", "other stops"]};
 const stopWords = (kind, n) => (STOP_WORDS[kind] || [String(kind).replace(/_/g, " "), String(kind).replace(/_/g, " ")])[n === 1 ? 0 : 1];
 const ENDED_WORDS = {ready: "at its review page", submitted: "sent by the desk", failed: "failed", skipped: "skipped",
@@ -2170,7 +2171,7 @@ const stopMark = (r) => r.status !== "needs_you" ? "" : r.need === "bot_check" ?
 const NEED_PILL = {
   questions: "Questions", sign_in: "Sign in", email_code: "Emailed code", stuck: "Stuck", submit_failed: "Stuck",
   your_submit: "Your Submit", check_submit: "Check if it went in", tailor: "Waiting for a resume", restarted: "Restarted",
-  maybe_duplicate: "Already begun?", cover_letter: "Cover letter to check",
+  maybe_duplicate: "Already begun?", cover_letter: "Cover letter to check", posting_changed: "Posting changed",
 };
 const needPill = (r) => stopMark(r) ? [stopMark(r), "warn"]
   : [NEED_PILL[r.need] || "Waiting for you", STUCK_NEEDS.has(r.need) ? "bad" : "warn"];
@@ -2765,6 +2766,26 @@ function renderTabs(counts) {
   document.querySelectorAll("[data-filter]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.filter === filter)));
 }
 
+// While a search runs, openings come in employer by employer: a row that is ticked, holds the focus or is opened, and
+// every row above it, stays where it was (new ones go below), so none moves under the person. The full order comes back
+// when the search ends.
+// A new sort, filter, tab or search word is the person's own order to see: nothing is held to the one before it.
+let shownOrder = [], shownBy = "";
+function steady(rows) {
+  const by = JSON.stringify([filter, sortBy, stopFilter, query, state.settings]);
+  if (by !== shownBy) [shownOrder, shownBy] = [[], by];
+  if (state.search.status !== "running") return rows;
+  const at = document.activeElement?.closest?.("#rows li.row")?.querySelector("[data-pick]")?.dataset.pick;
+  const held = (url) => selected.has(url) || partsOpen.has(url) || url === at;
+  const byUrl = new Map(rows.map((r) => [r.url, r]));
+  let last = -1;
+  shownOrder.forEach((url, i) => { if (byUrl.has(url) && held(url)) last = i; });
+  if (last < 0) return rows;
+  const head = shownOrder.slice(0, last + 1).map((url) => byUrl.get(url)).filter(Boolean);
+  const inHead = new Set(head.map((r) => r.url));
+  return head.concat(rows.filter((r) => !inHead.has(r.url)));
+}
+
 function renderRows() {
   if (!state) return;
   renderFilterLabels();
@@ -2783,7 +2804,8 @@ function renderRows() {
   renderTabs({recommended: recommended.filter(shown).filter((r) => !r.indeed).length, all: everyOne.filter(shown).length, unwanted: unwanted.length});
   const listed = filter === "unwanted" ? unwanted : filter === "all" ? everyOne : recommended;
   renderStops((filter === "unwanted" ? recommended : listed).filter(shown));
-  const rows = filter === "unwanted" ? unwanted : sorted(listed.filter(shown).filter(inStop));
+  const rows = filter === "unwanted" ? unwanted : steady(sorted(listed.filter(shown).filter(inStop)));
+  shownOrder = rows.map((r) => r.url);
   renderSwitchHint(rows);
   const entries = rows.map((r) => {
     const fit = r.fit || {score: 0, reasons: [], concerns: []};
@@ -2791,6 +2813,7 @@ function renderRows() {
     const unwanted = r.not_interested;
     // the Job cell's third line: only the chips that warn (the green reasons come up with the score's parts)
     const chips = [
+      ...(r.as_of ? [`<span class="chip" title="Its career site didn't answer in the last search, so this opening is from then. It's read again before the desk fills it in.">as of ${esc(new Date(r.as_of * 1000).toLocaleDateString(undefined, {month: "short", day: "numeric"}))}</span>`] : []),
       ...(unwanted ? [`<span class="chip stop">Not interested${NI_WORDS[unwanted.reason] ? `: ${esc(NI_WORDS[unwanted.reason])}` : ""}</span>`] : []),
       ...fit.concerns.map((x) => `<span class="chip ${fit.blocked || fit.avoided ? "stop" : "minus"}">${esc(x)}</span>`),
       // a clearance read from the posting's words, not said surely: shown, never hidden by No clearance needed
@@ -3181,6 +3204,7 @@ function cardActs(r, form) {
   if (r.need === "tailor") return {main: "usual_resume", next: "", more: tail("skip")};
   if (r.need === "cover_letter") return {main: "letter_ok", next: "letters_off", more: tail("skip")};
   if (r.need === "maybe_duplicate") return {main: "apply_anyway", next: "skip", more: tail()};
+  if (r.need === "posting_changed") return {main: "resume", next: "skip", more: tail("open_posting")};
   // (its tab came to say the application went in after what the person did there: their press marks it applied; its
   // words name Carry on for if it didn't, so Carry on is its next)
   if (r.looks_sent) return {main: "looks_sent", next: "resume", more: tail("show", "skip")};
@@ -3450,7 +3474,7 @@ const waitingOnYou = () => { const l = homeLists(); return countedNeeds(l.needs)
 // draw) and never holds a running clock (tickClocks writes the wait into its data-since)
 const ROW_ICON = {questions: ["i-ask", "indigo"], sign_in: ["i-key", "amber"], email_code: ["i-mail", "amber"],
   bot_check: ["i-shield", "gray"], tailor: ["i-file", "gray"], cover_letter: ["i-pen", "indigo"],
-  maybe_duplicate: ["i-alert", "amber"]};
+  maybe_duplicate: ["i-alert", "amber"], posting_changed: ["i-alert", "amber"]};
 function taskCard(r, list) {
   const [said, cls] = runPill(r);
   // (its emailed code or link, asked of Claude in the chat: read through the Gmail connector, typed in by the desk)
@@ -3483,7 +3507,7 @@ function taskCard(r, list) {
   else if (["sign_in", "email_code", "bot_check"].includes(r.need)) [icon, tint, act] = [...ROW_ICON[r.need], "show"];
   else if (r.need === "tailor") [icon, tint, act] = [...ROW_ICON.tailor, "usual_resume"];
   else if (r.need === "cover_letter") [icon, tint, open] = [...ROW_ICON.cover_letter, "Read it"];
-  else if (r.need === "maybe_duplicate") [icon, tint, open] = [...ROW_ICON.maybe_duplicate, "Decide"];
+  else if (r.need === "maybe_duplicate" || r.need === "posting_changed") [icon, tint, open] = [...ROW_ICON[r.need], "Decide"];
   // (a try called off as its tab says it went in: I submitted it myself, its card's first button)
   else if (r.looks_sent) [icon, tint, act] = ["i-alert", "red", "looks_sent"];
   else if (r.seen_sent) [icon, tint, act] = ["i-alert", "red", "applied_first"];
@@ -4461,8 +4485,12 @@ function renderHeader() {
   const fresh = (state.listings || []).filter((r) => isNew(r) && (r.added || (r.fit && r.fit.recommended))).length;
   $("searched").textContent = sr.status === "running"
     ? (sr.auto ? "Searching by itself (the openings were over 12 hours old), started " : "Searching, started ") + ago(sr.started)
+      + (sr.of ? ` · ${sr.looked} of ${sr.of} employers looked at` : "")
     : [sr.stopped && sr.stopped > (sr.at || 0) ? "Search stopped" : "",
-       sr.at ? "Searched " + ago(sr.at) + (fresh ? ` · ${fresh} new` : "") : ""].filter(Boolean).join(" · ");
+       sr.at ? "Searched " + ago(sr.at) + (fresh ? ` · ${fresh} new` : "") : "",
+       // (some employers are asked for the miles set then: a longer distance needs a new search)
+       sr.at && sr.miles && (!s.within_miles || s.within_miles > sr.miles)
+         ? `Press Find jobs to look farther than ${sr.miles} miles` : ""].filter(Boolean).join(" · ");
   const autoSearch = $("auto-search");
   if (document.activeElement !== autoSearch) autoSearch.checked = !!s.auto_search;
   const auto = $("auto");
@@ -5466,13 +5494,16 @@ async function setupRead() {
   setupAutoLists();
   return setupWork.read;
 }
-// (the lists that fit, while the person hasn't ticked their own: a Las Vegas town's hourly work has the Las Vegas list)
+// (the lists that fit, while the person hasn't ticked their own: a Las Vegas town's hourly work has the chains and the
+// Las Vegas list, never a list of Phoenix alone)
 function setupAutoLists() {
   const w = setupWork;
   if (!w.first || w.listsTouched || !w.path) return;
   const r = w.read && w.read.ok ? w.read : null;
   const vegas = ((state.area || {}).choices || []).some((c) => c.name === "las-vegas");
-  w.lists = r && r.covered === "Las Vegas" && w.path === "hourly" && vegas ? ["las-vegas"] : setupListsFor(w.path);
+  const areas = (state.area || {}).list_areas || {};
+  w.lists = r && r.covered === "Las Vegas" && w.path === "hourly" && vegas
+    ? [...setupListsFor(w.path).filter((n) => (areas[n] || []).includes("Las Vegas")), "las-vegas"] : setupListsFor(w.path);
 }
 function renderSetup() {
   const f = setupForm;
@@ -5588,13 +5619,11 @@ function setupCoveredOf(r, at) {
   if (!r.covered) return `The built-in lists cover the Phoenix area and Las Vegas, and ${at} isn't near either. `
     + "You can go on: the desk will search the ticked lists, and you can add employers later.";
   const areas = area.list_areas || {};
-  if (r.covered === "Las Vegas" && w.path === "hourly") {
-    const vegas = w.lists.includes("las-vegas");
-    return `${at} is in the Las Vegas area, but the hourly list covers the Phoenix area only for now. `
-      + (vegas ? "The desk ticked the Las Vegas list instead: casinos, hotels and other large Las Vegas employers, with few hourly openings yet."
-        : "The Las Vegas list (casinos, hotels and other large employers, few hourly openings yet) is not ticked.");
+  if (r.covered === "Las Vegas" && w.path === "hourly" && w.lists.includes("las-vegas")
+      && w.lists.some((n) => n !== "las-vegas" && (areas[n] || []).includes(r.covered))) {
+    return `${at} is in the Las Vegas area. The desk ticked the chains that hire by the hour, and the Las Vegas list: casinos, hotels and other large Las Vegas employers.`;
   }
-  if (!w.lists.some((n) => areas[n] === r.covered)) {
+  if (!w.lists.some((n) => (areas[n] || []).includes(r.covered))) {
     return `${at} is in the ${r.covered} area, but none of the lists you ticked is for it. Tick one that is.`;
   }
   return `${at} is in the ${r.covered} area, which the built-in lists cover.`;

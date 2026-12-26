@@ -3,6 +3,7 @@
 import asyncio
 from datetime import date
 
+import httpx
 import pytest
 
 from job_apply.config import Profile
@@ -982,11 +983,13 @@ def test_job_kinds_are_the_ten_shipped():
     assert [k["id"] for k in kinds] == ["store", "grocery", "food", "warehouse", "hotel", "cleaning", "security",
                                         "customer_service", "care", "office"]
     store = kinds[0]
-    assert store["label"] == "Store and cashier" and store["titles"][0] == "Cashier" and len(store["titles"]) == 7
+    assert store["label"] == "Store and cashier" and store["titles"][0] == "Cashier" and len(store["titles"]) == 10
     assert store["also"] == {"Stocker": ["Stocking", "Stock"], "Merchandiser": ["Merchandising"],
                              "Sales Associate": ["Retail Sales"],
                              "Store Associate": ["Merchandise Associate", "Retail Merchandise Associate"],
-                             "Cashier": ["Front End Entry Level", "Front End Team Member", "Guest Advocate"]}
+                             "Cashier": ["Front End Entry Level", "Front End Team Member",
+                                         "Front End Checkout Team Associate", "Guest Advocate"],
+                             "Personal Shopper": ["In-Store Shopper"]}
 
 
 @pytest.mark.parametrize("text, ids", [
@@ -1021,12 +1024,13 @@ def test_chosen_kinds_add_their_titles_after_the_persons_own():
     assert base == ["Field Service Engineer", "Equipment Technician"]
     got = target_titles(tech(preferences={"titles": own, "job_kinds": ["store"]}))
     assert got[:2] == own and got[2:] == ["Sales Associate", "Store Associate", "Stocker", "Team Member",
-                                          "Customer Service Associate", "Merchandiser"]
+                                          "Customer Service Associate", "Merchandiser", "Personal Shopper",
+                                          "Donation Attendant", "Member Specialist"]
     both = target_titles(tech(preferences={"titles": own, "job_kinds": ["warehouse", "store"]}))
     assert both[:2] == own and len({t.casefold() for t in both}) == len(both)
     assert set(both[2:]) == set(got[2:]) | {"Warehouse Associate", "Package Handler", "Picker", "Packer",
                                             "Material Handler", "Loader", "Driver Helper", "Delivery Driver",
-                                            "Warehouse Worker"}
+                                            "Warehouse Worker", "Merchandise Processor"}
 
 
 def test_the_titles_searched_take_one_of_each_chosen_kind_in_turn():
@@ -1040,7 +1044,7 @@ def test_the_titles_searched_take_one_of_each_chosen_kind_in_turn():
     assert titles[:4] == ["Crew Member", "Cashier", "Team Member", "Sales Associate"], titles
     assert alternatives(target_query(prof)) == titles[:4]  # (the query carries them all; a search sends four)
     assert target_query(prof) == " | ".join(titles)
-    assert titles.count("Team Member") == 1 and len({t.casefold() for t in titles}) == len(titles) == 15
+    assert titles.count("Team Member") == 1 and len({t.casefold() for t in titles}) == len(titles) == 23
     assert alternatives(target_query(tech(preferences={"job_kinds": ["store", "food"]}))) == [
         "Cashier", "Crew Member", "Sales Associate", "Team Member"]
     # a person's own titles stay first, and fill the search before any kind's
@@ -1065,7 +1069,7 @@ def test_a_kind_is_read_as_a_person_writes_it(chosen):
 
     assert target_titles(tech(preferences={"job_kinds": chosen})) == [
         "Cashier", "Sales Associate", "Store Associate", "Stocker", "Team Member", "Customer Service Associate",
-        "Merchandiser"]
+        "Merchandiser", "Personal Shopper", "Donation Attendant", "Member Specialist"]
 
 
 @pytest.mark.parametrize("chosen", ["customer service", "Customer Service", ["customer-service"],
@@ -1670,3 +1674,64 @@ def test_a_refusal_on_a_paced_posting_read_is_handled_as_on_any_other(site_clock
     pace_site("paced.example.com")
     for status in (403, 429):
         assert run("paced.example.com", status) == run("other.example.com", status) >= 1
+
+
+def test_a_searchs_postings_are_read_on_one_client(monkeypatch):
+    """A client each read made a new connection (and TLS handshake) for every posting."""
+    from job_apply import postings
+
+    made = []
+
+    class Counted(httpx.AsyncClient):
+        def __init__(self, *a, **kw):
+            made.append(1)
+            kw["transport"] = httpx.MockTransport(lambda r: httpx.Response(
+                200, text="<html><head><title>Field Service Engineer</title></head><body><p>"
+                          + "Maintain equipment at customer sites. " * 20 + "</p></body></html>"))
+            super().__init__(*a, **kw)
+
+    monkeypatch.setattr(postings.httpx, "AsyncClient", Counted)
+
+    async def search(query, location, limit):
+        return {"results": [{"company": f"C{n}", "title": "Field Service Engineer", "location": "Phoenix, AZ",
+                             "url": f"https://jobs.example.com/{n}"} for n in range(4)]}
+    out = asyncio.run(recommend(Profile.load(), search))
+    assert len(out["results"]) == 4 and all("posting" in r for r in out["results"]) and len(made) == 1
+
+
+def test_a_postings_text_is_kept_a_week_and_read_again_after(monkeypatch, job_apply_home):
+    """A second search read every posting again. Never kept for the live check (JOB_APPLY_NEVER_SUBMIT=1)."""
+    from job_apply import postings
+    from job_apply import search as sites
+
+    read: list[str] = []
+
+    class Mocked(httpx.AsyncClient):
+        def __init__(self, *a, **kw):
+            def answer(request):
+                read.append(str(request.url))
+                return httpx.Response(200, text="<html><head><title>Field Service Engineer</title></head><body><p>"
+                                      + "Maintain equipment at customer sites. " * 20 + "</p></body></html>")
+            kw["transport"] = httpx.MockTransport(answer)
+            super().__init__(*a, **kw)
+
+    monkeypatch.setattr(postings.httpx, "AsyncClient", Mocked)
+    wall = [1_700_000_000.0]
+    monkeypatch.setattr(sites, "_today", lambda: wall[0])
+    monkeypatch.delenv("JOB_APPLY_NEVER_SUBMIT", raising=False)
+
+    async def search(query, location, limit):
+        return {"results": [{"company": "C", "title": "Field Service Engineer", "location": "Phoenix, AZ",
+                             "url": "https://jobs.example.com/1"}]}
+
+    def again():
+        read.clear()
+        return asyncio.run(recommend(Profile.load(), search))["results"][0]
+
+    assert "posting_kept" not in again() and len(read) == 1
+    kept = again()
+    assert not read and kept["posting_kept"] and kept["posting"]["description"]
+    wall[0] += 7 * 86400 + 1
+    assert "posting_kept" not in again() and len(read) == 1
+    monkeypatch.setenv("JOB_APPLY_NEVER_SUBMIT", "1")
+    assert "posting_kept" not in again() and len(read) == 1

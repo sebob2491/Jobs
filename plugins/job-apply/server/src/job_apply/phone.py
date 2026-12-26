@@ -60,6 +60,7 @@ KINDS = {
     "check_submit": ("a Submit to check", "Submits to check"),
     "cover_letter": ("a first cover letter to check", "first cover letters to check"),
     "maybe_duplicate": ("a job that may be one already begun", "jobs that may be ones already begun"),
+    "posting_changed": ("a posting that has changed", "postings that have changed"),
     "restarted": ("a job begun before a restart", "jobs begun before a restart"),
 }
 OTHER_KIND = ("a stop", "stops")

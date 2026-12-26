@@ -255,6 +255,7 @@ CODE_WHY: dict[str, tuple[str, str]] = {
     "assessment": ("An assessment to take", "Take it, then press Carry on"),
     "screening": ("A tax credit screening", "Fill it in, then press Carry on"),
     "maybe_duplicate": ("May be a job applied to already", "Apply anyway, or Skip"),
+    "posting_changed": ("The posting asks more than when it was picked", "Carry on, or Skip"),
     "tailor": ("Waiting for a tailored resume", "Claude writes it, or use the usual resume"),
     "cover_letter": ("The first cover letter, to check", "Use it, or turn cover letters off"),
     "account_theirs": ("Account needed (sign-in)", "Sign in or create the account"),

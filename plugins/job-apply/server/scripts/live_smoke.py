@@ -119,7 +119,8 @@ from job_apply.postings import (_ORACLE_HOST, USER_AGENT, FetchError, Posting, c
 from job_apply.search import title_matches  # noqa: E402
 from job_apply.autofill import is_empty_value, polarity  # noqa: E402
 from job_apply.ats import detect_ats, host_of  # noqa: E402
-from job_apply.search import load_companies, sitecore_search  # noqa: E402
+from job_apply import config, places  # noqa: E402
+from job_apply.search import is_hourly, load_companies, oracle_area_count, sitecore_search  # noqa: E402
 
 import live_compare  # noqa: E402  (scripts/live_compare.py: a page's form as the nightly's compare keeps it)
 from live_compare import _cell, slug  # noqa: E402  (a markdown table's cell; an employer's folder in a check's)
@@ -179,7 +180,7 @@ ROLES: dict[str, dict[str, Any]] = {
                       "degrees_earned": [{"level": "high_school"},
                                          {"level": "bachelor", "field": "Information Technology"}]},
     },
-    # Store and warehouse jobs, the Phoenix hourly list's (live_identity.LIST_ROLES): cashier, then stocker, with a high
+    # Store and warehouse jobs, the hourly lists' (live_identity.LIST_ROLES): cashier, then stocker, with a high
     # school diploma and the hourly answers (pay, hours, transportation, the days and times) a store's form asks
     "retail": {
         # (the first four are the most searched, and all a site searched by title is asked; an employer asked once by
@@ -623,6 +624,25 @@ async def employers_postings(name: str, query: str, location: str | None, limit:
             "errors": {k: v for k, v in (found.get("errors") or {}).items() if k == name}}
 
 
+NONE_KEPT_MILES = 25  # the distance an Oracle site with nothing kept is asked to count within
+
+
+async def say_none_kept(company: dict[str, Any], answered: dict[str, Any], rec: dict[str, Any]) -> None:
+    """A `::warning::` line where the employer's own site counts openings in the area and the desk kept none of them:
+    what its search said, or, for an hourly Oracle site with no count, one request by distance."""
+    name = company["name"]
+    said = (answered.get("none_kept") or {}).get(name)
+    cfg = (company.get("search") or {}).get("oracle")
+    if said is None and cfg and is_hourly(company) and not answered.get("errors"):
+        home, _ = places.home(config.Profile.load())
+        if home is not None:
+            with contextlib.suppress(Exception):
+                said = await oracle_area_count(cfg, home, NONE_KEPT_MILES)
+    if said:
+        rec["none_kept"] = said
+        print(f"::warning::{name}: its site counts {said} openings in the area and the desk kept none.", flush=True)
+
+
 async def check_company(company: dict[str, Any], out: Path, fixtures: bool, rec: dict[str, Any]) -> None:
     """Fills in rec as it goes, so whatever was found survives a crash."""
     rec["search_config"] = company.get("search")
@@ -630,6 +650,7 @@ async def check_company(company: dict[str, Any], out: Path, fixtures: bool, rec:
     rec["search_az"] = search_brief(az, company["name"])
     found = az
     if not az["results"]:
+        await say_none_kept(company, az, rec)
         # The tool again, so boards read in the browser (iCIMS, Paycom) get a posting to check too.
         found = await employers_postings(company["name"], QUERY_ANY, None, 3)
         rec["search_any"] = search_brief(found, company["name"])
@@ -1223,8 +1244,9 @@ async def main() -> int:
     ap.add_argument("--shard", default="", help="I/N: only the I-th of N groups (what --parallel runs)")
     ap.add_argument("--lists", default="", help="the plugin's employer lists to check, comma-separated "
                                                 "(default: semiconductor-az; e.g. phoenix-metro,semiconductor-az)")
-    ap.add_argument("--role", choices=sorted(ROLES), default="technician",
-                    help="the kind of job to look for, with a fake applicant to match (default: technician)")
+    ap.add_argument("--role", choices=sorted(ROLES), default=None,
+                    help="the kind of job to look for, with a fake applicant to match (default: technician with "
+                         "--pipeline; in the search check, each employer's own list's, live_identity.LIST_ROLES)")
     ap.add_argument("--profile-shape", choices=live_profile.PROFILE_SHAPES, default="plain",
                     help="with --pipeline: the fake profile as it is (plain), or written as a person might by hand "
                          "(awkward: its job with no end date, two coursework entries at one school with no degree, a "
@@ -1235,7 +1257,7 @@ async def main() -> int:
     ap.add_argument("--everywhere", action="store_true",
                     help="with --test-identity: at every employer with a search on the lists in "
                          "live_identity.LIST_ROLES, each with its list's role (semiconductor-az: technician jobs, "
-                         "phoenix-metro: HR, las-vegas: IT, phoenix-hourly: store jobs), not only "
+                         "phoenix-metro: HR, las-vegas: IT, hourly lists: store jobs), not only "
                          "test_identity_employers.yaml's (the owner's call, Oct 11); the ones with no "
                          "search are said on LIVE_SKIPPED lines")
     ap.add_argument("--machine", default="",
@@ -1316,7 +1338,7 @@ async def main() -> int:
     SHAPE = args.profile_shape
     if SHAPE != "plain" and not args.shard:
         print(f"Profile shape: {SHAPE} (live_profile.{SHAPE}).", flush=True)
-    use_role(args.role)
+    use_role(args.role or "technician")
     if args.lists and not TEST_IDENTITY:  # as a person's own companies.yaml names them, in this run's own home
         (_HOME / "companies.yaml").write_text(yaml.safe_dump({"lists": [n.strip() for n in args.lists.split(",")
                                                                         if n.strip()]}), encoding="utf-8")
@@ -1336,8 +1358,10 @@ async def main() -> int:
             m, machines = (int(x) for x in (args.machine or "0/1").split("/"))
             mine = set(live_identity.arrange(EMPLOYERS, n * machines)[m + i * machines])
             companies = [c for c in companies if c["name"] in mine]
-        else:
+        elif args.pipeline:
             companies = companies[i::n]
+        else:  # (the search check: a Workday data centre's employers in one process)
+            companies = live_identity.data_centre_groups(companies, n)[i]
     elif TEST_IDENTITY and args.machine:  # one group on this machine
         m, machines = (int(x) for x in args.machine.split("/"))
         mine = set(live_identity.arrange(EMPLOYERS, machines)[m])
@@ -1349,8 +1373,11 @@ async def main() -> int:
                 os.environ[f"JOB_APPLY_SECRET_{name.upper()}"] = f"Throwaway-{secrets.token_urlsafe(12)}-1!"
         return await pipeline_main(companies, args.out, args.fixtures)
 
+    roles = {} if args.role else live_identity.search_roles()  # (each employer asked for its own list's jobs)
     records = []
     for company in companies:
+        if (role := roles.get(company["name"])) and role != ROLE:
+            use_role(role)
         started = time.time()
         rec: dict[str, Any] = {"company": company["name"]}
         try:
@@ -2867,7 +2894,7 @@ async def parallel_main(args: argparse.Namespace) -> int:
               *(["--tailored-resume"] if args.tailored_resume else []),
               *(["--machine", args.machine] if args.machine else []),
               *(["--save-postings", str(args.save_postings)] if args.save_postings else []),
-              *(["--lists", args.lists] if args.lists else []), "--role", args.role,
+              *(["--lists", args.lists] if args.lists else []), *(["--role", args.role] if args.role else []),
               "--profile-shape", args.profile_shape]
     children = [await asyncio.create_subprocess_exec(
         sys.executable, __file__, *passed, "--shard", f"{i}/{n}", "--out", str(args.out / f"shard-{i}"),

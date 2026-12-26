@@ -54,7 +54,7 @@ def test_every_lists_role_is_a_role_and_finance_stays_paused():
     for role in li.LIST_ROLES.values():
         assert f'    "{role}": {{' in text, role
     assert "finance" not in li.LIST_ROLES.values() and li.LIST_ROLES["las-vegas"] == "it"
-    assert li.LIST_ROLES["phoenix-hourly"] == "retail"
+    assert li.LIST_ROLES["hourly-chains"] == "retail"
 
 
 def test_the_it_role_is_a_coherent_las_vegas_help_desk_and_sysadmin_applicant():
@@ -110,7 +110,7 @@ def test_the_retail_role_is_a_coherent_hourly_store_applicant_with_the_hourly_an
     from job_apply.autofill import resolve_field
     from job_apply.config import Profile
     got = _roles()
-    assert "retail" in got["roles"] and li.LIST_ROLES["phoenix-hourly"] == "retail"
+    assert "retail" in got["roles"] and li.LIST_ROLES["hourly-chains"] == "retail"
     role = got["retail/plain"]
     assert role["state"] == "AZ"
     for word in ("cashier", "stocker", "sales associate", "warehouse associate"):

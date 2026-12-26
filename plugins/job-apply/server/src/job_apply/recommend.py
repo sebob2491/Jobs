@@ -11,20 +11,30 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
+import copy
+import functools
+import hashlib
+import heapq
+import itertools
+import json
 import math
 import re
+import time
 from dataclasses import asdict, dataclass, field
 from datetime import date
-from typing import Any, Awaitable, Callable
+from pathlib import Path
+from typing import Any, AsyncIterator, Awaitable, Callable, Collection
 
-from . import pay, workplace
+from . import config, pay, workplace
+from . import search as sites
 from .ats import host_of
 from .autofill import _PARTIAL_STUDY, _availability_grid, degree_key, entry_dates, norm, school_under_way
 from .config import Profile, kind_titles, listed
 from .outcomes import DIMENSIONS, TEST_HITS, TEST_MIN, Learned, Tally
-from .postings import QUESTIONS_HEADING, Posting, fetch_posting
-from .search import (DEFAULT_TITLES, US_STATES, avoided_title, centre_turn, location_matches, location_terms, pace,
-                     rest_workday, resting_long, target_hit, title_words)
+from .postings import QUESTIONS_HEADING, Posting, fetch_posting, reading_client, sent_elsewhere, titled
+from .search import (DEFAULT_TITLES, US_STATES, Watch, avoided_title, centre_place, location_matches,
+                     location_terms, pace, rest_workday, resting_long, shared_host, target_hit, title_words, watched)
 
 RECOMMEND_AT = 60  # scores from here up are preselected in the Job Desk
 
@@ -1217,14 +1227,18 @@ Fetch = Callable[[str], Awaitable[Posting]]
 
 
 async def _read(item: dict[str, Any], ways: list[tuple[Fetch, str]],
-                slot: asyncio.Semaphore | None = None) -> Posting | None:
+                slot: contextlib.AbstractAsyncContextManager[Any] | None = None,
+                asked: list[str] | None = None, gave: list[str] | None = None) -> Posting | None:
     """A listing's posting by the first of `ways` (a reader and an address) that reads one with
     its text; a page that answers with a menu and no posting (one that builds itself with
     script) only when none does. Read from another address, it's still applied for where the
-    listing links (a Jibe site's page describes an iCIMS posting). `slot`: the reads at once (recommend's six).
+    listing links (a Jibe site's page describes an iCIMS posting). `slot`: the reads at once (recommend's six), taken
+    for each address tried. `asked`: each address a request went to is added (none where its data centre was resting,
+    so it can be tried later). `gave`: the address that gave a posting with its text is added.
     A posting on a site a search paced (search.pace) is read in that site's turn, a quick burst drawing a security
     check, and takes no slot: its turn is its limit, and waiting it must not hold up the other sites' reads. One on
-    a Workday data centre that has answered 429 waits for that data centre's turn too, and keeps its slot."""
+    a Workday data centre that has answered 429 waits for that data centre's turn too (centre_place), and keeps its
+    slot."""
     short = None
     for reader, url in ways:
         with contextlib.suppress(Exception):
@@ -1232,20 +1246,53 @@ async def _read(item: dict[str, Any], ways: list[tuple[Fetch, str]],
                 continue  # (its data centre asked to be left longer than a read waits: not asked)
             in_turn = await pace(url, centre=False)
             async with contextlib.nullcontext() if in_turn or slot is None else slot:
-                if not await centre_turn(url):  # (with its slot in hand, so the read starts when its turn comes)
-                    continue
-                try:
-                    posting = await reader(url)
-                except Exception as e:
-                    if "HTTP 429" in str(e):  # (a Workday data centre's refusal: it rests, for the searches too)
-                        rest_workday(url)
-                    raise
-            if url != item["url"]:
+                async with centre_place(url) as may_go:  # (its slot in hand, so the read starts when its turn comes)
+                    if not may_go:
+                        continue
+                    if asked is not None:
+                        asked.append(url)
+                    try:
+                        posting = await reader(url)
+                    except Exception as e:
+                        if "HTTP 429" in str(e):  # (a Workday data centre's refusal: it rests, for the searches too)
+                            rest_workday(url)
+                        raise
+            if url != item["url"] or sent_elsewhere(posting) and not titled(
+                    posting, str(item.get("title") or "")):  # (a careers home's first Apply is another job's)
                 posting.apply_url = item["url"]
             if _has_text(posting):
+                if gave is not None:
+                    gave.append(url)
                 return posting
             short = short or posting
     return short
+
+
+async def read_again(item: dict[str, Any], reader: Fetch) -> Posting | None:
+    """A listing's posting read once more by its own address, as a search reads one (_read: the site's pace and its
+    Workday data centre's turn). None where nothing was read."""
+    return await _read(item, [(reader, item["url"])])
+
+
+def reread(prof: Profile, row: dict[str, Any], posting: Posting, location: str | None,
+           keep: bool = False) -> tuple[dict[str, Any], str]:
+    """`row`, a listed opening, with its posting as read again just now: scored and held by its new words, as a search
+    would (_listed). And where the words it had would still be preselected and the new ones are not, what they now say
+    ("" otherwise). `keep`: its text is kept for the next search too, in place of the one it had. Where it is applied to
+    stays as it was: never an address the page gives now."""
+    posting.apply_url = str((row.get("posting") or {}).get("apply_url") or "")
+    if keep:
+        _Postings(config.never_submit()).put(row["url"], posting, plain=True)
+    before = with_last_posting(prof, row, row, location)["fit"] if row.get("posting") else {}
+    item = {**row}
+    item.pop("posting_kept", None)
+    _with_posting(item, posting)
+    item["fit"] = score_listing(item, prof, posting.description)
+    now = _listed([item], location)[0]
+    if not before.get("recommended") or now["fit"]["recommended"]:
+        return now, ""
+    new = [c for c in now["fit"]["concerns"] if c not in before["concerns"]]
+    return now, "; ".join(new) or "it fits what you look for less than it did"
 
 
 def _has_text(posting: Posting | dict[str, Any] | None) -> bool:
@@ -1254,63 +1301,288 @@ def _has_text(posting: Posting | dict[str, Any] | None) -> bool:
 
 
 READ_AT_MOST = 150  # postings read per search: every one that would be preselected, up to this
+READS_AT_ONCE = 6
 HARD_READS = 10  # postings read the hard way (the desk's browser, shared with applications) per search
 MIN_POSTING_TEXT = 200  # less than this, and the page held no posting (it builds itself with script)
 
 
-async def recommend(prof: Profile, search: Search, limit_per_company: int = 10, read_postings: int = 30,
-                    fetch: Fetch = fetch_posting, today: date | None = None,
-                    fetch_hard: Fetch | None = None) -> dict[str, Any]:
-    """Search every employer for the profile's target titles and area, score each listing,
-    then read the postings (the top `read_postings`, and every one that would be preselected)
-    to check their requirements: each by its own address, else its page on the employer's own
-    site, else `fetch_hard` (the desk's browser, for postings that turn away plain requests). One that wasn't read, or
-    turns out to be elsewhere, isn't
-    preselected: its requirements (a degree, a clearance) are unchecked."""
-    query, location = target_query(prof), target_location(prof)
-    found = await search(query, location, limit_per_company)
-    items: list[dict[str, Any]] = []
-    for r in found.get("results", []):
-        items.append({**r, "fit": score_listing(r, prof, today=today)})
-    items.sort(key=lambda x: -x["fit"].score)
-    sem = asyncio.Semaphore(6)
+class _Slots:
+    """`n` places at once, each given to the waiter with the lowest priority (a tuple), not the first to come: the
+    posting read next is always the best one found so far."""
 
-    def take(item: dict[str, Any], posting: Posting | None) -> None:
+    def __init__(self, n: int) -> None:
+        self.free = n
+        self.waiting: list[tuple[Any, int, asyncio.Future]] = []
+        self.count = itertools.count()  # (ties keep the order they came in)
+
+    async def take(self, priority: Any) -> None:
+        if self.free and not self.waiting:
+            self.free -= 1
+            return
+        turn: asyncio.Future = asyncio.get_running_loop().create_future()
+        heapq.heappush(self.waiting, (priority, next(self.count), turn))
+        try:
+            await turn
+        except asyncio.CancelledError:
+            if turn.done() and not turn.cancelled():  # (given its place just as it was stopped: passed on)
+                self.give_back()
+            raise
+
+    def give_back(self) -> None:
+        while self.waiting:
+            turn = heapq.heappop(self.waiting)[2]
+            if not turn.done():
+                turn.set_result(None)
+                return
+        self.free += 1
+
+
+class _Place:
+    """A place among _Slots, taken at `priority`: entered once for each request."""
+
+    def __init__(self, slots: _Slots, priority: Any) -> None:
+        self.slots, self.priority = slots, priority
+
+    async def __aenter__(self) -> None:
+        await self.slots.take(self.priority)
+
+    async def __aexit__(self, *exc: object) -> None:
+        self.slots.give_back()
+
+
+def _order(item: dict[str, Any]) -> tuple[Any, ...]:
+    """The order one employer's openings come in, best first, the same however its search answered."""
+    return (-item["fit"].score, item.get("company", ""), not item.get("title_match", True), item.get("title", ""),
+            item.get("url", ""))
+
+
+def _ranked(items: list[dict[str, Any]], home: Any) -> dict[str, tuple[bool, bool, bool]]:
+    """url -> what is read first, before the score: (not one that would be preselected, the same job as a nearer one
+    (same_job.py: those are read last), not its employer's best). Each employer's best comes before any other opening,
+    so it is certain to be read however the other employers answer; the rest go by score."""
+    from . import places
+    from .same_job import group_openings  # (same_job reads this module)
+
+    by_company: dict[str, list[dict[str, Any]]] = {}
+    for item in items:
+        by_company.setdefault(item.get("company", ""), []).append(item)
+    out: dict[str, tuple[bool, bool, bool]] = {}
+    for mine in by_company.values():
+        mine = sorted(mine, key=_order)
+        rows = [{**i, "fit": {"score": i["fit"].score},
+                 "miles": places.away(home, i.get("location")) if home else None} for i in mine]
+        others = {url for url, said in group_openings(rows, {i["url"]: str(i.get("employment_type") or "")
+                                                             for i in mine}).items() if said["place"] > 0}
+        seen: set[tuple[bool, bool]] = set()
+        for item in mine:
+            tier = (not item["fit"].recommended, item["url"] in others)
+            out[item["url"]] = (*tier, tier in seen)
+            seen.add(tier)
+    return out
+
+
+@dataclass
+class Progress:
+    """What a search has found so far (recommend's on_progress): the employers that have answered (name -> its error,
+    "" for none), how many are searched, and `rows()`, their openings as the finished search would list them, those
+    whose postings aren't read yet held."""
+    answered: dict[str, str]
+    total: int
+    rows: Callable[[], list[dict[str, Any]]]
+    query: str = ""
+    location: str | None = None
+    refused: set[str] = field(default_factory=set)  # the employers whose site refused the search
+
+
+POSTINGS_KEPT = 7 * 86400  # seconds a posting's text is kept: a second search reads only the new ones
+POSTINGS_MOST = 2000  # posting texts kept at most; the oldest go
+
+
+class _Postings:
+    """The text of postings read, a week, one file each in the desk's folder (written whole), so the next search asks a
+    site only for those it hasn't read. An unreadable or old file is none; a failure to write is passed over. Never
+    with JOB_APPLY_NEVER_SUBMIT=1 (the live check reads the sites)."""
+
+    def __init__(self, off: bool) -> None:
+        self.off = off
+        self.plain: set[str] = set()  # the addresses a plain read gave the posting of, this search or when it was kept
+
+    def _file(self, url: str) -> Path:
+        return config.postings_kept_path() / (hashlib.sha256(url.encode("utf-8")).hexdigest()[:40] + ".json")
+
+    def get(self, url: str) -> Posting | None:
+        """The posting kept for this address, or None; whether a plain read gave it is added to `plain`."""
+        if self.off:
+            return None
+        try:
+            entry = json.loads(self._file(url).read_text(encoding="utf-8"))
+            if not 0 <= sites._today() - entry["at"] <= POSTINGS_KEPT or entry["url"] != url:
+                return None
+            posting = Posting(**entry["posting"])
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            return None
+        if not _has_text(posting):
+            return None
+        if entry.get("plain") is True:
+            self.plain.add(url)
+        return posting
+
+    def put(self, url: str, posting: Posting, plain: bool = False) -> None:
+        """Keep it. `plain`: a plain read of `url` itself gave it (not the employer's own page, nor the browser)."""
+        if self.off or not _has_text(posting):
+            return
+        with contextlib.suppress(OSError, TypeError, ValueError):
+            config.ensure_home()
+            config.postings_kept_path().mkdir(exist_ok=True)
+            config.write_text_atomic(self._file(url), json.dumps(
+                {"url": url, "at": sites._today(), "plain": plain, "posting": posting.to_dict()}))
+
+    def trim(self) -> None:
+        """Let the old go: those older than POSTINGS_KEPT, then the oldest past POSTINGS_MOST."""
+        if self.off:
+            return
+        with contextlib.suppress(OSError):
+            files = sorted(config.postings_kept_path().glob("*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
+            cut = time.time() - POSTINGS_KEPT
+            for n, file in enumerate(files):
+                if n >= POSTINGS_MOST or file.stat().st_mtime < cut:
+                    file.unlink()
+
+
+class _Reading:
+    """The postings of one search, read while the employers are still being searched: the best found so far first,
+    READS_AT_ONCE at once. One is read early only where it is certain to be read at the end too, whatever the employers
+    still to answer say, so a search asks no more than one read at the end would."""
+
+    def __init__(self, prof: Profile, today: date | None, query: str, location: str | None, fetch: Fetch,
+                 on_progress: Callable[[Progress], None] | None, keep: bool = False) -> None:
+        from . import places
+
+        self.prof, self.today, self.query, self.location = prof, today, query, location
+        self.fetch, self.on_progress = fetch, on_progress
+        self.home = places.home(prof)[0]
+        self.slots = _Slots(READS_AT_ONCE)
+        self.expected: dict[str, set[str]] = {}  # employer -> the shared hosts its search asks
+        self.answered: dict[str, str] = {}
+        self.items: list[dict[str, Any]] = []  # the answered employers' openings, scored
+        self.wanted: set[str] = set()  # the employers with an opening that would be preselected
+        self.refused: set[str] = set()  # (search.Watch.refused: a site that turned the search away isn't asked on)
+        self.early: dict[str, tuple[dict[str, Any], tuple[Any, ...]]] = {}  # url -> (opening, priority), not started
+        self.tasks: dict[str, asyncio.Task] = {}
+        self.posts: dict[str, Posting | None] = {}  # url -> what reading it gave
+        self.kept = _Postings(not keep or config.never_submit())  # (a reader of the caller's own is asked as ever)
+        self.from_keep: set[str] = set()  # (read from the desk's folder: read again before it's applied to)
+        # (the reads run as the search itself would not: never paced or timed as the employer's task that found one)
+        self.context = contextvars.copy_context()
+
+    def expect(self, shared: dict[str, set[str]]) -> None:
+        self.expected = dict(shared)
+        self.said()
+
+    def found(self, name: str, rows: list[dict[str, Any]], error: str) -> None:
+        items = [{**r, "fit": score_listing(r, self.prof, today=self.today)} for r in rows]
+        self.answered[name] = error
+        self.items.extend(items)
+        for item in items:  # (a text read in the last week costs no request: shown at once, never held meanwhile)
+            if item["url"] not in self.posts and (kept := self.kept.get(item["url"])) is not None:
+                self.from_keep.add(item["url"])
+                self.posts[item["url"]] = kept
+            if item["url"] in self.posts:
+                self.take(item, self.posts[item["url"]])
+        ranks = _ranked(items, self.home)
+        for item in items if name not in self.refused else []:
+            rank = ranks[item["url"]]
+            if not any(rank):  # (its employer's best, to be preselected: only that one is certain so far)
+                self.wanted.add(name)
+                if item["url"] not in self.tasks and item["url"] not in self.posts:
+                    self.early[item["url"]] = (item, (*rank, *_order(item)))
+        self.start_certain()
+        self.said()
+
+    def start_certain(self) -> None:
+        """Read now each employer's best opening, where it will be among the READ_AT_MOST read however the employers
+        still to answer turn out: no more employers have, or may have, one than that. Never one on a host an employer
+        still to be searched shares: the reads wait for that host's searches."""
+        pending = [n for n in self.expected if n not in self.answered]
+        if len(self.wanted) + len(pending) > READ_AT_MOST:
+            return
+        busy = {host for n in pending for host in self.expected[n]}
+        for url, (item, priority) in sorted(self.early.items(), key=lambda x: x[1][1]):
+            if shared_host(url) not in busy:
+                del self.early[url]
+                self.tasks[url] = self.context.run(asyncio.get_running_loop().create_task, self.read(item, priority))
+
+    async def read(self, item: dict[str, Any], priority: tuple[Any, ...]) -> None:
+        asked: list[str] = []
+        if (posting := self.kept.get(item["url"])) is not None:  # (no request, so no turn and no slot)
+            self.from_keep.add(item["url"])
+            self.posts[item["url"]] = posting
+            self.take(item, posting)
+            self.said()
+            return
+        ways = [(self.fetch, item["url"]),
+                *([(self.fetch, item["company_url"])] if item.get("company_url") else [])]
+        gave: list[str] = []
+        posting = await _read(item, ways, _Place(self.slots, priority), asked, gave)
+        if gave == [item["url"]]:
+            self.kept.plain.add(item["url"])
+        if posting is not None:
+            self.kept.put(item["url"], posting, gave == [item["url"]])
+        if posting is not None or asked:  # (not asked, its data centre resting: tried again at the end)
+            self.posts[item["url"]] = posting
+            self.take(item, posting)
+            self.said()
+
+    def take(self, item: dict[str, Any], posting: Posting | None) -> None:
         if posting is None:  # an unreadable posting keeps its title-based score
             return
-        item["posting"] = {k: getattr(posting, k) for k in
-                           ("title", "location", "description", "apply_url", "salary", "employment_type",
-                            "posted_at", "external_id", "ats", *pay.FIELDS, *workplace.FIELDS)}
-        if posting.pay_period and not item.get("pay_period"):  # (the opening's pay: shown on the desk, and scored)
-            item.update({k: getattr(posting, k) for k in pay.FIELDS})
-        if workplace.better(vars(posting), item):  # (where it's done, as the posting says it better than the list)
-            item.update({k: getattr(posting, k) for k in workplace.FIELDS})
-        if not str(item.get("posted") or "").strip() and posting.posted_at:
-            item["posted"] = posting.posted_at  # the list didn't say when (EY's, iCIMS portals'); the posting does
-        item["fit"] = score_listing(item, prof, posting.description, today)
+        if item["url"] in self.from_keep:
+            item["posting_kept"] = True
+        if item["url"] in self.kept.plain:
+            item["read_plain"] = True  # (so an address that no longer gives it says it's gone: Desk.still_posted)
+        _with_posting(item, posting)
+        item["fit"] = score_listing(item, self.prof, posting.description, self.today)
 
-    async def read(item: dict[str, Any]) -> None:
-        take(item, await _read(item, [(fetch, item["url"]), *([(fetch, item["company_url"])]
-                                                              if item.get("company_url") else [])], sem))
+    def said(self) -> None:
+        if self.on_progress is not None:
+            items = self.items
+            self.on_progress(Progress(dict(self.answered), len(self.expected),
+                                      lambda: _listed([{**i, "fit": copy.deepcopy(i["fit"])} for i in items],
+                                                      self.location), self.query, self.location, self.refused))
 
-    to_read = list({id(i): i for i in items[:read_postings] + [i for i in items if i["fit"].recommended]}.values())
-    to_read = to_read[:READ_AT_MOST]
-    await asyncio.gather(*(read(i) for i in to_read))
-    if fetch_hard is not None:
-        # the rest the hard way, one at a time, best first, a few: the browser is shared with the
-        # applications, and a portal that turned one away (or is down) isn't asked again
-        failed: set[str] = set()
-        hard = 0
-        for item in sorted((i for i in to_read if not _has_text(i.get("posting"))), key=lambda i: -i["fit"].score):
-            host = host_of(item["url"])
-            if hard >= HARD_READS or host in failed:
-                continue
-            hard += 1
-            posting = await _read(item, [(fetch_hard, item["url"])])
-            if not _has_text(posting):
-                failed.add(host)
-                continue
-            take(item, posting)
+    async def stop(self) -> None:
+        for task in self.tasks.values():
+            task.cancel()
+        if self.tasks:
+            await asyncio.wait(self.tasks.values())
+
+
+def _with_posting(item: dict[str, Any], posting: Posting) -> None:
+    """Put a posting read into its opening, with what it says that the list didn't. Changes `item`."""
+    item["posting"] = {k: getattr(posting, k) for k in
+                       ("title", "location", "description", "apply_url", "salary", "employment_type",
+                        "posted_at", "external_id", "ats", "seen", *pay.FIELDS, *workplace.FIELDS)}
+    if posting.pay_period and not item.get("pay_period"):  # (the opening's pay: shown on the desk, and scored)
+        item.update({k: getattr(posting, k) for k in pay.FIELDS})
+    if workplace.better(vars(posting), item):  # (where it's done, as the posting says it better than the list)
+        item.update({k: getattr(posting, k) for k in workplace.FIELDS})
+    if not str(item.get("posted") or "").strip() and posting.posted_at:
+        item["posted"] = posting.posted_at  # the list didn't say when (EY's, iCIMS portals'); the posting does
+
+
+def with_last_posting(prof: Profile, row: dict[str, Any], last: dict[str, Any],
+                      location: str | None) -> dict[str, Any]:
+    """A listed opening whose posting isn't read yet, shown by the posting it had in the last list (`last`): scored
+    against the profile again, and held as the finished search would hold it (_listed: a posting that says another
+    town, or held too little text)."""
+    item = {**row, "posting": last["posting"], **({"read_plain": True} if last.get("read_plain") else {})}
+    item["fit"] = score_listing(item, prof, str(last["posting"].get("description") or ""))
+    return _listed([item], location)[0]
+
+
+def _listed(items: list[dict[str, Any]], location: str | None) -> list[dict[str, Any]]:
+    """The openings as listed: one whose posting wasn't read, or says it's elsewhere, held; best first; each fit a
+    dict. Changes them."""
     terms = location_terms(location)
     for item in items:
         fit = item["fit"]
@@ -1329,5 +1601,125 @@ async def recommend(prof: Profile, search: Search, limit_per_company: int = 10, 
     items.sort(key=lambda x: (-x["fit"].score, x.get("company", ""), x.get("title", "")))
     for item in items:
         item["fit"] = item["fit"].to_dict()
-    return {"query": query, "location": location, "results": items,
-            "errors": found.get("errors", {}), "browser_only": found.get("browser_only", [])}
+    return items
+
+
+KEEP_DAYS = 7  # the days a failed search's openings stay, from the last search that answered
+
+
+def keep_last(prof: Profile, before: list[dict[str, Any]], rows: list[dict[str, Any]], failed: Collection[str],
+              before_at: float | None, location: str | None, today: date | None = None) -> list[dict[str, Any]]:
+    """The openings of `before` (the last search's, of the same titles and places) to keep beside `rows` (this
+    one's): those of an employer whose search failed, wholly or in part (`failed`, by name), that this one didn't
+    find, each marked "as_of" the time its site last answered (`before_at` where it has none yet), for KEEP_DAYS.
+    Scored again against the profile as it is now; one of a title the person has since set aside is left out."""
+    failed = {name.casefold() for name in failed}
+    found = {r["url"] for r in rows}
+    now = time.time()
+    kept = []
+    for row in before:
+        if str(row.get("company") or "").casefold() not in failed or row["url"] in found:
+            continue
+        said = row.get("as_of") or row.get("seen_at") or before_at
+        as_of = float(said) if isinstance(said, int | float) else now
+        if now - as_of > KEEP_DAYS * 86400:
+            continue
+        item = {**row, "as_of": as_of}
+        text = str((row.get("posting") or {}).get("description") or "")
+        item["fit"] = score_listing(item, prof, text, today)
+        if not item["fit"].avoided:
+            kept.append(item)
+    return _listed(kept, location)
+
+
+async def recommend(prof: Profile, search: Search, limit_per_company: int = 10, read_postings: int = 30,
+                    fetch: Fetch = fetch_posting, today: date | None = None,
+                    fetch_hard: Fetch | None = None, *, on_progress: Callable[[Progress], None] | None = None,
+                    busy: Callable[[], bool] | None = None,
+                    rank: Callable[[str], int] | None = None) -> dict[str, Any]:
+    """Search every employer for the profile's target titles and area, score each listing,
+    then read the postings (the top `read_postings`, and every one that would be preselected)
+    to check their requirements: each by its own address, else its page on the employer's own
+    site, else `fetch_hard` (the desk's browser, for postings that turn away plain requests). None is read, either way,
+    of an employer whose site refused the search (Watch.refused). One that wasn't read, or turns out to be elsewhere,
+    isn't preselected: its requirements (a degree, a clearance) are unchecked.
+    A search that reports its employers as they answer (search.Watch) has their postings read meanwhile, and
+    `on_progress` is told what there is so far; what is returned at the end is the same either way. `busy` and `rank`
+    go to the search (Watch). A posting's text read by `fetch_posting` (or `fetch_hard`) is kept a week (_Postings),
+    so the next search reads only the new ones."""
+    keep = fetch is fetch_posting
+    async with _one_client(fetch) as fetch:
+        query, location = target_query(prof), target_location(prof)
+        reading = _Reading(prof, today, query, location, fetch, on_progress, keep)
+        try:
+            with watched(Watch(reading.expect, reading.found, busy, rank, reading.refused)):
+                found = await search(query, location, limit_per_company)
+            return await _finish(reading, found, query, location, read_postings, fetch_hard)
+        finally:
+            await reading.stop()
+
+
+@contextlib.asynccontextmanager
+async def _one_client(fetch: Fetch) -> AsyncIterator[Fetch]:
+    """The posting reader of one search: `fetch_posting` on one HTTP client for all its reads (not one each, so a
+    site's connection is made once); any other reader as it is."""
+    if fetch is not fetch_posting:
+        yield fetch
+        return
+    async with reading_client() as client:
+        yield functools.partial(fetch_posting, client=client)
+
+
+async def _finish(reading: _Reading, found: dict[str, Any], query: str, location: str | None, read_postings: int,
+                  fetch_hard: Fetch | None) -> dict[str, Any]:
+    """The whole search's answer: its openings scored, the postings not yet read read, and listed."""
+    items: list[dict[str, Any]] = []
+    for r in found.get("results", []):
+        items.append({**r, "fit": score_listing(r, reading.prof, today=reading.today)})
+    items.sort(key=lambda x: -x["fit"].score)
+    reading.items = items  # (what there is so far is now these)
+    # (every employer whose search failed, by name: the errors may say one job system once for several of them, or the
+    # person's own connection: search.Reach)
+    told, errors = dict(reading.answered), found.get("errors", {})
+    unanswered = sorted({n for n, e in told.items() if e} | {n for n in errors if told.get(n) != ""})
+    reading.answered.update({name: "" for name in reading.expected if name not in reading.answered})
+    ranks = _ranked(items, reading.home)
+    readable = [i for i in items if i.get("company") not in reading.refused]
+    wanted = list({id(i): i for i in readable[:read_postings] + [i for i in readable if i["fit"].recommended]}.values())
+    priority = {id(i): (*ranks[i["url"]], *_order(i)) for i in wanted}
+    to_read = sorted(wanted, key=lambda i: priority[id(i)])[:READ_AT_MOST]
+
+    async def read(item: dict[str, Any]) -> None:
+        if (task := reading.tasks.get(item["url"])) is not None:
+            await task
+        if item["url"] in reading.posts:
+            reading.take(item, reading.posts[item["url"]])
+        else:
+            await reading.read(item, priority[id(item)])
+
+    for item in items:  # (those read already, or kept, show at once)
+        if item["url"] in reading.posts:
+            reading.take(item, reading.posts[item["url"]])
+    reading.said()
+    await asyncio.gather(*(read(i) for i in to_read))
+    if fetch_hard is not None:
+        # the rest the hard way, one at a time, best first, a few: the browser is shared with the
+        # applications, and a portal that turned one away (or is down) isn't asked again
+        failed: set[str] = set()
+        hard = 0
+        chosen = {id(i) for i in to_read}
+        unread = [i for i in items if id(i) in chosen and not _has_text(i.get("posting"))]
+        for item in sorted(unread, key=lambda i: -i["fit"].score):
+            host = host_of(item["url"])
+            if hard >= HARD_READS or host in failed:
+                continue
+            hard += 1
+            posting = await _read(item, [(fetch_hard, item["url"])])
+            if posting is None or not _has_text(posting):
+                failed.add(host)
+                continue
+            reading.kept.put(item["url"], posting)
+            reading.take(item, posting)
+    reading.kept.trim()
+    return {"query": query, "location": location, "results": _listed(items, location),
+            "errors": errors, "failed": unanswered, "browser_only": found.get("browser_only", [])}

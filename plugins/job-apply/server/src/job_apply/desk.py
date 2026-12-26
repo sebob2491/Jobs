@@ -26,7 +26,7 @@ import sqlite3
 import time
 import webbrowser
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -48,18 +48,21 @@ from .desk_open import window_address as window_address
 from .review_check import agrees_to
 from .systems import SYSTEMS
 from .pipeline import (_KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, MAIL_WATCH_MAX, OFFERS_GONE, QUEUE_NO_LOCK,
-                       Applier, _may_accept_notices, _may_manage_accounts, _secret,
+                       Applier, _closed_notice, _maintenance_page, _may_accept_notices, _may_manage_accounts, _secret,
                        _test_identity, password_for, placed_key, question_key)
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board
-from .postings import FetchError, Posting, fetch_posting, finalize, parse_html
-from .recommend import (applicant_degree, days_since, not_interested_in, recommend, score_listing, target_titles,
-                        WORKED_BEFORE_CAP, worked_before)
-from .search import (MAX_ALTERNATIVES, alternatives, every_employer, hourly_kept, load_companies,
-                     own_companies_path, search_area, set_search_area)
+from .postings import FetchError, Posting, fetch_posting, finalize, moved, names_a_job, own_apply, parse_html, titled
+from .recommend import (applicant_degree, days_since, keep_last, not_interested_in, read_again, recommend, reread,
+                        score_listing, target_titles, with_last_posting, WORKED_BEFORE_CAP, worked_before)
+from .search import (MAX_ALTERNATIVES, alternatives, every_employer, hourly_kept, load_companies, within_distance,
+                     own_companies_path, search_area,
+                     set_search_area)
 from .tracker import APPLICATION_STATUSES, NotInterested, company_key, damaged, normalize_url, standing
 from .updates import UpdateCheck
 
 PAGE = Path(__file__).resolve().parent / "static" / "desk.html"
+TURN_READ = 10  # the most seconds a job's posting is read again for before its page is opened, its waits included
+SHOW_SECONDS = 1.0  # a running search's openings are merged into the list at most this often
 HISTORY_DAYS_MAX = 366  # the most days This week (/api/history) looks back over
 HISTORY_RECENT_MAX = 200  # and the most of its newest lines it lists
 VISIT_GAP = 30 * 60  # a look at the openings this long (seconds) after the one before begins a new visit
@@ -185,6 +188,13 @@ class _QuietServer(uvicorn.Server):
         yield
 
 
+# "This role has been filled." in so many words, at the end of its sentence: what a role does is said otherwise ("in
+# this role you ensure every order is closed on time", "the role was filled by"). Told at a job's turn alone, on a card
+_ROLE_CLOSED = re.compile(r"\b(?:this|the) role (?:has|is|was)(?: already| now)?(?: been)? (?:filled|closed|expired|"
+                          r"no longer (?:available|open|active))(?=\s*(?:[.!]|\n|$))", re.I)
+START_TRIES = 5  # the ports the desk tries to serve on before it says it can't start
+
+
 async def _serve(server: uvicorn.Server) -> None:
     """uvicorn ends a start that fails (the port taken meanwhile) with sys.exit(1); inside the
     MCP server that would end it too. Here it only ends the desk's own task."""
@@ -238,12 +248,116 @@ def _local_day() -> date:
     return datetime.now().astimezone().date()
 
 
+class _AsTheyCome:
+    """A search's openings merged into the desk's list while it runs: at most once a SHOW_SECONDS, an employer's
+    openings from before staying until its new answer is in. A search whose openings were cleared merges nothing.
+    Each row keeps when its employer answered ("seen_at") and for which titles and places ("seen_for")."""
+
+    def __init__(self, desk: "Desk", searching: int, before: list[dict[str, Any]]) -> None:
+        self.desk, self.searching, self.before = desk, searching, list(before)
+        # (the search they're from)
+        self.said_before = {k: desk.search.get(k) for k in ("query", "location", "at", "miles")}
+        self.miles = desk.within_miles  # (the distance this search asks sites for)
+        self.prof: Any = None  # (the profile the search started with: never read again while it runs)
+        self.answered_at: dict[str, float] = {}  # employer -> when its answer came
+        self.shown_before = {r["url"]: r for r in self.before}
+        self.scored: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}  # address -> a row, and as it's shown
+        self.latest: Any = None  # (recommend.Progress)
+        self.shown = 0.0
+        self.later: asyncio.TimerHandle | None = None
+
+    def said(self, progress: Any) -> None:
+        self.latest = progress
+        for name in progress.answered:
+            self.answered_at.setdefault(name, time.time())
+        if self.later is None:
+            wait = self.shown + SHOW_SECONDS - time.monotonic()
+            if wait <= 0:
+                self.merge()
+            else:
+                self.later = asyncio.get_running_loop().call_later(wait, self.merge)
+
+    def merge(self) -> None:
+        self.stop()
+        desk, progress = self.desk, self.latest
+        if progress is None or self.searching != desk._searches:
+            return
+        self.shown = time.monotonic()
+        errors = {k: v for k, v in progress.answered.items() if v}
+        desk.search.update(query=progress.query, location=progress.location, errors=errors)
+        rows = self.seen(progress.rows(), progress.query, progress.location, self.shown_before)
+        urls = {r["url"] for r in rows}
+        rows += [r for r in self.before if r.get("company") not in progress.answered and r["url"] not in urls]
+        rows = self.with_kept(rows, errors, progress.query, progress.location)
+        desk.listings = rows
+        for row in rows:  # (first found now: New while the search still runs)
+            desk.found.setdefault(row["url"], time.time())
+        desk.search.update(looked=len(progress.answered), of=progress.total)
+        if progress.answered:
+            desk.search.update(miles=self.miles_searched())
+
+    def miles_searched(self) -> int | None:
+        """The distance the openings were searched for while only some of the employers have answered: the shorter of
+        this search's and the last one's (None: any distance), for the others' are still the last one's. Changed only
+        once an answer of this search's is in the list, so after a Stop the page still says when to look farther."""
+        if not self.before and self.said_before["at"] is None:
+            return self.miles
+        both = [m for m in (self.miles, _seconds(self.said_before["miles"])) if m]
+        return int(min(both)) if both else None
+
+    def seen(self, rows: list[dict[str, Any]], query: str, location: str | None,
+             read: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+        """This search's `rows`, each marked with when its employer answered and for what; one not read yet shows
+        the posting the list had (`read`), scored against the profile again and held as it was, until it's read."""
+        out = []
+        for row in rows:
+            row = {**row, "seen_at": self.answered_at.get(str(row.get("company")), time.time()),
+                   "seen_for": [query, location]}
+            old = read.get(row["url"])
+            if "posting" not in row and old and (old.get("posting") or {}).get("description"):
+                # (scored once, not at every merge: scoring a long list again held the desk's page up)
+                if (scored := self.scored.get(row["url"])) is None or scored[0] != row:
+                    scored = self.scored[row["url"]] = (row, with_last_posting(self.prof, row, old, location))
+                row = {**scored[1]}
+            out.append(row)
+        return out
+
+    def with_kept(self, rows: list[dict[str, Any]], failed: Collection[str], query: str,
+                  location: str | None) -> list[dict[str, Any]]:
+        """`rows` with the openings kept of the employers whose search failed (keep_last), best first: only those
+        found for these titles and places. None that was found gone since this search began."""
+        said = [self.said_before["query"], self.said_before["location"]]
+        before = [r for r in self.before if r.get("seen_for", said) == [query, location]]
+        rows = rows + keep_last(self.prof, before, rows, failed, _seconds(self.said_before["at"]), location)
+        rows = [r for r in rows if r["url"] not in self.desk.gone]
+        return sorted(rows, key=lambda r: (-int((r.get("fit") or {}).get("score") or 0), str(r.get("company")),
+                                           str(r.get("title"))))
+
+    def keep(self) -> None:
+        """The search ended before it was done: what came in is shown, and saved, as the list."""
+        if self.latest is None or self.searching != self.desk._searches:
+            return
+        with contextlib.suppress(Exception):  # (the search's end is said whatever this finds)
+            self.merge()
+            self.desk._save_found()
+            self.desk._save_listings()
+
+    def stop(self) -> None:
+        if self.later is not None:
+            self.later.cancel()
+            self.later = None
+
+
 class Desk:
     def __init__(self, srv: Any):
         self.srv = srv
         # (its queue kept as it changes, and picked up again as the desk starts after a restart: pipeline.QUEUE_FILE)
         self.applier = Applier(srv, keep_queue=True)
         self.applier.listed = lambda: self.listings  # (the openings listed here: for its Not interested check)
+        self.applier.still_posted = self.still_posted
+        self.gone: set[str] = set()  # openings read again and found gone since the last search began
+        # host -> when it refused such a read, or a search (not asked so again for an hour, whatever is searched since)
+        self._turned_away: dict[str, float] = {}
         self.fetch = fetch_posting  # reads each recommended posting's requirements
         self.token = secrets.token_urlsafe(18)
         self._window_codes: dict[str, float] = {}  # one-time codes for the desk's window, each with when it was made
@@ -291,6 +405,7 @@ class Desk:
         self._searches = 0  # (counts the openings cleared: a search started before keeps none of what it finds)
         self._left_searches: set[asyncio.Task] = set()  # (still running after a clear: held until they end)
         self._serve_task: asyncio.Task | None = None
+        self._starting = asyncio.Lock()
         self._watch_file_atexit = False
         self.updates = UpdateCheck()  # a newer published version, said on the page
         self.datapack = datapack.DataPack()  # the list updates between versions (datapack.py)
@@ -347,7 +462,7 @@ class Desk:
             # a hand-edited file: only listings with an address (the page and state() need one)
             self.listings = [r for r in results if isinstance(r, dict) and isinstance(r.get("url"), str)] \
                 if isinstance(results, list) else []
-            self.search.update({k: saved.get(k) for k in ("query", "location", "errors", "browser_only")
+            self.search.update({k: saved.get(k) for k in ("query", "location", "errors", "browser_only", "miles")
                                 if k in saved}, status="done", at=saved.get("at"))
             # (openings found before their times were kept: found by the search that saved them, none of them news)
             if (at := _seconds(saved.get("at"))) is not None:
@@ -535,19 +650,25 @@ class Desk:
         # the queue kept before a restart, back before the page is served: a call from it never meets (nor writes over)
         # the queue before that
         self.applier.restore()
-        served = self._serve_task is None or self._serve_task.done()  # (a new server, not one asked for again)
-        if served:
-            self.port = _free_port(port)
-            cfg = uvicorn.Config(self.app(), host="127.0.0.1", port=self.port, log_config=None, access_log=False,
-                                 log_level="warning", lifespan="off")
-            self._server = _QuietServer(cfg)
-            self._serve_task = asyncio.get_running_loop().create_task(_serve(self._server))
-            for _ in range(200):
-                if self._server.started or self._serve_task.done():
-                    break
-                await asyncio.sleep(0.05)
-            if self._serve_task.done():
-                raise RuntimeError(f"The Job Desk couldn't start on port {self.port}")
+        async with self._starting:  # (a second start meanwhile waits for the port this one is served on)
+            served = self._serve_task is None or self._serve_task.done()  # (a new server, not one asked for again)
+            if served:
+                app = self.app()
+                for _ in range(START_TRIES):  # (another program can take a port found free before it's served on)
+                    self.port = _free_port(port)
+                    self._server = _QuietServer(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_config=None,
+                                                               access_log=False, log_level="warning", lifespan="off"))
+                    self._serve_task = asyncio.get_running_loop().create_task(_serve(self._server))
+                    for _ in range(200):
+                        if self._server.started or self._serve_task.done():
+                            break
+                        await asyncio.sleep(0.05)
+                    if not self._serve_task.done():
+                        break
+                    with contextlib.suppress(asyncio.CancelledError):
+                        self._serve_task.exception()  # (said below, once no port would do)
+                else:
+                    raise RuntimeError(f"The Job Desk couldn't start on port {self.port}")
         # secrets.yaml's passwords into the computer's password vault, where there's one, before the desk reads any
         # (each once: one moved is out of the file; vault.py finds out once whether the vault works)
         try:
@@ -1992,6 +2113,9 @@ class Desk:
         self.search.update(status="running", error=None, started=time.time(), auto=auto, stopped=None)
         self.ask_indeed()  # (Claude looks while the desk searches: the desk's own openings never wait on it)
         searching = self._searches  # (a search started before the openings were cleared keeps none it finds)
+        self.search.update(looked=0, of=0)
+        come = _AsTheyCome(self, searching, self.listings)
+        self.gone.clear()
         try:
             every = self.troubleshoot  # (as it was when Find jobs was pressed)
 
@@ -2001,28 +2125,178 @@ class Desk:
                                                               limit_per_company=limit, every_list=True)
                 return await self.srv.search_company_jobs(query, location=location, limit_per_company=limit)
 
-            with hourly_kept():  # (a chain's dozens of one starter title: ten of them were all a person saw)
-                out = await recommend(config.Profile.load(), run_search, limit_per_company=10, read_postings=40,
-                                      fetch=self.fetch, fetch_hard=self.read_in_browser)
+            # (a chain's dozens of one starter title: ten of them were all a person saw; a site that can be asked by
+            # distance is asked for the miles the person will go)
+            come.prof = config.Profile.load()
+            with hourly_kept(), within_distance(come.miles):
+                out = await recommend(come.prof, run_search, limit_per_company=10, read_postings=40,
+                                      fetch=self.fetch, fetch_hard=self.read_in_browser,
+                                      on_progress=come.said, busy=self._jobs_going, rank=self._search_rank())
+            come.stop()
             if searching != self._searches:
                 return
-            self.listings = out["results"]
+            rows = come.seen(out["results"], out["query"], out["location"], {})
+            self.listings = come.with_kept(rows, out.get("failed", out["errors"]), out["query"], out["location"])
             at = time.time()
             for item in self.listings:  # (first found now, unless an earlier search found it)
                 self.found.setdefault(item["url"], at)
             with contextlib.suppress(OSError):
                 self._save_found()
             self.search.update(status="done", at=at, query=out["query"], location=out["location"],
-                               errors=out["errors"], browser_only=out["browser_only"])
+                               errors=out["errors"], browser_only=out["browser_only"], miles=come.miles)
             config.ensure_home()
-            _recommendations_path().write_text(json.dumps({**out, "at": at}, default=str), encoding="utf-8")
+            _recommendations_path().write_text(json.dumps({**out, "results": self.listings, "at": at,
+                                                            "miles": self.search.get("miles")}, default=str),
+                                               encoding="utf-8")
         except asyncio.CancelledError:
+            come.keep()  # (Stop search: what was found stays, those not yet read held)
             if searching == self._searches:
-                self.search.update(status="done" if self.search.get("at") else "idle", stopped=time.time())
+                self.search.update(status="done" if self.listings or self.search.get("at") else "idle",
+                                   stopped=time.time())
             raise
         except Exception as e:
+            come.keep()
             if searching == self._searches:
                 self.search.update(status="failed", error=f"{type(e).__name__}: {str(e)[:300]}")
+        finally:
+            come.stop()
+            refused = come.latest.refused if come.latest is not None else set()
+            for row in self.listings:  # (a site that refused the search isn't asked at one of its jobs' turn either)
+                if row.get("company") in refused:
+                    self._turned_away[urlsplit(str(row["url"])).hostname or ""] = time.monotonic()
+
+    def _save_listings(self) -> None:
+        """The openings as they are now, saved with what is known of their search."""
+        config.ensure_home()
+        _recommendations_path().write_text(json.dumps(
+            {**{k: self.search.get(k) for k in ("query", "location", "errors", "browser_only", "at", "miles")},
+             "results": self.listings}, default=str), encoding="utf-8")
+
+    async def still_posted(self, job_id: int) -> tuple[str, str] | None:
+        """Just before the desk opens a job's page (never at Apply, so nothing waits on it), an opening kept from an
+        earlier search (its "as_of": the site didn't answer since), or whose posting's text is from the desk's folder
+        ("posting_kept"), is read again, once, in its site's own turn (recommend._read: its pace and its Workday data
+        centre; not while that rests, when the desk's own page load shows the site's word). Only one a plain read of
+        that same address gave before ("read_plain"): an address that never did (read in the browser, or on the
+        employer's own page) says nothing by a 404, so that job goes on as any, and nothing is asked. TURN_READ seconds
+        at most, whatever it waits on: then the job goes on unread.
+        One its site says is gone (a 404 or 410; its job system's own, where its page then holds no posting or is
+        another; a page at its address that has lost its own Apply and says the job has closed) is taken out of the
+        list, and ("gone", what to say of it) returned. ("changed", what it now shows) is for the person to decide, said
+        again until they do: one whose address now opens another page (moved), another job's or a list of them, or whose
+        page has another title than the list gave and than it had, or has only another job's Apply (own_apply); and one
+        whose words would no longer be preselected, where those it had were. Else None: one the site refuses, or that
+        can't be read, or whose site is down, goes on as any, and a site that refused isn't asked so again for an hour.
+        None ever changes where the job is applied to."""
+        t = self.srv.tracker()
+        # (the job's address may be written otherwise than the listing's: by the job each row is)
+        item = next((r for r in self.listings if (r.get("as_of") or r.get("posting_kept") or r.get("changed"))
+                     and (t.find_by_url(r["url"]) or {}).get("id") == job_id), None)
+        if item is not None and item.get("changed"):
+            return "changed", str(item["changed"])
+        if item is None or not item.get("read_plain"):
+            return None
+        url = str(item["url"])
+        host = urlsplit(url).hostname or ""
+        if time.monotonic() - self._turned_away.get(host, float("-inf")) < 3600:
+            return None
+        answered: list[int | None] = []
+
+        async def reader(address: str) -> Posting:
+            try:
+                return await self.fetch(address)
+            except FetchError as e:
+                answered.append(e.status)
+                raise
+
+        try:
+            posting = await asyncio.wait_for(read_again(item, reader), TURN_READ)
+        except asyncio.TimeoutError:
+            return None
+        if any(s in (401, 403, 429) for s in answered):
+            self._turned_away[host] = time.monotonic()
+        shown = self._shows_now(item, posting)
+        if shown is None:
+            return None
+        gone, said = shown
+        if posting is None and any(s in (404, 410) for s in answered):
+            gone = "Its site no longer posts it (read again just now)."
+        if gone:
+            self.gone.add(url)
+            self.listings = [r for r in self.listings if r.get("url") != url]
+            with contextlib.suppress(OSError):
+                self._save_listings()
+            return "gone", gone
+        if posting is None or not said and not posting.is_useful:
+            return None
+        with contextlib.suppress(OSError, ValueError):  # (saved with a typo meanwhile: left as it was)
+            if not said:
+                now, said = reread(config.Profile.load(), item, posting, self.search.get("location"),
+                                   keep=self.fetch is fetch_posting)
+                item.pop("posting_kept", None)
+                item.update(now)
+            if said:
+                item["changed"] = said
+            self.listings = list(self.listings)  # (the list put in anew, so its rows on the page are made again)
+        with contextlib.suppress(OSError):
+            self._save_listings()
+        return ("changed", said) if said else None
+
+    @staticmethod
+    def _shows_now(item: dict[str, Any], posting: Posting | None) -> tuple[str, str] | None:
+        """What an opening's address showed, read again, against what it was at the search (Posting.seen): (what to say
+        of it where its site plainly says it's gone, what it now shows where that is plainly another job); ("", "") for
+        the posting, and for a page that says neither; None for its site's own maintenance page (the job's own opening
+        says that, and tries again). While its own Apply is there, no words on it count: a site's questions, a hidden
+        note or another job's teaser say "the position has been filled" on an open posting too."""
+        if posting is None or posting.parse_method.endswith("-api"):  # (a system's own API, asked by the job's number)
+            return "", ""
+        had, listed = item.get("posting") or {}, str(item.get("title") or "")
+        was, title = had.get("seen") or {}, f"\u201c{posting.title[:100]}\u201d" if posting.title else "no job"
+        elsewhere = moved(posting) and not (posting.seen["landed"] == was.get("landed") and titled(posting, listed))
+        gone = any("HTTP 404" in w or "HTTP 410" in w for w in posting.warnings)
+        if was.get("api") and (elsewhere or not posting.is_useful) and gone:
+            # (its system's own word, whatever page its address then sends to: Greenhouse's board)
+            return "Its site no longer posts it (read again just now).", ""
+        landed = posting.seen.get("landed") or ""
+        headings = [] if posting.is_useful else posting.description.split("\n")
+        # (sent to an address that names a job, with an Apply on its page, it's that job's: /jobs/999/maintenance)
+        if not (elsewhere and posting.applies and names_a_job(landed)) and _maintenance_page(
+                {"url": landed, "title": posting.title, "headings": headings}, listed):
+            return None
+        there = f"its address now opens another page, {title}"
+        if was.get("api") and not gone:  # (its system's API failed just now, and its page wasn't read at the search)
+            return "", there if elsewhere and (names_a_job(landed) or not titled(posting, listed)) else ""
+        if elsewhere:
+            return "", there
+        own = own_apply(posting, was)
+        if not own and posting.parse_method == "page-text":
+            before = str(had.get("description") or "")
+            if (closed := _closed_notice({}, posting.description).rstrip(" .")) and not _closed_notice({}, before):
+                if was.get("apply"):
+                    return f"Its page says \u201c{closed}\u201d.", ""
+            elif (role := _ROLE_CLOSED.search(posting.description)) and not _ROLE_CLOSED.search(before):
+                closed = role[0]
+            else:
+                closed = ""
+            if closed and (was.get("apply") or posting.seen.get("others")):
+                # (its Apply was a button, say, and the only one left is another job's)
+                return "", f"its page now says \u201c{closed}\u201d"
+        if posting.is_useful and not titled(posting, listed) \
+                and autofill.norm(posting.title) != autofill.norm(str(had.get("title") or "")):
+            return "", f"its page is now titled {title}"
+        return "", "its page no longer has its own Apply, only another job's" if own is False else ""
+
+    def _search_rank(self) -> Callable[[str], int]:
+        """Which employers a search asks first, for the openings to show the soonest: those with an opening of one of
+        the titles last time, then those where the desk goes all the way, then the rest."""
+        matched = {str(r.get("company") or "").casefold() for r in self.listings if r.get("title_match")}
+        handled = config.handled_employers()
+        return lambda name: 0 if name.casefold() in matched else 1 if name.casefold() in handled else 2
+
+    def _jobs_going(self) -> bool:
+        """Is a job queued or being filled? (A search's browser pages then take one tab, not several.)"""
+        return any(run.status in ("queued", "running") for run in self.applier.runs.values())
 
     def ask_indeed(self) -> None:
         """Find jobs ran: keep the Indeed request for Claude (indeed.py), if the person's setting is on and the desk is
@@ -2754,6 +3028,7 @@ class Desk:
             rows.append({
                 "url": item["url"], "title": item.get("title"), "company": item.get("company"),
                 "location": item.get("location"), "posted": item.get("posted"),
+                "as_of": _seconds(item.get("as_of")),
                 "posted_days": days_since(str(item.get("posted") or "")),
                 "pay": pay_of(item, job), "ats": item.get("ats") or (job or {}).get("ats") or "",
                 "system": system_of(item, job), "workplace": workplace_of(item, job),

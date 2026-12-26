@@ -603,7 +603,8 @@ def test_eightfolds_page_search_isnt_narrowed_to_one_of_several_states():
     several states its page is asked for every place, and the places are kept here."""
     from urllib.parse import parse_qs, urlparse
     cfg = {"host": "careers.example.com", "domain": "example.com"}
-    assert parse_qs(urlparse(search.eightfold_page_url(cfg, "technician", "AZ")).query)["location"] == ["Arizona"]
+    said = parse_qs(urlparse(search.eightfold_page_url(cfg, "technician", "AZ")).query)["location"]
+    assert said == ["Arizona, United States"]
     assert "location" not in parse_qs(urlparse(search.eightfold_page_url(cfg, "technician", "AZ|NV")).query)
 
 

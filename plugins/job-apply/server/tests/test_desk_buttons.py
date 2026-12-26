@@ -510,6 +510,13 @@ def test_notes_that_dont_all_fit_say_how_many_the_issue_holds_and_clear_only_tho
     assert report.notes_count() == 12 - n
 
 
+def _store_titles() -> list[str]:
+    """The titles Find jobs looks for where store work is chosen (data/job_kinds.yaml)."""
+    from job_apply import config
+
+    return next(k["titles"] for k in config.job_kinds() if k["id"] == "store")
+
+
 def test_what_and_where_says_the_kinds_of_work_a_profile_names(srv, job_apply_home):
     """A person with kinds of hourly work in their profile and no titles of their own: the button and the window say
     the titles Find jobs looks for (the kinds'), never the plugin's equipment roles."""
@@ -540,10 +547,10 @@ def test_what_and_where_says_the_kinds_of_work_a_profile_names(srv, job_apply_ho
 
     said, note, ideas, hourly = run(go())
     assert hourly == (True, True), hourly
-    assert said == "What and where: Cashier +6 · Mesa, AZ", said
-    assert note == ("None of your own: Find jobs looks for the kinds of work in your profile (Cashier, Sales "
-                    "Associate, Store Associate, Stocker, Team Member, Customer Service Associate, "
-                    "Merchandiser)."), note
+    store = _store_titles()
+    assert said == f"What and where: Cashier +{len(store) - 1} · Mesa, AZ", said
+    assert note == ("None of your own: Find jobs looks for the kinds of work in your profile "
+                    f"({', '.join(store)})."), note
     assert ideas[:4] == ["IT:", "Equipment:", "HR:", "Store and cashier:"] and len(ideas) == 13, ideas
 
 
@@ -551,7 +558,8 @@ def test_what_and_where_says_the_kinds_of_work_a_profile_names(srv, job_apply_ho
     # one of the kinds' titles among the person's own: someone who looks for hourly work
     ({"titles": ["cashier"]}, True, "scores each opening against them."),
     ({"titles": ["Lot Attendant"], "job_kinds": ["store"]}, True,
-     "scores each opening against them. The kinds of work in your profile add 7 more after them."),
+     f"scores each opening against them. The kinds of work in your profile add {len(_store_titles())} more after "
+     "them."),
 ])
 def test_what_and_where_opens_the_hourly_ideas_for_hourly_work_and_counts_the_kinds_titles(srv, job_apply_home, prefs,
                                                                                          opened, ends):

@@ -175,6 +175,16 @@ def by_place_path() -> Path:
     return home() / "by_place_kept.json"
 
 
+def site_facts_path() -> Path:
+    """What sites have said about asking them by place, kept a week (search._Facts)."""
+    return home() / "site_facts.json"
+
+
+def postings_kept_path() -> Path:
+    """The folder of posting texts kept a week, one file each (recommend._Postings)."""
+    return home() / "postings_kept"
+
+
 def answers_path() -> Path:
     """Answers given in the Job Desk, kept apart so profile.yaml (and its comments) is never rewritten."""
     return home() / "answers.yaml"

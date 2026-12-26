@@ -14,14 +14,14 @@ import re
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from typing import Any
-from urllib.parse import urljoin
+from urllib.parse import parse_qsl, unquote, urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
 
 from .ats import (csod_parts, detect_ats, greenhouse_parts, lever_parts, linkedin_job_id, oracle_parts,
                   smartrecruiters_parts, workday_parts)
-from .autofill import US_STATES
+from .autofill import norm, US_STATES, within_words
 from .pay import fields as pay_fields
 from .pay import pay_from_ld, pay_from_posting
 from .workplace import field_said as workplace_field_said
@@ -72,10 +72,15 @@ class Posting:
     # the whole text, before MAX_DESCRIPTION's cut, and the page's description: read by finalize() for the pay (often
     # the last thing a long posting says), then let go. Never saved
     full_text: str = field(default="", repr=False, compare=False)
+    # how it was read, for telling at its job's turn what is new on its page (Desk.still_posted): "api" (a system's own
+    # API gave it), or its page's "landed" (its address after any redirect: a closed job's often sends to the careers
+    # home; not from the browser), "apply" (its own Apply link) and "others" (_apply_links)
+    seen: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    applies: list[str] = field(default_factory=list, repr=False, compare=False)  # every Apply link on it. Never saved
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
-        del out["full_text"]
+        del out["full_text"], out["applies"]
         return out
 
     @property
@@ -84,7 +89,10 @@ class Posting:
 
 
 class FetchError(Exception):
-    pass
+    def __init__(self, message: str = "", status: int | None = None, retry_after: str = "") -> None:
+        super().__init__(message)
+        self.status = status  # the site's HTTP answer, when it was one
+        self.retry_after = retry_after  # its Retry-After, as written
 
 
 def html_to_text(raw: str, limit: int | None = MAX_DESCRIPTION) -> str:
@@ -401,15 +409,29 @@ _LIST_LINK = re.compile(r"^(?:browse|search|find)\b|\b(?:view all|all (?:jobs|po
                         r"other (?:jobs|positions))\b", re.I)
 
 
-def _find_apply_link(soup: BeautifulSoup, base_url: str) -> str:
-    for a in soup.find_all("a", href=True):
+# A heading over other jobs, each with an Apply of its own: none after it is this posting's
+_OTHER_JOBS = re.compile(r"\b(?:similar|related|recommended|other|more|featured|latest) (?:jobs|positions|openings|"
+                         r"roles|careers|opportunities)\b|\byou (?:may|might) (?:also )?(?:like|be interested)", re.I)
+
+
+def _apply_links(soup: BeautifulSoup, base_url: str) -> tuple[str, bool, list[str]]:
+    """A posting's own Apply link: the page's first, "" where none stands before a heading over other jobs. And, where
+    there is none, whether one stands after such a heading, another job's. Last, every Apply link on it."""
+    others, first, every = False, None, []
+    for a in soup.find_all(["a", "h1", "h2", "h3", "h4", "h5", "h6"]):
+        if a.name != "a":
+            others = others or bool(_OTHER_JOBS.search(" ".join(a.get_text(" ").split())))
+            continue
+        if not a.has_attr("href"):
+            continue
         text = " ".join(a.get_text(" ").split()).lower()
         label = str(a.get("aria-label") or "").lower()
         href = str(a["href"])
         if (re.search(r"\bapply\b", text + " " + label) and not href.startswith(("#", "javascript:", "mailto:"))
                 and not _LIST_LINK.search(text) and not _LIST_LINK.search(label)):
-            return "" if _PAGE_BOUND_APPLY.search(href) else urljoin(base_url, href)
-    return ""
+            every.append(urljoin(base_url, href))
+            first = first or (("", True) if others else (every[0], False))
+    return *(first or ("", False)), every
 
 
 # A posting's date written out: "Oct 2, 2026", "October 2, 2026" (a search's own "July  9, 2026" too: a space in a
@@ -505,7 +527,9 @@ def parse_html(raw_html: str, url: str) -> Posting:
         if site and site.get("content"):
             p.company = str(site["content"])
         p.warnings.append("No structured JobPosting data; title/company may need correcting.")
-    p.apply_url = p.apply_url or _find_apply_link(soup, url)
+    own, others, p.applies = _apply_links(soup, url)
+    p.seen = {"apply": own, "others": others}
+    p.apply_url = p.apply_url or ("" if _PAGE_BOUND_APPLY.search(own) else own)
     p.posted_at = p.posted_at or microdata_date(soup)
     # the page's description too, for the pay: a Workday page read in the browser holds its posting there (its text
     # is drawn by script: Onto's "Base Salary Range", Intel's "Annual Salary Range")
@@ -522,13 +546,94 @@ def parse_html(raw_html: str, url: str) -> Posting:
     return p
 
 
+def sent_elsewhere(posting: Posting) -> bool:
+    """Whether a posting's address sent the reader to another place: another host, or a path that isn't its own or one
+    under it ("/jobs/1" gives "/jobs/1/field-engineer"), or one without what its query named. False where it isn't
+    known (Posting.seen). Its writing alone ("Field Engineer" and "Field%20Engineer") is no other place."""
+    if not posting.seen.get("landed"):
+        return False
+    try:
+        asked, landed = urlsplit(posting.url), urlsplit(posting.seen["landed"])
+        hosts = {str(u.hostname or "").removeprefix("www.") for u in (asked, landed)}
+    except ValueError:
+        return True
+    own, now = (unquote(u.path).rstrip("/").casefold() for u in (asked, landed))
+    return (len(hosts) > 1 or now != own and not (own and now.startswith(own + "/"))
+            or not set(parse_qsl(asked.query)) <= set(parse_qsl(landed.query)))
+
+
+# What an address's query says of where the reader came from, or of the language, never of the job
+_NOT_THE_JOB = re.compile(r"utm_|(?:lang|locale|source|src|ref)$", re.I)
+
+
+def _ids(address: str) -> set[str]:
+    """The job's numbers in a part of an address: each run of letters and digits with a digit in it ("790298" of
+    "/job/790298-field-engineer", "R123", "85001")."""
+    return set(re.findall(r"[^\W_]*\d[^\W_]*", unquote(address).casefold()))
+
+
+def names_a_job(address: str) -> bool:
+    """Whether an address's path has a job's number in it."""
+    return bool(_ids(re.sub(r"^\w+://[^/]*", "", address).partition("?")[0]))
+
+
+def moved(posting: Posting) -> bool:
+    """Whether a posting's address sent the reader to another page that no longer names what its own address does: the
+    numbers in it, wherever they stand (iCIMS' end "/job", all of them), or, where it has none, the last part of its
+    path and its query's values. "/jobs/1/job" to "/jobs/999/job", or to the careers home; never to "/en-us/jobs/1" or
+    "/jobs/1-field-engineer". A number of its path counts only in the path sent to, where that has one of its own
+    ("/jobs/999?from=1" is another job)."""
+    if not sent_elsewhere(posting):
+        return False
+    try:
+        asked, landed = urlsplit(posting.url), urlsplit(posting.seen["landed"])
+        query = [v for k, v in parse_qsl(asked.query) if not _NOT_THE_JOB.match(k)]
+        now = [v for _, v in parse_qsl(landed.query)]
+        path, value = _ids(asked.path), _ids(" ".join(query))
+        if path or value:
+            there = _ids(landed.path)
+            return not (path <= (there or _ids(" ".join(now))) and value <= there | _ids(" ".join(now)))
+        names = {v.casefold() for v in [unquote(asked.path).rstrip("/").rsplit("/", 1)[-1], *query] if v}
+        return not names or not names <= {v.casefold() for v in [*unquote(landed.path).split("/"), *now]}
+    except ValueError:
+        return True
+
+
+def own_apply(posting: Posting, was: dict[str, Any]) -> bool | None:
+    """Whether a page read again still has its own posting's Apply link: the one it had (`was`, its Posting.seen of
+    before), wherever it stands now (a banner's "apply on the spot" may come before it), or one that names the
+    posting's number, or those that link had (Phenom's changes at every load, and has it inside a longer one:
+    "jobSeqNo=PABRGLOBALJR0049145EXTERNALENGLOBAL"). False where the only Apply on it is another job's: under a heading
+    over other jobs, where none stood before, or another link in its own's place. None where the page doesn't tell (its
+    Apply is a button its script draws)."""
+    link, had = posting.seen.get("apply") or "", was.get("apply")
+    if had and (link == had or had in posting.applies):
+        return True
+    if not link:
+        return False if posting.seen.get("others") and not was.get("others") else None
+    said, address = (unquote(re.sub(r"^\w+://[^/]*", "", u)).casefold() for u in (link, posting.url))
+    named = _ids(re.sub(r"^\w+://[^/]*", "", had or ""))  # (all of them: a client's, or "/v2/", is on every job's)
+    if any(ids and all(i in _ids(said) or len(i) > 4 and i in said for i in ids) for ids in (_ids(address), named)):
+        return True
+    return None if had is None else False
+
+
+def titled(posting: Posting, title: str) -> bool:
+    """Whether a posting read has the title it's listed by, in whole words: "Field Engineer | Acme" has "Field
+    Engineer". One read from structured data may give it shorter than the list does, never by one word alone."""
+    listed, now = norm(title), norm(posting.title)
+    return within_words(listed, now) or (posting.parse_method != "page-text" and " " in now
+                                         and within_words(now, listed))
+
+
 async def _get(client: httpx.AsyncClient, url: str, **kw: Any) -> httpx.Response:
     try:
         r = await client.get(url, **kw)
     except httpx.HTTPError as e:
         raise FetchError(f"{type(e).__name__}: {e}") from e
     if r.status_code >= 400:
-        raise FetchError(f"HTTP {r.status_code} from {url}")
+        raise FetchError(f"HTTP {r.status_code} from {url}", status=r.status_code,
+                         retry_after=r.headers.get("Retry-After", ""))
     return r
 
 
@@ -748,6 +853,13 @@ async def _fetch_csod(client: httpx.AsyncClient, url: str) -> Posting | None:
     return posting
 
 
+def reading_client(timeout: float = 20.0) -> httpx.AsyncClient:
+    """The HTTP client postings are read with: one serves a whole search's reads (recommend), so each site's
+    connection is made once. A connection that fails is given up after 5 s, not the whole wait."""
+    return httpx.AsyncClient(headers={"User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9"},
+                             follow_redirects=True, timeout=httpx.Timeout(timeout, connect=min(5.0, timeout)))
+
+
 async def fetch_posting(url: str, timeout: float = 20.0, client: httpx.AsyncClient | None = None) -> Posting:
     """Fetch and parse a posting over plain HTTP. Raises FetchError when the
     site refuses (LinkedIn and Indeed usually do); callers can then read the
@@ -755,8 +867,7 @@ async def fetch_posting(url: str, timeout: float = 20.0, client: httpx.AsyncClie
     url = url.strip()
     if client is not None:
         return await _fetch_with(client, url)
-    headers = {"User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9"}
-    async with httpx.AsyncClient(headers=headers, follow_redirects=True, timeout=timeout) as own:
+    async with reading_client(timeout) as own:
         return await _fetch_with(own, url)
 
 
@@ -770,6 +881,12 @@ async def _fetch_with(client: httpx.AsyncClient, url: str) -> Posting:
         try:
             posting = await fetcher(client, url)
         except (FetchError, ValueError, KeyError, TypeError, AttributeError) as e:
+            if ats == "workday" and isinstance(e, FetchError) and e.status == 429:
+                # its page is on the same data centre, which has just refused: no second request, and it rests
+                from .search import retry_after_seconds, rest_workday  # (search imports this module)
+
+                rest_workday(url, retry_after_seconds(e.retry_after))
+                raise
             api_error = f"{type(e).__name__}: {e}"
     if posting is None:
         r = await _get(client, url, headers={"Accept": "text/html,application/xhtml+xml"})
@@ -777,8 +894,11 @@ async def _fetch_with(client: httpx.AsyncClient, url: str) -> Posting:
         if ats == "linkedin" and ("authwall" in final_url or "/login" in final_url):
             raise FetchError("LinkedIn requires sign-in for this posting")
         posting = parse_html(r.text, url)
+        posting.seen["landed"] = final_url
         if api_error:
             posting.warnings.append(f"ATS API lookup failed ({api_error}); parsed the page instead.")
+    else:
+        posting.seen = {"api": True}
     return finalize(posting)
 
 

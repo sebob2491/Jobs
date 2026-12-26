@@ -271,6 +271,8 @@ FAST_WAITS = {
                  # (the Applier's poll and its settles: a mock site answers at once)
                  "POLL_SECONDS": 0.3, "ONCE_SETTLE": 0.2, "REFUSAL_SETTLE": 0.5, "INDICATOR_GONE_SETTLE": 0.5,
                  "LEFT_SIGN_IN_SETTLE": 0.5},
+    # (how often a running search's openings are merged into the desk's list)
+    "desk": {"SHOW_SECONDS": 0.05},
     # (the Workday data centre's pause and rest between requests: a mock site never asks for them)
     "search": {"WORKDAY_PAUSE": 0.01, "WORKDAY_REST": 0.1},
     "browser": {"SETTLE_WAIT": 4, "CONFIRM_WAIT": 5, "UPLOAD_SHOWN_WAIT": 6, "UPLOAD_RELOAD_START": 0.3,
@@ -297,7 +299,9 @@ def pytest_configure(config):
 def fast_waits(request, monkeypatch):
     if request.node.get_closest_marker("real_waits"):
         return
-    from job_apply import browser, pipeline, search
+    from job_apply import browser, desk, pipeline, search
+    for name, value in FAST_WAITS["desk"].items():
+        monkeypatch.setattr(desk, name, value)
     for name, value in FAST_WAITS["search"].items():
         monkeypatch.setattr(search, name, value)
     for name, value in FAST_WAITS["pipeline"].items():
