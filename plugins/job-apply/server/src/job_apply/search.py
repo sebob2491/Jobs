@@ -307,6 +307,11 @@ _WANTED: contextvars.ContextVar[tuple[int | None, Callable[[Listing], int | None
 _TITLE_FIRST: contextvars.ContextVar[bool] = contextvars.ContextVar("title_first", default=False)
 # the person's home town and the miles they will go, where the search is around it (an Oracle site is asked so)
 _NEAR: contextvars.ContextVar[tuple[Place, float] | None] = contextvars.ContextVar("near", default=None)
+# ... and that town where they set no distance, or one no site is asked by: an hourly employer's Oracle site with no
+# value for the state is then asked for what is within HOME_AREA of it (Dollar General's, live Dec 26: its titles alone
+# find 27,000 openings, none of the first 200 in Arizona)
+_HOME: contextvars.ContextVar[Place | None] = contextvars.ContextVar("home", default=None)
+HOME_AREA = 100.0  # miles
 _WITHIN: contextvars.ContextVar[float | None] = contextvars.ContextVar("within", default=None)
 
 
@@ -3940,21 +3945,30 @@ async def _oracle_by_place(ask: Callable[..., Awaitable[dict[str, Any]]], host: 
 
 async def _oracle_place(ask: Callable[..., Awaitable[dict[str, Any]]], host: str, site: str, terms: list[str],
                         spare: Callable[[], int]) -> list[Listing]:
-    """_oracle_by_place's two ways: around the home town, or by the state's own value."""
-    near, facts = _NEAR.get(), _FACTS.get()
-    if near is not None:
+    """_oracle_by_place's ways: around the home town, or by the state's own value; for an hourly employer with no such
+    value, what is within HOME_AREA of the home town, where no distance was asked for."""
+    near, facts, home = _NEAR.get(), _FACTS.get(), _HOME.get()
+
+    async def around(where: tuple[Place, float]) -> list[Listing] | None:
         key = f"oracle-radius|{host}|{site}"
-        if not (facts and facts.get(key)):
-            home, miles = near
-            found = await _oracle_pages(ask, host, site, _oracle_near(home, miles), lambda a: _said_back(a, near),
-                                        spare, placed_by=True)
-            if found is not None:
-                return found
-            if facts:
-                facts.put(key, True)  # (a site that doesn't say it searched there: not asked so again for a week)
+        if facts and facts.get(key):
+            return None
+        found = await _oracle_pages(ask, host, site, _oracle_near(*where), lambda a: _said_back(a, where),
+                                    spare, placed_by=True)
+        if found is None and facts:
+            facts.put(key, True)  # (a site that doesn't say it searched there: not asked so again for a week)
+        return found
+
+    async def no_state() -> list[Listing]:
+        if near is None and home is not None and spare() > 0 and (found := await around((home, HOME_AREA))) is not None:
+            return found
+        raise NoPlaceFilter(f"{host} has no filter for {' or '.join(terms)}")
+
+    if near is not None and (found := await around(near)) is not None:
+        return found
     key = f"oracle-state|{host}|{site}|{json.dumps(sorted(_area_states(terms)))}"
     if facts and facts.get(key) or len(_area_states(terms)) != 1:
-        raise NoPlaceFilter(f"{host} has no filter for {' or '.join(terms)}")
+        return await no_state()
     if spare() < 2:  # (its places, and a page of openings)
         raise NoPlaceFilter(f"{host} was asked as often as its titles were")
     place_id = _oracle_place_id((await ask(0, "")).get("items") or [], terms)
@@ -3967,7 +3981,7 @@ async def _oracle_place(ask: Callable[..., Awaitable[dict[str, Any]]], host: str
     if found is None:
         if facts:
             facts.put(key, True)
-        raise NoPlaceFilter(f"{host} has no filter for {' or '.join(terms)}")
+        return await no_state()
     return found
 
 
@@ -4842,7 +4856,8 @@ async def search_companies(
     whose = reach or Reach()
     facts = None if fresh or config.never_submit() else _Facts()
     miles = within or _WITHIN.get()
-    around = (near, miles) if near and miles and location_matches(near.label, terms) is True else None
+    town = near if near and location_matches(near.label, terms) is True else None
+    around = (town, miles) if town and miles else None
 
     searched: list[dict[str, Any]] = []
     expected: dict[str, set[str]] = {}
@@ -4873,12 +4888,14 @@ async def search_companies(
         so_far: list[Listing] = []
         kept_key = ""
         if hourly:
-            at = (around[0].label, around[1]) if around and kind == "oracle" else None
+            at = ((around[0].label, around[1]) if around else (town.label, HOME_AREA) if town else None) \
+                if kind == "oracle" else None
             kept_key = _Keep.key(kind, search[kind], terms if at is None else [*terms, f"{at[0]} {at[1]:g}"])
         kept = keep.get(kept_key) if hourly else None  # (the keep: no request, no wait, no time of the cap)
         if kept is None:
             _FACTS.set(facts)
             _NEAR.set(around)
+            _HOME.set(town if hourly else None)
             if once:
                 _ONCE.set(True)
                 _SO_FAR.set(so_far)

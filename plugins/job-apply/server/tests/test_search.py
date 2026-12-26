@@ -5946,14 +5946,15 @@ def test_an_employer_that_isnt_hourly_keeps_a_near_title_before_the_rest(wall, u
 ORACLE_HOME = places.Place("Phoenix", "AZ", 33.4484, -112.074)
 
 
-def oracle_around(asked: list[str], says_back: bool = True, finds: int = 300):
+def oracle_around(asked: list[str], says_back: bool = True, finds: int = 300, facet=None):
     """A site where a title finds `finds` openings, two of them in the area, and the area has two."""
     def answer(request: httpx.Request) -> httpx.Response:
         url = unquote(str(request.url))
         asked.append(url.split("finder=", 1)[1])
         said = dict(re.findall(r"(\w+)=([^,;]*)", url.split("finder=", 1)[1]))
         if "keyword" not in said and "selectedLocationsFacet" not in said and "radius" not in said:
-            return httpx.Response(200, json={"items": [{"locationsFacet": ORACLE_FACET, "requisitionList": []}]})
+            return httpx.Response(200, json={"items": [{
+                "locationsFacet": ORACLE_FACET if facet is None else facet, "requisitionList": []}]})
         item: dict = {"TotalJobsCount": 2, "requisitionList": [
             {"Id": "1", "Title": "Alpha Wrangler", "PrimaryLocation": "United States",
              "workLocation": [{"Latitude": "33.41", "Longitude": "-111.83"}]},
@@ -5989,6 +5990,31 @@ def test_an_oracle_site_that_doesnt_say_it_searched_there_is_asked_for_the_state
     asked.clear()
     run_kept(oracle_around(asked, says_back=False), companies=(ORDINARY_ORACLE,), near=ORACLE_HOME, within=25)
     assert not any("radius" in a for a in asked)  # (remembered)
+
+
+@pytest.mark.parametrize("says_back", (True, False))
+def test_an_hourly_oracle_site_without_the_state_is_asked_around_the_home_town(wall, unpaced, says_back):
+    """Dollar General's (live Dec 26): no value for Arizona, 27,000 openings for a title, none of the first 200 there,
+    so nothing was listed for a person who set no "Within N miles"."""
+    asked: list[str] = []
+    site = oracle_around(asked, says_back=says_back, facet=[{"Id": 1, "Name": "Austin, TX, United States"}])
+    out = run_kept(site, companies=(HOURLY_ORACLE,), near=ORACLE_HOME, fresh=True)
+    assert ["radius=100" in a for a in asked[:2]] == [False, True]
+    assert any("keyword" in a for a in asked) is not says_back  # (one that doesn't say it searched there: by title)
+    if says_back:
+        assert {r["title"] for r in out["results"]} == {"Alpha Wrangler", "Zeta Wrangler"} and len(asked) == 2
+
+
+def test_an_oracle_site_is_asked_around_the_home_town_only_where_the_state_isnt_there(wall, unpaced):
+    asked: list[str] = []
+    run_kept(oracle_around(asked), companies=(HOURLY_ORACLE,), near=ORACLE_HOME, fresh=True)
+    assert "selectedLocationsFacet" in asked[1] and not any("radius" in a for a in asked)
+    # never an employer that isn't hourly, nor a home town outside the place searched
+    for company, home in ((ORDINARY_ORACLE, ORACLE_HOME), (HOURLY_ORACLE, places.Place("Austin", "TX", 30.27, -97.74))):
+        asked.clear()
+        run_kept(oracle_around(asked, facet=[{"Id": 1, "Name": "Austin, TX, United States"}]), companies=(company,),
+                 near=home, fresh=True)
+        assert asked and not any("radius" in a for a in asked)
 
 
 def eightfold_site(asked: list, filter_works: bool = True, finds: int = 60):
