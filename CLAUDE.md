@@ -352,9 +352,10 @@ this file says otherwise, it wins.
   - a job the person still holds shown as ended on its card (UKG Pro's reading of the resume), where the desk couldn't
     take that end date off, or left it as it may be the person's own;
   - an agreement that gives up a right, or a release of claims, that stands on its last page with no box to take it
-    (`review_check.sending_takes`), quoted on the card; not what that page only repeats of the application's own
-    questions, or of the person's answers and past work (an agreement they took on a step before, shown again there,
-    waits for their Submit: which one a tick took can't be told for sure);
+    (`review_check.sending_takes`), quoted on the card; not the person's own past work repeated there, nor a
+    question about a restriction from other work ("non-compete agreements"), where nothing on the page takes anything
+    for them (an agreement they took on a step before, shown again there, waits for their Submit: which one a tick
+    took can't be told for sure);
   - anything it agrees to that the desk never agrees to: a consent ticked on the page, given by applying, or said by the
     button; and, with `accept_notices` off, a Submit that certifies the answers for them;
   - a question the desk couldn't read, a resume the site kept from before, or a window still loading over the page;

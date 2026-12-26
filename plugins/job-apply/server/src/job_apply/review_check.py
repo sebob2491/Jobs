@@ -2277,35 +2277,43 @@ def _of_a_posting(words: str) -> bool:
                 or not _OF_BOTH.search(words) and _binds_them(words))
 
 
-# (a review page's answer after the question it repeats: "I agree to the Mutual Arbitration Agreement: Yes")
-_ITS_ANSWER = re.compile(r"\W+(?:yes|no|true|checked|selected|agreed)\W*$", re.I)
+# (words of a right given up that no question's own words excuse on a last page: _of_other_work)
+_NEVER_REPEATED = re.compile(r"\barbitrat|\bjur(?:y|ies)\b|\bcourts?\b|\bwaiv|\breleas|\bliabilit|\bclaims?\b|"
+                             r"\bdisputes?\b|\bclass (?:action|basis)\b|\bsue\b", re.I)
+_THEY_TAKE = re.compile(r"\b(?:i|you)\b(?: \w+){0,3} (?:agree|accept|consent|acknowledge)\b", re.I)
 
 
-def _only_asks(words: str) -> bool:
-    """Is this sentence of a question's one that would take nothing by itself: never the agreement in the question's own
-    words ("You and Example Fab agree that ... binding arbitration. Do you agree?"), nor its name, whatever was
-    answered?"""
-    if _asked(words):
-        return not _TAKES_IT.search(words)
-    return not (names_agreement(words) or _binds_them(words) or _binds_to_more(words, given_up=True)
-                or _TAKES_IT.search(words) and _gives_a_right(words))
+def _of_other_work(words: str) -> bool:
+    """Does a question's sentence only speak of a restriction the person may have elsewhere ("typically found in offer
+    letters, non-compete or non-solicitation agreements": Capital One's), taking nothing and binding nobody?"""
+    return bool(_ANY_RESTRICTION.search(words)) and not (
+        _NEVER_REPEATED.search(words) or _TAKES_IT.search(words) or names_agreement(words) or _binds_them(words))
 
 
 def sending_takes(text: str, fields: Collection[dict[str, Any]], button: str, headings: Collection[str] = (),
-                  apart: Collection[str] = (), asked: Collection[str] = (), answers: Collection[str] = ()) -> str:
+                  apart: Collection[str] = (), asked: Collection[str] = (), work: Collection[str] = ()) -> str:
     """What stands on the page that sends the application, by its `button`, that sending it may agree to for the person:
     an agreement as for any step's button (going_on_agrees), or a waiver or a release of claims in their name; "" for
-    none, or with a box there that takes it. Not a whole sentence that only repeats one of the questions `asked` before
-    this page (_only_asks), or of the person's `answers` and past work. Nothing else of an earlier page counts, not even
-    an agreement the person took there: which one a tick took can't be told for sure."""
-    whole = {norm(s) for words in asked for s in _sentences(" ".join(words.split())) if _only_asks(s)} | {
-        norm(s) for words in answers for said in (words, " ".join(words.split())) for s in _sentences(said)}
+    none, or with a box there that takes it. Not a whole sentence that repeats the profile's own past `work`, or one of
+    the questions `asked` before this page that is about other work (_of_other_work), where no sentence of the page
+    takes anything for the person. Nothing else of an earlier page counts, not even an agreement the person took there:
+    which one a tick took can't be told for sure."""
+    done = {norm(s) for words in work for said in (words, " ".join(words.split())) for s in _sentences(said)} - {""}
+    of_other = {norm(s) for words in asked for s in _sentences(" ".join(words.split())) if _of_other_work(s)}
 
-    def repeats(words: str) -> bool:
-        before, _, answer = words.partition(": ")
-        return norm(_ITS_ANSWER.sub("", words)) in whole or norm(answer) in whole - {""} and not (
+    def of_theirs(words: str) -> bool:
+        before, _, after = words.partition(": ")
+        return norm(words) in done or norm(after) in done and not (
             _TAKES_IT.search(before) or _GIVES_IT_UP.search(before) or _THEY_SAY.search(before)
             or _gives_a_right(before))
+
+    # (an answer shown, "Yes, I have read and consent to the terms and conditions", was given on its own page)
+    taking = any(_TAKES_IT.search(_NOT_AGREEING.sub(" ", s)) and not _asked(s) and not of_theirs(s)
+                 and not re.match(r"\W*yes, i\b", s, re.I)
+                 and (_ITS_TAKING.search(s) or _BINDS_THEM.search(s) or _THEY_TAKE.search(s)) for s in _sentences(text))
+
+    def repeats(words: str) -> bool:
+        return not taking and (of_theirs(words) or norm(words) in of_other)
 
     theirs = "\n".join(" ".join(s for s in _SENTENCE.split(line) if not _of_a_posting(s) and not repeats(s))
                        for line in text.splitlines())

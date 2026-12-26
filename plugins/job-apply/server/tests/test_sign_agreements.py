@@ -846,7 +846,8 @@ DUTIES = "I release tools to production after maintenance."
 THEIR_TICK = f"<p>{SAYS}</p><label><input type=checkbox id=t required> I agree to the Mutual Arbitration " \
              "Agreement</label>"
 REPEATED = {
-    "its questions": (ASKED, f"<p>{QUESTIONS[0]}</p><p>No</p><p>{QUESTIONS[1]}</p><p>Yes</p>"),
+    "its questions": (ASKED, f"<p>{QUESTIONS[0]}</p><p>No</p><p>{QUESTIONS[1]}</p><p>Yes</p>"
+                    "<p>Yes, I have read and consent to the terms and conditions</p>"),
     "their past work": ("", f"<h3>Work experience</h3><p>{DUTIES}</p>"),
 }
 AGAIN = {  # an agreement the person took on the step, as the last page shows it
@@ -904,7 +905,7 @@ ADDED = {  # what the last page says, its headings, and what an earlier page sai
 def test_an_agreement_only_named_before_is_still_taken_by_sending(case):
     """An earlier page that spoke of it, or held some of its words, isn't one where the person took it."""
     words, headings, before = ADDED[case]
-    assert sending_takes(words, [], "Submit Application", headings, asked=[before], answers=["Yes", "Alex"])
+    assert sending_takes(words, [], "Submit Application", headings, asked=[before], work=["Example Fab"])
 
 
 @pytest.mark.parametrize("case", list(AGAIN))
@@ -920,13 +921,16 @@ def test_an_agreement_the_review_page_adds_is_still_the_persons(srv, monkeypatch
     r, _, signed = go_through(srv, monkeypatch, THEIR_DETAILS + ASKED, "Your details", they_answer, submit=True,
                               review=REPEATED["its questions"][1] + f"<p>{SAYS}</p>")
     assert r.status == "ready" and len(signed) == 1, (signed, r.reason, r.log)
-    assert "binding arbitration" in " ".join(r.look_at), r.look_at
+    assert "agreement that gives up a right" in " ".join(r.look_at), r.look_at
 
 
 BAR = "<ol><li>Your details</li><li>Arbitration Agreement</li></ol><p>Example Fab</p>"
 PDF = '<p><a href="/arb.pdf" target=_blank>View document</a></p>'
 YES_NO = "<fieldset><legend>Do you agree to the Mutual Arbitration Agreement? *</legend>" + "".join(
     f"<label><input type=radio name=ag value={a} required> {a}</label>" for a in ("Yes", "No")) + "</fieldset>"
+NAMELESS = "Example Fab uses final and binding arbitration to resolve employment disputes. Arbitration replaces a " \
+           "trial by judge or jury."
+TAKEN_ABOVE = "By continuing, I acknowledge and agree to the terms above."
 NOT_TAKEN = {  # what the step holds, and what the last page does
     "its step in the bar": (BAR, f"{BAR}<h3>Arbitration Agreement</h3>{PDF}"),
     "in effect once sent": (BAR, f"{BAR}<h3>Arbitration Agreement</h3><p>This agreement takes effect when you submit "
@@ -935,6 +939,15 @@ NOT_TAKEN = {  # what the step holds, and what the last page does
     "No to it in the question": (YES_NO.replace("Do you agree to the Mutual Arbitration Agreement?",
                                                 f"{SAYS} Do you agree?"),
                                  f"<p>{SAYS}</p><p>I accept the terms above.</p>"),
+    "the taking asked before": (
+        f"<label><input type=checkbox required> {TAKEN_ABOVE} *</label>",
+        f"<p>{NAMELESS}</p><p>{TAKEN_ABOVE}</p>"),
+    "its words asked before": (YES_NO.replace("Do you agree to the Mutual Arbitration Agreement?",
+                                              f"{NAMELESS} Have you read about our program before?"),
+                               f"<p>{NAMELESS}</p><p>By clicking the button below, I accept the terms above.</p>"),
+    "all of it asked, their No": (YES_NO.replace("Do you agree to the Mutual Arbitration Agreement?",
+                                                 f"{NAMELESS} {TAKEN_ABOVE} Do you agree?"),
+                                  f"<p>{NAMELESS} {TAKEN_ABOVE} Do you agree?</p><p>No</p>"),
     "their No": (f"<p>{SAYS}</p>{YES_NO}", f"<p>{SAYS}</p><p>I accept the terms above.</p>"),
 }
 
@@ -943,7 +956,7 @@ async def they_say_no(applier, r, signed):
     """As they_answer, with No to the agreement, on the card."""
     if r.status == "needs_you" and r.questions:
         for q in r.questions:
-            r.once[pipeline.question_key(q["label"])] = "No"
+            r.once[pipeline.question_key(q["label"])] = True if q.get("kind") == "checkbox" else "No"
         applier.resume(r.job_id)
         await until(lambda: r.status not in ("queued", "running"), about=state(r))
 

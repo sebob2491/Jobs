@@ -637,14 +637,12 @@ class SendingMixin:
     async def _agreement_held(self, run: Run, data: dict[str, Any]) -> list[Look]:
         """The agreement that gives up a right of the person's which the page with the Submit holds, with no box that
         takes it: sending the application may agree to it, as a step's button may (Applier._going_on_agrees). Not what
-        it only repeats of the application: the questions of the pages gone on from, and the person's answers and past
-        work."""
-        over, jobs = run.went_in.over, config.Profile.load().get("work_history") or []
-        answers = [*(str(value) for value, _, _ in over.hand.values()),
-                   *(str(put.given) for put in run.went_in.put_in.values() if put is not None),
-                   *(str(value) for job in jobs if isinstance(job, dict) for value in job.values())]
+        it only repeats of the application: a question of the pages gone on from that is about other work, and the
+        profile's own past work."""
+        jobs = config.Profile.load().get("work_history") or []
+        work = [str(value) for job in jobs if isinstance(job, dict) for value in job.values()]
         held = await self.srv.browser.agreement_there(data, str((its_submit(data) or {}).get("text") or ""), sends=True,
-                                                      asked=over.asked, answers=answers)
+                                                      asked=run.went_in.over.asked, work=work)
         return [Look("agreement", why=f"\u201c{pipeline._said_of(held)}\u201d")] if held else []
 
     async def _last_page_looks(self, run: Run, data: dict[str, Any]) -> int:
