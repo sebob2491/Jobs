@@ -4,6 +4,7 @@ import copy
 import inspect
 import io
 import os
+import sqlite3
 import subprocess
 import sys
 import zlib
@@ -108,6 +109,22 @@ PROFILE = {
 }
 
 
+_connect = sqlite3.connect
+
+
+def _quick_connect(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+    conn = _connect(*args, **kwargs)
+    if not kwargs.get("uri"):  # (never the doctor's read-only look)
+        # (at a file another connection holds, or a damaged one, this fails at once and is left: whoever opened it meets
+        # that where it reads, as a person's desk does)
+        waits = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+        conn.execute("PRAGMA busy_timeout = 0")
+        with contextlib.suppress(sqlite3.Error):
+            conn.execute("PRAGMA synchronous = OFF")
+        conn.execute(f"PRAGMA busy_timeout = {waits}")
+    return conn
+
+
 @pytest.fixture(autouse=True)
 def job_apply_home(tmp_path, monkeypatch):
     home = tmp_path / "job-apply"
@@ -126,6 +143,9 @@ def job_apply_home(tmp_path, monkeypatch):
     # a developer's own phone alerts topic never gets a test's alerts (phone.py; its post refuses too, in a test without
     # a transport of its own)
     monkeypatch.delenv("JOB_APPLY_SECRET_NTFY_TOPIC", raising=False)
+    # (a test's tracker is thrown away: nothing is gained by each write waiting on the disk, and CI's Windows machines
+    # took 150 ms a write, and over 30 seconds with eight workers at it)
+    monkeypatch.setattr(sqlite3, "connect", _quick_connect)
     from job_apply import places
     places.forget()  # (which places file is in use is looked at afresh: this test's home, not the last one's)
     return home

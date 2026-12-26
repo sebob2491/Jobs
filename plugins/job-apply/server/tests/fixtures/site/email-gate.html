@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Careers</title></head>
+<body>
+<!-- like KPMG's page before its application (live check, Dec 25): the email alone, and a Submit that sends no
+     application. ?review: the application's own last page instead, its answers as words, with a job-alerts box in a form
+     of its own. ?last: the application's own last step, which asks the email alone and whose Submit sends it. -->
+<h1>Example Advisory</h1>
+<script>
+  const review = location.search.includes('review'), last = location.search.includes('last');
+  document.body.insertAdjacentHTML('beforeend', review
+    ? '<h2>Review your application</h2><p>Name: Sam Rivera</p><form id="f"><button type="submit">Submit</button></form>'
+      + '<form><label for="e">Email address</label><input id="e"><button type="button">Sign up</button></form>'
+    : last
+      ? '<h2>Step 2 of 2: Submit</h2><p>Name: Sam Rivera</p><form id="f" novalidate><label for="e">Email address</label>'
+        + '<input id="e" type="text" required><button type="submit">Submit</button></form>'
+      : '<h2>You are in the process of applying to: Technician</h2><form id="f" novalidate><label for="e">Please enter '
+      + 'your email to apply. This email will be associated with your account and will receive related communications. '
+      + '.edu emails are not permitted.</label><input id="e" type="text" required><button type="submit">Submit</button>'
+      + '<button type="button">Sign in</button></form>');
+  document.getElementById('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    sessionStorage.submitted = 'yes';
+    document.body.innerHTML = '<h1>Thank you for applying!</h1>';
+  });
+</script>
+</body>
+</html>

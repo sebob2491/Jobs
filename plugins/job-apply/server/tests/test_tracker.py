@@ -1,9 +1,11 @@
+import contextlib
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
-from job_apply import config
+from job_apply import config, tracker
 from job_apply.tracker import Tracker, normalize_url
 
 
@@ -1028,3 +1030,28 @@ def test_sent_jobs_reads_only_the_sent_ones_with_a_time_and_only_what_the_desk_m
     said = t.sent_jobs()
     assert sorted(j["url"].rsplit("/", 1)[1] for j in said) == ["0", "1", "5"] and none
     assert set(said[0]) == {"id", "url", "company", "title", "location", "employment_type", "status", "applied_at"}
+
+
+def test_a_new_trackers_tables_are_written_once(tmp_path, monkeypatch):
+    """Each table by itself was a write of its own through to the disk: on a slow one (CI's Windows, Dec 26) the desk's
+    first page waited over 30 seconds for a new tracker. Once for the tables and once for their version, no more."""
+    path = tmp_path / "new.db"
+    t = Tracker(path)
+    assert {"jobs", "events"} <= {r[0] for r in t.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    t.close()
+    made = path.read_bytes()[24:28]  # (SQLite's own count of the writes made to a file)
+    assert int.from_bytes(made, "big") <= 2
+    Tracker(path).close()
+    assert path.read_bytes()[24:28] == made  # (and opened again, none)
+
+
+def test_tables_that_cant_all_be_made_leave_a_new_file_empty(tmp_path, monkeypatch):
+    path = tmp_path / "new.db"
+    with monkeypatch.context() as m, pytest.raises(sqlite3.Error):
+        m.setattr(tracker, "_SCHEMA", tracker._SCHEMA + "; CREATE TABLE nonsense (")
+        Tracker(path)
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0
+    t = Tracker(path)  # (made whole at the next open)
+    t.upsert({"url": "https://careers.example.com/job/1", "title": "Technician", "company": "Example"})
+    t.close()

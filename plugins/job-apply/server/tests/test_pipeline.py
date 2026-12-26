@@ -542,29 +542,42 @@ def test_a_radio_group_beside_words_that_are_no_question_stays_optional(srv):
     assert run(go())["required"] is False
 
 
-def _profile_form(*labels, heading="Create your profile", kind="text"):
-    return {"headings": ["Profile Bootstrapping", heading], "fields": [
+def _profile_form(*labels, heading="Create your profile", kind="text", said="Profile Bootstrapping"):
+    return {"headings": [h for h in (said, heading) if h], "fields": [
         {"id": str(n), "kind": kind, "label": label} for n, label in enumerate(labels)]}
 
 
 def test_only_a_create_your_profile_of_name_phone_and_place_boxes_is_that_step():
-    """Northrop's dialog (live check, Dec 23): its heading, and only contact and place boxes. A resume, a question, a
-    password or another heading is another page."""
+    """Northrop's dialog (live check, Dec 23): its heading, and only contact and place boxes. A resume, a question
+    (where the site doesn't name the step itself), a password or another heading is another page."""
     boxes = ("First Name", "Last Name", "Country code", "Phone number", "Location")
     assert pipeline._profile_dialog(_profile_form(*boxes))
     assert pipeline._profile_dialog(_profile_form("First Name *", "Middle Name", "Email Address", "City", "Zip Code"))
     assert not pipeline._profile_dialog(_profile_form(*boxes, heading="Review your application"))
-    assert not pipeline._profile_dialog(_profile_form(*boxes, "Resume"))
-    assert not pipeline._profile_dialog(_profile_form(*boxes, "Why do you want to work here?"))
-    assert not pipeline._profile_dialog(_profile_form(*boxes, "Choose Password"))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, "Resume", said=""))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, "Resume", kind="file"))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, "Why do you want to work here?", said=""))
+    # Starbucks' (live check, Dec 25) asks one name more: called the review page, its Submit offered as the
+    # application's. The site's own name for the step says it, whatever else is asked there
+    for extra in ("Known as First Name", "Pronouns", "Why do you want to work here?"):
+        assert pipeline._profile_dialog(_profile_form(*boxes, extra))
+    # (nor does it need the names in boxes of their own, or at all: the review of 0.4.87)
+    assert pipeline._profile_dialog(_profile_form("Full Name", "Phone number", "Location"))
+    assert pipeline._profile_dialog(_profile_form("Phone number", "Location"))
+    assert pipeline._profile_dialog(_profile_form(*boxes, "Known as First Name", "Preferred Name", said=""))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, heading="Application Form"))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, "Choose Password", said=""))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, "Choose Password", kind="password"))
     assert not pipeline._profile_dialog({"headings": ["Create your profile"], "fields": []})
 
 
-@pytest.mark.parametrize("auto, beside", [(False, ""), (True, ""), (True, "?alerts"), (True, "?search")])
+@pytest.mark.parametrize("auto, beside", [(False, ""), (True, ""), (True, "?alerts"), (True, "?search"),
+                                          (False, "?known"), (True, "?known")])
 def test_a_create_your_profile_dialog_is_never_called_ready_nor_sent(srv, monkeypatch, auto, beside):
     """The dialog makes a profile on the site and sends no application: the desk stops there for the person, with
     Submit for me on too, and puts the profile's name over the site's own "1729" in its last name box. A box of the
-    page's own beside it (a job-alerts sign-up, a job search) doesn't make it the application."""
+    page's own beside it (a job-alerts sign-up, a job search) doesn't make it the application, nor one name more in it
+    (Starbucks' "Known as First Name": filled from the profile, and not asked)."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     job = srv.add_job(url=fixture_url("site/eightfold-create-profile.html") + beside, title="Technician",
                       company="Example Aerospace")["job"]
@@ -584,6 +597,110 @@ def test_a_create_your_profile_dialog_is_never_called_ready_nor_sent(srv, monkey
     assert (r.status, r.code, submitted) == ("needs_you", "profile_dialog", None), (r.code, r.reason, r.log)
     assert (first, last) == ("Sam", "Rivera"), r.log
     assert "no application" in r.reason and "Carry on" in r.reason, r.reason
+
+
+@pytest.mark.parametrize("auto, page", [
+    (True, "eightfold-create-profile.html?full"), (True, "eightfold-create-profile.html?nonames"),
+    (True, "email-gate.html"), (False, "email-gate.html")])
+def test_a_page_whose_submit_sends_no_application_is_never_called_ready_nor_sent(srv, monkeypatch, auto, page):
+    """A profile step the site names itself, with one box for the whole name or none (the review of 0.4.87), and a page
+    that asks for the email alone (KPMG's, live, Dec 25, called the review page): the desk fills it and leaves it."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    name, _, query = page.partition("?")
+    job = srv.add_job(url=fixture_url(f"site/{name}") + (f"?{query}" if query else ""), title="Technician",
+                      company="Example Advisory")["job"]
+    applier = Applier(srv)
+    applier.auto_submit = auto
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"], submit=auto)
+            await until(lambda: r.status in ("needs_you", "ready", "submitted"), about=state(r))
+            return r, await r.page.evaluate("() => [sessionStorage.submitted || null, "
+                                            "[...document.querySelectorAll('input')].map((i) => i.value)]")
+        finally:
+            await applier.stop()
+
+    r, (submitted, values) = run(go())
+    gate = name == "email-gate.html"
+    assert (r.status, r.code, submitted) == ("needs_you", "sends_first" if gate else "profile_dialog", None), \
+        (r.code, r.reason, r.log)
+    assert values[0] == ("sam.rivera@example.com" if gate else "Sam Rivera" if "full" in query else values[0]), values
+    if gate:
+        assert "before the application itself" in r.reason and "Carry on" in r.reason and not r.watch_for, r.reason
+
+
+@pytest.mark.parametrize("page", ["?review", "?last"])
+def test_an_applications_own_last_page_with_an_email_box_is_its_review_page(srv, monkeypatch, page):
+    """A last step that asks the email alone, its earlier steps filled by the site or before a restart, sends the
+    application: never said to send the email alone (the review of 0.4.87). Nor is a review page with a sign-up's
+    email box."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    job = srv.add_job(url=fixture_url("site/email-gate.html") + page, title="Technician",
+                      company="Example Advisory")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status in ("needs_you", "ready"), about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert r.status == "ready" and "before the application" not in r.reason, (r.code, r.reason, r.log)
+
+
+def test_only_the_email_a_site_asks_before_its_application_is_that_step():
+    box = {"id": "1", "kind": "text", "form": 0, "label": "Please enter your email to apply. This email will be "
+           "associated with your account and will receive related communications."}
+    button = {"id": "2", "text": "Submit", "is_submit": True, "form": 0}
+    assert pipeline._email_gate({"fields": [box]}, button)
+    for other in ({**box, "label": "Email address"}, {**box, "label": "Please enter your email to apply"},
+                  {**box, "form": 1}, {**box, "id": "f1-1"}):
+        assert not pipeline._email_gate({"fields": [other]}, button), other
+    question = {"id": "3", "kind": "radio_group", "form": 0, "label": "Are you 18 or older?", "value": "Yes"}
+    assert not pipeline._email_gate({"fields": [box, question]}, button)
+    assert not pipeline._email_gate({"fields": [box]}, {**button, "text": "Submit application"})
+
+
+@pytest.mark.parametrize("carry_on", [False, True])
+@pytest.mark.parametrize("typed", ["Rivera-Jones", None])
+def test_a_name_typed_on_the_profile_step_before_an_answer_on_the_card_stays(srv, monkeypatch, typed, carry_on):
+    """The step stopped on a question of its own; the person puts their name right in the browser window (or not) and
+    answers on the desk's card, or there and presses Carry on. What they typed is
+    theirs; the site's own "1729", left there, is still put right."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    job = srv.add_job(url=fixture_url("site/eightfold-create-profile.html") + "?extra", title="Technician",
+                      company="Example Aerospace")["job"]
+    from job_apply.desk import Desk
+    desk = Desk(srv)
+    applier = desk.applier
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status in ("needs_you", "ready"), about=state(r))
+            assert r.code == "questions" and await r.page.evaluate("() => ln.value") == "1729", (r.code, r.log)
+            if typed:
+                await r.page.fill("#ln", typed)
+            if carry_on:
+                await r.page.fill("#ex", "Safety")
+                applier.resume(job["id"])
+            else:
+                desk.answer(job["id"], [{"label": q["label"], "value": "Safety", "remember": False}
+                                        for q in r.questions])
+            await until(lambda: r.status in ("needs_you", "ready") and not r.questions, about=state(r))
+            return r, await r.page.evaluate("() => ln.value")
+        finally:
+            await applier.stop()
+
+    r, last = run(go())
+    assert (r.code, last) == ("profile_dialog", typed or "Rivera"), (r.code, r.reason, r.log)
 
 
 @pytest.mark.parametrize("by_person", [True, False])

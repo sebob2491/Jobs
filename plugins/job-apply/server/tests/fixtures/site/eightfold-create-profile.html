@@ -5,7 +5,9 @@
 <!-- like Northrop Grumman's Eightfold "Create your profile" (live check, Dec 23): name, phone and place boxes and a
      Submit that makes a profile and sends no application; its last name box filled by the site with "1729".
      ?resume: a resume box too, so it is an application like any other. ?alerts: a job-alerts sign-up at the page's
-     foot, and ?search: a job search in a form of its own above; neither makes it the application. -->
+     foot, and ?search: a job search in a form of its own above; neither makes it the application. ?known: the name the
+     person goes by asked too, as Starbucks' does (live check, Dec 25). ?full: one box for the whole name; ?nonames: none; ?extra: a
+     question the profile doesn't answer. -->
 <h2>Profile Bootstrapping</h2>
 <form id="f" novalidate>
   <h3>Create your profile</h3>
@@ -20,6 +22,24 @@
   if (location.search.includes('resume')) {
     document.querySelector('button').insertAdjacentHTML('beforebegin',
       '<label for="cv">Resume</label><input id="cv" type="file">');
+  }
+  if (location.search.includes('known')) {
+    document.querySelector('label[for=ln]').insertAdjacentHTML('beforebegin',
+      '<label for="kn">Known as First Name</label><input id="kn" required>');
+  }
+  if (location.search.includes('full') || location.search.includes('nonames')) {
+    for (const id of ['fn', 'ln']) {
+      document.querySelector(`label[for=${id}]`).remove();
+      document.getElementById(id).remove();
+    }
+  }
+  if (location.search.includes('full')) {
+    document.querySelector('label[for=cc]').insertAdjacentHTML('beforebegin',
+      '<label for="nm">Full Name</label><input id="nm" required>');
+  }
+  if (location.search.includes('extra')) {
+    document.querySelector('button').insertAdjacentHTML('beforebegin',
+      '<label for="ex">Which of our values speaks to you most?</label><input id="ex" required>');
   }
   if (location.search.includes('alerts')) {
     document.body.insertAdjacentHTML('beforeend', '<footer><h4>Job alerts</h4><label for="ja">Your email for job '
