@@ -51,7 +51,7 @@ from .pipeline import (_KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, MAIL_WATCH
                        Applier, _closed_notice, _maintenance_page, _may_accept_notices, _may_manage_accounts, _secret,
                        _test_identity, password_for, placed_key, question_key)
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board
-from .postings import FetchError, Posting, fetch_posting, finalize, moved, own_apply, parse_html, titled
+from .postings import FetchError, Posting, fetch_posting, finalize, moved, names_a_job, own_apply, parse_html, titled
 from .recommend import (applicant_degree, days_since, keep_last, not_interested_in, read_again, recommend, reread,
                         score_listing, target_titles, with_last_posting, WORKED_BEFORE_CAP, worked_before)
 from .search import (MAX_ALTERNATIVES, alternatives, every_employer, hourly_kept, load_companies, within_distance,
@@ -401,6 +401,7 @@ class Desk:
         self._searches = 0  # (counts the openings cleared: a search started before keeps none of what it finds)
         self._left_searches: set[asyncio.Task] = set()  # (still running after a clear: held until they end)
         self._serve_task: asyncio.Task | None = None
+        self._starting = asyncio.Lock()
         self._watch_file_atexit = False
         self.updates = UpdateCheck()  # a newer published version, said on the page
         self.datapack = datapack.DataPack()  # the list updates between versions (datapack.py)
@@ -645,24 +646,25 @@ class Desk:
         # the queue kept before a restart, back before the page is served: a call from it never meets (nor writes over)
         # the queue before that
         self.applier.restore()
-        served = self._serve_task is None or self._serve_task.done()  # (a new server, not one asked for again)
-        if served:
-            app = self.app()
-            for _ in range(START_TRIES):  # (another program can take a port found free before it's served on)
-                self.port = _free_port(port)
-                self._server = _QuietServer(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_config=None,
-                                                           access_log=False, log_level="warning", lifespan="off"))
-                self._serve_task = asyncio.get_running_loop().create_task(_serve(self._server))
-                for _ in range(200):
-                    if self._server.started or self._serve_task.done():
+        async with self._starting:  # (a second start meanwhile waits for the port this one is served on)
+            served = self._serve_task is None or self._serve_task.done()  # (a new server, not one asked for again)
+            if served:
+                app = self.app()
+                for _ in range(START_TRIES):  # (another program can take a port found free before it's served on)
+                    self.port = _free_port(port)
+                    self._server = _QuietServer(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_config=None,
+                                                               access_log=False, log_level="warning", lifespan="off"))
+                    self._serve_task = asyncio.get_running_loop().create_task(_serve(self._server))
+                    for _ in range(200):
+                        if self._server.started or self._serve_task.done():
+                            break
+                        await asyncio.sleep(0.05)
+                    if not self._serve_task.done():
                         break
-                    await asyncio.sleep(0.05)
-                if not self._serve_task.done():
-                    break
-                with contextlib.suppress(asyncio.CancelledError):
-                    self._serve_task.exception()  # (said below, once no port would do)
-            else:
-                raise RuntimeError(f"The Job Desk couldn't start on port {self.port}")
+                    with contextlib.suppress(asyncio.CancelledError):
+                        self._serve_task.exception()  # (said below, once no port would do)
+                else:
+                    raise RuntimeError(f"The Job Desk couldn't start on port {self.port}")
         # secrets.yaml's passwords into the computer's password vault, where there's one, before the desk reads any
         # (each once: one moved is out of the file; vault.py finds out once whether the vault works)
         try:
@@ -2252,19 +2254,23 @@ class Desk:
         if was.get("api") and (elsewhere or not posting.is_useful) and gone:
             # (its system's own word, whatever page its address then sends to: Greenhouse's board)
             return "Its site no longer posts it (read again just now).", ""
+        there = f"its address now opens another page, {title}"
         if was.get("api") and not gone:  # (its system's API failed just now, and its page wasn't read at the search)
-            return "", ""
+            return "", there if elsewhere else ""
         headings = [] if posting.is_useful else posting.description.split("\n")
-        if not posting.applies and _maintenance_page(
+        # (an address that names a job, with an Apply on its page, is that job's: /jobs/999/maintenance)
+        if not (posting.applies and names_a_job(posting.seen.get("landed") or "")) and _maintenance_page(
                 {"url": posting.seen.get("landed"), "title": posting.title, "headings": headings}, listed):
             return None
         if elsewhere:
-            return "", f"its address now opens another page, {title}"
+            return "", there
         own = own_apply(posting, was)
-        if was.get("apply") and not own and posting.parse_method == "page-text" and (
-                closed := _closed_notice({}, posting.description).rstrip(" .")) and not _closed_notice(
-                    {}, str(had.get("description") or "")):
+        closed = _closed_notice({}, posting.description).rstrip(" .") if not own and posting.parse_method == \
+            "page-text" and not _closed_notice({}, str(had.get("description") or "")) else ""
+        if closed and was.get("apply"):
             return f"Its page says \u201c{closed}\u201d.", ""
+        if closed and posting.seen.get("others"):  # (its Apply was a button, and the only one left is another job's)
+            return "", f"its page now says \u201c{closed}\u201d, beside other jobs' Apply"
         if posting.is_useful and not titled(posting, listed) \
                 and autofill.norm(posting.title) != autofill.norm(str(had.get("title") or "")):
             return "", f"its page is now titled {title}"

@@ -5059,6 +5059,30 @@ def test_a_port_taken_between_the_look_and_the_start_isnt_the_end_of_the_desk(sr
     assert len(found) == (desk_module.START_TRIES if always else 2)
 
 
+def test_two_starts_at_once_give_the_one_address_the_desk_is_served_on(srv, monkeypatch, job_apply_home):
+    """The second took the port as the first had it: another program's, just taken, with a watch file left for it."""
+    import socket
+
+    from job_apply import desk as desk_module
+    find = desk_module._free_port
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+        ports = [taken.getsockname()[1]]
+        monkeypatch.setattr(desk_module, "_free_port", lambda preferred: ports.pop() if ports else find(preferred))
+        desk = desk_module.Desk(srv)
+        desk.applier.start = lambda: None
+
+        async def go():
+            try:
+                urls = await asyncio.gather(*(desk.start(port=0, open_browser=False) for _ in range(2)))
+                assert all(f":{desk.port}/" in url for url in urls)
+            finally:
+                await desk.stop()
+        run(go())
+    assert not list(job_apply_home.rglob("desk_watch_*"))
+
+
 def test_a_folder_that_allows_no_lock_keeps_no_queue_and_says_so(srv, monkeypatch, job_apply_home):
     """The re-check of the restart: any error taking the queue's lock was read as another desk keeping the queue. Only
     a lock held elsewhere is that; one the folder doesn't allow (ENOLCK, ENOTSUP: a network drive, say) means no queue

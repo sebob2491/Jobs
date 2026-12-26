@@ -503,7 +503,8 @@ def _app_fields(data: dict[str, Any]) -> list[dict[str, Any]]:
 # A posting that has closed: "The job posting you are looking for has expired or the position has
 # already been filled" (Edward Jones' BrassRing), "This job is no longer available"
 _CLOSED = re.compile(
-    r"\b(?:posting|job|position|requisition|opening|vacancy)\b[^.]{0,60}?\b(?:has|have|is|was)\b(?: already)?(?: been)?"
+    r"\b(?:posting|job|position|requisition|opening|vacancy|(?:this|the) role)\b[^.]{0,60}?"
+    r"\b(?:has|have|is|was)\b(?: already)?(?: been)?"
     r" (?:expired|filled|closed|no longer (?:available|open|active|accepting))|no longer accepting applications", re.I)
 # A posting's words that only say when or how it closes, never that it has (the review of note 39's): a condition before
 # them in their sentence ("Applications will be accepted until the position has been filled", "If this job has
@@ -3919,7 +3920,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 entry["submit"] = True
             if state == "queued" and run.status == "needs_you" and run.need == "tailor":
                 entry["tailor"] = True
-            if state == "queued" and run.changed_since:  # (its card, and whether they pressed Carry on past it)
+            if state == "queued" and (run.changed_since or run.change_ok):  # (its card; pressed past it?)
                 entry["change_ok" if run.change_ok else "changed"] = True
             if state == "queued" and run.closed_undone:  # (put back after the desk's Skip of it: never skipped again)
                 entry["put_back"] = True
@@ -4015,12 +4016,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if into is not None:
                 kept = t.get(into, with_description=False) or {}
                 entry = {**entry, "id": into, "submit": entry.get("submit") is True and kept.get("status") == "saved"}
+                entry.pop("change_ok", None)  # (said of the address it had, not of the one kept)
             was = out.get(entry["id"])
             if was is None:
                 out[entry["id"]] = entry
                 continue
             both = {**was, "submit": was.get("submit") is True and entry.get("submit") is True}
-            for flag in ("pressed", "may_have_gone", "tailor", "changed", "change_ok", "put_back"):
+            if entry.get("change_ok") is not True:
+                both.pop("change_ok", None)
+            for flag in ("pressed", "may_have_gone", "tailor", "changed", "put_back"):
                 if entry.get(flag) is True:
                     both[flag] = True
             if entry.get("state") != "queued":

@@ -572,6 +572,11 @@ def _ids(address: str) -> set[str]:
     return set(re.findall(r"[^\W_]*\d[^\W_]*", unquote(address).casefold()))
 
 
+def names_a_job(address: str) -> bool:
+    """Whether an address's path has a job's number in it."""
+    return bool(_ids(re.sub(r"^\w+://[^/]*", "", address).partition("?")[0]))
+
+
 def moved(posting: Posting) -> bool:
     """Whether a posting's address sent the reader to another page that no longer names what its own address does: the
     numbers in it, wherever they stand (iCIMS' end "/job", all of them), or, where it has none, the last part of its
@@ -607,7 +612,9 @@ def own_apply(posting: Posting, was: dict[str, Any]) -> bool | None:
     if not link:
         return False if posting.seen.get("others") and not was.get("others") else None
     said, address = (unquote(re.sub(r"^\w+://[^/]*", "", u)).casefold() for u in (link, posting.url))
-    named = {i for i in _ids(re.sub(r"^\w+://[^/]*", "", had or "")) if len(i) > 3}
+    # (all the numbers of that link's path, and the longer ones of its query: a client's alone is every job's there)
+    path, _, query = re.sub(r"^\w+://[^/]*", "", had or "").partition("?")
+    named = _ids(path) | {i for i in _ids(query) if len(i) > 3}
     if any(ids and all(i in _ids(said) or len(i) > 4 and i in said for i in ids) for ids in (_ids(address), named)):
         return True
     return None if had is None else False

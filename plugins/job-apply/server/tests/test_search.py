@@ -4985,7 +4985,7 @@ def test_an_oracle_employer_is_read_to_its_total_and_its_newest_past_eight_pages
     assert len(asked) == 1 + 3 and "offset=400," in asked[-1]  # (the places, then 500 openings in three pages)
     asked.clear()
     other = {**HOURLY_ORACLE, "search": {"oracle": {"host": "other.fa.us2.oraclecloud.com", "site": "CX_1"}}}
-    run_companies(hourly_oracle_answer(asked, ["Alpha Wrangler"], total=1700), [other], SIX, limit=10)
+    run_companies(hourly_oracle_answer(asked, ["Alpha Wrangler"], total=1700), [other], "Alpha Wrangler", limit=10)
     # (the two newest pages, 0.4.87's, hold as many of the titles as are kept: enough)
     assert [a for a in asked[1:] if "selectedLocationsFacet" not in a] == [] and len(asked) == 1 + 2
     asked.clear()
@@ -6090,9 +6090,61 @@ def test_an_hourly_oracle_site_with_too_many_in_the_state_lists_as_many_as_are_k
             asked.append("places")
             return httpx.Response(200, json={"items": [{"locationsFacet": ORACLE_FACET, "requisitionList": []}]})
         return inner(request)
-    out = run_kept(answer, companies=(HOURLY_ORACLE,), near=home, limit=40)
+    out = run_kept(answer, companies=(HOURLY_ORACLE,), query="Alpha Wrangler", near=home, limit=40)
     assert asked == ["places", "state", "state", *["radius"] * (0 if home is None else 1 if near_home == 60 else 2)]
     assert {r["location"] for r in out["results"]} == listed and len(out["results"]) == 40 and not out["errors"]
+
+
+def test_a_title_none_of_the_newest_near_home_has_is_still_asked_for(wall, unpaced):
+    """Forty of one title among the newest near home were enough, and the other title's older openings weren't looked
+    for, with nothing said."""
+    asked: list[str] = []
+    inner = oracle_no_state(asked, 5000)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        url = unquote(str(request.url))
+        if "keyword" in url:
+            asked.append(re.search(r'keyword="([^"]*)"', url).group(1))  # type: ignore[union-attr]
+            return httpx.Response(200, json={"items": [{"TotalJobsCount": 10, "requisitionList": [
+                {"Id": f"b{n}", "Title": "Beta Wrangler", "PrimaryLocation": "Phoenix, AZ, United States"}
+                for n in range(10)]}]})
+        return inner(request)
+    out = run_kept(answer, companies=(HOURLY_ORACLE,), query="Beta Wrangler | Alpha Wrangler", near=ORACLE_HOME,
+                   limit=40)
+    assert asked == ["places", "radius", "radius", "Beta Wrangler"] and not out["errors"]
+    titles = [r["title"] for r in out["results"]]
+    assert titles.count("Beta Wrangler") == 10 and titles.count("Alpha Wrangler") == 30
+
+
+def test_an_ordinary_oracle_site_with_too_many_near_one_town_is_asked_near_another(wall, unpaced):
+    """"Too many there" was remembered for a week without the town: after a move the new town wasn't looked at."""
+    asked: list[str] = []
+    inner = oracle_no_state([], 5000)
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        url = unquote(str(request.url))
+        asked.append("radius" if "radius" in url else "title")
+        if "radius" in url:
+            return inner(request)
+        return httpx.Response(200, json={"items": [{"TotalJobsCount": 900, "requisitionList": [
+            {"Id": f"{len(asked)}-{n}", "Title": "Alpha Wrangler", "PrimaryLocation": "Austin, TX, United States"}
+            for n in range(200)]}]})
+    tucson = places.Place("Tucson", "AZ", 32.2226, -110.9747)
+    for home, reads in ((ORACLE_HOME, True), (ORACLE_HOME, False), (tucson, True)):
+        asked.clear()
+        run_kept(answer, companies=(ORDINARY_ORACLE,), near=home, within=25)
+        assert ("radius" in asked) is reads
+
+
+def test_what_a_workday_read_gave_before_it_failed_is_listed_however_it_names_places(wall, unpaced):
+    inner = workday_of([], total=60, where="Store 1234", titles=("Alpha Wrangler",))
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and json.loads(request.content)["offset"] == 20:
+            return httpx.Response(500)
+        return inner(request)
+    out = run_kept(answer)
+    assert len(out["results"]) == 20 and "are listed" in out["errors"][HOURLY_WD["name"]]
 
 
 def test_a_refusal_on_the_second_page_near_home_keeps_the_first(wall, unpaced):

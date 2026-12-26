@@ -1063,7 +1063,7 @@ SHOWS = {
     "a list of jobs at the same address": ("", CAREERS_HOME, "its page is now titled"),
     "closed, its description still structured": ("", CLOSED.replace("</head>", STRUCTURED), ONLY_ANOTHERS),
     # (whatever words say it, or none)
-    "closed in other words, beside another job": ("", CLOSED.replace(NO_LONGER, "This role has been filled."),
+    "closed in other words, beside another job": ("", CLOSED.replace(NO_LONGER, "We have hired someone."),
                                                   ONLY_ANOTHERS),
     "nothing said, beside another job": ("", CLOSED.replace(NO_LONGER, ""), ONLY_ANOTHERS),
     "another job at the same address, its title longer": ("", OTHER.replace(
@@ -1205,11 +1205,17 @@ OWN = "https://ats.example.com/connect/494282/login"
     # (the same requisition through another service: a saved posting's, Dec 2026)
     (["https://platform.example.net/connect/apply/x?icims_job_id=494282"], True),
     (["https://ats.example.com/connect/999/login"], False),
+    (["https://ats.example.com/connect/999/login?client=20264"], False),  # (a client's number, every job's there)
 ])
-def test_a_postings_own_apply_is_known_wherever_it_stands(links, own):
+@pytest.mark.parametrize("link", [OWN, "https://ats.example.com/connect/123/login?client=20264"])
+def test_a_postings_own_apply_is_known_wherever_it_stands(link, links, own):
+    links, had = [x.replace(OWN, link) for x in links], link
+    if link != OWN:
+        links = [x.replace("494282", "123") for x in links]
+        own = own and "platform" not in links[0]  # (a short number elsewhere, without the client's, tells nothing)
     page = "<h1>Alpha Wrangler</h1>" + "".join(f'<a href="{x}">Apply</a>' for x in links) + "<p>words</p>"
     posting = postings.parse_html(page, "https://careers.example.com/jobs/35300")
-    assert postings.own_apply(posting, {"apply": OWN, "others": False}) is own
+    assert postings.own_apply(posting, {"apply": had, "others": False}) is own
     assert "applies" not in posting.to_dict()
 
 
@@ -1238,6 +1244,57 @@ def test_a_closed_posting_sent_to_a_maintenance_job_is_no_site_being_down(srv, j
     desk.listings[0]["posting"]["seen"] = {"landed": url, "apply": "", "others": False}
     run, opened = at_its_turn(srv, monkeypatch, desk, url)
     assert opened == [] and run.code == "posting_changed"
+
+
+def test_an_api_that_fails_beside_an_address_now_another_jobs_waits_for_them(srv, job_apply_home, monkeypatch):
+    """The address names another job: nothing of the search is needed to see that."""
+    url = "https://job-boards.greenhouse.io/acme/jobs/1234567"
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if "boards-api" in str(request.url):
+            return httpx.Response(500)
+        if "1234567" in request.url.path:
+            return httpx.Response(302, headers={"Location": "/acme/jobs/7654321"})
+        return httpx.Response(200, text=THERE)
+    desk = one_opening(srv, monkeypatch, url, answer)
+    desk.listings[0]["posting"]["seen"] = {"api": True}
+    run, opened = at_its_turn(srv, monkeypatch, desk, url)
+    assert opened == [] and run.code == "posting_changed"
+
+
+def test_a_site_that_is_down_is_told_by_its_page_whatever_its_menu_has(srv, job_apply_home, monkeypatch):
+    """"How to apply" in the menu of "Down for scheduled maintenance": that isn't another job's page."""
+    url = "https://careers.example.com/jobs/1"
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/jobs/1":
+            return httpx.Response(302, headers={"Location": "/maintenance"})
+        return httpx.Response(200, text='<title>Down for scheduled maintenance</title><a href="/how">How to apply</a>'
+                              "<h1>Down for scheduled maintenance</h1><p>We will be back soon.</p>")
+    desk = one_opening(srv, monkeypatch, url, answer)
+    run, opened = at_its_turn(srv, monkeypatch, desk, url)
+    assert opened == [run.job_id]  # (its own opening says that, and tries again)
+
+
+def test_a_filled_posting_whose_only_apply_links_are_other_jobs_waits_for_them(srv, job_apply_home, monkeypatch):
+    """Its own Apply was a button its script drew, beside "Similar jobs" from the first: the desk pressed theirs."""
+    url = "https://careers.example.com/jobs/1"
+    similar = '<h2>Similar jobs</h2><a href="/jobs/999/apply">Apply</a>'
+    page = "<h1>Field Service Engineer</h1><p>This role has been filled.</p>" + "<p>words</p>" * 60 + similar
+    desk = one_opening(srv, monkeypatch, url, lambda r: httpx.Response(200, text=page))
+    desk.listings[0]["posting"]["seen"] = {"landed": url, "apply": "", "others": True}
+    run, opened = at_its_turn(srv, monkeypatch, desk, url)
+    assert opened == [] and run.code == "posting_changed" and "has been filled" in run.reason
+
+
+def test_a_carry_on_for_one_address_is_never_one_for_another_made_the_same_job(srv, job_apply_home, monkeypatch):
+    desk = _idle_desk(srv)
+    monkeypatch.setattr(type(srv.tracker()), "merged_into", lambda self, job_id: 2)
+    monkeypatch.setattr(type(srv.tracker()), "get",
+                        lambda self, job_id, **kw: {"status": "saved"} if job_id == 2 else None)
+    one, two = {"id": 1, "state": "queued", "change_ok": True}, {"id": 2, "state": "queued"}
+    for entries in ([one, two], [two, one]):
+        assert desk.applier._merged_entries(entries) == [{"id": 2, "state": "queued", "submit": False}]
 
 
 def test_what_the_search_saw_of_a_postings_page_is_kept_with_its_text(job_apply_home):
@@ -1295,6 +1352,9 @@ def test_a_carry_on_past_a_changed_posting_is_still_theirs_after_a_restart(srv, 
         again = one_opening(srv, monkeypatch, url, answer)
         again.applier._restore_queue()
         assert again.applier.runs[run.job_id].change_ok
+        again.applier._queue_owner, again.applier._closing = True, False
+        assert again.applier._save_queue() and '"change_ok": true' in (
+            job_apply_home / "desk-queue.json").read_text(encoding="utf-8")  # (a second restart too)
         await turn(again, url, opened)
         assert opened == [run.job_id]
     asyncio.run(go())
@@ -1532,7 +1592,7 @@ def _form(title: str) -> str:
 
 
 @pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
-@pytest.mark.parametrize("home", [CAREERS_HOME, CLOSED.replace(NO_LONGER, "This role has been filled.")])
+@pytest.mark.parametrize("home", [CAREERS_HOME, CLOSED.replace(NO_LONGER, "We have hired someone.")])
 def test_in_the_browser_a_posting_closed_since_the_search_never_fills_another_jobs_form(srv, job_apply_home,
                                                                                         monkeypatch, loop, home):
     """The whole way, with the desk's own reader and browser: the posting's address sends to a careers home listing

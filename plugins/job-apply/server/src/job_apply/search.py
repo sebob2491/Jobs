@@ -1714,7 +1714,7 @@ async def _workday(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, 
             out.append(Listing(
                 company="", title=p.get("title", ""), url=f"{base}{p.get('externalPath') or ''}",
                 location=where, posted=str(p.get("postedOn") or ""),
-                external_id=(p.get("bulletFields") or [""])[0], ats="workday",
+                external_id=(p.get("bulletFields") or [""])[0], ats="workday", in_area=named_area,
                 **said_workplace(p.get("remoteType")),  # ("Hybrid", "Remote": a tenant's field, where it has it)
             ))
             if so_far is not None:
@@ -3911,7 +3911,7 @@ async def _oracle_by_place(ask: Callable[..., Awaitable[dict[str, Any]]], host: 
     near, facts, home, once = _NEAR.get(), _FACTS.get(), _HOME.get(), _ONCE.get()
     spare = spare or (lambda: ORACLE_PAGES)
     # (an employer that isn't hourly, with more than is read by place: asked by title alone for a week)
-    big = f"oracle-big|{host}|{site}|{json.dumps(sorted(terms))}|{near[1] if near else ''}"
+    big = f"oracle-big|{host}|{site}|{json.dumps(sorted(terms))}|{f'{near[0].label} {near[1]:g}' if near else ''}"
     if not once and facts and facts.get(big):
         raise NoPlaceFilter(f"{host} has more openings there than are read by place")
     try:
@@ -4000,6 +4000,8 @@ async def _oracle_pages(ask: Callable[..., Awaitable[dict[str, Any]]], host: str
                         else len(page) < ORACLE_MOST) or ONE_TRY.get():
             break
     if over:
+        if notes is not None:
+            notes["newest"] = True  # (its other openings there weren't read: an old one of a title may be among them)
         raise _TooMany(over)
     return out
 
@@ -4877,6 +4879,7 @@ async def search_companies(
         once = by_place(company, kind, terms, around is not None)  # (once, by place, with no title)
         hourly = once  # (... paced, timed and kept as an hourly employer's)
         asked = site_alternatives(search[kind], query)
+        by_home = False  # (some read around the home town, the rest by title: put in one order after)
         so_far: list[Listing] = []
         kept_key = ""
         if hourly:
@@ -4915,7 +4918,7 @@ async def search_companies(
             whose.came_back(company["name"])
 
         async def in_turn() -> None:
-            nonlocal tried, once, hourly, wordings
+            nonlocal tried, once, hourly, wordings, by_home
             nonlocal total
             todo = list(wordings)
             total = len(todo)
@@ -4934,14 +4937,19 @@ async def search_companies(
                     _ONCE.set(False)
                     area = [x for x in so_far if x.in_area or location_matches(x.location, terms) is not False]
                     so_far.clear()
-                    if area and kind == "oracle":  # (what was read by place, nearest home first: enough is enough)
+                    by_home = bool(area) and kind == "oracle"
+                    if by_home:  # (what was read by place, nearest home first: enough is enough)
                         near_home = _each_title_in_turn(area, query, strict_titles, _miles_from(near, terms)) \
                             if query.strip() else area
                         found.extend(near_home)
                         # (counted as they will be kept: none of the next state's, nor posted too long ago)
                         if len({x.url for x in near_home if posted_within_days is None or (
                                 days_since(x.posted) or 0) <= posted_within_days}) >= max(cap, HOURLY_KEEP):
-                            tried, total, todo = 1, 1, []
+                            # (of an area read in part, the titles none of these is one of are asked for still)
+                            todo = [w for w in todo if notes.get("newest") and not any(
+                                target_hit(x.title, [w], strict_titles) for x in near_home)]
+                            tried, total = (0, len(todo)) if todo else (1, 1)
+                            notes["titles"] = total
                 # no site there to answer: nor for its next wordings
                 except (httpx.ConnectError, httpx.ConnectTimeout) as e:
                     failed.append(f"{type(e).__name__}: {str(e)[:200]}")
@@ -4987,6 +4995,10 @@ async def search_companies(
                 found = list(so_far)  # (what the one search had read when it failed or was stopped)
             if query.strip() and is_hourly(company):
                 found = _each_title_in_turn(found, query, strict_titles, _miles_from(near, terms))
+        elif by_home and query.strip():  # (each title in turn, nearest first; then the near titles their search gave)
+            ranked = _each_title_in_turn(found, query, strict_titles, _miles_from(near, terms))
+            titled = {id(x) for x in ranked}
+            found = ranked + [x for x in found if id(x) not in titled]
         if not in_time:
             errors[company["name"]] = (f"its searches took over {seconds} s, so they were stopped"
                                        + ("; the results found by then are listed" if found else ""))
