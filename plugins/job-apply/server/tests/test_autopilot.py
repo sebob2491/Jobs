@@ -3038,6 +3038,28 @@ def test_a_notice_over_a_further_step_leaves_the_job_to_be_filled_again(srv, job
     assert list(after.tasks) == [("apply", one)] and after.runs[one].held_why == "restart"
 
 
+@pytest.mark.parametrize("who, presses, held", [
+    ("autopilot", [True], False), ("autopilot", [True, True], False),  # (the email, then the page of its code)
+    ("autopilot", [True, False], True),
+    ("autopilot", [False, True], True),  # (after a step of the application's own, an email box may be its last)
+    ("person", [False], False),
+])
+def test_an_email_step_before_the_application_holds_nothing(srv, who, presses, held):
+    """A press on a step that only asks for an email, before the application's own, is no reason to hold autopilot's
+    job. What the page says after it still counts, as after any (Applier._says_it_went), for anyone's."""
+    a, r = Applier(srv), Run(1, "Technician", "Acme Fab", by=who)
+    for email in presses:
+        a._may_send(r, the_page("Next", "Email", is_submit=False), "Next", email=email)
+    assert r.maybe_sent == "Next" and r.may_have_sent is held
+    before = r.maybe
+    a._may_send(r, the_page("I Agree", is_submit=False), "I Agree", over=True)
+    assert r.may_have_sent is held and r.maybe_from == before[1]
+    a._sent_nothing(r, before)
+    assert r.maybe == before
+    a._sent_nothing(r)
+    assert not r.maybe_sent and not r.may_have_sent
+
+
 @pytest.mark.parametrize("now, further", [
     ({"headings": ["Privacy Notice"]}, False),  # (a notice drawn in the page, a dialog to no reader)
     ({"dialogs": [{"heading": "Privacy Notice", "text": "Our notice", "buttons": [{"id": "x", "text": "I Agree"}]}],
