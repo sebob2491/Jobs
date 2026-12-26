@@ -1,0 +1,33 @@
+# Phoenix-area employers that hire for hourly work and aren't chains in Las Vegas too: grocers, Goodwill and a
+# city's custodians and maintenance workers. A person's own ~/.job-apply/companies.yaml names this list
+# (`lists: [phoenix-hourly-local]`) to search it (the chains are hourly-chains; `phoenix-hourly`, the list these were
+# in before, names both: search.LIST_ALIASES). Same shape as data/companies.yaml. Each careers site was read off the
+# live pages in Dec 2026, and every entry was added only after its `search` block came back with postings, each with a
+# title, a place and its text (City of Scottsdale's NEOGOV board with custodian, maintenance and recreation titles).
+
+companies:
+  - name: Goodwill of Central and Northern Arizona
+    careers_url: https://goodwillaz.wd1.myworkdayjobs.com/GoodwillAZ
+    ats: workday              # (live check, Dec 2026)
+    az_sites: Phoenix, Peoria
+    confidence: medium        # live check, Dec 2026: two openings in the Phoenix area (Field Service Technician I, Asset Protection and Safety Coordinator)
+    search: {workday: https://goodwillaz.wd1.myworkdayjobs.com/GoodwillAZ}
+  - name: City of Scottsdale
+    careers_url: https://www.governmentjobs.com/careers/scottsdaleaz
+    ats: neogov               # scottsdaleaz.gov/careers links to this NEOGOV board (Dec 2026)
+    az_sites: Scottsdale
+    confidence: high          # live check, Dec 2026 (searched by custodian, maintenance, recreation and pool titles): Custodian - Stadium Operations and Maintenance Worker I - Sports Complex openings in Scottsdale (19 openings in all)
+    search: {neogov: scottsdaleaz}
+  - name: Fry's Food Stores (Kroger)
+    careers_url: https://eluq.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_2001
+    ats: oracle_hcm           # jobs.kroger.com redirects to this Oracle Recruiting site (live check, Dec 2026)
+    az_sites: Phoenix, Glendale, Gilbert, Mesa, Surprise
+    confidence: high          # live check, Dec 2026: 35 Arizona openings, Cashier in Glendale, Phoenix, Gilbert, Surprise and Mesa
+    search: {oracle: {host: eluq.fa.us2.oraclecloud.com, site: CX_2001}}
+    mail_domains: [thekrogerco.com]  # its Oracle's sign-up code mails from here (live check, Dec 23)
+  - name: Bashas' (Food City, AJ's Fine Foods)
+    careers_url: https://fa-epss-saasfaprod1.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1
+    ats: oracle_hcm           # bashas.com/careers links to this Oracle Recruiting site (live check, Dec 2026)
+    az_sites: Scottsdale, Phoenix, Casa Grande, Flagstaff
+    confidence: high          # live check, Dec 2026: 37 Arizona openings, Cashier at Bashas' stores (Scottsdale, Flagstaff) and Food City (Casa Grande)
+    search: {oracle: {host: fa-epss-saasfaprod1.fa.ocs.oraclecloud.com, site: CX_1}}

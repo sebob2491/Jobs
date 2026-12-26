@@ -35,8 +35,35 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `search.py`: employer job searches (an hourly list's employers once by place, kept by every title, nearest home first,
     their requests paced, and the postings read after a search, one pace a site for the process: `HOURLY_LISTS`,
     `by_place`, `pace`; a Workday data centre that answered 429 rests and is then paced, for every employer on it:
-    `rest_workday`, `resting_long`; that one answer is kept six hours in `by_place_kept.json`, never with
-    `JOB_APPLY_NEVER_SUBMIT=1`: `_Keep`);
+    `rest_workday`, `resting_long`, and a data centre is sent 4 requests at once at most, each one's turn taken before
+    its place among them: `centre_place`; that one answer is kept six hours in `by_place_kept.json`, never with
+    `JOB_APPLY_NEVER_SUBMIT=1`: `_Keep`;
+    a connection that fails is tried twice, 5 s each; employers answer as they come (`Watch`, `watched`: what the desk
+    merges into its list at most once a second, `desk._AsTheyCome`), those with a match last time asked first; the
+    boards only the browser reads run beside the others, 3 tabs at most, one while a job is going, one page at a time
+    for a portal (`server._Tabs`; UKG's and Paycom's portal is the host); `recommend.py` reads postings meanwhile: each employer's best as it answers, never on
+    a data centre still being searched, the rest by score once all have (`_Reading`); an employer whose search
+    failed keeps its openings for 7 days, "as of" that day, read again at its job's turn, before the desk opens it, at
+    the site's pace (`keep_last`, `Desk.still_posted`; one that is gone is skipped and taken off the list, but only
+    where a plain read of that same address gave the posting before: `read_plain`; an answer that isn't surely that
+    posting changes nothing, and none changes where the job is applied to: `postings.still_there`; one that now asks
+    what the person lacks waits for them on a card, `posting_changed`);
+    a site that refuses (401, 403, 429, a bot check) isn't sent the other titles, nor asked for any of its postings
+    (`Watch.refused`), nor again at its jobs' turn within the hour;
+    a site is asked for less: a Workday place filter whose values name the state is found once and kept a week
+    (`_Facts`, `site_facts.json`; a list of towns is looked up each search, and a site with nothing in the area is
+    asked by title, each answer listing its places), and a site it counts few openings at (`WORKDAY_WHOLE` a title
+    asked) is read once with no title, matched here; an hourly employer's Oracle site is asked by distance from the home town, else for the state, 200 a
+    page (8 pages, then by title, remembered a week), and its Eightfold site is sent the state; any other employer's
+    Oracle or Eightfold site is asked for each title without the place first, which also gives the remote and
+    country-wide openings, and by place only where a title finds more than one answer holds (Oracle's 200;
+    Eightfold's `EIGHTFOLD_WHOLE`, and only once a read of that title's pages this week showed that each opening names
+    its state), never in more requests than the titles alone took before; an Eightfold site that ignores the state is
+    then read without it for the first title only; four titles, across the kinds of work
+    (`alternatives`), where a site must be asked by title; read by place, an employer that isn't hourly keeps title
+    matches, then near titles, then the rest; posting texts are kept 7 days (`postings_kept/`, `recommend._Postings`;
+    never with `JOB_APPLY_NEVER_SUBMIT=1`) and one is read again at its job's turn; 24 employers at once;
+    `tests/test_search_budget.py` holds the most requests Find jobs may make);
   - `indeed.py`: openings from Indeed, found by Claude through the person's own Indeed connector from a desk request (the titles and
     town: `indeed_requests`, `give_indeed`) and checked here (`indeed_url`, `plain`, `IndeedBoard.give`); never called by the desk itself;
   - `recommend.py`: ranking;
@@ -63,8 +90,10 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `formseen.py`: hashes of the forms the desk got through at each employer (`formseen.json`), so a desk-side stop can say the
     form has changed since.
 - `data/companies.yaml` is the default employer list (`semiconductor-az`), and
-  `data/lists/*.yaml` holds the others (`phoenix-metro`, `las-vegas`, `phoenix-hourly`). A person's own
-  `~/.job-apply/companies.yaml` names lists under `lists:`.
+  `data/lists/*.yaml` holds the others (`phoenix-metro`, `las-vegas`, `hourly-chains`: the chains that hire by the
+  hour in the Phoenix area and Las Vegas, ticked for either; `phoenix-hourly-local`: Phoenix's own grocers, Goodwill
+  and Scottsdale). A person's own `~/.job-apply/companies.yaml` names lists under `lists:`; the old name
+  `phoenix-hourly` is read as both hourly lists (`search.LIST_ALIASES`), so a file that has it loses no employer.
 - `data/places.yaml`: hand-entered town centres (latitude, longitude) for "Within N miles"; no geocoding. They win
   over `data/us_places.csv`, the Census Bureau's places for the whole US (built by `server/scripts/build_places.py`,
   never edited by hand), which is read only with a state beside the town.
@@ -159,6 +188,10 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     `shape-awkward`, never compared with the last run nor written to an issue), and its shapes job prints
     `nightly_summary.py --compare-shapes <live-pipeline> <shape-awkward>` in the run's summary: the employers where the
     awkward profile got less far than the plain one, and the values audit's warnings only it drew.
+  - The search check (no `--pipeline`, no `--role`) asks each employer for its own list's role and state
+    (`live_identity.search_roles`; an hourly list's employer the store jobs'), puts one Workday data centre's employers
+    in one process (`data_centre_groups`), and prints a `::warning::` line where a site counts openings in the area and
+    the desk kept none (for an hourly Oracle site that gave no count, one request by distance).
   - Add `--save-postings <dir>` (the search check, not `--pipeline`) to save each job system's first posting API
     answer, scrubbed, as `<dir>/<system>.json`: the form of the posting readers' fixtures (`tests/fixtures/postings`,
     made up today). Look one over before it replaces a made-up one (the repo is public).

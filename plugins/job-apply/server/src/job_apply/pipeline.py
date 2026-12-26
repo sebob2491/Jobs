@@ -1232,7 +1232,7 @@ STOP_CODES = frozenset({
     "site_blocks", "try_later", "posting_closed", "application_ended",
     # the person's by the rules
     "bot_check", "captcha", "cookie_banner", "notice_theirs", "agreement_theirs", "sends_first", "practice_stop",
-    "profile_dialog", "assessment", "screening", "maybe_duplicate", "tailor", "cover_letter",
+    "profile_dialog", "assessment", "screening", "maybe_duplicate", "tailor", "cover_letter", "posting_changed",
     # accounts, sign-ins and emails: the person's steps, then the desk's own that didn't work
     "account_theirs", "account_form_filled", "account_captcha", "security_questions", "email_code",
     "verify_pending", "account_form_more", "account_step_failed", "sign_in_refused", "reset_failed",
@@ -1596,6 +1596,7 @@ class Run:
     # posting is theirs then, never skipped by itself again
     closed_skipped: bool = False
     closed_undone: bool = False
+    change_ok: bool = False  # its posting asks more than when they picked it, and they pressed Carry on (still_posted)
     hands_on: bool = False  # the person pressed Resume on it: what they did in the browser is never reloaded away
     # the desk went on with it, begun, without the person's Resume, where they may have worked in its tab meanwhile:
     # the queue picked it up by itself past its pause (_pick_up_left), their Undo of its Skip, or Apply on it again
@@ -2256,6 +2257,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
     def __init__(self, srv: Any, keep_queue: bool = False):
         self.srv = srv  # the server module: its tools, tracker() and browser
+        # (the desk's: reads a job's opening again before its page opens: ("gone" or "changed", what to say of it), or
+        # None where the job goes on)
+        self.still_posted: Callable[[int], Awaitable[tuple[str, str] | None]] | None = None
         # The Job Desk's own queue is kept in QUEUE_FILE as it changes, and picked up again as the desk starts after a
         # restart (keep_queue: the desk's; the live check's appliers and a test's own keep none). Whether this desk
         # keeps it (QUEUE_LOCK, taken as it starts: None until then, and nothing is written before it's read back), or
@@ -2541,6 +2545,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self.went_on_from_card(run)  # (before enqueue clears its questions: one of theirs not answered is left)
         if run is not None and run.entries_told:
             run.entries_ok = dict(run.entries_told)  # (a card said a section was short: gone on with, if unchanged)
+        if run is not None and run.need == "posting_changed":
+            run.change_ok = True
         if run is not None and run.need in ("stuck", "sign_in", "bot_check"):
             run.load_reloaded = True  # (what they did in the browser is never reloaded away: a loading page is said)
         if run is not None:
@@ -5418,6 +5424,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # the site's error) isn't that.
         waited_out = not fresh and run.try_later and run.page is not None and not run.page.is_closed()
         run.try_later = False
+        if self.still_posted is not None and not run.started and not run.closed_undone:
+            what, said = await self.still_posted(run.job_id) or ("", "")
+            if run.status != "running":  # (Skip, or "I submitted it", pressed while it was read)
+                return
+            if what == "gone":
+                await self.skip(run.job_id, closed=said)
+                return
+            if what == "changed" and not run.change_ok:
+                return self._pause(run, "posting_changed", f"This posting has changed since you picked it: {said}. "
+                                   "Press Carry on to apply anyway, or Skip.", code="posting_changed")
         run.pass_mono = time.monotonic()  # (a 429 from its site from here on, its page's opening too: a limit)
         run.started = True  # (its application begins: after a restart it's left on a card, never queued by itself)
         # (fresh only for a try after the site's error: a stand-in for _open, a test's, takes the job alone)

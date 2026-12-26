@@ -20,7 +20,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import yaml
 
@@ -311,10 +311,10 @@ def drop_images(folder: Path) -> int:
 
 
 # --everywhere: each list's employers with the role their jobs are looked for in (finance is paused; the Las Vegas
-# list is IT jobs only, the Phoenix hourly list's are store jobs). The nightly's accounts and search checks cover
+# list is IT jobs only, the hourly lists' are store jobs). The nightly's accounts and search checks cover
 # these lists, and no others
 LIST_ROLES = {"semiconductor-az": "technician", "phoenix-metro": "hr", "las-vegas": "it",
-              "phoenix-hourly": "retail"}
+              "hourly-chains": "retail", "phoenix-hourly-local": "retail"}
 # Job systems whose emailed link names the employer's own site, so the desk tells one employer's mail from
 # another's (pipeline.own_link): their employers may wait on mail at the same time. Every other system's
 # employers wait one after another (one inbox; a code from the same sender is anyone's)
@@ -322,6 +322,44 @@ LINKED_SYSTEMS = {"workday"}
 # A search's name for the job system its applications run on, where they differ (SuccessFactors' older sites,
 # its Recruiting Marketing pages; asml.com's own search, whose Apply opens Workday)
 SYSTEM_OF_SEARCH = {"sfclassic": "successfactors", "rmk": "successfactors", "sitecore": "workday"}
+
+
+def search_roles(lists: Mapping[str, Path] | None = None) -> dict[str, str]:
+    """The role each employer on the lists is asked for in the search check: its list's (LIST_ROLES), and for an
+    employer on an hourly list the store jobs', whichever other list it is on too (Circle K)."""
+    from job_apply import search
+
+    paths = lists if lists is not None else search.employer_lists()
+    out: dict[str, str] = {}
+    for name in sorted(LIST_ROLES, key=lambda n: n not in search.HOURLY_LISTS):
+        data = yaml.safe_load(paths[name].read_text(encoding="utf-8")) or {}
+        for c in data.get("companies") or []:
+            if isinstance(c, dict) and c.get("name"):
+                out.setdefault(c["name"], LIST_ROLES[name])
+    return out
+
+
+def data_centre_groups(companies: list[dict[str, Any]], n: int) -> list[list[dict[str, Any]]]:
+    """`companies` in `n` groups for processes run at once, the employers of one Workday data centre all in one (each
+    process paces and rests a data centre only for itself: search.rest_workday), the groups about the same size and
+    each in the given order. Every process works out the same groups."""
+    from job_apply.search import workday_centre
+
+    keys: list[set[str]] = []
+    for c in companies:
+        sites = (c.get("search") or {}).get("workday") or []
+        keys.append({workday_centre(urlsplit(str(u)).hostname or "")
+                     for u in (sites if isinstance(sites, list) else [sites])} - {""})
+    joined: list[tuple[set[str], list[int]]] = []
+    for i, centres in enumerate(keys):
+        hits = [g for g in joined if g[0] & centres]
+        members = sorted({i, *(j for g in hits for j in g[1])})
+        joined = [g for g in joined if g not in hits]
+        joined.append((centres.union(*(g[0] for g in hits)), members))
+    shares: list[list[int]] = [[] for _ in range(n)]
+    for _, members in sorted(joined, key=lambda g: (-len(g[1]), g[1][0])):
+        min(shares, key=len).extend(members)
+    return [[companies[i] for i in sorted(share)] for share in shares]
 
 
 def everywhere_employers(lists: Mapping[str, Path] | None = None) -> list[dict[str, str]]:

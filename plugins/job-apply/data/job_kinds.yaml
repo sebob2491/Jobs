@@ -9,7 +9,8 @@
 kinds:
   - id: store
     label: Store and cashier
-    titles: [Cashier, Sales Associate, Store Associate, Stocker, Team Member, Customer Service Associate, Merchandiser]
+    titles: [Cashier, Sales Associate, Store Associate, Stocker, Team Member, Customer Service Associate, Merchandiser,
+             Personal Shopper, Donation Attendant, Member Specialist]
     # (Dec 2026, near Phoenix: Retail Sales 28 at Lowe's and Safeway, Merchandise Associate and Retail Merchandise
     # Associate 19 at TJX, Front End Entry Level 19 at Safeway, Front End Team Member 2 at Bashas')
     also:
@@ -17,19 +18,30 @@ kinds:
       Merchandiser: [Merchandising]
       Sales Associate: [Retail Sales]
       Store Associate: [Merchandise Associate, Retail Merchandise Associate]
-      Cashier: [Front End Entry Level, Front End Team Member, Guest Advocate]  # (Guest Advocate: Target's cashiers)
+      Cashier: [Front End Entry Level, Front End Team Member, Front End Checkout Team Associate, Guest Advocate]
+      # (Guest Advocate: Target's cashiers; Front End Checkout Team Associate: Walmart's)
+      Personal Shopper: [In-Store Shopper]
   - id: grocery
     label: Grocery
-    titles: [Courtesy Clerk, Bagger, Deli Clerk, Produce Clerk, Bakery Clerk, Grocery Clerk, Cart Attendant]
+    titles: [Courtesy Clerk, Bagger, Deli Clerk, Produce Clerk, Bakery Clerk, Grocery Clerk, Cart Attendant,
+             Fuel Center Clerk]
+    also:  # (as some grocers write them)
+      Deli Clerk: [Deli/Clerk]
+      Produce Clerk: [Produce/Clerk]
+      Bakery Clerk: [Bakery/Clerk]
   - id: food
     label: Food and restaurant
-    titles: [Crew Member, Team Member, Cook, Line Cook, Dishwasher, Host, Server, Barista, Food Service Worker]
+    titles: [Crew Member, Team Member, Cook, Line Cook, Dishwasher, Host, Server, Barista, Food Service Worker,
+             Server Assistant, Busser, Food Runner, Prep Cook, Cafe Associate]
     also: {Host: [Hostess], Dishwasher: [Dish Washer], Barista: [Broista]}  # (Broista: Dutch Bros' word)
   - id: warehouse
     label: Warehouse and delivery
     titles: [Warehouse Associate, Package Handler, Picker, Packer, Material Handler, Loader, Driver Helper,
-             Delivery Driver, Warehouse Worker]
-    also: {Loader: [Unloader]}
+             Delivery Driver, Warehouse Worker, Merchandise Processor]
+    also:
+      Loader: [Unloader]
+      # ("Warehouse" alone counts only as the whole of a title before a dash: search._WHOLE_ONLY)
+      Warehouse Worker: [Warehouse, Hourly Warehouse Operations]
   - id: hotel
     label: Hotel and casino
     titles: [Housekeeper, Room Attendant, Front Desk Agent, Bell Attendant, Steward, Cage Cashier]

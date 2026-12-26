@@ -163,8 +163,8 @@ jobs:
           #   args: --pipeline --fake-passwords --parallel 4 --lists phoenix-metro --role finance
           #   minutes: 30
           - check: search  # whether each employer's search works, on the lists in live_identity.LIST_ROLES
-            args: --lists phoenix-metro,semiconductor-az,las-vegas,phoenix-hourly --parallel 4
-            minutes: 40  # (about 145 employers: 30 held the 107 of the first two lists)
+            args: --lists phoenix-metro,semiconductor-az,las-vegas,hourly-chains,phoenix-hourly-local --parallel 4
+            minutes: 55  # (about 180 employers, wd1's 35 and more in one process)
           # (each application goes as far as the rules let it: up to 5 minutes a round, more rounds and one Resume, the
           # owner's call, Oct 13; the minutes leave room for that)
           # the test identity, its accounts made, at every employer on the lists in live_identity.LIST_ROLES (the

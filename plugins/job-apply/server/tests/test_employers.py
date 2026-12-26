@@ -21,7 +21,7 @@ ORACLE = "Oracle on its own address"
 KNOWN_DIFFERENT = {
     "Micron": "search host differs",
     "Northrop Grumman": "domain differs", "Starbucks": "domain differs",
-    "Texas Instruments": ORACLE, "American Express": ORACLE, "Honeywell Aerospace": ORACLE,
+    "Texas Instruments": ORACLE, "American Express": ORACLE, "Honeywell": ORACLE,
 }
 KNOWN_OWN_PAGE = [
     "Infineon", "Thermo Fisher Scientific", "MGM Resorts", "Caesars Entertainment", "Wynn Resorts",
@@ -67,7 +67,7 @@ def test_each_shipped_entrys_link_gives_its_search():
             assert entry["name"] not in KNOWN_DIFFERENT, f"{entry['name']} now matches: take it off KNOWN_DIFFERENT"
         else:
             assert entry["name"] in KNOWN_DIFFERENT, f"{entry['name']}'s link gives a different search"
-    assert (reproduced, total) == (62, 108)
+    assert (reproduced, total) == (70, 116)
     assert len(KNOWN_DIFFERENT) == 45
 
 
@@ -98,7 +98,7 @@ def test_each_shipped_entrys_job_link_gives_its_search():
             assert d.kind == kind and not d.guessed, (entry["name"], link)
             assert same(kind, d.cfg, cfg) if kind == "workday" else d.cfg == cfg, (entry["name"], link, d.cfg)
         count += 1
-    assert count == 108
+    assert count == 116
 
 
 @pytest.mark.parametrize("link, why", [
@@ -494,7 +494,8 @@ def test_the_check_search_looks_for_the_persons_kinds_of_work(monkeypatch, job_a
     greenhouse(monkeypatch)
     run(employers.add("https://boards.greenhouse.io/axon"))
     assert asked == [["Cashier", "Sales Associate", "Store Associate", "Stocker", "Team Member",
-                      "Customer Service Associate", "Merchandiser"]], asked
+                      "Customer Service Associate", "Merchandiser", "Personal Shopper", "Donation Attendant",
+                      "Member Specialist"]], asked
 
 
 # ---------------------------------------------------------------- other systems

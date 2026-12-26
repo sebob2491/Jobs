@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextlib
 import functools
 import inspect
@@ -18,7 +19,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, AsyncIterator, Callable
 from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import httpx
@@ -39,11 +40,11 @@ from .mailbox import MailboxError, site_domain
 from .postings import FetchError, Posting, fetch_posting, finalize, parse_html
 from .recommend import avoided_title
 from .render import KINDS, NAMES, PAGES, references_markdown, render_pdf, to_html
-from .search import (ICIMS_FRAME, Reach, companies_path, eightfold_page_url, employer_lists, every_employer,
-                     icims_search, icims_state, infor_search, keep_listings, kept_limit, load_companies, location_terms,
-                     no_answer, parse_eightfold, paycom_search, places_read_once, rmk_search, search_companies,
-                     set_search_area, sfclassic_search, sitecore_search, title_in_query, ukg_search, unreached_at,
-                     wordings_for)
+from .search import (ICIMS_FRAME, WATCH, Reach, all_alternatives, companies_path, eightfold_page_url, employer_lists,
+                     every_employer, icims_search, icims_state, infor_search, is_hourly, keep_listings, kept_limit,
+                     load_companies, location_terms, no_answer, parse_eightfold, paycom_page_url, paycom_search,
+                     places_read_once, rmk_search, search_companies, set_search_area, sfclassic_search,
+                     sitecore_search, title_in_query, ukg_board_url, ukg_search, unanswered, unreached_at, wordings_for)
 from .search import search_area as search_area_now
 from .tracker import APPLICATION_STATUSES, Tracker, standing
 
@@ -576,6 +577,72 @@ def _home_for(within_miles: float | None) -> towns.Place | None:
     return home
 
 
+BROWSER_TABS = 3  # the tabs a search's browser-only boards are read in at once, at most; one while a job is going
+TAB_WAIT = 0.1  # seconds between looks for a free tab
+
+
+def _jobs_going() -> bool:
+    """Is the Job Desk filling a job, or about to (one queued)?"""
+    from . import desk
+
+    d = desk._desk
+    return d is not None and any(run.status in ("queued", "running") for run in d.applier.runs.values())
+
+
+def _portal(kind: str, cfg: Any) -> str:
+    """The portal an employer's browser board is on: its host where employers share one (UKG's recruiting2, Paycom's),
+    else the employer's own search."""
+    shared = {"ukg": ukg_board_url, "paycom": paycom_page_url}.get(kind)
+    if shared is not None:
+        with contextlib.suppress(Exception):  # (a block that names no board is said by its own search)
+            return str(urlsplit(shared(cfg)).hostname)
+    return json.dumps([kind, cfg], sort_keys=True, default=str)
+
+
+class _Tabs:
+    """A search's turns at the browser: BROWSER_TABS at once, one while `busy()` (a job queued or being filled: the
+    browser is the person's and the applications' first), given in the order they're asked for."""
+
+    def __init__(self, busy: Callable[[], bool]) -> None:
+        self.busy = busy
+        self.open = 0
+        self.line: list[object] = []
+
+    @contextlib.asynccontextmanager
+    async def tab(self) -> AsyncIterator[None]:
+        me = object()
+        self.line.append(me)
+        try:
+            while self.line[0] is not me or self.open >= (1 if self.busy() else BROWSER_TABS):
+                await asyncio.sleep(TAB_WAIT)
+            self.open += 1
+        finally:
+            self.line.remove(me)
+        try:
+            yield
+        finally:
+            self.open -= 1
+
+
+async def _search_board(kind: str, cfg: Any, wording: str, found: list[Any], location: str | None) -> None:
+    """One wording's search of a board the browser reads, its openings put into `found`."""
+    if kind == "icims":
+        await icims_search(functools.partial(browser.frames_html, inner=ICIMS_FRAME), cfg, wording, found,
+                           icims_state(location_terms(location)))
+    elif kind == "paycom":
+        await paycom_search(browser.capture_json, cfg, wording, found)
+    elif kind == "ukg":
+        await ukg_search(browser.capture_json, cfg, wording, found)
+    elif kind == "rmk":
+        await rmk_search(browser.capture_json, cfg, wording, found)
+    elif kind == "sfclassic":
+        await sfclassic_search(browser.listing_pages, cfg, wording, found)
+    elif kind == "infor":
+        await infor_search(browser.capture_json, cfg, wording, found)
+    else:
+        await sitecore_search(browser.capture_json, cfg, wording, found)
+
+
 @tool()
 async def search_company_jobs(
     query: str,
@@ -657,117 +724,202 @@ async def search_company_jobs(
     else:
         strict = {t.casefold() for t in config.kind_titles(prof)}
         near = towns.home(prof)[0]  # (their home town, when the profile has one: hourly openings nearest first)
-    reach = Reach()
-    out = await search_companies(query, companies, location, limit_per_company, companies=listed,
-                                 posted_within_days=posted_within_days, strict_titles=strict, near=near, reach=reach)
-    # Eightfold career sites refuse scripted API calls; let a real page make the call instead.
     by_name = {c["name"]: c for c in listed}
-    for name, err in list(out["errors"].items()):
-        cfg = (by_name.get(name, {}).get("search") or {}).get("eightfold")
-        if not cfg or "403" not in err:
-            continue
-        try:
-            data = await browser.capture_json(eightfold_page_url(cfg, query, location), "/api/pcsx/search")
-        except Exception as e:  # keep the original error, add why the fallback failed too
-            out["errors"][name] = f"{err}; browser fallback: {type(e).__name__}: {str(e).splitlines()[0][:150]}"
-            continue
-        found = parse_eightfold(data, cfg["host"])
-        out["results"].extend(keep_listings(
-            name, found, location_terms(location), kept_limit(by_name.get(name, {}), limit_per_company), query,
-            posted_within_days, (lambda title: title_in_query(title, query, strict)) if query.strip() else None))
-        del out["errors"][name]
-    # Sites whose search only answers in the browser (ASML, iCIMS, Paycom, Amkor, Benchmark): one background tab
-    # per wording, or one for the whole board when titles are matched here.
-    for item in out.pop("needs_browser", []):
-        name, cfg = item["company"], item["config"]
-        if reach.given_up(name):
-            continue
-        found, failures, unreached, down = [], [], [], False
-        wordings = wordings_for(item["kind"], query)
-        with places_read_once():  # (a posting read for one wording isn't requested again for the next)
-            for wording in wordings:
-                try:
-                    if item["kind"] == "icims":
-                        await icims_search(functools.partial(browser.frames_html, inner=ICIMS_FRAME), cfg, wording,
-                                           found, icims_state(location_terms(location)))
-                    elif item["kind"] == "paycom":
-                        await paycom_search(browser.capture_json, cfg, wording, found)
-                    elif item["kind"] == "ukg":
-                        await ukg_search(browser.capture_json, cfg, wording, found)
-                    elif item["kind"] == "rmk":
-                        await rmk_search(browser.capture_json, cfg, wording, found)
-                    elif item["kind"] == "sfclassic":
-                        await sfclassic_search(browser.listing_pages, cfg, wording, found)
-                    elif item["kind"] == "infor":
-                        await infor_search(browser.capture_json, cfg, wording, found)
-                    else:
-                        await sitecore_search(browser.capture_json, cfg, wording, found)
-                except SiteDown as e:  # the board itself is down: said plainly
-                    failures.append(str(e))
-                    down = True
-                except Exception as e:  # one wording failing keeps the others' results
-                    why = str(e).splitlines()[0][:150] if str(e) else ""
-                    failures.append(f"browser search: {type(e).__name__}: {why}")
-                    if no_answer(e) and not found:  # no site there to answer: nor for its next wordings
-                        unreached.append(unreached_at(e) or host_of(by_name.get(name, {}).get("careers_url")))
-                        break
-        if unreached and len(unreached) == len(failures) and not found:
-            reach.note(name, unreached[0])
-        elif found or not failures or down:  # (a browser that wouldn't start says nothing of the site)
-            reach.note(name, None)
-        if failures:
-            out["errors"][name] = failures[0] + (
-                f" ({len(failures)} of {len(wordings)} searches failed)" if found else "")
-        out["results"].extend(keep_listings(
-            name, found, location_terms(location), kept_limit(by_name.get(name, {}), limit_per_company), query,
-            posted_within_days, (lambda title: title_in_query(title, query, strict)) if query.strip() else None))
-    reach.say(out["errors"])
     avoid = [w for w in config.avoid_list(exclude or []) if norm(w)]  # ("Senior, Call Center": two)
     t = tracker()
-    kept, below, elsewhere, other_types, avoided, farther = [], 0, 0, 0, 0, 0
-    for r in out["results"]:
-        if avoid and avoided_title(str(r.get("title") or ""), avoid):
-            avoided += 1
-            continue
-        job = t.find_by_url(r["url"])
-        if job:
-            r["tracked"] = {"id": job["id"], "status": job["status"]}
-        said = pay.from_fields(r) or (pay.from_fields(job) if job else None)
-        if said is not None:
-            r["pay"] = pay.shown(said)
-        if pay.meets(said, min_pay) is False:  # (listed and below: one not listed always stays)
-            below += 1
-            continue
-        if job and wplace.better(dict(job), r):  # (where it's done, as its job in the tracker says it better)
-            r.update({k: job[k] for k in wplace.FIELDS})
-        if not wplace.keeps((r.get("workplace") or "", r.get("workplace_source") or ""), places):
-            elsewhere += 1  # (said surely, and not one asked for: one that doesn't say always stays)
-            continue
-        said_type = r.get("employment_type") or (job["employment_type"] if job else "") or ""
-        if employment.types_of(said_type):
-            r["employment_type"], r["employment_types"] = said_type, employment.types_of(said_type)
-        if not employment.keeps(employment.types_of(said_type), kinds):
-            other_types += 1  # (said, and none of the types asked for: one that doesn't say always stays)
-            continue
-        if home is not None:
-            far = towns.away(home, r.get("location"), job.get("location") if job else None)
-            if far is not None:
-                r["miles"], r["miles_to"], r["miles_sure"] = round(far["miles"]), far["place"], far["sure"]
-            if not towns.keeps(far, r.get("workplace") or "", within_miles):
-                farther += 1  # (surely farther, and not remote: an unknown place always stays)
+
+    def sift(rows: list[dict[str, Any]], left_out: collections.Counter) -> list[dict[str, Any]]:
+        """The rows the person's filters keep, each marked with what the tracker and the home town say of it;
+        `left_out` counts the rest, by the filter that left each out."""
+        kept = []
+        for r in rows:
+            if avoid and avoided_title(str(r.get("title") or ""), avoid):
+                left_out["avoided"] += 1
                 continue
-        kept.append(r)
-    out["results"] = kept
+            job = t.find_by_url(r["url"])
+            if job:
+                r["tracked"] = {"id": job["id"], "status": job["status"]}
+            said = pay.from_fields(r) or (pay.from_fields(job) if job else None)
+            if said is not None:
+                r["pay"] = pay.shown(said)
+            if pay.meets(said, min_pay) is False:  # (listed and below: one not listed always stays)
+                left_out["below"] += 1
+                continue
+            if job and wplace.better(dict(job), r):  # (where it's done, as its job in the tracker says it better)
+                r.update({k: job[k] for k in wplace.FIELDS})
+            if not wplace.keeps((r.get("workplace") or "", r.get("workplace_source") or ""), places):
+                left_out["elsewhere"] += 1  # (said surely, and not one asked for: one that doesn't say stays)
+                continue
+            said_type = r.get("employment_type") or (job["employment_type"] if job else "") or ""
+            if employment.types_of(said_type):
+                r["employment_type"], r["employment_types"] = said_type, employment.types_of(said_type)
+            if not employment.keeps(employment.types_of(said_type), kinds):
+                left_out["other_types"] += 1  # (said, and none of the types asked for: one that doesn't say stays)
+                continue
+            if home is not None:
+                far = towns.away(home, r.get("location"), job.get("location") if job else None)
+                if far is not None:
+                    r["miles"], r["miles_to"], r["miles_sure"] = round(far["miles"]), far["place"], far["sure"]
+                if not towns.keeps(far, r.get("workplace") or "", within_miles):
+                    left_out["farther"] += 1  # (surely farther, and not remote: an unknown place always stays)
+                    continue
+            kept.append(r)
+        return kept
+
+    watch = WATCH.get()
+
+    def tell(name: str, rows: list[dict[str, Any]], error: str) -> None:
+        """An employer's answer, filtered as the whole one is, to whoever watches the search."""
+        if watch is not None:
+            watch.found(name, sift([dict(r) for r in rows], collections.Counter()), error)
+
+    def refused(name: str, error: str, rows: list[dict[str, Any]]) -> bool:
+        """Is the browser's turn still to come (told after it)? Only where the site gave a plain request nothing: one
+        that answered and then refused is left at that, its openings listed with the refusal."""
+        return "403" in error and not rows and bool((by_name.get(name, {}).get("search") or {}).get("eightfold"))
+
+    def http_found(name: str, rows: list[dict[str, Any]], error: str) -> None:
+        if not refused(name, error, rows):
+            tell(name, rows, error)
+
+    def keep(name: str, found: list[Any]) -> list[dict[str, Any]]:
+        company = by_name.get(name, {})
+        most = kept_limit(company, limit_per_company)
+        return keep_listings(name, found, location_terms(location), most, query, posted_within_days,
+                             (lambda title: title_in_query(title, query, strict)) if query.strip() else None,
+                             () if is_hourly(company) else
+                             [t for t in all_alternatives(query) if t.casefold() not in strict])
+
+    busy = watch.busy if watch is not None and watch.busy is not None else _jobs_going
+    tabs = _Tabs(busy)
+    portals: dict[str, asyncio.Lock] = {}  # (one page at a time for one portal)
+    reach = Reach()
+
+    async def board(item: dict[str, Any]) -> tuple[str, list[dict[str, Any]], str]:
+        """One employer whose search only answers in the browser (ASML, iCIMS, Paycom, Amkor, Benchmark): a
+        background tab per wording, or one for the whole board when titles are matched here, in a view of its own."""
+        name, cfg = item["company"], item["config"]
+        found: list[Any] = []
+        failures: list[str] = []
+        unreached: list[str] = []
+        down = False
+        wordings = wordings_for(item["kind"], query)
+        portal = portals.setdefault(_portal(item["kind"], cfg), asyncio.Lock())
+        async with reach.turn(name, 2), portal:
+            if reach.given_up(name):
+                return name, [], ""  # (told, with the reason, once every board is done: all_boards)
+            # (places_read_once: a posting read for one wording isn't requested again for the next)
+            with browser.desk_view(), places_read_once():
+                for wording in wordings:
+                    try:
+                        async with tabs.tab():
+                            await _search_board(item["kind"], cfg, wording, found, location)
+                        reach.came_back(name)
+                    except SiteDown as e:  # the board itself is down: said plainly
+                        failures.append(str(e))
+                        down = True
+                        reach.came_back(name)
+                    except Exception as e:  # one wording failing keeps the others' results
+                        why = str(e).splitlines()[0][:150] if str(e) else ""
+                        failures.append(f"browser search: {type(e).__name__}: {why}")
+                        if no_answer(e) and not found:  # no site there to answer: nor for its next wordings
+                            unreached.append(unreached_at(e) or host_of(by_name.get(name, {}).get("careers_url")))
+                            break
+                        reach.not_silent(name)  # (its other wordings don't keep the next board waiting)
+            # (within its turn, so the next of its server's employers knows)
+            silent = bool(unreached) and len(unreached) == len(failures) and not found
+            if silent:
+                reach.note(name, unreached[0])
+            elif found or not failures or down:  # (a browser that wouldn't start says nothing of the site)
+                reach.note(name, None)
+        error = ""
+        if silent:
+            error = unanswered(unreached[0])
+        elif failures:
+            error = failures[0] + (f" ({len(failures)} of {len(wordings)} searches failed)" if found else "")
+        rows = keep(name, found)
+        tell(name, rows, error)
+        return name, rows, error
+
+    async def all_boards(items: list[dict[str, Any]]) -> list[tuple[str, list[dict[str, Any]], str]]:
+        """Every board, started in the watch's order (they take the tabs in turn), answered in the list's order."""
+        rank = watch.rank if watch is not None else None
+        order = sorted(range(len(items)), key=lambda i: rank(items[i]["company"]) if rank else 0)
+
+        async def ask(which: list[int]) -> dict[int, tuple[str, list[dict[str, Any]], str]]:
+            running = {i: asyncio.ensure_future(board(items[i])) for i in which}
+            try:
+                return {i: await task for i, task in running.items()}
+            finally:
+                for task in running.values():
+                    task.cancel()
+                if running:
+                    await asyncio.wait(running.values())
+
+        said = await ask(order)
+        # (one given up on whose server has answered another since is asked after all; the rest are said)
+        said.update(await ask([i for i in order if reach.ask_after_all(items[i]["company"])]))
+        for i in order:
+            if (name := items[i]["company"]) in reach.skipped:
+                said[i] = (name, [], reach.not_asked(name))
+                tell(*said[i])
+        return [said[i] for i in range(len(items))]
+
+    boards: asyncio.Task | None = None
+
+    def started(shared: dict[str, set[str]], items: list[dict[str, Any]]) -> None:
+        nonlocal boards
+        if watch is not None:
+            watch.expect(shared)
+        boards = asyncio.create_task(all_boards(items))  # (beside the other searches, not after them)
+
+    try:
+        out = await search_companies(query, companies, location, limit_per_company, companies=listed,
+                                     posted_within_days=posted_within_days, strict_titles=strict, near=near,
+                                     within=within_miles, reach=reach, on_found=http_found, on_start=started,
+                                     on_refused=watch.refused.add if watch else None,
+                                     rank=watch.rank if watch else None)
+        out.pop("needs_browser", None)
+        # Eightfold career sites refuse scripted API calls; let a real page make the call instead.
+        for name, err in list(out["errors"].items()):
+            if not refused(name, err, [r for r in out["results"] if r["company"] == name]):
+                continue
+            cfg = by_name[name]["search"]["eightfold"]
+            try:
+                with browser.desk_view():
+                    async with tabs.tab():
+                        data = await browser.capture_json(eightfold_page_url(cfg, query, location), "/api/pcsx/search")
+            except Exception as e:  # keep the original error, add why the fallback failed too
+                out["errors"][name] = f"{err}; browser fallback: {type(e).__name__}: {str(e).splitlines()[0][:150]}"
+                tell(name, [], out["errors"][name])
+                continue
+            rows = keep(name, parse_eightfold(data, cfg["host"]))
+            out["results"].extend(rows)
+            del out["errors"][name]
+            if watch is not None:  # (the site answers the browser: its postings are read as any)
+                watch.refused.discard(name)
+            tell(name, rows, "")
+        for name, rows, error in await boards if boards is not None else []:
+            if error:
+                out["errors"][name] = error
+            out["results"].extend(rows)
+    finally:
+        if boards is not None and not boards.done():
+            boards.cancel()
+            await asyncio.wait([boards])
+    reach.say(out["errors"])
+    left_out: collections.Counter = collections.Counter()
+    out["results"] = sift(out["results"], left_out)
     if min_pay:
-        out["below_min_pay"] = below
+        out["below_min_pay"] = left_out["below"]
     if places:
-        out["other_workplace"] = elsewhere
+        out["other_workplace"] = left_out["elsewhere"]
     if kinds:
-        out["other_employment_type"] = other_types
+        out["other_employment_type"] = left_out["other_types"]
     if avoid:
-        out["excluded_titles"] = avoided
+        out["excluded_titles"] = left_out["avoided"]
     if home is not None:
-        out["farther_away"] = farther
+        out["farther_away"] = left_out["farther"]
     out["count"] = len(out["results"])
     return out
 

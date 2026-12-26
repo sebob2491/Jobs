@@ -267,13 +267,13 @@ def test_its_employers_are_a_few_per_job_system_from_the_plugins_lists(job_apply
 def test_everywhere_is_every_employer_on_the_lists_with_its_role_and_system():
     """--everywhere (the owner's call, Oct 11: "lets have practice runs make one"): the test identity at every
     employer with a search on the lists in LIST_ROLES (the semiconductor list for technician jobs, the Phoenix list
-    for HR jobs, the Las Vegas list for IT jobs: the design of Oct 18, A3; the Phoenix hourly list for store
+    for HR jobs, the Las Vegas list for IT jobs: the design of Oct 18, A3; the hourly lists for store
     jobs), once each, with its search's system."""
     employers = li.everywhere_employers()
     names = [e["name"] for e in employers]
     assert len(names) == len(set(names)) and len(names) > 120, len(names)
     assert li.LIST_ROLES == {"semiconductor-az": "technician", "phoenix-metro": "hr", "las-vegas": "it",
-                             "phoenix-hourly": "retail"}
+                             "hourly-chains": "retail", "phoenix-hourly-local": "retail"}
     assert set(li.LIST_ROLES) == {e["list"] for e in employers} == set(search.employer_lists())  # (every list)
     by = {e["name"]: e for e in employers}
     assert (by["KLA"]["role"], by["KLA"]["system"]) == ("technician", "workday")
@@ -305,7 +305,8 @@ def test_an_employer_with_no_search_is_said_with_its_why_or_that_it_gives_none(t
                             ("phoenix-metro", [{"name": "Example Fab"}, {"name": "Example Quiet"},
                                                {"name": "Example Gate", "no_search": "again"}]),
                             ("las-vegas", [{"name": "Example Casino", "search": {}}]),
-                            ("phoenix-hourly", [{"name": "Example Store", "search": {"workday": "https://s.example"}}])):
+                            ("hourly-chains", [{"name": "Example Store", "search": {"workday": "https://s.example"}}]),
+                            ("phoenix-hourly-local", [])):
         lists[name] = tmp_path / f"{name}.yaml"
         lists[name].write_text(yaml.safe_dump({"companies": companies}), encoding="utf-8")
     assert li.skipped_employers(lists) == [

@@ -335,10 +335,18 @@ companies:
     confidence: high          # live check, Oct 2026: the search answers; its 6 openings were all in Las Vegas, NV
     search: {oracle: {host: ebtw.fa.us2.oraclecloud.com, site: CX_1}}
   - name: Honeywell Aerospace
+    careers_url: https://icfcjb.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Aerospace
+    ats: oracle_hcm           # its own Oracle Recruiting site since it left Honeywell (2026)
+    az_sites: Phoenix (Aerospace HQ, Deer Valley), Tempe
+    confidence: medium        # counted on its site, Dec 23 (one request): 198 openings within 25 miles; no form filled
+    related: [Honeywell]      # the company it left: a job there is the person's to place
+    search: {oracle: {host: icfcjb.fa.ocs.oraclecloud.com, site: Aerospace}}
+  - name: Honeywell
     careers_url: https://careers.honeywell.com/en/sites/Honeywell
     ats: oracle_hcm           # careers.honeywell.com is a Phenom-styled Oracle Recruiting site on the ibqbjb.fa.ocs pod (site CX_1)
-    az_sites: Phoenix (Aerospace HQ, Deer Valley), Tempe
+    az_sites: Phoenix, Tempe
     confidence: high          # live check, Oct 2026: Phoenix and Tempe openings come back from this search
+    related: [Honeywell Aerospace]  # a company of its own since it left: a job there is the person's to place
     search: {oracle: {host: ibqbjb.fa.ocs.oraclecloud.com, site: CX_1}}
   - name: Boeing
     careers_url: https://jobs.boeing.com/
@@ -458,3 +466,15 @@ companies:
     az_sites: Scottsdale (HQ), Phoenix
     confidence: high          # live check, Oct 2026: 48 openings, 9 in Arizona (staff accountants, a controller)
     search: {workday: https://taylormorrison.wd1.myworkdayjobs.com/TaylorMorrisonCareers}
+  - name: DriveTime
+    careers_url: https://drivetime.wd1.myworkdayjobs.com/DriveTime
+    ats: workday
+    az_sites: Phoenix area
+    confidence: medium        # counted on its site, Dec 23 (one request): 40 openings; no form filled
+    search: {workday: https://drivetime.wd1.myworkdayjobs.com/DriveTime}
+  - name: WM
+    careers_url: https://emcm.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/WMCareers
+    ats: oracle_hcm
+    az_sites: Phoenix area
+    confidence: medium        # counted on its site, Dec 23 (one request): 15 openings near Phoenix; no form filled
+    search: {oracle: {host: emcm.fa.us2.oraclecloud.com, site: WMCareers}}

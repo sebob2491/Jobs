@@ -196,7 +196,7 @@ def test_a_title_of_ones_own_can_be_typed_and_taken_out(srv, fresh):
 
 # ------------------------------------------------------------------ screen 3: where
 @pytest.mark.parametrize("path, ideas, lists, count", [
-    ("hourly", [], ["phoenix-hourly"], None),
+    ("hourly", [], ["hourly-chains", "phoenix-hourly-local"], None),
     ("office", ["HR Generalist"], ["phoenix-metro"], None),
     ("technician", ["Equipment Technician"], [search.BUILTIN_LIST], None),
 ])
@@ -246,7 +246,8 @@ def test_where_needs_a_state_and_a_list(srv, fresh):
         await _next(page)
         first = await page.inner_text("#setup-error")
         await page.fill("#setup-town", "Chandler, AZ")
-        await page.uncheck("[data-setup-list=phoenix-hourly]")
+        await page.uncheck("[data-setup-list=hourly-chains]")
+        await page.uncheck("[data-setup-list=phoenix-hourly-local]")
         await _next(page)
         return first, await page.inner_text("#setup-error")
 
@@ -669,7 +670,7 @@ def desk_setup_path():
 
 
 # ------------------------------------------------------------------ Las Vegas on the hourly path
-def test_a_las_vegas_town_on_the_hourly_path_gets_the_las_vegas_list_and_is_told(srv, fresh):
+def test_a_las_vegas_town_on_the_hourly_path_gets_the_chains_and_the_las_vegas_list_and_is_told(srv, fresh):
     sizes = {c["name"]: c["count"] for c in search.search_area()["choices"]}
 
     async def body(page, desk):
@@ -681,9 +682,9 @@ def test_a_las_vegas_town_on_the_hourly_path_gets_the_las_vegas_list_and_is_told
         return ticked, await page.inner_text("#setup-covered"), await page.inner_text("#setup-count")
 
     ticked, said, count = _on_page(srv, body)
-    assert ticked == ["las-vegas"]
-    assert "hourly list covers the Phoenix area only for now" in said and "Las Vegas list" in said
-    assert f"{sizes['las-vegas']} employers" in count
+    assert sorted(ticked) == ["hourly-chains", "las-vegas"]
+    assert "chains that hire by the hour" in said and "Las Vegas list" in said
+    assert f"{sizes['las-vegas'] + sizes['hourly-chains']} employers" in count
 
 
 def test_phoenix_is_not_claimed_when_only_a_las_vegas_list_is_ticked(srv, fresh):
@@ -926,8 +927,8 @@ def test_the_las_vegas_list_is_described_as_what_it_is(srv, fresh):
         return await page.inner_text("#setup-covered")
 
     said = _on_page(srv, body)
-    assert "casinos, hotels and other large Las Vegas employers" in said and "few hourly openings yet" in said
-    assert "IT people" not in said
+    assert "casinos, hotels and other large Las Vegas employers" in said
+    assert "IT people" not in said and "Phoenix" not in said
 
 
 # ------------------------------------------------------------------ the second half: quick questions, consents, the end

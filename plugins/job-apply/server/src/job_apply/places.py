@@ -302,6 +302,16 @@ NO_HOME = ("Within N miles needs your home town, and your profile doesn't say it
            "profile (Settings, Your profile).")
 
 
+def nearest(lat: float, lon: float, most: float = 30.0) -> str:
+    """The name ("Mesa, AZ") of the town nearest a point, of the plugin's own and the whole country's, "" where none
+    is within `most` miles."""
+    here = Place("", "", lat, lon)
+    all_places = [p for ps in known().values() for p in ps] + list(national().values())
+    close = [p for p in all_places if abs(p.lat - lat) < 1 and abs(p.lon - lon) < 1]
+    best = min(close, key=lambda p: miles(here, p), default=None)
+    return best.label if best is not None and miles(here, best) <= most else ""
+
+
 def _state_code(said: str) -> str:
     """A state as a profile writes it ("AZ", "az", "Arizona", "Ariz.") as its code; "" for none or one this can't
     read."""

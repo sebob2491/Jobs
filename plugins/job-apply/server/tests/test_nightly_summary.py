@@ -188,7 +188,7 @@ def test_the_last_runs_changes_are_sorted_into_the_desks_the_sites_and_the_bette
 _NEED_OF = {"bot_check": "bot_check", "captcha": "captcha", "questions": "questions", "tailor": "tailor",
             "maybe_duplicate": "maybe_duplicate", "your_submit": "your_submit", "account_as_you_apply": "your_submit",
             "email_code": "email_code", "verify_pending": "email_code", "submit_failed": "submit_failed",
-            "check_submit": "check_submit", "restarted": "restarted"}
+            "check_submit": "check_submit", "restarted": "restarted", "posting_changed": "posting_changed"}
 
 
 def _coded_comment(reason) -> str:
