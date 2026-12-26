@@ -188,6 +188,9 @@ class _QuietServer(uvicorn.Server):
         yield
 
 
+START_TRIES = 5  # the ports the desk tries to serve on before it says it can't start
+
+
 async def _serve(server: uvicorn.Server) -> None:
     """uvicorn ends a start that fails (the port taken meanwhile) with sys.exit(1); inside the
     MCP server that would end it too. Here it only ends the desk's own task."""
@@ -644,16 +647,21 @@ class Desk:
         self.applier.restore()
         served = self._serve_task is None or self._serve_task.done()  # (a new server, not one asked for again)
         if served:
-            self.port = _free_port(port)
-            cfg = uvicorn.Config(self.app(), host="127.0.0.1", port=self.port, log_config=None, access_log=False,
-                                 log_level="warning", lifespan="off")
-            self._server = _QuietServer(cfg)
-            self._serve_task = asyncio.get_running_loop().create_task(_serve(self._server))
-            for _ in range(200):
-                if self._server.started or self._serve_task.done():
+            app = self.app()
+            for _ in range(START_TRIES):  # (another program can take a port found free before it's served on)
+                self.port = _free_port(port)
+                self._server = _QuietServer(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_config=None,
+                                                           access_log=False, log_level="warning", lifespan="off"))
+                self._serve_task = asyncio.get_running_loop().create_task(_serve(self._server))
+                for _ in range(200):
+                    if self._server.started or self._serve_task.done():
+                        break
+                    await asyncio.sleep(0.05)
+                if not self._serve_task.done():
                     break
-                await asyncio.sleep(0.05)
-            if self._serve_task.done():
+                with contextlib.suppress(asyncio.CancelledError):
+                    self._serve_task.exception()  # (said below, once no port would do)
+            else:
                 raise RuntimeError(f"The Job Desk couldn't start on port {self.port}")
         # secrets.yaml's passwords into the computer's password vault, where there's one, before the desk reads any
         # (each once: one moved is out of the file; vault.py finds out once whether the vault works)

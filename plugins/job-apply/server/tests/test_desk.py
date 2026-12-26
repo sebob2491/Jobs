@@ -5027,6 +5027,38 @@ def test_the_desks_port_is_never_one_another_program_holds():
             assert _free_port(port) != port, (address, reuse, listening)
 
 
+@pytest.mark.parametrize("always", [False, True])
+def test_a_port_taken_between_the_look_and_the_start_isnt_the_end_of_the_desk(srv, monkeypatch, always):
+    """Windows' tests, Dec 26: another program took the port the desk had just found free, and the desk didn't open."""
+    import socket
+
+    from job_apply import desk as desk_module
+    find, found = desk_module._free_port, []
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as taken:
+        taken.bind(("127.0.0.1", 0))
+        taken.listen()
+
+        def free_port(preferred: int) -> int:
+            found.append(taken.getsockname()[1] if always or not found else find(preferred))
+            return found[-1]
+        monkeypatch.setattr(desk_module, "_free_port", free_port)
+        desk = desk_module.Desk(srv)
+        desk.applier.start = lambda: None
+
+        async def go():
+            if always:
+                with pytest.raises(RuntimeError, match="couldn't start on port"):
+                    await desk.start(port=0, open_browser=False)
+                return
+            try:
+                url = await desk.start(port=0, open_browser=False)
+                assert desk.port == found[1] != found[0] and f":{found[1]}" in url
+            finally:
+                await desk.stop()
+        run(go())
+    assert len(found) == (desk_module.START_TRIES if always else 2)
+
+
 def test_a_folder_that_allows_no_lock_keeps_no_queue_and_says_so(srv, monkeypatch, job_apply_home):
     """The re-check of the restart: any error taking the queue's lock was read as another desk keeping the queue. Only
     a lock held elsewhere is that; one the folder doesn't allow (ENOLCK, ENOTSUP: a network drive, say) means no queue
