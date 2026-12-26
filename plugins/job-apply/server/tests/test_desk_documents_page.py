@@ -40,12 +40,18 @@ def _posts(page) -> list[dict]:
     return posted
 
 
+async def _saved(page) -> None:
+    """The save over, and the page drawn from the state asked for after it (saveRow's own refresh, joined: a set time
+    was too short for it on a busy machine, and the row was read before its new line came)."""
+    await page.wait_for_function(SAVED)
+    await page.evaluate("() => refresh()")
+
+
 async def _pick(page, kind: str, name: str, data: bytes = PDF, mime: str = "application/pdf") -> None:
     async with page.expect_file_chooser() as chooser:
         await page.click(f"#set-{kind}")
     await (await chooser.value).set_files({"name": name, "mimeType": mime, "buffer": data})
-    await page.wait_for_function(SAVED)
-    await page.wait_for_timeout(300)
+    await _saved(page)
 
 
 def _with_desk(srv, steps):
@@ -125,8 +131,7 @@ def test_remove_posts_the_name_and_the_line_goes_and_the_file_stays(srv, job_app
         await _pick(page, "transcripts", "Example-B.pdf")
         posted = _posts(page)
         await page.click("#set-transcripts-row [data-doc-name='Example-B.pdf']")
-        await page.wait_for_function(SAVED)
-        await page.wait_for_timeout(300)
+        await _saved(page)
         return {"posted": posted, "read": await page.evaluate(_READ)}
 
     seen = _with_desk(srv, steps)
@@ -163,16 +168,13 @@ def test_focus_goes_to_the_next_files_remove_or_to_add_a_file_and_is_seen(srv, j
         seen["ring"] = await page.evaluate("() => [document.activeElement.matches(':focus-visible'), "
                                            "getComputedStyle(document.activeElement).outlineStyle]")
         await page.keyboard.press("Enter")
-        await page.wait_for_function(SAVED)
-        await page.wait_for_timeout(300)
+        await _saved(page)
         seen["after first"] = await page.evaluate(active)
         await page.keyboard.press("Enter")  # (that one, Example-B: its place taken by Example-A)
-        await page.wait_for_function(SAVED)
-        await page.wait_for_timeout(300)
+        await _saved(page)
         seen["after second"] = await page.evaluate(active)
         await page.keyboard.press("Enter")  # (the last)
-        await page.wait_for_function(SAVED)
-        await page.wait_for_timeout(300)
+        await _saved(page)
         seen["after last"] = await page.evaluate(active)
         return seen
 
