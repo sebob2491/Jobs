@@ -1035,31 +1035,154 @@ def one_opening(srv, monkeypatch, url: str, answer):
     return desk
 
 
-@pytest.mark.parametrize("now", ["the careers home", "a page that says it's filled", "a page of its own under it"])
-def test_a_closed_postings_address_never_sends_the_desk_to_another_job(srv, job_apply_home, monkeypatch, now):
-    """The address of a posting closed since sent to the careers home, whose first Apply is another job's: the desk
-    opened that, filled it and called it ready."""
+OTHER = THERE.replace("Field Service Engineer", "Payroll Manager").replace("/jobs/1/", "/jobs/999/")
+SIMILAR = "<h2>Similar jobs</h2><p>Payroll Manager <a href='/jobs/999/apply'>Apply now</a></p>"
+CLOSED = THERE.replace("<a href='/jobs/1/apply'>Apply now</a>", f"<p>This job is no longer available.</p>{SIMILAR}")
+STRUCTURED = "<script type='application/ld+json'>" + json.dumps({
+    "@context": "https://schema.org", "@type": "JobPosting", "title": "Field Service Engineer", "description": TEXT}
+    ) + "</script></head>"
+# what the address of an opening ("/jobs/1", listed as a Field Service Engineer) answers at its job's turn: where it
+# sends first, the page, and what becomes of the job
+SHOWS = {
+    "the careers home": ("/careers", CAREERS_HOME, "its address now opens another page, \u201cCareers at Alpha\u201d"),
+    "another job": ("/jobs/999", OTHER, "another page, \u201cPayroll Manager\u201d"),
+    "another job whose title holds this one's": (
+        "/jobs/999", THERE.replace("Field Service Engineer", "Senior Field Service Engineer II"), "another page"),
+    "another opening of the same title": ("/jobs/999", THERE, "another page"),
+    "another job's form": ("/jobs/999/apply", "<title>Payroll Manager</title><form><input></form>", "another page"),
+    "another job at the same address": ("", OTHER, "its page is now titled \u201cPayroll Manager\u201d"),
+    "a list of jobs at the same address": ("", CAREERS_HOME, "its page is now titled"),
+    "closed, its description still structured": (
+        "", CLOSED.replace("</head>", STRUCTURED), "its page says \u201cThis job is no longer available\u201d"),
+    "filled": ("", FILLED, "gone"),
+    "closed, beside another job": ("", CLOSED, "gone"),
+    "filled, in a few words": ("", "<title>Field Service Engineer</title><p>Sorry, this position has been filled.</p>"
+                               + SIMILAR, "gone"),
+    "a page of its own under it": ("/jobs/1/field-service-engineer?ref=1", THERE, "opened"),
+    "its own page in another language's folder": ("/en-us/jobs/1?utm_source=x", THERE, "opened"),
+    "the posting, a hidden note that it closed": (
+        "", THERE.replace("<h1>", "<div style='display:none'>This job is no longer available.</div><h1>"), "opened"),
+    "a page with nothing on it": ("", "<title>Just a moment</title><p>Checking your browser.</p>", "opened"),
+}
+
+
+def at_its_turn(srv, monkeypatch, desk, url):
+    opened: list[int] = []
+    asyncio.run(press_apply(desk, [url]))
+    return asyncio.run(turn(desk, url, opened)), opened
+
+
+@pytest.mark.parametrize("now", list(SHOWS))
+def test_an_address_that_no_longer_shows_the_job_never_opens_another_jobs_form(srv, job_apply_home, monkeypatch, now):
+    """The address of a posting closed since sent to another job, or said it's filled beside another's Apply: the desk
+    opened that, filled its form, and with Submit for me sent it as this job's."""
     url = "https://careers.example.com/jobs/1"
+    to, page, end = SHOWS[now]
 
     def answer(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/jobs/1" and not now.startswith("a page that"):
-            return httpx.Response(302, headers={"Location": "/careers" if now == "the careers home"
-                                                else "/jobs/1/field-service-engineer?ref=1"})
-        return httpx.Response(200, text=THERE if "own" in now else FILLED if "filled" in now else CAREERS_HOME)
+        return (httpx.Response(302, headers={"Location": to}) if to and request.url.path == "/jobs/1"
+                else httpx.Response(200, text=page))
 
     desk = one_opening(srv, monkeypatch, url, answer)
+    run, opened = at_its_turn(srv, monkeypatch, desk, url)
+    assert "999" not in json.dumps(desk.listings) and "999" not in str(srv.tracker().find_by_url(url))
+    if end == "opened":
+        assert opened == [run.job_id]
+    elif end == "gone":
+        assert (run.status, opened, desk.listings) == ("skipped", [], []) and "Its page says \u201c" in run.reason
+    else:
+        assert (run.status, run.code, opened) == ("needs_you", "posting_changed", []) and end in run.reason
+        assert TEXT[:60] in desk.listings[0]["posting"]["description"]  # (its own words, still)
+        desk.applier.resume(run.job_id)  # (only their own Carry on goes past it)
+        asyncio.run(turn(desk, url, opened))
+        assert opened == [run.job_id]
+
+
+def test_a_page_titled_as_it_was_when_last_read_is_still_the_posting(srv, job_apply_home, monkeypatch):
+    """A site that titles each page with its own name, never the job's, isn't stopped at for it."""
+    url = "https://careers.example.com/jobs/1"
+    desk = one_opening(srv, monkeypatch, url, lambda r: httpx.Response(200, text=THERE.replace(
+        "<title>Field Service Engineer", "<title>Alpha Careers")))
+    desk.listings[0]["posting"]["title"] = "Alpha Careers"
+    run, opened = at_its_turn(srv, monkeypatch, desk, url)
+    assert opened == [run.job_id]
+
+
+def test_reading_a_posting_again_keeps_where_it_is_applied_to(srv, job_apply_home, monkeypatch):
+    """The page's first Apply was put on the opening, and the next Apply saved it as the job's own."""
+    url = "https://careers.example.com/jobs/1"
+    page = THERE.replace("<a href='/jobs/1/apply'>", "<p>Payroll Manager</p><a href='/jobs/999/apply'>")
+    desk = one_opening(srv, monkeypatch, url, lambda r: httpx.Response(200, text=page))
+    desk.listings[0]["posting"]["apply_url"] = "https://careers.example.com/jobs/1/form"
+    run, opened = at_its_turn(srv, monkeypatch, desk, url)
+    assert opened == [run.job_id]
+    assert desk.listings[0]["posting"]["apply_url"] == "https://careers.example.com/jobs/1/form"
     asyncio.run(press_apply(desk, [url]))
-    before = srv.tracker().find_by_url(url)
+    assert srv.tracker().find_by_url(url)["apply_url"] == "https://careers.example.com/jobs/1/form"
+
+
+def test_an_apply_link_under_similar_jobs_is_never_the_postings():
+    assert postings.parse_html(CLOSED, "https://careers.example.com/jobs/1").apply_url == ""
+    assert postings.parse_html(THERE.replace("</main>", SIMILAR + "</main>"),
+                               "https://careers.example.com/jobs/1").apply_url.endswith("/jobs/1/apply")
+
+
+@pytest.mark.parametrize("restart", [False, True])
+def test_a_posting_that_changed_waits_for_them_after_another_search_and_a_restart(srv, job_apply_home, monkeypatch,
+                                                                                  restart):
+    """The mark was the listing's alone: a search listed it anew, and the desk went on, and sent it, unasked."""
+    employers(job_apply_home, "alpha")
+    url = "https://boards.greenhouse.io/alpha/jobs/1"
+    serve(monkeypatch, {"alpha": [{**job("alpha", 1), "absolute_url": url}]}, lambda board: asyncio.sleep(0))
+    desk = one_opening(srv, monkeypatch, url, lambda r: httpx.Response(200, json={
+        "id": 1, "title": "Field Service Engineer", "content": NEW_WORDS, "location": {"name": "Phoenix, AZ"}}))
+    run, opened = at_its_turn(srv, monkeypatch, desk, url)
+    assert run.need == "posting_changed"
+
+    async def go(desk):
+        await desk.find_jobs()
+        assert desk.listings and not desk.listings[0].get("changed")
+        applier = desk.applier
+        if restart:
+            applier._queue_owner, applier._closing = True, False  # (its queue kept as it is now)
+            assert applier._save_queue()
+            kept = (job_apply_home / "desk-queue.json").read_text(encoding="utf-8")
+            assert "changed" in kept and "Master" not in kept
+            desk = _idle_desk(srv)
+            applier = desk.applier
+            applier._restore_queue()
+        else:
+            applier.enqueue(run.job_id, submit=True)
+        again = await turn(desk, url, opened)
+        assert (again.need, opened) == ("posting_changed", []), again.reason
+        applier.resume(run.job_id)
+        await turn(desk, url, opened)
+        assert opened == [run.job_id]
+    asyncio.run(go(desk))
+
+
+def test_a_job_waits_on_its_postings_reading_only_so_long(srv, job_apply_home, monkeypatch):
+    """A site that sent its page a few bytes at a time held the job, and every other in the queue, without end."""
+    import job_apply.desk as desk_module
+
+    monkeypatch.setattr(desk_module, "TURN_READ", 0.2, raising=False)
+    url = "https://careers.example.com/jobs/1"
+    desk = one_opening(srv, monkeypatch, url, lambda r: httpx.Response(200, text=THERE))
+
+    async def never(u):
+        await asyncio.Event().wait()
+
+    desk.fetch = never
+    asyncio.run(press_apply(desk, [url]))
     opened: list[int] = []
-    run = asyncio.run(turn(desk, url, opened))
-    after = srv.tracker().find_by_url(url)
-    assert opened == [run.job_id] and after.get("apply_url") == before.get("apply_url")
-    assert TEXT[:60] in desk.listings[0]["posting"]["description"]  # (its own words, still)
-    assert "999" not in json.dumps(desk.listings)
-    assert ("posting_kept" in desk.listings[0]) is ("own" not in now)
+
+    async def go():
+        await asyncio.wait_for(turn(desk, url, opened), 10)
+    asyncio.run(go())
+    assert len(opened) == 1 and len(desk.listings) == 1
 
 
-@pytest.mark.parametrize("page", ["the board", "the posting"])
+@pytest.mark.parametrize("page", ["the board", "the posting", "the posting, its title reworded"])
 def test_a_greenhouse_posting_its_api_says_is_gone_is_skipped(srv, job_apply_home, monkeypatch, page):
     """Its page then sends to the board's list of jobs, which was read as the posting: opened, its words replaced."""
     url = "https://job-boards.greenhouse.io/alpha/jobs/1"
@@ -1069,7 +1192,8 @@ def test_a_greenhouse_posting_its_api_says_is_gone_is_skipped(srv, job_apply_hom
             return httpx.Response(404, json={"status": 404})
         if request.url.path.endswith("/jobs/1") and page == "the board":
             return httpx.Response(302, headers={"Location": "https://job-boards.greenhouse.io/alpha?error=true"})
-        return httpx.Response(200, text=CAREERS_HOME if page == "the board" else THERE)
+        return httpx.Response(200, text=CAREERS_HOME if page == "the board" else THERE.replace(
+            "Service", "Svc" if "reworded" in page else "Service"))
 
     desk = one_opening(srv, monkeypatch, url, answer)
     asyncio.run(press_apply(desk, [url]))
@@ -1077,6 +1201,8 @@ def test_a_greenhouse_posting_its_api_says_is_gone_is_skipped(srv, job_apply_hom
     run = asyncio.run(turn(desk, url, opened))
     if page == "the board":
         assert run.status == "skipped" and "no longer posts it" in run.reason and opened == [] == desk.listings
+    elif "reworded" in page:  # (its page is there, with its words and its Apply: never skipped by itself)
+        assert run.need == "posting_changed" and "Field Svc Engineer" in run.reason and len(desk.listings) == 1
     else:  # (the API's 404 alone, its page there with its title: not gone)
         assert opened == [run.job_id] and len(desk.listings) == 1
 

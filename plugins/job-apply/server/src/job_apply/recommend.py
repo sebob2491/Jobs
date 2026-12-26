@@ -1278,7 +1278,9 @@ def reread(prof: Profile, row: dict[str, Any], posting: Posting, location: str |
            keep: bool = False) -> tuple[dict[str, Any], str]:
     """`row`, a listed opening, with its posting as read again just now: scored and held by its new words, as a search
     would (_listed). And where the words it had would still be preselected and the new ones are not, what they now say
-    ("" otherwise). `keep`: its text is kept for the next search too, in place of the one it had."""
+    ("" otherwise). `keep`: its text is kept for the next search too, in place of the one it had. Where it is applied to
+    stays as it was: never an address the page gives now."""
+    posting.apply_url = str((row.get("posting") or {}).get("apply_url") or "")
     if keep:
         _Postings(config.never_submit()).put(row["url"], posting, plain=True)
     before = with_last_posting(prof, row, row, location)["fit"] if row.get("posting") else {}
@@ -1538,6 +1540,7 @@ class _Reading:
             item["posting_kept"] = True
         if item["url"] in self.kept.plain:
             item["read_plain"] = True  # (so an address that no longer gives it says it's gone: Desk.still_posted)
+        posting.page = ""  # (a whole page, for each posting of a search: let go)
         _with_posting(item, posting)
         item["fit"] = score_listing(item, self.prof, posting.description, self.today)
 

@@ -279,11 +279,12 @@ _NOTES: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar("
 _COUNTED: contextvars.ContextVar[list[int] | None] = contextvars.ContextVar("counted", default=None)
 
 
-def _turned_away() -> None:
-    """The site refused, or asked for a bot check, though what it gave before is returned without an error: its
-    employer's search ends there, and none of its postings are read (search_companies' `on_refused`)."""
+def _turned_away(why: Exception) -> None:
+    """The site refused, or asked for a bot check (`why`), though what it gave before is returned without an error: its
+    employer's search ends there, that is said for the employer whether or not a title is left to ask, and none of its
+    postings are read (search_companies' `on_refused`)."""
     if (notes := _NOTES.get()) is not None:
-        notes["refused"] = True
+        notes["refused"] = f"{type(why).__name__}: {str(why)[:200]}"
 
 
 def _counted(total: int | None) -> None:
@@ -1519,20 +1520,24 @@ def _all_states(facets: Any, chosen: dict[str, list[str]], terms: list[str]) -> 
 
 
 async def _workday_find(page: Callable[[int, dict[str, list[str]], str], Awaitable[dict[str, Any]]], key: str,
-                        terms: list[str], text: str = "", sure: bool = False) -> dict[str, Any]:
+                        terms: list[str], text: str = "", sure: bool = False,
+                        others: bool = False) -> dict[str, Any]:
     """How a site is asked for the place: {"applied": its place filter ({} for none), "named": every value of it names
     the area's state, "nowhere": it lists places and none is in the area, "first": a first page already read (under
     `text`; None where there's none), "shared": it holds for any title, "total": what the filter counts}. With `text`
     (a search of one or two titles), the lookup asks under it, so its answer is that title's first page. Only a filter
     that names the state itself (or a site with none) is kept a week (as the fact `key`, with what it counts for no
     title): a list of towns is only the towns with openings that day, and "none in the area" only that day's. A kept
-    one is used at once; an empty answer, a 400 or a 422 to it looks it up again. `sure`: an empty answer is only that
-    title's (another is still to be asked, or the filter counted many this week), so nothing is looked up for it, and
-    it isn't "shared": the next title asks for itself."""
+    one is used at once; an empty answer, a 400 or a 422 to it looks it up again. `sure`: an empty answer to `text` is
+    only that title's (another is still to be asked), so nothing is looked up for it, and it isn't "shared": the next
+    title asks for itself. `others`: the titles before this one found nothing under the kept filter either, so an empty
+    answer to this one too has it looked up with no title, for all of them: the site's own is then the same (the
+    titles have nothing there), or another."""
     facts = _FACTS.get()
     kept = facts.get(key) if facts else None
     data: dict[str, Any] | None = None
     found_empty: tuple[dict[str, list[str]], dict[str, Any]] | None = None  # (the kept filter's answer with none)
+    title = text
     if isinstance(kept, dict) and isinstance(kept.get("applied"), dict):
         if not kept["applied"]:
             return {"applied": {}, "named": False, "nowhere": False, "first": None, "text": "", "shared": True,
@@ -1545,7 +1550,7 @@ async def _workday_find(page: Callable[[int, dict[str, list[str]], str], Awaitab
                 raise
         else:
             total = int(data.get("total") or 0)
-            if (gave := bool(data.get("jobPostings") or total)) or sure:
+            if (gave := bool(data.get("jobPostings") or total)) or sure and text:
                 if facts and not text and total != kept.get("total"):
                     facts.put(key, {**kept, "total": total})  # (it works: kept for a week from now)
                 return {"applied": kept["applied"], "named": named, "nowhere": False, "first": data, "text": text,
@@ -1553,6 +1558,8 @@ async def _workday_find(page: Callable[[int, dict[str, list[str]], str], Awaitab
             found_empty = (kept["applied"], data)
         assert facts is not None
         facts.forget(key)
+        if others:
+            text = ""
     first = await page(0, {}, text)
     applied: dict[str, list[str]] = {}
     named = nowhere = False
@@ -1562,8 +1569,13 @@ async def _workday_find(page: Callable[[int, dict[str, list[str]], str], Awaitab
         # Use the site's own location filter when one of its values names the area;
         # otherwise scan unfiltered results and filter them afterwards.
         match = _workday_location_facets(first["facets"], terms)
+        if match and title and not text and found_empty and found_empty[0] == match:
+            if facts:
+                facts.put(key, kept)  # (still the site's own: the titles have nothing there)
+            return {"applied": match, "named": bool((kept or {}).get("named")), "nowhere": False,
+                    "first": found_empty[1], "text": title, "shared": True, "total": 0}
         if match:
-            filtered = (found_empty[1] if found_empty and found_empty[0] == match
+            filtered = (found_empty[1] if found_empty and found_empty[0] == match and text == title
                         else await page(0, match, text))
             # Brooks Automation's (Oct 2026) counts an opening at "Remote - Arizona" but finds none
             # there, its first place being "Remote - US": then read them all and check here
@@ -1597,7 +1609,7 @@ async def _workday(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, 
             except Exception as e:  # one site down still leaves the other's openings
                 failed.append(e)
                 if getattr(e, "status", None) in REFUSED:
-                    _turned_away()
+                    _turned_away(e)
         if failed and not found:
             raise failed[0]
         return found
@@ -1621,7 +1633,8 @@ async def _workday(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, 
         notes = {}
     applied: dict[str, list[str]] = {}
     nowhere_near = named_area = whole = False
-    text, missed = query, ""
+    text = query
+    missed: list[str] = []  # (the titles before this one, answered by a kept filter that no longer finds anything)
     data: dict[str, Any] | None = None
     if not terms or ONE_TRY.get():  # (Add an employer's test search: one request a wording, as before)
         data = await page(0, {})
@@ -1638,7 +1651,9 @@ async def _workday(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, 
         # one or two titles are asked for by name in the lookup itself, as they always were: no request for it alone.
         # So is every title of a site that had nothing in the area the last time (kept a week): the same requests
         # as ever, and each answer still lists its own places, so an opening put up there since is found today
-        # And of one whose kept filter counted more there than is read whole
+        # And of one whose kept filter counted more there than is read whole. A title that finds nothing under a filter
+        # kept is believed while another follows; when the last of them finds nothing either, the filter is looked up
+        # once for all, and where it has changed each is asked again
         facts, nothing = _FACTS.get(), f"workday-nowhere|{api}|{json.dumps(sorted(terms))}"
         titles, key = int(notes.get("titles") or 1), f"workday|{api}|{json.dumps(sorted(terms))}"
         few = WORKDAY_WHOLE * min(titles, MAX_ALTERNATIVES)
@@ -1647,9 +1662,12 @@ async def _workday(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, 
         lookup = query if titles <= 2 or many or facts and facts.get(nothing) else ""
         before = state = notes.get(api)
         if state is None or not state["shared"] and state["text"] != lookup:
-            state = notes[api] = await _workday_find(page, key, terms, lookup, many or bool(notes.get("more")))
-            if before and before.get("doubted") and state["applied"] not in ({}, before["applied"]):
-                missed = before["text"]  # (its answer was the old filter's, which no longer finds anything)
+            empty = before.get("empty") or [] if before else []
+            state = notes[api] = await _workday_find(page, key, terms, lookup, bool(notes.get("more")), bool(empty))
+            if state.get("doubted"):
+                state["empty"] = [*empty, lookup]
+            elif before and state["applied"] != before["applied"] and not state["nowhere"]:
+                missed = empty
             if facts and state["applied"]:
                 facts.forget(nothing)
             elif facts and state["nowhere"] and not lookup:
@@ -1668,6 +1686,8 @@ async def _workday(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, 
         raise NoPlaceFilter(f"{api} has no filter for {' or '.join(terms)}")
     if data is None:
         data = await page(0, applied, text)
+    if text and not applied and data.get("facets") and _workday_location_facets(data["facets"], terms) == {}:
+        nowhere_near = True  # (this title's own answer lists its places, none in the area)
     so_far = _SO_FAR.get()
     total = int(data.get("total") or 0)  # only the first page carries the total
     if applied:
@@ -1713,8 +1733,9 @@ async def _workday(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, 
     if not ONE_TRY.get():  # (a count needs no places: Add an employer sends one request a wording)
         ranked, most = _to_be_kept(out, terms, bool(applied))
         await _workday_places(client, cxs, base, ranked, terms, in_area=bool(applied), most=most)
-    if missed:
-        out += await _workday(client, cfg, missed, limit, terms)
+    for title in missed:
+        if not notes.get("refused"):
+            out += await _workday(client, cfg, title, limit, terms)
     return out
 
 
@@ -1765,6 +1786,7 @@ async def _workday_places(client: httpx.AsyncClient, cxs: str, base: str, listin
     so the next is read), WORKDAY_PLACE_PAGES reads at most."""
     sem = asyncio.Semaphore(4)
     known = _PLACES_READ.get()  # read for an earlier wording of this search, if any
+    notes = _NOTES.get() or {}
 
     async def one(listing: Listing) -> None:
         url = cxs + listing.url[len(base):]  # the posting's own call: /wday/cxs/<tenant>/<site>/job/...
@@ -1772,11 +1794,16 @@ async def _workday_places(client: httpx.AsyncClient, cxs: str, base: str, listin
             places = list(known[url])
         else:
             async with sem:
+                if notes.get("refused"):  # (the site refused one: none of its others is asked for)
+                    return
                 try:
                     r = await _send(client, "GET", url, headers={"Accept": "application/json"})
                     _raise_for(r, url)
                     info = _json(r, url).get("jobPostingInfo") or {}
-                except Exception:  # an unreadable posting stays "check the posting" (and is tried again)
+                except Exception as e:  # an unreadable posting stays "check the posting" (and is tried again)
+                    if getattr(e, "status", None) in REFUSED:
+                        _turned_away(e)
+                        notes["listed"] = True  # (its lists had answered: an hourly employer's answer is kept as ever)
                     return
             places = [str(x).strip() for x in [info.get("location"), *(info.get("additionalLocations") or [])] if x]
             places = list(dict.fromkeys(x for x in places if x))
@@ -1796,7 +1823,7 @@ async def _workday_places(client: httpx.AsyncClient, cxs: str, base: str, listin
                                                  or bool(_SITE_COUNT.fullmatch(x.location.strip())))
 
     queue, reads, kept = list(listings), 0, 0
-    while queue and reads < WORKDAY_PLACE_PAGES and (most is None or kept < most):
+    while queue and reads < WORKDAY_PLACE_PAGES and (most is None or kept < most) and not notes.get("refused"):
         batch: list[Listing] = []
         while queue and reads + len(batch) < WORKDAY_PLACE_PAGES and (most is None or kept + len(batch) < most):
             listing = queue.pop(0)
@@ -2239,10 +2266,11 @@ async def _talemetry(client: httpx.AsyncClient, cfg: Any, query: str, limit: int
         r = await _send(client, "GET", url)
         # (an AWS WAF challenge, Valleywise's since Nov 17: a bot check, never got around; what was read stays)
         if r.status_code == 202 or r.headers.get("x-amzn-waf-action"):
+            checked = SearchError(f"{base} answered with a bot check; search it on its own page", status=403)
             if out:
-                _turned_away()
+                _turned_away(checked)
                 break
-            raise SearchError(f"{base} answered with a bot check; search it on its own page", status=403)
+            raise checked
         _raise_for(r, url)
         rows = parse_talemetry(r.text, base)
         if page == 1 and not rows and not _TALEMETRY_FOUND.search(
@@ -2458,10 +2486,11 @@ async def _careerpages(client: httpx.AsyncClient, cfg: Any, query: str, limit: i
             _heard()
             if r.status_code == 202 or r.headers.get("x-amzn-waf-action"):
                 _CHALLENGED[site] = time.monotonic()
+                checked = SearchError(f"{site} answered with a bot check; search it on its own page", status=403)
                 if out:
-                    _turned_away()
+                    _turned_away(checked)
                     return out
-                raise SearchError(f"{site} answered with a bot check; search it on its own page", status=403)
+                raise checked
             _raise_for(r, url)
             rows = _CP_ROW.findall(r.text)
             for link, row in rows:
@@ -4883,7 +4912,8 @@ async def search_companies(
                     if getattr(e, "status", None) in REFUSED:  # (refused: never asked again this search)
                         refused.append(True)
                         return
-                if notes.get("refused"):
+                if said := notes.get("refused"):  # (what it gave is in `found`: the refusal is said all the same)
+                    failed.append(said)
                     refused.append(True)
                     return
 
@@ -4900,7 +4930,8 @@ async def search_companies(
                 in_time = await _within(in_turn(), seconds)
             # a whole answer by place, before the titles are applied (an employer with several sites keeps none:
             # one site down and the other answering reads as no failure, _workday)
-            if hourly and in_time and not failed and tried == total and not isinstance(search[kind], list):
+            if (hourly and in_time and (not failed or notes.get("listed")) and tried == total
+                    and not isinstance(search[kind], list)):
                 keep.put(kept_key, found)
         # (a kind's title read strictly wherever the employer is searched: "Server" never puts a "Windows Server
         # Administrator" among the forty kept)

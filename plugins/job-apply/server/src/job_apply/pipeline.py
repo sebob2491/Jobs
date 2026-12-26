@@ -1596,7 +1596,8 @@ class Run:
     # posting is theirs then, never skipped by itself again
     closed_skipped: bool = False
     closed_undone: bool = False
-    change_ok: bool = False  # its posting asks more than when they picked it, and they pressed Carry on (still_posted)
+    changed_since: str = ""  # its posting isn't what it was when they picked it (still_posted): what it now shows
+    change_ok: bool = False  # ... and they pressed Carry on
     hands_on: bool = False  # the person pressed Resume on it: what they did in the browser is never reloaded away
     # the desk went on with it, begun, without the person's Resume, where they may have worked in its tab meanwhile:
     # the queue picked it up by itself past its pause (_pick_up_left), their Undo of its Skip, or Apply on it again
@@ -3897,8 +3898,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
     def _saved_queue(self) -> dict[str, Any]:
         """The queue as QUEUE_FILE keeps it: the jobs begun (under way, or waiting on the person) in the order they
         began, then the queue's in its order; for each only its number, where it was ("queued" for one whose
-        application was never begun: waiting its turn, or for a tailored resume, said so), whether Submit for me was on
-        for it (for one never begun: the only kind it goes on for after a restart), whether the person had pressed
+        application was never begun: waiting its turn, for a tailored resume, or for the person's say on a posting that
+        has changed, the last two said so), whether Submit for me was on for it (for one never begun: the only kind it
+        goes on for after a restart), whether the person had pressed
         Submit for it, and whether a Submit pressed for it may have gone in; and since when the queue has been kept (its
         age outlasts the restarts, until it empties). Nothing the person typed or a page said."""
         in_line = list(dict.fromkeys(job_id for _, job_id in self.tasks))
@@ -3917,6 +3919,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 entry["submit"] = True
             if state == "queued" and run.status == "needs_you" and run.need == "tailor":
                 entry["tailor"] = True
+            if state == "queued" and run.changed_since and not run.change_ok:
+                entry["changed"] = True
             if run.submit_pressed or run.submit_unsent:  # (and one not sent before an earlier restart: said still)
                 entry["pressed"] = True
             if run.sending or run.pressed_before:
@@ -4014,7 +4018,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 out[entry["id"]] = entry
                 continue
             both = {**was, "submit": was.get("submit") is True and entry.get("submit") is True}
-            for flag in ("pressed", "may_have_gone", "tailor"):
+            for flag in ("pressed", "may_have_gone", "tailor", "changed"):
                 if entry.get(flag) is True:
                     both[flag] = True
             if entry.get("state") != "queued":
@@ -4052,6 +4056,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             else:
                 run = self.enqueue(job_id, submit=submit)
                 run.reason = "Picked up again after the desk restarted: waiting for Carry on with the queue."
+            if entry.get("changed") is True:  # (its card wasn't answered: asked again, never gone past)
+                run.changed_since = "look it over before you apply"
             self._log(run, "picked up again after the desk restarted")
             return
         run = Run(job_id, job.get("title") or "", job.get("company") or "", status="needs_you",
@@ -5431,8 +5437,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if what == "gone":
                 await self.skip(run.job_id, closed=said)
                 return
-            if what == "changed" and not run.change_ok:
-                return self._pause(run, "posting_changed", f"This posting has changed since you picked it: {said}. "
+            if what == "changed":
+                run.changed_since = said
+            if run.changed_since and not run.change_ok:  # (kept with the job: a search since lists it anew)
+                return self._pause(run, "posting_changed", f"This posting has changed since you picked it: "
+                                   f"{run.changed_since}. "
                                    "Press Carry on to apply anyway, or Skip.", code="posting_changed")
         run.pass_mono = time.monotonic()  # (a 429 from its site from here on, its page's opening too: a limit)
         run.started = True  # (its application begins: after a restart it's left on a card, never queued by itself)

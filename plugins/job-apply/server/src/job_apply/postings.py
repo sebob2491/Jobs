@@ -73,12 +73,15 @@ class Posting:
     # the last thing a long posting says), then let go. Never saved
     full_text: str = field(default="", repr=False, compare=False)
     # the address its page came from, after any redirect ("" where a system's own API gave it, or the browser): a closed
-    # job's often sends to the careers home (still_there). Never saved
+    # job's often sends to the careers home (moved). Never saved
     landed: str = field(default="", repr=False, compare=False)
+    # and that page as it came ("" from an API or the browser): read at a job's turn for a word that the job has closed
+    # (Desk.still_posted). Never saved
+    page: str = field(default="", repr=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         out = asdict(self)
-        del out["full_text"], out["landed"]
+        del out["full_text"], out["landed"], out["page"]
         return out
 
     @property
@@ -116,6 +119,14 @@ def html_to_text(raw: str, limit: int | None = MAX_DESCRIPTION) -> str:
     text = re.sub(r"(^|\n)- *\n+(?!- )", r"\1- ", text)  # "<li>\n  Bachelor's..." keeps its bullet
     text = re.sub(r"\n{3,}", "\n\n", text)
     return text.strip()[:limit]
+
+
+def shown_text(raw: str) -> str:
+    """A page's whole text, less what it says it keeps hidden (a message only its script would show)."""
+    soup = BeautifulSoup(raw, "html.parser")
+    for tag in soup.select('[hidden], template, [style*="display:none" i], [style*="display: none" i]'):
+        tag.decompose()
+    return html_to_text(str(soup), limit=None)
 
 
 def _first(v: Any) -> Any:
@@ -407,8 +418,19 @@ _LIST_LINK = re.compile(r"^(?:browse|search|find)\b|\b(?:view all|all (?:jobs|po
                         r"other (?:jobs|positions))\b", re.I)
 
 
+# A heading over other jobs, each with an Apply of its own: none after it is this posting's
+_OTHER_JOBS = re.compile(r"\b(?:similar|related|recommended|other|more|featured|latest) (?:jobs|positions|openings|"
+                         r"roles|careers|opportunities)\b|\byou (?:may|might) (?:also )?(?:like|be interested)", re.I)
+
+
 def _find_apply_link(soup: BeautifulSoup, base_url: str) -> str:
-    for a in soup.find_all("a", href=True):
+    for a in soup.find_all(["a", "h1", "h2", "h3", "h4", "h5", "h6"]):
+        if a.name != "a":
+            if _OTHER_JOBS.search(" ".join(a.get_text(" ").split())):
+                return ""
+            continue
+        if not a.has_attr("href"):
+            continue
         text = " ".join(a.get_text(" ").split()).lower()
         label = str(a.get("aria-label") or "").lower()
         href = str(a["href"])
@@ -544,20 +566,28 @@ def sent_elsewhere(posting: Posting) -> bool:
             or not set(parse_qsl(asked.query)) <= set(parse_qsl(landed.query)))
 
 
+def moved(posting: Posting) -> bool:
+    """Whether a posting's address sent the reader to another page that no longer names what its own address does (the
+    last part of its path, and its query's values): "/jobs/1" to "/jobs/999", or to the careers home; never to
+    "/en-us/jobs/1"."""
+    if not sent_elsewhere(posting):
+        return False
+    try:
+        asked, landed = urlsplit(posting.url), urlsplit(posting.landed)
+        names = {v.casefold() for v in [asked.path.rstrip("/").rsplit("/", 1)[-1],
+                                        *(v for _, v in parse_qsl(asked.query))] if v}
+        return not names or not names <= {v.casefold() for v in [*landed.path.split("/"),
+                                                                 *(v for _, v in parse_qsl(landed.query))]}
+    except ValueError:
+        return True
+
+
 def titled(posting: Posting, title: str) -> bool:
     """Whether a posting read has the title it's listed by, in whole words: "Field Engineer | Acme" has "Field
     Engineer". One read from structured data may give it shorter than the list does, never by one word alone."""
     listed, now = norm(title), norm(posting.title)
     return within_words(listed, now) or (posting.parse_method != "page-text" and " " in now
                                          and within_words(now, listed))
-
-
-def still_there(posting: Posting, title: str) -> bool:
-    """Whether what an address gave is surely still the posting listed as `title`: from the job system's own API (asked
-    for that job by its number), or a page at that address (sent_elsewhere) with that title. A closed job's address
-    often answers with the careers home, or a page that says the job is filled beside other openings."""
-    return posting.is_useful and (posting.parse_method.endswith("-api")
-                                  or titled(posting, title) and not sent_elsewhere(posting))
 
 
 async def _get(client: httpx.AsyncClient, url: str, **kw: Any) -> httpx.Response:
@@ -828,7 +858,7 @@ async def _fetch_with(client: httpx.AsyncClient, url: str) -> Posting:
         if ats == "linkedin" and ("authwall" in final_url or "/login" in final_url):
             raise FetchError("LinkedIn requires sign-in for this posting")
         posting = parse_html(r.text, url)
-        posting.landed = final_url
+        posting.landed, posting.page = final_url, r.text
         if api_error:
             posting.warnings.append(f"ATS API lookup failed ({api_error}); parsed the page instead.")
     return finalize(posting)

@@ -48,10 +48,10 @@ from .desk_open import window_address as window_address
 from .review_check import agrees_to
 from .systems import SYSTEMS
 from .pipeline import (_KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, MAIL_WATCH_MAX, OFFERS_GONE, QUEUE_NO_LOCK,
-                       Applier, _may_accept_notices, _may_manage_accounts, _secret,
+                       Applier, _closed_notice, _may_accept_notices, _may_manage_accounts, _secret,
                        _test_identity, password_for, placed_key, question_key)
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board
-from .postings import FetchError, Posting, fetch_posting, finalize, parse_html, still_there
+from .postings import FetchError, Posting, fetch_posting, finalize, moved, parse_html, shown_text, titled
 from .recommend import (applicant_degree, days_since, keep_last, not_interested_in, read_again, recommend, reread,
                         score_listing, target_titles, with_last_posting, WORKED_BEFORE_CAP, worked_before)
 from .search import (MAX_ALTERNATIVES, alternatives, every_employer, hourly_kept, load_companies, within_distance,
@@ -61,6 +61,7 @@ from .tracker import APPLICATION_STATUSES, NotInterested, company_key, damaged, 
 from .updates import UpdateCheck
 
 PAGE = Path(__file__).resolve().parent / "static" / "desk.html"
+TURN_READ = 10  # the most seconds a job's posting is read again for before its page is opened, its waits included
 SHOW_SECONDS = 1.0  # a running search's openings are merged into the list at most this often
 HISTORY_DAYS_MAX = 366  # the most days This week (/api/history) looks back over
 HISTORY_RECENT_MAX = 200  # and the most of its newest lines it lists
@@ -2163,14 +2164,16 @@ class Desk:
         ("posting_kept"), is read again, once, in its site's own turn (recommend._read: its pace and its Workday data
         centre; not while that rests, when the desk's own page load shows the site's word). Only one a plain read of
         that same address gave before ("read_plain"): an address that never did (read in the browser, or on the
-        employer's own page) says nothing by a 404, so that job goes on as any, and nothing is asked. One that's gone is
-        taken out of the list, and ("gone", what to say of it) returned; one whose words would no longer be preselected,
-        where those it had were, ("changed", what it now says), for the person to decide (said again until they do);
-        else None. One the site refuses, or that can't be read, goes on as any, and a site that refused isn't asked so
-        again for an hour.
-        What is read says only that: a closed job's address may send to the careers home, or answer with a page of other
-        openings, so an answer that isn't surely this posting (still_there) changes nothing, and none ever changes where
-        the job is applied to."""
+        employer's own page) says nothing by a 404, so that job goes on as any, and nothing is asked. TURN_READ seconds
+        at most, whatever it waits on: then the job goes on unread.
+        One its site says is gone (a 404 or 410; its job system's own, where its page then holds no posting or is
+        another; a page at its address that says the job has closed) is taken out of the list, and ("gone", what to say
+        of it) returned. ("changed", what it now shows) is for the person to decide, said again until they do: one whose
+        address now opens another page (moved), another job's or a list of them, or whose page has another title than
+        the list gave and than it had, or says it has closed though it still describes the job; and one whose words
+        would no longer be preselected, where those it had were. Else None: one the site refuses, or that can't be
+        read, goes on as any, and a site that refused isn't asked so again for an hour. None ever changes where the job
+        is applied to."""
         t = self.srv.tracker()
         # (the job's address may be written otherwise than the listing's: by the job each row is)
         item = next((r for r in self.listings if (r.get("as_of") or r.get("posting_kept") or r.get("changed"))
@@ -2192,30 +2195,60 @@ class Desk:
                 answered.append(e.status)
                 raise
 
-        posting = await read_again(item, reader)
-        if posting is None or not still_there(posting, str(item.get("title") or "")):
-            # (its system's own word that it's gone, whatever page its address then sends to: Greenhouse's board)
-            missing = any(s in (404, 410) for s in answered) or posting is not None and any(
-                "HTTP 404" in w or "HTTP 410" in w for w in posting.warnings)
-            if any(s in (401, 403, 429) for s in answered):
-                self._turned_away[host] = time.monotonic()
-            if not missing:
-                return None
+        try:
+            posting = await asyncio.wait_for(read_again(item, reader), TURN_READ)
+        except asyncio.TimeoutError:
+            return None
+        if any(s in (401, 403, 429) for s in answered):
+            self._turned_away[host] = time.monotonic()
+        gone, said = self._shows_now(item, posting)
+        if posting is None and any(s in (404, 410) for s in answered):
+            gone = "Its site no longer posts it (read again just now)."
+        if gone:
             self.gone.add(url)
             self.listings = [r for r in self.listings if r.get("url") != url]
             with contextlib.suppress(OSError):
                 self._save_listings()
-            return "gone", "Its site no longer posts it (read again just now)."
-        said = ""
+            return "gone", gone
+        if posting is None or not said and not posting.is_useful:
+            return None
         with contextlib.suppress(OSError, ValueError):  # (saved with a typo meanwhile: left as it was)
-            now, said = reread(config.Profile.load(), item, posting, self.search.get("location"),
-                               keep=self.fetch is fetch_posting)
-            item.pop("posting_kept", None)
-            item.update(now, **({"changed": said} if said else {}))
+            if not said:
+                now, said = reread(config.Profile.load(), item, posting, self.search.get("location"),
+                                   keep=self.fetch is fetch_posting)
+                item.pop("posting_kept", None)
+                item.update(now)
+            if said:
+                item["changed"] = said
             self.listings = list(self.listings)  # (the list put in anew, so its rows on the page are made again)
         with contextlib.suppress(OSError):
             self._save_listings()
         return ("changed", said) if said else None
+
+    @staticmethod
+    def _shows_now(item: dict[str, Any], posting: Posting | None) -> tuple[str, str]:
+        """What an opening's address showed, read again: (what to say of it where its site says it's gone, what it now
+        shows where that isn't this posting, or says the job has closed beside its description); ("", "") for the
+        posting, and for a page that says neither."""
+        if posting is None or posting.parse_method.endswith("-api"):  # (a system's own API, asked by the job's number)
+            return "", ""
+        elsewhere, title = moved(posting), f"\u201c{posting.title[:100]}\u201d" if posting.title else "no job"
+        if (elsewhere or not posting.is_useful) and any(
+                "HTTP 404" in w or "HTTP 410" in w for w in posting.warnings):
+            # (its system's own word, whatever page its address then sends to: Greenhouse's board)
+            return "Its site no longer posts it (read again just now).", ""
+        if elsewhere:
+            return "", f"its address now opens another page, {title}"
+        had = item.get("posting") or {}
+        if (closed := _closed_notice({}, shown_text(posting.page)).rstrip(" .")) \
+                and not _closed_notice({}, str(had.get("description") or "")):
+            if posting.parse_method == "page-text":
+                return f"Its page says \u201c{closed}\u201d.", ""
+            return "", f"its page says \u201c{closed}\u201d"
+        if posting.is_useful and not titled(posting, str(item.get("title") or "")) \
+                and autofill.norm(posting.title) != autofill.norm(str(had.get("title") or "")):
+            return "", f"its page is now titled {title}"
+        return "", ""
 
     def _search_rank(self) -> Callable[[str], int]:
         """Which employers a search asks first, for the openings to show the soonest: those with an opening of one of
