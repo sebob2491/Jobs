@@ -287,14 +287,6 @@ def _turned_away(why: Exception) -> None:
         notes["refused"] = f"{type(why).__name__}: {str(why)[:200]}"
 
 
-def _refused_in_part(part: str, why: Exception) -> None:
-    """One `part` of an employer's site refused (one of its sites, or a posting's own call): that part isn't asked again
-    in this search, and it is said for the employer, none of whose postings are read. Its other parts, which haven't
-    refused, are still asked its other titles."""
-    if (notes := _NOTES.get()) is not None:
-        notes.setdefault("part", {}).setdefault(part, f"{type(why).__name__}: {str(why)[:200]}")
-
-
 def _counted(total: int | None) -> None:
     said = _COUNTED.get()
     if said is not None and total:
@@ -1616,26 +1608,16 @@ async def _workday_find(page: Callable[[int, dict[str, list[str]], str], Awaitab
 async def _workday(client: httpx.AsyncClient, cfg: Any, query: str, limit: int, terms: list[str]) -> list[Listing]:
     if isinstance(cfg, list):  # an employer with more than one site (PwC's experienced and entry-level ones)
         found: list[Listing] = []  # (keep_listings caps them all at the limit)
-        refused: list[Exception] = []
         failed: list[Exception] = []
-        part = (_NOTES.get() or {}).get("part", {})
-        todo = [site_url for site_url in cfg if site_url not in part]  # (not one that refused an earlier title)
-        for site_url in todo:
+        for site_url in cfg:
             try:
                 found += await _workday(client, site_url, query, limit, terms)
             except NoPlaceFilter:  # (all its sites are then asked by title)
                 raise
             except Exception as e:  # one site down still leaves the other's openings
-                if (status := getattr(e, "status", None)) not in REFUSED:
-                    failed.append(e)
-                    continue
-                refused.append(e)
-                if status == 429:  # (they share a data centre, which asked to be left)
+                failed.append(e)
+                if getattr(e, "status", None) in REFUSED:
                     _turned_away(e)
-                else:
-                    _refused_in_part(site_url, e)
-        if refused and len(refused) == len(todo):
-            raise refused[0]  # (no site of theirs is left to ask)
         if failed and not found:
             raise failed[0]
         return found
@@ -1814,29 +1796,22 @@ async def _workday_places(client: httpx.AsyncClient, cxs: str, base: str, listin
     known = _PLACES_READ.get()  # read for an earlier wording of this search, if any
     notes = _NOTES.get() or {}
 
-    def shut() -> bool:
-        return bool(notes.get("refused")) or cxs in notes.get("part", {})
-
     async def one(listing: Listing) -> None:
         url = cxs + listing.url[len(base):]  # the posting's own call: /wday/cxs/<tenant>/<site>/job/...
         if known is not None and url in known:
             places = list(known[url])
         else:
             async with sem:
-                if shut():  # (the site refused one: none of its others is asked for)
+                if notes.get("refused"):  # (the site refused one: none of its others is asked for)
                     return
                 try:
                     r = await _send(client, "GET", url, headers={"Accept": "application/json"})
                     _raise_for(r, url)
                     info = _json(r, url).get("jobPostingInfo") or {}
                 except Exception as e:  # an unreadable posting stays "check the posting" (and is tried again)
-                    # (its lists had answered: the other titles are still asked, unless its data centre is to be left,
-                    # and an hourly employer's answer is kept as ever)
-                    if (status := getattr(e, "status", None)) == 429:
+                    if getattr(e, "status", None) in REFUSED:
                         _turned_away(e)
-                        notes["listed"] = True
-                    elif status in REFUSED:
-                        _refused_in_part(cxs, e)
+                        notes["listed"] = True  # (its lists had answered: an hourly employer's answer is kept as ever)
                     return
             places = [str(x).strip() for x in [info.get("location"), *(info.get("additionalLocations") or [])] if x]
             places = list(dict.fromkeys(x for x in places if x))
@@ -1856,7 +1831,7 @@ async def _workday_places(client: httpx.AsyncClient, cxs: str, base: str, listin
                                                  or bool(_SITE_COUNT.fullmatch(x.location.strip())))
 
     queue, reads, kept = list(listings), 0, 0
-    while queue and reads < WORKDAY_PLACE_PAGES and (most is None or kept < most) and not shut():
+    while queue and reads < WORKDAY_PLACE_PAGES and (most is None or kept < most) and not notes.get("refused"):
         batch: list[Listing] = []
         while queue and reads + len(batch) < WORKDAY_PLACE_PAGES and (most is None or kept + len(batch) < most):
             listing = queue.pop(0)
@@ -5001,12 +4976,9 @@ async def search_companies(
             errors[company["name"]] = failed[0] + (
                 f" ({len(failed)} of {total} searches failed; the others' results are listed)"
                 if partial else " (part way: the results it gave by then are listed)" if found else "")
-        if part := notes.get("part"):
-            said = f"{next(iter(part.values()))} (one part of its site refused; what the rest gave is listed)"
-            errors[company["name"]] = f"{errors[company['name']]}; {said}" if company["name"] in errors else said
         if kept is None:  # (with no wait since its turn ended, so those waiting for one see this first)
             # (never a resting data centre's refusal, made up here without asking: neither way)
-            if unreached and not found and not part and len(unreached) == len(failed):  # (a refusal is an answer)
+            if unreached and not found and len(unreached) == len(failed):
                 whose.note(company["name"], unreached[0])
                 errors[company["name"]] = unanswered(unreached[0])
             elif heard or found or in_time and not failed:
@@ -5017,7 +4989,7 @@ async def search_companies(
         if not rows and counted and company["name"] not in errors:
             none_kept[company["name"]] = max(counted)
         results.extend(rows)
-        if (refused or notes.get("part")) and on_refused is not None:
+        if refused and on_refused is not None:
             on_refused(company["name"])
         if on_found is not None:
             on_found(company["name"], rows, errors.get(company["name"], ""))

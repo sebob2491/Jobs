@@ -6594,22 +6594,17 @@ OTHER_CO = {"name": "Other Co", "search": {"workday": "https://other.wd5.myworkd
 def test_one_of_an_employers_two_sites_refusing_is_said_and_every_other_opening_comes(wall, unpaced, bad, status,
                                                                                      query, untried):
     """With a title left to ask it raised an IndexError, and Find jobs returned no employer's openings; with none left
-    the refusal wasn't said, so the refusing site's openings from before went. And the site that answered was then never
-    asked the titles after the first."""
+    the refusal wasn't said, so the refusing site's openings from before went."""
     asked: list = []
-    refused: list[str] = []
-    out = run_kept(two_sites(asked, bad, status), companies=(TWO_SITES, OTHER_CO), query=query,
-                   on_refused=refused.append)
+    out = run_kept(two_sites(asked, bad, status), companies=(TWO_SITES, OTHER_CO), query=query)
     good = "Entry" if bad == "Exp" else "Exp"
     titles = {r["title"] for r in out["results"]}
     assert "Alpha Wrangler Other" in titles
     # (a 429 rests the data centre they share: the second site isn't asked)
     assert (f"Alpha Wrangler {good}" in titles) is not (bad == "Exp" and status == 429)
     assert set(out["errors"]) == {"Two Co"} and f"HTTP {status}" in out["errors"]["Two Co"]
-    ends = status == 429  # (their data centre asked to be left: no other title of either)
-    assert ("weren't tried" in out["errors"]["Two Co"]) is (ends and bool(untried))
-    assert (f"Beta Wrangler {good}" in titles) is (bool(untried) and not ends)
-    assert (ends or asked.count(bad) == 1) and refused == ["Two Co"]  # (the site that refused is asked once)
+    assert ("weren't tried" in out["errors"]["Two Co"]) is bool(untried)
+    assert not [r for r in out["results"] if r["company"] == "Two Co" and "Beta" in r["title"]]
 
 
 def test_both_of_an_employers_sites_refusing_ends_its_search(wall, unpaced):
@@ -6661,9 +6656,8 @@ def test_a_talemetry_sites_bot_check_after_a_page_is_said_and_every_other_openin
 
 
 @pytest.mark.parametrize("company", ["ordinary", "hourly"])
-def test_a_workday_site_that_refuses_a_postings_place_is_asked_for_no_other(wall, unpaced, company):
-    """Each "3 Locations" posting's call was refused, and the next one asked all the same. Its lists haven't refused:
-    one closed posting's 403 ended every other title of its employer."""
+def test_a_workday_site_that_refuses_a_postings_place_is_asked_no_more(wall, unpaced, company):
+    """Each "3 Locations" posting's call was refused, and the next one, and the next title, asked all the same."""
     asked: list = []
     inner = workday_of([], total=60, where="3 Locations", titles=("Alpha Wrangler",))
 
@@ -6673,15 +6667,16 @@ def test_a_workday_site_that_refuses_a_postings_place_is_asked_for_no_other(wall
     who = ORDINARY_WD if company == "ordinary" else HOURLY_WD
     refused: list[str] = []
     out = run_kept(answer, companies=(who,), on_refused=refused.append)
-    assert asked.count("GET") <= 4  # (those sent together)
+    assert asked.count("GET") <= 4 and "POST" not in asked[asked.index("GET"):]  # (4: those sent together)
     assert out["results"] and refused == [who["name"]] and "HTTP 403" in out["errors"][who["name"]]
     if company == "hourly":  # (its whole list was in hand: kept its few hours, so it isn't asked again any sooner)
         asked.clear()
         assert run_kept(answer, companies=(who,))["results"] and asked == []
 
 
-@pytest.mark.parametrize("status, found", [(401, 18), (403, 18), (429, 6)])
-def test_one_postings_refusal_ends_its_own_calls_never_the_other_titles(wall, unpaced, status, found):
+@pytest.mark.parametrize("status", [401, 403, 429])
+def test_one_postings_refusal_ends_its_employers_search(wall, unpaced, status):
+    """A refusal is never asked past: what was found by then is listed, and the refusal said."""
     asked: list = []
     titles = {"Alpha Wrangler": 6, "Beta Wrangler": 6, "Gamma Wrangler": 6}
     inner = workday_titles(asked, titles, others=90)
@@ -6699,7 +6694,7 @@ def test_one_postings_refusal_ends_its_own_calls_never_the_other_titles(wall, un
         return out
     refused: list[str] = []
     out = run_kept(answer, companies=(ORDINARY_WD,), query=" | ".join(titles), on_refused=refused.append)
-    assert len(out["results"]) == found and len(shut) == 1 and refused == ["Plain Co"]
+    assert len(out["results"]) == 6 and len(shut) == 1 and refused == ["Plain Co"]
     assert f"HTTP {status}" in out["errors"]["Plain Co"]
 
 
