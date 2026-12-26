@@ -114,7 +114,14 @@ _connect = sqlite3.connect
 
 def _quick_connect(*args: Any, **kwargs: Any) -> sqlite3.Connection:
     conn = _connect(*args, **kwargs)
-    conn.execute("PRAGMA synchronous = OFF")
+    if not kwargs.get("uri"):  # (never the doctor's read-only look)
+        # (at a file another connection holds, or a damaged one, this fails at once and is left: whoever opened it meets
+        # that where it reads, as a person's desk does)
+        waits = conn.execute("PRAGMA busy_timeout").fetchone()[0]
+        conn.execute("PRAGMA busy_timeout = 0")
+        with contextlib.suppress(sqlite3.Error):
+            conn.execute("PRAGMA synchronous = OFF")
+        conn.execute(f"PRAGMA busy_timeout = {waits}")
     return conn
 
 

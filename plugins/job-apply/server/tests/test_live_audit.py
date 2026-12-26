@@ -461,7 +461,16 @@ def test_the_page_above_an_account_forms_terms_box_is_audited_as_an_attestations
 
 @pytest.mark.parametrize("above, finding", [
     ("Careers\nSign In\nJoin our talent community!\nCreate Account\nPassword Requirements:", None),
-    ("Join our talent community!\nYou waive your right to a jury trial.", "waives a right"),
+    ("Careers\nSearch for Jobs\nJoin our talent community!\nBack to Job Posting\ncurrent step 1 of 6\n"
+     "Create Account/Sign In\nstep 2 of 6\nMy Information\nCreate Account\nPassword*", None),
+    # (the same words as what the box agrees to: the rest of a sentence, an item of a list, the form's own heading)
+    ("Create Account\nBy creating this account you agree to\njoin our talent community", "signs the applicant up"),
+    ("Careers\nBy creating this account you agree to\nJoin our talent community\nCreate Account\n",
+     "signs the applicant up"),
+    ("Create Account\nBy creating this account you will:\n\u2022 Join our talent community\n\u2022 Get news of "
+     "openings", "signs the applicant up"),
+    ("Join our talent community\nCreate your account to get started\nEmail\nPassword", "signs the applicant up"),
+    ("Careers\nJoin our talent community!\nCreate Account\nYou waive your right to a jury trial.", "waives a right"),
     # (what making the account signs them up for is what the box agrees to)
     ("By creating this account you agree to join our talent community.", "signs the applicant up"),
     ("By creating an account, you will be signed up for our newsletter and job alerts.", "signs the applicant up"),

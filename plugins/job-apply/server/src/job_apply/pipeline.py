@@ -48,7 +48,7 @@ from .tracker import city_key, title_key
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board, shared_system
 from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_label, documents_asked, documents_named,
                        entry_list_unloaded,
-                       _CHOICE_KINDS, is_empty_value, kept_documents, norm, phone_digits,
+                       _CHOICE_KINDS, is_empty_value, kept_documents, norm, opens_with_email, phone_digits,
                        profile_entries, resolve_field, unset_choice, polarity, tailored_document,
                        works_there_now)
 from .browser_tabs import doc_status, limited_at
@@ -1200,10 +1200,6 @@ class WentIn:
     def account(self, line: str) -> None:
         # (without the log's hint of where to turn the setting off)
         self._say(self.accounts, re.sub(r"\s*\(manage_accounts: false[^)]*\)\s*$", "", line))
-
-    def only_an_email(self) -> bool:
-        """Whether nothing but an email address has gone in: the application itself isn't begun."""
-        return all(re.search(r"e-?mail", str(e.get("label") or ""), re.I) for e in self.answers.values())
 
     def public(self) -> dict[str, Any] | None:
         if not (self.answers or self.left or self.agreed or self.accounts or self.changed):
@@ -8159,7 +8155,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             await self._profile_dialog_pause(run, data)
             return True
         button = its_submit(data)
-        if button is None or not _email_gate(data, button) or not run.went_in.only_an_email():
+        if button is None or not _email_gate(data, button):
             return False
         await self._bring_forward(run)
         # (not watched: its button reads Submit, and the desk never carries on by itself from a stop at one)
@@ -8173,14 +8169,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """A "Create your profile" step (_profile_dialog, Northrop Grumman's Eightfold): its Submit makes a profile on
         the site and sends no application, so it is no review page and the desk doesn't press it (PRESS_PROFILE_DIALOG,
         the owner's to say). A name box the site filled with something that isn't the profile's name (Northrop's last
-        name, "1729", live check of Dec 23) is filled with the profile's, once a job and never after the person has had
-        the page (after an answer on the desk's card, when they may have: only one with no letter in it, which is no
-        name they typed); then it's left to them."""
-        if not run.profile_name_redone and not run.hands_on:
+        name, "1729", live check of Dec 23) is filled with the profile's, once a job; once the person has had the page,
+        or may have, only one with no letter in it, which is no name they typed. Then it's left to them."""
+        if not run.profile_name_redone:
             run.profile_name_redone = True
             wrong = [str(f["id"]) for f in data.get("fields") or [] if _PROFILE_NAME_BOX.match(_box_name(f))
                      and not is_empty_value(f.get("value"))
-                     and not (run.in_their_hands and re.search(r"[^\W\d_]", str(f.get("value"))))]
+                     and not ((run.hands_on or run.in_their_hands) and re.search(r"[^\W\d_]", str(f.get("value"))))]
             if wrong:
                 redone = (await self._profile_fill(run, redo=wrong)).get("filled") or []
                 run.did("", redone, data)
@@ -9224,12 +9219,14 @@ def _email_step(data: dict[str, Any]) -> bool:
 
 
 def _email_gate(data: dict[str, Any], button: dict[str, Any]) -> bool:
-    """Is this Submit an email's alone: the page asks for nothing else (_email_step), and the box and the button are of
-    one form (a sign-up's box in a review page's footer is in another)?"""
-    return _email_step(data) and any(
-        f.get("form") is not None and f.get("form") == button.get("form")
-        and re.search(r"e-?mail", f.get("label") or "", re.I) and not re.search(r"\balerts?\b", f["label"], re.I)
-        for f in data.get("fields") or [] if not f.get("aside") and not f.get("disabled"))
+    """Is this the email a site asks for before its application, with a Submit that sends that alone (KPMG's)? By the
+    box's own words, that it's to apply and is the account's (autofill.opens_with_email), never by what is on the page:
+    an application's last step may hold an email box and its Submit and nothing more (the review of 0.4.87). Nothing
+    else is asked there, and the button is the box's own and names no application."""
+    asked = [f for f in data.get("fields") or [] if not f.get("aside") and not f.get("disabled")]
+    return (len(asked) == 1 and opens_with_email(str(asked[0].get("label") or ""))
+            and asked[0].get("form") == button.get("form") and _frame_of(asked[0]) == _frame_of(button)
+            and not re.search(r"\bapplication\b", str(button.get("text") or ""), re.I))
 
 
 def _oracle_email_step(data: dict[str, Any]) -> bool:

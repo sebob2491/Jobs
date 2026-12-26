@@ -4091,6 +4091,14 @@ _OWN_EMAIL_NOTE = re.compile(
 _EMAIL_TO_APPLY = re.compile(
     r"(?:please )?enter your e ?mail(?: address)? to apply(?: this e ?mail will be associated with your account and "
     r"will receive related communications)?(?: edu e ?mails are not permitted)?")
+
+
+def opens_with_email(label: str) -> bool:
+    """Is this the box of a page before the application, its email the account's (_EMAIL_TO_APPLY, its note too)?"""
+    said = norm(clean_label(label))
+    return _EMAIL_TO_APPLY.fullmatch(said) is not None and "associated with your account" in said
+
+
 _BARE_EMAIL = re.compile(r"(?:confirm |re ?enter |re ?type |verify )?(?:your )?e ?mail(?: address)?")
 # A section that is someone else's by words the older checks leave ("Friend's details", "Co-applicant", "Contact 2",
 # "Recruiter", "Father's information": the same review): the long-note path stays out of each

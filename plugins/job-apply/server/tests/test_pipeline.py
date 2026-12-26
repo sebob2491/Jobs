@@ -631,24 +631,48 @@ def test_a_page_whose_submit_sends_no_application_is_never_called_ready_nor_sent
         assert "before the application itself" in r.reason and "Carry on" in r.reason and not r.watch_for, r.reason
 
 
-def test_a_review_page_with_a_sign_ups_email_box_is_still_the_review_page(srv, monkeypatch):
+@pytest.mark.parametrize("page", ["?review", "?last"])
+def test_an_applications_own_last_page_with_an_email_box_is_its_review_page(srv, monkeypatch, page):
+    """A last step that asks the email alone, its earlier steps filled by the site or before a restart, sends the
+    application: never said to send the email alone (the review of 0.4.87). Nor is a review page with a sign-up's
+    email box."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
-    job = srv.add_job(url=fixture_url("site/email-gate.html") + "?review", title="Technician",
+    job = srv.add_job(url=fixture_url("site/email-gate.html") + page, title="Technician",
                       company="Example Advisory")["job"]
+    applier = Applier(srv)
 
     async def go():
-        await srv.open_application(job_id=job["id"])
-        return await srv.inspect_form(include_dropdown_options=False)
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status in ("needs_you", "ready"), about=state(r))
+            return r
+        finally:
+            await applier.stop()
 
-    data = run(go())
-    button = pipeline.its_submit(data)
-    assert button and pipeline._email_step(data) and not pipeline._email_gate(data, button), data["fields"]
+    r = run(go())
+    assert r.status == "ready" and "before the application" not in r.reason, (r.code, r.reason, r.log)
 
 
+def test_only_the_email_a_site_asks_before_its_application_is_that_step():
+    box = {"id": "1", "kind": "text", "form": 0, "label": "Please enter your email to apply. This email will be "
+           "associated with your account and will receive related communications."}
+    button = {"id": "2", "text": "Submit", "is_submit": True, "form": 0}
+    assert pipeline._email_gate({"fields": [box]}, button)
+    for other in ({**box, "label": "Email address"}, {**box, "label": "Please enter your email to apply"},
+                  {**box, "form": 1}, {**box, "id": "f1-1"}):
+        assert not pipeline._email_gate({"fields": [other]}, button), other
+    question = {"id": "3", "kind": "radio_group", "form": 0, "label": "Are you 18 or older?", "value": "Yes"}
+    assert not pipeline._email_gate({"fields": [box, question]}, button)
+    assert not pipeline._email_gate({"fields": [box]}, {**button, "text": "Submit application"})
+
+
+@pytest.mark.parametrize("carry_on", [False, True])
 @pytest.mark.parametrize("typed", ["Rivera-Jones", None])
-def test_a_name_typed_on_the_profile_step_before_an_answer_on_the_card_stays(srv, monkeypatch, typed):
+def test_a_name_typed_on_the_profile_step_before_an_answer_on_the_card_stays(srv, monkeypatch, typed, carry_on):
     """The step stopped on a question of its own; the person puts their name right in the browser window (or not) and
-    answers on the desk's card. What they typed is theirs; the site's own "1729", left there, is still put right."""
+    answers on the desk's card, or there and presses Carry on. What they typed is
+    theirs; the site's own "1729", left there, is still put right."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     job = srv.add_job(url=fixture_url("site/eightfold-create-profile.html") + "?extra", title="Technician",
                       company="Example Aerospace")["job"]
@@ -664,7 +688,12 @@ def test_a_name_typed_on_the_profile_step_before_an_answer_on_the_card_stays(srv
             assert r.code == "questions" and await r.page.evaluate("() => ln.value") == "1729", (r.code, r.log)
             if typed:
                 await r.page.fill("#ln", typed)
-            desk.answer(job["id"], [{"label": q["label"], "value": "Safety", "remember": False} for q in r.questions])
+            if carry_on:
+                await r.page.fill("#ex", "Safety")
+                applier.resume(job["id"])
+            else:
+                desk.answer(job["id"], [{"label": q["label"], "value": "Safety", "remember": False}
+                                        for q in r.questions])
             await until(lambda: r.status in ("needs_you", "ready") and not r.questions, about=state(r))
             return r, await r.page.evaluate("() => ln.value")
         finally:

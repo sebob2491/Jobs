@@ -1,3 +1,4 @@
+import contextlib
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1046,10 +1047,11 @@ def test_a_new_trackers_tables_are_written_once(tmp_path, monkeypatch):
 
 def test_tables_that_cant_all_be_made_leave_a_new_file_empty(tmp_path, monkeypatch):
     path = tmp_path / "new.db"
-    monkeypatch.setattr(tracker, "_SCHEMA", tracker._SCHEMA + "; CREATE TABLE nonsense (")
-    with pytest.raises(sqlite3.Error):
+    with monkeypatch.context() as m, pytest.raises(sqlite3.Error):
+        m.setattr(tracker, "_SCHEMA", tracker._SCHEMA + "; CREATE TABLE nonsense (")
         Tracker(path)
-    monkeypatch.undo()
+    with contextlib.closing(sqlite3.connect(path)) as conn:
+        assert conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0
     t = Tracker(path)  # (made whole at the next open)
     t.upsert({"url": "https://careers.example.com/job/1", "title": "Technician", "company": "Example"})
     t.close()

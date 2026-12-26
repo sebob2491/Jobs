@@ -108,16 +108,23 @@ class _Listener:
         self.udp.close()
 
 
-def test_the_stand_in_site_chooses_its_ports_again_when_the_udp_twin_is_refused():
+@pytest.mark.parametrize("taken", [0, 2])
+def test_the_stand_in_site_chooses_its_ports_again_when_the_udp_twin_is_refused(taken):
     """A UDP twin refused (WinError 10013 on Windows: a port another program holds, or one Windows keeps back): both
-    sockets are closed and a fresh pair chosen, until both bind; refused every time, the last error is raised."""
+    sockets are closed and a fresh pair chosen, until both bind; refused every time, the last error is raised. `taken`:
+    the try whose TCP port another program holds, which has no twin to refuse (CI's Windows, Dec 26: a try is counted
+    by its TCP socket, and the machine's own ports may be taken at any of them)."""
     made = []
+
+    def of(kind):
+        return [m for m in made if m.type == kind]
 
     class Refusing(socket.socket):
         def bind(self, address):
-            udp_tries = sum(1 for m in made if m.type == socket.SOCK_DGRAM)
-            if self.type == socket.SOCK_DGRAM and udp_tries <= refusals:
+            if self.type == socket.SOCK_DGRAM and len(of(socket.SOCK_DGRAM)) <= refusals:
                 raise PermissionError(13, "An attempt was made to access a socket in a way forbidden")
+            if self.type == socket.SOCK_STREAM and len(of(socket.SOCK_STREAM)) == taken:
+                raise OSError(98, "Address already in use")
             return super().bind(address)
 
     def make(*args):
@@ -127,17 +134,19 @@ def test_the_stand_in_site_chooses_its_ports_again_when_the_udp_twin_is_refused(
     refusals = 2
     listener = _Listener(make)
     try:
-        assert len(made) == 6 and all(m.fileno() == -1 for m in made[:4])  # (the first two pairs closed)
-        assert listener.sock is made[4] and listener.udp is made[5] and listener.udp.getsockname()[1] == listener.port
+        assert len(of(socket.SOCK_DGRAM)) >= 3 and len(of(socket.SOCK_STREAM)) >= 3 + bool(taken)
+        assert all(m.fileno() == -1 for m in made[:-2])  # (each pair before the last closed)
+        assert listener.sock is made[-2] and listener.udp is made[-1]
+        assert listener.udp.getsockname()[1] == listener.port
         assert 10_000 <= listener.port < 60_000  # (from anywhere, once one was refused)
     finally:
         listener.close()
 
     made.clear()
     refusals = PAIR_TRIES
-    with pytest.raises(PermissionError):
+    with pytest.raises(OSError):
         _Listener(make)
-    assert len(made) == 2 * PAIR_TRIES and all(m.fileno() == -1 for m in made)
+    assert len(of(socket.SOCK_STREAM)) == PAIR_TRIES and all(m.fileno() == -1 for m in made)
 
 
 REMOTE_PAGE = """<!doctype html><html><head><meta charset="utf-8"><title>Apply</title>
