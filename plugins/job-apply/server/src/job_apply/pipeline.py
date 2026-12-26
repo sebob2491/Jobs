@@ -503,8 +503,7 @@ def _app_fields(data: dict[str, Any]) -> list[dict[str, Any]]:
 # A posting that has closed: "The job posting you are looking for has expired or the position has
 # already been filled" (Edward Jones' BrassRing), "This job is no longer available"
 _CLOSED = re.compile(
-    r"\b(?:posting|job|position|requisition|opening|vacancy|(?:this|the) role)\b[^.]{0,60}?"
-    r"\b(?:has|have|is|was)\b(?: already)?(?: been)?"
+    r"\b(?:posting|job|position|requisition|opening|vacancy)\b[^.]{0,60}?\b(?:has|have|is|was)\b(?: already)?(?: been)?"
     r" (?:expired|filled|closed|no longer (?:available|open|active|accepting))|no longer accepting applications", re.I)
 # A posting's words that only say when or how it closes, never that it has (the review of note 39's): a condition before
 # them in their sentence ("Applications will be accepted until the position has been filled", "If this job has

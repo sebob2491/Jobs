@@ -677,7 +677,10 @@ def test_a_site_that_asks_to_be_left_a_while_is_tried_again_after_that_while(mon
             return await search_companies("field service", location=None, client=client, companies=[COMPANIES[0]])
     out = asyncio.run(go())
     assert out["errors"] == {} and out["results"]
-    assert len(waits) == 1 and 2 <= waits[0] <= 4  # (an HTTP date names whole seconds)
+    assert 2 <= waits[0] <= 4  # (an HTTP date names whole seconds)
+    # (the date is read against the clock twice, for the try's wait and the data centre's rest: on a busy machine what
+    # lies between the two is waited too)
+    assert sum(waits[1:]) < 1
 
 
 def test_a_site_that_asks_to_be_left_longer_than_a_search_waits_isnt_asked_again(monkeypatch):

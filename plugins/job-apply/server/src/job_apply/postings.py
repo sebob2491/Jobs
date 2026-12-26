@@ -612,9 +612,7 @@ def own_apply(posting: Posting, was: dict[str, Any]) -> bool | None:
     if not link:
         return False if posting.seen.get("others") and not was.get("others") else None
     said, address = (unquote(re.sub(r"^\w+://[^/]*", "", u)).casefold() for u in (link, posting.url))
-    # (all the numbers of that link's path, and the longer ones of its query: a client's alone is every job's there)
-    path, _, query = re.sub(r"^\w+://[^/]*", "", had or "").partition("?")
-    named = _ids(path) | {i for i in _ids(query) if len(i) > 3}
+    named = _ids(re.sub(r"^\w+://[^/]*", "", had or ""))  # (all of them: a client's, or "/v2/", is on every job's)
     if any(ids and all(i in _ids(said) or len(i) > 4 and i in said for i in ids) for ids in (_ids(address), named)):
         return True
     return None if had is None else False

@@ -188,6 +188,10 @@ class _QuietServer(uvicorn.Server):
         yield
 
 
+# "This role has been filled." in so many words, at the end of its sentence: what a role does is said otherwise ("in
+# this role you ensure every order is closed on time", "the role was filled by"). Told at a job's turn alone, on a card
+_ROLE_CLOSED = re.compile(r"\b(?:this|the) role (?:has|is|was)(?: already| now)?(?: been)? (?:filled|closed|expired|"
+                          r"no longer (?:available|open|active))(?=\s*(?:[.!]|\n|$))", re.I)
 START_TRIES = 5  # the ports the desk tries to serve on before it says it can't start
 
 
@@ -2254,23 +2258,30 @@ class Desk:
         if was.get("api") and (elsewhere or not posting.is_useful) and gone:
             # (its system's own word, whatever page its address then sends to: Greenhouse's board)
             return "Its site no longer posts it (read again just now).", ""
+        landed = posting.seen.get("landed") or ""
+        headings = [] if posting.is_useful else posting.description.split("\n")
+        # (sent to an address that names a job, with an Apply on its page, it's that job's: /jobs/999/maintenance)
+        if not (elsewhere and posting.applies and names_a_job(landed)) and _maintenance_page(
+                {"url": landed, "title": posting.title, "headings": headings}, listed):
+            return None
         there = f"its address now opens another page, {title}"
         if was.get("api") and not gone:  # (its system's API failed just now, and its page wasn't read at the search)
-            return "", there if elsewhere else ""
-        headings = [] if posting.is_useful else posting.description.split("\n")
-        # (an address that names a job, with an Apply on its page, is that job's: /jobs/999/maintenance)
-        if not (posting.applies and names_a_job(posting.seen.get("landed") or "")) and _maintenance_page(
-                {"url": posting.seen.get("landed"), "title": posting.title, "headings": headings}, listed):
-            return None
+            return "", there if elsewhere and (names_a_job(landed) or not titled(posting, listed)) else ""
         if elsewhere:
             return "", there
         own = own_apply(posting, was)
-        closed = _closed_notice({}, posting.description).rstrip(" .") if not own and posting.parse_method == \
-            "page-text" and not _closed_notice({}, str(had.get("description") or "")) else ""
-        if closed and was.get("apply"):
-            return f"Its page says \u201c{closed}\u201d.", ""
-        if closed and posting.seen.get("others"):  # (its Apply was a button, and the only one left is another job's)
-            return "", f"its page now says \u201c{closed}\u201d, beside other jobs' Apply"
+        if not own and posting.parse_method == "page-text":
+            before = str(had.get("description") or "")
+            if (closed := _closed_notice({}, posting.description).rstrip(" .")) and not _closed_notice({}, before):
+                if was.get("apply"):
+                    return f"Its page says \u201c{closed}\u201d.", ""
+            elif (role := _ROLE_CLOSED.search(posting.description)) and not _ROLE_CLOSED.search(before):
+                closed = role[0]
+            else:
+                closed = ""
+            if closed and (was.get("apply") or posting.seen.get("others")):
+                # (its Apply was a button, say, and the only one left is another job's)
+                return "", f"its page now says \u201c{closed}\u201d"
         if posting.is_useful and not titled(posting, listed) \
                 and autofill.norm(posting.title) != autofill.norm(str(had.get("title") or "")):
             return "", f"its page is now titled {title}"

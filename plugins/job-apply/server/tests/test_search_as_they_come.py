@@ -17,6 +17,8 @@ from test_desk import _fit
 from test_desk_buttons import _idle_desk
 
 import job_apply.config as config
+import job_apply.desk as desk_module
+import job_apply.pipeline as pipeline
 import job_apply.postings as postings
 import job_apply.recommend as recommend_module
 import job_apply.search as search_module
@@ -1206,8 +1208,10 @@ OWN = "https://ats.example.com/connect/494282/login"
     (["https://platform.example.net/connect/apply/x?icims_job_id=494282"], True),
     (["https://ats.example.com/connect/999/login"], False),
     (["https://ats.example.com/connect/999/login?client=20264"], False),  # (a client's number, every job's there)
+    (["https://ats.example.com/v2/login?id=999"], False),
 ])
-@pytest.mark.parametrize("link", [OWN, "https://ats.example.com/connect/123/login?client=20264"])
+@pytest.mark.parametrize("link", [OWN, "https://ats.example.com/connect/123/login?client=20264",
+                                  "https://ats.example.com/v2/login?id=123"])
 def test_a_postings_own_apply_is_known_wherever_it_stands(link, links, own):
     links, had = [x.replace(OWN, link) for x in links], link
     if link != OWN:
@@ -1262,18 +1266,57 @@ def test_an_api_that_fails_beside_an_address_now_another_jobs_waits_for_them(srv
     assert opened == [] and run.code == "posting_changed"
 
 
-def test_a_site_that_is_down_is_told_by_its_page_whatever_its_menu_has(srv, job_apply_home, monkeypatch):
-    """"How to apply" in the menu of "Down for scheduled maintenance": that isn't another job's page."""
-    url = "https://careers.example.com/jobs/1"
-
+@pytest.mark.parametrize("url, down, api", [
+    ("https://careers.example.com/jobs/1", "/maintenance", False),
+    ("https://careers.example.com/jobs/1", "", False),  # (said at the job's own address)
+    ("https://acme.wd1.myworkdayjobs.com/Careers/job/Phoenix/Alpha-Wrangler_R123",
+     "https://community.workday.com/maintenance-page", True),
+])
+def test_a_site_that_is_down_is_told_by_its_page_whatever_its_menu_has(srv, job_apply_home, monkeypatch, url, down,
+                                                                       api):
+    """"How to apply" in the menu of "Down for scheduled maintenance", or its API failing too: that isn't another job's
+    page. Its own opening says so, and tries again."""
     def answer(request: httpx.Request) -> httpx.Response:
-        if request.url.path == "/jobs/1":
-            return httpx.Response(302, headers={"Location": "/maintenance"})
+        if "/wday/cxs/" in request.url.path:
+            return httpx.Response(500)
+        if down and "maintenance" not in request.url.path:
+            return httpx.Response(302, headers={"Location": down})
         return httpx.Response(200, text='<title>Down for scheduled maintenance</title><a href="/how">How to apply</a>'
                               "<h1>Down for scheduled maintenance</h1><p>We will be back soon.</p>")
     desk = one_opening(srv, monkeypatch, url, answer)
+    if api:
+        desk.listings[0]["posting"]["seen"] = {"api": True}
     run, opened = at_its_turn(srv, monkeypatch, desk, url)
-    assert opened == [run.job_id]  # (its own opening says that, and tries again)
+    assert opened == [run.job_id] and not desk.listings[0].get("changed")
+
+
+def test_an_api_that_fails_beside_the_employers_own_page_of_the_job_stops_nothing(srv, job_apply_home, monkeypatch):
+    """The board sends its visitors to the employer's page, which names no number: the title listed says so."""
+    url = "https://job-boards.greenhouse.io/acme/jobs/1234567"
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if "boards-api" in str(request.url):
+            return httpx.Response(500)
+        if "greenhouse" in str(request.url.host):
+            return httpx.Response(302, headers={"Location": "https://acme.example.com/careers/field-service-engineer"})
+        return httpx.Response(200, text=THERE)
+    desk = one_opening(srv, monkeypatch, url, answer)
+    desk.listings[0]["posting"]["seen"] = {"api": True}
+    run, opened = at_its_turn(srv, monkeypatch, desk, url)
+    assert opened == [run.job_id]
+
+
+@pytest.mark.parametrize("said, told", [
+    ("This role has been filled.", True), ("The role is no longer available", True), ("The role was closed!", True),
+    ("In this role, you will ensure every work order is closed on time.", False),
+    ("The role is responsible for making sure each prescription is filled accurately.", False),
+    ("This role is filled with variety.", False), ("The role was filled by a contractor.", False),
+    ("The role is closed to external applicants.", False), ("In this role the store is closed at night.", False),
+])
+def test_a_role_said_to_be_closed_is_told_from_what_a_role_does(said, told):
+    """An open posting's duties were read as its closing, and it was skipped by itself."""
+    assert bool(desk_module._ROLE_CLOSED.search(said)) is told
+    assert pipeline._closed_notice({}, said) == ""
 
 
 def test_a_filled_posting_whose_only_apply_links_are_other_jobs_waits_for_them(srv, job_apply_home, monkeypatch):
