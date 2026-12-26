@@ -1201,6 +1201,10 @@ class WentIn:
         # (without the log's hint of where to turn the setting off)
         self._say(self.accounts, re.sub(r"\s*\(manage_accounts: false[^)]*\)\s*$", "", line))
 
+    def only_an_email(self) -> bool:
+        """Whether nothing but an email address has gone in: the application itself isn't begun."""
+        return all(re.search(r"e-?mail", str(e.get("label") or ""), re.I) for e in self.answers.values())
+
     def public(self) -> dict[str, Any] | None:
         if not (self.answers or self.left or self.agreed or self.accounts or self.changed):
             return None
@@ -8023,8 +8027,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if run.status in ("skipped", "submitted"):
             return
         _note_shape(run, data)
-        if _profile_dialog(data) and not PRESS_PROFILE_DIALOG:
-            await self._profile_dialog_pause(run, data)
+        if await self._before_the_application(run, data):
             return
         try:  # Indeed's form inside an employer's page is Indeed's
             ats = await srv.browser.human_submit_ats(run.page) or detect_ats(data["url"])
@@ -8148,16 +8151,36 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 run.draft_changed or run.kept_unchecked or run.end_shown) else ""
             run.reason += f"{left} {things_said(len(run.look_at))}."
 
+    async def _before_the_application(self, run: Run, data: dict[str, Any]) -> bool:
+        """A page with a Submit that sends no application: a step that makes a profile on the site (_profile_dialog), or
+        one that asks for the email alone before the application (KPMG's, live Dec 25, was called the review page).
+        Never called ready, nor pressed: left to the person, and True."""
+        if _profile_dialog(data) and not PRESS_PROFILE_DIALOG:
+            await self._profile_dialog_pause(run, data)
+            return True
+        button = its_submit(data)
+        if button is None or not _email_gate(data, button) or not run.went_in.only_an_email():
+            return False
+        await self._bring_forward(run)
+        # (not watched: its button reads Submit, and the desk never carries on by itself from a stop at one)
+        said = str(button.get("text") or "").strip()
+        self._pause(run, "stuck", f"{_cap(_site(run, data))} asks for your email before the application itself, and "
+                    f"its \u201c{said}\u201d sends that alone, so it's yours to press: check the address in the desk's "
+                    "browser window and press it there, then press Carry on here.", code="sends_first")
+        return True
+
     async def _profile_dialog_pause(self, run: Run, data: dict[str, Any]) -> None:
         """A "Create your profile" step (_profile_dialog, Northrop Grumman's Eightfold): its Submit makes a profile on
         the site and sends no application, so it is no review page and the desk doesn't press it (PRESS_PROFILE_DIALOG,
         the owner's to say). A name box the site filled with something that isn't the profile's name (Northrop's last
         name, "1729", live check of Dec 23) is filled with the profile's, once a job and never after the person has had
-        the page; then it's left to them."""
+        the page (after an answer on the desk's card, when they may have: only one with no letter in it, which is no
+        name they typed); then it's left to them."""
         if not run.profile_name_redone and not run.hands_on:
             run.profile_name_redone = True
             wrong = [str(f["id"]) for f in data.get("fields") or [] if _PROFILE_NAME_BOX.match(_box_name(f))
-                     and not is_empty_value(f.get("value"))]
+                     and not is_empty_value(f.get("value"))
+                     and not (run.in_their_hands and re.search(r"[^\W\d_]", str(f.get("value"))))]
             if wrong:
                 redone = (await self._profile_fill(run, redo=wrong)).get("filled") or []
                 run.did("", redone, data)
@@ -8208,8 +8231,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self.srv.browser.stay_in(run.page)
         press.held = ""
         data = await self.srv.inspect_form(include_dropdown_options=False)
-        if _profile_dialog(data) and not PRESS_PROFILE_DIALOG:
-            await self._profile_dialog_pause(run, data)
+        if await self._before_the_application(run, data):
             return False
         if empty := [f.get("label") or "a field" for f in _left_empty(data)]:
             self._pause(run, "stuck", "Not submitted: required fields are still empty (" + ", ".join(empty[:5])
@@ -8262,12 +8284,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._log(run, run.reason)
             return
         srv.browser.current_job_id = run.job_id
-        # (a step that makes a profile on the site: no application to send there, so never pressed, for the person's own
-        # Submit too; the desk's own reads the page for it as it looks it over: _last_looked_over)
+        # (a step before the application, one that makes a profile on the site or asks the email alone: no application
+        # to send there, so never pressed, for the person's own Submit too; the desk's own reads the page for it as it
+        # looks it over: _last_looked_over)
         if by_person:
             shown = await srv.inspect_form(include_dropdown_options=False)
-            if _profile_dialog(shown) and not PRESS_PROFILE_DIALOG:
-                return await self._profile_dialog_pause(run, shown)
+            if await self._before_the_application(run, shown):
+                return
         # (the desk sending it by itself: what it presses is what it looked over, or it looks again)
         was, own = (run.submit, self.auto_submit), None
         if not by_person:
@@ -8618,8 +8641,7 @@ def _profile_dialog(data: dict[str, Any]) -> bool:
     if not fields or not any(_PROFILE_HEADING.match(h) for h in heads):
         return False
     if any(_PROFILE_STEP.match(h) for h in heads):
-        return (any(_PROFILE_NAME_BOX.match(_box_name(f)) for f in fields)
-                and not any(f.get("kind") in ("file", "password") for f in fields))
+        return not any(f.get("kind") in ("file", "password") for f in fields)
     return all(
         f.get("kind") not in ("file", "password", "checkbox", "textarea", "radio_group", "checkbox_group")
         and _PROFILE_BOX.match(_box_name(f)) for f in fields)
@@ -9199,6 +9221,15 @@ def _email_step(data: dict[str, Any]) -> bool:
               and f.get("kind") not in ("checkbox", "radio", "radio_group", "checkbox_group")]
     return (len(fields) == 1 and fields[0].get("kind") in ("text", "email")
             and re.search(r"e-?mail", fields[0].get("label") or "", re.I) is not None)
+
+
+def _email_gate(data: dict[str, Any], button: dict[str, Any]) -> bool:
+    """Is this Submit an email's alone: the page asks for nothing else (_email_step), and the box and the button are of
+    one form (a sign-up's box in a review page's footer is in another)?"""
+    return _email_step(data) and any(
+        f.get("form") is not None and f.get("form") == button.get("form")
+        and re.search(r"e-?mail", f.get("label") or "", re.I) and not re.search(r"\balerts?\b", f["label"], re.I)
+        for f in data.get("fields") or [] if not f.get("aside") and not f.get("disabled"))
 
 
 def _oracle_email_step(data: dict[str, Any]) -> bool:

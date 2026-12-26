@@ -462,6 +462,9 @@ def test_the_page_above_an_account_forms_terms_box_is_audited_as_an_attestations
 @pytest.mark.parametrize("above, finding", [
     ("Careers\nSign In\nJoin our talent community!\nCreate Account\nPassword Requirements:", None),
     ("Join our talent community!\nYou waive your right to a jury trial.", "waives a right"),
+    # (what making the account signs them up for is what the box agrees to)
+    ("By creating this account you agree to join our talent community.", "signs the applicant up"),
+    ("By creating an account, you will be signed up for our newsletter and job alerts.", "signs the applicant up"),
     ("I hereby consent to receive prerecorded or autodialed telephone calls.", "takes texts or automated calls"),
 ])
 def test_an_account_box_that_says_it_makes_the_account_agrees_to_that_alone(above, finding):

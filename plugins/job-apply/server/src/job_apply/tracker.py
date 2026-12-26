@@ -561,11 +561,25 @@ class Tracker:
         self.conn = sqlite3.connect(self.path, check_same_thread=False, timeout=DB_TIMEOUT)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
-        self.conn.executescript(_SCHEMA)
+        self._make_tables()
         self._migrate()
         self._renormalize()
         self._merge_copies()
         self._gather_folders()
+
+    def _make_tables(self) -> None:
+        """_SCHEMA's tables, where the file lacks any. A new file's are made in one transaction: each statement by
+        itself is written through to the disk (40 flushes in all), which the desk's first page waited over 30 seconds
+        for on a slow one (CI's Windows, Dec 26). Two sessions opening one new file at once: the second waits, then
+        finds them."""
+        if self.conn.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]:
+            self.conn.executescript(_SCHEMA)  # (nothing is written for a table that's there)
+            return
+        try:
+            self.conn.executescript(f"BEGIN IMMEDIATE;{_SCHEMA};COMMIT;")
+        except BaseException:
+            self.conn.rollback()
+            raise
 
     def _migrate(self) -> None:
         """Bring a tracker.db from an older release up to this one's schema. CREATE TABLE IF NOT EXISTS makes a table

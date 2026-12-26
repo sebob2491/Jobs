@@ -561,6 +561,9 @@ def test_only_a_create_your_profile_of_name_phone_and_place_boxes_is_that_step()
     # application's. The site's own name for the step says it, whatever else is asked there
     for extra in ("Known as First Name", "Pronouns", "Why do you want to work here?"):
         assert pipeline._profile_dialog(_profile_form(*boxes, extra))
+    # (nor does it need the names in boxes of their own, or at all: the review of 0.4.87)
+    assert pipeline._profile_dialog(_profile_form("Full Name", "Phone number", "Location"))
+    assert pipeline._profile_dialog(_profile_form("Phone number", "Location"))
     assert pipeline._profile_dialog(_profile_form(*boxes, "Known as First Name", "Preferred Name", said=""))
     assert not pipeline._profile_dialog(_profile_form(*boxes, heading="Application Form"))
     assert not pipeline._profile_dialog(_profile_form(*boxes, "Choose Password", said=""))
@@ -594,6 +597,81 @@ def test_a_create_your_profile_dialog_is_never_called_ready_nor_sent(srv, monkey
     assert (r.status, r.code, submitted) == ("needs_you", "profile_dialog", None), (r.code, r.reason, r.log)
     assert (first, last) == ("Sam", "Rivera"), r.log
     assert "no application" in r.reason and "Carry on" in r.reason, r.reason
+
+
+@pytest.mark.parametrize("auto, page", [
+    (True, "eightfold-create-profile.html?full"), (True, "eightfold-create-profile.html?nonames"),
+    (True, "email-gate.html"), (False, "email-gate.html")])
+def test_a_page_whose_submit_sends_no_application_is_never_called_ready_nor_sent(srv, monkeypatch, auto, page):
+    """A profile step the site names itself, with one box for the whole name or none (the review of 0.4.87), and a page
+    that asks for the email alone (KPMG's, live, Dec 25, called the review page): the desk fills it and leaves it."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    name, _, query = page.partition("?")
+    job = srv.add_job(url=fixture_url(f"site/{name}") + (f"?{query}" if query else ""), title="Technician",
+                      company="Example Advisory")["job"]
+    applier = Applier(srv)
+    applier.auto_submit = auto
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"], submit=auto)
+            await until(lambda: r.status in ("needs_you", "ready", "submitted"), about=state(r))
+            return r, await r.page.evaluate("() => [sessionStorage.submitted || null, "
+                                            "[...document.querySelectorAll('input')].map((i) => i.value)]")
+        finally:
+            await applier.stop()
+
+    r, (submitted, values) = run(go())
+    gate = name == "email-gate.html"
+    assert (r.status, r.code, submitted) == ("needs_you", "sends_first" if gate else "profile_dialog", None), \
+        (r.code, r.reason, r.log)
+    assert values[0] == ("sam.rivera@example.com" if gate else "Sam Rivera" if "full" in query else values[0]), values
+    if gate:
+        assert "before the application itself" in r.reason and "Carry on" in r.reason and not r.watch_for, r.reason
+
+
+def test_a_review_page_with_a_sign_ups_email_box_is_still_the_review_page(srv, monkeypatch):
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    job = srv.add_job(url=fixture_url("site/email-gate.html") + "?review", title="Technician",
+                      company="Example Advisory")["job"]
+
+    async def go():
+        await srv.open_application(job_id=job["id"])
+        return await srv.inspect_form(include_dropdown_options=False)
+
+    data = run(go())
+    button = pipeline.its_submit(data)
+    assert button and pipeline._email_step(data) and not pipeline._email_gate(data, button), data["fields"]
+
+
+@pytest.mark.parametrize("typed", ["Rivera-Jones", None])
+def test_a_name_typed_on_the_profile_step_before_an_answer_on_the_card_stays(srv, monkeypatch, typed):
+    """The step stopped on a question of its own; the person puts their name right in the browser window (or not) and
+    answers on the desk's card. What they typed is theirs; the site's own "1729", left there, is still put right."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    job = srv.add_job(url=fixture_url("site/eightfold-create-profile.html") + "?extra", title="Technician",
+                      company="Example Aerospace")["job"]
+    from job_apply.desk import Desk
+    desk = Desk(srv)
+    applier = desk.applier
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status in ("needs_you", "ready"), about=state(r))
+            assert r.code == "questions" and await r.page.evaluate("() => ln.value") == "1729", (r.code, r.log)
+            if typed:
+                await r.page.fill("#ln", typed)
+            desk.answer(job["id"], [{"label": q["label"], "value": "Safety", "remember": False} for q in r.questions])
+            await until(lambda: r.status in ("needs_you", "ready") and not r.questions, about=state(r))
+            return r, await r.page.evaluate("() => ln.value")
+        finally:
+            await applier.stop()
+
+    r, last = run(go())
+    assert (r.code, last) == ("profile_dialog", typed or "Rivera"), (r.code, r.reason, r.log)
 
 
 @pytest.mark.parametrize("by_person", [True, False])

@@ -3431,7 +3431,7 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # American Express's Oracle form: "Preferred Full Name", the name the person goes by and their last name
     ("preferred_full_name", r"^preferred full name", _preferred_full_name, 45, None),
     ("preferred_last_name", r"^preferred (last|family|sur) ?name", _p("personal.last_name"), 45, None),
-    ("preferred_name", r"^preferred (first )?name|^nick ?name|^known as (first )?name",
+    ("preferred_name", r"^preferred (first )?name|^nick ?name|^known as (first )?name$",
      lambda p, j: p.get("personal.preferred_name") or p.get("personal.first_name"), 45, None),
     ("full_name", r"^(full |legal |your |candidate )?(full )?name$|^full (legal )?name|^legal name",
      _full_name, 45, None),
@@ -4087,6 +4087,10 @@ _OWN_EMAIL_NOTE = re.compile(
     rf"(?: to apply(?: to (?:a job|jobs))?(?: (?:at|with) \w+(?: \w+){{0,3}}?)?)?(?: e g {_SHARED_ADDRESS})?|"
     r"(?:this (?:is|will be) )?used for (?:all )?(?:communications?|correspondence)"
     r"(?: (?:regarding|about) (?:your|this) (?:job )?application)?")
+# KPMG's page before its application (live, Dec 25), whole: it asks the email alone
+_EMAIL_TO_APPLY = re.compile(
+    r"(?:please )?enter your e ?mail(?: address)? to apply(?: this e ?mail will be associated with your account and "
+    r"will receive related communications)?(?: edu e ?mails are not permitted)?")
 _BARE_EMAIL = re.compile(r"(?:confirm |re ?enter |re ?type |verify )?(?:your )?e ?mail(?: address)?")
 # A section that is someone else's by words the older checks leave ("Friend's details", "Co-applicant", "Contact 2",
 # "Recruiter", "Father's information": the same review): the long-note path stays out of each
@@ -4111,7 +4115,9 @@ def _plain_email_box(label: str, section: Any, kind: str) -> bool:
         return False
     head, *rest = re.split(r"\s+[-\u2013\u2014]\s+|[(:,;]", clean_label(label), maxsplit=1)
     note = norm(rest[0]) if rest else ""
-    if not _BARE_EMAIL.fullmatch(norm(head)) or not _OWN_EMAIL_NOTE.fullmatch(note):
+    if _EMAIL_TO_APPLY.fullmatch(norm(clean_label(label))):
+        note = ""
+    elif not _BARE_EMAIL.fullmatch(norm(head)) or not _OWN_EMAIL_NOTE.fullmatch(note):
         return False
     said = norm(section)
     if _SOMEONE_ELSE.search(said) or _OTHER_PARTY_SECTION.search(said) or _ROLE_SECTION.search(said) \

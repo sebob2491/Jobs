@@ -1790,6 +1790,7 @@ def test_a_preferred_full_name():
     assert resolve_field(f("Preferred Full Name"), prof()).value == "Sam Rivera"
     assert resolve_field(f("Preferred Name"), prof()).value == "Sam"
     assert resolve_field(f("Known as First Name"), prof()).value == "Sam"  # (Starbucks')
+    assert resolve_field(f("Known as Names (maiden or former names)"), prof()) is None
     assert resolve_field(f("Emergency contact: preferred full name"), prof()) is None
 
 
@@ -7716,6 +7717,9 @@ _MARRIOTT_EMAIL = ("Email Address - Do not use an email address that is used by 
     # Fry's (Kroger's) Oracle form, live Dec 14
     ("Email Address - Avoid using an email address that is associated with a shared account (e.g. family accounts)",
      ""),
+    # KPMG's page before its application, live Dec 25
+    ("Please enter your email to apply. This email will be associated with your account and will receive related "
+     "communications. .edu emails are not permitted.", ""),
     ("Confirm Email Address - Do not use an email address that is used by other individuals to apply to a job "
      "at Marriott (e.g., family accounts).", ""),  # (the box beside it: the same address again)
 ])
@@ -7730,6 +7734,8 @@ def test_an_email_box_with_a_long_note_is_answered_from_the_profile(label, secti
 
 @pytest.mark.parametrize("label,section", [
     ("Email Address - Emergency Contact", ""),
+    ("Please enter your email to apply. This email will be shared with your referrer.", ""),
+    ("Please enter your email to apply.", "References"),
     ("Reference Email Address - please provide a professional reference", ""),
     ("Email - your manager's", ""),
     ("Email (e.g., your supervisor's)", ""),
