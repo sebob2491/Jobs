@@ -1,0 +1,36 @@
+<!doctype html>
+<html data-ph-id="ph-page-element-page9-example"><head><meta charset="utf-8"><title>My Experience</title></head>
+<body class="phw-page-apply" data-ph-id="ph-page-element-page9-sample">
+<!-- Phenom rows as the site fills them from a resume (the Venetian's, live Dec 23), made up: rows in the resume's own
+     order, not the profile's, their dates empty, the company put in boxes that ask for something else, a third row the
+     profile has no job for, and "I currently work here" boxes all named alike (Michaels'). -->
+<form>
+  <h3>Work Experience</h3>
+  <div id="work"></div>
+  <h3>Education</h3>
+  <fieldset id="educationData[0]">
+    <label for="s">Name of School*</label><input id="s" value="Arizona State University">
+    <label for="d">Degree*</label><input id="d" value="BS Electrical Engineering">
+    <label for="sd">Start Date*</label><input id="sd">
+    <label for="ed">End Date</label><input id="ed">
+  </fieldset>
+  <label for="w">What date are you available to start?*</label><input id="w">
+  <button type="button">Next</button>
+</form>
+<script>
+  const rows = [['Maintenance Technician', 'Example Fab Services'], ['Equipment Technician', 'Intel'],
+                ['Barista', 'Example Cafe']];
+  rows.forEach(([title, company], i) => {
+    const row = document.createElement('div');
+    const box = (key, label, value, req) => `<label for="experienceData[${i}].${key}">${label}${req ? '*' : ''}</label>`
+      + `<input id="experienceData[${i}].${key}" value="${value || ''}">`;
+    row.innerHTML = `<fieldset id="experienceData[${i}]">` + box('title', 'Job Title', title, true)
+      + box('companyName', 'Company Name', company, true) + box('address', 'Street Address', company, true)
+      + box('city', 'City, State', company, true) + box('phone', 'Phone Number', company, false)
+      + box('startDate', 'Start Date', '', true) + box('endDate', 'End Date', '', true)
+      + `<label><input type="checkbox" name="currentlyWorkHere"> I currently work here</label>`
+      + box('duties', 'Job Duties', company, true) + `</fieldset>`;
+    document.getElementById('work').appendChild(row);
+  });
+</script>
+</body></html>

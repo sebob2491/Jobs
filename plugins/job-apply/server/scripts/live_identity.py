@@ -134,7 +134,9 @@ def resume_pdf(profile: Mapping[str, Any]) -> bytes:
         (10, " | ".join(str(p) for p in (personal.get("email"), personal.get("phone"), place) if p)),
         (10, ""),
         (12, RESUME_NOTE + "."),
-        (10, "Made by the Job Desk plugin's live check (scripts/live_smoke.py). Nothing in it is true."),
+        # (no file's name in it: Five Guys' Phenom read "live_smoke.py" as the applicant's website, and refused it as no
+        # address in a box it required, the run of Dec 26)
+        (10, "Made by the Job Desk plugin's live check. Nothing in it is true."),
         (10, ""),
         (13, "Experience"),
     ]
@@ -160,7 +162,9 @@ def cover_letter_pdf(profile: Mapping[str, Any]) -> bytes:
         (10, " | ".join(str(p) for p in (personal.get("email"), personal.get("phone")) if p)),
         (10, ""),
         (12, COVER_LETTER_NOTE + "."),
-        (10, "Made by the Job Desk plugin's live check (scripts/live_smoke.py). Nothing in it is true."),
+        # (no file's name in it: Five Guys' Phenom read "live_smoke.py" as the applicant's website, and refused it as no
+        # address in a box it required, the run of Dec 26)
+        (10, "Made by the Job Desk plugin's live check. Nothing in it is true."),
         (10, ""),
         (10, "It stands in for an applicant's own letter, so the check goes on past a form's \"upload your cover"),
         (10, "letter\". Please disregard it."),

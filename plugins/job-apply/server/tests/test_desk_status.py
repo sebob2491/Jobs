@@ -316,6 +316,27 @@ def test_the_stops_about_past_jobs_and_schools_name_claude_only_inside_claude(sr
                                      "resume to my profile”. Then press Carry on. From then on, the desk fills them in")
 
 
+@pytest.mark.parametrize("input_type", ["date", "month"])
+def test_a_date_box_the_profiles_year_cant_fill_says_the_month_is_what_it_lacks(srv, input_type):
+    """The profile gives the school's years, and a browser's own date or month box takes none without its month: "your
+    profile doesn't have this: Start Date" was said of a date the person sees in their profile."""
+    path = config.profile_path()
+    profile = yaml.safe_load(path.read_text(encoding="utf-8"))
+    profile["education_history"][0].update(start=2016, end=2020)
+    path.write_text(yaml.safe_dump(profile), encoding="utf-8")
+    box = {"id": "b", "kind": "text", "label": "Start Date*", "section": "Education 1", "required": True}
+    applier, site = Applier(srv), {"url": "https://example.com/x", "fields": [{**box, "input_type": input_type}]}
+    said = applier._entry_gaps(Run(1, "Technician", "Example Litho"), site, [box])[0]
+    assert "Education 1 (the month of Start Date). It has only the year there, and the box needs the month. " in said
+    said = applier._entry_gaps(Run(1, "Technician", "Example Litho"), {"fields": [box]}, [box])[0]
+    assert "Education 1 (Start Date). Add it" in said and "month" not in said
+    # (a date the profile doesn't have at all is said as it was)
+    del profile["education_history"][0]["start"]
+    path.write_text(yaml.safe_dump(profile), encoding="utf-8")
+    said = applier._entry_gaps(Run(1, "Technician", "Example Litho"), site, [box])[0]
+    assert "Education 1 (Start Date). Add it" in said and "month" not in said
+
+
 def test_the_sentences_the_same_with_claude_and_without():
     """QUEUE_ELSEWHERE and the profile search's refusal (config.search_profile_text) say what the design says, with
     Claude or without: no Claude Code session, no "ask Claude"."""

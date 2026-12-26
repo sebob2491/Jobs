@@ -1,0 +1,49 @@
+<!doctype html>
+<html data-ph-id="ph-page-element-page13-example"><head><meta charset="utf-8"><title>Apply | Careers</title></head>
+<body>
+<!-- the first step of Phenom's older form as the Venetian's stopped on (live, Dec 26), made up in its shape: the site
+     turned the resume down ("Unable to upload the file. Please choose another one.", in the words under its button), and
+     its Next, which wants one, did nothing and said nothing more. The hidden fields the upload is kept in are in the form,
+     the file's box above it, and the site's own search is a form too. The first upload is turned down and the next taken.
+     ?never: none is; ?optional: Next goes on without one; ?optional&takes: the first is taken. -->
+<form role="search"><input type="search" aria-label="Search job title or location"><button type="button">Search</button></form>
+<div class="phenom-form-container"><div class="external-job">
+  <div class="job-summary"><span>Apply Now</span><h1>Agent - Front Office (EX1)</h1></div>
+  <ul class="progressbarlist"><li aria-current="step"><span class="title">My Information</span></li>
+    <li><span class="title">EEO</span></li></ul>
+  <div><div class="resume-section">
+    <h3>My Documents</h3>
+    <div class="options-block resume-group"><div class="cloud-options"><div class="drives"><div class="resume-upload-wrapper">
+      <input type="file" tabindex="-1" style="display: none"><button type="button">Upload Resume</button>
+    </div></div></div></div>
+    <div id="said"></div>
+  </div></div>
+  <form class="rjsf" novalidate><fieldset><div><div><div class="hidden">
+      <input type="hidden" id="resumePath"><input type="hidden" id="resumeName"><input type="hidden" id="resumeFileSize">
+    </div></div></div>
+    <div><label for="firstName">First Name*</label><input id="firstName" required></div>
+    <div><label for="lastName">Last Name*</label><input id="lastName" required></div>
+    <div><label for="email">Email*</label><input id="email" type="email" required></div>
+  </fieldset><button type="button" id="next">Next</button></form>
+</div></div>
+<script>
+  const q = new URLSearchParams(location.search), at = (id) => document.getElementById(id);
+  const refuse = () => { at('said').innerHTML = '<div class="text-danger"><p>Unable to upload the file. Please choose another one.</p></div>'; };
+  let tries = 0;
+  document.querySelector('input[type=file]').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    tries += 1;
+    setTimeout(() => {  // (the site's answer takes a moment)
+      if (q.has('never') || q.has('optional') && !q.has('takes') || tries === 1 && !q.has('takes')) return refuse();
+      at('said').innerHTML = `<div class="after-upload"><span class="file">${file.name}</span></div>`;
+      at('resumePath').value = '/up/' + file.name; at('resumeName').value = file.name; at('resumeFileSize').value = file.size;
+    }, 200);
+  });
+  at('next').addEventListener('click', () => {
+    if (['firstName', 'lastName', 'email'].some((id) => !at(id).value)) return;
+    if (!at('resumePath').value && !q.has('optional')) return refuse();
+    location.href = 'review.html';
+  });
+</script>
+</body></html>

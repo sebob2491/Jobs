@@ -394,6 +394,9 @@ _MADE = {
         {"id": "1", "label": "Desired salary", "kind": "text", "required": True}], reason=(
         "The form wants a file (Transcript) and your profile doesn't have one. Add it in Settings, under Resume and "
         "documents, then press Carry on. It also has 1 question your profile doesn't answer.")),
+    "Example May Be In": dict(need="check_submit", code="check_submit", reason=(
+        "I pressed “Continue”, and the page now says “Thank you for applying”: it may have gone in. Check your email "
+        "or the site: if it did, press “I submitted it myself”; if it didn't, press Carry on.")),
 }
 
 
@@ -454,7 +457,8 @@ def test_a_button_the_cards_words_name_is_never_under_more(srv, job_apply_home, 
     # (the cards the review named, each checked)
     for card, label in (("Example Failed#needs", "Report a problem"), ("Example Begun#needs", "I submitted it myself"),
                         ("Example Begun#needs", "Carry on"), ("Example Begun#needs", "Skip job"),
-                        ("Example Begun Check#done", "Carry on"), ("Example Went In#needs", "Carry on"),
+                        ("Example Begun Check#done", "Carry on"), ("Example May Be In#done", "Carry on"),
+                        ("Example Went In#needs", "Carry on"),
                         ("Example Blocks#needs", "Open the posting"), ("Example Unreachable#needs", "Carry on"),
                         ("Example Retry Words#needs", "Carry on"), ("Example Gap#needs", "Carry on")):
         assert (card, label) in checked, (card, label, sorted(checked))

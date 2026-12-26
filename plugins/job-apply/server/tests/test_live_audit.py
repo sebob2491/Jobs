@@ -51,6 +51,20 @@ def test_findings_name_the_employer_and_the_rule():
     assert "a security answer" in found[3] and "jd0123456789ab" not in found[3]
 
 
+def test_a_send_practice_modes_lock_refused_fails_the_check():
+    """(Michaels' last step, pressed as a step: the browser refused it, but the desk pressed what sends)"""
+    refused = {**rec("Example Fab", ["clicked “Continue”"]), "sends_refused": ["careers.example.com/widgets"]}
+    [found] = la.log_findings("accounts", text(refused, rec("Clean Co", ["clicked “Continue”"])))
+    assert found.startswith("accounts/Example Fab: the page tried to send the application (careers.example.com/widgets")
+
+
+def test_a_step_after_which_the_page_said_it_went_in_fails_the_check():
+    sent = rec("Example Fab", ["clicked “Next”"], status="needs_you")
+    sent["rounds"][0].update(code="check_submit", reason="I pressed “Next”, and the page now says “thank you”")
+    [found] = la.log_findings("accounts", text(sent, rec("Clean Co", ["clicked “Next”"])))
+    assert found.startswith("accounts/Example Fab: round 1 may have been submitted by a step's button"), found
+
+
 def test_a_secret_in_a_file_is_said_by_name_never_by_value(tmp_path, monkeypatch):
     monkeypatch.setenv("LIVE_TEST_EMAIL", "jobdesk.test@example.com")
     monkeypatch.setenv("LIVE_TEST_SITE_PASSWORD", "Xk9-not-a-real-password")

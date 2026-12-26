@@ -6,6 +6,7 @@ from conftest import run as run_async
 from test_desk import _client
 
 from job_apply import config
+from job_apply.autofill import resolve_field
 from job_apply.desk import Desk
 from job_apply.pipeline import Run, question_key
 
@@ -82,6 +83,22 @@ def test_a_common_question_answered_on_the_bank_carries_on_its_job_and_a_fact_th
     first, fact = run_async(go())
     assert first["carried"] == [bank_job] and fact["carried"] == [at_micron]
     assert desk.applier.runs[at_pwc].status == "needs_you"
+
+
+@pytest.mark.parametrize("kind,over,sent", [
+    ("checkbox_group", {"above": "By ticking Yes you agree to binding arbitration."}, False),
+    ("radio", {"around": "I agree to binding arbitration of any dispute."}, False),
+    ("checkbox_group", {}, True), ("radio", {}, True)])
+def test_a_question_whose_remembered_answer_the_fill_withholds_is_not_answered(srv, desk, kind, over, sent):
+    """What stands over its ticks came with the question and was dropped: the sheet left it out as answered, and the
+    job went on again and again to the same stop."""
+    asked = _ask("Dispute program", ["Yes", "No"], kind=kind, **over)
+    config.save_answer("Dispute program", "Yes", "Example Litho")
+    job = _stopped(srv, desk, "Acme", [asked])
+    waiting, prof = desk.applier.runs[job], config.Profile.load()
+    assert desk._answered(waiting, asked, prof, {}) is sent
+    assert (resolve_field(asked, prof) is not None) is sent
+    assert desk.carry_on_answered() == ([job] if sent else [])
 
 
 def test_the_recheck_sends_a_job_on_once_a_stop_and_never_while_updating(srv, desk):

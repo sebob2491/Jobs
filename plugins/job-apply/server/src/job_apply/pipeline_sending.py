@@ -160,6 +160,8 @@ class LookedOver:
     opened_at: str = ""  # that page, where the site opened it past pages the desk hasn't seen
     loading_stayed: bool = False  # a window saying the page was loading outlasted its wait once
     pages: dict[str, LeftPage] = field(default_factory=dict)  # each page of the form as it was left, by its step
+    # The questions of the pages gone on from: the last page may repeat them (_agreement_held)
+    asked: list[str] = field(default_factory=list)
     # What the person put in boxes by hand in the desk's browser at a stop, by the box's place, and whether it was heard
     # for sure (their own key or press on that box), or told from the page as the stop left it (Applier.hear); and
     # what the box asked
@@ -199,6 +201,11 @@ class LookedOver:
         self.held[self.at] = _as_shown(data)
         self.bar |= self.glimpsed[0]
         self.numbers |= self.glimpsed[1]
+
+    def keep_asked(self, data: dict[str, Any]) -> None:
+        """What this page asked, about to be gone on from, for the last page that repeats it."""
+        labels = (str(f.get("label") or "") for f in data.get("fields") or [] if isinstance(f, dict))
+        self.asked += [label for label in dict.fromkeys(labels) if label and label not in self.asked]
 
     def step(self, page: str, labels: frozenset[str], data: dict[str, Any]) -> tuple[str, bool]:
         """The page of the application this is, as its looks are kept, and whether it was looked over before: the one at
@@ -430,7 +437,7 @@ class SendingMixin:
         deadline = time.monotonic() + (0 if over.loading_stayed else pipeline.LOADING_WAIT)
         while data.get("loading_window") and time.monotonic() < deadline:
             await asyncio.sleep(pipeline.WAIT_STEP)
-            data = await self.srv.browser.read_again()
+            data = pipeline._rowed(await self.srv.browser.read_again())
         over.loading_stayed = over.loading_stayed or bool(data.get("loading_window"))
         return data
 
@@ -501,6 +508,23 @@ class SendingMixin:
         number's or a security question's box holds, nor one of the desk's own secrets, wherever it stands."""
         fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
         job = self.srv.tracker().get(run.job_id) or {}
+        mine, theirs, told = self._whose_boxes(run, data)
+        found = {fid: look for fid, look in boxes(data, prof, job, mine=mine, theirs=theirs | set(asked),
+                                                  attests=_would_attest)
+                 if look.code not in (*NOBODYS, "unagreed") or fid not in told}
+        secrets, guarded = pipeline._secret_values(), pipeline._guarded((data,))
+        for f in fields:
+            fid = str(f.get("id"))
+            if fid in found and (fid in guarded or pipeline._kept_out(f, f.get("value"), secrets)
+                                 or pipeline._kept_out(f, found[fid].yours, secrets)):
+                found[fid] = replace(found[fid], shows="", yours="", quiet=True)
+        return found
+
+    @staticmethod
+    def _whose_boxes(run: Run, data: dict[str, Any]) -> tuple[dict[str, Put | None], set[str], set[str]]:
+        """Whose answers a page's boxes hold, by their ids: what the desk put in (None for an answer never kept), those
+        that are the person's for sure, and those that only look put in by them."""
+        fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
         places, put, hand = pipeline._places_of(run, data), run.went_in.put_in, run.went_in.over.hand
         asked_of = {str(f.get("id")): f for f in fields}
         mine = {fid: put[place] for fid, place in places.items()
@@ -521,16 +545,7 @@ class SendingMixin:
             value, sure, of = hand.get(places.get(str(f.get("id")), ""), (None, False, ""))
             if value is not None and _asks_the_same(of, f) and _shows(f, f.get("value"), value):
                 (theirs if sure else told).add(str(f.get("id")))
-        found = {fid: look for fid, look in boxes(data, prof, job, mine=mine, theirs=theirs | set(asked),
-                                                  attests=_would_attest)
-                 if look.code not in (*NOBODYS, "unagreed") or fid not in told}
-        secrets, guarded = pipeline._secret_values(), pipeline._guarded((data,))
-        for f in fields:
-            fid = str(f.get("id"))
-            if fid in found and (fid in guarded or pipeline._kept_out(f, f.get("value"), secrets)
-                                 or pipeline._kept_out(f, found[fid].yours, secrets)):
-                found[fid] = replace(found[fid], shows="", yours="", quiet=True)
-        return found
+        return mine, theirs, told
 
     def _first_page(self, run: Run, data: dict[str, Any], prof: config.Profile, known: bool, name: str) -> None:
         """The form's first page since the application was opened: may the site have opened it past pages the desk
@@ -584,6 +599,10 @@ class SendingMixin:
             boxes_looks = [*changed, *over.looks.values()]
             shown = await self.srv.browser.all_words(WORDS_READ)
             looks += _as_its_sent(data, shown)
+            if signs := await self.srv.browser.unfilled_signature(data):  # (one the desk can't fill, nor see filled)
+                looks.append(Look("applying_agrees", why=f"\u201c{signs}\u201d"))
+            elif not any(look.code == "applying_agrees" for look in boxes_looks):
+                looks += await self._agreement_held(run, data)
             words = " ".join(shown.split())
             looks += [Look("review_page", why=why) for why in page_findings(words, profile_values(prof.data))]
             bar = await self.srv.browser.steps_bar()
@@ -615,6 +634,17 @@ class SendingMixin:
         whole = [look for look in boxes_looks if look.code in ("applying_agrees", "unread")]  # (a page's, not a box's)
         return [*looks, *whole, *(look for look in boxes_looks if look not in whole)]
 
+    async def _agreement_held(self, run: Run, data: dict[str, Any]) -> list[Look]:
+        """The agreement that gives up a right of the person's which the page with the Submit holds, with no box that
+        takes it: sending the application may agree to it, as a step's button may (Applier._going_on_agrees). Not what
+        it only repeats of the application: a question of the pages gone on from that is about other work, and the
+        profile's own past work."""
+        jobs = config.Profile.load().get("work_history") or []
+        work = [str(value) for job in jobs if isinstance(job, dict) for value in job.values()]
+        held = await self.srv.browser.agreement_there(data, str((its_submit(data) or {}).get("text") or ""), sends=True,
+                                                      asked=run.went_in.over.asked, work=work)
+        return [Look("agreement", why=f"\u201c{pipeline._said_of(held)}\u201d")] if held else []
+
     async def _last_page_looks(self, run: Run, data: dict[str, Any]) -> int:
         """The page a Submit led to, whose own button sends the application (NEOGOV's Certify & Submit), looked over
         before the desk presses that one by itself: how many things there are for the person to look at first, each
@@ -622,6 +652,7 @@ class SendingMixin:
         had = set(run.went_in.over.looks)
         await self._look_over(run, data)
         looks = [look for key, look in run.went_in.over.looks.items() if key not in had] + _as_its_sent(data, "")
+        looks += await self._agreement_held(run, data) if not looks else []
         if looks:
             self._log(run, f"to look at before it's sent: {looks_said(looks)}")
             run.look_at = lines_said(looks, pipeline._page_name(data))
@@ -640,6 +671,8 @@ def _as_its_sent(data: dict[str, Any], text: str) -> list[Look]:
     if name := _over_the_page(data):
         looks.append(Look("dialog", why=name))
     button = str((its_submit(data) or {}).get("text") or "")
+    if (its_submit(data) or {}).get("sends") == "unknown":  # (Phenom's newer form: the person's alone)
+        looks.append(Look("may_send", label=" ".join(button.split())))
     if _never_for_them(button):
         looks.append(Look("button", label=" ".join(button.split())))
     if not pipeline._may_accept_notices() and (why := sending_certifies(text, button, data.get("fields") or [])):

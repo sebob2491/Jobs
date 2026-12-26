@@ -1267,10 +1267,12 @@ def test_an_api_that_fails_beside_an_address_now_another_jobs_waits_for_them(srv
 
 
 @pytest.mark.parametrize("url, down, api", [
-    ("https://careers.example.com/jobs/1", "/maintenance", False),
-    ("https://careers.example.com/jobs/1", "", False),  # (said at the job's own address)
+    ("https://careers.example.com/jobs/1", "/maintenance", 0),
+    ("https://careers.example.com/jobs/1", "", 0),  # (said at the job's own address)
     ("https://acme.wd1.myworkdayjobs.com/Careers/job/Phoenix/Alpha-Wrangler_R123",
-     "https://community.workday.com/maintenance-page", True),
+     "https://community.workday.com/maintenance-page", 500),
+    ("https://acme.wd1.myworkdayjobs.com/Careers/job/Phoenix/Alpha-Wrangler_R123",
+     "https://community.workday.com/maintenance-page", 404),  # (its system down: no word that the job is gone)
 ])
 def test_a_site_that_is_down_is_told_by_its_page_whatever_its_menu_has(srv, job_apply_home, monkeypatch, url, down,
                                                                        api):
@@ -1278,7 +1280,7 @@ def test_a_site_that_is_down_is_told_by_its_page_whatever_its_menu_has(srv, job_
     page. Its own opening says so, and tries again."""
     def answer(request: httpx.Request) -> httpx.Response:
         if "/wday/cxs/" in request.url.path:
-            return httpx.Response(500)
+            return httpx.Response(api)
         if down and "maintenance" not in request.url.path:
             return httpx.Response(302, headers={"Location": down})
         return httpx.Response(200, text='<title>Down for scheduled maintenance</title><a href="/how">How to apply</a>'
@@ -1312,10 +1314,13 @@ def test_an_api_that_fails_beside_the_employers_own_page_of_the_job_stops_nothin
     ("The role is responsible for making sure each prescription is filled accurately.", False),
     ("This role is filled with variety.", False), ("The role was filled by a contractor.", False),
     ("The role is closed to external applicants.", False), ("In this role the store is closed at night.", False),
+    ("This posting will remain open until the role is filled.", False),
+    ("We will email you once the role is closed.", False),
+    ("Open until the role is filled. The role is closed.", True),
 ])
 def test_a_role_said_to_be_closed_is_told_from_what_a_role_does(said, told):
     """An open posting's duties were read as its closing, and it was skipped by itself."""
-    assert bool(desk_module._ROLE_CLOSED.search(said)) is told
+    assert bool(desk_module._role_closed(said)) is told
     assert pipeline._closed_notice({}, said) == ""
 
 

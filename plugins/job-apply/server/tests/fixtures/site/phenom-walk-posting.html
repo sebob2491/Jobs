@@ -1,0 +1,21 @@
+<!doctype html>
+<html data-ph-id="ph-page-element-page9-example"><head><meta charset="utf-8"><title>Equipment Technician | Careers</title></head>
+<body data-ph-id="ph-page-element-page9-sample">
+<!-- A Phenom career site's posting, made up (test_site_walks.py's Phenom walk): Apply Now to the site's short first
+     form, and a job alerts box of its own under the job that is never filled or sent. -->
+<header><a href="#">Search Jobs</a> <button type="button">Saved jobs (0)</button></header>
+<main class="job">
+  <h1>Equipment Technician</h1>
+  <a href="/us/en/hvhapply?jobSeqNo=EXEXUS1">Apply Now</a>
+  <h2>About the job</h2>
+  <p>Maintain etch tools on the night shift.</p>
+</main>
+<div role="region">
+  <h2>Get notified for similar jobs</h2>
+  <div>Sign up to receive job alerts</div>
+  <form id="alerts" onsubmit="fetch('/__fake/alerts', {method: 'POST', body: '{}'}); return false">
+    <label for="notified">Email address</label><input id="notified" type="email" aria-required="true">
+    <button type="submit">Submit</button>
+  </form>
+</div>
+</body></html>

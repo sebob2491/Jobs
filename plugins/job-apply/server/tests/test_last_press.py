@@ -31,11 +31,13 @@ def apply(srv, query="", at_keepsake=None, then=None):
     applier = Applier(srv)
     applier.auto_submit = True
     shoot, taken = srv.browser.screenshot, []
+    did = {}  # (what the page stored, told as it stores it: a skipped job's tab is closed, and no other can be asked)
 
     async def go():
         tab = await srv.browser.page()
         await tab.goto(fixture_url("site/last-press.html"))
         await tab.evaluate("localStorage.clear()")
+        await tab.context.expose_function("told", lambda k, v: did.update({k: v}))
 
         async def screenshot(*args, **kwargs):
             out = await shoot(*args, **kwargs)
@@ -51,7 +53,6 @@ def apply(srv, query="", at_keepsake=None, then=None):
             if then is not None:
                 await then(applier, r)
                 await until(lambda: r.status not in ("queued", "running"), about=state(r))
-            did = await tab.evaluate("({...localStorage})")
             return r, {k: int(did.get(k) or 0) for k in ("sent", "first", "other")}, json.loads(did.get("what") or "{}")
         finally:
             srv.browser.screenshot = shoot

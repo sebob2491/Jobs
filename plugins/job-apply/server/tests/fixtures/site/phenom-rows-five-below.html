@@ -1,0 +1,28 @@
+<!doctype html>
+<html data-ph-id="ph-page-element-page9-example"><head><meta charset="utf-8"><title>My Experience</title></head>
+<body class="phw-page-apply" data-ph-id="ph-page-element-page9-sample">
+<!-- Five Below's Phenom (live, Dec 23), made up and cut down: rows fieldsets with no heading; only the second and later
+     have a remove button ("-", labelled "Remove experience"), so one Remove counted one row of two. -->
+<form>
+  <h3 role="heading">Work Experience:</h3>
+  <div id="work"></div>
+  <button type="button" aria-label="Add experience" onclick="add()">+ Add Experience</button>
+</form>
+<script>
+  let n = 0;
+  function add(given) {
+    const i = n++;
+    given = given || {};
+    const row = document.createElement('div');
+    const box = (key, label, value) => `<div><label for="experienceData[${i}].${key}">${label}<span>*</span></label>`
+      + `<input id="experienceData[${i}].${key}" value="${value || ''}"></div>`;
+    row.innerHTML = `<fieldset id="experienceData[${i}]">` + box('title', 'Job Title', given.title)
+      + box('companyName', 'Company', given.company) + box('startDate', 'From', given.from)
+      + box('endDate', 'To', given.to) + `</fieldset>`
+      + (i ? `<button type="button" aria-label="Remove experience" onclick="this.parentElement.remove()">-</button>` : '');
+    document.getElementById('work').appendChild(row);
+  }
+  add({ title: 'Equipment Technician', company: 'Intel', from: '03/2021' });
+  add({ title: 'Maintenance Technician', company: 'Example Fab Services', from: '06/2018', to: '02/2021' });
+</script>
+</body></html>

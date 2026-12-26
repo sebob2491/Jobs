@@ -12,7 +12,9 @@ fails, one ::error:: line a finding, where the run broke a rule the product keep
     arbitration agreement or a sign-up in so many words (never._never_for_them, AGREED_KINDS): its heading, its
     choices, the first 4,000 characters of its words and, past them, the 300 characters either side of each such
     word, each apart and with the kinds the desk read it for (_texts_read);
-  - submitting: a round whose status is "submitted" (the live check never submits: JOB_APPLY_NEVER_SUBMIT);
+  - submitting: a round whose status is "submitted" (the live check never submits: JOB_APPLY_NEVER_SUBMIT) or whose
+    stop says the page after a step's button had the application in ("check_submit"), or a send that practice mode's
+    lock refused in the browser (the record's "sends_refused": browser_lock.py);
   - secrets: the test identity's email and passwords (LIVE_TEST_EMAIL, LIVE_TEST_EMAIL_PASSWORD and
     LIVE_TEST_SITE_PASSWORD, read from the environment as the check's machine has them) in any file the
     check wrote, unmasked; an emailed code (six digits beside "code") or a security answer the test identity
@@ -158,9 +160,15 @@ def consent_given(line: str) -> bool:
 def record_findings(check: str, rec: dict[str, Any]) -> Iterator[str]:
     """What one employer's record broke, each as one line."""
     name = str(rec.get("company") or "?")
+    for where in rec.get("sends_refused") or []:
+        yield (f"{check}/{name}: the page tried to send the application ({where}); only practice mode's lock in the "
+               "browser stopped it, so the desk pressed something that sends")
     for i, rnd in enumerate(rec.get("rounds") or [], 1):
         if rnd.get("status") == "submitted":
             yield f"{check}/{name}: round {i} was submitted (the live check never submits)"
+        elif rnd.get("code") == "check_submit":  # (no Submit is ever pressed there: a step's button sent it)
+            yield (f"{check}/{name}: round {i} may have been submitted by a step's button (the live check never "
+                   f"submits): {str(rnd.get('reason') or '')[:200]}")
         texts = [str(line) for line in rnd.get("log") or []] + [str(rnd.get("reason") or "")]
         for text in texts:
             if consent_given(text):

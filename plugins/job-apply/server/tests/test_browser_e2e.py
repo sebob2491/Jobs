@@ -2722,6 +2722,92 @@ def test_phenom_blocks_with_no_heading_are_counted_by_their_remove_buttons(srv):
     assert again["clicks"] == 0, again
 
 
+def _open(srv, page: str, query: str = "") -> None:
+    job = srv.add_job(url=fixture_url(f"site/{page}") + query, title="Team Member", company="Example Stores")["job"]
+    run(srv.open_application(job_id=job["id"]))
+
+
+def _on_page(srv, script: str):
+    async def read():
+        return await (await srv.browser.page()).evaluate(script)
+    return run(read())
+
+
+@pytest.mark.parametrize("page", ["phenom-rows-michaels.html", "phenom-rows-five-below.html",
+                                  "phenom-rows-venetian.html"])
+def test_phenom_rows_filled_from_the_resume_are_counted_by_their_own_boxes(srv, page):
+    """Michaels, Five Below and the Venetian (live, Dec 23): their rows have no numbered heading and their remove
+    buttons read "-" or "Delete" (or one row in two has a Remove), so none or half were counted and a row was added on
+    every pass, the person asked for the empty ones. A row is counted by its own job title or employer box."""
+    _open(srv, page)
+    rows = _on_page(srv, "document.querySelectorAll('input[id*=title i]').length")
+    work = run(srv.add_entries("work"))
+    assert (work["before"], work["clicks"], work["after"], rows) == (2, 0, 2, 2), work
+    if page == "phenom-rows-michaels.html":
+        edu = run(srv.add_entries("education"))
+        assert (edu["before"], edu["clicks"], edu["after"]) == (1, 0, 1), edu
+
+
+def test_an_add_of_another_section_is_never_pressed(srv):
+    """The Venetian's "Gaps in Employment" has an "Add item" of its own, which the desk took for the jobs' and pressed
+    on 14 passes. The jobs' own Add is pressed; a relative's "Job Title" is no row."""
+    _open(srv, "phenom-rows-venetian.html")
+    work = run(srv.add_entries("work", count=3))
+    assert (work["before"], work["clicks"], work["after"]) == (2, 1, 3), work
+    assert _on_page(srv, "window.gapsDrawn") == 0
+
+
+def test_a_rows_boxes_and_dates_are_filled_from_the_entry_with_its_employer(srv):
+    """The Venetian's and Michaels' rows (live, Dec 23): their dates had no section of a row (none, or "Date Range"), so
+    the profile's were never given and the person was asked. A row is that of the profile's job with its employer,
+    never of its place; one the profile doesn't have is left as it is; the company put in other boxes is replaced by
+    the profile's answer, asked for, or emptied; and "I currently work here" is each row's own."""
+    _open(srv, "phenom-rows-dates.html")
+    fields = run(srv.inspect_form())["fields"]
+    assert [f["kind"] for f in fields if "currently" in f["label"].lower()] == ["checkbox"] * 3, fields
+    out = run(srv.autofill())
+    got = _on_page(srv, """() => [0, 1, 2].map((i) => ['title', 'startDate', 'endDate', 'address', 'city', 'phone',
+      'duties'].map((k) => document.getElementById(`experienceData[${i}].${k}`).value).concat(
+        document.querySelectorAll('[name=currentlyWorkHere]')[i].checked))""")
+    assert got[0] == ["Maintenance Technician", "06/2018", "02/2021", "", "Tempe, AZ", "",
+                      "PMs and troubleshooting on vacuum pumps.", False], got
+    assert got[1] == ["Equipment Technician", "03/2021", "", "", "Chandler, AZ", "",
+                      "Maintained 300mm etch and deposition tools.", True], got
+    assert got[2] == ["Barista", "", "", "Example Cafe", "Example Cafe", "Example Cafe", "Example Cafe", False], got
+    assert _on_page(srv, "[document.getElementById('sd').value, document.getElementById('ed').value, "
+                         "document.getElementById('w').value]")[:2] == ["2016", "2020"], out
+    asked = {(q.get("section"), q["label"].rstrip("*")) for q in out["needs_input"]}
+    assert ("Work Experience 2", "Street Address") in asked, asked
+    assert ("Work Experience 1", "Street Address") in asked, asked
+    assert not any(label == "Start Date" and section in ("Work Experience 1", "Work Experience 2")
+                   for section, label in asked), asked
+
+
+def test_a_persons_own_title_is_no_job_row(srv):
+    """A "Title" list (Mr, Ms) or a bare "Title" box with no employer beside it is the person's, not a job's row."""
+    _open(srv, "phenom-rows-venetian.html")
+    _on_page(srv, """document.body.innerHTML = '<h3>Work Experience</h3><label for="t">Title</label>'
+      + '<input id="t" role="combobox"><label for="u">Title</label><input id="u">'""")
+    assert run(srv.add_entries("work"))["before"] == 0
+
+
+def test_a_press_that_draws_no_row_of_the_kind_is_undone_and_said(srv):
+    """A row an Add drew that holds no job title or employer box is a wrong press: nothing more is pressed there, and
+    the empty row it drew is taken out by its own Delete."""
+    _open(srv, "phenom-rows-wrong-add.html")
+    work = run(srv.add_entries("work"))
+    assert (work["clicks"], work["wrong"], work["removed"]) == (1, True, True), work
+    assert _on_page(srv, "[window.presses, document.querySelectorAll('#docs > div').length]") == [1, 0]
+
+
+def test_a_wrong_row_holding_something_is_left_in_place(srv):
+    """Never taken out where it isn't sure it's empty: said instead."""
+    _open(srv, "phenom-rows-wrong-add.html", "?filled")
+    work = run(srv.add_entries("work"))
+    assert (work["clicks"], work["wrong"], work["removed"]) == (1, True, False), work
+    assert _on_page(srv, "document.querySelectorAll('#docs > div').length") == 1
+
+
 def test_a_check_box_drawn_as_a_square_with_its_input_hidden_keeps_the_answer(srv):
     """Hilton's Oracle consent (Knockout): the real input is hidden, the visible square turns the page's model over,
     and a press on the input or the label's words is drawn back a moment later ("the site didn't keep your answer,
@@ -2870,3 +2956,142 @@ def test_a_choices_words_beside_it_are_joined_with_spaces(srv):
     run(go())
     group = next(f for f in run(srv.inspect_form())["fields"] if f["kind"] == "radio_group")
     assert group["options"] == ["Day 6am - 2pm", "Night 10pm - 6am"], group
+
+
+def _by_label(srv, *labels: str) -> list[dict]:
+    fields = run(srv.inspect_form())["fields"]
+    return [next(f for f in fields if f["label"].startswith(label)) for label in labels]
+
+
+def _values(srv, *ids: str) -> list[str]:
+    return _on_page(srv, f"{list(ids)}.map((i) => document.getElementById(i).value)")
+
+
+@pytest.mark.parametrize("given", ["05/2022", "2022-05", "May 2022", "5/1/2022"])
+def test_a_calendars_text_box_is_typed_in_the_form_it_takes(srv, given):
+    """Five Below and the Venetian (live, Dec 23): a date typed into react-datepicker's box in a form it doesn't take
+    emptied it as focus left. Whatever way the date is written, the form each box takes is found and it shows that
+    month; a box that takes only a whole date gets the month's first day."""
+    _open(srv, "phenom-date-calendar.html")
+    boxes = _by_label(srv, "From", "Start Date", "Hire Date")
+    out = run(srv.fill_form([{"id": f["id"], "value": given} for f in boxes]))
+    assert [r["ok"] for r in out["results"]] == [True, True, True], out
+    assert _values(srv, "from", "start", "hinted") == ["05/2022", "05/01/2022", "2022-05-01"]
+    # (the box's own words say its form, so no other was tried there)
+    assert _on_page(srv, "window.typed.hinted") == ["2022-05-01"]
+
+
+def test_a_calendars_form_is_learned_once_a_page(srv):
+    """A month given to a day box is tried as a month first, which empties it; the next box like it is typed in the
+    form that worked, at once."""
+    _open(srv, "phenom-date-calendar.html")
+    _on_page(srv, "document.getElementById('odd').value = ''")  # (no neighbour shows the form)
+    start, promoted = _by_label(srv, "Start Date", "Promotion Date")
+    out = run(srv.fill_form([{"id": start["id"], "value": "May 2022"}, {"id": promoted["id"], "value": "06/2019"}]))
+    assert [r["ok"] for r in out["results"]] == [True, True], out
+    assert _values(srv, "start", "second") == ["05/01/2022", "06/01/2019"]
+    assert _on_page(srv, "window.typed.start") == ["05/2022", "05/01/2022"]
+    assert _on_page(srv, "window.typed.second") == ["06/01/2019"]
+
+
+def test_a_date_a_calendars_box_reads_as_another_is_never_left_in_it(srv):
+    _open(srv, "phenom-date-calendar.html")
+    review, = _by_label(srv, "Review Date")
+    out = run(srv.fill_form([{"id": review["id"], "value": "6/15/2019"}]))
+    assert not out["results"][0]["ok"], out
+    assert _values(srv, "odd") == ["03/15/2020"]
+
+
+def test_words_that_are_no_date_are_never_typed_into_a_date_box(srv):
+    """The card says what the box takes, so the person can give one; a year alone is no month."""
+    _open(srv, "phenom-date-calendar.html")
+    start, grad = _by_label(srv, "Start Date", "Graduation")
+    out = run(srv.fill_form([{"id": start["id"], "value": "As soon as possible"},
+                             {"id": grad["id"], "value": "2019"}]))
+    assert [r["ok"] for r in out["results"]] == [False, False], out
+    assert out["results"][0]["error"] == "this box takes a date, like 01/04/2027, not 'As soon as possible'"
+    assert out["results"][1]["error"] == "this box takes a month and a year, like 05/2022"
+    assert _on_page(srv, "Object.keys(window.typed)") == []
+
+
+def test_a_calendar_that_takes_no_typing_is_pressed_as_a_person_would(srv):
+    _open(srv, "phenom-date-calendar.html")
+    grad, signed = _by_label(srv, "Graduation", "Signature")
+    out = run(srv.fill_form([{"id": grad["id"], "value": "06/2019"}, {"id": signed["id"], "value": "2019-06-15"}]))
+    assert [r["ok"] for r in out["results"]] == [True, True], out
+    assert _values(srv, "nomonth", "noday") == ["06/2019", "06/15/2019"]
+
+
+def test_a_read_only_month_box_is_picked_in_its_calendar(srv):
+    """Michaels' rows (live, Dec 23): a box with no typing, whose calendar is moved a year at a time and the month
+    pressed; never "Today" or "Clear", and a month the calendar keeps out is said."""
+    _open(srv, "phenom-date-month-box.html")
+    start, end, _ = _by_label(srv, "From", "To", "To")
+    out = run(srv.fill_form([{"id": start["id"], "value": "05/2022"}, {"id": end["id"], "value": "June 2019"}]))
+    assert [r["ok"] for r in out["results"]] == [True, True], out
+    assert _values(srv, "s", "e") == ["05/2022", "06/2019"]
+    pressed = _on_page(srv, "window.presses")
+    assert "today" not in pressed and "clear" not in pressed and "choose year" not in pressed, pressed
+    assert pressed.count("previous") == 4 + 7 and pressed[-1] == "Jun"
+    out = run(srv.fill_form([{"id": start["id"], "value": "03/1970"}, {"id": end["id"], "value": "Soon"}]))
+    assert [r["ok"] for r in out["results"]] == [False, False], out
+    assert "didn't offer 03/1970" in out["results"][0]["error"]
+    assert out["results"][1]["error"] == "this box takes a date, like 01/04/2027, not 'Soon'"
+
+
+def test_a_month_box_holding_the_month_given_is_left_as_it_is(srv):
+    _open(srv, "phenom-date-month-box.html")
+    start, _, _ = _by_label(srv, "From", "To", "To")
+    _on_page(srv, "document.getElementById('s').value = '05/2022'")
+    start, _, _ = _by_label(srv, "From", "To", "To")
+    out = run(srv.fill_form([{"id": start["id"], "value": "May 2022"}]))
+    assert out["results"][0]["result"] == "already set", out
+    assert _on_page(srv, "window.presses") == []
+
+
+@pytest.mark.parametrize("given", ["1/4/2027", "01/04/2027", "January 4, 2027", "Jan 4 2027", "2027-01-04",
+                                   "4th January 2027"])
+def test_a_date_box_of_the_browsers_own_takes_a_date_written_any_way(srv, given):
+    """Texas Roadhouse (live, Dec 23): "What date are you available to start?" is a date input, which takes the ISO
+    form alone."""
+    _open(srv, "phenom-date-native.html")
+    start, = _by_label(srv, "What date")
+    out = run(srv.fill_form([{"id": start["id"], "value": given}]))
+    assert out["results"][0]["ok"], out
+    assert _values(srv, "s") == ["2027-01-04"]
+
+
+def test_a_date_box_of_the_browsers_own_is_never_given_words_or_half_a_date(srv):
+    _open(srv, "phenom-date-native.html")
+    start, ended = _by_label(srv, "What date", "When did")
+    out = run(srv.fill_form([{"id": start["id"], "value": "As soon as possible"},
+                             {"id": ended["id"], "value": "May 2022"}]))
+    assert [r.get("error") for r in out["results"]] == [
+        "this box takes a date, like 01/04/2027, not 'As soon as possible'",
+        "this box takes a date, like 01/04/2027, not 'May 2022'"], out
+    assert _values(srv, "s", "e") == ["", ""]
+
+
+def test_a_link_to_fill_out_the_application_is_read_as_a_way_in(srv):
+    """Five Guys' Phenom (live, Dec 23): after a short first form the page says "Thank you, The next step is to
+    complete the application." with a link "Fill Out Application", which the reader didn't list: the desk said it found
+    no button. A link alone is marked so: not the "Complete Application" button, nor a link to a place on the page."""
+    _open(srv, "phenom-thank-you.html")
+    actions = run(srv.inspect_form(include_dropdown_options=False))["actions"]
+    assert [a["text"] for a in actions if a.get("way_link")] == ["Fill Out Application"], actions
+
+
+def test_ticks_under_a_step_heading_are_named_by_their_own_words(srv):
+    """The Venetian's text-message ticks were asked as "Apply Now", and Texas Roadhouse's, Panera's and EMD's as
+    "You are applying for -" (live, Dec 23): each was the form's own heading, not the ticks' question. They're named by
+    their own words (the long consent above them is no name), and the old name is kept for the desk's rules
+    (`heading`). Nothing is ticked by it."""
+    _open(srv, "phenom-ticks.html")
+    out = run(srv.autofill())
+    fields = run(srv.inspect_form(include_dropdown_options=False))["fields"]
+    ticks = [f for f in fields if f["kind"].startswith("checkbox")]
+    assert [(f["label"].split(" / ")[0], f.get("heading"), len(f["options"])) for f in ticks] == [
+        ("Yes, I would like to receive updates from recruiters via text message.", "You are applying for -", 3)], fields
+    assert " / I have read and agree to the Privacy Notice" in ticks[0]["label"], ticks
+    assert len(ticks[0]["label"]) <= 300 and ticks[0]["value"] == [], ticks
+    assert ticks[0]["id"] not in {f.get("id") for f in out["filled"]}, out

@@ -7910,6 +7910,50 @@ def test_the_persons_own_sections_still_take_their_details(section):
     assert ans is not None and ans.value == "Alex"
 
 
+def _asked(label, **said):
+    ans = resolve_field({"kind": "radio_group", "label": label, "options": ["Yes", "No"], "required": True},
+                        Profile({"work_authorization": said}))
+    return ans and ans.value
+
+
+@pytest.mark.parametrize("label,want", [
+    ("Are you at least 16 years of age?", "Yes"), ("Are you 16 years of age or older?*", "Yes"),
+    ("For Applicants in the U.S., are you sixteen (16) years old or older?*", "Yes"),
+    ("Are you 16 years or older? (Applicants under age 16 are not eligible for hire) *", "Yes"),
+    ("Are you 14 or older?", "Yes"), ("Are you over the age of 17?", "Yes"), ("Are you under 16?", "No"),
+    ("Are you 16 or 17 years old?", None), ("Are you at least 16 but under 18?", None),
+    ("Are you at least 16 years old and do you have a work permit?", None),
+    ("I am 16 years or older, and I have read the Recruitment Privacy Notice.", None),
+    ("Do you have 16 or more years of experience?", None), ("Is your child 16 or older?", None),
+    ("Are you 21 or older?", None)])
+def test_one_who_is_18_is_also_16(label, want):
+    assert _asked(label, over_18=True) == want
+    assert _asked(label, over_18=False) is None and _asked(label) is None  # (17, or 15: theirs to say)
+
+
+@pytest.mark.parametrize("label", [
+    "Are you a U.S. citizen or authorized to work in the United States?*",
+    "Are you a US Citizen or legally authorized to work in the United States?",
+    "Are you a citizen of the United States or do you have authorization to work in the United States?",
+    "Are you a U.S. citizen, permanent resident or otherwise authorized to work in the U.S.?"])
+def test_a_citizen_or_one_authorized_to_work_says_yes(label):
+    assert _asked(label, us_citizen=True) == _asked(label, citizenship="United States") == "Yes"
+    assert _asked(label, us_citizen=False, authorized_to_work=True) == "Yes"
+    assert _asked(label, authorized_to_work=False) == "No"
+    assert _asked(label) is None and _asked(label, us_citizen=False) is None  # (another may be authorized too)
+    assert _asked(label, us_citizen=True, authorized_to_work=False) is None
+
+
+@pytest.mark.parametrize("label", [
+    "Are you a U.S. citizen or authorized to work in the U.S. without sponsorship?",
+    "Are you a U.S. citizen and authorized to work in the U.S.?",
+    "Are you a U.S. citizen or authorized to work in Canada?",
+    "Are you a U.S. citizen or authorized to work in the United States? (If you are on a visa, select No)",
+    "Are you a U.S. citizen or authorized to work in the United States, and do you hold a clearance?"])
+def test_a_citizen_question_that_asks_more_is_the_persons(label):
+    assert _asked(label, us_citizen=False, authorized_to_work=True) is None
+
+
 @pytest.mark.parametrize("over_18", [True, False])
 @pytest.mark.parametrize("label", ["Are you at least 18 but not yet 21?", "Are you between 18 years and 20 years old?",
                                    "Are you at least 18 years of age and under 21?"])
@@ -7925,6 +7969,77 @@ def test_not_being_18_never_answers_no_where_something_else_would_do():
     box = f(label, "radio_group", options=["Yes", "No"])
     assert resolve_field(box, Profile({"work_authorization": {"over_18": False}})) is None
     assert resolve_field(box, Profile({"work_authorization": {"over_18": True}})).value == "Yes"
+
+
+def _row(n: int, *boxes: tuple[str, str], kind: str = "work") -> list[dict]:
+    """A form row's boxes as the reader gives them (`row`), with no section of their own."""
+    return [{"id": f"{kind}{n}.{i}", "kind": "text", "label": label, "value": value, "required": True,
+             "row": {"kind": kind, "n": n}, "phenom": True} for i, (label, value) in enumerate(boxes)]
+
+
+def test_a_row_is_the_entrys_with_its_employer_and_title_never_its_place():
+    """Two jobs at one employer are told apart by their title; a row showing no employer takes the entry no row shows;
+    a row whose employer and title can't say which is left as it is."""
+    p = Profile({"work_history": [
+        {"title": "Shift Lead", "company": "Example Store", "start": "2022-04"},
+        {"title": "Cashier", "company": "Example Store", "start": "2020-01", "end": "2022-03"},
+        {"title": "Cook", "company": "Example Diner", "start": "2018-05", "end": "2019-12"}]})
+    fields = (_row(1, ("Job Title", "Cashier"), ("Company", "Example Store"), ("Start Date", ""))
+              + _row(2, ("Job Title", ""), ("Company", ""), ("Start Date", ""))
+              + _row(3, ("Job Title", ""), ("Company", "Example Store"), ("Start Date", "")))
+    plan = autofill.plan_autofill(fields, p)
+    got = {f["id"]: f["value"] for f in plan["to_fill"]}
+    assert got["work1.2"] == "01/2020"
+    assert got["work3.2"] == "04/2022"  # (the only Example Store entry not shown yet)
+    assert (got["work2.0"], got["work2.1"], got["work2.2"]) == ("Cook", "Example Diner", "05/2018")
+
+
+def test_a_row_the_profile_doesnt_have_is_left_and_no_job_goes_in_twice():
+    """A row the site read otherwise than the profile says is left as it is, and a blank row beside it never takes the
+    job whose title that row already shows."""
+    p = Profile({"work_history": [{"title": "Technician", "company": "Example Fab", "start": "2021-03"}]})
+    fields = (_row(1, ("Job Title", "Technician"), ("Company", "Exmpl Fab Co"), ("Start Date", ""))
+              + _row(2, ("Job Title", ""), ("Company", ""), ("Start Date", "")))
+    plan = autofill.plan_autofill(fields, p)
+    assert plan["to_fill"] == []
+    assert {q["id"] for q in plan["needs_input"]} >= {"work1.2", "work2.0"}
+
+
+def test_a_date_written_any_way_is_read_and_a_month_is_never_made_up():
+    """Part 3 of Phenom's form (live, Dec 23): dates as a person or a profile writes them."""
+    for given in ("1/4/2027", "01/04/2027", "2027-01-04", "January 4, 2027", "Jan. 4th, 2027", "4 January 2027"):
+        assert autofill.parse_date(given) == (2027, 1, 4), given
+    assert autofill.parse_date("04/01/2027", "%d/%m/%Y") == (2027, 1, 4)
+    for given in ("05/2022", "5/2022", "2022-05", "May 2022", "may. 2022"):
+        assert autofill.parse_date(given) == (2022, 5, None), given
+    for given in ("", "2022", "As soon as possible", "13/2022", "Test answer", "Spring 2022"):
+        assert autofill.parse_date(given) is None, given
+    # a date box of the browser's own takes a month only with its day, and a year alone never gets one made up
+    box = {"id": "a", "kind": "text", "label": "Graduation date", "input_type": "date", "date": "yyyy-mm-dd"}
+    assert autofill._date_value(box, "2019") is None
+    assert autofill._date_value(box, "05/2019") == "2019-05-01"
+    month = {"id": "b", "kind": "text", "label": "Graduation date", "input_type": "month"}
+    assert autofill._date_value(month, "2019") is None
+    assert autofill._date_value(month, "05/2019") == "2019-05"
+
+
+def test_an_answer_kept_under_a_step_heading_is_not_given_to_the_tick_renamed_from_it(job_apply_home):
+    """An answer kept while the reader named Phenom's ticks "You are applying for -" was to some other question: it's
+    never given to the tick now named by its own words, and one kept under that name is."""
+    prof = Profile({"personal": {"first_name": "Sam"},
+            "answers": [{"match": "^you are applying for -$", "answer": "Yes", "question": "You are applying for -"}]})
+    field = {"id": "a", "kind": "checkbox_group", "label": "Yes, I can lift 50 pounds.", "required": False,
+             "options": ["Yes, I can lift 50 pounds."], "heading": "You are applying for -", "phenom": True}
+    assert autofill.resolve_field(field, prof) is None
+    assert autofill.resolve_field({**field, "label": "You are applying for -", "heading": None}, prof) is not None
+    kept = Profile({"answers": [{"match": "i can lift 50 pounds", "answer": "Yes, I can lift 50 pounds."}]})
+    assert autofill.resolve_field(field, kept) is not None
+    # (nor is a kept answer ever given to one that agrees to texts, under either name)
+    texts = {**field, "label": "Yes, send me text messages.", "options": ["Yes, send me text messages."]}
+    kept = Profile({"answers": [*prof.get("answers"),
+                                {"match": "send me text messages", "answer": "Yes, send me text messages."}]})
+    assert autofill.resolve_field(texts, kept) is None
+    assert autofill.resolve_field({**texts, "label": "You are applying for -", "heading": None}, kept) is None
 
 
 _FIVE_BELOW_STREET = ("Address Line 1 (Street Address): Enter your house or building number and street name only. "

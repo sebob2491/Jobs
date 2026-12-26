@@ -40,6 +40,7 @@ from .autofill import (
     asks_citizenship_status,
     clean_label,
     norm,
+    one_entrys,
 )
 
 log = logging.getLogger(__name__)
@@ -257,10 +258,10 @@ def may_ask(q: dict[str, Any], company: str, personal: Personal | None = None) -
     security question, a self-identification, pay or a criminal record, one about this employer, one whose words or
     choices hold the person's details or the job's (`personal`: the profile's, read here when not given), one that
     points at the page's other words, or one the card answers by its box (a label shared with another box, a date's
-    part): its answer is never remembered by its words."""
+    part, a past job's or a school's own): its answer is never remembered by its words."""
     label = str(q.get("label") or "")
     choices = choices_of(q)
-    if not label.strip() or " | " in label or not choices or len(choices) > MOST_CHOICES:
+    if not label.strip() or " | " in label or not choices or len(choices) > MOST_CHOICES or one_entrys(q):
         return False
     if q.get("kind") == "checkbox_group":  # (several may be picked: one of them is not its answer)
         return False
@@ -286,17 +287,17 @@ def sheet_key(q: dict[str, Any], company: str) -> str | None:
     shown for its job alone. Same words, the same place on the form (section, sub-label), the same kind of box (a tick
     box, a list, a text box) and the same choices (case and spacing apart) only; no model is asked. None for an empty
     label or one of a box's own ("a | b"), an account form's, an ID or one of the person's own details, one the card
-    answers by its box (an error, a left-empty ID, a date's part, a group of ticks), one in a group (a country's own
-    questions: "Are you legally authorized to work?" for Canada), and every kind that is never carried from one employer
-    to another: an ID, a security question, a consent or notice, self-identification, pay, a criminal record or
-    background check, a citizenship status, one that points at the page's other words or follows another question, one
-    about this job (its place, schedule or requisition), and one about this employer (its words or a choice name it),
-    even a common question's ("Have you ever been terminated from employment with this company?", "How did you hear
-    about us?"): the sheet merges only what the fill (autofill.resolve_field) carries from one employer to another
-    once remembered. When in doubt, not merged: a missed merge costs a second answer, a wrong one sends an answer to a
-    job it wasn't given for."""
+    answers by its box (an error, a left-empty ID, a date's part, a group of ticks, a past job's or a school's own), one
+    in a group (a country's own questions: "Are you legally authorized to work?" for Canada), and every kind that is
+    never carried from one employer to another: an ID, a security question, a consent or notice, self-identification,
+    pay, a criminal record or background check, a citizenship status, one that points at the page's other words or
+    follows another question, one about this job (its place, schedule or requisition), and one about this employer (its
+    words or a choice name it), even a common question's ("Have you ever been terminated from employment with this
+    company?", "How did you hear about us?"): the sheet merges only what the fill (autofill.resolve_field) carries from
+    one employer to another once remembered. When in doubt, not merged: a missed merge costs a second answer, a wrong
+    one sends an answer to a job it wasn't given for."""
     label = str(q.get("label") or "")
-    if not label.strip() or " | " in label:
+    if not label.strip() or " | " in label or one_entrys(q):
         return None
     if any(q.get(k) for k in ("account", "about", "own_id", "id_unsure", "employer_id", "left_here", "unmatched",
                               "error", "group")):

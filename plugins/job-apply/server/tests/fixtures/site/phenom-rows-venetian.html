@@ -1,0 +1,52 @@
+<!doctype html>
+<html data-ph-id="ph-page-element-page9-example"><head><meta charset="utf-8"><title>My Experience</title></head>
+<body class="phw-page-apply" data-ph-id="ph-page-element-page9-sample">
+<!-- The Venetian's Phenom (live, Dec 23), made up and cut down: each row a fieldset with no legend, each with a "Delete"
+     button whose aria-label is empty. A section of employment gaps below has an "Add item" of its own, and a relative's
+     job title sits in another. -->
+<form>
+  <h3>Work Experience</h3>
+  <fieldset id="experienceData"><legend role="heading">Experience Data</legend>
+    <div id="work"></div>
+    <button type="button" aria-label="Add experience" onclick="add()">Add Item</button>
+  </fieldset>
+  <h3>Gaps in Employment (30+ Days of Unemployment)</h3>
+  <fieldset id="experienceGaps"><legend role="heading">experienceGaps</legend>
+    <div id="gaps"></div>
+    <button type="button" aria-label="" onclick="gap()">Add item</button>
+  </fieldset>
+  <h3>Please Indicate Any Relatives currently employed</h3>
+  <fieldset id="relativesEmployed">
+    <label for="rn">Name (If you selected No above, please enter N/A here)</label><input id="rn">
+    <label for="rt">Job Title (If you selected No above, please enter N/A here)</label><input id="rt">
+  </fieldset>
+  <button type="button">Next</button>
+</form>
+<script>
+  window.gapsDrawn = 0;
+  let n = 0;
+  function add(given) {
+    const i = n++;
+    given = given || {};
+    const row = document.createElement('div');
+    const box = (key, label, value) => `<label for="experienceData[${i}].${key}">${label}<span>*</span></label>`
+      + `<input id="experienceData[${i}].${key}" value="${value || ''}">`;
+    row.innerHTML = `<fieldset id="experienceData[${i}]">` + box('title', 'Job Title', given.title)
+      + box('companyName', 'Company Name', given.company) + box('address', 'Street Address', given.company)
+      + box('city', 'City, State', given.company) + box('fromTo.startDate', 'Start Date', '')
+      + box('fromTo.endDate', 'End Date', '') + box('duties', 'Job Duties', given.company)
+      + `</fieldset><button type="button" aria-label="" onclick="this.parentElement.remove()">Delete</button>`;
+    document.getElementById('work').appendChild(row);
+  }
+  function gap() {
+    const i = window.gapsDrawn++;
+    const row = document.createElement('div');
+    row.innerHTML = `<label for="g${i}">Reason</label><input id="g${i}"><label for="f${i}">From Date</label><input id="f${i}">`
+      + `<label for="e${i}">End Date<span>*</span></label><input id="e${i}">`
+      + `<button type="button" aria-label="" onclick="this.parentElement.remove()">Delete</button>`;
+    document.getElementById('gaps').appendChild(row);
+  }
+  add({ title: 'Equipment Technician', company: 'Intel' });
+  add({ title: 'Maintenance Technician', company: 'Example Fab Services' });
+</script>
+</body></html>

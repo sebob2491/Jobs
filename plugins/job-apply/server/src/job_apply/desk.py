@@ -47,9 +47,10 @@ from .desk_open import running_desk as running_desk  # (kept here too, where the
 from .desk_open import window_address as window_address
 from .review_check import agrees_to
 from .systems import SYSTEMS
-from .pipeline import (_KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, MAIL_WATCH_MAX, OFFERS_GONE, QUEUE_NO_LOCK,
-                       Applier, _closed_notice, _maintenance_page, _may_accept_notices, _may_manage_accounts, _secret,
-                       _test_identity, password_for, placed_key, question_key)
+from .pipeline import (_CLOSED_IF, _KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, MAIL_WATCH_MAX, OFFERS_GONE,
+                       QUEUE_NO_LOCK, Applier, _closed_notice, _maintenance_page, _may_accept_notices,
+                       _may_manage_accounts, _secret, _test_identity, once_key, own_key, password_for, placed_key,
+                       question_key)
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board
 from .postings import FetchError, Posting, fetch_posting, finalize, moved, names_a_job, own_apply, parse_html, titled
 from .recommend import (applicant_degree, days_since, keep_last, not_interested_in, read_again, recommend, reread,
@@ -193,6 +194,16 @@ class _QuietServer(uvicorn.Server):
 _ROLE_CLOSED = re.compile(r"\b(?:this|the) role (?:has|is|was)(?: already| now)?(?: been)? (?:filled|closed|expired|"
                           r"no longer (?:available|open|active))(?=\s*(?:[.!]|\n|$))", re.I)
 START_TRIES = 5  # the ports the desk tries to serve on before it says it can't start
+
+
+def _role_closed(text: str) -> str:
+    """The words of `text` that say its role is closed (_ROLE_CLOSED), or "": none with a condition before them in their
+    sentence ("this posting stays open until the role is filled", "we will write once the role is closed")."""
+    for m in _ROLE_CLOSED.finditer(text):
+        start = max(text.rfind(mark, 0, m.start()) for mark in ".!?\n") + 1
+        if not _CLOSED_IF.search(text, start, m.end()):
+            return m[0]
+    return ""
 
 
 async def _serve(server: uvicorn.Server) -> None:
@@ -2255,15 +2266,15 @@ class Desk:
         was, title = had.get("seen") or {}, f"\u201c{posting.title[:100]}\u201d" if posting.title else "no job"
         elsewhere = moved(posting) and not (posting.seen["landed"] == was.get("landed") and titled(posting, listed))
         gone = any("HTTP 404" in w or "HTTP 410" in w for w in posting.warnings)
-        if was.get("api") and (elsewhere or not posting.is_useful) and gone:
-            # (its system's own word, whatever page its address then sends to: Greenhouse's board)
-            return "Its site no longer posts it (read again just now).", ""
         landed = posting.seen.get("landed") or ""
         headings = [] if posting.is_useful else posting.description.split("\n")
         # (sent to an address that names a job, with an Apply on its page, it's that job's: /jobs/999/maintenance)
         if not (elsewhere and posting.applies and names_a_job(landed)) and _maintenance_page(
                 {"url": landed, "title": posting.title, "headings": headings}, listed):
-            return None
+            return None  # (first of all: a system that is down may answer 404 for every job it has)
+        if was.get("api") and (elsewhere or not posting.is_useful) and gone:
+            # (its system's own word, whatever page its address then sends to: Greenhouse's board)
+            return "Its site no longer posts it (read again just now).", ""
         there = f"its address now opens another page, {title}"
         if was.get("api") and not gone:  # (its system's API failed just now, and its page wasn't read at the search)
             return "", there if elsewhere and (names_a_job(landed) or not titled(posting, listed)) else ""
@@ -2275,8 +2286,8 @@ class Desk:
             if (closed := _closed_notice({}, posting.description).rstrip(" .")) and not _closed_notice({}, before):
                 if was.get("apply"):
                     return f"Its page says \u201c{closed}\u201d.", ""
-            elif (role := _ROLE_CLOSED.search(posting.description)) and not _ROLE_CLOSED.search(before):
-                closed = role[0]
+            elif (role := _role_closed(posting.description)) and not _role_closed(before):
+                closed = role
             else:
                 closed = ""
             if closed and (was.get("apply") or posting.seen.get("others")):
@@ -2627,7 +2638,13 @@ class Desk:
         if given or not keep_account:
             run.account_answers = given
         # (the card's questions by their keys: a box's own, and its label's)
+        # (a job's or school's own by its box's key: its label's only where no other question of the card has it)
+        by_label: dict[str, list[dict[str, Any]]] = {}
+        for q in run.questions:
+            by_label.setdefault(question_key(q.get("label") or ""), []).append(q)
         on_card = {k: q for q in run.questions for k in (question_key(q.get("label") or ""), placed_key(q))}
+        for key, same in by_label.items():
+            on_card[key] = next((q for q in reversed(same) if not autofill.one_entrys(q)), same[-1])
         prof = None  # (the person's employers, for whose ID a box asks: employer_id_box)
         with contextlib.suppress(Exception):
             prof = config.Profile.load()
@@ -2645,9 +2662,25 @@ class Desk:
                     problem = f"{problem} {said}" if problem else said
                 continue
             # (answered again: a box the site had emptied of it, left empty while optional, is filled again)
+            its = on_card.get(question_key(label))
             for box, asked in list(run.once_left.items()):
-                if question_key(label) in (box, asked):
+                if question_key(label) in (box, asked) or its is not None and own_key(its) == box:
                     del run.once_left[box]
+            if its is not None and autofill.one_entrys(its):
+                # one past job's or school's: for that one in this application, whatever Remember says. Remembered by
+                # its words it would go in at other employers, as their "Available Start Date"'s answer or another job's
+                said = ""
+                if question_key(label) != placed_key(its) and len(by_label[question_key(label)]) > 1:
+                    said = (f'"{label}" is asked about more than one job or school on this form, so your answer '
+                            "wasn't used. Answer each one in its own box on the card.")
+                else:
+                    run.once[own_key(its)] = value
+                    if a.get("remember") is True:
+                        said = (f'Your answer to "{its.get("label") or ""}" is used for this application only: it is '
+                                "about one job or school on this form.")
+                if said and said not in (problem or ""):
+                    problem = f"{problem} {said}" if problem else said
+                continue
             if a.get("remember", True) and " | " not in label:  # (one box's own answer is never remembered)
                 # an ID at this employer (a text box's) is remembered as it was given, for this employer alone
                 # (answers.yaml's `at`): it's never another's (with no employer named, it's for this application
@@ -2668,8 +2701,12 @@ class Desk:
                     continue
                 employer = {"company": run.company}
                 card_box = on_card.get(question_key(label)) or {"label": label}
-                why = autofill.kept_for_one_application(label, str(card_box.get("kind") or "text"))
+                why = autofill.kept_for_one_application(label, str(card_box.get("kind") or "text"),
+                                                        card_box)
                 words = f"{card_box.get('words_before') or ''} {card_box.get('about') or ''}".strip()
+                if not why and autofill.named_by_its_choices(card_box):
+                    why = ("the form gives this question no name of its own, so the desk can't tell it from another "
+                           "with the same choices.")
                 if not why and agrees_to({**card_box, "words_before": words}, value):
                     why = "an agreement like this is yours to give each time."
                 if why:
@@ -2741,9 +2778,13 @@ class Desk:
         application, or one just remembered: `kept`), or by autofill.resolve_field, the very function the fill uses,
         with an answer the box's own choices have (a tick box: one that says yes or no)? Fills nothing."""
         label = q.get("label") or ""
-        if {question_key(label), placed_key(q)} & (set(run.once) | (kept or set())):
+        if {once_key(run.once, q), own_key(q)} & set(run.once) \
+                or kept and not autofill.one_entrys(q) and question_key(label) in kept:
             return True
-        field = {k: q[k] for k in ("id", "label", "kind", "options", "section", "sublabel", "role", "group") if k in q}
+        # (with what the page says over and round it, which may be why the fill gives it no remembered answer)
+        field = {k: q[k] for k in ("id", "label", "kind", "options", "section", "sublabel", "role", "group", "around",
+                                   "above", "heading", "named_by", *(autofill.PHENOMS if q.get("phenom") else ()))
+                 if k in q}
         try:
             ans = autofill.resolve_field(field, prof, job)
         except Exception:  # (a box the rules can't read: the person's)

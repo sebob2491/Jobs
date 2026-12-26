@@ -107,9 +107,271 @@ PILL_ON_JS = r"""
   };
 """
 
+# Is this document one of Phenom's (Michaels, Five Below, the Venetian: its own careers sites and the application on
+# them)? Its marks are on every page of its sites that was saved, and on none of 7,000 pages of others. What its forms
+# alone need read (rows with no number, ticks named by the page's heading, calendars' text boxes, "Fill Out
+# Application") is read nowhere else: each box says so (`phenom`), and what follows asks the box
+PHENOM_JS = r"""
+  const PHENOM = !!window.phApp || !!document.querySelector('[data-ph-id], [data-ph-at-id]');
+"""
+
+# What a Phenom form says where it didn't take the file put in its resume box: the red words it draws in the resume's own
+# part in place of the file's name ("Unable to upload the file. Please choose another one.": the Venetian's, live, Dec
+# 26; its script draws them there only while it holds no file), whatever the box itself still holds. "" for none
+NOT_TAKEN_JS = r"""
+  const notTaken = (box) => {
+    const part = PHENOM && box.closest('.resume-section');
+    const said = !part ? [] : [...part.querySelectorAll('.text-danger')].filter((x) => x.getClientRects().length > 0)
+      .map((x) => (x.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    return said.length ? said[0].slice(0, 200) : '';
+  };
+"""
+
+# The button at the foot of a step of Phenom's newer form ("phff": Michaels), whose last step's says "Continue" as every
+# step's does, and sends the application (the page's handleSubmit posts isLastStep true: read Dec 26). Whether the step
+# on show is the last is read from what the page itself goes by: the form it keeps in sessionStorage, as text or as
+# LZString.compress packs it: `stepConfigKeys` (the steps' order) and each box's step (`uiSchema[box].nav`), beside the
+# step its own component says it shows. phffSends(button): "" where another step is sure to follow (or it's no such
+# button), "last", or "unknown" where it can't be told: held as the Submit, never pressed as a step.
+PHFF_JS = r"""
+  const phffUnpack = (s) => {
+    let at = 0, left = 0, v = 0, wide = 3, room = 4;
+    const bits = (n) => {
+      let r = 0;
+      for (let i = 0; i < n; i++) {
+        if (!left) { v = s.charCodeAt(at++); left = 16; }
+        r |= ((v >> --left) & 1) << i;
+      }
+      return r;
+    };
+    const wider = () => { if (!room) { room = 2 ** wide; wide++; } };
+    const first = bits(2);
+    if (first > 1) return '';
+    let w = String.fromCharCode(bits(first ? 16 : 8));
+    const seen = ['', '', '', w], out = [w];
+    while (at <= s.length) {
+      let c = bits(wide);
+      if (c === 2) return out.join('');
+      if (c < 2) { seen.push(String.fromCharCode(bits(c ? 16 : 8))); c = seen.length - 1; room--; wider(); }
+      if (c > seen.length) return '';
+      const e = c < seen.length ? seen[c] : w + w[0];
+      out.push(e); seen.push(w + e[0]); room--; wider();
+      w = e;
+    }
+    return '';
+  };
+  const phffForm = () => {
+    // (of several jobs' forms opened in this tab, the one of the job the page is for: its number ends the entry's name)
+    const app = window.phApp || {}, said = app.ddo && app.ddo.response && app.ddo.response.response;
+    const job = String(said && said.jobData && said.jobData.jobSeqNo || app.jobSeqNo
+      || new URLSearchParams(location.search).get('jobSeqNo') || '');
+    let names = Object.keys(sessionStorage).filter((k) => k.startsWith('schema_'));
+    if (job) names = names.filter((k) => k.endsWith('_' + job));
+    if (names.length !== 1) return null;
+    const kept = sessionStorage.getItem(names[0]) || '';
+    if (!globalThis.__jaPhff || globalThis.__jaPhff.kept !== kept) {
+      let form = null;
+      try { form = JSON.parse(/^\s*\{/.test(kept) ? kept : phffUnpack(kept)); } catch (e) { /* not read */ }
+      globalThis.__jaPhff = { kept, form };
+    }
+    return globalThis.__jaPhff.form;
+  };
+  const phffStep = () => {
+    const form = phffForm(), kept = form && form.schema;
+    if (!kept || !kept.uiSchema || !Array.isArray(form.stepConfigKeys)) return 'unknown';
+    const low = (x) => String(x || '').trim().toLowerCase();
+    const off = (k) => !!(kept.stepConfig && kept.stepConfig[k] && kept.stepConfig[k].inActive === true);
+    const steps = form.stepConfigKeys.filter((k) => !off(k)).map(low);
+    const names = Object.keys(kept.uiSchema).filter((k) => kept.uiSchema[k] && kept.uiSchema[k].nav)
+      .sort((a, b) => b.length - a.length);
+    const boxes = new Set(), given = new Set();
+    for (const el of document.querySelectorAll('[id^="phff-field-"]')) {
+      const id = el.id.slice('phff-field-'.length);
+      // (a job's or school's row has names of its own, which may be another step's box's too: "title-0")
+      if (!el.getClientRects().length || /-\d+(?:[-_]|$)/.test(id)) continue;
+      const name = names.find((k) => id === k || id.startsWith(k) && /[-_]/.test(id[k.length]))
+        || names.find((k) => id.endsWith('-' + k));
+      if (name) boxes.add(low(kept.uiSchema[name].nav));
+    }
+    // (and the step its own component was given: the word that counts, where the boxes don't say another)
+    let looked = 0;
+    const walk = (v) => {
+      if (!v || typeof v !== 'object' || looked++ > 20000) return;
+      const data = v.component && v.component.props && v.component.props.formFieldData;
+      if (data && typeof data.stepName === 'string' && data.stepName) given.add(low(data.stepName));
+      if (v.component) walk(v.component.subTree);
+      if (Array.isArray(v.children)) v.children.forEach(walk);
+    };
+    for (const el of document.querySelectorAll('section[data-widget*="apply-flow"], section[data-widget*="apply-flow"] [data-widget]')) {
+      if (el.getClientRects().length) walk(el._vnode);
+    }
+    const here = given.size ? given : boxes;
+    if (here.size !== 1 || given.size && boxes.size && !boxes.has([...given][0])) return 'unknown';
+    const at = steps.indexOf([...here][0]);
+    return at < 0 ? 'unknown' : at === steps.length - 1 ? 'last' : '';
+  };
+  const phffSends = (el) => {
+    if (!PHENOM || !el.matches('#phff-next-button, .phff-sticky-bottom .phff-btn, .phff-bottom-navigation-buttons .phff-btn'))
+      return '';
+    const says = (el.innerText || el.getAttribute('aria-label') || '').trim();
+    if (/^(?:back|previous|cancel|close|exit|save (?:(?:and|&) (?:exit|close|finish later)|for later|draft|progress))\b/i.test(says)) return '';
+    try { return phffStep(); } catch (e) { return 'unknown'; }
+  };
+"""
+
+# A job's or school's row known by the box only one of each row has (ENTRIES_JS, add_entries, and the form reader's rows):
+# Phenom's rows have no numbered heading, and their remove buttons read "-" or "Delete" (Michaels, Five Below and the
+# Venetian, live Dec 23: none or half counted, and a row added on every pass). Whole labels alone, star and colon dropped
+# (never a relative's "Job Title (If you selected No above, please enter N/A here)"), never under a section about
+# references, relatives, gaps, volunteering or the military.
+ROW_WORDS_JS = r"""
+  const ROW_TITLE = /^(?:(?:your|most recent|previous|past|last|name of) )*(?:(?:job|position|role)(?: ?\/ ?| ))?(?:title|position|role)(?:(?: ?\/ ?| or )(?:title|position|role))?(?: (?:name|held))?$/i;
+  const ROW_EMPLOYER = /^(?:(?:your|most recent|previous|past|last|name of(?: the)?) )*(?:company|employer|organi[sz]ation)(?:(?: ?\/ ?| or )(?:company|employer|organi[sz]ation))?(?: name)?$/i;
+  // (a job's title may be a list to pick from; a bare "Title" or "Role" in one is the person's Mr or Ms)
+  const ROW_LISTED_TITLE = (t) => ROW_TITLE.test(t) && /\b(?:job|position)\b/i.test(t);
+  // a box that asks who a reference, a contact or a relative is: its row is that person's, never a job's
+  const ROW_A_PERSONS = /^(?:contact|reference|relative)(?:['\u2019]?s)?(?: (?:full )?name)?$|\b(?:reference|relative)\b.*\bname\b|\brelationship\b/i;
+  const ROW_SCHOOL = /^(?:(?:name of(?: the)?|educational) )*(?:school|university|college|institution)(?:(?: ?\/ ?| or )(?:school|university|college|institution))*(?: name| attended)*$/i;
+  // a heading of a list of people, by its whole words ("Previous supervisors"): never the title of a job ("Store Manager")
+  const ROW_PEOPLE = /^(?:(?:your|my|previous|former|past|current|direct|business|professional|work|personal|other) )*(?:supervisors|managers|colleagues|co-?workers|contacts|recommend(?:ations|ers)|people)(?: (?:who|we|you)\b.*)?(?: \d+)?$/i;
+  const ROW_NOT = /\b(?:references?|referee|relatives?|gaps?|unemploy\w*|volunteer\w*|military|emergency)\b/i;
+  const rowBare = (t) => (t || '').replace(/\s+/g, ' ').replace(/\(required\)/ig, ' ')
+    .replace(/^[\s*:]+|[\s*:]+$/g, '').replace(/\s+/g, ' ').trim();
+  const camelSpaced = (t) => (t || '').replace(/([a-z])([A-Z])/g, '$1 $2');  // ("experienceGaps" says "gaps")
+  // A section about something else than jobs or schools, by its headings' words. What stands in brackets is a note
+  // ("(including military service)"), and a heading that names work experience, employment history or education is
+  // theirs whatever else it names ("Education and Certifications"); gaps in employment never are
+  const ROW_GAPS = /\bgaps? in\b|\bemployment gaps?\b/i;
+  const ROW_PHRASE = /(?<!\b(?:volunteer|military|reference) )\b(?:work experience|employment history|work history|professional experience|education)\b/i;
+  const unbracketed = (t) => (t || '').replace(/\([^)]*\)/g, ' ');
+  // what a section may be about beside jobs or schools
+  const ADD_NOT = /\b(?:references?|referee|relatives?|gaps?|unemploy\w*|volunteer\w*|military|emergency|languages?|certifi\w*|licen[cs]\w*|skills?|websites?|social|awards?|publications?)\b/i;
+  // A heading of several things ("Employment and Military History", "Experience & Skills") names the kind where one of
+  // them is the person's experience or employment and nothing else ("Volunteer Experience" and "Employment References"
+  // aren't)
+  const ROW_ITS_OWN = /^(?:(?:your|my|previous|prior|past|relevant|related|recent|current|professional|work|job|paid|employment) )*(?:experience|employment|(?:work|job) history)\b/i;
+  const rowNames = (t) => ROW_PHRASE.test(t) || t.split(/[,;:&\/|+]|\s[-\u2013\u2014]\s|\b(?:and|or|including|plus)\b/i)
+    .map((s) => s.replace(/\s+/g, ' ').trim()).some((s) => ROW_ITS_OWN.test(s) && !ADD_NOT.test(s));
+  const rowExcluded = (said) => {
+    const t = unbracketed(said);
+    return ROW_GAPS.test(t) || (ROW_NOT.test(t) && !rowNames(t));
+  };
+  // A line under a section's heading that only says what to put there ("Include any volunteer or military work"), drawn
+  // as a heading: what it names isn't the section's (never one that asks for references, relatives or gaps)
+  const rowNote = (t) => /^(?:please|include|list|tell|enter|provide|describe|start|do not|don['\u2019]t|only|note|if)\b/i.test((t || '').trim())
+    && !/\b(?:referen\w*|referee|relatives?|gaps?|unemploy\w*|emergency)\b/i.test(t);
+  // What a row (`n`) stands under, whether or not the page draws it as a heading: the title on top of the row itself, and
+  // the last title before it (a heading, a legend, a line in bold) with the lines between the two. Never what stands in
+  // another row (`rows`), a box's label or a button
+  const ROW_HEADS = 'h1, h2, h3, h4, h5, h6, legend, [role="heading"], b, strong';
+  const ROW_HOLDS = 'input:not([type="hidden"]), select, textarea, button, [role="combobox"], [role="button"]';
+  let rowLines = null;
+  const rowOver = (n, rows) => {
+    const shown = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
+    const said = (e) => (e.innerText || e.textContent || '').replace(/\s+/g, ' ').trim();
+    rowLines = rowLines || [...document.querySelectorAll(ROW_HEADS + ', p, div, span, li, td')].filter((e) =>
+      (e.matches(ROW_HEADS) || [...e.childNodes].some((c) => c.nodeType === 3 && c.textContent.trim()))
+      && !e.closest('label, button, a, [role="button"]') && !e.querySelector(ROW_HOLDS) && shown(e))
+      .map((e) => [e, said(e)]).filter(([, t]) => t.length > 2 && t.length <= 160);
+    const precedes = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const box = n.querySelector(ROW_HOLDS);
+    const out = rowLines.filter(([e]) => e.matches(ROW_HEADS) && n.contains(e) && box && precedes(e, box)).map(([, t]) => t);
+    for (const [e, t] of rowLines.filter(([e]) => precedes(e, n) && !n.contains(e) && !e.contains(n)
+        && !rows.some((r) => r !== n && r.contains(e))).reverse()) {
+      if (rowNote(t)) continue;
+      out.push(t);
+      if (e.matches(ROW_HEADS)) break;
+    }
+    return out;
+  };
+  const rowOthers = (n, rows) => rowOver(n, rows).some((t) => rowExcluded(camelSpaced(t)));
+"""
+
+# A box's name as the form reader would give it: its label, else what names it, else the words just before it, else
+# its placeholder (ENTRIES_JS and ADDED_ROW_JS read rows drawn with no <label> at all)
+BOX_NAME_JS = r"""
+  const ROW_CONTROLS = 'input:not([type="hidden"]), select, textarea, button, [role="combobox"]';
+  const boxName = (b) => {
+    const said = (el) => (el ? (el.innerText || el.textContent || '') : '').replace(/\s+/g, ' ').trim();
+    const own = b.labels && b.labels.length ? said(b.labels[0]) : '';
+    const by = (b.getAttribute('aria-labelledby') || '').split(/\s+/).map((i) => i && document.getElementById(i))
+      .filter(Boolean).map(said).join(' ');
+    const al = (b.getAttribute('aria-label') || '').replace(/<\/?[a-z][^<>]*>/gi, ' ').trim();  // (a star written as HTML)
+    if (own || by || al) return rowBare(own || by || al);
+    for (let n = b, d = 0; n && n !== document.body && d < 3; n = n.parentElement, d++) {
+      let prev = n.previousSibling;
+      while (prev && (prev.nodeType === 8 || prev.nodeType === 3 && !prev.textContent.trim())) prev = prev.previousSibling;
+      if (prev && prev.nodeType === 1 && (prev.matches(ROW_CONTROLS) || prev.querySelector(ROW_CONTROLS))) break;
+      const words = prev ? (prev.nodeType === 3 ? prev.textContent : said(prev)).replace(/\s+/g, ' ').trim() : '';
+      if (words && words.length <= 60) return rowBare(words);
+      if (n.parentElement && n.parentElement.querySelectorAll(ROW_CONTROLS).length > 1) break;
+    }
+    return rowBare(b.getAttribute('placeholder') || b.getAttribute('title') || '');
+  };
+"""
+
+# What step of an application a page is on, as a person would tell it (stepOf): its address (its path, and a route in its
+# fragment), its headings, its boxes with whether each holds something, and its words, by their letters alone. And
+# whether another step is there now (anotherStep: `was` and `now`, two of those): another address or heading, a box or a
+# question it hadn't, every box gone or most of them emptied, more than a few words more, or most of its words gone. A
+# box taken away, a spinner, a tooltip, a count or a line the page says beside itself (role="status") is the same step.
+# Put into EXTRACT_JS and _AS_IT_WAS_JS
+STEP_JS = r"""
+  const stepOf = () => {
+    const letters = (s) => String(s || '').toLowerCase().replace(/[^\p{L}]+/gu, ' ').trim();
+    const ASIDE = 'script, style, noscript, template, select, option, textarea, button, [role="button"], [role="tooltip"], '
+      + '[role="status"], [role="alert"], [role="listbox"], [role="menu"], [role="progressbar"], [aria-live]:not([aria-live="off"])';
+    const heads = new Set(), boxes = {}, lines = new Set(), seen = new Map();
+    const shown = (el) => {
+      if (!seen.has(el)) seen.set(el, !el.checkVisibility || el.checkVisibility({ visibilityProperty: true }));
+      return seen.get(el);
+    };
+    const read = (root) => {
+      for (const el of root.querySelectorAll('h1, h2, h3, h4, legend, [role="heading"]')) {
+        const said = letters(el.innerText);
+        if (said && shown(el) && !el.closest(ASIDE)) heads.add(said);
+      }
+      for (const el of root.querySelectorAll('input, select, textarea, [role="combobox"], [role="textbox"], [contenteditable="true"]')) {
+        if (/^(?:hidden|submit|button|image|reset|search)$/i.test(el.type || '') || el.closest('[role="listbox"], [role="menu"], [role="search"]')) continue;
+        const label = (el.labels && el.labels[0]) || el.closest('label');
+        if (!shown(el) && !(label && shown(label))) continue;
+        const by = (el.getAttribute('aria-labelledby') || '').split(/\s+/).map((i) => i && el.getRootNode().getElementById
+          && el.getRootNode().getElementById(i)).filter(Boolean).map((n) => n.textContent).join(' ');
+        const own = label ? [...label.childNodes].filter((n) => !(n.matches && n.matches('select, textarea, input'))).map((n) => n.textContent).join(' ') : '';
+        const named = (el.type || el.tagName).toLowerCase() + ' '
+          + letters(own || by || el.getAttribute('aria-label') || el.placeholder || el.name).slice(0, 200);
+        const ticks = /^(?:checkbox|radio)$/i.test(el.type || '');
+        boxes[named] = !!boxes[named] || (el.type === 'file' ? false : ticks ? el.checked : !!String(el.value || '').trim());
+      }
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n && lines.size < 4000; n = walk.nextNode()) {
+        const said = letters(n.data);
+        if (said && n.parentElement && shown(n.parentElement) && !n.parentElement.closest(ASIDE)) lines.add(said + (/\?\s*\*?\s*$/.test(n.data) ? ' ?' : ''));
+      }
+      for (const el of root.querySelectorAll('*')) if (el.shadowRoot) read(el.shadowRoot);
+    };
+    if (document.body) read(document);
+    return { at: location.pathname.replace(/\/+$/, '') + (/^#!?\//.test(location.hash) ? location.hash.split('?')[0] : ''),
+      heads: [...heads], boxes, lines: [...lines] };
+  };
+  const anotherStep = (was, now) => {
+    if (was.at !== now.at || now.heads.some((h) => !was.heads.includes(h))) return true;
+    const had = Object.keys(was.boxes), has = Object.keys(now.boxes), held = had.filter((b) => was.boxes[b]);
+    if (has.some((b) => !(b in was.boxes)) || had.length && !has.length) return true;
+    if (held.length && 2 * held.filter((b) => !now.boxes[b]).length > held.length) return true;
+    const words = (l) => l.reduce((n, s) => n + s.split(' ').length, 0);
+    const before = new Set(was.lines), after = new Set(now.lines), more = now.lines.filter((l) => !before.has(l));
+    return more.some((l) => l.endsWith(' ?')) || words(more) > 12
+      || words(was.lines) > 12 && 2 * words(was.lines.filter((l) => !after.has(l))) > words(was.lines);
+  };
+"""
+
 EXTRACT_JS = r"""
 (prefix) => {
   const W = window;
+  /*STEP*/
+  /*PHENOM*/
+  /*PHFF*/
   W.__jaCounter = W.__jaCounter || 0;
   // Letters of this page load's own: an id read on one page (or tab) never names a box on
   // the next, where the count starts again. Letters only, so it can't read as a frame's "f2-".
@@ -496,6 +758,51 @@ EXTRACT_JS = r"""
     }
     return '';
   };
+  // The heading that says a block is of other people ("References", "Emergency Contact 1"), where no fieldset or group
+  // says it (sectionOf's): the boxes under it are theirs, "Name*" too, up to a heading as high as it, one of the
+  // person's own part, or a question or statement that is the person's. Words that are no heading (a bold line) count
+  // only over boxes that ask how the person knows them, and never a list of the form's steps
+  const OF_OTHERS = new RegExp('^(?:(?:professional|personal|work|employment|business|character|your|my|list|of|please|provide|'
+    + 'enter|add|at|least|one|two|three|first|second|third|the|other|contact|\\d+) )*(?:references?|emergency contacts?(?: person)?|'
+    + 'next of kin|person to notify)(?: (?:information|details|contacts?|list|section|one|two|three|#? ?\\d+))*\\s*(?:[(:\u2013\u2014-].*)?$', 'i');
+  const THEIR_OWN = /\b(?:your (?:own|details|information|name)|applicant|candidate|signature|certif|acknowledge?ment|agreement|attestation|disclosure|voluntary|equal|education|employment|experience|questions?|questionnaire|resume)/i;
+  const THEIRS_AGAIN = /\bsignature\b|\bi (?:hereby |also )?(?:certify|attest|agree|acknowledge|declare)\b|\bhave you ever\b|\bare you (?:legally|authori[sz]ed|at least|willing|able|an? |18|currently)/i;
+  const LISTS_THEM = /^(?:please )?(?:list|provide|give|enter|name)\b.{0,60}\breferences?\b/i;
+  const KNOWS_THEM = /\brelationship\b|\byears? known\b|\bhow (?:long|do you know)\b/i;
+  const between = (a, b) => { const r = document.createRange(); r.setStartAfter(a); r.setEndBefore(b); return clean(r.toString()); };
+  let peoplesHeads = null;
+  const peopleHeads = () => peoplesHeads || (peoplesHeads = (() => {
+    const level = (h) => +(/^H([1-6])$/.exec(h.tagName) || [])[1] || +h.getAttribute('aria-level') || 7;
+    const all = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]')).filter(visible)
+      .map((el) => ({ el, t: txt(el), level: level(el) }));
+    const step = (el) => !!el.closest('nav, a, button, [role="tablist"], [role="navigation"]')
+      || !!el.closest('li') && !el.closest('li').querySelector('input, select, textarea');
+    const of = all.filter((h) => h.t.length <= 120 && OF_OTHERS.test(h.t) && !step(h.el));
+    if (/references?|emergency contact|next of kin/i.test(document.body.textContent)) {
+      for (const el of document.querySelectorAll('p, div, span, strong, b, label, td, th')) {
+        const t = el.childElementCount > 1 || el.textContent.length > 400 ? '' : clean(el.textContent);
+        if (!t || t.length > 160 || !OF_OTHERS.test(t) && !LISTS_THEM.test(t) || el.htmlFor || !visible(el) || step(el)
+            || el.closest('h1, h2, h3, h4, h5, h6, [role="heading"]') || of.some((h) => h.el.contains(el))) continue;
+        const next = Array.from(document.querySelectorAll('input:not([type="hidden"]), select, textarea'))
+          .filter((x) => x.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING);
+        if (next.length && KNOWS_THEM.test(between(el, next[Math.min(next.length, 8) - 1]))) of.push({ el, t, level: 8 });
+      }
+    }
+    return of.map((h) => ({ ...h, asked: [], end: all.find((x) => x.el !== h.el && h.el.compareDocumentPosition(x.el) & Node.DOCUMENT_POSITION_FOLLOWING
+      && !h.el.contains(x.el) && !OF_OTHERS.test(x.t) && !/^\W*(?:(?:contact|person|name) )?#?\d*\W*$/i.test(x.t)
+      && (x.level <= h.level || THEIR_OWN.test(x.t))) }));
+  })());
+  const sectionOver = (el, own, section) => {
+    if (!peopleHeads().length || /\b(?:your|applicant|candidate)\b/i.test(own || '')) return section;
+    const before = (a) => !!(a.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const head = peopleHeads().filter((h) => before(h.el) && !(h.end && before(h.end.el))).pop();
+    if (!head || /\b(?:reference|emergency contact|next of kin)/i.test(section) || THEIRS_AGAIN.test(own || '') || THEIRS_AGAIN.test(between(head.el, el))) return section;
+    // (the second to ask the same under one heading is the next one's: an answer for the first is never its)
+    const said = head.t.length > 80 ? 'References' : head.t;
+    const asks = (own || '').toLowerCase(), had = head.asked.filter((l) => l === asks).length;
+    head.asked.push(asks);
+    return had ? `${said.replace(/[\s:]+$/, '')} ${had + 1}` : said;
+  };
   // The block Workday's ids name ("workExperience-16--location", data-fkit-id
   // "workExperience-16--startDate"): what ties a box to the block of its neighbours
   const BLOCK_ID = /^(.+?-\d+)--/;
@@ -682,7 +989,15 @@ EXTRACT_JS = r"""
       // Same-named check boxes in different blocks are each block's own (Workday names every job's
       // "I currently work here" alike): one group per block, never one across them
       const block = !isRadio && el.name ? '@' + sectionOf(el, '') : '';
-      const key = (isRadio ? 'r:' : 'c:') + (el.name ? 'n:' + el.name + block : container ? 'g:' + ownGid(container, 'data-ja-gid') : 'e:' + idOf(el));
+      // (a row's "I currently work here" is its own box, though every row names it alike and no block tells them apart:
+      // Michaels' Phenom, live Dec 23)
+      // (never one of a question's different choices, "Currently employed" beside "Unemployed": only where every box
+      // sharing its name, or its group, says the same words)
+      const tickedHere = PHENOM && !isRadio && /currently (?:work|employed)|\bi (?:still )?work here\b/i.test(optionLabel(el))
+        && (el.name ? [...document.querySelectorAll('input[type="checkbox"][name="' + CSS.escape(el.name) + '"]')]
+          : container ? [...container.querySelectorAll('input[type="checkbox"], [role="checkbox"]')] : [el])
+          .every((p) => optionLabel(p) === optionLabel(el));
+      const key = tickedHere ? 'c:e:' + idOf(el) : (isRadio ? 'r:' : 'c:') + (el.name ? 'n:' + el.name + block : container ? 'g:' + ownGid(container, 'data-ja-gid') : 'e:' + idOf(el));
       if (!groups.has(key)) groups.set(key, { isRadio, container, members: [] });
       groups.get(key).members.push(el);
       continue;
@@ -809,6 +1124,15 @@ EXTRACT_JS = r"""
         || (el.getAttribute('aria-haspopup') === 'dialog' && /\bdate\b/i.test(label)))) {
       f.date = dateHint && !/date/i.test(dateHint) ? dateHint.toLowerCase() : true;
     }
+    // a calendar's text box (react-datepicker's, Phenom's): a date in a form it doesn't take empties it as focus
+    // leaves, so it's filled by the desk's date rules (browser_dates); never a time's box or a range's
+    if (PHENOM && tagName === 'input' && type !== 'date' && !el.readOnly
+        && el.closest('.react-datepicker__input-container, .react-datepicker-wrapper')
+        && !/\btime\b/i.test(label.replace(/\b(full|part)[- ]?time\b/gi, ''))
+        && !/^\d{1,2}:\d{2}| - /.test(el.value || '')) {
+      f.date = f.date || true;
+      f.calendar = true;
+    }
     // a box the site marks as a phone's (iCIMS's "Number" beside its Phone Country Code: tel-national)
     const autocomplete = (el.getAttribute('autocomplete') || '').trim().toLowerCase().split(/\s+/).pop();
     if (tagName === 'input' && /^tel(-national|-local)?$/.test(autocomplete)) f.autocomplete = autocomplete;
@@ -863,6 +1187,7 @@ EXTRACT_JS = r"""
       }
       if (hidden && clean(hidden.textContent || '')) f.unseen = true;
     }
+    if (kind === 'file' && notTaken(el)) f.not_taken = notTaken(el);
     if (el.maxLength > 0 && el.maxLength < 100000) f.max_length = el.maxLength;
     // an identity number's box by its own name, whatever its label ("Number", name="ssn"): never shown (_kept_out)
     if (/(?:^|[^a-z])(?:ssn|itin|passport|social[^a-z]?sec)|taxid|tax[^a-z]id/i.test(`${el.name || ''} ${el.id || ''}`)) {
@@ -1099,6 +1424,191 @@ EXTRACT_JS = r"""
     if (!f.section && blockOf.has(b) && blockOf.get(b) !== f.label) f.section = blockOf.get(b);
   }
 
+  // The rows of a form that repeat for each job or school and carry no number of their own (Phenom's, live Dec 23): a row
+  // is the smallest box holding one job title and one employer (or one school and its degree), grown while nothing else
+  // is in it. Its boxes, dates among them, are that one row's (`row`), matched to the profile's entry by autofill.
+  /*ROW_WORDS*/
+  const rowSays = (f) => {
+    // (under a line that only says what to put there: the heading before it)
+    const over = rowNote(f.section) && Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6, legend, [role="heading"]'))
+      .filter((h) => visible(h) && !rowNote(clean(h.innerText)) && h.compareDocumentPosition(fieldEls.get(f)) & Node.DOCUMENT_POSITION_FOLLOWING).pop();
+    const said = [camelSpaced(over ? clean(over.innerText) : f.section || '')];
+    for (let n = fieldEls.get(f).parentElement; n && n !== document.body; n = n.parentElement) {
+      if (n.tagName !== 'FIELDSET' && !/^(group|region)$/.test(n.getAttribute('role') || '')) continue;
+      said.push(camelSpaced(n.id), clean(n.getAttribute('aria-label') || ''), labelledBy(n) || '');
+    }
+    return said.filter(Boolean).join(' / ');
+  };
+  const rowFields = PHENOM ? fields.filter((f) => fieldEls.get(f)) : [];
+  const rowLabel = (f) => rowBare(f.label);
+  const anchored = (re, kinds) => rowFields.filter((f) => kinds.includes(f.kind) && re.test(rowLabel(f))
+    && !rowExcluded(rowSays(f)));
+  const LISTS = ['combobox', 'listbox', 'select'];
+  const rowTitles = anchored(ROW_TITLE, ['text']).concat(anchored({ test: ROW_LISTED_TITLE }, LISTS));
+  const rowEmployers = anchored(ROW_EMPLOYER, ['text', ...LISTS]);
+  const rowSchools = anchored(ROW_SCHOOL, ['text', 'combobox', 'listbox', 'select']);
+  const anchors = [...rowTitles, ...rowEmployers, ...rowSchools];
+  // what a row's boxes may be called (a question of the page's own, or a person's details, ends the row)
+  const ROW_VOCAB = /title|position|role|company|employer|organi[sz]ation|supervisor|address|city|state|zip|postal|country|location|phone|contact|^from\b|^to\b|^start|^end|date|present|current|description|duties|responsibilit|salary|wage|\bpay\b|reason|school|university|college|institution|degree|major|minor|field of study|discipline|gpa|grade|result|graduat/i;
+  // (and never when they can start, or what they want: a question about the person, not the row. A row's own end may be
+  // to come: Michaels' "To(Actual or Expected)", "Expected Graduation Date")
+  const HOPED = (l) => /\b(?:availab\w*|desired)\b/i.test(l)
+    || /\bexpected\b/i.test(l) && !/^(?:to|until|end)\b|\b(?:graduat\w*|completion|end)\b/i.test(l);
+  const vocab = (f) => { const l = rowLabel(f); return l.length <= 60 && ROW_VOCAB.test(l) && !HOPED(l) && (!l.endsWith('?') || /^may we contact/i.test(l)); };
+  const A_SCHOOLS = /school|university|college|institution|degree|major|minor|field of study|discipline|gpa|grade|result|graduat|^(?:from|to|start|end)\b/i;
+  // (what stands in a row beside those, too common a word to draw a box outside it in)
+  const IN_ROW = /^(?:month|year|day)\b|^(?:employment type|type of employment|industry|business|(?:nature|type) of business|department|shift|hours)\b/i;
+  const within = (n, list) => list.filter((f) => n.contains(fieldEls.get(f)));
+  const headed = (n) => n.querySelectorAll('h1, h2, h3, h4, h5, h6, legend, [role="heading"]').length;
+  // Is this box a row and not the whole form round one? Every box in it is a row's, it holds one heading at most, and
+  // no box stands before that heading
+  const oneRow = (n) => {
+    const heads = n.querySelectorAll('h1, h2, h3, h4, h5, h6');
+    return heads.length <= 1 && within(n, rowFields).every((f) => (vocab(f) || IN_ROW.test(rowLabel(f)))
+      && !(heads[0] && fieldEls.get(f).compareDocumentPosition(heads[0]) & Node.DOCUMENT_POSITION_FOLLOWING));
+  };
+  // A row all the same, whatever else it asks and however many headings it has: one with a Delete of its own, or with
+  // another beside it that asks the same. Never one with a way on in it or with the person's own details: the whole form
+  const THEIRS = /^name$|\b(?:(?:first|last|middle|full|legal|preferred|sur|family|given) ?name|social security|gender|race|ethnic\w*|veteran|disabilit\w*|birth|sponsor\w*|authori[sz]ed|resume|hear about)\b/i;
+  // (a name a job or a school had them under is that row's: "Last Name While Employed", "Full Name on Diploma")
+  const NAMED_THERE = /\bname\b.*\b(?:while|diploma|degree|transcripts?|used|under)\b/i;
+  // (what a row may ask, where another beside it asks the same: the whole form is there once)
+  const EITHERS = (l) => HOPED(l) || /\be-?mail\b/i.test(l) || NAMED_THERE.test(l);
+  const rowButtons = (n) => Array.from(n.querySelectorAll('button, [role="button"], input[type="submit"]'))
+    .map((b) => (b.innerText || b.value || '').trim() || b.getAttribute('aria-label') || '');
+  const asksOf = (n) => within(n, rowFields).map(rowLabel).sort().join('|');
+  const ownRow = (n, all) => {
+    const asks = within(n, rowFields).map(rowLabel).filter((l) => !/\b(?:supervisor|manager|employer|company)/i.test(l));
+    return n.tagName !== 'FORM' && !n.querySelector('form') && !asks.some((l) => THEIRS.test(l) && !NAMED_THERE.test(l))
+      && !rowButtons(n).some((t) => /\b(?:next|continue|submit|review|apply)\b/i.test(t))
+      && (all.some((o) => o !== n && !o.contains(n) && !n.contains(o) && asksOf(o) === asksOf(n))
+          || !asks.some(EITHERS) && rowButtons(n).some((t) => /^(?:delete|remove)\b(?!.*\b(?:files?|documents?|attachments?|resume|cv|letter|photo)\b)/i.test(t)));
+  };
+  // (the row itself, for its answers: a mark on the element that a copy of it, or a page drawn again, doesn't carry)
+  const rowId = (n) => n.__jaRow || (n.__jaRow = 'r' + Math.random().toString(36).slice(2, 10) + (window.__jaRowCount = (window.__jaRowCount || 0) + 1));
+  const rowsOf = (kind, starts, complete) => {
+    if (!starts.length) return;
+    const found = [], ids = new Map();
+    // Of several schools, each that isn't told apart as a row: its boxes are asked as its own, never given the person's
+    // main school, degree or dates
+    const askTheRest = (rows) => {
+      if (kind !== 'education' || starts.length < 2) return;
+      const its = (f) => !f.other_row && !starts.includes(f) && A_SCHOOLS.test(rowLabel(f)) && !/\bhighest\b/i.test(rowLabel(f))
+        && (vocab(f) || /\bgraduat/i.test(rowLabel(f)));
+      const dated = (f) => /^(?:from|to|start|end)\b/i.test(rowLabel(f));
+      // The boxes from a school on (or back) that may be its own, past a city or another such box: its dates to the first
+      // the page asks for itself, its degree, major or GPA to the next school or heading of something else
+      const beside = (a, way) => {
+        const out = [], here = fieldEls.get(a);
+        const between = (x, y) => !!(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING);
+        let past = false;
+        for (let k = rowFields.indexOf(a) + way; rowFields[k] && !starts.includes(rowFields[k]); k += way) {
+          const f = rowFields[k], el = fieldEls.get(f);
+          if (heads.some((h) => way > 0 ? between(here, h) && between(h, el) : between(el, h) && between(h, here))) break;
+          if (its(f) && !(past && dated(f))) out.push(f);
+          else if (!vocab(f) && !IN_ROW.test(rowLabel(f)) && !/\bgraduat/i.test(rowLabel(f))) past = true;
+        }
+        return out;
+      };
+      // (a heading over a part of a school, "Dates Attended", ends nothing, nor a question's own legend over its choices)
+      const heads = [...document.querySelectorAll('h1, h2, h3, h4, h5, h6, legend, [role="heading"]')].filter((h) => visible(h)
+        && !A_SCHOOLS.test(rowBare(txt(h))) && !/\b(?:education|dates?|attended)\b/i.test(txt(h)) && !(h.tagName === 'LEGEND'
+          && !h.parentElement.querySelector('select, textarea, input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"])')));
+      const left = starts.filter((a) => !a.other_row && !rows.some((r) => r.contains(fieldEls.get(a))));
+      // (a page may put each degree before its school: where one stands before the first and none after the last)
+      const degrees = (fs) => fs.filter((f) => !dated(f));
+      const first = left.length > 0 && degrees(beside(left[0], -1)).length > 0 && !degrees(beside(left[left.length - 1], 1)).length;
+      const called = new Map();
+      left.forEach((a) => {
+        const n = least[starts.indexOf(a)] || fieldEls.get(a);
+        const said = a.kind === 'text' && clean(a.value) ? clean(a.value).slice(0, 80) + ' (education)' : 'Education';
+        called.set(said, (called.get(said) || 0) + 1);
+        const row = { n: called.get(said), id: rowId(n), said };
+        const own = [a, ...within(n, rowFields).filter(its), ...beside(a, 1).filter((f) => !first || dated(f)),
+          ...(first || a === left[0] ? degrees(beside(a, -1)) : [])];
+        own.forEach((f) => { f.other_row = row; });
+      });
+    };
+    const least = starts.map((a) => {
+      let n = fieldEls.get(a).parentElement;
+      while (n && n !== document.body && !complete(n)) n = n.parentElement;
+      return n && n !== document.body ? n : null;
+    });
+    // (a job only where the page says so: by the words over the row, its section's, or an Add that names them.
+    // A row under words about references or relatives, or that asks who the person is, is theirs; any other is asked)
+    const drawn = least.filter(Boolean);
+    const KIND = /\b(?:work|employ\w*|experience|jobs?|careers?|positions? held)\b/i;
+    const an_add = /^\W*add\b.*\b(?:experience|employment|job|position|employer)\b/i;
+    const adds = rowButtons(document.body).some((t) => an_add.test(t));
+    // (and so is one under a heading of people, or that asks a name beside an e-mail or a phone and no dates: a
+    // supervisor's; the person's own name only where blocks alike each ask one, as the whole form asks it once)
+    const asked = (n) => within(n, rowFields).map(rowLabel);
+    const a_persons = (n) => {
+      const asks = asked(n);
+      if (!asks.some((l) => /^(?:e-?mail(?: address)?|(?:tele|mobile |cell )?phone(?: number)?)$/i.test(l))
+          || asks.some((l) => /^(?:from|to|start|end)\b|\bdates?\b|\breason\b|\b(?:duties|responsibilit\w*|salary|wage|pay|month|year|current\w*|present)\b/i.test(l))) return false;
+      return asks.some((l) => /^(?:(?:supervisor|manager|recommender|colleague|co-?worker|employee|person)(?:['\u2019]?s)?|their) (?:full |first |last )?name$/i.test(l))
+        || asks.some((l) => /^(?:(?:full|first|last) )?name$/i.test(l)) && drawn.some((o) => o !== n && asksOf(o) === asksOf(n));
+    };
+    const theirs = (n) => within(n, rowFields).some((f) => ROW_A_PERSONS.test(rowLabel(f))) || rowOthers(n, drawn)
+      || rowOver(n, drawn).some((t) => ROW_PEOPLE.test(rowBare(t))) || a_persons(n);
+    // (School and Degree in one row say what it is, but under words about certificates: Greenhouse's has no heading; a Company and a Title may be anyone's)
+    const named = (n) => {
+      const over = [...rowOver(n, drawn), ...within(n, rowFields).slice(0, 1).map(rowSays)].map((t) => unbracketed(camelSpaced(t)));
+      return kind === 'work' ? adds || over.some((t) => KIND.test(t)) : over.some(rowNames) || !over.some((t) => ADD_NOT.test(t));
+    };
+    // (what such a row is under, for its card: none of its boxes is the person's own either)
+    const under = new Map();
+    drawn.forEach((n) => {
+      const others = theirs(n);
+      if (!others && (named(n) || drawn.length < 2)) return;
+      const over = rowOver(n, drawn);
+      const said = over.find((t) => rowExcluded(camelSpaced(t)) || ROW_PEOPLE.test(rowBare(t))) || (others ? '' : over[0]) || '';
+      under.set(said, (under.get(said) || 0) + 1);
+      const row = { n: under.get(said), id: rowId(n), said: said.slice(0, 80) };
+      for (const f of within(n, rowFields)) if (!f.section || others && !rowExcluded(f.section)) f.other_row = row;
+    });
+    for (let n of least) {
+      const inner = n;
+      if (!n || theirs(n) || !named(n) || !(oneRow(n) || ownRow(n, least.filter(Boolean)))
+          || found.some((r) => r === n || r.contains(n) || n.contains(r))) continue;
+      while (n.parentElement && n.parentElement !== document.body && within(n.parentElement, anchors).length
+             === within(n, anchors).length && headed(n.parentElement) === headed(n)
+             && within(n.parentElement, rowFields).every((f) => n.contains(fieldEls.get(f)) || vocab(f))) {
+        n = n.parentElement;
+      }
+      found.push(n);
+      ids.set(n, rowId(inner));
+    }
+    // one row alone is a row only where the page can add or remove them: a form that asks for a single job or school
+    // (NEOGOV's step) is read as it always was
+    const more = kind === 'work' ? /^\W*add\b.*\b(?:experience|employment|job|position|work|item|another)\b/i
+      : /^\W*add\b.*\b(?:education|school|item|another)\b/i;
+    // (never a file's: "Add another file" or an upload's "Remove" says nothing of rows)
+    const says = (b) => {
+      const said = [b.innerText || b.textContent || '', b.getAttribute('aria-label') || ''];
+      return /\b(?:files?|documents?|attachments?|resume|cv|letter|photo)\b/i.test(said.join(' ')) ? [] : said;
+    };
+    const buttons = Array.from(document.querySelectorAll('button, [role="button"]'));
+    if (found.length === 1 && !buttons.some((b) => says(b).some((t) => more.test(t.trim()))
+        || (found[0].parentElement.contains(b) && says(b).some((t) => /^\s*(?:delete|remove)\b/i.test(t))))) return askTheRest([]);
+    found.sort((a, b) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+    found.forEach((n, i) => {
+      for (const f of within(n, rowFields)) f.row = { kind, n: i + 1, id: ids.get(n) };
+    });
+    askTheRest(found);
+  };
+  rowsOf('work', rowEmployers, (n) => within(n, rowTitles).length === 1 && within(n, rowEmployers).length === 1);
+  rowsOf('education', rowSchools, (n) => within(n, rowSchools).length === 1
+    && rowFields.some((f) => n.contains(fieldEls.get(f)) && /degree|major|field of study|graduat/i.test(rowLabel(f))));
+
+  // (the boxes under a heading of other people, but for a row's, which says more: of a job's, or of another's by name)
+  for (const f of peopleHeads().length ? fields : []) {
+    if (f.row || f.other_row || ['radio_group', 'checkbox_group', 'checkbox', 'radio', 'file'].includes(f.kind) || !fieldEls.get(f)) continue;
+    const section = sectionOver(fieldEls.get(f), f.label, f.section || '');
+    if (section && section !== f.label) f.section = section;
+  }
+
   const SUBMIT = /\bsubmit\b|send (my )?application|finish (my )?application|complete (my )?application/i;
   // browser.FINALISH_RE and final_text: a form's own "Apply for this job", "Apply Now ›" sends it
   const FINALISH = /^(apply( now| online)?( for (this|the) (job|position|role|opening))?|apply to (this |the )?(job|position|role|opening)|send( now| (my )?application)?|finish|complete( (my )?application)?|confirm( and send)?)$/i;
@@ -1205,6 +1715,10 @@ EXTRACT_JS = r"""
   // things to do on the page: Eightfold draws them as buttons, and an open list of
   // referral sources or countries used to fill all 60 places before "Submit
   // application", so it was never seen. Submit and next-step buttons always make it in.
+  // A link on to the rest of an application ("Fill Out Application" on the thank-you page after Five Guys' Phenom
+  // short form): a way in like a posting's Apply. A link alone, never a button, which may send what's filled in; and
+  // "Complete Application" stays a send's words (SUBMIT)
+  const FINISH_LINK = /^(fill (out|in)( the| your)? application|complete (your|the) application)$/i;
   const actions = [];
   const actionEls = new Map();  // each button's element, for the form pass
   const STEP = /^(next|continue|save and continue|review|submit)/i;
@@ -1260,7 +1774,10 @@ EXTRACT_JS = r"""
     if (!t || t.length > 60 && !(t.length <= 120 && /^(please )?(read|view|open)\b.*\b(privacy|terms)\b/i.test(t))) continue;
     // (and a link to read the statement is one to press, whatever else it says: Edwards Vacuum's SAP screen set, run 57,
     // "Read and acknowledge the data privacy statement.", in the label of a box greyed out until it's read)
-    if (el.tagName === 'A' && !ACTION.test(t) && !/^(please )?(read|view|open)\b.*\b(privacy|terms)\b/i.test(t)) continue;
+    const finishes = PHENOM && el.tagName === 'A' && /^https?:/i.test(el.href || '') && !(el.getAttribute('href') || '').startsWith('#')
+      && FINISH_LINK.test(finalText(t));
+    if (el.tagName === 'A' && !finishes && !ACTION.test(t)
+        && !/^(please )?(read|view|open)\b.*\b(privacy|terms)\b/i.test(t)) continue;
     const full = covers ? t : t + ' ' + (el.getAttribute('aria-label') || '');
     const formSubmit = el.type === 'submit' && !!formOf(el);
     // SuccessFactors' older sites show a posting inside a form whose submit is "Apply": with
@@ -1284,10 +1801,13 @@ EXTRACT_JS = r"""
             const item = cur.closest(BAR_ITEM);
             return !!item && !!item.parentElement && item.parentElement.closest(BAR) === bar;
           }));
-    const isSubmit = !stepTab && (SUBMIT.test(full) || (formSubmit && FINALISH.test(finalText(t)) && !opensApplication));
+    const sends = stepTab ? '' : phffSends(el);  // (Phenom's newer form: its last step's Continue)
+    const isSubmit = !stepTab && (!!sends || SUBMIT.test(full) || (formSubmit && FINALISH.test(finalText(t)) && !opensApplication));
     if (actions.length >= 60 && !isSubmit && !formSubmit && !STEP.test(t)) continue;
     const a = { id: idOf(el), text: t };
     if (applyItem) a.menu = true;
+    // (and where it goes: its address may name the job it's for, another than this one)
+    if (finishes) { a.way_link = true; a.href = el.href; }
     // a link in the site's own header or navigation, and where it goes: the site's "Apply Now" there (Station
     // Casinos' Oracle, live run 144: a link to its list of jobs) isn't a posting's own way in. Not a header in the
     // page's main part or its article: a posting's own, with its title and its Apply (the review)
@@ -1305,13 +1825,14 @@ EXTRACT_JS = r"""
     if (box && box !== document.body && box !== document.documentElement) a.cookie = true;
     if (formSubmit) a.form_submit = true;
     if (isSubmit) a.is_submit = true;
+    if (sends) a.sends = sends;
     if (stepTab) a.step_tab = true;
     if (covered) a.covered = true;
     // how many boxes the form around a plain button shows: a page's script can send a
     // name-and-email box from its "Apply" too
     const around = !formSubmit && (formOf(el) || el.closest('form'));
     if (around && boxesIn(around).length) a.form_fields = boxesIn(around).length;
-    if (isSubmit && sideBox(el)) a.aside = true;
+    if (isSubmit && !sends && sideBox(el)) a.aside = true;
     // (a Submit in a dialog open over the page: that dialog's own, where the page has one outside it)
     if (isSubmit && el.closest('[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]')) a.in_dialog = true;
     // A button after a password box: a sign-in form's own "Sign In", not the one in the
@@ -1621,6 +2142,85 @@ EXTRACT_JS = r"""
   };
   const busy = [...document.querySelectorAll(LOADING)].some((el) => visible(el) && !faded(el)) || bones() || drawing()
     || empty || waiting();
+  // A tick, or a group of ticks, named by the page and not by what it asks: a button's usual words, or Phenom's step heading ("You are applying for -" over Texas Roadhouse's privacy tick, "Apply
+  // Now" over the Venetian's text messages). It's named by its own words, or by those just above it; the name it had is
+  // kept as `heading`, which the desk's rules still read, so what is ticked, asked or left is as it was
+  const nameKey = (t) => clean(t).replace(/^[\s*]+|[\s*:\-\u2013\u2014]+$/g, '').toLowerCase();
+  const PAGE_NAMES = /^(you are applying for|apply now|apply online|apply for this job|apply|submit|next|continue)$/;
+  const h1Names = new Set([...document.querySelectorAll('h1')].filter(visible).map((h) => nameKey(txt(h))));
+  const OWN_SAYS_LITTLE = /^(yes|no|y|true|on|off|[01]|i agree|agree|i accept|accept)?$/;
+  const wordsAboveTicks = (boxes) => {  // (the last words before them, after any other box: never another's)
+    const before = [...document.querySelectorAll('input:not([type="hidden"]), select, textarea, [role="checkbox"]')]
+      .filter((c) => !boxes.includes(c) && (c.compareDocumentPosition(boxes[0]) & Node.DOCUMENT_POSITION_FOLLOWING));
+    const last = before[before.length - 1];
+    const said = [...document.querySelectorAll('p, label, legend, [class*="description" i]')].filter((e) => visible(e)
+      && !e.querySelector('input, select, textarea') && !boxes.some((b) => b.labels && [...b.labels].includes(e))
+      && (e.compareDocumentPosition(boxes[0]) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && (!last || (last.compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING))
+      && txt(e).length > 15 && !PAGE_NAMES.test(nameKey(txt(e))) && !h1Names.has(nameKey(txt(e))));
+    const words = said.length ? txt(said[said.length - 1]) : '';
+    return words.length <= 300 ? words : '';  // (a long consent above isn't a name: the choices are)
+  };
+  // All the words over a group's ticks, from the box or heading before them (`above`): what a tick among them agrees to
+  // may stand there, whatever the group is called
+  // (read once for the page: each group of a long form would look at every box of it again)
+  let overTicks = null, lastOver = 0;
+  const seenShown = new Map();
+  const showsOnce = (el) => { if (!seenShown.has(el)) seenShown.set(el, visible(el)); return seenShown.get(el); };
+  const allAboveTicks = (boxes) => {
+    overTicks = overTicks || [...document.querySelectorAll('input:not([type="hidden"]), select, textarea, [role="checkbox"], '
+      + '[role="radio"], [role="combobox"], [role="listbox"], button[aria-haspopup="listbox"], h1, h2, h3, h4, h5, h6, [role="heading"]')]
+      .filter((e) => showsOnce(e) || [...(e.labels || [])].some(showsOnce));
+    const precedes = (e) => !!(e.compareDocumentPosition(boxes[0]) & Node.DOCUMENT_POSITION_FOLLOWING);
+    if (lastOver && !precedes(overTicks[lastOver - 1])) lastOver = 0;  // (groups come in the page's order, mostly)
+    while (lastOver < overTicks.length && (boxes.includes(overTicks[lastOver]) || precedes(overTicks[lastOver]))) lastOver++;
+    let at = lastOver - 1;
+    while (at >= 0 && boxes.includes(overTicks[at])) at--;
+    const over = at < 0 ? null : overTicks[at];
+    if (over && over.contains(boxes[0])) return '';
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    if (over) walk.currentNode = over;
+    const own = new Set(boxes.flatMap((b) => [...(b.labels || [])]));
+    const said = [];
+    for (let t = walk.nextNode(); t && precedes(t); t = walk.nextNode()) {
+      if (!t.textContent.trim() || over && over.contains(t) || !showsOnce(t.parentElement)
+          || t.parentElement.closest('button, script, style') || [...own].some((l) => l.contains(t))) continue;
+      said.push(t.textContent);
+    }
+    return clean(said.join(' ')).slice(-4000);
+  };
+  const unnamedTicks = new Map();
+  for (const f of fields) {
+    if (f.kind !== 'checkbox' && f.kind !== 'checkbox_group') continue;
+    const key = nameKey(f.label);
+    const first = fieldEls.get(f);
+    const boxes = !first ? [] : f.kind === 'checkbox' ? [first]
+      : [...document.querySelectorAll('[data-ja-gid-member="' + f.id + '"]')];
+    const above = boxes.length && (f.kind === 'checkbox_group' || PHENOM && PAGE_NAMES.test(key)) ? allAboveTicks(boxes) : '';
+    if (above && above !== clean(f.label)) f.above = above;
+    // (never by the page's h1, nor by the words of a button of the page's: they may be the question itself, "Which shifts
+    // can you work?", or "Disability" on the button that folds it open)
+    if (!PHENOM || !boxes.length || !PAGE_NAMES.test(key)) continue;
+    let name = '', by = 'own';
+    if (boxes.length === 1) name = optionLabel(boxes[0]) || besideText(boxes[0]);
+    if (OWN_SAYS_LITTLE.test(nameKey(name))) {
+      const over = wordsAboveTicks(boxes);
+      by = over ? 'above' : boxes.length > 1 ? 'choices' : by;
+      name = over || (boxes.length > 1 ? (f.options || []).filter(Boolean).join(' / ') : name);
+    }
+    name = clean(name);
+    if (!name || nameKey(name) === key) continue;
+    if (by === 'choices') {  // (what it asks isn't known: two such on a page are two questions)
+      const nth = (unnamedTicks.get(name) || 0) + 1;
+      unnamedTicks.set(name, nth);
+      if (nth > 1) name += ' (' + nth + ')';
+    }
+    f.named_by = by;
+    if (above) f.above = above;
+    f.heading = f.label;
+    f.label = name.length <= 300 ? name : name.slice(0, 297).replace(/\s+\S*$/, '') + '\u2026';
+  }
+  if (PHENOM) for (const f of fields) f.phenom = true;
   // and a window over the page that says nothing but that the site is loading (ApplicantStack's "Loading, please wait"
   // while it reads a resume, SCREEN's, live), which may write over boxes behind it. Never a dialog with anything to
   // press or fill in it, or one that says anything else
@@ -1648,13 +2248,15 @@ EXTRACT_JS = r"""
     .some((el) => visible(el) && !faded(el) && LOADING_SAID.test((el.innerText || '').replace(/\s+/g, ' ').trim())
       && ![...el.querySelectorAll('button, a[href], [role="button"], input:not([type="hidden"]), select, textarea')]
         .some((c) => c.getClientRects().length > 0) && covers(el));
-  return { fields, actions, errors, ...(wanted.length ? { wanted } : {}), ...(notices.length ? { notices } : {}),
+  return { fields, actions, errors, ...(PHENOM ? { phenom: true } : {}), ...(wanted.length ? { wanted } : {}), ...(notices.length ? { notices } : {}),
            ...(cardNotices.length ? { card_notices: cardNotices } : {}),
            headings, dialogs, ...(busy ? { busy: true } : {}),
            ...(loadingWindow ? { loading_window: true } : {}),
-           ...(empty ? { empty_frame: true } : {}) };
+           ...(empty ? { empty_frame: true } : {}), step: stepOf() };
 }
-""".replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS).replace("/*OPEN_DIALOGS*/", OPEN_DIALOGS_JS).replace("/*PILL_ON*/", PILL_ON_JS)
+""".replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS).replace("/*OPEN_DIALOGS*/", OPEN_DIALOGS_JS).replace(
+    "/*PILL_ON*/", PILL_ON_JS).replace("/*PHENOM*/", PHENOM_JS + NOT_TAKEN_JS).replace(
+    "/*PHFF*/", PHFF_JS).replace("/*ROW_WORDS*/", ROW_WORDS_JS).replace("/*STEP*/", STEP_JS)
 
 # Is a dialog open over the page that the box with this id isn't in (OPEN_DIALOGS_JS)? Its heading
 # (or "a dialog"), else null. Nothing is filled behind one. A cookie banner has its own rule.
@@ -1751,6 +2353,59 @@ ALL_WORDS_JS = r"""
     }
   }
   return parts.join('\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+}
+"""
+
+# The lines of a page to type or draw in that the form reader gives no box for: editable text, a pad to draw on, and the
+# boxes of a web component. Each by what names it (its label, else the words just before it): a
+# signature among them is one the desk can't fill, nor tell filled (review_check.unfilled_signature)
+UNREAD_LINES_JS = r"""
+() => {
+  const drawn = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const words = (el) => (el ? el.innerText || el.textContent || '' : '').replace(/\s+/g, ' ').trim();
+  const BOX = 'input:not([type="hidden"]), select, textarea, canvas, [contenteditable=""], [contenteditable="true"], '
+    + '[role="textbox"]';
+  const out = [], roots = [document];
+  while (roots.length) {
+    const root = roots.pop(), inner = root !== document;
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
+    for (const el of root.querySelectorAll(BOX)) {
+      if (el.hasAttribute('data-ja-id') || !drawn(el) || el.parentElement && el.parentElement.closest(BOX)) continue;
+      const box = el.matches('input, select, textarea');
+      if (box && !inner || /^(?:checkbox|radio|button|submit|reset|image|file|password)$/.test(el.type || '')) continue;
+      const by = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+        .map((i) => words(root.getElementById(i))).join(' ').trim();
+      let label = words(el.labels && el.labels[0]) || by || el.getAttribute('aria-label') || '';
+      for (let n = el, d = 0; !label && n && n !== document.body && d < 4; n = n.parentElement, d++) {
+        let prev = n.previousSibling;
+        while (prev && (prev.nodeType === 8 || !(prev.textContent || '').trim() && !(prev.matches && prev.matches(BOX)))) prev = prev.previousSibling;
+        if (!prev) continue;
+        if (prev.nodeType === 1 && (prev.matches(BOX) || prev.querySelector(BOX))) break;
+        label = words(prev);
+        if (label.length > 80) label = '';
+        break;
+      }
+      out.push(label || el.getAttribute('placeholder') || el.getAttribute('title') || el.id || '');
+    }
+  }
+  return out.map((l) => l.trim()).filter(Boolean).slice(0, 40);
+}
+"""
+
+# The words of a page's own foot and menus (a site's terms of use, a link to its arbitration agreement), which are no
+# part of what its form says: each such part's, but for one in the form or a dialog, or that holds a button or a box. One
+# that is a foot by its class alone counts only below the page's last box and button: a "card-footer" is any part's
+SITE_WORDS_JS = r"""
+() => {
+  const drawn = (el) => el.getClientRects().length > 0;
+  const last = [...document.querySelectorAll('button, input:not([type=hidden]), select, textarea, [role=button]')].filter(drawn).pop();
+  return [...document.querySelectorAll('footer, nav, [role=contentinfo], [role=navigation], [id*=footer i], [class*=footer i]')]
+  .filter((el) => drawn(el) && !el.querySelector('button, input, select, textarea, [role=button]')
+    && !el.closest('form, dialog, [role=dialog], [aria-modal=true]')
+    && (el.matches('nav, [role=navigation]') || !el.closest('main, [role=main]'))
+    && (el.closest('footer, nav, [role=contentinfo], [role=navigation]') || !last
+      || last.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))
+  .map((el) => (el.innerText || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()).filter(Boolean);
 }
 """
 
@@ -1917,6 +2572,7 @@ ENTRIES_JS = r"""
   const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
   const txt = (el) => clean(el ? (el.innerText || el.textContent || '') : '');
   const visible = (el) => !!el && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const follows = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
   const numbered = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6, legend, [role="heading"]'))
     .filter((h) => visible(h) && kind.test(txt(h)) && /\b\d+\s*$/.test(txt(h)));
   // and blocks with no heading that a form region's aria-label numbers (UKG Pro's "Work Experience 2": Desert
@@ -1948,10 +2604,63 @@ ENTRIES_JS = r"""
     return whole.test(clean(b.getAttribute('aria-label') || txt(b))) && visible(b)
       && !b.closest('[role="dialog"], [role="alertdialog"], dialog');
   }).length;
-  const entries = Math.max(numbered.length + regions.length + items.size, removes);
+  // (Phenom's rows alone are counted by their boxes, and its Add buttons told apart by the section each is in)
+  /*PHENOM*/
+  /*ROW_WORDS*/
+  /*BOX_NAME*/
+  const headings = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6, legend, [role="heading"]'))
+    .filter(visible);
+  // what a box or button is under: the legends and names of the groups round it, and the last heading before it
+  const sectionSays = (el) => {
+    const said = [];
+    for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) {
+      if (n.tagName === 'FIELDSET') {
+        const legend = n.querySelector(':scope > legend');
+        said.push(camelSpaced(n.id), legend ? camelSpaced(txt(legend)) : '');
+      }
+      if (/^(group|region|form)$/.test(n.getAttribute('role') || '')) said.push(n.getAttribute('aria-label') || '');
+    }
+    let last = null;
+    for (const h of headings) if (follows(h, el) && !el.contains(h) && !rowNote(txt(h))) last = h;
+    if (last) said.push(camelSpaced(txt(last)));
+    return said.filter(Boolean).join(' / ');
+  };
+  const schooling = kind.test('education');
+  const shownBoxes = !PHENOM ? [] : Array.from(document.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"])'
+    + ':not([type="radio"]):not([type="file"]):not([type="button"]):not([type="submit"]), select, textarea, '
+    + '[role="combobox"], button[aria-haspopup="listbox"]'))
+    .filter((b) => visible(b) && !rowExcluded(sectionSays(b)));
+  // (never a list that asks a bare "Title", the person's own Mr or Ms; and never a read-only box, as the "Position"
+  // applied for is shown)
+  const typedIn = (b) => b.tagName === 'INPUT' && b.getAttribute('role') !== 'combobox';
+  const rowInputs = (says, listed) => shownBoxes.filter((b) => !b.readOnly && !b.disabled
+    && (typedIn(b) ? says : listed)(boxName(b)));
+  // a row is the smallest box holding its one employer (or school) and its title (or degree): a lone "Company" under
+  // the person's details is no job's
+  const rowsWith = (anchors, partners) => {
+    const rows = new Set();
+    for (const a of anchors) {
+      let n = a.parentElement;
+      while (n && n !== document.body && !partners.some((p) => n.contains(p))) n = n.parentElement;
+      if (n && anchors.filter((x) => n.contains(x)).length === 1 && partners.some((p) => n.contains(p))) rows.add(n);
+    }
+    // (never a reference's or a relative's, under a line that is no heading)
+    return [...rows].filter((n) => !rowOthers(n, [...rows])).length;
+  };
+  const rows = schooling
+    ? rowsWith(shownBoxes.filter((b) => b.tagName !== 'TEXTAREA' && ROW_SCHOOL.test(boxName(b))),
+               shownBoxes.filter((b) => /degree|major|field of study|graduat/i.test(boxName(b))))
+    : rowsWith(rowInputs((t) => ROW_EMPLOYER.test(t), (t) => ROW_EMPLOYER.test(t)),
+               rowInputs((t) => ROW_TITLE.test(t), ROW_LISTED_TITLE));
+  // and how many boxes say anything of the kind at all, for a press that drew none (add_entries)
+  const LOOSE = schooling ? /\b(?:school|university|college|institution|degree|program)\b/i
+    : /\b(?:employer|company|job|position|title|organi[sz]ation)\b/i;
+  const own = shownBoxes.filter((b) => LOOSE.test(boxName(b))).length;
+  // (numbered blocks say how many there are: a box outside them is never counted beside them)
+  const counted = numbered.length + regions.length + items.size;
+  const entries = Math.max(counted, removes, counted ? 0 : rows);
   // Workday draws a new block's heading first and its boxes a moment later: a block's boxes are
   // the ones after its heading, before the next heading
-  const follows = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
   const marks = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]')).filter(visible);
   const boxes = Array.from(document.querySelectorAll('input:not([type="hidden"]), select, textarea, [role="combobox"], '
     + 'button[aria-haspopup="listbox"]')).filter(visible);
@@ -1959,7 +2668,9 @@ ENTRIES_JS = r"""
     const next = marks.find((m) => m !== h && !h.contains(m) && follows(h, m));
     return !boxes.some((b) => follows(h, b) && !(next && follows(next, b)));
   }).length + regions.filter((r) => !boxes.some((b) => r.contains(b))).length;
-  const buttons = [];
+  const buttons = [], left = [];
+  const OTHER_KIND = schooling ? /\b(?:experience|employment|employer|jobs?|work history)\b/i
+    : /\b(?:education\w*|schools?|college|university|degree)\b/i;
   for (const b of document.querySelectorAll('button, [role="button"]')) {
     if (!visible(b)) continue;
     const label = clean(txt(b) + ' ' + (b.getAttribute('aria-label') || ''));
@@ -1968,20 +2679,50 @@ ENTRIES_JS = r"""
     let context = label;
     if (!kind.test(context)) {
       for (let node = b.parentElement, d = 0; node && d < 6; node = node.parentElement, d++) {
-        const h = node.querySelector('h1, h2, h3, h4, h5, legend, [role="heading"]');
+        const h = [...node.querySelectorAll('h1, h2, h3, h4, h5, legend, [role="heading"]')]
+          .find((x) => !PHENOM || !rowNote(txt(x)));
         if (h) { context += ' ' + txt(h); break; }  // nearest section only
       }
+    }
+    // never another section's Add, whatever word its heading shares with the kind ("Gaps in Employment": the
+    // Venetian's, pressed on 14 passes), nor a languages' or a skills' one. A button that names the kind itself is
+    // the kind's under a shared "Work history and skills" heading, never under gaps, volunteering or references
+    const around = PHENOM ? unbracketed(sectionSays(b) + ' / ' + camelSpaced(b.id)) : '';
+    const names = kind.test(label);
+    if (PHENOM && (ADD_NOT.test(camelSpaced(label)) || ROW_GAPS.test(around))) continue;
+    // (nor a school's Add for a job, or a job's for a school: a form with all the jobs it takes has no Add of theirs)
+    if (PHENOM && !names && (OTHER_KIND.test(camelSpaced(label)) || OTHER_KIND.test(around) && !kind.test(around))) continue;
+    // (a heading that names work experience or education is the kind's; else a button naming the kind passes unless
+    // the section is references' or volunteering's outright, and a plain "Add" unless it names another thing)
+    if (PHENOM && !rowNames(around) && (names ? /\b(?:references?|referee|volunteer\w*)\b/i.test(around)
+        : ROW_NOT.test(around) || ADD_NOT.test(around))) {
+      if (kind.test(context)) left.push(clean(sectionSays(b)).slice(0, 80));  // (said on the job's card)
+      continue;
     }
     if (kind.test(context)) {
       if (!/^[\w.:-]{1,80}$/.test(b.getAttribute('data-ja-id') || '')) {
         window.__jaCounter = (window.__jaCounter || 0) + 1;
         b.setAttribute('data-ja-id', prefix + 'add' + window.__jaCounter);
       }
-      buttons.push({ id: b.getAttribute('data-ja-id'), text: txt(b) });
+      buttons.push({ id: b.getAttribute('data-ja-id'), text: txt(b),
+        ...(PHENOM ? { where: clean(sectionSays(b)) + ' | ' + label,
+                       names: names && !/\b(?:documents?|files?|attachments?)\b/i.test(label) } : {}) });
     }
   }
-  return { entries, empty, buttons, boxes: boxes.length };
+  // (one that names the kind itself is pressed before a plain "Add" further down, as under "Employment Documents":
+  // the last is the one pressed)
+  if (PHENOM) buttons.sort((a, b) => a.names - b.names);
+  return { entries, empty, buttons, boxes: boxes.length, ...(PHENOM ? { phenom: true, left, own } : {}) };
 }
+""".replace("/*PHENOM*/", PHENOM_JS).replace("/*ROW_WORDS*/", ROW_WORDS_JS).replace("/*BOX_NAME*/", BOX_NAME_JS)
+
+# The boxes of the page on show and its Delete or Remove buttons, counted before an Add is pressed and after
+ROW_COUNT_JS = r"""
+  const rowShown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const rowBoxes = () => Array.from(document.querySelectorAll('input:not([type="hidden"]):not([type="button"])'
+    + ':not([type="submit"]), select, textarea, [role="combobox"], button[aria-haspopup="listbox"]')).filter(rowShown);
+  const rowDeletes = () => Array.from(document.querySelectorAll('button, [role="button"]')).filter((b) => rowShown(b)
+    && /^(?:delete|remove)\b/i.test((b.innerText || b.textContent || '').trim() || b.getAttribute('aria-label') || ''));
 """
 
 # Before an Add is pressed (add_entries, in browser_blocks.py): the numbered block headings of its kind on the page
@@ -1996,6 +2737,15 @@ ADD_WATCH_JS = r"""
   const txt = (el) => (el.textContent || '').replace(/\s+/g, ' ').trim();
   const numbered = (el) => el.matches(SEL) && kind.test(txt(el)) && /\b\d+\s*$/.test(txt(el));
   document.querySelectorAll(SEL).forEach((h) => { if (numbered(h)) h.setAttribute('data-ja-had', '1'); });
+  // the boxes and buttons there now, so a row this press draws is told apart (ADDED_ROW_JS), and how many there are
+  // (a list drawn again from scratch has all new ones, and no more of them)
+  /*PHENOM*/
+  /*ROW_COUNT*/
+  if (PHENOM) {
+    document.querySelectorAll('input, select, textarea, [role="combobox"], button, [role="button"]')
+      .forEach((el) => el.setAttribute('data-ja-before', '1'));
+    window.__jaRows = { boxes: rowBoxes().length, deletes: rowDeletes().length };
+  }
   if (window.__jaAddWatch) window.__jaAddWatch.disconnect();
   const watch = new MutationObserver((records) => {
     for (const r of records) {
@@ -2014,7 +2764,7 @@ ADD_WATCH_JS = r"""
   watch.observe(document.body, { childList: true, subtree: true });
   window.__jaAddWatch = watch;
 }
-"""
+""".replace("/*PHENOM*/", PHENOM_JS).replace("/*ROW_COUNT*/", ROW_COUNT_JS)
 
 # The watch above stopped (add_entries done), and the headings of the blocks so marked as they read now.
 ADD_UNWATCH_JS = r"""
@@ -2025,10 +2775,57 @@ ADDED_BLOCKS_JS = r"""
   .map((h) => (h.textContent || '').replace(/\s+/g, ' ').trim())
 """
 
+# The row a press of Add drew that holds nothing of the kind (add_entries): its boxes, and its own Delete where that
+# is sure, so an empty row can be taken out again. `null` where the press added no box. `kind` where a box of it says
+# something of the kind, or has no name that can be read: such a row is never deleted. `filled` where any of them holds
+# something; `id` only where the page has one more Delete than before, reading Delete or Remove alone (or of a row, item,
+# entry, job or school: "Remove Education: 2"), standing with all the new boxes and apart from every box that was there before.
+ADDED_ROW_JS = r"""
+([prefix, schooling]) => {
+  /*ROW_WORDS*/
+  /*BOX_NAME*/
+  /*ROW_COUNT*/
+  const all = rowBoxes();
+  const boxes = all.filter((b) => !b.hasAttribute('data-ja-before'));
+  const was = window.__jaRows || { boxes: 0, deletes: 0 };
+  if (!boxes.length || all.length <= was.boxes) return null;
+  const holds = (b) => {
+    if (/^(checkbox|radio)$/.test(b.type || '')) return b.checked;
+    if (b.tagName === 'SELECT') return b.selectedIndex > 0 && b.value !== '';
+    if (b.tagName === 'INPUT' || b.tagName === 'TEXTAREA') return (b.value || '').trim() !== '';
+    const shown = (b.innerText || b.textContent || '').trim();  // (a list drawn as a box or button showing its choice)
+    return shown !== '' && !/^(?:-+ ?)?(?:please )?(?:select|choose)\b|^-+$/i.test(shown);
+  };
+  const LOOSE = schooling ? /\b(?:school|university|college|institution|degree|program)\b/i
+    : /\b(?:employer|company|job|position|title|organi[sz]ation)\b/i;
+  const names = boxes.filter((b) => !/^(checkbox|radio)$/.test(b.type || '')).map(boxName);
+  const before = all.filter((b) => b.hasAttribute('data-ja-before'));
+  const deletes = rowDeletes();
+  const mine = deletes.filter((b) => {
+    if (b.hasAttribute('data-ja-before') || b.closest('[role="dialog"], [role="alertdialog"], dialog')) return false;
+    const said = [b.innerText || b.textContent || '', b.getAttribute('aria-label') || ''].map((t) => t.trim())
+      .filter(Boolean);
+    if (!said.every((t) => /^(?:delete|remove)(?: this)?(?: (?:row|item|entry|education|school|(?:work )?experience|employment|job))?(?:[ :#]+\d+)?$/i.test(t))) return false;
+    let n = b.parentElement;
+    while (n && !boxes.every((x) => n.contains(x))) n = n.parentElement;
+    return !!n && n !== document.body && !before.some((x) => n.contains(x));
+  });
+  let id = '';
+  if (mine.length === 1 && deletes.length === was.deletes + 1 && boxes.length === all.length - was.boxes) {
+    window.__jaCounter = (window.__jaCounter || 0) + 1;
+    id = prefix + 'row' + window.__jaCounter;
+    mine[0].setAttribute('data-ja-id', id);
+  }
+  return { boxes: boxes.length, filled: boxes.some(holds), kind: names.some((n) => !n || LOOSE.test(n)), id };
+}
+""".replace("/*ROW_WORDS*/", ROW_WORDS_JS).replace("/*BOX_NAME*/", BOX_NAME_JS).replace("/*ROW_COUNT*/", ROW_COUNT_JS)
+
 # Facts click() needs about an element before deciding whether it may press it.
 ELEMENT_INFO_JS = r"""
 (el) => {
   /*SIGN_IN_FORM*/
+  /*PHENOM*/
+  /*PHFF*/
   const BOX = '[id*="cookie" i], [class*="cookie" i], [aria-label*="cookie" i], [id*="consent" i], '
     + '[class*="consent" i], [id*="onetrust" i], [class*="onetrust" i], [id*="cybot" i], [id*="gdpr" i], [id*="truste" i]';
   const names = (n) => `${n.id || ''} ${typeof n.className === 'string' ? n.className : ''} ${n.getAttribute('aria-label') || ''}`;
@@ -2079,9 +2876,51 @@ ELEMENT_INFO_JS = r"""
       && !/^(hidden|submit|button|image|reset)$/i.test(e.type || '') && e.getClientRects().length > 0).length : 0,
     // a sign-in form's own button, whatever it reads ("Submit"): it sends the sign-in, nothing more
     signInForm: signInForm(el),
+    // the button of a step of Phenom's newer form that no other step is sure to follow: it sends the application
+    sends: phffSends(el),
   };
 }
-""".replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS)
+""".replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS).replace("/*PHENOM*/", PHENOM_JS).replace("/*PHFF*/", PHFF_JS)
+
+# A press on a button waits for whatever is over it to go, and a page that keeps one button for all its steps may have
+# made it another by then: "Continue", its step being saved under a cover, became "Submit application" as the cover went,
+# and the press sent the application. So the press is judged once more, in the page, as it lands, by what the button was
+# (`was.info`: ELEMENT_INFO_JS, its words by their letters alone, so a spinner or a count in them is no change, nor are
+# words that say more of the same step as the pointer comes over it), and by the step it was read on (`was.step`:
+# STEP_JS), as a page may give each step a button of the same words: "Continue", the next step's.
+# PRESS_ONLY_AS_JS takes a press on it back where it's that no more, until off(), which says whether it did; CLICK_AS_JS
+# presses it itself, only where it's as it was
+_AS_IT_WAS_JS = r"""
+  const about = /*INFO*/;
+  /*STEP*/
+  const letters = (t) => String(t || '').toLowerCase().replace(/[^\p{L}]+/gu, ' ').trim();
+  const MORE = /^(?: (?:to|the|on|go|next|step|page|section|save|and|continue|your|progress))*$/;
+  const grown = (now, then) => now === then || !!then && now.startsWith(then) && MORE.test(now.slice(then.length));
+  const same = () => {
+    const now = about(el), then = was.info;
+    return grown(letters(now.text), letters(then.text)) && grown(letters(now.label), letters(then.label))
+      && !!now.formSubmit === !!then.formSubmit && (now.sends || '') === (then.sends || '')
+      && !(was.step && anotherStep(was.step, stepOf()));
+  };
+""".replace("/*INFO*/", ELEMENT_INFO_JS.strip()).replace("/*STEP*/", STEP_JS)
+STEP_READ_JS = "() => {" + STEP_JS + "return stepOf(); }"
+PRESS_ONLY_AS_JS = "(el, was) => {" + _AS_IT_WAS_JS + r"""
+  const w = el.ownerDocument.defaultView, all = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+  let judged = false, refused = false;
+  const judge = (e) => {
+    if (!judged) {
+      const on = e.composedPath().includes(el);
+      if (!on && el.isConnected) return;
+      judged = true;
+      refused = !on || !same();
+    }
+    if (refused) { e.stopImmediatePropagation(); e.preventDefault(); }
+  };
+  for (const t of all) w.addEventListener(t, judge, true);
+  return { off: () => { for (const t of all) w.removeEventListener(t, judge, true); return refused; } };
+}
+"""
+CLICK_AS_JS = "(el, was) => {" + _AS_IT_WAS_JS + "if (!same()) return false; el.click(); return true; }"
 
 # Is something else drawn on top of this element's centre?
 COVERED_JS = r"""
@@ -2140,6 +2979,14 @@ _RESUME_UPLOADS = r"""
 UPLOAD_NOT_KEPT_JS = "() => {" + _RESUME_UPLOADS + r"""
   const unkept = uploads.find((u) => u.kept.length >= 2 && !u.kept.some(filled));
   return unkept ? unkept.file : '';
+}
+"""
+
+# A resume the site says it didn't take (NOT_TAKEN_JS): its words, and the file's name where the desk put it in ("" for
+# the person's own); null for none
+RESUME_REFUSED_JS = "() => {" + PHENOM_JS + NOT_TAKEN_JS + r"""
+  const box = [...document.querySelectorAll('input[type="file"]')].find((x) => notTaken(x));
+  return box ? [notTaken(box), box.__jaUploaded ? String(box.__jaUploaded) : ''] : null;
 }
 """
 
@@ -2640,6 +3487,10 @@ DAY_CELL_JS = r"""
     cal = [...document.querySelectorAll(DIALOGS)]
       .filter((d) => shown(d) && !d.hasAttribute('data-ja-cal-before') && d.querySelector('[role="grid"], table')).pop() || null;
   }
+  // (react-datepicker's, beside its box: no dialog, its days not table cells)
+  /*PHENOM*/
+  if (!cal && PHENOM) cal = [...document.querySelectorAll('.react-datepicker')].filter(shown).pop() || null;
+  const DAYS = '[role="gridcell"], td' + (PHENOM ? ', .react-datepicker__day' : '');
   if (!cal) return 'none';
   const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
   const fromWords = (words) => {
@@ -2657,7 +3508,7 @@ DAY_CELL_JS = r"""
     const named = [c, ...c.querySelectorAll('[aria-label], [title]')].map((n) => n.getAttribute('aria-label') || '');
     return named.map(fromWords).find(Boolean) || '';
   };
-  const cells = [...cal.querySelectorAll('[role="gridcell"], td')].filter(shown);
+  const cells = [...cal.querySelectorAll(DAYS)].filter(shown);
   const days = cells.map((c) => [c, dayOf(c)]).filter(([, d]) => d);
   if (!days.length) return 'unread';
   const off = (c) => c.getAttribute('aria-disabled') === 'true' || /\bdisabled\b/i.test(c.className || '')
@@ -2672,15 +3523,83 @@ DAY_CELL_JS = r"""
   if (!later && !earlier) return 'stuck';  // (the day shown, but not to be picked: one the calendar keeps out)
   const words = (b) => `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''} ${b.getAttribute('data-testid') || ''} `
     + (typeof b.className === 'string' ? b.className.replace(/[-_]/g, ' ') : '');
-  const buttons = [...cal.querySelectorAll('button, [role="button"]')].filter((b) => shown(b) && !b.closest('[role="gridcell"], td'));
+  const buttons = [...cal.querySelectorAll('button, [role="button"]')].filter((b) => shown(b) && !b.closest(DAYS));
   const way = later ? /\bnext\b/i : /\bprev(ious)?\b/i;
   const nav = buttons.find((b) => way.test(words(b)) && /\bmonth\b/i.test(words(b)));
   if (!nav || nav.disabled || nav.getAttribute('aria-disabled') === 'true') return 'stuck';
   nav.setAttribute('data-ja-day-nav', '1');
-  return later ? 'next' : 'back';
+  return (later ? 'next' : 'back') + (PHENOM ? ` ${days[0][1]}` : '');  // (with what it shows: a press is waited for)
+}
+""".replace("/*PHENOM*/", PHENOM_JS)
+
+
+# A calendar of months (PrimeVue's month box, Michaels'; react-datepicker's month view): the one its box names
+# (aria-controls), else the react-datepicker on show, else the last dialog opened since the box was pressed. Its year is
+# moved to by its own "Previous Year" and "Next Year" (marked data-ja-day-nav, "back" or "next" returned) and the month
+# then marked data-ja-day ("month"). "none" without a calendar, "days" for one of days (not twelve months), "stuck"
+# where it has no year to read, no button to move, or the month may not be picked. "Today" and "Clear" are never read
+MONTH_CELL_JS = r"""
+([id, year, month]) => {
+  for (const n of document.querySelectorAll('[data-ja-day], [data-ja-day-nav]')) {
+    n.removeAttribute('data-ja-day'); n.removeAttribute('data-ja-day-nav');
+  }
+  const shown = (n) => n.getClientRects().length > 0 && getComputedStyle(n).visibility !== 'hidden';
+  const box = document.querySelector(`[data-ja-id="${CSS.escape(id)}"]`);
+  const ref = box && (box.getAttribute('aria-controls') || box.getAttribute('aria-owns'));
+  let cal = ref ? document.getElementById(ref.split(/\s+/)[0]) : null;
+  if (!cal || !shown(cal)) cal = [...document.querySelectorAll('.react-datepicker')].filter(shown).pop() || null;
+  if (!cal) {
+    cal = [...document.querySelectorAll('[role="dialog"], [aria-modal="true"], dialog[open]')]
+      .filter((d) => shown(d) && !d.hasAttribute('data-ja-cal-before')).pop() || null;
+  }
+  if (!cal) return 'none';
+  const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+  const said = (n) => (n.textContent || '').trim().toLowerCase().replace(/\.$/, '');
+  const full = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october',
+                'november', 'december'];
+  const cells = new Map();
+  for (const n of cal.querySelectorAll('td, [role="gridcell"], [role="option"], span, div, button')) {
+    if (n.children.length || !shown(n)) continue;
+    const at = MONTHS.indexOf(said(n)) >= 0 ? MONTHS.indexOf(said(n)) : full.indexOf(said(n));
+    if (at >= 0 && !cells.has(at)) cells.set(at, n);
+  }
+  if (cells.size < 12) return 'days';
+  const months = new Set(cells.values());
+  const title = [...cal.querySelectorAll('button, div, span, h2, h3')]
+    .find((n) => shown(n) && !months.has(n) && /^(19|20)\d\d$/.test((n.textContent || '').trim()));
+  if (!title) return 'stuck';
+  const now = Number(title.textContent.trim());
+  if (now !== year) {
+    const words = (b) => `${b.getAttribute('aria-label') || ''} ${b.getAttribute('title') || ''} `
+      + (typeof b.className === 'string' ? b.className.replace(/[-_]/g, ' ') : '');
+    const way = now < year ? /\bnext\b/i : /\bprev(ious)?\b/i;
+    const nav = [...cal.querySelectorAll('button, [role="button"]')]
+      .find((b) => shown(b) && !months.has(b) && way.test(words(b)) && /\byear\b/i.test(words(b)));
+    if (!nav || nav.disabled || nav.getAttribute('aria-disabled') === 'true') return 'stuck';
+    nav.setAttribute('data-ja-day-nav', '1');
+    return `${now < year ? 'next' : 'back'} ${now}`;
+  }
+  const cell = cells.get(month - 1);
+  if (cell.getAttribute('aria-disabled') === 'true' || /\bdisabled\b/i.test(cell.className || '')) return 'stuck';
+  cell.setAttribute('data-ja-day', `${year}-${month}`);
+  return 'month';
 }
 """
 
+# What a calendar's text box says about how it takes a date: its own words (placeholder, hint, label), and what the
+# other calendar boxes on the page hold
+DATE_WORDS_JS = r"""
+(el) => {
+  const text = (ids) => (ids || '').split(/\s+/).filter(Boolean)
+    .map((i) => (el.ownerDocument.getElementById(i) || {}).textContent || '').join(' ');
+  const words = [el.getAttribute('placeholder'), el.getAttribute('aria-label'), el.getAttribute('title'),
+                 text(el.getAttribute('aria-describedby')), ...Array.from(el.labels || [], (l) => l.textContent)];
+  const others = [...el.ownerDocument.querySelectorAll(
+    '.react-datepicker__input-container input, .react-datepicker-wrapper input')]
+    .filter((o) => o !== el && o.value).map((o) => o.value.trim());
+  return {words: words.filter(Boolean).join(' '), others};
+}
+"""
 
 # A tab looked in on (BrowserSession.peek, every few seconds while a job waits on the person): a frame's form (not a
 # CAPTCHA's own frame's), its words and any CAPTCHA in it, in one call, not three (the review of Oct 15)

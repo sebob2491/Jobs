@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import copy
 import inspect
+import json
 import io
 import os
 import sqlite3
@@ -216,6 +217,25 @@ def no_vault(monkeypatch, memory_vault):
 
 def fixture_url(name: str) -> str:
     return (FIXTURES / name).resolve().as_uri()
+
+
+async def stored(r: Any) -> dict[str, str]:
+    """What a job's page put in localStorage (a mock site's word of what was sent, say), read in the job's own tab, the
+    one that wrote it: never in another. Each page saved on this computer (a file: address) has a process of its own,
+    and under load Chromium now and then never tells the others what one of them stored: a tab open since before shows
+    the storage as it was, for good, and as often as not so do a new tab and the same tab loaded again (measured Dec 26
+    with two plain tabs and no desk: 29 of 360 rounds, never one of 360 over http). "Nothing was sent" was then said of
+    applications that had thanked for themselves. A test whose site must still know it in a later tab: site_keeps."""
+    return dict(await r.page.evaluate("({...localStorage})"))
+
+
+async def site_keeps(srv: Any, kept: dict[str, str]) -> None:
+    """The site still knows `kept` (its localStorage) in every page of it opened from now on, as a site's server would:
+    a file: page can't be left to find what another tab's stored (see stored). For a mock site whose application is one
+    page: it's put back each time one opens."""
+    await srv.browser._ctx.add_init_script(
+        "if (location.protocol === 'file:' && window.top === window) "
+        f"for (const [k, v] of Object.entries({json.dumps(kept)})) localStorage.setItem(k, v);")
 
 
 def launch_options() -> dict:

@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from job_apply import config, pipeline
 from job_apply.pipeline import Applier
 
-from conftest import fixture_url
+from conftest import fixture_url, site_keeps, stored
 from test_pipeline import kept_resume_run, listening, run, state, until
 
 pytestmark = pytest.mark.usefixtures("quick")
@@ -475,7 +475,7 @@ def test_an_application_opened_again_at_a_later_step_keeps_what_was_seen_before(
         applier.auto_submit = False  # (so it waits on its review page)
         await until(lambda: r.status not in ("queued", "running"), about=state(r))
         assert (r.status, bool(r.look_at)) == ("ready", held), (r.look_at, r.log)
-        await r.page.evaluate("at => localStorage.setItem('at', at)", at)
+        await site_keeps(srv, {**await stored(r), "at": at})
         await r.page.close()
         applier.auto_submit = True
         applier.resume(r.job_id)
@@ -578,6 +578,19 @@ def test_a_loading_window_over_the_page_is_waited_for_and_one_that_stays_is_said
     look = (over, "Your application", {})
     assert looked(srv, look, reads=[over, written]) == [["no_source"]]
     assert looked(srv, look, reads=[over]) == [["loading"]]
+
+
+def test_a_page_read_again_after_a_loading_window_has_its_rows_told_apart(srv, monkeypatch):
+    """The look after that wait read the page without its rows (each box's own job or school), so the answer the person
+    gave on the card for one job's row was looked for under another name, and said to be nobody's."""
+    monkeypatch.setattr(pipeline, "LOADING_WAIT", 1)
+    row = {"kind": "text", "required": True, "row": {"kind": "work", "n": 1}, "phenom": True}
+    read = [{**row, "id": "1.0", "label": "Company*", "value": "Ann's Diner"},
+            {**row, "id": "1.1", "label": "Reason for leaving*", "value": "Moved away"}]
+    page = pipeline._rowed({"fields": read})
+    once = {pipeline.once_key({}, f): f["value"] for f in page["fields"]}
+    look = ({**page, "loading_window": True}, "Your application", {})
+    assert looked(srv, look, reads=[{"fields": read}], once=once) == [[]]
 
 
 def test_what_the_site_took_from_the_resume_and_folded_away_is_said(srv):

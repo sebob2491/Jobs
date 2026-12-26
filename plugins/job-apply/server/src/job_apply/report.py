@@ -21,6 +21,7 @@ page gives it besides the job's (its parent group's in a page title), as well as
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -33,7 +34,7 @@ from urllib.parse import quote
 
 from . import config
 from .ats import ATS_NAMES, detect_ats, host_of, shared_system
-from .autofill import US_STATES, is_empty_value
+from .autofill import US_STATES, in_rows, is_empty_value, norm, past_places
 from .fixtures import (_HUMAN_ATTRS, REDACTED, _pattern, _spellings, _without_query, convert, personal_strings, redact,
                        scrub_others)
 from .history import HIDE_PREFIX
@@ -293,6 +294,7 @@ def _hiding(scrub: Callable[[Any], str], hide: Iterable[Any]) -> Callable[[Any],
     whole word of its path or query (a code in a verify link, an email in a profile's path), never its host; or the
     whole address, when it's one of them (a reset link the inbox gave)."""
     values = {v for v in (" ".join(str(h or "").split()) for h in hide) if len(v) >= 3}
+    values |= {v.replace("'", "\u2019") for v in values} | {v.replace("\u2019", "'") for v in values}  # (either way)
     hidden = {s for v in values for s in _spellings(v) if len(s) >= 3}
     hidden |= {digits for v in values if len(digits := re.sub(r"\D", "", v)) >= 7
                and len(_NUMBER_CHARS.findall(v)) >= 0.8 * len(v)}
@@ -768,6 +770,9 @@ def build(job: dict[str, Any], run: Any = None, profile: config.Profile | None =
         others, page_words = _other_employers(job, run, employers), _saved_words(snap for snap, _ in saved)
         scrub, secrets = _anonymous(job, run, urls, secrets, [meta for _, meta in saved], others, page_words)
         words = _page_names(others, page_words)
+    # (and the past employers, with their dates and addresses, that its saved pages show: the job may have no run any
+    # more, after the desk's restart, to say them)
+    hide = {*hide, *_past_shown(job, [meta for _, meta in saved], prof)}
     said = _hiding(scrub, hide)  # (the text's but the job's own lines: the saved pages stay on this computer)
     out_dir = _folder(int(job["id"]))
     pages_dir = out_dir / "pages"
@@ -813,6 +818,16 @@ def build(job: dict[str, Any], run: Any = None, profile: config.Profile | None =
             f"{getattr(run, 'need', '') or getattr(run, 'status', '') or 'a problem'}"
     return {"folder": str(out_dir), "zip": str(zip_path), "preview": text, "issue_url": _issue_url(title, text),
             "pages": pages}
+
+
+def _past_shown(job: dict[str, Any], pages: list[dict[str, Any]], prof: config.Profile) -> set[str]:
+    """What the saved pages' boxes show of the person's jobs and schools that the profile doesn't have (past_places),
+    but the employer the job is at."""
+    found: set[str] = set()
+    for meta in pages:
+        with contextlib.suppress(Exception):  # (a page saved another way: nothing read from it)
+            found |= past_places(in_rows([f for f in meta.get("fields") or [] if isinstance(f, dict)], prof), prof)
+    return {p for p in found if norm(p) != norm(job.get("company"))}
 
 
 LAST_ACTIONS = ("pressed", "typed", "picked", "uploaded")

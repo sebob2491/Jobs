@@ -1,0 +1,99 @@
+<!doctype html>
+<html data-ph-id="ph-page-element-page9-example"><head><meta charset="utf-8"><title>My Experience</title>
+<style>.react-datepicker { display: inline-block; border: 1px solid #999 } .cell { display: inline-block; width: 40px }</style>
+</head>
+<body class="phw-page-apply" data-ph-id="ph-page-element-page9-sample">
+<!-- Calendar text boxes as react-datepicker draws them (Five Below's and the Venetian's rows, live Dec 23), made up and
+     behaving as versions 4.25 and 6.9 did in America/Phoenix: a month box reads "MM/YYYY", a day box and a YYYY-MM-DD one
+     don't and are emptied as focus leaves; every box reads "MM/DD/YYYY" and writes its own form; "YYYY-MM-DD" typed into
+     a box of another form is read as the day before (midnight UTC); Tab closes the calendar. Two take no typing, and
+     one reads any other date than its own as the day before. -->
+<form id="form">
+  <h3>Work Experience</h3>
+</form>
+<button type="button">Next</button>
+<script>
+  const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
+                  'November', 'December'];
+  const two = (n) => String(n).padStart(2, '0');
+  window.typed = {};
+  const read = (format, text) => {
+    let m;
+    if ((m = /^(\d{1,2})\/(\d{4})$/.exec(text))) return format === 'MM/yyyy' ? new Date(+m[2], m[1] - 1, 1) : null;
+    if ((m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text))) return new Date(+m[3], m[1] - 1, +m[2]);
+    if ((m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text))) {
+      return new Date(+m[1], m[2] - 1, +m[3] - (format === 'yyyy-MM-dd' ? 0 : 1));
+    }
+    return null;
+  };
+  const write = (format, day) => format.replace('yyyy', day.getFullYear()).replace('MM', two(day.getMonth() + 1))
+    .replace('dd', two(day.getDate()));
+  function picker(id, label, format, opts = {}) {
+    const row = document.createElement('div');
+    row.innerHTML = `<label for="${id}">${label}</label><div class="react-datepicker-wrapper">`
+      + `<div class="react-datepicker__input-container"><input type="text" id="${id}" class="form-control" `
+      + `placeholder="${opts.placeholder || ''}" value="${opts.value || ''}"></div></div>`;
+    document.getElementById('form').appendChild(row);
+    const input = row.querySelector('input');
+    let chosen = opts.value ? read(format, opts.value) : null, open = null, shown = new Date(2026, 11, 1);
+    const close = () => { if (open) open.remove(); open = null; };
+    const leave = () => {
+      (window.typed[id] = window.typed[id] || []).push(input.value);
+      input.value = chosen ? write(format, chosen) : '';
+      close();
+    };
+    const pick = (day) => { chosen = day; input.value = write(format, day); close(); };
+    const draw = () => {
+      close();
+      open = document.createElement('div');
+      open.className = 'react-datepicker';
+      const month = format === 'MM/yyyy', y = shown.getFullYear(), m = shown.getMonth();
+      const nav = (words, move) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.setAttribute('aria-label', words);
+        b.textContent = words;
+        b.addEventListener('mousedown', (e) => { e.preventDefault(); move(); draw(); });
+        open.appendChild(b);
+      };
+      nav(month ? 'Previous Year' : 'Previous Month', () => month ? shown.setFullYear(y - 1) : shown.setMonth(m - 1));
+      const title = document.createElement('div');
+      title.textContent = month ? String(y) : `${MONTHS[m]} ${y}`;
+      open.appendChild(title);
+      nav(month ? 'Next Year' : 'Next Month', () => month ? shown.setFullYear(y + 1) : shown.setMonth(m + 1));
+      const grid = document.createElement('div');
+      grid.setAttribute('role', 'listbox');
+      const cells = month ? MONTHS.map((name, i) => [name.slice(0, 3), `Choose ${name} ${y}`, new Date(y, i, 1)])
+        : [...Array(new Date(y, m + 1, 0).getDate()).keys()].map((i) => [String(i + 1),
+            `Choose Monday, ${MONTHS[m]} ${i + 1}th, ${y}`, new Date(y, m, i + 1)]);
+      for (const [text, words, day] of opts.noDays ? [] : cells) {
+        const cell = document.createElement('div');
+        cell.className = month ? 'cell react-datepicker__month-text' : 'cell react-datepicker__day';
+        cell.setAttribute('role', 'option');
+        cell.setAttribute('aria-label', words);
+        cell.textContent = text;
+        cell.addEventListener('mousedown', (e) => { e.preventDefault(); pick(day); });
+        grid.appendChild(cell);
+      }
+      open.appendChild(grid);
+      row.appendChild(open);
+    };
+    input.addEventListener('focus', draw);
+    input.addEventListener('click', draw);
+    input.addEventListener('input', () => {
+      let day = opts.noTyping ? null : read(format, input.value);
+      if (day && opts.dayBefore && input.value !== opts.value) day = new Date(day.getFullYear(), day.getMonth(), day.getDate() - 1);
+      if (day) chosen = day;
+    });
+    input.addEventListener('blur', leave);
+  }
+  picker('from', 'From', 'MM/yyyy');
+  picker('start', 'Start Date', 'MM/dd/yyyy');
+  picker('hinted', 'Hire Date', 'yyyy-MM-dd', {placeholder: 'YYYY-MM-DD'});
+  picker('nomonth', 'Graduation', 'MM/yyyy', {noTyping: true});
+  picker('noday', 'Signature', 'MM/dd/yyyy', {noTyping: true});
+  picker('second', 'Promotion Date', 'MM/dd/yyyy');
+  // (one that reads any date but its own as the day before, and whose calendar offers no day)
+  picker('odd', 'Review Date', 'MM/dd/yyyy', {value: '03/15/2020', dayBefore: true, noDays: true});
+</script>
+</body></html>
