@@ -1646,7 +1646,7 @@ class Run:
     # (Applier.resume, _denied)
     thanked: tuple[Any, ...] = ()
     not_gone: tuple[Any, ...] = ()
-    part_way: tuple[Any, ...] = ()  # the page (_step_place) that thanked them, a step's press led to, with more to come
+    part_way: tuple[Any, ...] = ()  # the page (_thanks_place) that a step's press led to, its thanks with more to come
     # the desk went on with it, begun, without the person's Resume, where they may have worked in its tab meanwhile:
     # the queue picked it up by itself past its pause (_pick_up_left), their Undo of its Skip, or Apply on it again
     # (desk.apply). A file in its upload may be their own pick: never replaced (Applier._replace_kept: the
@@ -5167,7 +5167,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         went = _sent_already(data, text, _step_place(data) != run.maybe_from,
                              run.title or str(job.get("title") or ""), str(job.get("location") or ""))
         if went and _mid_application(data, text, stepped=True):  # (its thanks say that more of it is to come)
-            run.part_way = _step_place(data)
+            run.part_way = _thanks_place(data, text)
             return False
         if not went or self._denied(run, data, went):
             return False
@@ -5641,7 +5641,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if run.hand_stop is not None:
                 await self._learn_from_hand(run, data, text)
             if (run.seen_form and not ps.pressed and (gone := sorted(confirmations(text)))
-                    and not _mid_application(data, text, run.part_way == _step_place(data))
+                    and not _mid_application(data, text, run.part_way == _thanks_place(data, text))
                     and not self._denied(run, data, gone[0])):
                 # Back on a job the desk filled in, before it has pressed anything: the person pressed the
                 # site's own Submit and then Resume (Workday's Candidate Home shows "Application Submitted").
@@ -6889,7 +6889,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 return _Then.AGAIN  # (an agreement drawn over the name typed: never gone on with, _theirs_to_sign)
             if boxes_as_shown(now) != boxes_as_shown(lap.data) and now["url"] == lap.data.get("url"):
                 await self._look_over(run, now)
-            await self._keep_passed(run, now, lap.action["text"])
+            await self._keep_passed(run, now)
         run.went_in.over.going_on(lap.data)
         before = (run.maybe_sent, run.maybe_from)
         if lap.kind == "form" or run.seen_form:  # (never the way in on a posting)
@@ -7451,7 +7451,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         button, looked = same[0], _fingerprint(data)
         if await self._going_on_agrees(run, data, "", button):  # (what it agrees to is theirs, whoever pressed it once)
             return _Then.STOP
-        await self._keep_passed(run, data, words)
+        await self._keep_passed(run, data)
         before, been = _step_place(data), {(k[0], k[1], k[4]) for k in ps.pressed if len(k) > 4}
         run.did("pressed", button)
         was = (run.maybe_sent, run.maybe_from)
@@ -10231,6 +10231,14 @@ def _goes_on(text: str, stepped: bool = False) -> bool:
         if (go := _GO_ON.search(after)) and not _AFTER_SENT.search(after[go.start():go.start() + 80]):
             return True
     return False
+
+
+def _thanks_place(data: dict[str, Any], text: str) -> tuple:
+    """A page that thanks the person, told from the same address and headings once they've gone on there themselves: by
+    what it says after its thanks too."""
+    flat = " ".join((text or "").split())
+    return (*_step_place(data), *(" ".join(re.split(r"(?<=[.!?]) ", flat[m.end():], maxsplit=2)[:2])
+                                  for m in CONFIRMATION_RE.finditer(flat)))
 
 
 def _mid_application(data: dict[str, Any], text: str, stepped: bool = False) -> bool:

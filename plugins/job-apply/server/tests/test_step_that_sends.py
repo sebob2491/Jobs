@@ -162,6 +162,39 @@ def test_what_the_person_sent_on_the_site_is_never_sent_again(srv, monkeypatch, 
     assert r.status == "submitted" and posts == had, (posts, r.reason, r.log)
 
 
+@pytest.mark.parametrize("says", AFTER_IT, ids=["steps", "references", "a click"])
+def test_a_one_page_application_the_person_finished_is_never_sent_again(srv, monkeypatch, says):
+    """The desk's step led to thanks with more to come, where it found no button; the person finished it there, and the
+    same address and heading now thank them for good. Its Continue leads back to the job."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    job = srv.add_job(url=f"{SITE}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a, posts = Applier(srv), []
+    a.auto_submit = True
+    pages = {f"{SITE}/apply/1": _form("Acme Fab", button="Next"),
+             ("POST", f"{SITE}/posted"): page("<h1>Acme Fab</h1><p>Thank you for applying. We have a few more "
+                                              "questions for you.</p>"),
+             f"{SITE}/job": page('<h1>Field Service Engineer</h1><a href="/apply/2">Apply now</a>'),
+             f"{SITE}/apply/2": _form("Acme Fab")}
+
+    async def go():
+        await _serve(srv, pages, posts)
+        a.start()
+        try:
+            r = a.enqueue(job, submit=True)
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            assert (r.status, r.code) == ("needs_you", "no_step_button"), (r.reason, r.log)
+            await r.page.evaluate("""says => { document.querySelector('p').textContent = says;
+                document.body.insertAdjacentHTML('beforeend', '<a href="/job">Continue</a>'); }""", says)
+            a.resume(job)
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r
+        finally:
+            await a.stop()
+
+    r = run(go())
+    assert r.status == "submitted" and posts == [f"{SITE}/posted"], (posts, r.reason, r.log)
+
+
 def test_carry_on_at_thanks_with_more_to_come_never_marks_it_applied(srv, monkeypatch):
     """(The page that the desk's own press led to, with no button on it: nothing says that the person sent it since.)"""
     r, posts = walk(srv, monkeypatch, {("POST", f"{SITE}/posted"): page(

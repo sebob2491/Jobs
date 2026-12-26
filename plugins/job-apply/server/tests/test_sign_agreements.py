@@ -893,6 +893,10 @@ ADDED = {  # what the last page says, its headings, and what an earlier page sai
     "its name in a question": ("Arbitration Agreement\nBy submitting this application you agree to the terms above.",
                                ["Arbitration Agreement"], "Experience with arbitration agreements\nArbitration "
                                "Agreement drafting"),
+    "after a colon": ("I have read and agree to the following: Arbitration Agreement", [], "Arbitration Agreement"),
+    "before the employer": ("I agree to binding arbitration of all claims with: Example Fab", [], "Example Fab"),
+    "a release before it": ("I release from all liability arising out of any check of my background: Example Fab", [],
+                            "Example Fab"),
 }
 
 
@@ -909,6 +913,38 @@ def test_an_agreement_the_review_page_adds_is_still_the_persons(srv, monkeypatch
                               review=REPEATED["its questions"][1] + f"<p>{SAYS}</p>")
     assert r.status == "ready" and len(signed) == 1, (signed, r.reason, r.log)
     assert "binding arbitration" in " ".join(r.look_at), r.look_at
+
+
+BAR = "<ol><li>Your details</li><li>Arbitration Agreement</li></ol><p>Example Fab</p>"
+PDF = '<p><a href="/arb.pdf" target=_blank>View document</a></p>'
+YES_NO = "<fieldset><legend>Do you agree to the Mutual Arbitration Agreement? *</legend>" + "".join(
+    f"<label><input type=radio name=ag value={a} required> {a}</label>" for a in ("Yes", "No")) + "</fieldset>"
+NOT_TAKEN = {  # what the step holds, and what the last page does
+    "its step in the bar": (BAR, f"{BAR}<h3>Arbitration Agreement</h3>{PDF}"),
+    "in effect once sent": (BAR, f"{BAR}<h3>Arbitration Agreement</h3><p>This agreement takes effect when you submit "
+                                 f"your application.</p>{PDF}"),
+    "the following": (BAR, "<p>I have read and agree to the following: Arbitration Agreement</p>" + PDF),
+    "their No": (f"<p>{SAYS}</p>{YES_NO}", f"<p>{SAYS}</p><p>I accept the terms above.</p>"),
+}
+
+
+async def they_say_no(applier, r, signed):
+    """As they_answer, with No to the agreement, on the card."""
+    if r.status == "needs_you" and r.questions:
+        for q in r.questions:
+            r.once[pipeline.question_key(q["label"])] = "No"
+        applier.resume(r.job_id)
+        await until(lambda: r.status not in ("queued", "running"), about=state(r))
+
+
+@pytest.mark.parametrize("case", list(NOT_TAKEN))
+def test_an_agreement_a_step_before_named_or_they_refused_is_never_sent_past(srv, monkeypatch, case):
+    """A progress bar that names the agreement's step, or the person's No to it, isn't their yes."""
+    step, last = NOT_TAKEN[case]
+    r, _, signed = go_through(srv, monkeypatch, THEIR_DETAILS + step, "Your details", they_say_no, submit=True,
+                              review=last)
+    assert r.status == "ready" and len(signed) == 1, (signed, r.reason, r.log)
+    assert "agreement that gives up a right" in " ".join(r.look_at), r.look_at
 
 
 @pytest.mark.parametrize("words, box, taken", [

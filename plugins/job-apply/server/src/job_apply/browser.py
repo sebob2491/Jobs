@@ -1182,14 +1182,14 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                                       apart, headings, [a["text"] for a in data.get("actions") or []])
 
     async def agreement_there(self, data: dict[str, Any], button: str, sends: bool = False,
-                              said_before: Collection[str] = ()) -> str:
+                              said_before: Collection[str] = (), taken: Collection[str] = ()) -> str:
         """What on the page `data` was read from going on by its `button` may agree to that gives up a right of the
         person's (review_check.going_on_agrees; `sends`: the button sends the application, sending_takes, with
-        `said_before`), or ""; never where they signed it there."""
+        `said_before` and `taken`), or ""; never where they signed it there."""
         fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
         if any(f.get("signs") and not is_empty_value(f.get("value")) for f in fields):
             return ""
-        takes = functools.partial(sending_takes, said_before=said_before) if sends else going_on_agrees
+        takes = functools.partial(sending_takes, said_before=said_before, taken=taken) if sends else going_on_agrees
         return takes(await self.own_words(SIGNED_WORDS), fields, button, data.get("headings") or [],
                      await self.words_apart())
 
