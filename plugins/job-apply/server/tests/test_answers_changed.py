@@ -11,7 +11,7 @@ import yaml
 from job_apply import config, pipeline
 from job_apply.pipeline import Applier
 
-from conftest import fixture_url
+from conftest import fixture_url, site_keeps, stored
 from test_pipeline import listening, run, state, until
 
 pytestmark = pytest.mark.usefixtures("quick")
@@ -49,7 +49,7 @@ def waits(srv, query="", then=(), stop="questions"):
             for act in then:
                 await act(applier, r)
                 await stopped(applier, r)
-            return r, json.loads(await tab.evaluate("localStorage.getItem('sent')") or "null")
+            return r, json.loads((await stored(r)).get("sent") or "null")
         finally:
             await applier.stop()
     return run(go())
@@ -155,6 +155,7 @@ def test_an_application_filled_afresh_after_the_correction_goes(srv, job_apply_h
     that kept the old one is held, unless the desk put it right there."""
     async def then(applier, r):
         profile(job_apply_home, put("personal", "phone", "602-555-0199"))
+        await site_keeps(applier.srv, await stored(r))
         await r.page.context.new_page()
         await r.page.close()
         await answer(applier, r)
@@ -265,11 +266,11 @@ def test_what_was_found_before_a_restart_still_holds_it(srv, card):
             r = first.enqueue(job["id"], submit=True)
             await stopped(first, r)
             assert r.code == "questions", (r.reason, r.log)
+            kept = await stored(r)
+            assert kept["at"] == "Questions", kept
         finally:
             await first.stop()
-        # (what the site keeps reaches the other tab a moment later, its first page's name before the next one's: a new
-        # tab opened before that begins at page one)
-        await tab.wait_for_function("() => localStorage.getItem('at') === 'Questions'", polling=100)
+        await site_keeps(srv, kept)
         again = Applier(srv)
         again.auto_submit = True
         if card:

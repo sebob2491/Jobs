@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING, Any
 
 from playwright.async_api import Error as PlaywrightError, Frame, Locator, Page, TimeoutError as PlaywrightTimeout
 
-from .formjs import (EXTRACT_JS, FILED_JS, KEPT_DELETE_JS, KEPT_ROWS_JS, KEPT_STATE_JS, UNKEPT_DELETE_JS,
-                     UNKEPT_FORGET_JS, UNKEPT_PRESSED_SHOWN_JS, UNKEPT_SHOWN_JS, UPLOAD_NOT_KEPT_JS, UPLOAD_STATE_JS)
+from .formjs import (EXTRACT_JS, FILED_JS, KEPT_DELETE_JS, KEPT_ROWS_JS, KEPT_STATE_JS, RESUME_REFUSED_JS,
+                     UNKEPT_DELETE_JS, UNKEPT_FORGET_JS, UNKEPT_PRESSED_SHOWN_JS, UNKEPT_SHOWN_JS, UPLOAD_NOT_KEPT_JS,
+                     UPLOAD_STATE_JS)
 from .review_check import _cut, _FILE_NAME, _is_own, _OTHER_FILE, _RESUME_BOX, beside_file, file_refused
 
 
@@ -267,6 +268,24 @@ class UploadsMixin:
                 except (PlaywrightError, browser._Hung):  # a frame that went away meanwhile, or hung
                     continue
             return None
+
+    async def resume_refused(self) -> tuple[str, str] | None:
+        """What a Phenom form says where it didn't take the resume (RESUME_REFUSED_JS), and the file's name where the
+        desk put it in ("": the person's own); None where it says nothing of the kind."""
+        async with self._lock:
+            page = await self.page()
+            for frame in page.frames:
+                with contextlib.suppress(PlaywrightError, browser._Hung):
+                    if got := await browser._bounded(frame.evaluate(RESUME_REFUSED_JS)):
+                        return str(got[0]), str(got[1])
+            return None
+
+    async def forget_upload(self, name: str) -> None:
+        """The page's upload boxes no longer hold the file `name` the desk gave them: the next fill sends it again."""
+        async with self._lock:
+            for frame in (await self.page()).frames:
+                with contextlib.suppress(PlaywrightError, browser._Hung):
+                    await browser._bounded(frame.evaluate(UNKEPT_FORGET_JS, name))
 
     async def delete_unkept_upload(self, name: str) -> str:
         """Press the Delete beside a file the page shows as uploaded but never kept (upload_not_kept), for it to go

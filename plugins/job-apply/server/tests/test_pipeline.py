@@ -13,7 +13,7 @@ from urllib.parse import parse_qsl, quote, urlencode, urlparse
 
 import pytest
 import yaml
-from conftest import FIXTURES, browser_available, fixture_url, run
+from conftest import FIXTURES, browser_available, fixture_url, run, site_keeps
 
 import job_apply.browser as browser_module
 import job_apply.pipeline as pipeline
@@ -1138,6 +1138,7 @@ def test_a_draft_gone_on_with_never_loses_that_its_resume_box_is_only_a_heading(
             else:
                 assert (r.status, r.look_at) == ("ready", [LISTED]), r.log
                 await r.page.close()
+            await site_keeps(srv, {"cv": "1"})  # (the draft the page stored in the tab that's gone)
             if again == "the desk restarted":
                 await applier.stop()
                 applier = Applier(srv)
@@ -15680,6 +15681,20 @@ def test_a_degree_list_with_no_choices_at_all_isnt_one_without_a_choice_for_clas
     said, _, _ = Applier(srv)._entry_gaps(Run(1, "Technician", "Example Litho"), {
         "url": "https://example.wd1.myworkdayjobs.com/x", "fields": [{**prompt, "search": True}]}, [prompt])
     assert "showed no choices" not in said and "no choice for your" not in said, said
+
+
+@pytest.mark.parametrize("kind", ["combobox", "listbox"])
+def test_a_school_the_sites_list_dropped_without_a_word_is_the_lists_not_the_profiles(srv, kind):
+    """Five Guys' Phenom (live, Dec 26): its School Name list has colleges alone, and dropped the high school typed in
+    it with nothing said by the box. The card said "your profile doesn't have this for them: Example High School in
+    Education 1 (School Name). Add it in your profile", which has it."""
+    box = {"id": "a", "label": "School Name*", "section": "Education 1", "required": True, "kind": kind,
+           "options": ["Abilene Christian University", "Academy of Art College"]}
+    said, rest, code = Applier(srv)._entry_gaps(Run(1, "Crew Member", "Example Burgers"),
+                                                {"url": "https://careers.example.com/x", "fields": [box]}, [box])
+    assert "didn't take your profile's answer for: Arizona State University in Education 1 (School Name)" in said, said
+    assert "in a list, the closest choice" in said and "your profile doesn't have" not in said, said
+    assert (rest, code) == ([], "box_refused_answer")
 
 
 def test_a_resume_workday_already_lists_isnt_uploaded_again(srv, monkeypatch, job_apply_home):

@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING, Any
 
 from . import config
 from .autofill import (SIGN_UP_DECLINED, asked_with, classes_only, clean_label, degree_kinds_listed,
-                       degree_not_listed, entry_of, held_job_of, held_jobs_end, is_empty_value, month_missing,
-                       no_choice_for_no_degree, norm, parse_month_year, past_places, profile_entries, site_default,
-                       typed_id, unset_choice)
+                       degree_not_listed, entry_named, entry_of, held_job_of, held_jobs_end, is_empty_value,
+                       month_missing, no_choice_for_no_degree, norm, parse_month_year, past_places, profile_entries,
+                       site_default, typed_id, unset_choice)
 from .browser import final_text
 from .browser_blocks import card_dates, shows_end
 
@@ -108,6 +108,7 @@ class FillingMixin:
             fills = [{"id": fid, "value": run.once[key], **({"secret": True} if typed_id(fields[fid]) else {})}
                      for fid, key in by_id.items()
                      if key in run.once and run.once_page.get(key, here) == here
+                     and not fields[fid].get("signs")  # (an agreement's signature: typed by the person alone)
                      # (never an optional box left empty before, while it still is optional and nothing says it's
                      # wrong: once required, or flagged, it's filled again: the third review of run 147's fixes)
                      and not (pipeline.own_key(fields[fid]) in run.once_left and not fields[fid].get("required")
@@ -716,7 +717,7 @@ class FillingMixin:
             if not q.get("error") and month_missing(boxes.get(q.get("id"), q), prof):
                 what = f"the month of {what}"
                 years_only.add(kind)
-            into = refused if q.get("error") else missing[kind]
+            into = refused if q.get("error") or entry_named(q, prof) else missing[kind]
             if what not in into.setdefault(name, []):
                 into[name].append(what)
 

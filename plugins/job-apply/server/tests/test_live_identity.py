@@ -3,6 +3,7 @@ clearly fake applicant with an inbox of its own, which the nightly "accounts" ch
 or two employers per job system. Its email and passwords come from the environment, and are never
 printed or written anywhere."""
 
+import re
 import importlib.util
 import io
 import json
@@ -198,6 +199,9 @@ def test_the_test_resume_is_one_page_that_says_what_it_is(tmp_path):
     assert pdf.startswith(b"%PDF-1.4") and pdf.rstrip().endswith(b"%%EOF") and count_pages(pdf) == 1
     assert li.RESUME_NOTE.encode("cp1252") in pdf  # (its dash too, in the PDF's own encoding)
     assert b"(Jobdesk Test)" in pdf and b"Equipment Technician, Example Fab" in pdf
+    # (nothing but the email that reads as a web address: Five Guys' form took "live_smoke.py" for the applicant's site)
+    said = b" ".join(re.findall(rb"\((.*?)\) Tj", pdf)).replace(EMAIL.encode(), b"")
+    assert not re.search(rb"\w\.[a-z]{2,}", said), said
     # every object where the cross-reference table says it is
     xref = int(pdf.rsplit(b"startxref\n", 1)[1].split(b"\n")[0])
     offsets = [int(line[:10]) for line in pdf[xref:].split(b"\n")[3:9]]

@@ -19,7 +19,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, AsyncIterator, Callable
+from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable
 from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import httpx
@@ -147,12 +147,15 @@ def _desk_tab_job(tab: Any) -> int | None:
     return None
 
 
-def tool(drives: Callable[[dict[str, Any]], bool] | bool = False, **options: Any) -> Callable[[Any], Any]:
+def tool(drives: Callable[[dict[str, Any]], bool] | bool = False,
+         refuses: Callable[..., Awaitable[dict[str, Any] | None]] | None = None, **options: Any
+         ) -> Callable[[Any], Any]:
     """mcp.tool, with anticipated failures handed to Claude in their own words. The function
     itself is returned as written, so the desk calling it gets the same exceptions as before.
     `drives`: the tool acts in the browser's current tab (for these arguments), which the Job
     Desk uses while it fills an application; Claude's call waits its turn rather than
-    typing or clicking in the desk's tab mid-step."""
+    typing or clicking in the desk's tab mid-step. `refuses`: asked first, of Claude's own calls alone: what to hand
+    back in place of the tool's work, or None to go on (the desk asks for its presses itself)."""
     def message(e: Exception) -> str:
         said = str(e.args[0]) if isinstance(e, KeyError) and e.args else str(e)
         first = said.strip().split("\n", 1)[0].strip() or type(e).__name__
@@ -176,6 +179,8 @@ def tool(drives: Callable[[dict[str, Any]], bool] | bool = False, **options: Any
             async def wrapper(*args: Any, **kwargs: Any) -> Any:
                 check(kwargs)
                 try:
+                    if refuses is not None and (refused := await refuses(*args, **kwargs)) is not None:
+                        return refused
                     return await fn(*args, **kwargs)
                 except _ANTICIPATED as e:
                     raise said(e, fn) from e
@@ -1492,6 +1497,8 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
                            **asked_with(field, ())})
     after = await browser.inspect(include_dropdown_options=False)
     snapshot = await _auto_snapshot("autofill failures", failed) if failed else None
+    theirs = [{"id": f["id"], "label": f.get("label"), "agreement": f["signs"]} for f in after["fields"]
+              if f.get("signs")]
     # (the one answer the desk gives that is neither the profile's nor the person's: said plainly, so it's told to them)
     declined = [{"question": f["label"], "answer": f["value"]} for f in filled if f.get("from") == SIGN_UP_DECLINED]
     return {
@@ -1505,6 +1512,9 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
         "needs_input": plan["needs_input"],
         # (the boxes the plan leaves empty on purpose: a current job's end date)
         **({"skipped": plan["skipped"]} if plan.get("skipped") else {}),
+        **({"theirs_to_sign": theirs, "theirs_to_sign_note": "Each of these boxes would sign, in the person's name, an "
+            "agreement that gives up a right of theirs (what it says is beside it). Never fill one: tell the person, "
+            "who reads it and signs it in the browser window if they're happy to."} if theirs else {}),
         **({"countries_corrected": corrected} if corrected else {}),  # (the page may now draw that country's boxes)
         **({"made": ["references"]} if made else {}),  # (a references page laid out from the profile, just now)
         "already_filled": len(plan["already_filled"]),
@@ -1665,7 +1675,26 @@ async def fill_secret(field_id: str, secret_name: str) -> dict[str, Any]:
     return {"ok": True}
 
 
-@tool(drives=True)
+async def _agrees_by_it(target: str) -> dict[str, Any] | None:
+    """Claude's press of a step's button on a page that says going on from it gives a right up (or holds such an
+    agreement with no box to take it): the person's press, as it is for the desk (Applier._going_on_agrees)."""
+    from .pipeline import _forward, pick_next
+
+    words = browser.action_words(target)
+    data = await browser.read_again()
+    actions = data.get("actions") or []
+    button = next((a for a in actions if a.get("id") == target or final_text(str(a.get("text") or "")) == words), None)
+    if button is None or not (_forward(button) or button is pick_next(actions, in_form=True)):
+        return None
+    said = await browser.unfilled_signature(data) or await browser.agreement_there(data, str(button["text"]))
+    if not said:
+        return None
+    return {"clicked": False, "blocked": f"Going on from this page may agree in the user's name to \u201c{said}\u201d, "
+            f"so its {str(button['text']).strip()!r} is theirs to press. Show them what it says, and let them press it "
+            "in the browser window if they're happy to."}
+
+
+@tool(drives=True, refuses=_agrees_by_it)
 async def click(target: str) -> dict[str, Any]:
     """Click a button/link by its id from inspect_form, or by visible text ("Next",
     "Save and Continue", "Apply", "Easy Apply", "Add"). Refuses final submit buttons —

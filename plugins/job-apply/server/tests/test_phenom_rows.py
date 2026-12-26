@@ -756,6 +756,33 @@ def test_after_a_wrong_press_the_other_add_is_tried_at_once(srv, tmp_path):
     assert [how for how, _ in r.entries_closed.values()].count("wrong") == 1, r.entries_closed
 
 
+SCHOOL_ROW = "<label>School<input></label><label>Degree<input></label>"
+
+
+@pytest.mark.parametrize("head,button", [("Education", "Add Education"), ("Education", "Add"),
+                                         ("Schools", "Add Another School")])
+def test_a_schools_add_is_never_pressed_for_a_job(srv, tmp_path, head, button):
+    """A form with all the jobs it takes has no Add of theirs left: the school's below was pressed for the third."""
+    out, on_page = added(srv, tmp_path, SCHOOL_ROW, head, button, before="<h3>Work Experience</h3>" + LABELLED)
+    assert (out["clicks"], on_page) == (0, [0, 0]), out
+
+
+@pytest.mark.parametrize("head,button", [("Work Experience", "Add Experience"), ("Employment", "Add")])
+def test_a_jobs_add_is_never_pressed_for_a_school(srv, tmp_path, head, button):
+    shown(srv, tmp_path, "<h3>Education</h3>" + SCHOOL_ROW + ADD.format(head=head, row=LABELLED, button=button,
+                                                                        delay=0))
+    out = run(srv.add_entries("education", count=2))
+    assert out["clicks"] == 0 and js(srv, "document.querySelectorAll('#w > div').length") == 0, out
+
+
+@pytest.mark.parametrize("says", ["Remove Education: 1", "Delete school 1"])
+def test_a_wrong_rows_own_numbered_remove_is_known(srv, tmp_path, says):
+    shown(srv, tmp_path, ADD.format(head="Experience and more", button="Add", delay=0,
+                                    row="<label>School<input></label>").replace(">Delete<", f">{says}<"))
+    out = run(srv.add_entries("work", count=2))
+    assert out.get("wrong") and out["removed"], out
+
+
 def test_a_press_that_drew_no_row_is_not_said_to_have_added_one(srv, tmp_path):
     review(tmp_path)
     r, _ = drive(srv, tmp_path, "<h3>Work Experience</h3><form>" + box("fn", "First Name*")

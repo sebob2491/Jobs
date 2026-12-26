@@ -185,6 +185,37 @@ def test_schools_that_cant_be_told_apart_are_asked_never_given_the_main_one(srv,
     assert {q["whose"] for q in plan["needs_input"]} >= {"Education", "Education, B"}, plan["needs_input"]
 
 
+def flat(*each, last="") -> str:
+    """Two schools one after another with nothing round each, the first the profile's that has no degree."""
+    return "<h3>Education</h3>" + "".join(
+        box(f"{n}{k}", label, school if label.startswith("School") else "") for n, school in
+        (("a", "Mesa High School"), ("b", "Arizona State University")) for k, label in enumerate(each)) + last
+
+
+@pytest.mark.parametrize("each", [
+    ("School*", "City", "State", "Degree*"), ("School*", "Location", "Degree*", "Did you graduate?", "Graduation Year"),
+    ("School*", "City", "Months attended?", "Degree*", "GPA"), ("Degree*", "School*", "City")])
+@drawn
+def test_flat_schools_never_take_another_ones_degree(srv, tmp_path, each):
+    found = read_rows(srv, tmp_path, flat(*each) + "<h3>Availability</h3>" + box("av", "Start Date*"))
+    assert {("Degree*", 1), ("School*", 1)} <= found["other_row"], found
+    assert not any(label == "Start Date*" for label, _ in found["other_row"])
+    plan = autofill.plan_autofill(run(srv.inspect_form())["fields"], SCHOOLS)
+    assert not {t["label"] for t in plan["to_fill"]} & {"Degree*", "GPA", "Graduation Year"}, plan["to_fill"]
+    whose = {q["whose"] for q in plan["needs_input"] if q["label"] == "Degree*"}
+    assert whose == {"Mesa High School (education)", "Arizona State University (education)"}, whose
+
+
+@pytest.mark.parametrize("school,degree", [("Name of Institution*", "Degree Earned*"), ("School Attended*", "Degree*"),
+                                           ("College/University*", "Degree Received*")])
+@drawn
+def test_schools_are_rows_by_the_other_ways_to_ask_for_one(srv, tmp_path, school, degree):
+    assert {n for _, n in read_rows(srv, tmp_path, schools(each=(school, degree)))["row"]} == {1, 2}
+    plan = autofill.plan_autofill(run(srv.inspect_form())["fields"], SCHOOLS)
+    assert [t["value"] for t in plan["to_fill"]] == ["Arizona State University", "BS Electrical Engineering",
+                                                     "Mesa High School", "High School Diploma"], plan
+
+
 @drawn
 def test_schools_the_page_numbers_are_told_by_their_number(srv, tmp_path):
     body = "".join(f"<h3>Education {n}</h3>" + box(f"s{n}", "School*") + box(f"d{n}", "Degree*") for n in (1, 2))
@@ -270,6 +301,32 @@ def test_a_jobs_rows_are_still_filled_with_references_under_them(srv, tmp_path):
     assert run(r.page.evaluate("['c0', 't0', 'c1', 't1'].map((i) => document.getElementById(i).value)")) == [
         "Intel", "Equipment Technician", "Example Fab Services", "Maintenance Technician"], r.log
     assert {where for where, _ in cards[0]} == {"References", "References, B"}, cards
+
+
+PERSON = ("Supervisor Name", "Job Title", "Company", "Email", "Phone")
+
+
+@pytest.mark.parametrize("head,labels", [
+    ("Supervisors", PERSON), ("Previous supervisors", PERSON[:3]), ("Colleagues", ("Manager Name", *PERSON[1:])),
+    ("Business contacts", ("Recommender", *PERSON[1:])), ("Who can speak for you", ("Full Name", *PERSON[1:]))])
+@drawn
+def test_a_list_of_people_takes_no_job_name_or_email_of_the_persons(srv, tmp_path, head, labels):
+    """Beside one job's row and its Add, the first supervisor was given the person's second job."""
+    html = jobs_html(("", "", {"Start Date*": ""})).replace("</form>", others(head, labels).replace(
+        "required", "") + "</form>").replace("Add another", "Add Experience")
+    review(tmp_path)
+    r, sent, _ = walked(srv, page(tmp_path, html))
+    assert (sent.get("c0"), sent.get("t0")) == ("Intel", "Equipment Technician"), (sent, r.log)
+    assert not {k: v for k, v in sent.items() if k.startswith("x")}, sent
+
+
+@pytest.mark.parametrize("more", ["Supervisor Name", "Supervisor Phone", "Phone"])
+@drawn
+def test_a_job_that_asks_for_its_supervisor_is_still_the_persons(srv, tmp_path, more):
+    asked = {"Start Date*": "", "Supervisor Name": "", more: ""}
+    r, _, _ = walked(srv, page(tmp_path, jobs_html(("", "", asked), ("", "", asked)).replace(
+        "<h3>Work Experience</h3>", "<h3>Store Manager and Work Experience</h3>")))
+    assert run(r.page.evaluate("[c0.value, c1.value]")) == ["Intel", "Example Fab Services"], r.log
 
 
 @drawn
@@ -427,6 +484,57 @@ def test_a_question_about_something_said_is_read_with_the_words_over_it(label):
     for above in (MARKETING, ARBITRATION):
         f = {"id": "a", "kind": "checkbox_group", "label": label, "options": ["Yes", "No"], "above": above}
         assert review_check.agrees_to(f, "Yes") and review_check._agreed_to({**f, "value": ["Yes"]}), above
+
+
+DISPUTES = "Any dispute between you and the company goes to final and binding arbitration, not to a court."
+RELEASE = "I release the company from all liability for anything said in such a check."
+
+
+@pytest.mark.parametrize("label", [
+    "Are you willing to do so?", "Do you authorize the company to do so?", "Would you be willing to do so?",
+    "Are you okay with being reached by phone?", "Would you be open to being added to the list?",
+    "Do you give your approval?", "Do you grant Example Stores the right to do so?", "Do you elect to be included?",
+    "Will you take part in the (Dispute Resolution) Program?", "Are you willing to resolve disputes as described?",
+    "Would you be happy to be kept in the loop?", "Do you authorize Example Stores to reach out?",
+    "Are you ready to go ahead?", "Would you be open to hearing from recruiters?",
+    "Would you be open to hearing from recruiters about weekend jobs?"])
+def test_only_a_question_of_the_work_is_read_without_the_words_over_it(label):
+    for above in (MARKETING, ARBITRATION, DISPUTES, TEXTS):
+        f = {"id": "a", "kind": "checkbox_group", "label": label, "options": ["Yes", "No"], "above": above}
+        assert review_check.agrees_to(f, "Yes") and review_check._agreed_to({**f, "value": ["Yes"]}), above
+
+
+@pytest.mark.parametrize("label", [
+    "Are you willing to submit to a drug test?", "Are you willing to submit to a background check?",
+    "Are you willing to work on call?", "Are you able to read and write English?",
+    "Are you available to work the following shifts?", "If hired, can you provide proof of eligibility to work?",
+    "Can you, upon hire, provide proof of your identity?", "Are you interested in full time or part time work?",
+    "Can you lift 50 lbs. repeatedly?", "Have you ever worked for us before?", "Do you have call center experience?",
+    "Do you have experience with signage?", "Are you able to work in hot conditions?", "Are you 16 or older?",
+    "Are you willing to relocate for this position?", "Do you have a high school diploma or GED?"])
+def test_an_ordinary_question_of_the_work_is_no_answer_to_a_note_about_texts(label):
+    f = {"id": "a", "kind": "checkbox_group", "label": label, "options": ["Yes", "No"]}
+    for above in (TEXTS, "Follow us, join our talent community, or get job alerts."):
+        assert not review_check.agrees_to({**f, "above": above}, "Yes"), above
+        assert not review_check._agreed_to({**f, "above": above, "value": ["Yes"]}), above
+    # (but what says that a tick agrees is what it says, whatever the question)
+    assert review_check._agreed_to({**f, "above": ARBITRATION, "value": ["Yes"]})
+    if "test" in label or "check" in label:  # (nor is a check's own release read past)
+        assert review_check.agrees_to({**f, "above": RELEASE}, "Yes")
+
+
+@pytest.mark.parametrize("phenoms", [True, False])
+@drawn
+def test_a_yes_that_agrees_to_the_clause_over_it_is_never_given_from_memory(srv, tmp_path, phenoms):
+    """From a kept Yes to the same words elsewhere, "Are you willing to do so?" under an arbitration clause was
+    answered and sent."""
+    config.save_answer("Are you willing to do so?*", "Yes", "Desert Clinic")
+    asked = (f"<p>{DISPUTES}</p><fieldset><legend>Are you willing to do so?*</legend>"
+             + "".join(f"<label><input type=checkbox name=q> {t}</label>" for t in ("Yes", "No")) + "</fieldset>")
+    review(tmp_path)
+    body = "<h1>Application</h1><form>" + box("fn", "First Name*", "", "required") + asked + SAID + "</form>"
+    r, _, cards = walked(srv, page(tmp_path, body, phenoms=phenoms), submit=True)
+    assert r.need == "questions" and [label for _, label in cards[0]] == ["Are you willing to do so?*"], (cards, r.log)
 
 
 @drawn

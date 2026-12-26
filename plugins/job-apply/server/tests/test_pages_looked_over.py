@@ -2,18 +2,16 @@
 before it sends it by itself. On steps.html: every step drawn at one address."""
 
 import asyncio
-import contextlib
 import functools
 import json
 
 import pytest
-from playwright.async_api import Error as PlaywrightError
 
 from job_apply import browser as browser_module
 from job_apply import config, never_reached, pipeline
 from job_apply.pipeline import Applier
 
-from conftest import fixture_url
+from conftest import fixture_url, site_keeps, stored
 from test_pipeline import listening, run, state, until
 
 pytestmark = pytest.mark.usefixtures("quick")
@@ -31,13 +29,6 @@ async def answers(applier, r):
     for q in r.questions:
         r.once[pipeline.question_key(q["label"])] = "3" if "years" in q["label"].lower() else "The north one"
     applier.resume(r.job_id)
-
-
-async def storage_reached(tab, r):
-    """What the application's tab stored once it was sent reaches this other tab a moment later."""
-    if r.status == "submitted":
-        with contextlib.suppress(PlaywrightError):
-            await tab.wait_for_function("localStorage.getItem('sent') !== null", timeout=5000)
 
 
 def goes_through(srv, plan, then=(), description=""):
@@ -63,8 +54,7 @@ def goes_through(srv, plan, then=(), description=""):
                 assert r.status == "needs_you", (r.status, r.reason, r.look_at)
                 await act(applier, r)
                 await stopped(r)
-            await storage_reached(tab, r)
-            return r, json.loads(await tab.evaluate("localStorage.getItem('sent')") or "null")
+            return r, json.loads((await stored(r)).get("sent") or "null")
         finally:
             await applier.stop()
     return run(go())
@@ -116,6 +106,7 @@ def test_whats_on_a_page_of_it_holds_it(srv, plan, then, said):
 
 async def reopens(applier, r):
     """The tab lost at a stop, and the answer given on the card: the desk opens the application again."""
+    await site_keeps(applier.srv, await stored(r))
     await r.page.close()
     await answers(applier, r)
 
@@ -225,9 +216,8 @@ async def waits_for_theirs(srv, out, over):
                 break
             assert r.status == "ready" and "is open over the page" in " ".join(r.look_at), (r.reason, r.look_at)
             out["pressed"] = applier.submit_now(r.job_id)
-        await storage_reached(tab, r)
-        for key in ("sent", "agreed"):
-            out[key] = await tab.evaluate(f"localStorage.getItem('{key}')")
+        did = await stored(r)
+        out.update(sent=did.get("sent"), agreed=did.get("agreed"))
         return r
     finally:
         await applier.stop()

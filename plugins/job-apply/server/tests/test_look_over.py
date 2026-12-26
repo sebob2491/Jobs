@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from job_apply import config, pipeline
 from job_apply.pipeline import Applier
 
-from conftest import fixture_url
+from conftest import fixture_url, site_keeps, stored
 from test_pipeline import kept_resume_run, listening, run, state, until
 
 pytestmark = pytest.mark.usefixtures("quick")
@@ -475,7 +475,7 @@ def test_an_application_opened_again_at_a_later_step_keeps_what_was_seen_before(
         applier.auto_submit = False  # (so it waits on its review page)
         await until(lambda: r.status not in ("queued", "running"), about=state(r))
         assert (r.status, bool(r.look_at)) == ("ready", held), (r.look_at, r.log)
-        await r.page.evaluate("at => localStorage.setItem('at', at)", at)
+        await site_keeps(srv, {**await stored(r), "at": at})
         await r.page.close()
         applier.auto_submit = True
         applier.resume(r.job_id)

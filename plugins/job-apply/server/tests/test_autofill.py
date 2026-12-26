@@ -7910,6 +7910,50 @@ def test_the_persons_own_sections_still_take_their_details(section):
     assert ans is not None and ans.value == "Alex"
 
 
+def _asked(label, **said):
+    ans = resolve_field({"kind": "radio_group", "label": label, "options": ["Yes", "No"], "required": True},
+                        Profile({"work_authorization": said}))
+    return ans and ans.value
+
+
+@pytest.mark.parametrize("label,want", [
+    ("Are you at least 16 years of age?", "Yes"), ("Are you 16 years of age or older?*", "Yes"),
+    ("For Applicants in the U.S., are you sixteen (16) years old or older?*", "Yes"),
+    ("Are you 16 years or older? (Applicants under age 16 are not eligible for hire) *", "Yes"),
+    ("Are you 14 or older?", "Yes"), ("Are you over the age of 17?", "Yes"), ("Are you under 16?", "No"),
+    ("Are you 16 or 17 years old?", None), ("Are you at least 16 but under 18?", None),
+    ("Are you at least 16 years old and do you have a work permit?", None),
+    ("I am 16 years or older, and I have read the Recruitment Privacy Notice.", None),
+    ("Do you have 16 or more years of experience?", None), ("Is your child 16 or older?", None),
+    ("Are you 21 or older?", None)])
+def test_one_who_is_18_is_also_16(label, want):
+    assert _asked(label, over_18=True) == want
+    assert _asked(label, over_18=False) is None and _asked(label) is None  # (17, or 15: theirs to say)
+
+
+@pytest.mark.parametrize("label", [
+    "Are you a U.S. citizen or authorized to work in the United States?*",
+    "Are you a US Citizen or legally authorized to work in the United States?",
+    "Are you a citizen of the United States or do you have authorization to work in the United States?",
+    "Are you a U.S. citizen, permanent resident or otherwise authorized to work in the U.S.?"])
+def test_a_citizen_or_one_authorized_to_work_says_yes(label):
+    assert _asked(label, us_citizen=True) == _asked(label, citizenship="United States") == "Yes"
+    assert _asked(label, us_citizen=False, authorized_to_work=True) == "Yes"
+    assert _asked(label, authorized_to_work=False) == "No"
+    assert _asked(label) is None and _asked(label, us_citizen=False) is None  # (another may be authorized too)
+    assert _asked(label, us_citizen=True, authorized_to_work=False) is None
+
+
+@pytest.mark.parametrize("label", [
+    "Are you a U.S. citizen or authorized to work in the U.S. without sponsorship?",
+    "Are you a U.S. citizen and authorized to work in the U.S.?",
+    "Are you a U.S. citizen or authorized to work in Canada?",
+    "Are you a U.S. citizen or authorized to work in the United States? (If you are on a visa, select No)",
+    "Are you a U.S. citizen or authorized to work in the United States, and do you hold a clearance?"])
+def test_a_citizen_question_that_asks_more_is_the_persons(label):
+    assert _asked(label, us_citizen=False, authorized_to_work=True) is None
+
+
 @pytest.mark.parametrize("over_18", [True, False])
 @pytest.mark.parametrize("label", ["Are you at least 18 but not yet 21?", "Are you between 18 years and 20 years old?",
                                    "Are you at least 18 years of age and under 21?"])

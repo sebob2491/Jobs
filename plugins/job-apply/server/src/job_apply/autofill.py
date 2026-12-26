@@ -851,7 +851,8 @@ _NAMES_RESIDENTS = re.compile(r"permanent\s+residen|green\s+card|\bus\s+person\b
 # ...after another question, or a short phrase before a colon or a dash: never answered as one (_OWN_HEADING's are)
 _ANOTHER_HEAD = re.compile(r"\?\s*$|^[^?:]{1,60}(?::|\s[-\u2013\u2014])\s*$")
 # Which rules read each question (_citizen_question)
-_ASKED_BY = {"us_citizen": {"us_citizen", "citizenship"}, "us_person": {"us_person"}}
+_ASKED_BY = {"us_citizen": {"us_citizen", "citizenship", "citizen_or_authorized"},
+             "us_person": {"us_person", "citizen_or_authorized"}}
 
 
 def _citizen_question(raw_label: str) -> str:
@@ -2772,6 +2773,46 @@ def _age(invert: bool) -> Getter:
 _UNDER_18, _OVER_18 = _age(True), _age(False)
 
 
+def _surely_over_18(answer: str) -> Getter:
+    """An age under 18 asked about ("Are you 16 or older?"): `answer` for one the profile says is 18 or older. One who
+    isn't may be 16 or 17, or not: theirs."""
+    return lambda prof, job: answer if prof.get("work_authorization.over_18") is True else None
+
+
+# "Are you at least 16 years of age?", "For Applicants in the U.S., are you sixteen (16) years old or older?" (Dutch
+# Bros', Michaels', Texas Roadhouse's, Kroger's), and nothing more: never a range, a consent beside it, a work permit
+# asked too, or 16 of anything else
+_YOUNGER_AGE = r"(?:(?:14|15|16|17|fourteen|fifteen|sixteen|seventeen)(?: (?:14|15|16|17))?)"
+# (Texas Roadhouse's note after it, which says no more: "(Applicants under age 16 are not eligible for hire)")
+_TOO_YOUNG = (rf"(?: (?:applicants|candidates|employees|anyone) (?:under|younger than|below)(?: the)?(?: age(?: of)?)? "
+              rf"{_YOUNGER_AGE}(?: years?(?: of age| old)?)? (?:are not eligible|is not eligible|cannot be hired|will "
+              r"not be (?:hired|considered))(?: for (?:hire|employment))?)?$")
+_AGE_OPENING = r"^(?:for applicants in the (?:u s|us|united states) )?are you (?:currently |now )?"
+_OLDER_THAN_THAT = (rf"{_AGE_OPENING}(?:(?:at least|over(?: the age of)?) {_YOUNGER_AGE}(?: years?(?: of age| old)?)?"
+                    rf"(?: (?:or|and) (?:older|over|above))?|{_YOUNGER_AGE}(?: years?(?: of age| old)?)?"
+                    rf" (?:or|and) (?:older|over|above)){_TOO_YOUNG}")
+_YOUNGER_THAN_THAT = (rf"{_AGE_OPENING}(?:under|younger than|less than|below)(?: the age of)? {_YOUNGER_AGE}"
+                      r"(?: years?(?: of age| old)?)?$")
+
+
+def _citizen_or_authorized(prof: Profile, job: dict) -> Any:
+    """"Are you a U.S. citizen or authorized to work in the United States?" (Five Below's, live Dec 26): Yes for either,
+    No only where the profile says the person isn't authorized (nor, then, a citizen)."""
+    citizen, allowed = _us_citizen(prof, job), prof.get("work_authorization.authorized_to_work")
+    if citizen == "Yes" and allowed is False:
+        return None  # (the profile says two things)
+    return "Yes" if citizen == "Yes" or allowed is True else "No" if allowed is False else None
+
+
+_THE_US = r"(?:u s|us|usa|united states)(?: of america)?"
+_CITIZEN_OR_AUTHORIZED = (
+    rf"^are you (?:currently |either )?a (?:{_THE_US} citizen|citizen of the {_THE_US})(?: or national)?"
+    r"(?: (?:or )?(?:an? )?(?:lawful |legal )?permanent resident)? or (?:are you )?(?:(?:an? )?(?:alien|person|"
+    r"individual|noncitizen|non citizen) )?(?:(?:otherwise|legally|lawfully|currently) )*(?:(?:authori[sz]ed|eligible|"
+    r"permitted) to (?:legally |lawfully )?work|(?:do you )?have (?:the )?(?:legal )?(?:authori[sz]ation|right) to "
+    rf"work)(?: legally| lawfully)?(?: in the {_THE_US})?$")
+
+
 # The date a form is signed on: "Date" alone is that on a signed form (Workday's disability
 # self-identification, CC-305); "Signature Date" is not a signature
 _SIGNED_DATE = re.compile(r"^date$|today s date|date signed|signature date|date of signature")
@@ -3537,6 +3578,8 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # the same facts asked the other way round come first
     # (years of age: never 18 months, hours, credits or years of experience, the review of Oct 15; nor "if under 18,
     # give your date of birth" after the age question, which asks the other way)
+    ("over_younger", _OLDER_THAN_THAT, _surely_over_18("Yes"), None, _YES_NO_KINDS),
+    ("under_younger", _YOUNGER_THAN_THAT, _surely_over_18("No"), None, _YES_NO_KINDS),
     ("under_18", r"(?<!\bif )(under|less than|below|younger than) (the age of )?(18|eighteen)\b(?! ?(months?|hours?|"
                  r"days?|weeks?|credits?|units?|yrs?|years? (of )?(experience|work|service)))", _UNDER_18, None, None),
     ("over_18", r"(18|eighteen) years(?! (of )?(experience|work|service))|at least (18|eighteen)\b(?! ?(months?|hours?|"
@@ -3589,6 +3632,7 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     ("auth_status", r"^(what is )?(your )?(current )?(u s |us )?(work|employment) (authori[sz]ation|eligibility) status"
                     r"( in the (u s|us|united states))?$",
      lambda p, j: "U.S. Citizen" if p.get("work_authorization.us_citizen") is True else None, 80, {"text", "textarea"}),
+    ("citizen_or_authorized", _CITIZEN_OR_AUTHORIZED, _citizen_or_authorized, None, _YES_NO_KINDS),
     ("authorized", _AUTHORIZED, _authorized, None, None),
     # Only questions that ask whether you are a U.S. person: export-control wording
     # also comes with other questions, e.g. Micron's "are you a citizen of Cuba, Iran ...?"
@@ -4742,6 +4786,16 @@ def entry_of(field: dict, prof: Profile) -> tuple[str, str] | None:
     return str(entries[n - 1].get("school") or "").strip() or str(field.get("section")), "education"
 
 
+def entry_named(field: dict, prof: Profile) -> bool:
+    """Does a list or search box in a job's or school's block ask for its employer or school, which the profile gives?
+    Left empty, it's the site's list that doesn't have it (Five Guys' list of schools has colleges alone, and dropped
+    the high school typed in it, live, Dec 26), never something the profile lacks."""
+    slot = _entry_slot(field, prof) if field.get("kind") in ("combobox", "listbox", "select") else None
+    if slot is None or slot[3] not in ("school", "company") or not 0 < slot[1] <= len(slot[2]):
+        return False
+    return not is_empty_value(slot[2][slot[1] - 1].get(slot[3]))
+
+
 def month_missing(field: dict, prof: Profile) -> bool:
     """Is this a date box of a job's or school's block that takes no date without its month (a browser's own date or
     month box), where the profile gives only the year?"""
@@ -4878,7 +4932,7 @@ _OTHER_COUNTRIES = re.compile(
     r"switzerland|austria|sweden|denmark|norway|finland|poland|czech|israel|india|china|japan|korea|taiwan|singapore|"
     r"malaysia|philippines|vietnam|thailand|australia|new zealand|brazil|costa rica|european union|eu)\b")
 _WORK_RULES = {"no_sponsorship", "sponsorship", "authorized", "work_proof", "us_person", "us_citizen", "citizenship",
-               "visa_holder", "citizenship_proof"}
+               "visa_holder", "citizenship_proof", "citizen_or_authorized"}
 _OTHER_THAN = re.compile(r"\b(other than|another country|any (other )?country|foreign)\b")
 # Documents other than a resume that a lone file box may ask for
 # a file list's boxes (Taleo's): the file chosen for this application, and the one that's the resume
@@ -5651,6 +5705,8 @@ def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, r
                 return True, None  # another country's question: the profile's facts are the United States'
             if asked_as and name not in _ASKED_BY[asked_as]:
                 continue  # the U.S. citizen's or person's question: only its own rules read it, whatever's around it
+            if name == "citizen_or_authorized" and norm(raw_label) != norm(asked):
+                return True, None  # (a note read out of it may change what a Yes says: "If on a visa, select No")
             if name == "us_person" and (asked_as != "us_person" or _asks_more_than_citizenship(asked, persons=True)):
                 continue  # more than the U.S. person's question asked, or a wording the check doesn't know: theirs
             if name == "us_person" and not _NAMES_RESIDENTS.search(_undotted(_from_the_question(asked))):
@@ -7062,7 +7118,8 @@ def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, ov
     for f in fields:
         # a read-only text box can't be typed in, but a read-only dropdown is a pick-only
         # menu (Infineon's "Preferred location"): it still takes a choice
-        if f.get("disabled") or f.get("readonly") and f.get("kind") not in _CHOICE_KINDS:
+        # (nor one that would sign an agreement that gives up a right: the person's, review_check.signs_away)
+        if f.get("disabled") or f.get("signs") or f.get("readonly") and f.get("kind") not in _CHOICE_KINDS:
             continue
         if f.get("echo") and _person_answered(f, answered):
             already.append(f["id"])

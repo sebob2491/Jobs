@@ -115,6 +115,110 @@ PHENOM_JS = r"""
   const PHENOM = !!window.phApp || !!document.querySelector('[data-ph-id], [data-ph-at-id]');
 """
 
+# What a Phenom form says where it didn't take the file put in its resume box: the red words it draws in the resume's own
+# part in place of the file's name ("Unable to upload the file. Please choose another one.": the Venetian's, live, Dec
+# 26; its script draws them there only while it holds no file), whatever the box itself still holds. "" for none
+NOT_TAKEN_JS = r"""
+  const notTaken = (box) => {
+    const part = PHENOM && box.closest('.resume-section');
+    const said = !part ? [] : [...part.querySelectorAll('.text-danger')].filter((x) => x.getClientRects().length > 0)
+      .map((x) => (x.innerText || '').replace(/\s+/g, ' ').trim()).filter(Boolean);
+    return said.length ? said[0].slice(0, 200) : '';
+  };
+"""
+
+# The button at the foot of a step of Phenom's newer form ("phff": Michaels), whose last step's says "Continue" as every
+# step's does, and sends the application (the page's handleSubmit posts isLastStep true: read Dec 26). Whether the step
+# on show is the last is read from what the page itself goes by: the form it keeps in sessionStorage, as text or as
+# LZString.compress packs it: `stepConfigKeys` (the steps' order) and each box's step (`uiSchema[box].nav`), beside the
+# step its own component says it shows. phffSends(button): "" where another step is sure to follow (or it's no such
+# button), "last", or "unknown" where it can't be told: held as the Submit, never pressed as a step.
+PHFF_JS = r"""
+  const phffUnpack = (s) => {
+    let at = 0, left = 0, v = 0, wide = 3, room = 4;
+    const bits = (n) => {
+      let r = 0;
+      for (let i = 0; i < n; i++) {
+        if (!left) { v = s.charCodeAt(at++); left = 16; }
+        r |= ((v >> --left) & 1) << i;
+      }
+      return r;
+    };
+    const wider = () => { if (!room) { room = 2 ** wide; wide++; } };
+    const first = bits(2);
+    if (first > 1) return '';
+    let w = String.fromCharCode(bits(first ? 16 : 8));
+    const seen = ['', '', '', w], out = [w];
+    while (at <= s.length) {
+      let c = bits(wide);
+      if (c === 2) return out.join('');
+      if (c < 2) { seen.push(String.fromCharCode(bits(c ? 16 : 8))); c = seen.length - 1; room--; wider(); }
+      if (c > seen.length) return '';
+      const e = c < seen.length ? seen[c] : w + w[0];
+      out.push(e); seen.push(w + e[0]); room--; wider();
+      w = e;
+    }
+    return '';
+  };
+  const phffForm = () => {
+    // (of several jobs' forms opened in this tab, the one of the job the page is for: its number ends the entry's name)
+    const app = window.phApp || {}, said = app.ddo && app.ddo.response && app.ddo.response.response;
+    const job = String(said && said.jobData && said.jobData.jobSeqNo || app.jobSeqNo
+      || new URLSearchParams(location.search).get('jobSeqNo') || '');
+    let names = Object.keys(sessionStorage).filter((k) => k.startsWith('schema_'));
+    if (job) names = names.filter((k) => k.endsWith('_' + job));
+    if (names.length !== 1) return null;
+    const kept = sessionStorage.getItem(names[0]) || '';
+    if (!globalThis.__jaPhff || globalThis.__jaPhff.kept !== kept) {
+      let form = null;
+      try { form = JSON.parse(/^\s*\{/.test(kept) ? kept : phffUnpack(kept)); } catch (e) { /* not read */ }
+      globalThis.__jaPhff = { kept, form };
+    }
+    return globalThis.__jaPhff.form;
+  };
+  const phffStep = () => {
+    const form = phffForm(), kept = form && form.schema;
+    if (!kept || !kept.uiSchema || !Array.isArray(form.stepConfigKeys)) return 'unknown';
+    const low = (x) => String(x || '').trim().toLowerCase();
+    const off = (k) => !!(kept.stepConfig && kept.stepConfig[k] && kept.stepConfig[k].inActive === true);
+    const steps = form.stepConfigKeys.filter((k) => !off(k)).map(low);
+    const names = Object.keys(kept.uiSchema).filter((k) => kept.uiSchema[k] && kept.uiSchema[k].nav)
+      .sort((a, b) => b.length - a.length);
+    const boxes = new Set(), given = new Set();
+    for (const el of document.querySelectorAll('[id^="phff-field-"]')) {
+      const id = el.id.slice('phff-field-'.length);
+      // (a job's or school's row has names of its own, which may be another step's box's too: "title-0")
+      if (!el.getClientRects().length || /-\d+(?:[-_]|$)/.test(id)) continue;
+      const name = names.find((k) => id === k || id.startsWith(k) && /[-_]/.test(id[k.length]))
+        || names.find((k) => id.endsWith('-' + k));
+      if (name) boxes.add(low(kept.uiSchema[name].nav));
+    }
+    // (and the step its own component was given: the word that counts, where the boxes don't say another)
+    let looked = 0;
+    const walk = (v) => {
+      if (!v || typeof v !== 'object' || looked++ > 20000) return;
+      const data = v.component && v.component.props && v.component.props.formFieldData;
+      if (data && typeof data.stepName === 'string' && data.stepName) given.add(low(data.stepName));
+      if (v.component) walk(v.component.subTree);
+      if (Array.isArray(v.children)) v.children.forEach(walk);
+    };
+    for (const el of document.querySelectorAll('section[data-widget*="apply-flow"], section[data-widget*="apply-flow"] [data-widget]')) {
+      if (el.getClientRects().length) walk(el._vnode);
+    }
+    const here = given.size ? given : boxes;
+    if (here.size !== 1 || given.size && boxes.size && !boxes.has([...given][0])) return 'unknown';
+    const at = steps.indexOf([...here][0]);
+    return at < 0 ? 'unknown' : at === steps.length - 1 ? 'last' : '';
+  };
+  const phffSends = (el) => {
+    if (!PHENOM || !el.matches('#phff-next-button, .phff-sticky-bottom .phff-btn, .phff-bottom-navigation-buttons .phff-btn'))
+      return '';
+    const says = (el.innerText || el.getAttribute('aria-label') || '').trim();
+    if (/^(?:back|previous|cancel|close|exit|save (?:(?:and|&) (?:exit|close|finish later)|for later|draft|progress))\b/i.test(says)) return '';
+    try { return phffStep(); } catch (e) { return 'unknown'; }
+  };
+"""
+
 # A job's or school's row known by the box only one of each row has (ENTRIES_JS, add_entries, and the form reader's rows):
 # Phenom's rows have no numbered heading, and their remove buttons read "-" or "Delete" (Michaels, Five Below and the
 # Venetian, live Dec 23: none or half counted, and a row added on every pass). Whole labels alone, star and colon dropped
@@ -127,7 +231,9 @@ ROW_WORDS_JS = r"""
   const ROW_LISTED_TITLE = (t) => ROW_TITLE.test(t) && /\b(?:job|position)\b/i.test(t);
   // a box that asks who a reference, a contact or a relative is: its row is that person's, never a job's
   const ROW_A_PERSONS = /^(?:contact|reference|relative)(?:['\u2019]?s)?(?: (?:full )?name)?$|\b(?:reference|relative)\b.*\bname\b|\brelationship\b/i;
-  const ROW_SCHOOL = /^(?:school|school name|university|college|institution|institution name|name of school|school or university)$/i;
+  const ROW_SCHOOL = /^(?:(?:name of(?: the)?|educational) )*(?:school|university|college|institution)(?:(?: ?\/ ?| or )(?:school|university|college|institution))*(?: name| attended)*$/i;
+  // a heading of a list of people, by its whole words ("Previous supervisors"): never the title of a job ("Store Manager")
+  const ROW_PEOPLE = /^(?:(?:your|my|previous|former|past|current|direct|business|professional|work|personal|other) )*(?:supervisors|managers|colleagues|co-?workers|contacts|recommend(?:ations|ers)|people)(?: (?:who|we|you)\b.*)?(?: \d+)?$/i;
   const ROW_NOT = /\b(?:references?|referee|relatives?|gaps?|unemploy\w*|volunteer\w*|military|emergency)\b/i;
   const rowBare = (t) => (t || '').replace(/\s+/g, ' ').replace(/\(required\)/ig, ' ')
     .replace(/^[\s*:]+|[\s*:]+$/g, '').replace(/\s+/g, ' ').trim();
@@ -204,10 +310,68 @@ BOX_NAME_JS = r"""
   };
 """
 
+# What step of an application a page is on, as a person would tell it (stepOf): its address (its path, and a route in its
+# fragment), its headings, its boxes with whether each holds something, and its words, by their letters alone. And
+# whether another step is there now (anotherStep: `was` and `now`, two of those): another address or heading, a box or a
+# question it hadn't, every box gone or most of them emptied, more than a few words more, or most of its words gone. A
+# box taken away, a spinner, a tooltip, a count or a line the page says beside itself (role="status") is the same step.
+# Put into EXTRACT_JS and _AS_IT_WAS_JS
+STEP_JS = r"""
+  const stepOf = () => {
+    const letters = (s) => String(s || '').toLowerCase().replace(/[^\p{L}]+/gu, ' ').trim();
+    const ASIDE = 'script, style, noscript, template, select, option, textarea, button, [role="button"], [role="tooltip"], '
+      + '[role="status"], [role="alert"], [role="listbox"], [role="menu"], [role="progressbar"], [aria-live]:not([aria-live="off"])';
+    const heads = new Set(), boxes = {}, lines = new Set(), seen = new Map();
+    const shown = (el) => {
+      if (!seen.has(el)) seen.set(el, !el.checkVisibility || el.checkVisibility({ visibilityProperty: true }));
+      return seen.get(el);
+    };
+    const read = (root) => {
+      for (const el of root.querySelectorAll('h1, h2, h3, h4, legend, [role="heading"]')) {
+        const said = letters(el.innerText);
+        if (said && shown(el) && !el.closest(ASIDE)) heads.add(said);
+      }
+      for (const el of root.querySelectorAll('input, select, textarea, [role="combobox"], [role="textbox"], [contenteditable="true"]')) {
+        if (/^(?:hidden|submit|button|image|reset|search)$/i.test(el.type || '') || el.closest('[role="listbox"], [role="menu"], [role="search"]')) continue;
+        const label = (el.labels && el.labels[0]) || el.closest('label');
+        if (!shown(el) && !(label && shown(label))) continue;
+        const by = (el.getAttribute('aria-labelledby') || '').split(/\s+/).map((i) => i && el.getRootNode().getElementById
+          && el.getRootNode().getElementById(i)).filter(Boolean).map((n) => n.textContent).join(' ');
+        const own = label ? [...label.childNodes].filter((n) => !(n.matches && n.matches('select, textarea, input'))).map((n) => n.textContent).join(' ') : '';
+        const named = (el.type || el.tagName).toLowerCase() + ' '
+          + letters(own || by || el.getAttribute('aria-label') || el.placeholder || el.name).slice(0, 200);
+        const ticks = /^(?:checkbox|radio)$/i.test(el.type || '');
+        boxes[named] = !!boxes[named] || (el.type === 'file' ? false : ticks ? el.checked : !!String(el.value || '').trim());
+      }
+      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let n = walk.nextNode(); n && lines.size < 4000; n = walk.nextNode()) {
+        const said = letters(n.data);
+        if (said && n.parentElement && shown(n.parentElement) && !n.parentElement.closest(ASIDE)) lines.add(said + (/\?\s*\*?\s*$/.test(n.data) ? ' ?' : ''));
+      }
+      for (const el of root.querySelectorAll('*')) if (el.shadowRoot) read(el.shadowRoot);
+    };
+    if (document.body) read(document);
+    return { at: location.pathname.replace(/\/+$/, '') + (/^#!?\//.test(location.hash) ? location.hash.split('?')[0] : ''),
+      heads: [...heads], boxes, lines: [...lines] };
+  };
+  const anotherStep = (was, now) => {
+    if (was.at !== now.at || now.heads.some((h) => !was.heads.includes(h))) return true;
+    const had = Object.keys(was.boxes), has = Object.keys(now.boxes), held = had.filter((b) => was.boxes[b]);
+    if (has.some((b) => !(b in was.boxes)) || had.length && !has.length) return true;
+    if (held.length && 2 * held.filter((b) => !now.boxes[b]).length > held.length) return true;
+    const words = (l) => l.reduce((n, s) => n + s.split(' ').length, 0);
+    const before = new Set(was.lines), after = new Set(now.lines), more = now.lines.filter((l) => !before.has(l));
+    return more.some((l) => l.endsWith(' ?')) || words(more) > 12
+      || words(was.lines) > 12 && 2 * words(was.lines.filter((l) => !after.has(l))) > words(was.lines);
+  };
+"""
+
 EXTRACT_JS = r"""
 (prefix) => {
   const W = window;
+  /*STEP*/
   /*PHENOM*/
+  /*PHFF*/
   W.__jaCounter = W.__jaCounter || 0;
   // Letters of this page load's own: an id read on one page (or tab) never names a box on
   // the next, where the count starts again. Letters only, so it can't read as a frame's "f2-".
@@ -594,6 +758,51 @@ EXTRACT_JS = r"""
     }
     return '';
   };
+  // The heading that says a block is of other people ("References", "Emergency Contact 1"), where no fieldset or group
+  // says it (sectionOf's): the boxes under it are theirs, "Name*" too, up to a heading as high as it, one of the
+  // person's own part, or a question or statement that is the person's. Words that are no heading (a bold line) count
+  // only over boxes that ask how the person knows them, and never a list of the form's steps
+  const OF_OTHERS = new RegExp('^(?:(?:professional|personal|work|employment|business|character|your|my|list|of|please|provide|'
+    + 'enter|add|at|least|one|two|three|first|second|third|the|other|contact|\\d+) )*(?:references?|emergency contacts?(?: person)?|'
+    + 'next of kin|person to notify)(?: (?:information|details|contacts?|list|section|one|two|three|#? ?\\d+))*\\s*(?:[(:\u2013\u2014-].*)?$', 'i');
+  const THEIR_OWN = /\b(?:your (?:own|details|information|name)|applicant|candidate|signature|certif|acknowledge?ment|agreement|attestation|disclosure|voluntary|equal|education|employment|experience|questions?|questionnaire|resume)/i;
+  const THEIRS_AGAIN = /\bsignature\b|\bi (?:hereby |also )?(?:certify|attest|agree|acknowledge|declare)\b|\bhave you ever\b|\bare you (?:legally|authori[sz]ed|at least|willing|able|an? |18|currently)/i;
+  const LISTS_THEM = /^(?:please )?(?:list|provide|give|enter|name)\b.{0,60}\breferences?\b/i;
+  const KNOWS_THEM = /\brelationship\b|\byears? known\b|\bhow (?:long|do you know)\b/i;
+  const between = (a, b) => { const r = document.createRange(); r.setStartAfter(a); r.setEndBefore(b); return clean(r.toString()); };
+  let peoplesHeads = null;
+  const peopleHeads = () => peoplesHeads || (peoplesHeads = (() => {
+    const level = (h) => +(/^H([1-6])$/.exec(h.tagName) || [])[1] || +h.getAttribute('aria-level') || 7;
+    const all = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]')).filter(visible)
+      .map((el) => ({ el, t: txt(el), level: level(el) }));
+    const step = (el) => !!el.closest('nav, a, button, [role="tablist"], [role="navigation"]')
+      || !!el.closest('li') && !el.closest('li').querySelector('input, select, textarea');
+    const of = all.filter((h) => h.t.length <= 120 && OF_OTHERS.test(h.t) && !step(h.el));
+    if (/references?|emergency contact|next of kin/i.test(document.body.textContent)) {
+      for (const el of document.querySelectorAll('p, div, span, strong, b, label, td, th')) {
+        const t = el.childElementCount > 1 || el.textContent.length > 400 ? '' : clean(el.textContent);
+        if (!t || t.length > 160 || !OF_OTHERS.test(t) && !LISTS_THEM.test(t) || el.htmlFor || !visible(el) || step(el)
+            || el.closest('h1, h2, h3, h4, h5, h6, [role="heading"]') || of.some((h) => h.el.contains(el))) continue;
+        const next = Array.from(document.querySelectorAll('input:not([type="hidden"]), select, textarea'))
+          .filter((x) => x.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING);
+        if (next.length && KNOWS_THEM.test(between(el, next[Math.min(next.length, 8) - 1]))) of.push({ el, t, level: 8 });
+      }
+    }
+    return of.map((h) => ({ ...h, asked: [], end: all.find((x) => x.el !== h.el && h.el.compareDocumentPosition(x.el) & Node.DOCUMENT_POSITION_FOLLOWING
+      && !h.el.contains(x.el) && !OF_OTHERS.test(x.t) && !/^\W*(?:(?:contact|person|name) )?#?\d*\W*$/i.test(x.t)
+      && (x.level <= h.level || THEIR_OWN.test(x.t))) }));
+  })());
+  const sectionOver = (el, own, section) => {
+    if (!peopleHeads().length || /\b(?:your|applicant|candidate)\b/i.test(own || '')) return section;
+    const before = (a) => !!(a.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const head = peopleHeads().filter((h) => before(h.el) && !(h.end && before(h.end.el))).pop();
+    if (!head || /\b(?:reference|emergency contact|next of kin)/i.test(section) || THEIRS_AGAIN.test(own || '') || THEIRS_AGAIN.test(between(head.el, el))) return section;
+    // (the second to ask the same under one heading is the next one's: an answer for the first is never its)
+    const said = head.t.length > 80 ? 'References' : head.t;
+    const asks = (own || '').toLowerCase(), had = head.asked.filter((l) => l === asks).length;
+    head.asked.push(asks);
+    return had ? `${said.replace(/[\s:]+$/, '')} ${had + 1}` : said;
+  };
   // The block Workday's ids name ("workExperience-16--location", data-fkit-id
   // "workExperience-16--startDate"): what ties a box to the block of its neighbours
   const BLOCK_ID = /^(.+?-\d+)--/;
@@ -978,6 +1187,7 @@ EXTRACT_JS = r"""
       }
       if (hidden && clean(hidden.textContent || '')) f.unseen = true;
     }
+    if (kind === 'file' && notTaken(el)) f.not_taken = notTaken(el);
     if (el.maxLength > 0 && el.maxLength < 100000) f.max_length = el.maxLength;
     // an identity number's box by its own name, whatever its label ("Number", name="ssn"): never shown (_kept_out)
     if (/(?:^|[^a-z])(?:ssn|itin|passport|social[^a-z]?sec)|taxid|tax[^a-z]id/i.test(`${el.name || ''} ${el.id || ''}`)) {
@@ -1283,18 +1493,40 @@ EXTRACT_JS = r"""
     // main school, degree or dates
     const askTheRest = (rows) => {
       if (kind !== 'education' || starts.length < 2) return;
+      const its = (f) => !f.other_row && !starts.includes(f) && A_SCHOOLS.test(rowLabel(f)) && !/\bhighest\b/i.test(rowLabel(f))
+        && (vocab(f) || /\bgraduat/i.test(rowLabel(f)));
+      const dated = (f) => /^(?:from|to|start|end)\b/i.test(rowLabel(f));
+      // The boxes from a school on (or back) that may be its own, past a city or another such box: its dates to the first
+      // the page asks for itself, its degree, major or GPA to the next school or heading of something else
+      const beside = (a, way) => {
+        const out = [], here = fieldEls.get(a);
+        const between = (x, y) => !!(x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING);
+        let past = false;
+        for (let k = rowFields.indexOf(a) + way; rowFields[k] && !starts.includes(rowFields[k]); k += way) {
+          const f = rowFields[k], el = fieldEls.get(f);
+          if (heads.some((h) => way > 0 ? between(here, h) && between(h, el) : between(el, h) && between(h, here))) break;
+          if (its(f) && !(past && dated(f))) out.push(f);
+          else if (!vocab(f) && !IN_ROW.test(rowLabel(f)) && !/\bgraduat/i.test(rowLabel(f))) past = true;
+        }
+        return out;
+      };
+      // (a heading over a part of a school, "Dates Attended", ends nothing, nor a question's own legend over its choices)
+      const heads = [...document.querySelectorAll('h1, h2, h3, h4, h5, h6, legend, [role="heading"]')].filter((h) => visible(h)
+        && !A_SCHOOLS.test(rowBare(txt(h))) && !/\b(?:education|dates?|attended)\b/i.test(txt(h)) && !(h.tagName === 'LEGEND'
+          && !h.parentElement.querySelector('select, textarea, input:not([type="radio"]):not([type="checkbox"]):not([type="hidden"])')));
+      const left = starts.filter((a) => !a.other_row && !rows.some((r) => r.contains(fieldEls.get(a))));
+      // (a page may put each degree before its school: where one stands before the first and none after the last)
+      const degrees = (fs) => fs.filter((f) => !dated(f));
+      const first = left.length > 0 && degrees(beside(left[0], -1)).length > 0 && !degrees(beside(left[left.length - 1], 1)).length;
       const called = new Map();
-      starts.forEach((a, i) => {
-        if (a.other_row || rows.some((r) => r.contains(fieldEls.get(a)))) return;
-        const n = least[i] || fieldEls.get(a);
+      left.forEach((a) => {
+        const n = least[starts.indexOf(a)] || fieldEls.get(a);
         const said = a.kind === 'text' && clean(a.value) ? clean(a.value).slice(0, 80) + ' (education)' : 'Education';
         called.set(said, (called.get(said) || 0) + 1);
         const row = { n: called.get(said), id: rowId(n), said };
-        const its = (f) => !f.other_row && !starts.includes(f) && A_SCHOOLS.test(rowLabel(f))
-          && (vocab(f) || /\bgraduat/i.test(rowLabel(f)));
-        a.other_row = row;
-        within(n, rowFields).filter(its).forEach((f) => { f.other_row = row; });
-        for (let k = rowFields.indexOf(a) + 1; k < rowFields.length && its(rowFields[k]); k++) rowFields[k].other_row = row;
+        const own = [a, ...within(n, rowFields).filter(its), ...beside(a, 1).filter((f) => !first || dated(f)),
+          ...(first || a === left[0] ? degrees(beside(a, -1)) : [])];
+        own.forEach((f) => { f.other_row = row; });
       });
     };
     const least = starts.map((a) => {
@@ -1308,7 +1540,18 @@ EXTRACT_JS = r"""
     const KIND = /\b(?:work|employ\w*|experience|jobs?|careers?|positions? held)\b/i;
     const an_add = /^\W*add\b.*\b(?:experience|employment|job|position|employer)\b/i;
     const adds = rowButtons(document.body).some((t) => an_add.test(t));
-    const theirs = (n) => within(n, rowFields).some((f) => ROW_A_PERSONS.test(rowLabel(f))) || rowOthers(n, drawn);
+    // (and so is one under a heading of people, or that asks a name beside an e-mail or a phone and no dates: a
+    // supervisor's; the person's own name only where blocks alike each ask one, as the whole form asks it once)
+    const asked = (n) => within(n, rowFields).map(rowLabel);
+    const a_persons = (n) => {
+      const asks = asked(n);
+      if (!asks.some((l) => /^(?:e-?mail(?: address)?|(?:tele|mobile |cell )?phone(?: number)?)$/i.test(l))
+          || asks.some((l) => /^(?:from|to|start|end)\b|\bdates?\b|\breason\b|\b(?:duties|responsibilit\w*|salary|wage|pay|month|year|current\w*|present)\b/i.test(l))) return false;
+      return asks.some((l) => /^(?:(?:supervisor|manager|recommender|colleague|co-?worker|employee|person)(?:['\u2019]?s)?|their) (?:full |first |last )?name$/i.test(l))
+        || asks.some((l) => /^(?:(?:full|first|last) )?name$/i.test(l)) && drawn.some((o) => o !== n && asksOf(o) === asksOf(n));
+    };
+    const theirs = (n) => within(n, rowFields).some((f) => ROW_A_PERSONS.test(rowLabel(f))) || rowOthers(n, drawn)
+      || rowOver(n, drawn).some((t) => ROW_PEOPLE.test(rowBare(t))) || a_persons(n);
     // (School and Degree in one row say what it is, but under words about certificates: Greenhouse's has no heading; a Company and a Title may be anyone's)
     const named = (n) => {
       const over = [...rowOver(n, drawn), ...within(n, rowFields).slice(0, 1).map(rowSays)].map((t) => unbracketed(camelSpaced(t)));
@@ -1320,10 +1563,10 @@ EXTRACT_JS = r"""
       const others = theirs(n);
       if (!others && (named(n) || drawn.length < 2)) return;
       const over = rowOver(n, drawn);
-      const said = over.find((t) => rowExcluded(camelSpaced(t))) || (others ? '' : over[0]) || '';
+      const said = over.find((t) => rowExcluded(camelSpaced(t)) || ROW_PEOPLE.test(rowBare(t))) || (others ? '' : over[0]) || '';
       under.set(said, (under.get(said) || 0) + 1);
       const row = { n: under.get(said), id: rowId(n), said: said.slice(0, 80) };
-      for (const f of within(n, rowFields)) if (!f.section) f.other_row = row;
+      for (const f of within(n, rowFields)) if (!f.section || others && !rowExcluded(f.section)) f.other_row = row;
     });
     for (let n of least) {
       const inner = n;
@@ -1358,6 +1601,13 @@ EXTRACT_JS = r"""
   rowsOf('work', rowEmployers, (n) => within(n, rowTitles).length === 1 && within(n, rowEmployers).length === 1);
   rowsOf('education', rowSchools, (n) => within(n, rowSchools).length === 1
     && rowFields.some((f) => n.contains(fieldEls.get(f)) && /degree|major|field of study|graduat/i.test(rowLabel(f))));
+
+  // (the boxes under a heading of other people, but for a row's, which says more: of a job's, or of another's by name)
+  for (const f of peopleHeads().length ? fields : []) {
+    if (f.row || f.other_row || ['radio_group', 'checkbox_group', 'checkbox', 'radio', 'file'].includes(f.kind) || !fieldEls.get(f)) continue;
+    const section = sectionOver(fieldEls.get(f), f.label, f.section || '');
+    if (section && section !== f.label) f.section = section;
+  }
 
   const SUBMIT = /\bsubmit\b|send (my )?application|finish (my )?application|complete (my )?application/i;
   // browser.FINALISH_RE and final_text: a form's own "Apply for this job", "Apply Now ›" sends it
@@ -1551,7 +1801,8 @@ EXTRACT_JS = r"""
             const item = cur.closest(BAR_ITEM);
             return !!item && !!item.parentElement && item.parentElement.closest(BAR) === bar;
           }));
-    const isSubmit = !stepTab && (SUBMIT.test(full) || (formSubmit && FINALISH.test(finalText(t)) && !opensApplication));
+    const sends = stepTab ? '' : phffSends(el);  // (Phenom's newer form: its last step's Continue)
+    const isSubmit = !stepTab && (!!sends || SUBMIT.test(full) || (formSubmit && FINALISH.test(finalText(t)) && !opensApplication));
     if (actions.length >= 60 && !isSubmit && !formSubmit && !STEP.test(t)) continue;
     const a = { id: idOf(el), text: t };
     if (applyItem) a.menu = true;
@@ -1574,13 +1825,14 @@ EXTRACT_JS = r"""
     if (box && box !== document.body && box !== document.documentElement) a.cookie = true;
     if (formSubmit) a.form_submit = true;
     if (isSubmit) a.is_submit = true;
+    if (sends) a.sends = sends;
     if (stepTab) a.step_tab = true;
     if (covered) a.covered = true;
     // how many boxes the form around a plain button shows: a page's script can send a
     // name-and-email box from its "Apply" too
     const around = !formSubmit && (formOf(el) || el.closest('form'));
     if (around && boxesIn(around).length) a.form_fields = boxesIn(around).length;
-    if (isSubmit && sideBox(el)) a.aside = true;
+    if (isSubmit && !sends && sideBox(el)) a.aside = true;
     // (a Submit in a dialog open over the page: that dialog's own, where the page has one outside it)
     if (isSubmit && el.closest('[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]')) a.in_dialog = true;
     // A button after a password box: a sign-in form's own "Sign In", not the one in the
@@ -1911,23 +2163,27 @@ EXTRACT_JS = r"""
   };
   // All the words over a group's ticks, from the box or heading before them (`above`): what a tick among them agrees to
   // may stand there, whatever the group is called
+  // (read once for the page: each group of a long form would look at every box of it again)
+  let overTicks = null, lastOver = 0;
+  const seenShown = new Map();
+  const showsOnce = (el) => { if (!seenShown.has(el)) seenShown.set(el, visible(el)); return seenShown.get(el); };
   const allAboveTicks = (boxes) => {
-    let over = null;
-    for (const e of document.querySelectorAll('input:not([type="hidden"]), select, textarea, [role="checkbox"], [role="radio"], '
-        + '[role="combobox"], [role="listbox"], button[aria-haspopup="listbox"], h1, h2, h3, h4, h5, h6, [role="heading"]')) {
-      if (boxes.includes(e) || !(visible(e) || [...(e.labels || [])].some(visible))) continue;
-      if (!(e.compareDocumentPosition(boxes[0]) & Node.DOCUMENT_POSITION_FOLLOWING)) break;
-      over = e;
-    }
-    const range = document.createRange();
-    if (over) range.setStartAfter(over); else range.setStart(document.body, 0);
-    range.setEndBefore(boxes[0]);
-    const root = range.commonAncestorContainer;
-    const walk = document.createTreeWalker(root.nodeType === 1 ? root : root.parentNode, NodeFilter.SHOW_TEXT);
+    overTicks = overTicks || [...document.querySelectorAll('input:not([type="hidden"]), select, textarea, [role="checkbox"], '
+      + '[role="radio"], [role="combobox"], [role="listbox"], button[aria-haspopup="listbox"], h1, h2, h3, h4, h5, h6, [role="heading"]')]
+      .filter((e) => showsOnce(e) || [...(e.labels || [])].some(showsOnce));
+    const precedes = (e) => !!(e.compareDocumentPosition(boxes[0]) & Node.DOCUMENT_POSITION_FOLLOWING);
+    if (lastOver && !precedes(overTicks[lastOver - 1])) lastOver = 0;  // (groups come in the page's order, mostly)
+    while (lastOver < overTicks.length && (boxes.includes(overTicks[lastOver]) || precedes(overTicks[lastOver]))) lastOver++;
+    let at = lastOver - 1;
+    while (at >= 0 && boxes.includes(overTicks[at])) at--;
+    const over = at < 0 ? null : overTicks[at];
+    if (over && over.contains(boxes[0])) return '';
+    const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    if (over) walk.currentNode = over;
     const own = new Set(boxes.flatMap((b) => [...(b.labels || [])]));
     const said = [];
-    for (let t = walk.nextNode(); t; t = walk.nextNode()) {
-      if (!t.textContent.trim() || !range.intersectsNode(t) || !visible(t.parentElement)
+    for (let t = walk.nextNode(); t && precedes(t); t = walk.nextNode()) {
+      if (!t.textContent.trim() || over && over.contains(t) || !showsOnce(t.parentElement)
           || t.parentElement.closest('button, script, style') || [...own].some((l) => l.contains(t))) continue;
       said.push(t.textContent);
     }
@@ -1996,10 +2252,11 @@ EXTRACT_JS = r"""
            ...(cardNotices.length ? { card_notices: cardNotices } : {}),
            headings, dialogs, ...(busy ? { busy: true } : {}),
            ...(loadingWindow ? { loading_window: true } : {}),
-           ...(empty ? { empty_frame: true } : {}) };
+           ...(empty ? { empty_frame: true } : {}), step: stepOf() };
 }
 """.replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS).replace("/*OPEN_DIALOGS*/", OPEN_DIALOGS_JS).replace(
-    "/*PILL_ON*/", PILL_ON_JS).replace("/*PHENOM*/", PHENOM_JS).replace("/*ROW_WORDS*/", ROW_WORDS_JS)
+    "/*PILL_ON*/", PILL_ON_JS).replace("/*PHENOM*/", PHENOM_JS + NOT_TAKEN_JS).replace(
+    "/*PHFF*/", PHFF_JS).replace("/*ROW_WORDS*/", ROW_WORDS_JS).replace("/*STEP*/", STEP_JS)
 
 # Is a dialog open over the page that the box with this id isn't in (OPEN_DIALOGS_JS)? Its heading
 # (or "a dialog"), else null. Nothing is filled behind one. A cookie banner has its own rule.
@@ -2096,6 +2353,59 @@ ALL_WORDS_JS = r"""
     }
   }
   return parts.join('\n').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+}
+"""
+
+# The lines of a page to type or draw in that the form reader gives no box for: editable text, a pad to draw on, and the
+# boxes of a web component. Each by what names it (its label, else the words just before it): a
+# signature among them is one the desk can't fill, nor tell filled (review_check.unfilled_signature)
+UNREAD_LINES_JS = r"""
+() => {
+  const drawn = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const words = (el) => (el ? el.innerText || el.textContent || '' : '').replace(/\s+/g, ' ').trim();
+  const BOX = 'input:not([type="hidden"]), select, textarea, canvas, [contenteditable=""], [contenteditable="true"], '
+    + '[role="textbox"]';
+  const out = [], roots = [document];
+  while (roots.length) {
+    const root = roots.pop(), inner = root !== document;
+    for (const el of root.querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
+    for (const el of root.querySelectorAll(BOX)) {
+      if (el.hasAttribute('data-ja-id') || !drawn(el) || el.parentElement && el.parentElement.closest(BOX)) continue;
+      const box = el.matches('input, select, textarea');
+      if (box && !inner || /^(?:checkbox|radio|button|submit|reset|image|file|password)$/.test(el.type || '')) continue;
+      const by = (el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+        .map((i) => words(root.getElementById(i))).join(' ').trim();
+      let label = words(el.labels && el.labels[0]) || by || el.getAttribute('aria-label') || '';
+      for (let n = el, d = 0; !label && n && n !== document.body && d < 4; n = n.parentElement, d++) {
+        let prev = n.previousSibling;
+        while (prev && (prev.nodeType === 8 || !(prev.textContent || '').trim() && !(prev.matches && prev.matches(BOX)))) prev = prev.previousSibling;
+        if (!prev) continue;
+        if (prev.nodeType === 1 && (prev.matches(BOX) || prev.querySelector(BOX))) break;
+        label = words(prev);
+        if (label.length > 80) label = '';
+        break;
+      }
+      out.push(label || el.getAttribute('placeholder') || el.getAttribute('title') || el.id || '');
+    }
+  }
+  return out.map((l) => l.trim()).filter(Boolean).slice(0, 40);
+}
+"""
+
+# The words of a page's own foot and menus (a site's terms of use, a link to its arbitration agreement), which are no
+# part of what its form says: each such part's, but for one in the form or a dialog, or that holds a button or a box. One
+# that is a foot by its class alone counts only below the page's last box and button: a "card-footer" is any part's
+SITE_WORDS_JS = r"""
+() => {
+  const drawn = (el) => el.getClientRects().length > 0;
+  const last = [...document.querySelectorAll('button, input:not([type=hidden]), select, textarea, [role=button]')].filter(drawn).pop();
+  return [...document.querySelectorAll('footer, nav, [role=contentinfo], [role=navigation], [id*=footer i], [class*=footer i]')]
+  .filter((el) => drawn(el) && !el.querySelector('button, input, select, textarea, [role=button]')
+    && !el.closest('form, dialog, [role=dialog], [aria-modal=true]')
+    && (el.matches('nav, [role=navigation]') || !el.closest('main, [role=main]'))
+    && (el.closest('footer, nav, [role=contentinfo], [role=navigation]') || !last
+      || last.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))
+  .map((el) => (el.innerText || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()).filter(Boolean);
 }
 """
 
@@ -2359,6 +2669,8 @@ ENTRIES_JS = r"""
     return !boxes.some((b) => follows(h, b) && !(next && follows(next, b)));
   }).length + regions.filter((r) => !boxes.some((b) => r.contains(b))).length;
   const buttons = [], left = [];
+  const OTHER_KIND = schooling ? /\b(?:experience|employment|employer|jobs?|work history)\b/i
+    : /\b(?:education\w*|schools?|college|university|degree)\b/i;
   for (const b of document.querySelectorAll('button, [role="button"]')) {
     if (!visible(b)) continue;
     const label = clean(txt(b) + ' ' + (b.getAttribute('aria-label') || ''));
@@ -2378,6 +2690,8 @@ ENTRIES_JS = r"""
     const around = PHENOM ? unbracketed(sectionSays(b) + ' / ' + camelSpaced(b.id)) : '';
     const names = kind.test(label);
     if (PHENOM && (ADD_NOT.test(camelSpaced(label)) || ROW_GAPS.test(around))) continue;
+    // (nor a school's Add for a job, or a job's for a school: a form with all the jobs it takes has no Add of theirs)
+    if (PHENOM && !names && (OTHER_KIND.test(camelSpaced(label)) || OTHER_KIND.test(around) && !kind.test(around))) continue;
     // (a heading that names work experience or education is the kind's; else a button naming the kind passes unless
     // the section is references' or volunteering's outright, and a plain "Add" unless it names another thing)
     if (PHENOM && !rowNames(around) && (names ? /\b(?:references?|referee|volunteer\w*)\b/i.test(around)
@@ -2464,8 +2778,8 @@ ADDED_BLOCKS_JS = r"""
 # The row a press of Add drew that holds nothing of the kind (add_entries): its boxes, and its own Delete where that
 # is sure, so an empty row can be taken out again. `null` where the press added no box. `kind` where a box of it says
 # something of the kind, or has no name that can be read: such a row is never deleted. `filled` where any of them holds
-# something; `id` only where the page has one more Delete than before, reading Delete or Remove alone (or of a row,
-# item or entry), standing with all the new boxes and apart from every box that was there before.
+# something; `id` only where the page has one more Delete than before, reading Delete or Remove alone (or of a row, item,
+# entry, job or school: "Remove Education: 2"), standing with all the new boxes and apart from every box that was there before.
 ADDED_ROW_JS = r"""
 ([prefix, schooling]) => {
   /*ROW_WORDS*/
@@ -2491,7 +2805,7 @@ ADDED_ROW_JS = r"""
     if (b.hasAttribute('data-ja-before') || b.closest('[role="dialog"], [role="alertdialog"], dialog')) return false;
     const said = [b.innerText || b.textContent || '', b.getAttribute('aria-label') || ''].map((t) => t.trim())
       .filter(Boolean);
-    if (!said.every((t) => /^(?:delete|remove)(?: this)?(?: (?:row|item|entry))?(?: \d+)?$/i.test(t))) return false;
+    if (!said.every((t) => /^(?:delete|remove)(?: this)?(?: (?:row|item|entry|education|school|(?:work )?experience|employment|job))?(?:[ :#]+\d+)?$/i.test(t))) return false;
     let n = b.parentElement;
     while (n && !boxes.every((x) => n.contains(x))) n = n.parentElement;
     return !!n && n !== document.body && !before.some((x) => n.contains(x));
@@ -2510,6 +2824,8 @@ ADDED_ROW_JS = r"""
 ELEMENT_INFO_JS = r"""
 (el) => {
   /*SIGN_IN_FORM*/
+  /*PHENOM*/
+  /*PHFF*/
   const BOX = '[id*="cookie" i], [class*="cookie" i], [aria-label*="cookie" i], [id*="consent" i], '
     + '[class*="consent" i], [id*="onetrust" i], [class*="onetrust" i], [id*="cybot" i], [id*="gdpr" i], [id*="truste" i]';
   const names = (n) => `${n.id || ''} ${typeof n.className === 'string' ? n.className : ''} ${n.getAttribute('aria-label') || ''}`;
@@ -2560,9 +2876,51 @@ ELEMENT_INFO_JS = r"""
       && !/^(hidden|submit|button|image|reset)$/i.test(e.type || '') && e.getClientRects().length > 0).length : 0,
     // a sign-in form's own button, whatever it reads ("Submit"): it sends the sign-in, nothing more
     signInForm: signInForm(el),
+    // the button of a step of Phenom's newer form that no other step is sure to follow: it sends the application
+    sends: phffSends(el),
   };
 }
-""".replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS)
+""".replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS).replace("/*PHENOM*/", PHENOM_JS).replace("/*PHFF*/", PHFF_JS)
+
+# A press on a button waits for whatever is over it to go, and a page that keeps one button for all its steps may have
+# made it another by then: "Continue", its step being saved under a cover, became "Submit application" as the cover went,
+# and the press sent the application. So the press is judged once more, in the page, as it lands, by what the button was
+# (`was.info`: ELEMENT_INFO_JS, its words by their letters alone, so a spinner or a count in them is no change, nor are
+# words that say more of the same step as the pointer comes over it), and by the step it was read on (`was.step`:
+# STEP_JS), as a page may give each step a button of the same words: "Continue", the next step's.
+# PRESS_ONLY_AS_JS takes a press on it back where it's that no more, until off(), which says whether it did; CLICK_AS_JS
+# presses it itself, only where it's as it was
+_AS_IT_WAS_JS = r"""
+  const about = /*INFO*/;
+  /*STEP*/
+  const letters = (t) => String(t || '').toLowerCase().replace(/[^\p{L}]+/gu, ' ').trim();
+  const MORE = /^(?: (?:to|the|on|go|next|step|page|section|save|and|continue|your|progress))*$/;
+  const grown = (now, then) => now === then || !!then && now.startsWith(then) && MORE.test(now.slice(then.length));
+  const same = () => {
+    const now = about(el), then = was.info;
+    return grown(letters(now.text), letters(then.text)) && grown(letters(now.label), letters(then.label))
+      && !!now.formSubmit === !!then.formSubmit && (now.sends || '') === (then.sends || '')
+      && !(was.step && anotherStep(was.step, stepOf()));
+  };
+""".replace("/*INFO*/", ELEMENT_INFO_JS.strip()).replace("/*STEP*/", STEP_JS)
+STEP_READ_JS = "() => {" + STEP_JS + "return stepOf(); }"
+PRESS_ONLY_AS_JS = "(el, was) => {" + _AS_IT_WAS_JS + r"""
+  const w = el.ownerDocument.defaultView, all = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+  let judged = false, refused = false;
+  const judge = (e) => {
+    if (!judged) {
+      const on = e.composedPath().includes(el);
+      if (!on && el.isConnected) return;
+      judged = true;
+      refused = !on || !same();
+    }
+    if (refused) { e.stopImmediatePropagation(); e.preventDefault(); }
+  };
+  for (const t of all) w.addEventListener(t, judge, true);
+  return { off: () => { for (const t of all) w.removeEventListener(t, judge, true); return refused; } };
+}
+"""
+CLICK_AS_JS = "(el, was) => {" + _AS_IT_WAS_JS + "if (!same()) return false; el.click(); return true; }"
 
 # Is something else drawn on top of this element's centre?
 COVERED_JS = r"""
@@ -2621,6 +2979,14 @@ _RESUME_UPLOADS = r"""
 UPLOAD_NOT_KEPT_JS = "() => {" + _RESUME_UPLOADS + r"""
   const unkept = uploads.find((u) => u.kept.length >= 2 && !u.kept.some(filled));
   return unkept ? unkept.file : '';
+}
+"""
+
+# A resume the site says it didn't take (NOT_TAKEN_JS): its words, and the file's name where the desk put it in ("" for
+# the person's own); null for none
+RESUME_REFUSED_JS = "() => {" + PHENOM_JS + NOT_TAKEN_JS + r"""
+  const box = [...document.querySelectorAll('input[type="file"]')].find((x) => notTaken(x));
+  return box ? [notTaken(box), box.__jaUploaded ? String(box.__jaUploaded) : ''] : null;
 }
 """
 

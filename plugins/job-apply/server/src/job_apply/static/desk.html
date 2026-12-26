@@ -3206,7 +3206,9 @@ function cardActs(r, form) {
   if (["sign_in", "bot_check", "email_code"].includes(r.need))
     return {main: "show", next: !r.blocking || r.need === "sign_in" ? "resume" : "", more: tail(...(r.blocking ? ["later"] : []), "skip", "already")};
   if (r.need === "captcha") return {main: "submit", next: "show", more: tail("applied", "skip")};
-  if (r.need === "your_submit" || r.need === "check_submit") return {main: "show", next: "applied", more: tail("skip")};
+  // (one that may have gone in says "if it didn't, press Carry on")
+  if (r.need === "your_submit" || r.need === "check_submit")
+    return {main: "show", next: "applied", more: tail(...(/press Carry on/.test(r.reason) ? ["resume"] : []), "skip")};
   if (r.need === "submit_failed") return {main: "submit", next: "show", more: tail("applied", "skip")};
   if (r.need === "tailor") return {main: "usual_resume", next: "", more: tail("skip")};
   if (r.need === "cover_letter") return {main: "letter_ok", next: "letters_off", more: tail("skip")};

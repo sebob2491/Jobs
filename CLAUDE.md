@@ -26,7 +26,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     check's values audit reads its review pages with the same ones), and `pipeline_sending.py`: the desk's look over
     each page and the review page with them;
   - `browser.py` and `formjs.py`: the browser and the form reader; the browser's tabs, menus, dates, uploads and
-    blocks are in `browser_tabs.py`, `browser_menus.py`, `browser_dates.py`, `browser_uploads.py`, `browser_blocks.py`;
+    blocks are in `browser_tabs.py`, `browser_menus.py`, `browser_dates.py`, `browser_uploads.py`, `browser_blocks.py`,
+    and practice mode's lock on a send in `browser_lock.py`;
   - `config.py`: paths, the profile, settings and secrets (and `live_test_identity`);
   - `systems.py`: the job systems' names, domains, password domains and mail domains, one table (standard library only,
     nothing a person writes reaches it); `ats.py`, `pipeline.PASSWORD_SITES`, `mailbox.ATS_MAIL_DOMAINS`,
@@ -330,7 +331,14 @@ this file says otherwise, it wins.
 
 - **Submitting:** the Job Desk submits only when the person pressed Submit or turned on
   "Submit for me". LinkedIn and Indeed applications are always submitted by the person.
-  Practice mode (`submit_mode: dry_run`, `JOB_APPLY_NEVER_SUBMIT=1`) never sends anything.
+  Practice mode (`submit_mode: dry_run`, `JOB_APPLY_NEVER_SUBMIT=1`) never sends anything: there the browser itself
+  refuses the last step's send on Phenom's pages (`browser_lock.py`; from any window they open), and the live check
+  fails on one it refused.
+  A step button that sends the application is its Submit: the last step's "Continue" of Phenom's newer form, or one the
+  page doesn't say another step follows (`formjs.PHFF_JS`), is never pressed as a step. A press is judged again in the
+  page as it lands: one that waited while a step was saved, its button the Submit by then or another
+  step of the application there (`formjs.STEP_JS`: one the desk hasn't looked at), is taken back
+  (`browser._press_as_it_was`), and the page is looked at again.
   "Submit for me" sends only an application the desk looked over, each page as it left it and the last one again right
   before the press, and found nothing on for the person to look at; any other waits for the person's own Submit, which
   none of this holds back, with what to look at listed on its card (`review_check.py`, `pipeline_sending.py`; its answers
@@ -343,6 +351,8 @@ this file says otherwise, it wins.
     certain that the file is in), or a job, school, date or degree on its review page that isn't the profile's;
   - a job the person still holds shown as ended on its card (UKG Pro's reading of the resume), where the desk couldn't
     take that end date off, or left it as it may be the person's own;
+  - an agreement that gives up a right, or a release of claims, that stands on its last page with no box to take it
+    (`review_check.sending_takes`), quoted on the card;
   - anything it agrees to that the desk never agrees to: a consent ticked on the page, given by applying, or said by the
     button; and, with `accept_notices` off, a Submit that certifies the answers for them;
   - a question the desk couldn't read, a resume the site kept from before, or a window still loading over the page;
@@ -399,6 +409,22 @@ this file says otherwise, it wins.
   trial), and cookie banners keep their own rule. A box is read with the words it answers to, wherever they stand
   (above it, in a frame or a scrolling box, folded shut, or in the window its link opens): where those hold any of
   these, the box is the person's (`review_check.box_agrees`). Any other dialog over the form stops the desk for the person.
+  - A name, signature or initials that would sign an agreement giving up a right (arbitration, a jury trial, a waiver),
+    and the date beside them, are the person's to type (`review_check.signs_away`): no path of the desk's or Claude's
+    tools fills, retypes or clears what the person typed, for the test identity too. A signature, initials or a whole name is held under
+    any line that speaks of such a right, whatever the headings say, and so is each after it on the page; a contact
+    form's name (beside an email, a phone) only under words that bind the person there, below its own "Apply for this
+    job" unless they say that typing the name agrees. A signature, initials or a name with a date is held as well under any sentence that binds the person (agree,
+    release, authorize, give up and the like) to anything but what an application's own statement does
+    (`_KNOWN_KINDS`: its answers are true, false ones may cost the job, employment at will, a background, reference or
+    drug check, equal opportunity and notices, the employer's rules, an electronic signature); what the desk had typed
+    there before the page said so, it takes out again. So is a step's button (a
+    learned one too, and Claude's own click tool's) on a page whose words say that going on gives one up or takes such an agreement, or that holds
+    one with no box to take it (`going_on_agrees`: a tick that may stay empty, that says no, or that is about something
+    else takes none), or where the site ticked that box itself. Where it
+    can't be told what a name signs, the box is held; a site's own foot and menus sign nothing. Where such a
+    signature stands on a line the desk can't fill (read-only, editable text, a pad, a web component's box:
+    `review_check.unfilled_signature`), the step's button is the person's to press.
 - **Saying No to a sign-up:** with `settings.decline_sign_ups` (on unless the person turns it off; the owner's call,
   Dec 16) the desk answers No, never Yes, to a question a site won't go on without that offers marketing, a newsletter,
   job alerts, a talent community or word of future openings, and nothing else: never one about this application, its
