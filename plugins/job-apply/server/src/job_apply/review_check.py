@@ -1388,21 +1388,6 @@ def _says_no(f: dict[str, Any]) -> bool:
     return _nothing_in(f) or str(f.get("value")).lower() == "false" or bool(_REFUSED.match(_text(f.get("value"))))
 
 
-def its_question(f: dict[str, Any]) -> str:
-    """What a box asks, where a last page may repeat it with its answer; "" for words that agree to something, or
-    another box's that isn't a question, left empty or refused."""
-    label = str(f.get("label") or "")
-    return label if _asked(label) or not (_nothing_in(f) or _says_no(f) and _TAKES_IT.search(label)) else ""
-
-
-def took_agreement(fields: Collection[dict[str, Any]]) -> bool:
-    """Did the person take the agreement of the page these boxes are on: a signature there, or a yes in a box that takes
-    it (more than having received it)?"""
-    return any(not _says_no(f) and (f.get("signs") or _takes_it(f) and not re.search(
-        r"\b(?:receipt|received?)\b(?!.*\b(?:agree|accept|consent)\b)", str(f.get("label") or ""), re.I | re.S))
-               for f in fields if isinstance(f, dict))
-
-
 def _agreements(text: str, fields: Collection[dict[str, Any]], signed_to: int = 0) -> Iterator[str]:
     """The sentences of a page that applying_agrees looks for, in its order. `signed_to`: how far down the page's words
     something agrees to them, beside what _signed finds (a box the desk would tick: box_agrees)."""
@@ -2296,17 +2281,25 @@ def _of_a_posting(words: str) -> bool:
 _ITS_ANSWER = re.compile(r"\W+(?:yes|no|true|checked|selected|agreed)\W*$", re.I)
 
 
+def _only_asks(words: str) -> bool:
+    """Is this sentence of a question's one that would take nothing by itself: never the agreement in the question's own
+    words ("You and Example Fab agree that ... binding arbitration. Do you agree?"), nor its name, whatever was
+    answered?"""
+    if _asked(words):
+        return not _TAKES_IT.search(words)
+    return not (names_agreement(words) or _binds_them(words) or _binds_to_more(words, given_up=True)
+                or _TAKES_IT.search(words) and _gives_a_right(words))
+
+
 def sending_takes(text: str, fields: Collection[dict[str, Any]], button: str, headings: Collection[str] = (),
-                  apart: Collection[str] = (), said_before: Collection[str] = (), taken: Collection[str] = ()) -> str:
+                  apart: Collection[str] = (), asked: Collection[str] = (), answers: Collection[str] = ()) -> str:
     """What stands on the page that sends the application, by its `button`, that sending it may agree to for the person:
     an agreement as for any step's button (going_on_agrees), or a waiver or a release of claims in their name; "" for
-    none, or with a box there that takes it. Not a whole sentence that it only repeats: of `said_before` (the questions
-    answered before this page, the answers and the person's own past work: never the rest of a page, which may name an
-    agreement nobody took), or of `taken` (the pages where the person took one), nor that one's name, unless this page
-    adds words that take what it names."""
-    whole = {norm(s) for words in (*said_before, *taken) for said in (words, " ".join(words.split()))
-             for s in _sentences(said)}
-    theirs_taken = [f" {norm(words)} " for words in taken]
+    none, or with a box there that takes it. Not a whole sentence that only repeats one of the questions `asked` before
+    this page (_only_asks), or of the person's `answers` and past work. Nothing else of an earlier page counts, not even
+    an agreement the person took there: which one a tick took can't be told for sure."""
+    whole = {norm(s) for words in asked for s in _sentences(" ".join(words.split())) if _only_asks(s)} | {
+        norm(s) for words in answers for said in (words, " ".join(words.split())) for s in _sentences(said)}
 
     def repeats(words: str) -> bool:
         before, _, answer = words.partition(": ")
@@ -2314,15 +2307,8 @@ def sending_takes(text: str, fields: Collection[dict[str, Any]], button: str, he
             _TAKES_IT.search(before) or _GIVES_IT_UP.search(before) or _THEY_SAY.search(before)
             or _gives_a_right(before))
 
-    def named_before(words: str) -> bool:
-        return names_agreement(words) and not _binds_them(words) and any(f" {norm(words)} " in t for t in theirs_taken)
-
-    lines = [[s for s in _SENTENCE.split(line) if not _of_a_posting(s) and not repeats(s)]
-             for line in text.splitlines()]
-    adds = any(_TAKES_IT.search(_NOT_AGREEING.sub(" ", s)) and not named_before(s) and not _ITS_ANSWER.search(s)
-               for line in lines for s in line)
-    theirs = "\n".join(" ".join(s for s in line if adds or not named_before(s)) for line in lines)
-    headings = [h for h in map(str, headings) if adds or not named_before(h)]
+    theirs = "\n".join(" ".join(s for s in _SENTENCE.split(line) if not _of_a_posting(s) and not repeats(s))
+                       for line in text.splitlines())
     if found := going_on_agrees(theirs, fields, button, headings, apart, sends=True):
         return found
     if any(_takes_it(f) for f in fields if isinstance(f, dict)):

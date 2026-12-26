@@ -162,7 +162,7 @@ def test_what_the_person_sent_on_the_site_is_never_sent_again(srv, monkeypatch, 
     assert r.status == "submitted" and posts == had, (posts, r.reason, r.log)
 
 
-@pytest.mark.parametrize("says", AFTER_IT, ids=["steps", "references", "a click"])
+@pytest.mark.parametrize("says", [*AFTER_IT, ""], ids=["steps", "references", "a click", "the same thanks"])
 def test_a_one_page_application_the_person_finished_is_never_sent_again(srv, monkeypatch, says):
     """The desk's step led to thanks with more to come, where it found no button; the person finished it there, and the
     same address and heading now thank them for good. Its Continue leads back to the job."""
@@ -183,8 +183,10 @@ def test_a_one_page_application_the_person_finished_is_never_sent_again(srv, mon
             r = a.enqueue(job, submit=True)
             await until(lambda: r.status not in ("queued", "running"), about=state(r))
             assert (r.status, r.code) == ("needs_you", "no_step_button"), (r.reason, r.log)
-            await r.page.evaluate("""says => { document.querySelector('p').textContent = says;
-                document.body.insertAdjacentHTML('beforeend', '<a href="/job">Continue</a>'); }""", says)
+            await r.page.evaluate("""says => { if (says) document.querySelector('p').textContent = says;
+                document.body.insertAdjacentHTML('beforeend',
+                    '<p>Your answers were sent.</p><a href="/job">Continue</a>');
+            }""", says)
             a.resume(job)
             await until(lambda: r.status not in ("queued", "running"), about=state(r))
             return r

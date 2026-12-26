@@ -848,10 +848,10 @@ THEIR_TICK = f"<p>{SAYS}</p><label><input type=checkbox id=t required> I agree t
 REPEATED = {
     "its questions": (ASKED, f"<p>{QUESTIONS[0]}</p><p>No</p><p>{QUESTIONS[1]}</p><p>Yes</p>"),
     "their past work": ("", f"<h3>Work experience</h3><p>{DUTIES}</p>"),
-    "their own yes": (THEIR_TICK, "<h3>Agreement</h3><p>I agree to the Mutual Arbitration Agreement: Yes</p>"),
-    "their yes under its name": (THEIR_TICK, "<h3>Mutual Arbitration Agreement</h3><p>I agree: Yes</p>"),
-    "all of it": (THEIR_TICK, f"<h3>Agreement</h3><p>{SAYS}</p><p>I agree to the Mutual Arbitration Agreement</p>"
-                              "<p>Yes</p>"),
+}
+AGAIN = {  # an agreement the person took on the step, as the last page shows it
+    "their own yes": "<h3>Agreement</h3><p>I agree to the Mutual Arbitration Agreement: Yes</p>",
+    "its words": f"<h3>Agreement</h3><p>{SAYS}</p><p>I agree to the Mutual Arbitration Agreement</p><p>Yes</p>",
 }
 
 
@@ -869,7 +869,7 @@ async def they_answer(applier, r, signed):
 
 @pytest.mark.parametrize("case", list(REPEATED))
 def test_a_review_page_that_only_repeats_the_application_is_sent(srv, monkeypatch, case):
-    """The application's own questions, the person's past work, or an agreement they took themselves a step before."""
+    """The application's own questions, or the person's past work."""
     asks, repeats = REPEATED[case]
     prof = yaml.safe_load(config.profile_path().read_text(encoding="utf-8"))
     prof["work_history"][0]["description"] = f"PMs on etch tools. {DUTIES}"
@@ -904,7 +904,15 @@ ADDED = {  # what the last page says, its headings, and what an earlier page sai
 def test_an_agreement_only_named_before_is_still_taken_by_sending(case):
     """An earlier page that spoke of it, or held some of its words, isn't one where the person took it."""
     words, headings, before = ADDED[case]
-    assert sending_takes(words, [], "Submit Application", headings, said_before=[before])
+    assert sending_takes(words, [], "Submit Application", headings, asked=[before], answers=["Yes", "Alex"])
+
+
+@pytest.mark.parametrize("case", list(AGAIN))
+def test_an_agreement_shown_again_on_the_last_page_waits_for_their_submit(srv, monkeypatch, case):
+    """Taken by the person on a step before: which agreement a tick there took can't be told for sure."""
+    r, _, signed = go_through(srv, monkeypatch, THEIR_DETAILS + THEIR_TICK, "Your details", they_answer, submit=True,
+                              review=AGAIN[case])
+    assert r.status == "ready" and len(signed) == 1, (signed, r.reason, r.log)
 
 
 def test_an_agreement_the_review_page_adds_is_still_the_persons(srv, monkeypatch):
@@ -924,6 +932,9 @@ NOT_TAKEN = {  # what the step holds, and what the last page does
     "in effect once sent": (BAR, f"{BAR}<h3>Arbitration Agreement</h3><p>This agreement takes effect when you submit "
                                  f"your application.</p>{PDF}"),
     "the following": (BAR, "<p>I have read and agree to the following: Arbitration Agreement</p>" + PDF),
+    "No to it in the question": (YES_NO.replace("Do you agree to the Mutual Arbitration Agreement?",
+                                                f"{SAYS} Do you agree?"),
+                                 f"<p>{SAYS}</p><p>I accept the terms above.</p>"),
     "their No": (f"<p>{SAYS}</p>{YES_NO}", f"<p>{SAYS}</p><p>I accept the terms above.</p>"),
 }
 

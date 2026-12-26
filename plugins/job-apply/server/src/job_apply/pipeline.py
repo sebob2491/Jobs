@@ -6889,7 +6889,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 return _Then.AGAIN  # (an agreement drawn over the name typed: never gone on with, _theirs_to_sign)
             if boxes_as_shown(now) != boxes_as_shown(lap.data) and now["url"] == lap.data.get("url"):
                 await self._look_over(run, now)
-            await self._keep_passed(run, now)
+            run.went_in.over.keep_asked(now)
         run.went_in.over.going_on(lap.data)
         before = (run.maybe_sent, run.maybe_from)
         if lap.kind == "form" or run.seen_form:  # (never the way in on a posting)
@@ -7451,7 +7451,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         button, looked = same[0], _fingerprint(data)
         if await self._going_on_agrees(run, data, "", button):  # (what it agrees to is theirs, whoever pressed it once)
             return _Then.STOP
-        await self._keep_passed(run, data)
+        run.went_in.over.keep_asked(data)
         before, been = _step_place(data), {(k[0], k[1], k[4]) for k in ps.pressed if len(k) > 4}
         run.did("pressed", button)
         was = (run.maybe_sent, run.maybe_from)
@@ -10235,10 +10235,9 @@ def _goes_on(text: str, stepped: bool = False) -> bool:
 
 def _thanks_place(data: dict[str, Any], text: str) -> tuple:
     """A page that thanks the person, told from the same address and headings once they've gone on there themselves: by
-    what it says after its thanks too."""
-    flat = " ".join((text or "").split())
-    return (*_step_place(data), *(" ".join(re.split(r"(?<=[.!?]) ", flat[m.end():], maxsplit=2)[:2])
-                                  for m in CONFIRMATION_RE.finditer(flat)))
+    all that it says (but a clock's numbers) and its buttons too."""
+    return (*_step_place(data), " ".join(re.sub(r"\d+", "", text or "").split()),
+            tuple(str(a.get("text") or "") for a in data.get("actions") or []))
 
 
 def _mid_application(data: dict[str, Any], text: str, stepped: bool = False) -> bool:

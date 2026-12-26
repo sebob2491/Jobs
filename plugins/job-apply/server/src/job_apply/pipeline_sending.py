@@ -23,11 +23,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import config, never_reached, pipeline
-from .browser import EVERY_WORD, SIGNED_WORDS
+from .browser import EVERY_WORD
 from .never import _never_for_them
 from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
-                           its_question, kept_resume, named, other_files, own_files, page_findings, profile_values,
-                           resume_asked, sending_certifies, took_agreement, _shows)
+                           kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
+                           sending_certifies, _shows)
 
 if TYPE_CHECKING:
     from .pipeline import Run
@@ -160,10 +160,8 @@ class LookedOver:
     opened_at: str = ""  # that page, where the site opened it past pages the desk hasn't seen
     loading_stayed: bool = False  # a window saying the page was loading outlasted its wait once
     pages: dict[str, LeftPage] = field(default_factory=dict)  # each page of the form as it was left, by its step
-    # What the last page may repeat of the pages gone on from (_agreement_held): the questions answered there, and the
-    # words of each page where the person took its agreement
+    # The questions of the pages gone on from: the last page may repeat them (_agreement_held)
     asked: list[str] = field(default_factory=list)
-    taken: list[str] = field(default_factory=list)
     # What the person put in boxes by hand in the desk's browser at a stop, by the box's place, and whether it was heard
     # for sure (their own key or press on that box), or told from the page as the stop left it (Applier.hear); and
     # what the box asked
@@ -203,6 +201,11 @@ class LookedOver:
         self.held[self.at] = _as_shown(data)
         self.bar |= self.glimpsed[0]
         self.numbers |= self.glimpsed[1]
+
+    def keep_asked(self, data: dict[str, Any]) -> None:
+        """What this page asked, about to be gone on from, for the last page that repeats it."""
+        labels = (str(f.get("label") or "") for f in data.get("fields") or [] if isinstance(f, dict))
+        self.asked += [label for label in dict.fromkeys(labels) if label and label not in self.asked]
 
     def step(self, page: str, labels: frozenset[str], data: dict[str, Any]) -> tuple[str, bool]:
         """The page of the application this is, as its looks are kept, and whether it was looked over before: the one at
@@ -634,24 +637,15 @@ class SendingMixin:
     async def _agreement_held(self, run: Run, data: dict[str, Any]) -> list[Look]:
         """The agreement that gives up a right of the person's which the page with the Submit holds, with no box that
         takes it: sending the application may agree to it, as a step's button may (Applier._going_on_agrees). Not what
-        it only repeats of the application: the questions answered on the pages gone on from, an agreement that the
-        person took there, and what was filled in, their own past work too."""
+        it only repeats of the application: the questions of the pages gone on from, and the person's answers and past
+        work."""
         over, jobs = run.went_in.over, config.Profile.load().get("work_history") or []
-        said = [*over.asked, *(str(value) for value, _, _ in over.hand.values()),
-                *(str(put.given) for put in run.went_in.put_in.values() if put is not None),
-                *(str(value) for job in jobs if isinstance(job, dict) for value in job.values())]
+        answers = [*(str(value) for value, _, _ in over.hand.values()),
+                   *(str(put.given) for put in run.went_in.put_in.values() if put is not None),
+                   *(str(value) for job in jobs if isinstance(job, dict) for value in job.values())]
         held = await self.srv.browser.agreement_there(data, str((its_submit(data) or {}).get("text") or ""), sends=True,
-                                                      said_before=said, taken=over.taken)
+                                                      asked=over.asked, answers=answers)
         return [Look("agreement", why=f"\u201c{pipeline._said_of(held)}\u201d")] if held else []
-
-    async def _keep_passed(self, run: Run, data: dict[str, Any]) -> None:
-        """A page of the form is about to be gone on from: what the last page may repeat of it (LookedOver.asked)."""
-        over, fields = run.went_in.over, [f for f in data.get("fields") or [] if isinstance(f, dict)]
-        over.asked += [q for q in map(its_question, fields) if q and q not in over.asked]
-        if took_agreement(fields):
-            with contextlib.suppress(Exception):  # (not kept: what the last page repeats of it is the person's to read)
-                words = await self.srv.browser.own_words(SIGNED_WORDS)
-                over.taken += [words] if words not in over.taken else []
 
     async def _last_page_looks(self, run: Run, data: dict[str, Any]) -> int:
         """The page a Submit led to, whose own button sends the application (NEOGOV's Certify & Submit), looked over
