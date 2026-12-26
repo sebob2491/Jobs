@@ -430,7 +430,7 @@ class SendingMixin:
         deadline = time.monotonic() + (0 if over.loading_stayed else pipeline.LOADING_WAIT)
         while data.get("loading_window") and time.monotonic() < deadline:
             await asyncio.sleep(pipeline.WAIT_STEP)
-            data = await self.srv.browser.read_again()
+            data = pipeline._rowed(await self.srv.browser.read_again())
         over.loading_stayed = over.loading_stayed or bool(data.get("loading_window"))
         return data
 

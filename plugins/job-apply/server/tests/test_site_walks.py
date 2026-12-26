@@ -1125,3 +1125,55 @@ def test_neogov_walk_leaves_the_account_to_the_person_where_accounts_are_theirs(
     assert fake_ats.said("social") == [], fake_ats.events
     assert "filled the Create Account form with your details and saved password" in r.log, r.log
     assert not any(line.startswith(("pressed “Continue with Email”", "created your account")) for line in r.log), r.log
+
+
+# ---------------------------------------------------------------------------------------- Phenom
+PHENOM = "https://careers.example.com"
+PHENOM_PAGES = [("/us/en/job/EX1", "phenom-walk-posting.html"), ("/us/en/hvhapply", "phenom-walk-short.html"),
+                ("/us/en/apply", "phenom-walk-apply.html")]
+
+
+def test_phenom_walk(srv, fake_ats, job_apply_home):
+    """A Phenom site, posting to review page (made up, the shapes of the live check of Dec 23): the posting's job alerts
+    box left alone, Apply Now, the short first form, the thank-you page's "Fill Out Application" (never taken for a sent
+    application, the chat never pressed), the rows the site read from the resume (none added), their month boxes picked
+    from the profile's own dates, "I currently work here" ticked for the job held, the native date question the one card
+    of questions, the text-message tick left, the privacy tick agreed to as accept_notices allows, and the review page,
+    Submit left to the person."""
+    job = srv.add_job(url=PHENOM + "/us/en/job/EX1", title="Equipment Technician", company="Example Fab")["job"]
+    desk = Desk(srv)
+    applier = desk.applier
+
+    async def go():
+        await fake_ats.serve(srv, PHENOM, PHENOM_PAGES)
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until_stopped(r)
+            asked = (r.status, r.need, [q["label"] for q in r.questions], r.reason)
+            if r.need == "questions":
+                desk.answer(job["id"], [{"label": q["label"], "value": "1/4/2027", "remember": False}
+                                        for q in r.questions])
+                await until_stopped(r)
+            return r, asked
+        finally:
+            await applier.stop()
+
+    r, asked = run(go())
+    assert asked[:3] == ("needs_you", "questions", ["What date are you available to start?*"]), (asked, r.log)
+    assert (r.status, r.need) == ("ready", ""), (r.status, r.need, r.reason, r.log)
+    assert "reached the review page" in r.log, r.log
+    [step] = fake_ats.said("step")
+    assert step["months"] == ["03/2021", "06/2018", "02/2021"], step
+    assert (step["start"], step["current"], step["rows"]) == ("2027-01-04", [True, False], 2), step
+    assert (step["texts"], step["terms"]) == (False, True), step
+    assert fake_ats.said("alerts") == [] and fake_ats.said("chat") == [], fake_ats.events
+    assert any(line == "ticked \u201cI have read and agree to the Privacy Notice and Terms of Use.\u201d for you "
+               "(settings.accept_notices)" for line in r.log), r.log
+    assert "clicked \u201cFill Out Application\u201d" in r.log, r.log
+    # (the record of what was agreed to is the tick's own words, never the text-message one beside it: the live
+    # check's audit reads it for sign-ups)
+    assert [(a["heading"], a["choices"]) for a in r.agreed] == [
+        ("I have read and agree to the Privacy Notice and Terms of Use.",
+         ["I have read and agree to the Privacy Notice and Terms of Use."])], r.agreed
+    no_submit(fake_ats, srv, r)

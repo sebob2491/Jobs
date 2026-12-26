@@ -580,6 +580,19 @@ def test_a_loading_window_over_the_page_is_waited_for_and_one_that_stays_is_said
     assert looked(srv, look, reads=[over]) == [["loading"]]
 
 
+def test_a_page_read_again_after_a_loading_window_has_its_rows_told_apart(srv, monkeypatch):
+    """The look after that wait read the page without its rows (each box's own job or school), so the answer the person
+    gave on the card for one job's row was looked for under another name, and said to be nobody's."""
+    monkeypatch.setattr(pipeline, "LOADING_WAIT", 1)
+    row = {"kind": "text", "required": True, "row": {"kind": "work", "n": 1}, "phenom": True}
+    read = [{**row, "id": "1.0", "label": "Company*", "value": "Ann's Diner"},
+            {**row, "id": "1.1", "label": "Reason for leaving*", "value": "Moved away"}]
+    page = pipeline._rowed({"fields": read})
+    once = {pipeline.once_key({}, f): f["value"] for f in page["fields"]}
+    look = ({**page, "loading_window": True}, "Your application", {})
+    assert looked(srv, look, reads=[{"fields": read}], once=once) == [[]]
+
+
 def test_what_the_site_took_from_the_resume_and_folded_away_is_said(srv):
     words = ("Profile Information 5 5 total item(s) Tailor your profile with ease - import from your resume or input "
              "manually. Experience 1 1 item(s) Skills 3 3 item(s) Review my information")

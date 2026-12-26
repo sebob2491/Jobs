@@ -1,0 +1,37 @@
+<!doctype html>
+<html data-ph-id="ph-page-element-page9-example"><head><meta charset="utf-8"><title>My Experience</title></head>
+<body class="phw-page-apply" data-ph-id="ph-page-element-page9-sample">
+<!-- Michaels' Phenom "My Experience" (saved, Dec 24), made up and cut down: its schools' boxes have the ids its jobs'
+     have (phff-field-endDate-0 twice), so a school past the last job is the only one whose own end is named by its own
+     label, "To(Actual or Expected)". One job (JOBS) and two schools, their names filled from the resume. -->
+<form>
+  <h2>Work Experience:</h2>
+  <div id="work"></div>
+  <button type="button" aria-label="Add Work Experience:">+ Add Experience</button>
+  <h2>Education:</h2>
+  <div id="education"></div>
+  <button type="button" aria-label="Add Education:">+ Add Education</button>
+  <p><button type="button" onclick="location.href='review.html'">Next</button></p>
+</form>
+<script>
+  const JOBS = 1;
+  const box = (name, n, label, value) => `<div><label for="phff-field-${name}-${n}">${label}</label>`
+    + `<input id="phff-field-${name}-${n}" name="${name}" value="${value || ''}"></div>`;
+  const row = (kind, n, boxes, to, given) => {
+    const div = document.createElement('div');
+    div.innerHTML = `<div role="group" aria-label="Entry ${n + 1}">${boxes}<fieldset><legend>Date Range</legend>`
+      + box('startDate', n, 'From', given.from) + box('endDate', n, to, given.to) + `</fieldset></div>`
+      + `<button type="button" aria-label="Remove ${kind}: ${n + 1}">-</button>`;
+    return div;
+  };
+  if (JOBS) document.getElementById('work').append(row('Work Experience', 0,
+    box('title', 0, 'Job title<span>*</span>', 'Equipment Technician')
+    + box('companyName', 0, 'Company<span>*</span>', 'Intel'), 'To<span>*</span>', { from: '03/2021' }));
+  ['Arizona State University', 'Mesa Community College'].forEach((school, n) => document.getElementById('education')
+    .append(row('Education', n, box('schoolName', n, 'School or University<span>*</span>', school)
+      + `<div><label for="phff-field-degree-${n}">Degree<span>*</span></label><select id="phff-field-degree-${n}"`
+      + ` name="degree" required><option value="">Please Select</option><option>High School (HS)</option>`
+      + `<option>Associates (AS)</option><option>Bachelor's (BS)</option><option>Master's (MS)</option></select></div>`,
+      'To(Actual or Expected)', {})));
+</script>
+</body></html>

@@ -15,6 +15,7 @@ import json
 import os
 import re
 import time
+import weakref
 from collections import Counter
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
@@ -37,9 +38,9 @@ from playwright.async_api import (
 from . import config
 from .ats import detect_ats
 from .autofill import (asks_citizenship_status, choose_option, choose_place, date_form, is_empty_value, names_a_status,
-                       norm, polarity)
+                       norm, parse_date, polarity, row_says, still_says)
 from .browser_blocks import BlocksMixin
-from .browser_dates import DatesMixin
+from .browser_dates import DatesMixin, Unread, date_shown
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin
 from .browser_uploads import AGAIN, NotShown, UploadsMixin
@@ -683,6 +684,28 @@ def _as_date(value: Any, field: dict) -> date | None:
     return None
 
 
+class DateRefused(ValueError):
+    """A date box given something it doesn't take: its words are what the box takes, for the person's card."""
+
+
+class DateLeft(DateRefused):
+    """A date box left showing another date than the one given it, which the desk couldn't take out again: `shown`."""
+
+    def __init__(self, wanted: str, shown: str) -> None:
+        super().__init__(f"its calendar put in {shown[:40]}, not {wanted}, and the desk couldn't take it out again")
+        self.shown = shown
+
+
+def _native_date(value: Any, input_type: str) -> str:
+    """A date box of the browser's own takes only the ISO form ("2027-01-04", a month box "2027-01"): the date as the
+    person or the profile writes it, put so. Words that are no date aren't typed."""
+    parts = parse_date(value)
+    if parts is None or input_type == "date" and parts[2] is None:
+        raise DateRefused(f"this box takes a date, like 01/04/2027, not {str(value)[:40]!r}")
+    year, month, day = parts
+    return f"{year:04d}-{month:02d}" + (f"-{day:02d}" if input_type == "date" else "")
+
+
 def _shows_day(shown: str, day: date) -> bool:
     """Does a date box show this day, in whatever form it writes dates ("11/02/2026", "2026-11-02", "Nov 2, 2026")?"""
     text = _SEPT.sub("Sep", re.sub(r"\s+", " ", str(shown or "")).strip())
@@ -736,6 +759,8 @@ class _View:
     actions: dict[str, dict] = field(default_factory=dict)
     follow_until: float = 0.0  # a new tab opened before then, by this view's tab, is followed
     date_typed: set[str] = field(default_factory=set)  # a date's parts typed in the fill under way
+    # Add buttons add_entries leaves alone, by where each stands (BlocksMixin._pressable)
+    adds_to_leave: dict[str, int | None] = field(default_factory=dict)
     # While the Job Desk works on a job, the tools stay on that job's tab (and the tabs it opens): a closed one
     # raises TabClosed instead of moving on to another tab
     strict: bool = False
@@ -767,6 +792,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
     def __init__(self) -> None:
         self._own = _View()  # Claude's tools' (and the desk's queue between jobs): _View
         self._desk_views: set[_View] = set()  # the views of the jobs the desk is filling now
+        self._rows: weakref.WeakKeyDictionary[Page, tuple[dict[str, str], dict[str, str]]] = \
+            weakref.WeakKeyDictionary()
         self._pw: Playwright | None = None
         self._ctx: BrowserContext | None = None
         self._launch_locks: dict[asyncio.AbstractEventLoop, asyncio.Lock] = {}
@@ -869,6 +896,15 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
     @_follow_until.setter
     def _follow_until(self, until: float) -> None:
         self._view.follow_until = until
+
+    @property
+    def adds_to_leave(self) -> dict[str, int | None]:
+        """One job's own (its view's): never another's, filled at once with it."""
+        return self._view.adds_to_leave
+
+    @adds_to_leave.setter
+    def adds_to_leave(self, leave: dict[str, int | None]) -> None:
+        self._view.adds_to_leave = leave
 
     @property
     def _date_typed(self) -> set[str]:
@@ -1057,6 +1093,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 result[key].extend(data.get(key, []))
             if data.get("wanted"):  # (a page's own word that a box is wanted: pipeline._page_says_wrong's alone)
                 result.setdefault("wanted", []).extend(data["wanted"])
+            if data.get("phenom"):  # (one of Phenom's pages: formjs.PHENOM_JS)
+                result["phenom"] = True
             if data.get("notices"):  # (its alerts, banners and headings outside any list: pipeline._applied_before's)
                 result.setdefault("notices", []).extend(data["notices"])
             if data.get("card_notices"):  # (and those in a card of its own, with the jobs the card names)
@@ -1071,11 +1109,42 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 result["empty_frame"] = True  # (Workday's application frame with nothing in it yet: formjs's unmounted)
             result["frame_headings"][prefix] = list(data.get("headings", []))
             result["frame_urls"][prefix] = frame.url
+        self._keep_rows(page, result["fields"])
         self._file_in(page, result["fields"], result["errors"])
         self.files_listed(page, result["fields"], result["errors"])
         self._fields = {f["id"]: f for f in result["fields"]}
         self._actions = {a["id"]: a for a in result["actions"]}
         return result
+
+    def _keep_rows(self, page: Page, fields: list[dict]) -> None:
+        """A job's or school's row (the reader's `row`) keeps one id for as long as it shows the same job, so what the
+        person answered for it goes in that job's boxes and no other's: told by what it shows (row_says), never by its
+        place alone, as a page may draw the next job in the boxes of one taken out, or sort them. One that shows
+        what a row no longer there showed is that row, drawn again or on a page loaded again, where only one of each
+        is so; any other that has changed to another job, or was emptied, is a new one, asked for itself."""
+        rows: dict[str, list[dict]] = {}
+        for f in fields:
+            if (row := f.get("row")) and row.get("id"):
+                rows.setdefault(row["id"], []).append(f)
+        if not rows:
+            return
+        ids, last = self._rows.setdefault(page, ({}, {}))  # (each element's row, and what each row last showed)
+        says = {i: row_says(g) for i, g in rows.items()}
+        shown = list(says.values())
+        kept = {i for i in rows if i in ids and still_says(last.get(ids[i], ""), says[i])}
+        for i, said in says.items():
+            if said and shown.count(said) == 1 and (i not in kept or last.get(ids[i]) != said):
+                held = {ids[r] for r in kept if r != i}
+                gone = [g for g, was in last.items() if was == said and g not in held]
+                if len(gone) == 1:
+                    ids[i] = gone[0]
+                    kept.add(i)
+            if i not in kept:
+                ids[i] = f"{i} {len(last)}" if i in last else i
+                kept.add(i)
+            last[ids[i]] = said or last.get(ids[i], "")
+            for f in rows[i]:
+                f["row"]["id"] = ids[i]
 
     @staticmethod
     async def _shown(frame: Frame) -> bool:
@@ -1793,6 +1862,11 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         if item.get("secret"):
                             await self._keep_secret(page, field["id"], confirmed=True)
                         out[i] = {"id": fid, "label": field.get("label", ""), "ok": True, "result": outcome}
+                        if isinstance(outcome, Unread):  # (a date the box shows in a way the desk can't read)
+                            out[i]["unread"] = outcome.shown
+                            await self._locator(page, field["id"]).evaluate(
+                                "(el, said) => el.setAttribute('data-ja-unread', said)",
+                                f"{item.get('value')} | {outcome.shown}", timeout=FOCUS_TIMEOUT)
                         if outcome in ("filled", "typed") and not item.get("secret"):
                             typed = self._typed.setdefault(page.url, set())
                             if len(typed) < 200:
@@ -1805,8 +1879,11 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                                 pass
                     except Exception as e:  # report and keep going; one odd widget shouldn't stop the rest
                         out[i] = {"id": fid, "ok": False,
-                                  "error": f"{type(e).__name__}: {str(e).splitlines()[0][:300]}",
+                                  "error": (str(e) if isinstance(e, DateRefused)
+                                            else f"{type(e).__name__}: {str(e).splitlines()[0][:300]}"),
                                   **({"options": e.entries} if isinstance(e, (PickedAGroup, NoMatch)) else {}),
+                                  # (it holds a wrong date, which only the person can take out)
+                                  **({"left": e.shown} if isinstance(e, DateLeft) else {}),
                                   # (the group whose entries those are: a citizenship's country, for its statuses)
                                   **({"group": e.group} if isinstance(e, PickedAGroup) else {})}
                     finally:
@@ -2063,8 +2140,17 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 return False
         except (PlaywrightError, PlaywrightTimeout):
             return False
-        if field.get("date") and (day := _as_date(value, field)) is not None and _shows_day(current, day):
-            return True  # (a date picker shows its day in its own form: "Nov 2, 2026" for "11/02/2026")
+        if not field.get("phenom"):
+            if field.get("date") and (day := _as_date(value, field)) is not None and _shows_day(current, day):
+                return True  # (a date picker shows its day in its own form: "Nov 2, 2026" for "11/02/2026")
+        elif field.get("date") and (parts := parse_date(value, date_form(field))) is not None:
+            # (in its own form here too, a month's box "05/22" for May 2022)
+            shows = date_shown(current, parts, date_form(field))
+            if shows or parts[2] and _shows_day(current, date(*parts)):  # type: ignore[arg-type]
+                return True
+            if shows is None and await loc.evaluate("el => el.getAttribute('data-ja-unread')") \
+                    == f"{value} | {current}":  # (one the desk put in, in words it can't read: never put in again)
+                return True
         return norm(current) == norm(str(value)) or choose_option(str(value), [current], exact_only=True) is not None
 
     async def _fill_one(self, page: Page, field: dict, value: Any, given: dict[str, Any] | None = None) -> str:
@@ -2157,13 +2243,25 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         if kind == "listbox":
             return await self._pick_from_listbox(page, loc, field, value)
         if kind == "combobox":
-            if field.get("date") and (day := _as_date(value, field)) is not None:  # a date picker's: its day picked
-                return await self._pick_date(page, loc, field, day)
+            if field.get("date") and not field.get("phenom"):  # a date picker's: its day picked
+                if (day := _as_date(value, field)) is not None:
+                    return await self._pick_date(page, loc, field, day)
+            elif field.get("date"):  # (Phenom's: its day, or month, picked in its calendar)
+                if (parts := parse_date(value, date_form(field))) is not None:
+                    return await self._pick_phenom_date(page, loc, field, parts)
+                if field.get("readonly"):
+                    raise DateRefused(f"this box takes a date, like 01/04/2027, not {str(value)[:40]!r}")
             if field.get("readonly"):  # pick-only: open the menu and choose, nothing to type into
                 return await self._pick_from_listbox(page, loc, field, value)
             if await loc.evaluate(TWIN_TICKED_JS) is not None:  # BrassRing's search box for several choices (run 88)
                 return await self._tick_in_multiselect(page, loc, field, value)
             return await self._type_and_pick(page, loc, field, value)
+        if field.get("calendar") and str(value or "").strip():
+            return await self._type_calendar_date(page, loc, field, value)
+        if field.get("phenom") and field.get("input_type") in ("date", "month") and str(value or "").strip():
+            await loc.fill(_native_date(value, field["input_type"]))
+            await loc.evaluate("el => el.blur()")
+            return "filled"
         text = "" if value is None else str(value)
         if isinstance(value, bool):
             text = "Yes" if value else "No"

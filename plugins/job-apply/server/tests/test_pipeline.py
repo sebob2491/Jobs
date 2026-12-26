@@ -16159,6 +16159,41 @@ def test_a_workday_experience_page_is_filled_block_by_block(srv, monkeypatch, jo
     assert shown == ["03", "2021", "06", "2018", "02", "2021", school, "Bachelors", "2016", "2020"], shown
 
 
+@pytest.mark.parametrize("first, pressed_again, left", [
+    ({"before": 2, "after": 2, "clicks": 0, "add_button_found": True}, 1, None),
+    ({"before": 0, "after": 0, "clicks": 1, "add_button_found": True, "wrong": True, "removed": False,
+      "where": "3 Add"}, 2, {"3 Add": None}),
+    ({"before": 0, "after": 0, "clicks": 1, "add_button_found": True, "drew_none": True, "where": "3 Add"}, 2,
+     {"3 Add": 0}),
+    ({"before": 0, "after": 1, "clicks": 1, "add_button_found": True, "add_button_covered": True}, 2, {}),
+])
+def test_a_section_done_with_is_never_added_to_again(srv, first, pressed_again, left):
+    """The Venetian's "Gaps in Employment" Add was pressed on 14 passes, and Michaels' rows added on each. Rows enough,
+    and a later pass presses nothing there again; a button whose press drew no row of the kind is named to the browser
+    as one to leave; a covered button is tried."""
+    applier, calls = Applier(srv), []
+
+    class Stub:
+        class browser:
+            adds_to_leave: dict = {}
+
+        async def add_entries(self, section, count=None):
+            calls.append(dict(self.browser.adds_to_leave))
+            return {"wanted": 2, **first}
+    applier.srv = Stub()
+    run_ = pipeline.Run(job_id=1, title="Team Member", company="Example Stores")
+
+    async def go():
+        await applier._add_blocks(run_, pipeline._Pass(0.0), "work", {"phenom": True}, (0, "", "", frozenset()))
+        await applier._add_blocks(run_, pipeline._Pass(0.0), "work", {"phenom": True}, (0, "", "", frozenset()))
+    run(go())
+    assert len(calls) == pressed_again, (calls, run_.log)
+    if pressed_again == 2:
+        assert calls[1] == left, calls
+    if first.get("wrong"):
+        assert any("still there" in line for line in run_.log), run_.log
+
+
 def test_an_extra_block_is_deleted_only_when_empty_last_and_one_the_desk_added(srv):
     """The review's limits on _drop_added_extra: never a block with anything in it, nor one of a kind the desk added
     none of on this pass, nor the only block of its kind, nor one before others (Workday numbers those after it down),
@@ -21959,6 +21994,34 @@ def test_a_yes_of_the_persons_that_didnt_go_in_is_never_replaced_by_the_desks_no
     assert saved is None and ticked == 0, (saved, ticked)
     assert not [line for line in r.log if line.startswith("said No")], r.log
     assert (status, need) == ("needs_you", "questions"), (status, need, r.reason, log)
+
+
+def test_a_link_to_fill_out_the_application_is_a_way_in_and_never_a_sent_application():
+    """Five Guys' Phenom (live, Dec 23): a short first form, then "Thank you, ... complete the application." over a
+    link "Fill Out Application" and a chat beside it. The link is the way in; the page is partway, whatever thanks it
+    says; and the chat's buttons are never pressed. A button of the same words, or "Complete Application", is none."""
+    link = {"text": "Fill Out Application", "way_link": True}
+    chat = [{"text": t} for t in ("Explore Jobs", "Ask a question")]
+    data = {"fields": [], "actions": [*chat, link]}
+    text = "Thank you for applying. The next step is to complete the application."
+    assert pick_next(data["actions"], False) is link and pick_next(data["actions"], True) is link
+    assert pipeline._mid_application(data, text) and pipeline._sent_already(data, text, True) == ""
+    assert pipeline.classify({**data, "fields": []}, "Please verify your email.") == "page"
+    assert pick_next([*chat, {"text": "Fill Out Application"}], False) is None
+    assert pick_next([*chat, {"text": "Complete Application", "is_submit": True}], False) is None
+
+
+@pytest.mark.parametrize("label", ["You are applying for -",
+                                   "I have read and agree to the Privacy Notice and Terms of Use."])
+def test_a_renamed_privacy_tick_is_judged_as_before(label):
+    """A tick named by its own words is attested (or not) by what was read before the renaming: the same choice either
+    way, and a waiver in its old heading still leaves it to the person."""
+    q = {"id": "a", "kind": "checkbox_group", "required": True, "label": label,
+         "options": ["I have read and agree to the Privacy Notice and Terms of Use."]}
+    want = q["options"]
+    assert pipeline._attestation(q) == want
+    assert pipeline._attestation({**q, "heading": "You are applying for -"}) == want
+    assert pipeline._attestation({**q, "heading": "I waive my right to a jury trial"}) is None
 
 
 ORACLE_SITE = "https://abcd.fa.us2.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_1/job/1"

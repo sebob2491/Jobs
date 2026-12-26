@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from collections.abc import Awaitable, Callable, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
@@ -43,13 +43,14 @@ from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from .systems import SYSTEMS
 from . import learned as learned_buttons
-from .search import every_employer, no_answer, unreached_at
+from .search import TITLE_IDEAS, every_employer, hourly_title_matches, no_answer, unreached_at
 from .tracker import city_key, title_key
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board, shared_system
 from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_label, documents_asked, documents_named,
                        entry_list_unloaded,
                        _CHOICE_KINDS, is_empty_value, kept_documents, norm, opens_with_email, phone_digits,
-                       profile_entries, resolve_field, unset_choice, polarity, tailored_document,
+                       asked_with, in_rows, named_by_its_choices, one_entrys, resolve_field, unset_choice,
+                       polarity, tailored_document,
                        works_there_now)
 from .browser_tabs import doc_status, limited_at
 from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATION_RE, SUBMIT_RE, SubmitBlocked,
@@ -63,7 +64,8 @@ from .pipeline_letters import LettersMixin
 from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (LAST_LOOKS, LookedOver, OwnPress, SendingMixin, _asks, _asks_the_same, begun_before,
                                boxes_as_shown, its_submit, lines_said, looks_said, step_numbers, own_press, things_said)
-from .review_check import (Look, Put, box_agrees, from_the_box_before, waiver_above, words_above, yes_agrees)
+from .review_check import (ABOUT_WHOLE, Look, Put, box_agrees, from_the_box_before, waiver_above, words_above,
+                           yes_agrees)
 
 
 # ---------------------------------------------------------- timings and limits
@@ -928,9 +930,27 @@ _DRAFT_ENTRY = re.compile(r"^continue (?:your |my )?(?:saved )?application$", re
 _GOES_TO_APPLICATION = re.compile(r"^continue to application$", re.I)
 
 
+# A link that reads as going on with an application already begun ("Complete Your Application"): a kept draft's, as
+# Continue Application is, though a button of these words may send what's filled in, so a link alone (the reader's
+# way_link)
+_FINISH_DRAFT = re.compile(r"^complete (?:your|the) application$", re.I)
+
+
+def _is_draft(action: dict[str, Any]) -> bool:
+    """Is a button or link one of an application kept from an earlier visit (_DRAFT_ENTRY, _FINISH_DRAFT)?"""
+    said = final_text(action.get("text") or "")
+    return bool(_DRAFT_ENTRY.match(said) or action.get("way_link") and _FINISH_DRAFT.match(said))
+
+
 def _way_in(text: str) -> bool:
     """A posting's way into its application: an Apply (_ENTRY), or a saved draft's Continue Application."""
     return bool(_ENTRY.match(text) or _DRAFT_ENTRY.match(text))
+
+
+def _action_in(action: dict[str, Any]) -> bool:
+    """A way into the application by its words (_way_in), or a link the form reader marks as one that goes on to the
+    rest of it ("Fill Out Application": Five Guys' Phenom, the live check of Dec 23)."""
+    return bool(action.get("way_link")) or _way_in(final_text(action.get("text") or ""))
 # The words of a button that sends an application once it's filled in: on a form, never the way in
 _APPLY_SENDS = re.compile(r"^(apply|apply now|apply online|easy apply|quick apply|apply for (?:this|the) (?:job|"
                           r"position|role)(?: online)?|apply to (?:this )?job)$", re.I)
@@ -1542,7 +1562,9 @@ class Run:
     # the posting whose way in the desk pressed (its address), and the boxes and the ways on (a Next) it had then, by
     # their words: a box drawn since, with a way on of its own, is the application's (_drawn_by_apply)
     before_apply: tuple[str, Counter[str], Counter[str]] | None = None
+    form_at: str = ""  # the address of the first form filled for it, which may name the job by the site's own id
     profile_name_redone: bool = False  # a "Create your profile" name box put right once (_profile_dialog_pause)
+    by_way_link: bool = False  # a "Fill Out Application" link pressed, and the form it opens not looked at yet
     seen_form: bool = False  # got into the application itself (so a page with only Submit is its review page)
     cookies_asked: set[str] = field(default_factory=set)  # sites paused on once for a cookie banner
     resetting: bool = False  # asked the site for a password reset (settings.manage_accounts): its link is awaited
@@ -1626,6 +1648,15 @@ class Run:
     # page (its address, bare) whose next steps make one (_email_account_view), until the application shows
     account_page: str = ""
     statement_accepted: bool = False  # a Create Account's data privacy statement accepted for them (_accept_statement)
+    # the employers and schools its form shows of the person's past that the profile doesn't have (the site's reading of
+    # the resume): kept out of reports, notes and the run history
+    past_places: set[str] = field(default_factory=set)
+    # the end dates of jobs still held that a pass of the desk's has been over (own_key): one there after that may be
+    # the person's, and is left
+    ends_looked: set[str] = field(default_factory=set)
+    # date boxes left showing a date the desk's pick put in by mistake and couldn't take out (browser.DateLeft), by
+    # placed_key: that date, and the question to put to the person, once ("told")
+    left_wrong: dict[str, dict[str, Any]] = field(default_factory=dict)
     account_finished: bool = False  # pressed the Create Account's second step (UKG Pro's "Almost there!"): never again
     # the person's answers to an account form's security questions, given on the desk's card, by box (placed_key): for
     # that form alone, used once, never remembered, logged, nor shown anywhere (never in public())
@@ -1770,6 +1801,13 @@ class Run:
     # has entries, as (blocks there, entries wanted): the job stops for them (issue #112, note 32). What a card said
     # of them, and what a Resume was pressed on: an unchanged shortfall is gone on with once, noted on the review card
     entries_short: dict[str, tuple[int, int]] = field(default_factory=dict)
+    # The Add buttons never pressed again in this application (_add_blocks), by section, page address and where each
+    # stands: one whose press drew no row of the kind ("wrong", 0) or none at all ("nothing", the rows there then:
+    # pressed again only once there are more)
+    entries_closed: dict[str, tuple[str, int]] = field(default_factory=dict)
+    # A section whose rows were all there, and the step they were on (_step_loaded: a later pass that reads fewer of
+    # them there adds none; the form loaded again, or another step, is looked at afresh)
+    entries_whole: dict[str, tuple[Any, ...]] = field(default_factory=dict)
     entries_told: dict[str, tuple[int, int]] = field(default_factory=dict)
     entries_ok: dict[str, tuple[int, int]] = field(default_factory=dict)
     page_info: dict[str, Any] = field(default_factory=dict)  # what the page looked like when it paused
@@ -1862,7 +1900,9 @@ class Run:
                                 "reset_spent_said", "account_known", "reset_no_mail", "reopened_elsewhere", "reopened",
                                 "sign_in_tries", "sign_in_key", "accounts_tried", "account_made", "account_in",
                                 "account_page", "account_finished", "verifying", "verify_resent", "mail_looks",
-                                "mail_last", "entries_short", "entries_told", "entries_ok", "account_answers",
+                                "mail_last", "entries_short", "entries_told", "entries_ok", "entries_closed",
+                                "entries_whole",
+                                "account_answers", "past_places", "ends_looked", "form_at", "left_wrong",
                                 "employer_mail", "others_mail", "went_in", "left_page", "begun_before",
                                 "cards_open", "cards_by_hand",
                                 "agreed", "draft_pages",
@@ -2073,12 +2113,13 @@ def classify(data: dict[str, Any], text: str) -> str:
         return "bot_check"
     if any(f["kind"] == "password" and not _code_box(f) for f in fields):
         return "sign_in"
-    actions = [a.get("text", "") for a in data.get("actions", [])]
+    ways = data.get("actions", [])
+    actions = [a.get("text", "") for a in ways]
     if not fields and any(re.match(r"^sign in with ", a, re.I) for a in actions):
         return "sign_in"  # Workday: "Sign in with email / Google / Apple"
     if any(_code_box(f) for f in fields):
         return "email_code"
-    if not fields and _VERIFY_EMAIL.search(text[:3000]) and not any(_way_in(final_text(a)) for a in actions):
+    if not fields and _VERIFY_EMAIL.search(text[:3000]) and not any(_action_in(a) for a in ways):
         return "email_code"  # "we sent you a link to verify your account"
     return "form" if fields else "page"
 
@@ -2092,13 +2133,17 @@ def pick_next(actions: list[dict[str, Any]], in_form: bool) -> dict[str, Any] | 
     steps = [a for a in usable if _STEP.match(final_text(a["text"]))]
     # (never the site's own header or navigation link to its list of jobs: Station Casinos' Oracle, live run 144, has
     # an "Apply Now" there, to <site>/requisitions, before the posting's own)
-    entries = [a for a in usable if _ENTRY.match(final_text(a["text"])) and not _SOCIAL.search(a["text"])
+    entries = [a for a in usable if (_ENTRY.match(final_text(a["text"])) or a.get("way_link") and not _is_draft(a))
+               and not _SOCIAL.search(a["text"])
                and not (_AVOID.search(a["text"]) and "manually" not in a["text"].lower())
                and not (a.get("site_nav") and _job_list(a.get("goes_to")))]
+    # (a "Fill Out Application" link beside the page's own Apply, a paper form's maybe, is never the way in)
+    if any(not a.get("way_link") and not a.get("site_nav") for a in entries):
+        entries = [a for a in entries if not a.get("way_link")]
     # a saved draft's "Continue Application", on a page (never a form's step), where it's the page's one way in: beside
     # an Apply, or with others like it (a list of applications kept, each another job's, as a candidate home lists
     # them), it's not (issue #112, note 38's review). Whose draft it is, _drive asks (_own_draft)
-    drafts = [a for a in usable if _DRAFT_ENTRY.match(final_text(a["text"]))]
+    drafts = [a for a in usable if _is_draft(a)]
     if not in_form and not entries and len(drafts) == 1:
         entries = drafts
     # an open menu's own entry ("Apply Now" under Qorvo's "Apply now ▾") before the toggle again; and the page's own
@@ -2942,6 +2987,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
     async def _keep_boxes(self, run: Run, tab: Any) -> None:
         browser = self.srv.browser
         data, _ = await browser.peek(tab)
+        data = _rowed(data)
         boxes = self._correctable(data)
         if boxes is None:
             return
@@ -2992,6 +3038,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if browser.acts(tab) != left["acts"] or await browser.acted(tab) is False:
             return
         data, _ = await browser.peek(tab)
+        data = _rowed(data)
         fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
         if any(f.get("kind") == "password" for f in fields) or browser.acts(tab) != left["acts"]:
             return
@@ -3072,6 +3119,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if browser.acts(tab) != kept.get("acts"):
             return []  # (the desk's or Claude's tools took the tab since: a change may be theirs)
         data, _ = await browser.peek(tab)
+        data = _rowed(data)
         now = self._correctable(data)
         if now is None or _bare(str(data.get("url") or "")) != kept["url"] \
                 or tuple(str(h) for h in data.get("headings") or []) != kept["headings"]:
@@ -4191,7 +4239,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         words for a box ("ticked", "Yes"): history.short_reason takes them out as whole words, 4 characters or more."""
         hidden = set(_secret_values()) | {mail[1] for mail, job_id in list(_MAIL_TAKEN.items()) if job_id == run.job_id}
         hidden |= _texts(run.once) | _texts(run.account_answers) | {run.sign_in_key}
-        hidden |= {str(e.get("value") or "") for e in list(run.went_in.answers.values())}
+        hidden |= {str(e.get("value") or "") for e in list(run.went_in.answers.values())} | _past_places(run)
         try:
             data = config.Profile.load().data
             # (a saved answer's question, its core and the employer it was given at are no answer of the person's)
@@ -4207,12 +4255,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         has those, as a report says them): what's this run's alone, should a page's error the desk quotes echo it. The
         desk's secrets, the digest of the password it signed in with, the person's answers for this application and
         what was typed into the form (4 characters or more; not a choice a list offered: "Mobile Phone"), and an account
-        form's security answers and the codes the inbox gave for this job (3 or more: report.build takes them out as
+        form's security answers, the codes the inbox gave for this job and the past employers its form shows that the
+        profile doesn't have (3 or more: report.build takes them out as
         whole words). Never the profile's own words, which a report also says as a page's ("Workday", a job's title)."""
         hidden = {v for v in set(_secret_values()) | _texts(run.once) | {run.sign_in_key}
                   | {str(e.get("value") or "") for e in list(run.went_in.answers.values()) if e.get("kind") == "answer"}
                   if len(v.strip()) >= 4}
-        hidden |= {v for v in _texts(run.account_answers)
+        hidden |= {v for v in _texts(run.account_answers) | _past_places(run)
                    | {mail[1] for mail, job_id in list(_MAIL_TAKEN.items()) if job_id == run.job_id}
                    if len(v.strip()) >= 3}
         return {v for v in hidden if " ".join(v.split()).casefold() not in _DESK_WORDS}
@@ -4914,10 +4963,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             # (an optional question of theirs alone, an ID at this employer: Save and carry on with it left empty
             # leaves it empty)
             optional = all(q.get("employer_id") and not q.get("required") for q in pending)
-            keeps = "" if all(map(yes_agrees, pending)) \
-                else f", and remembers {them} for next time unless you untick that"
+            # (what's asked about one past job or school is never remembered, Desk._take_answers, nor is an answer that
+            # agrees to what the desk never agrees to: the card says each)
+            of_one = [one_entrys(q) for q in pending]
+            keeps = ", for this application only." if all(
+                one or named_by_its_choices(q) for q, one in zip(pending, of_one)) else "." if all(
+                one or named_by_its_choices(q) or yes_agrees(q) for q, one in zip(pending, of_one)) else (
+                f", and remembers {them} for next time unless you untick that."
+                + (" What's asked about one past job or school is for this application only." if any(of_one) else ""))
             self._pause(run, "questions", f"{_count(len(pending), 'question')} your profile doesn't answer. Answer "
-                        f"{them} here: the desk fills {them} in{keeps}."
+                        f"{them} here: the desk fills {them} in" + keeps
                         + (f" {'It is' if len(pending) == 1 else 'They are'} optional: to leave {them} empty, press "
                            "Save and carry on." if optional else "")
                         + couldnt, pending, code="questions")
@@ -4945,8 +5000,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # (a box to tick the profile's no left unticked wasn't lost: a required one is theirs to say, ticked or not)
         lost = [f for f in boxes if str(f.get("id")) in filled and f.get("kind") != "checkbox"]
         refused = [f for f in boxes if f.get("bad") and not is_empty_value(f.get("value")) and f not in lost]
-        questions = [{**{k: f[k] for k in ("id", "kind", "label", "section", "sublabel", "options", "role")
-                         if f.get(k) not in (None, [])}, "required": True,
+        questions = [{**asked_with(f, _QUESTION_KEYS), "required": True,
                       **({"error": "the page didn't keep what was filled in"} if f in lost
                          else {"error": "the page doesn't take what's in it"} if f in refused else {})}
                      for f in boxes]
@@ -5153,8 +5207,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if code not in WATCHED_STOPS:
             run.carried_from = ""
         run.no_retry = run.seen_sent = False  # (a stop that's never tried again by itself says so after this)
-        # (one whose agreeing answer is never remembered says so on the card)
-        run.questions = [{**q, "each_time": True} if yes_agrees(q) else q for q in questions or []]
+        # (one about one past job or school says so, for its card: no Remember, and answered for its own box; one whose
+        # agreeing answer is never remembered says so too, and one whose question the page doesn't name)
+        run.questions = list(questions or [])
+        for mark, says in (("one_entrys", one_entrys), ("each_time", yes_agrees), ("unnamed", named_by_its_choices)):
+            run.questions = [{**q, mark: True} if says(q) else q for q in run.questions]
         if not any(q.get("account") for q in run.questions):
             run.account_answers = {}  # (answers from an account form's card go into that form alone, on the way back)
         # (paused for their hands while they're at another job's tab, filled at once with it: its turn comes next, its
@@ -5228,7 +5285,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
     async def _look(self, text: bool = True) -> tuple[dict[str, Any], str]:
         """The page as the desk reads it: its form, and with `text` its words (a read of their own, left out where
         they aren't wanted: the waits look every half second, the review of Oct 15)."""
-        data = await self.srv.inspect_form(include_dropdown_options=False)
+        data = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
         said = await self.srv.page_text(4000) if text else ""
         data["challenge"] = await self.srv.browser.challenge_showing()
         return data, said
@@ -5545,10 +5602,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                   or any(f.get("kind") == "password" for f in data.get("fields") or []))
                 return
             actions = data.get("actions") or []
-            entry_here = any(_way_in(final_text(a["text"])) and not a.get("disabled") for a in actions)
+            entry_here = any(_action_in(a) and not a.get("disabled") for a in actions)
             # (a link that only scrolls to the form with this page's boxes says that form is the application: pick_next
             # never presses it)
-            goes_in = any(_way_in(final_text(a["text"])) and not a.get("disabled") and not _to_the_boxes(a, data)
+            goes_in = any(_action_in(a) and not a.get("disabled") and not _to_the_boxes(a, data)
                           for a in actions)
             if kind == "form" and goes_in and not _application_like(data) and not _apply_is_the_boxes(data) \
                     and not _drawn_by_apply(run, data):
@@ -6147,27 +6204,28 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         looked at again (lap.data, lap.text). Then what's still unanswered: filled again where answers drew new
         questions, a list that didn't load reloaded once, an unfit school's block or an extra empty one deleted, or the
         stop for what's left. ON with lap.entry_here as the page is after the fill."""
-        srv = self.srv
+        if run.by_way_link:
+            run.by_way_link = False  # (asked once: after their Carry on it's theirs)
+            if other := _headed_by_another(lap.data, lap.text, run.title):
+                await self._bring_forward(run)
+                self._pause(run, "stuck", f"\u201cFill Out Application\u201d on {_site(run, lap.data)} opened an "
+                            f"application that says it's for \u201c{_short(other)}\u201d, so I filled nothing in it. "
+                            "If it is this job's, press Carry on; if not, open this job's posting in the desk's "
+                            "browser window, or skip the job.", code="no_way_in")
+                return _Then.STOP
+        run.form_at = run.form_at or str(lap.data.get("url") or "")
         run.seen_form = True
         run.came_back_empty = False  # (the site's back: an empty page later is another's, the review of 0.3.171)
         once_failed = await self._fill_once(run, lap.data)
         ps.filled_values |= {norm(v) for v in run.once.values() if isinstance(v, str) and v.strip()}
-        key = _fingerprint(lap.data)
-        if key not in ps.entries_done and _EXPERIENCE_PAGE.search(" ".join(lap.data.get("headings") or [])):
-            ps.entries_done.add(key)
-            for section in ("work", "education"):
-                # (one block fewer for each school deleted from this job's form: never added back)
-                run.did("pressed", f"Add ({section})")
-                added = await srv.add_entries(section, **({"count": len(profile_entries(
-                    config.Profile.load(), "education_history")) - len(run.schools_dropped)}
-                    if section == "education" and run.schools_dropped else {}))
-                if added.get("clicks"):
-                    self._log(run, f"added {added['clicks']} {section} block(s)")
-                    ps.blocks_added[section] = ps.blocks_added.get(section, 0) + added["clicks"]
-                if added.get("add_button_covered"):
-                    self._log(run, f"couldn't press the {section} section's Add button: something on the page "
-                              "covers it, so its blocks are left as they are")
-                self._note_short_entries(run, section, added, lap.data)
+        if _EXPERIENCE_PAGE.search(" ".join(lap.data.get("headings") or [])):
+            # (Phenom's once a page as it was loaded: one that starts over reads the same, with its blocks gone)
+            step, words = await self._step_loaded(run, lap.data) if lap.data.get("phenom") else ((), "")
+            key = (_fingerprint(lap.data), step)
+            if key not in ps.entries_done:
+                ps.entries_done.add(key)
+                for section in ("work", "education"):
+                    await self._add_blocks(run, ps, section, lap.data, step, words)
         # a cover letter box while the job's letter is still being written: waited for (no part of the pass's own time)
         ps.began += await self._letter_ready(run, lap.data)
         # a resume kept from before in its box (Workday's), where this job has one tailored for it: deleted, for
@@ -6179,10 +6237,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         ps.filled_ids |= {str(f["id"]) for f in result["filled"] if f.get("id")}
         ps.filled_values |= {norm(f["value"]) for f in result["filled"] if f.get("value") not in (None, "")}
         if not await self._replaced_in(run, lap.data, replacing, result):
-            await self._look_over(run, await srv.browser.read_again())
+            await self._look_over(run, _rowed(await self.srv.browser.read_again()))
             return _Then.STOP
         _required_by_errors(result, lap.data)
         pending, missing_files = _pending(result, once_failed, run.asked_once)
+        pending += _left_wrong(run, lap.data, pending)
         self._note_skipped(run, result)
         asked = {str(q["id"]) for q in pending if q.get("id") is not None}
         pending = await self._attest(run, pending)
@@ -6225,7 +6284,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return bool(q.get("error")) and not str(q["error"]).startswith("KeyError")
 
         pending = [q for q in pending if refused(q) or not answered(q)]
-        if (_new_required(before, lap.data) or result.get("countries_corrected")) and page_key not in ps.refilled:
+        # (or a row the fill made one the person has answered for already, on a page loaded again: browser._keep_rows)
+        row_known = any((now.get(q.get("id")) or q).get("row_key") != q["row_key"] for q in pending if q.get("row_key"))
+        if (_new_required(before, lap.data) or result.get("countries_corrected") or row_known) \
+                and page_key not in ps.refilled:
             # answers drew new questions ("If yes, explain"): fill those too; or a country the site preset,
             # corrected, drew that country's boxes over the old ones' ids (Onto's Workday, run 118: Mexico's
             # "Father's Family Name" relabelled Last Name), and what was planned for the other is gone
@@ -6240,6 +6302,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             # a school's block is deleted for having no fitting choice: an empty list has none for anything
             run.list_reloaded = True
             ps.entries_done.clear()  # (the blocks it added are gone with the reload)
+            run.entries_closed = {s: v for s, v in run.entries_closed.items() if v[0] == "wrong"}
+            run.entries_whole.clear()
             ps.blocks_added.clear()
             ps.filled_ids.clear()
             ps.filled_values.clear()
@@ -6269,6 +6333,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         await self._look_over(run, lap.data, asked={str(q.get("id")) for q in pending})
         if self._stop_for_what_is_left(run, gaps, pending, missing_files, gap_code):
             run.entries_told = short
+            for wrong in run.left_wrong.values():
+                wrong["told"] = True
             return _Then.STOP
         # the page's required boxes, read again as filled, before its Next is pressed or the job is called ready (the
         # owner's notes 47, 48, 50 and 51, Oct 20: "Ready to submit", and a Save and Continue pressed on a step it had
@@ -6294,7 +6360,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 self._watch(run, lap.data)
                 return _Then.STOP
         actions = lap.data.get("actions") or []
-        lap.entry_here = any(_way_in(final_text(a["text"])) and not a.get("disabled") for a in actions)
+        lap.entry_here = any(_action_in(a) and not a.get("disabled") for a in actions)
         return _Then.ON
 
     async def _pick_action(self, run: Run, ps: _Pass, lap: _Lap) -> _Then:
@@ -6423,9 +6489,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         press as the circle and stall checks compare them."""
         srv = self.srv
         assert lap.action is not None  # (_pick_action's: a lap with none goes no further)
-        if _DRAFT_ENTRY.match(final_text(lap.action["text"])) and not _own_draft(
-                lap.action, lap.data,
-                str((srv.tracker().get(run.job_id, with_description=False) or {}).get("url") or "")):
+        begun = _is_draft(lap.action) or bool(lap.action.get("way_link"))
+        job = (srv.tracker().get(run.job_id, with_description=False) or {}) if begun else {}
+        another = begun and lap.data.get("phenom") and _names_another_job(str(lap.action.get("href") or ""), job,
+                                                                          run.form_at)
+        if begun and (another or not _own_draft(lap.action, lap.data, str(job.get("url") or ""))
+                      and not _after_own_form(run, lap.action, lap.data, lap.text, own_id=another is False and bool(
+                          _named_jobs(str(lap.action.get("href") or ""))))):
             # an application kept from an earlier visit, on a page that doesn't say it's this job's (a candidate
             # home, a sidebar: another job's draft would be filled, and its review page shown, as this job's)
             await self._bring_forward(run)
@@ -6542,8 +6612,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         ps.pressed_on.append(f"\u201c{lap.action['text'].strip()}\u201d on {_page_said(lap.data)}")
         looked = _fingerprint(lap.data)
         run.did("pressed", lap.action)
+        run.by_way_link = run.by_way_link or bool(lap.action.get("way_link"))
         if lap.kind == "form":  # (what the site wrote in its boxes since they were looked over goes on with them too)
-            now = await srv.browser.read_again()
+            now = _rowed(await srv.browser.read_again())
             if boxes_as_shown(now) != boxes_as_shown(lap.data) and now["url"] == lap.data.get("url"):
                 await self._look_over(run, now)
         run.went_in.over.going_on(lap.data)
@@ -6579,7 +6650,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                   is not None):
             # (its first press: a later one may come as the application's step is on its way, the address there already)
             run.before_apply = _as_it_was(lap.data)
-        if _DRAFT_ENTRY.match(final_text(lap.action["text"])) and lap.kind == "page" and not run.draft:
+        if _is_draft(lap.action) and lap.kind == "page" and not run.draft:
             # an application the site kept from an earlier visit (a draft), with the answers it was given then:
             # the profile's may have changed since (issue #112, note 38: the work descriptions), so its boxes are
             # checked against the profile, page by page (Applier._autofill)
@@ -6937,7 +7008,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return _Then.AGAIN
         if (gone := _gone_notice(data, text)) and not ps.pressed and not run.seen_form and not run.pressed_before \
                 and not _app_fields(data) and self._posting_address(run, data) \
-                and not any(_way_in(final_text(a["text"])) for a in data.get("actions") or []):
+                and not any(_action_in(a) for a in data.get("actions") or []):
             # the posting's own first page (reloaded once above), with nothing done on it and no way in, saying its page
             # isn't there (Taylor Morrison's Workday, live check Dec 3 2026): a posting taken down, or the site refusing
             # its job call. Never skipped by itself: the person looks, and skips it or carries on
@@ -7954,12 +8025,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if q["id"] in done:
                 what = "ticked" if attest[q["id"]] is True or isinstance(attest[q["id"]], list) \
                     else f"picked “{attest[q['id']]}” for"
-                self._log(run, f"{what} “{_short(q.get('label') or '')}” for you (settings.accept_notices)")
-                run.went_in.agree(f"{what} “{_short(q.get('label') or '')}”")
+                # (ticks renamed from a page's heading are named by all their words: the log says the ones ticked)
+                named = "; ".join(attest[q["id"]]) if q.get("heading") and isinstance(attest[q["id"]], list) \
+                    else q.get("label") or ""
+                self._log(run, f"{what} “{_short(named)}” for you (settings.accept_notices)")
+                run.went_in.agree(f"{what} “{_short(named)}”")
                 value = attest[q["id"]]  # (a choice's words are what it agrees to, apart from its list's label)
                 picked = [] if value is True else [str(v) for v in value] if isinstance(value, list) else [str(value)]
-                run.keep_agreed("attestation", q.get("label") or "", "; ".join(picked) or "ticked",
-                                above[q["id"]], picked)
+                run.keep_agreed("attestation", named, "; ".join(picked) or "ticked", above[q["id"]], picked)
         return [q for q in pending if q["id"] not in done]
 
     async def _box_page(self) -> tuple[str, dict[str, dict[str, Any]], list[str]]:
@@ -7986,6 +8059,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         page: tuple[str, dict[str, dict[str, Any]], list[str]] | None = None
         for q in pending:
             label = clean_label(q.get("label") or "")
+            if named_by_its_choices(q) and not q.get("about"):
+                # (what it asks is only in the words above its choices, too long to be its name)
+                q = {**q, "about": str(q.get("above") or "")[-ABOUT_WHOLE:] or clean_label(str(q["heading"]))}
             if (q.get("kind") in ("radio_group", "select", "listbox", "combobox") and q.get("id")
                     and not q.get("about") and looks < ABOUT_LOOKS
                     and len(label.split()) <= 8 and _never_for_them(label, only={"texts or calls"})):
@@ -8246,8 +8322,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._pause(run, "stuck",
                     before + "Not ready to submit: " + "; ".join(parts)
                     + ". Fix it in the desk's browser window, then press Carry on: the desk checks the page again.",
-                    [{**{k: f[k] for k in ("id", "kind", "label", "section", "sublabel", "options", "role")
-                         if f.get(k) not in (None, [])}, "required": True} for f in left if f.get("kind") != "file"],
+                    [{**asked_with(f, _QUESTION_KEYS), "required": True}
+                     for f in left if f.get("kind") != "file"],
                     code="review_errors")
         return True
 
@@ -8257,7 +8333,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         boxes as they were. False where it's left for the person, said on its card."""
         self.srv.browser.stay_in(run.page)
         press.held = ""
-        data = await self.srv.inspect_form(include_dropdown_options=False)
+        data = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
         if await self._before_the_application(run, data):
             return False
         if empty := [f.get("label") or "a field" for f in _left_empty(data)]:
@@ -8356,7 +8432,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 and run.status not in ("skipped", "submitted"):
             # nothing was pressed: it waits on its review page for theirs
             self._log(run, str(result.get("reason") or "not sent"))
-            data = await srv.browser.read_again()
+            data = _rowed(await srv.browser.read_again())
             if own.held == "changed":
                 run.look_at = [Look("changing").said()]
             return self._call_ready(run, data, own.held == "changed")
@@ -8553,7 +8629,7 @@ def _pending(result: dict[str, Any], once_failed: dict[str, dict[str, Any]],
     to answer (an ID at this employer: plan_autofill's "employer_id"), once a job: never one they went on from, left
     empty, on an earlier card (`asked_once`: Run.asked_once)."""
     def turned_down(f: dict[str, Any]) -> dict[str, Any]:  # an answer of theirs for the box, or its label
-        return once_failed.get(placed_key(f)) or once_failed.get(question_key(f.get("label") or "")) or {}
+        return once_failed.get(placed_key(f)) or once_failed.get(once_key(once_failed, f)) or {}
 
     def unoffered(f: dict[str, Any]) -> dict[str, Any]:  # why the profile's answer didn't go in
         return {"error": f"your profile's answer “{f['unmatched']}” isn't one of its choices"} \
@@ -8570,19 +8646,39 @@ def _pending(result: dict[str, Any], once_failed: dict[str, dict[str, Any]],
     pending += [{"label": f.get("label") or "", "kind": f.get("kind") or ("combobox" if f.get("options") else "text"),
                  "required": True, "error": f.get("error"),
                  **({"options": f["options"]} if f.get("options") else {}),
-                 **{k: f[k] for k in ("section", "sublabel", "role", "group") if f.get(k)}, **turned_down(f),
+                 **{k: f[k] for k in ("section", "sublabel", "role", "group") if f.get(k)}, **asked_with(f, ()),
+                 **turned_down(f),
                  "id": f["id"]}
                 for f in result["failed"] if f.get("required", True)]
     # an answer of theirs the page turned down is asked again, even when the box isn't empty
     # (words left in a picker's search box read as an answer), unless the profile's answer
     # went in after it
     asked = ({question_key(f.get("label") or "") for f in pending + (result.get("filled") or [])}
-             | {placed_key(f) for f in pending})
-    pending += [f for key, f in once_failed.items() if key not in asked and f.get("kind") != "file"]
+             | {k for f in pending for k in (placed_key(f), own_key(f))})
+    went = {f.get("id") for f in result.get("filled") or []}
+    pending += [f for key, f in once_failed.items() if key not in asked and f.get("kind") != "file"
+                and not (one_entrys(f) and f.get("id") in went)]
     # (never a file box the page doesn't show, nor its wrappers: a section folded shut, a step not on show)
     missing_files = [f for f in result["needs_input"] if f.get("required") and f.get("kind") == "file"
                      and not f.get("unseen")]
     return pending, missing_files
+
+
+def _note_left_wrong(run: Run, failed: Iterable[dict[str, Any]], fields: Iterable[dict[str, Any]]) -> None:
+    """The date boxes a fill left on a wrong date (browser.DateLeft: "left"), kept on the run by their own keys."""
+    on_page = {str(f.get("id")): f for f in fields}
+    for r in failed:
+        if r.get("left") and (box := on_page.get(str(r.get("id")))) is not None:
+            run.left_wrong[own_key(box)] = {"value": r["left"], "error": r.get("error"), "told": False}
+
+
+def _left_wrong(run: Run, data: dict[str, Any], pending: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The page's date boxes still on a wrong date the desk put in (Run.left_wrong) and not yet said to the person, as
+    questions: read as answered, and optional ones among them, they would go out as they are."""
+    asked = {str(q.get("id")) for q in pending}
+    return [{**asked_with(f, _QUESTION_KEYS), "required": True, "error": w["error"]}
+            for f in data.get("fields") or [] if (w := run.left_wrong.get(own_key(f))) is not None
+            and not w["told"] and f.get("value") == w["value"] and str(f.get("id")) not in asked]
 
 
 def _asked_before(asked_once: dict[str, str] | None, f: dict[str, Any]) -> bool:
@@ -8725,8 +8821,9 @@ def _attestation(q: dict[str, Any]) -> Any:
     # legend round it, where the group's own label is a bland "Please acknowledge", the reviews of Dec 19)
     group = q.get("kind") == "checkbox_group"
     if not q.get("required") or q.get("error") or q.get("kind") not in _ATTEST_KINDS \
-            or _attests_more(f"{q.get('around') or ''} {q.get('section') or ''} {label}".strip() if group else label,
-                             group=group):
+            or _attests_more(f"{q.get('around') or ''} {q.get('section') or ''} {q.get('heading') or label} "
+                             f"{q.get('above') or '' if q.get('heading') else ''}".strip()
+                             if group else q.get("heading") or label, group=group):
         return None
     choices = [str(o) for o in q.get("options") or [] if not is_empty_value(o)]
     if q["kind"] == "radio_group" and (len(choices) != 1 or not (polarity(choices[0]) is True or _AGREES.match(
@@ -8739,6 +8836,7 @@ def _attestation(q: dict[str, Any]) -> Any:
         # Data Privacy Statement and its "Email Communications" (marketing, left unticked)
         agreed = [o for o in choices if _agrees_to_terms(o) and not _never_for_them(o, only={EMAILS, MAIL})]
         return agreed or None
+    label = q.get("heading") or label  # (a tick renamed from the page's heading: judged by what was read before)
     if not (_ATTESTS.search(label) or _agrees_to_terms(label)):
         return None
     if q["kind"] == "checkbox":
@@ -9391,7 +9489,7 @@ def _apply_is_the_boxes(data: dict[str, Any]) -> bool:
     (_sign_up_box: an email and an "Apply" that sends it on)? Then there's no posting's Apply beside them to go in by.
     Never a form with another button that sends (one round the whole page, ASP.NET's, a newsletter's box in it)."""
     actions = data.get("actions") or []
-    ways = [a for a in actions if _way_in(final_text(a["text"])) and not a.get("disabled")]
+    ways = [a for a in actions if _action_in(a) and not a.get("disabled")]
     if not _sign_up_box(data, ways) or ways[0].get("form") is None:
         return False
     place = _frame_of(ways[0]), ways[0]["form"]
@@ -9753,6 +9851,8 @@ def _mid_application(data: dict[str, Any], text: str) -> bool:
     press "I submitted it", and an application taken for sent is never filled in again."""
     if _goes_on(text) or any(int(m[1]) < int(m[2]) for h in data.get("headings") or [] for m in _STEP_OF.finditer(h)):
         return True
+    if any(a.get("way_link") and not a.get("disabled") for a in data.get("actions") or []):
+        return True  # (a link to fill out the application: it has not gone, whatever thanks are said above it)
     boxes = _application_boxes(data)
     # (a progress bar's own "Review" tab counts here, as any button does: in doubt, partway)
     steps = [final_text(a.get("text") or "") for a in data.get("actions") or [] if not a.get("disabled")]
@@ -10599,6 +10699,103 @@ def _own_draft(action: dict[str, Any], data: dict[str, Any], job_url: str) -> bo
     segments = [s.lower() for s in parts.path.split("/") if s]
     pieces = set(segments) | {s.rsplit("_", 1)[-1] for s in segments} | {v.lower() for _, v in parse_qsl(parts.query)}
     return bool(ids & pieces)
+
+
+# A job's id in a link to an application, by its query's key: those of a job's page, and Phenom's jobSeqNo
+_LINK_JOB_KEY = re.compile(_ONE_JOB_KEY.pattern + r"|(?:job_?)?(?:job|seq|req|requisition|posting|vacancy|position|"
+                           r"opening)(?:_?seq)?_?(?:no|num|number|id|code|ref)?", re.I)
+# ...or by its path (".../job/R12345/apply", ".../jobs/12345"): never a place's or a title's words
+_LINK_JOB_PATH = re.compile(r"/jobs?/([A-Za-z]{0,20}\d\w*)(?=/|\.\w+$|$)", re.I)
+# ...or anywhere in its path, where it's a long number or a requisition's ("9990001-line-cook", "Line-Cook_R9990001",
+# "9990001.html"); never a postcode after its state ("Tempe-AZ-85281")
+_LINK_LONG_ID = re.compile(r"(?<![A-Za-z0-9])((?:[A-Za-z]{1,4})?\d{5,})(?![A-Za-z0-9])")
+_LINK_POSTCODE = re.compile(rf"(?<=[-/])(?:{'|'.join(autofill.US_STATES)})-\d{{5}}(?=[-/]|$)")
+
+
+def _named_jobs(url: str, whole: bool = False) -> set[str]:
+    """The jobs' ids an address names, in its query or its path (`whole`: every part of its path with a digit too, and
+    what follows a part's last "_": a posting's own address, whose id stands anywhere in it), and in what follows its
+    "#", read as an address of its own ("#jobSeqNo=...", a page app's "#/jobs/9990001/apply")."""
+    parts = urlparse(url)
+    if part := parts.fragment.lstrip("!/"):
+        inner = part if re.match(r"[^/=]*[/?]", part) or "=" not in part else f"?{part}"
+        more = _named_jobs(urlparse(f"https://x.example/{inner}")._replace(fragment="").geturl(), whole)
+    else:
+        more = set()
+    ids = {v for k, v in parse_qsl(parts.query) if _LINK_JOB_KEY.fullmatch(k) and re.search(r"\d", v)}
+    ids |= set(_LINK_JOB_PATH.findall(parts.path)) | set(
+        _LINK_LONG_ID.findall(_LINK_POSTCODE.sub("", parts.path.replace("_", "/"))))
+    if whole:
+        said = [s for s in parts.path.split("/") if re.search(r"\d", s)]
+        ids |= {*said, *(s.rsplit("_", 1)[-1] for s in said)}
+    return {i.casefold() for i in ids} | more
+
+
+def _names_another_job(href: str, job: dict[str, Any], form_at: str = "") -> bool | None:
+    """Does this link to an application name a job by its id, and not this one? This one's ids are those of its
+    addresses in the tracker, its own there, and of the first form filled for it (`form_at`: the site's own id, which
+    a posting's address may not hold). One id may hold the other whole, a site's letters around it (Phenom's jobSeqNo
+    "EXUSR12345EXTERNALENUS" for R12345). None where the link names one and none of this one's is known."""
+    said = _named_jobs(href)
+    own = {i for k in ("url", "apply_url") for i in _named_jobs(str(job.get(k) or ""), whole=True)}
+    own |= _named_jobs(form_at, whole=True) | {str(job.get("external_id") or "").strip().casefold()} - {""}
+
+    def same(a: str, b: str) -> bool:
+        short, long = sorted((a, b), key=len)
+        return short == long or len(short) >= 4 and bool(
+            re.search(rf"(?<!\d){re.escape(short)}(?!\d)", long)) and bool(re.search(r"\d", short))
+    return False if not said else None if not own else not any(same(a, b) for a in said for b in own)
+
+
+@functools.lru_cache(maxsize=256)
+def _a_jobs_title(said: str) -> bool:
+    """Does a heading name a job, by the titles the desk knows (the title ideas': "Line Cook, Store 12")?"""
+    return any(hourly_title_matches(said, [title]) for titles in TITLE_IDEAS.values() for title in titles)
+
+
+# Five Guys' Phenom's own words after its short first form, over the link to the rest of it
+_NEXT_IS_THE_REST = re.compile(r"\bnext step is to complete (?:the|your) application\b", re.I)
+
+
+def _after_own_form(run: Run, action: dict[str, Any], data: dict[str, Any], text: str = "",
+                    own_id: bool = False) -> bool:
+    """A link to fill out the application on the page that follows this job's own short form (Five Guys' Phenom): the
+    desk has filled a form for this job, the page has that one such link, and something on it says the link is this
+    job's: its id in the link (`own_id`), its title in a heading, or the site's own words that the next step is to
+    complete the application, each but the first with no heading that names another job. Any other is the person's.
+    Never a kept draft's words ("Complete Your Application"), nor one of several, as a candidate home lists them, nor
+    on a page that says the application went in."""
+    if not run.seen_form or _is_draft(action) or confirmations(text) \
+            or sum(1 for a in data.get("actions") or [] if a.get("way_link")) != 1:
+        return False
+    if own_id:
+        return True
+    heads = [str(h) for h in data.get("headings") or []]
+    if any(_a_jobs_title(h) and not _names_job(h, run.title) for h in heads):
+        return False
+    return bool(_NEXT_IS_THE_REST.search(" ".join(text.split()))) or any(_has_title(h, run.title) for h in heads)
+
+
+def _has_title(said: str, job_title: str) -> bool:
+    """Does a heading hold the job's whole title?"""
+    return len(job_title.split()) > 0 and len(said.split()) >= len(job_title.split()) and _names_job(said, job_title)
+
+
+# (the line after it, where it could be a title: no sentence)
+_APPLYING_FOR = re.compile(r"\b(?i:you(?:['\u2019]re| are) applying (?:for|to))\b[\s:\u2013\u2014-]*"
+                           r"([A-Z0-9][^\n]{2,120}(?<![.?!\s]))[ \t]*(?:\n|$)")
+
+
+def _headed_by_another(data: dict[str, Any], text: str, job_title: str) -> str:
+    """The other job an application's page says it's for, in its "You are applying for ..." or in a heading that names
+    a job where none names this one, or ""."""
+    if not job_title.strip():
+        return ""
+    said = [m.strip() for m in _APPLYING_FOR.findall(text or "") if not re.match(r"I\b", m)]
+    heads = [str(h) for h in data.get("headings") or []]
+    if any(_names_job(x, job_title) for x in [*said, *heads]):
+        return ""
+    return next((x for x in [*said, *(h for h in heads if _a_jobs_title(h))]), "")
 
 
 def _turned_away_page(data: dict[str, Any], text: str) -> str:
@@ -11503,15 +11700,51 @@ def question_key(label: str) -> str:
     return norm(clean_label(label))
 
 
+def _rowed(data: dict[str, Any]) -> dict[str, Any]:
+    """One of Phenom's pages as read, a row's boxes under their row's section, as the plan names them: the person's
+    answers, and what went in, are found by it. Any other page is as it was."""
+    if not any(isinstance(f, dict) and f.get("phenom") for f in data.get("fields") or []):
+        return data
+    return {**data, "fields": in_rows(data["fields"], config.Profile.load())}
+
+
+# What a box read on the page is asked with on the card
+_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "role")
+
+
 def placed_key(field: dict[str, Any]) -> str:
-    """The key of an answer given for one box: the desk sends "section | label | sub-label"."""
-    return question_key(f"{field.get('section') or ''} | {field.get('label') or ''} | {field.get('sublabel') or ''}")
+    """The key of an answer given for one box: the desk sends "section | label | sub-label" (in a job's or school's row
+    the profile doesn't have, whose row it is in the section's place, so its answer stays its own as rows come and
+    go)."""
+    where = field.get("whose") or field.get("section") or ""
+    return question_key(f"{where} | {field.get('label') or ''} | {field.get('sublabel') or ''}")
+
+
+def own_key(field: dict[str, Any]) -> str:
+    """The key an answer to this box alone is kept under in this application: its place's (placed_key), or in a job's
+    or school's row the row's itself (`row_key`), whose name on the card and number change as it's filled, as the
+    person takes one out or as their profile changes. An answer to an empty row is never the next empty one's."""
+    if row := field.get("row_key"):
+        return question_key(f"{row} | {field.get('label') or ''} | {field.get('sublabel') or ''}")
+    return placed_key(field)
+
+
+def once_key(once: Collection[str], field: dict[str, Any]) -> str:
+    """The key this box's answer for this application is under (`once`: Run.once): its own (own_key), else its label's;
+    one job's or school's box only by its own (one_entrys): an "Available Start Date" is never a past job's."""
+    placed = own_key(field)
+    return placed if placed in once or one_entrys(field) else question_key(field.get("label") or "")
+
+
+def _past_places(run: Run) -> set[str]:
+    """Run.past_places but this job's own employer, which a report names as the job's."""
+    return {p for p in run.past_places if norm(p) != norm(run.company)}
 
 
 def _once_answer(run: Run, field: dict[str, Any], page: tuple) -> Any:
     """The answer the person gave for this box on the card, for this application alone, keyed as _fill_once keys it and
     on the page it first went in on (`page`: _answers_page); None for none."""
-    key = placed if (placed := placed_key(field)) in run.once else question_key(field.get("label") or "")
+    key = once_key(run.once, field)
     return run.once.get(key) if run.once_page.get(key, page) == page else None
 
 
@@ -11532,7 +11765,7 @@ def _shown_but_lost(run: Run, data: dict[str, Any], job: dict[str, Any]) -> list
                 or str(f.get("id")) in run.review_retyped or not shown or len(shown) > 80 or len(label) < 3
                 or not re.search(rf"\b{re.escape(label)}\b", said)):
             continue
-        key = placed if (placed := placed_key(f)) in run.once else question_key(f.get("label") or "")
+        key = once_key(run.once, f)
         answers = [run.once[key]] if key in run.once and run.once_page.get(key, here) == here else []
         try:
             if (ans := resolve_field(f, prof, job)) is not None:
@@ -11553,7 +11786,7 @@ def _lost_answers(run: Run, data: dict[str, Any], fields: list[dict[str, Any]]) 
     here = _answers_page(data)
     out = {}
     for f in fields:
-        key = placed if (placed := placed_key(f)) in run.once else question_key(f.get("label") or "")
+        key = once_key(run.once, f)
         if key not in run.once or run.once_page.get(key, here) != here:
             continue
         shown, given = re.sub(r"\D", "", str(f.get("value") or "")), re.sub(r"\D", "", str(run.once[key] or ""))

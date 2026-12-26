@@ -12,12 +12,13 @@ confidence is returned as `None` and left for Claude/the user.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable, NamedTuple
+from typing import Any, Callable, Iterable, NamedTuple
 
 from . import config
 from .ats import ATS_NAMES
@@ -3989,8 +3990,9 @@ def _person_answered(f: dict, answered: set[str] | None) -> bool:
     if not answered:
         return False
     label = norm(clean_label(f.get("label") or ""))
-    placed = norm(clean_label(f"{f.get('section') or ''} | {f.get('label') or ''} | {f.get('sublabel') or ''}"))
-    return label in answered or placed in answered
+    where = f.get("whose") or f.get("section") or ""
+    return any(norm(clean_label(f"{w} | {f.get('label') or ''} | {f.get('sublabel') or ''}")) in answered
+               for w in (where, f.get("row_key")) if w is not None) or label in answered and not one_entrys(f)
 
 
 def declinable_sign_up(f: dict, prof: Profile) -> str | None:
@@ -4018,7 +4020,14 @@ def declinable_sign_up(f: dict, prof: Profile) -> str | None:
     return plain_refusal(f.get("options"))
 
 
-def kept_for_one_application(label: Any, kind: Any = "text") -> str:
+# A question about one past job, wherever it stands: its row may be one the desk couldn't read as a row
+_ONE_PAST_JOB = re.compile(r"reasons? (?:for|of) leaving(?: (?:this )?(?:job|position|employer|company))?|"
+                           r"why did you leave(?: (?:this|the) (?:job|position|employer|company))?|"
+                           r"(?:immediate |direct )?(?:supervisor|manager)(?: s)?(?: full)? (?:name|title|phone)|"
+                           r"may we contact this (?:employer|supervisor|company)")
+
+
+def kept_for_one_application(label: Any, kind: Any = "text", box: dict | None = None) -> str:
     """Why an answer given on the desk's card to this question is for its application alone, never remembered and never
     given again from memory (_answer_bank: one remembered before is left in answers.yaml, unused), in a few words for
     the card; "" for any other question. A job's own number (_JOB_NUMBER); a choice asking for a sign-up to
@@ -4026,12 +4035,17 @@ def kept_for_one_application(label: Any, kind: Any = "text") -> str:
     "If yes, please explain", "Please specify", "If so, when?"), whose meaning is the question before it, which the
     box doesn't carry; an identity number typed in (_ID_NUMBER: a Social Security number, its last four, a
     passport's, an alien registration number), kept no more than a security question's answer is. A yes or no
-    about having one, picked from a list, is a question like any other."""
+    about having one, picked from a list, is a question like any other. And, on Phenom's pages (`box`), one past job's
+    own question (_ONE_PAST_JOB: "Reason for leaving"), but under a heading of such questions ("Previous Employer
+    Questions"), where its answer stays (anothers_section)."""
     said = _bare_question(str(label or ""))
     if _JOB_NUMBER.search(said):
         return "a job's number is that job's alone."
     if _BARE_FOLLOW_UP.fullmatch(norm(said)):
         return "a follow-up means what the question before it asks, on that form."
+    if box and box.get("phenom") and _ONE_PAST_JOB.fullmatch(norm(said)) \
+            and not _ONE_OF_THEIR_JOBS.search(norm(box.get("section"))):
+        return "it's about one past job."
     if kind not in _PICKED_KINDS and _ID_NUMBER.search(said):
         return "an identity number is never kept."
     if kind in _PICKED_KINDS and _asks_sign_up(said):
@@ -4236,7 +4250,7 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
     # (a remembered answer is never given to a job's number, a bare follow-up or an identity number: one kept before
     # this rule stays in the file, unused; nor, where its section or this box's is another person's or thing's, under
     # any section but the one it was remembered under: an emergency contact's phone isn't a reference's)
-    once = bool(kept_for_one_application(label, (field or {}).get("kind", "text")))
+    once = bool(kept_for_one_application(label, (field or {}).get("kind", "text"), field))
     section = norm((field or {}).get("section"))
     contact: list[bool | None] = []  # (_profile_answers_contact of this box: read once, for an entry with no section)
     from .review_check import agrees_to  # (review_check reads this module)
@@ -4427,6 +4441,46 @@ def parse_month_year(value: Any) -> tuple[str | None, str | None]:
     return None, None
 
 
+# A whole date as a person writes one, the month and the day first as in the US
+_WHOLE_DATES = ("%Y-%m-%d", "%Y/%m/%d", "%m/%d/%Y", "%m-%d-%Y", "%m.%d.%Y", "%B %d %Y", "%b %d %Y",
+                "%d %B %Y", "%d %b %Y", "%d-%b-%Y", "%d-%B-%Y")
+# (a date's weekday, which a calendar's box may write before it: "Mon Jan 04 2027")
+_WEEKDAY = re.compile(r"^(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?\.?,? (?=\S)", re.I)
+
+
+def _month_as_said(text: str) -> str:
+    """A month of a year with a space or a hyphen between, as parse_month_year reads one ("May-2022", "05 2022")."""
+    if m := re.fullmatch(r"(?:([A-Za-z]+)[ -]|(\d{1,2})[-/. ])(\d{4})", text):
+        return f"{m[1]} {m[3]}" if m[1] else f"{m[2]}/{m[3]}"
+    return text
+
+
+def _phenoms_date(value: Any) -> str:
+    """The date one of Phenom's boxes shows, as month_and_year reads one: its weekday left out ("Mon Jan 04 2027")."""
+    return _month_as_said(_WEEKDAY.sub("", " ".join(str(value if value is not None else "").split())))
+
+
+def parse_date(value: Any, form: str = "") -> tuple[int, int, int | None] | None:
+    """A date written any usual way, as (year, month, day): "1/4/2027", "January 4, 2027", "2027-01-04", or a month
+    of a year alone (day None: "05/2022", "May 2022"). `form` is the box's own order, tried first (a DD/MM box's).
+    None for words that are no date and for a year alone: a month is never made up. None for a two-digit year
+    ("5/12/65"): which century it is isn't known, and a date box would take 2065."""
+    text = _WEEKDAY.sub("", re.sub(r"\s+", " ", str(value or "").replace(",", " ")).strip())
+    text = re.sub(r"(?<=\d)(st|nd|rd|th)\b", "", re.sub(r"\bsept\b\.?", "Sep", text, flags=re.I), flags=re.I)
+    text = re.sub(r"(?<=[A-Za-z])\.", "", text)
+    for each in ((form,) if form else ()) + _WHOLE_DATES:
+        if "%d" not in each:
+            continue
+        with contextlib.suppress(ValueError):
+            day = datetime.strptime(text, each.replace(",", "")).date()
+            return day.year, day.month, day.day
+    text = _month_as_said(text)
+    month, year = parse_month_year(text)
+    if month and year and 1 <= int(month) <= 12 and re.fullmatch(r"[A-Za-z]+ \d{4}|\d+[-/.]\d+", text):
+        return int(year), int(month), None
+    return None
+
+
 # A whole date with its day, the month first ("03/01/2021") or in words ("March 1, 2021", "1 March 2021", "01-Mar-2021")
 _DAY_DATE = re.compile(r"(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})")
 _NAMED_DATE = re.compile(r"(?:\d{1,2}(?:st|nd|rd|th)?[\s.-]+)?([a-z]{3,9})\.?,?[\s.-]+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?"
@@ -4480,10 +4534,9 @@ def _date_value(field: dict, value: Any) -> str | None:
         return year
     if sub == "day":
         return None
-    if field.get("input_type") == "month":
-        return f"{year}-{month or '01'}"
-    if field.get("input_type") == "date":
-        return f"{year}-{month or '01'}-01"
+    if field.get("input_type") in ("month", "date"):  # (a month the profile doesn't give is asked, never made up)
+        day = "-01" if field["input_type"] == "date" else ""
+        return f"{year}-{month}{day}" if month else None
     return f"{month}/{year}" if month else year
 
 
@@ -4581,23 +4634,93 @@ def profile_entries(prof: Profile, key: str) -> list[dict]:
     return entries
 
 
+# On Phenom's pages, a heading that ends in a number and names no block of the person's: the opening's own, or a set of
+# questions
+_NO_BLOCK = re.compile(r"\b(?:questions?|questionnaire|application|requirements?|requisition|specific|eligibility|"
+                       r"screening)\b")
+# ...and one whose number may be the form's step, not the job's or school's ("Employment History - Page 2")
+_A_STEPS_NUMBER = re.compile(r"\b(?:step|page)\b")
+
+
+def _numbered_block(field: dict) -> tuple[str, int] | None:
+    """The profile's list a numbered block's boxes are from ("Work Experience 2": work_history), and its number. On
+    Phenom's pages it is one or two digits after the block's name ("Education 1 of 2" is the first), never "Job 123456"
+    nor "Job Specific Questions 1" (_NO_BLOCK), and 0 where it may be a step's: whose entry it is isn't known, so its
+    boxes are asked."""
+    said, phenom = norm(field.get("section")), field.get("phenom")
+    if not (m := re.search(r"(?<!\d)(\d{1,2})(?: of \d{1,2})?$" if phenom else r"(\d+)$", said)) \
+            or phenom and _NO_BLOCK.search(said):
+        return None
+    key = next((key for key, pattern in _ENTRY_SECTIONS if re.search(pattern, said)), None)
+    return (key, 0 if phenom and _A_STEPS_NUMBER.search(said) else int(m.group(1))) if key else None
+
+
+def _entry_attr(field: dict, key: str) -> str | None:
+    """What of a job or a school a box asks for, by its label ("company", "start"; "skip" for what the profile doesn't
+    hold, an employer's phone), or None."""
+    label = norm(clean_label(field.get("label") or ""))
+    return next((a for pattern, a in (_WORK_FIELDS if key == "work_history" else _EDUCATION_FIELDS)
+                 if re.search(pattern, label)), None)
+
+
 def _entry_slot(field: dict, prof: Profile) -> tuple[str, int, list[dict], str | None] | None:
     """For a field inside a numbered block like "Work Experience 2": the profile list it's from
     (work_history, education_history), the block's number, that list's entries, and the entry's
     attribute it asks for (None when it's none of them: "Hours per week")."""
-    section = norm(field.get("section"))
-    m = re.search(r"(\d+)$", section)
-    if not m:
+    block = _numbered_block(field)
+    if block is None:
         return None
-    for key, pattern in _ENTRY_SECTIONS:
-        if re.search(pattern, section):
-            break
-    else:
-        return None
-    label = norm(clean_label(field.get("label") or ""))
-    attr = next((a for pattern, a in (_WORK_FIELDS if key == "work_history" else _EDUCATION_FIELDS)
-                 if re.search(pattern, label)), None)
-    return key, int(m.group(1)), profile_entries(prof, key), attr
+    key, n = block
+    attr = _entry_attr(field, key)
+    if n == 0 and attr is None and field.get("phenom"):
+        return None  # (a step's other questions are the page's own)
+    return key, n, profile_entries(prof, key), attr
+
+
+def held_jobs_end(field: dict, prof: Profile) -> bool:
+    """Is this the end date, on one of Phenom's pages, of a job the profile says is still held?"""
+    slot = _entry_slot(field, prof) if field.get("phenom") else None
+    return slot is not None and slot[0] == "work_history" and slot[3] == "end" and 0 < slot[1] <= len(slot[2]) \
+        and still_held(slot[2][slot[1] - 1])
+
+
+def one_entrys(field: dict) -> bool:
+    """Is this box about one job or one school of the person's on one of Phenom's forms (a block or row of its own:
+    "Work Experience 2", or one the profile doesn't have, `whose`)? The person's answer to it is that one's alone: used
+    in this application, never remembered, and never given to any other box by its words."""
+    if field.get("whose"):
+        return True
+    block = _numbered_block(field) if field.get("phenom") else None
+    return block is not None and (block[1] > 0 or _entry_attr(field, block[0]) is not None)
+
+
+def named_by_its_choices(field: dict) -> bool:
+    """Is this a group of ticks whose name is only its choices ("Yes / No"), the page having none for it but a button's
+    words, and too much above it to be a name? The desk doesn't know what it asks: another by that name is another
+    question, so the person's answer to it is for this application alone, and none is ever given it from memory."""
+    choices = [str(o) for o in field.get("options") or [] if o]
+    return bool(field.get("heading")) and (field.get("named_by") == "choices" or len(choices) > 1 and norm(
+        clean_label(field.get("label") or "")) == norm(clean_label(" / ".join(choices))))
+
+
+def past_places(fields: Iterable[dict], prof: Profile) -> set[str]:
+    """The employers and schools a page's jobs and schools show that the profile doesn't have (a site's own reading of
+    the resume, or the person's typing), and the addresses, dates, supervisors and pay in the rows of those: their
+    past, which no scrubber knows from the profile."""
+    known = {norm(e.get(name)) for key, name in (("work_history", "company"), ("education_history", "school"))
+             for e in profile_entries(prof, key)}
+    shown = set()
+    for f in fields:
+        value = f.get("value")
+        if not one_entrys(f) or not isinstance(value, str) or is_empty_value(value) or unset_choice(f):
+            continue
+        label = norm(clean_label(f.get("label") or ""))
+        attrs = {next((a for pattern, a in rules if re.search(pattern, label)), None)
+                 for rules in (_WORK_FIELDS, _EDUCATION_FIELDS)}
+        if attrs & {"company", "school"} and norm(value) not in known \
+                or f.get("whose") and f.get("kind") == "text" and attrs & {"skip", "start", "end", "location"}:
+            shown.add(value.strip())
+    return shown
 
 
 def entry_of(field: dict, prof: Profile) -> tuple[str, str] | None:
@@ -4606,7 +4729,7 @@ def entry_of(field: dict, prof: Profile) -> tuple[str, str] | None:
     and which list it's from ("work", "education"; "extra" for a block past the profile's
     entries). None for any other box, a block's "Reason for leaving" or "Day" among them."""
     slot = _entry_slot(field, prof)
-    if slot is None or slot[3] in (None, "skip"):
+    if slot is None or slot[3] in (None, "skip") or slot[1] == 0 and field.get("phenom"):
         return None
     key, n, entries, attr = slot
     if attr in ("start", "end") and norm(field.get("sublabel")) == "day":
@@ -4617,6 +4740,16 @@ def entry_of(field: dict, prof: Profile) -> tuple[str, str] | None:
     if key == "work_history":
         return _entry_name(entries[n - 1]), "work"
     return str(entries[n - 1].get("school") or "").strip() or str(field.get("section")), "education"
+
+
+def month_missing(field: dict, prof: Profile) -> bool:
+    """Is this a date box of a job's or school's block that takes no date without its month (a browser's own date or
+    month box), where the profile gives only the year?"""
+    slot = _entry_slot(field, prof) if field.get("input_type") in ("month", "date") else None
+    if slot is None or slot[3] not in ("start", "end") or not 0 < slot[1] <= len(slot[2]):
+        return False
+    month, year = parse_month_year(entry_dates(slot[2][slot[1] - 1])[slot[3] == "end"])
+    return bool(year and not month)
 
 
 # How a school attended without finishing a degree is written in the profile (setup writes it so)
@@ -5026,6 +5159,10 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
     field's choices don't have is added to `unmatched`, so it can be said rather than skipped.
     The common questions' answers (the question bank's, in answers.yaml) come last: only where nothing
     else answers, and never in a block about a past job or a school."""
+    if field.get("whose"):
+        return None  # (a row showing a job or school the profile doesn't have: left as it is)
+    if field.get("heading"):
+        return _renamed_ticks(field, prof, job, unmatched)
     ans = _dated(field, _resolve_field(field, prof, job, file_inputs_on_page, unmatched))
     kind = field.get("kind", "text")
     label = field.get("label") or field.get("name") or ""
@@ -5050,7 +5187,30 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
         # (a citizenship status remembered before is another list's: a status in the country applied in there, maybe
         # another country's or a group's entry. Asked: Desk.answer keeps it for its application alone)
         return None
+    if ans is not None and ans.rule.startswith("answers[") and ans.value != SKIP:
+        # (nor the choice a kept answer came to, where the choice itself agrees to what the desk never agrees to: a kept
+        # "Yes" to a question whose one choice is "Yes, send me text messages". _answer_bank read only the "Yes")
+        from .review_check import agrees_to  # (review_check reads this module)
+        if agrees_to(field, ans.value):
+            return None
     return ans
+
+
+def _renamed_ticks(field: dict, prof: Profile, job: dict | None, unmatched: list[Answer] | None) -> Answer | None:
+    """The answer for a tick, or ticks, the form reader renamed from a page's heading or a button's words (`heading`):
+    only what the person answered to this very question before. The profile's rules had only the old name to read, which
+    said nothing, and an answer kept under it was another question's."""
+    if named_by_its_choices(field):
+        return None  # (what it asks isn't known)
+    raw = _without_notes(field.get("label") or "")
+    ans = _answer_bank(prof, raw, job, field=field)
+    if ans is None:
+        return None
+    if field.get("kind") == "checkbox":
+        pol = polarity(ans.value)
+        return None if pol is None else Answer(pol, ans.rule)
+    return _choose_from_options(field, prof, job or {}, ans, field.get("kind", "text"), norm(clean_label(raw)),
+                                norm(field.get("section")), unmatched)
 
 
 # Rules that leave a question to the person on purpose (their getter answers None whatever the profile says): the
@@ -5107,6 +5267,10 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         if kind in {"select", "radio_group", "listbox", "checkbox_group", "combobox"} and field.get("options"):
             chosen = choose_option(ans.value, field["options"], names=is_name_rule(ans.rule),
                                    major=degree_major(ans.rule, prof))
+            if chosen is None and field.get("phenom") and _date_part(field) == "month" \
+                    and str(ans.value).isdigit():  # ("March" for "03")
+                named = [o for o in field["options"] if month_named(o) == int(ans.value)]
+                chosen = named[0] if len(named) == 1 else None
             if chosen is None and field.get("search"):
                 return ans  # a search prompt (Workday's School) lists only some: the fill searches it
             return Answer(chosen, ans.rule) if chosen else None
@@ -5408,7 +5572,8 @@ def _resolve_checkbox(field: dict, prof: Profile, job: dict, raw_label: str) -> 
         # a self-identification question's own "I decline to say" box (Nikon's UKG Pro, live run 17: "I decline to
         # say Gender" beside its Gender list): ticked when the profile's answer to that question is a decline,
         # which the list itself may not have
-        ans = resolve_field({"kind": "select", "label": declined.group(1), "section": field.get("section")}, prof, job)
+        ans = resolve_field({"kind": "select", "label": declined.group(1), "section": field.get("section"),
+                             "phenom": field.get("phenom")}, prof, job)
         if ans is not None and ans.rule in _EEO_RULES and is_decline(ans.value):
             return Answer(True, ans.rule)
         return None
@@ -5878,6 +6043,409 @@ _IN_BLOCK = re.compile(r"^(location|city|state|country|description|role descript
                        r"gpa|grade|overall result|i currently|current(ly)?)\b")
 
 
+_ROW_LIST = {"work": ("work_history", "Work Experience", "company"), "education": ("education_history", "Education",
+                                                                                 "school")}
+
+
+# Short forms of a title's words, read as the words ("Sr. Technician" is "Senior Technician")
+_TITLE_SHORT = {"sr": "senior", "jr": "junior", "asst": "assistant", "assoc": "associate", "mgr": "manager",
+                "supv": "supervisor", "tech": "technician", "rep": "representative", "engr": "engineer"}
+# An employer that is the person themself: their name in another box of the row is their true answer
+_SELF_EMPLOYED = re.compile(r"self ?employ(?:ed|ment)?|freelanc(?:e|er)|independent contractor")
+
+
+def _row_title(said: Any) -> str:
+    """A job title as two rows' are compared: the same words, short forms written out."""
+    return " ".join(_TITLE_SHORT.get(word, word) for word in norm(said).split())
+
+
+def _row_employer(name: Any) -> str:
+    """An employer's (or school's) name as a row's is compared with an entry's: the whole of it (_employer_key), with
+    apostrophes and hyphens dropped ("McDonalds", "Wal-Mart"), words in brackets and a closing "Stores". Never one name
+    inside another: "Banner Bank" is not Banner, nor "Intel Security Services" Intel."""
+    words = _employer_key(re.sub(r"\([^)]*\)|['\u2019\-]", "", str(name or ""))).split()
+    while len(words) > 1 and words[-1] in ("store", "stores"):
+        words = _employer_key(" ".join(words[:-1])).split()
+    return "".join(words)
+
+
+def _dates_differ(entry: dict, shown: dict[str, str]) -> bool:
+    """Does a date a row shows say another year, or month, than the entry's?"""
+    for part, value in shown.items():
+        (month, year), (m, y) = month_and_year(value), month_and_year(entry_dates(entry)[part == "end"])
+        if year and y and (year != y or month and m and month != m):
+            return True
+    return False
+
+
+def _dates_agree(entry: dict, shown: dict[str, str]) -> bool:
+    """Is the start (or, for one that's over, the end) a row shows the entry's?"""
+    return not _dates_differ(entry, shown) and any(
+        month_and_year(value)[1] and month_and_year(entry_dates(entry)[part == "end"])[1]
+        for part, value in shown.items())
+
+
+def _dates_deny(entry: dict, shown: dict[str, str], job: bool) -> bool:
+    """Do the dates a row shows say it is another stint than the entry's: another start, another end of one that's
+    over, or, on a job still held, an end with no start beside it to say which stint ended?"""
+    if job and still_held(entry) and (end := shown.get("end")) and not is_present(end):
+        return "start" not in shown or _dates_differ(entry, {"start": shown["start"]})
+    return _dates_differ(entry, shown)
+
+
+def _may_be(entry: dict, shown: dict[str, str], others: list[str]) -> bool:
+    """May a row that shows no employer and no title be this entry's? Only where all else it shows (`shown`, by the
+    entry's attribute; `others`, the words of its other boxes) is the entry's: its dates with nothing else said of them,
+    a degree and a major where the entry has them, a town or duties in the entry's own words. One that shows anything
+    else is of a job or a school whose name the site couldn't read. (A held job's end the site wrote, the day's month
+    for "Present", is no sign either way: its start says it.)"""
+    start, end = entry_dates(entry)
+    for part, value in shown.items():
+        said = norm(value)
+        if part in ("start", "end"):
+            year, its = month_and_year(value)[1], month_and_year(start if part == "start" else end)[1]
+            held = part == "end" and still_held(entry) and (is_present(value) or "start" in shown)
+            if not held and (not year or not its or _dates_differ(entry, {part: value})):
+                return False
+        elif part == "degree":
+            if not _same_degree(value, str(entry.get("degree") or ""), str(entry.get("major") or "")):
+                return False
+        elif not (its_own := norm(entry.get(part))) or said not in its_own and its_own not in said:
+            return False
+    own = {norm(v) for v in entry.values() if isinstance(v, (str, int))}
+    return all(norm(o) in own for o in others)
+
+
+def _row_matches(shown: list[tuple[str, str, dict[str, str]]], entries: list[dict], name_attr: str) -> dict[int, int]:
+    """Which entry each row the page shows is (row: entry), by its employer and title, never by its place. Rows with
+    both are matched first, so a row with only an employer never takes another's entry, and those whose dates are the
+    entry's before those that show none. A row whose title is another than the entry's is no entry's, nor one whose
+    dates say another stint (_dates_deny): it would be given that entry's employer, its end taken out and "I currently
+    work here" ticked. Of two stints alike with no dates shown, in the order they stand."""
+    given: dict[int, int] = {}
+    for both, dated in ((True, True), (True, False), (False, True), (False, False)):
+        for i, (name, title, dates) in enumerate(shown):
+            if i in given or bool(name and title) != both or not (name or title):
+                continue
+            same = [n for n, e in enumerate(entries) if n not in given.values()
+                    and (not name or _row_employer(e.get(name_attr)) == _row_employer(name))
+                    and (not title or _row_title(e.get("title")) == _row_title(title)
+                         or bool(name) and not e.get("title"))
+                    and not _dates_deny(e, dates, name_attr == "company")
+                    and (not dated or _dates_agree(e, dates))]
+            if len(same) == 1 or both and same:
+                given[i] = same[0]
+    return given
+
+
+def _lettered(n: int) -> str:
+    """What tells the second and later of the same apart, by a letter: "" for the first (0), then ", B", ", C"."""
+    return f", {chr(ord('A') + n % 26) * (n // 26 + 1)}" if n else ""
+
+
+def _row_shows(g: list[dict], kind: str) -> tuple[dict[str, str], list[str]]:
+    """What a row's boxes show: by the entry's attribute (its first box for each; a date in two boxes, Month and Year,
+    as one), and the words of its other text boxes. Never a list on its own first choice, nor one on "Select One"."""
+    name_attr, patterns = _ROW_LIST[kind][2], _WORK_FIELDS if kind == "work" else _EDUCATION_FIELDS
+    said: dict[str, str] = {}
+    halves: dict[str, dict[str, str]] = {}
+    others: list[str] = []
+    seen: set[str | None] = set()
+    for f in g:
+        value = f.get("value")
+        attr, part = _row_attr(f, patterns), _date_part(f)
+        halved = attr in ("start", "end") and part in ("month", "year")
+        whole = not halved and attr in (name_attr, "title", "start", "end", "degree", "major", "description",
+                                        "location")
+        first = attr not in seen
+        if whole:
+            seen.add(attr)
+        if is_empty_value(value) or not isinstance(value, (str, int)) or isinstance(value, bool) or unset_choice(f) \
+                or site_default(f):
+            continue
+        text = _phenoms_date(value) if attr in ("start", "end") else str(value).strip()
+        if attr is not None and halved:
+            halves.setdefault(attr, {}).setdefault(part, text)
+        elif attr is not None and whole and first:
+            said[attr] = text
+        elif f.get("kind") in ("text", "textarea") and re.search(r"[^\W\d_]{3}", text):
+            others.append(text)
+    for attr, half in halves.items():  # (a month alone says nothing)
+        if "year" in half:
+            month = month_named(half.get("month"))
+            said.setdefault(attr, f"{month:02d}/{half['year']}" if month else half["year"])
+    return said, others
+
+
+def _row_attr(f: dict, patterns: list[tuple[str, str]]) -> str | None:
+    """The entry's attribute a row's box asks for, by its label, or its group's for a "Month" or "Year" in one."""
+    for words in (f.get("label"), f.get("page_section", f.get("section")) if _date_part(f) else ""):
+        label = norm(clean_label(words or ""))
+        if (attr := next((a for pattern, a in patterns if re.search(pattern, label)), None)) is not None:
+            return attr
+    return None
+
+
+def row_says(g: list[dict]) -> str:
+    """What tells a row of a form from its others, by what it shows: its employer (or school), title and start. ""
+    for one that shows neither employer nor title. (The browser knows a row the page drew again by it.)"""
+    kind = str(g[0]["row"]["kind"])
+    said, _ = _row_shows(g, kind)
+    name, title = said.get(_ROW_LIST[kind][2], ""), said.get("title", "")
+    return "\x00".join([kind, name, title, said.get("start", "")]) if name or title else ""
+
+
+def still_says(was: str, now: str) -> bool:
+    """Does a row still show the job or school it did (two of row_says)? One that showed nothing may be any; one that
+    shows more than it did, or less, is the same; one that's empty now, or shows another employer, title or start, is
+    not."""
+    if not was or not now:
+        return not was
+    (*names, start), (*names_now, start_now) = was.split("\x00"), now.split("\x00")
+    return all(not a or not b or norm(a) == norm(b) for a, b in zip(names, names_now)) and (
+        same_date(start, start_now) or None in (month_and_year(start)[1], month_and_year(start_now)[1]))
+
+
+def _row_names(rows: list[tuple[str, str, dict[str, str]]], bare: str, title_of: str) -> list[str]:
+    """What each of these rows is called on the card, no two alike as their keys are made (norm): its employer, else
+    its title, else `bare` ("Another job"); its title too where another row has that employer, then its start; and a
+    letter for those that show the same."""
+    said = [name or title or bare for name, title, _ in rows]
+    for more in ([title if name else "" for name, title, _ in rows], [dates.get("start", "") for *_, dates in rows]):
+        keys = [norm(s) for s in said]
+        said = [f"{s}, {m}" if m and keys.count(k) > 1 else s for s, m, k in zip(said, more, keys)]
+    out: list[str] = []
+    for s in said:
+        n = 0
+        while norm(s + _lettered(n)) in {norm(o) for o in out}:
+            n += 1
+        out.append(s + _lettered(n))
+    return [f"{s} ({title_of.lower()})" for s in out]
+
+
+def _with_rows(fields: list[dict], prof: Profile) -> list[dict]:
+    """The boxes of one of Phenom's pages, each of a job or school told whose it is: those of its rows
+    (_with_page_rows), and those that stand in no row beside an employer's (_beside_employers). Any other page's are as
+    they were. Safe to run again on what it gave."""
+    if not any(f.get("phenom") for f in fields):
+        return fields
+    # (one the page numbers is left to its number)
+    return _beside_employers([_in_others_row(f) if f.get("other_row") and _numbered_block(f) is None else f
+                              for f in _with_page_rows(fields, prof)], prof)
+
+
+def _in_others_row(f: dict) -> dict:
+    """A box of a row that's no job or school of the person's (a reference's, a certificate's, or one the page doesn't
+    say what of), or of one of several schools the reader couldn't tell apart as rows: asked under the words it stands
+    under, for this application alone, never filled as the person's."""
+    row = f["other_row"]
+    return {**f, "whose": (row.get("said") or "Another entry on the form") + _lettered(int(row["n"]) - 1),
+            "row_key": f"other {row['id']}"}
+
+
+def _with_page_rows(fields: list[dict], prof: Profile) -> list[dict]:
+    """The boxes of a form's rows for jobs and schools that carry no number of their own (the reader's `row`: Phenom's,
+    live Dec 23) given the section of the profile's entry they're for ("Work Experience 2"), so the numbered rules fill
+    them, dates among them. A row the site filled from the resume is that of the entry with its employer and title
+    (_row_matches), never of its place; a row that shows neither takes an entry no row shows, in the profile's order,
+    where nothing else it shows is another's (_may_be). A row of a job the profile doesn't have is left as it is, and
+    what it asks is asked as that row's: `whose` names its employer, for the person's card alone, and its section says
+    only that it's another job, as a section goes into reports, notes and logs. `row_key` is the row itself (the
+    reader's id for it), which the person's answers to it are kept under: what it shows and its place change as it's
+    filled, as rows come and go, and as the profile does. A row already numbered by the page is left to its number. A
+    box of a row that shows the row's own employer where it asks for something else (the Venetian's resume reading put
+    the company in Street Address and Job Duties), or an end date where the profile's job is still held, is read as
+    empty (`echo`). Safe to run again on what it gave
+    (in_rows): `page_section` keeps the page's own."""
+    groups: dict[tuple[str, int], list[dict]] = {}
+    for f in fields:
+        row = f.get("row")
+        if row:
+            groups.setdefault((row["kind"], row["n"]), []).append(f)
+    if not groups:
+        return fields
+    changed: dict[int, dict] = {}  # by the box's place in `fields`
+    for kind, (key, title_of, name_attr) in _ROW_LIST.items():
+        rows = [g for (k, _), g in sorted(groups.items()) if k == kind
+                and not any(re.search(r"\d+\s*$", norm(f.get("page_section", f.get("section")))) for f in g)]
+        entries = profile_entries(prof, key)
+        patterns = _WORK_FIELDS if kind == "work" else _EDUCATION_FIELDS
+        read = [_row_shows(g, kind) for g in rows]
+        # each row's employer (or school), title and dates
+        shown = [(said.get(name_attr, ""), said.get("title", ""), {p: said[p] for p in ("start", "end") if said.get(p)})
+                 for said, _ in read]
+        given = _row_matches(shown, entries, name_attr)
+        # (never a job twice: an entry whose title a row that matched none shows is taken to be there already)
+        there = {_row_title(t) for i, (_, t, _) in enumerate(shown) if t and i not in given}
+        left = [n for n, e in enumerate(entries)
+                if n not in given.values() and _row_title(e.get("title")) not in there - {""}]
+        # (those that show something first, so an empty one never takes the entry whose dates another shows)
+        for i in sorted((i for i, (name, title, _) in enumerate(shown) if not name and not title),
+                        key=lambda i: not any(read[i])):
+            if (its := next((n for n in left if _may_be(entries[n], *read[i])), None)) is not None:
+                given[i] = its
+                left.remove(its)
+        others = [i for i in range(len(rows)) if i not in given]
+        names = dict(zip(others, _row_names([shown[i] for i in others],
+                                            "Another job" if kind == "work" else "Another school", title_of)))
+        for i, g in enumerate(rows):
+            bare: dict[tuple[str, str], int] = {}
+            for f in g:
+                new: dict = {**f, "page_section": f.get("page_section", f.get("section"))}
+                new.pop("whose", None)
+                if f["row"].get("id"):
+                    new["row_key"] = f"row {f['row']['id']}"
+                part, dates = _date_part(f), str(new["page_section"] or "")
+                if part and not f.get("sublabel") and _row_attr({"label": f.get("label")}, patterns) is None \
+                        and _row_attr({"label": dates}, patterns) in ("start", "end"):
+                    # ("Month" in a group headed "Start Date", said as Workday's is: the start's month and the end's
+                    # are two questions)
+                    new["label"], new["sublabel"] = dates, part.capitalize()
+                elif part and _row_attr(f, patterns) is None:
+                    # (one under no heading at all: the row's second "Month" is another question than its first, said
+                    # so on the card)
+                    asked = norm(clean_label(f.get("label") or "")), norm(f.get("sublabel"))
+                    bare[asked] = bare.get(asked, 0) + 1
+                    if bare[asked] > 1:
+                        nth = {2: "second", 3: "third"}.get(bare[asked], f"{bare[asked]}th")
+                        new["label"] = f"{clean_label(f.get('label') or '')} ({nth} in this row)"
+                if i in given:
+                    new["section"] = f"{title_of} {given[i] + 1}"
+                    value = str(f.get("value") or "")
+                    attr = _row_attr(f, patterns)
+                    if kind == "work" and f.get("kind") in ("text", "textarea") and attr != "company" \
+                            and value and norm(value) == norm(shown[i][0]) \
+                            and not _SELF_EMPLOYED.fullmatch(norm(value)):
+                        new["value"], new["echo"] = "", True
+                    elif f.get("kind") == "text" and not f.get("readonly") and not is_empty_value(value) \
+                            and not is_present(value) and held_jobs_end(new, prof):
+                        # (the end a site gave a job still held, its reading of "Present": taken out, and asked only
+                        # where the row has no "I currently work here" to say it)
+                        new["value"], new["echo"] = "", True
+                        new["required"] = bool(f.get("required")) and not any(
+                            _row_attr(other, patterns) == "current" for other in g)
+                else:
+                    # (never ending in a number, which would read as a numbered block: _entry_slot)
+                    new["whose"] = names[i]
+                    other = "job" if kind == "work" else "school"
+                    new["section"] = f"Another {other} on the form{_lettered(others.index(i))} ({title_of.lower()})"
+                changed[id(f)] = new
+    return [changed.get(id(f), f) for f in fields]
+
+
+# The heading of a block about one job of the person's ("Current Employment", "Most Recent Employer"), by which alone an
+# employer's box in it says that the rest is that employer's
+_JOB_SECTION = re.compile(r"\b(?:employment|employer|work history|job history|work experience)\b")
+# What a block about a job asks of the employer beside what _WORK_FIELDS names, which is as often asked of the person
+_AN_EMPLOYERS = re.compile(r"(?:employer s |company )?(?:name|street|state|province|country|county|state province|"
+                           r"state region)")
+# ...and what's asked of the job applied for, not a past one
+_HOPED_FOR = re.compile(r"\b(?:desired|expected|preferred|available|earliest|requested)\b")
+_PICKED_OR_TYPED = ("text", "textarea", "select", "listbox", "combobox")
+# A job's title, and an employer's name, as the form reader's rows are known by (formjs.ROW_WORDS_JS)
+_A_JOBS_TITLE = re.compile(r"(?:(?:your|most recent|previous|past|last|name of) )*(?:(?:job|position|role|work) )?"
+                           r"(?:title|position|role)(?: (?:or )?(?:title|position|role))?(?: (?:name|held))?")
+_AN_EMPLOYERS_NAME = re.compile(r"(?:(?:your|most recent|previous|past|last|name of(?: the)?) )*"
+                                r"(?:company|employer|organi[sz]ation)"
+                                r"(?: (?:or )?(?:company|employer|organi[sz]ation))?(?: name)?")
+
+
+def _beside_employers(fields: list[dict], prof: Profile) -> list[dict]:
+    """A block about one job that the page neither numbers nor repeats (a "Current Employment" with Employer, Position,
+    Address and Phone; a reference's Company, Title and Phone under a bold line): what stands with its employer's box is
+    that employer's, never the person's own address or phone. Where the employer shown is one of the profile's, its
+    dates (and under a job's own heading the rest) are that job's; any other is asked, as that employer's (`whose`), for
+    this application alone. Its dates are never another job's: one the desk put in while the employer wasn't known is
+    taken out again (`echo`)."""
+    asked = [norm(re.sub(r"\([^)]*\)", " ", clean_label(f.get("label") or ""))) for f in fields]  # (a note aside)
+    if not any(_AN_EMPLOYERS_NAME.fullmatch(label) for label in asked):
+        return fields
+    out = [f if not str(f.get("row_key") or "").startswith("block ") else
+           {**{k: v for k, v in f.items() if k not in ("whose", "row_key", "page_section")},
+            "section": f.get("page_section")} for f in fields]
+    blocks: list[dict[str, Any]] = []
+    now: dict[str, Any] | None = None
+    for i, f in enumerate(out):
+        label, section = norm(clean_label(f.get("label") or "")), f.get("section")
+        if f.get("row") or f.get("whose") or (_numbered_block(f) or ("", 0))[1]:
+            now = None
+            continue
+        typed = f.get("kind") in _PICKED_OR_TYPED
+        said = "" if not typed else "company" if _AN_EMPLOYERS_NAME.fullmatch(asked[i]) \
+            else "title" if _A_JOBS_TITLE.fullmatch(asked[i]) else ""
+        attr = _entry_attr(f, "work_history")
+        if now is not None and (section != now["section"] or said in now
+                                or not section and not said and attr is None and not _AN_EMPLOYERS.fullmatch(label)):
+            now = None
+        if said and now is None:
+            now = {"section": section, "boxes": []}
+            blocks.append(now)
+        if now is None:
+            continue
+        if said:
+            now[said] = i
+        elif typed and "?" not in str(f.get("label") or "") and not _HOPED_FOR.search(label) and (
+                attr in ("skip", "location", "start", "end") or _AN_EMPLOYERS.fullmatch(label)):
+            now["boxes"].append((i, attr))
+    entries = profile_entries(prof, "work_history")
+    for n, block in enumerate(blocks):
+        section = str(block["section"] or "")
+        a_job = bool(_JOB_SECTION.search(norm(section)))
+        if "company" not in block or "title" not in block and not a_job or _SOMEONE_ELSE.search(norm(section)):
+            continue  # (a reference's own section: nothing of the person's goes there already)
+        shown = {k: "" if is_empty_value(v := out[block[k]].get("value")) or unset_choice(out[block[k]]) else str(v)
+                 for k in ("company", "title") if k in block}
+        first = {i: entries[0] for i, attr in block["boxes"] if entries and not section and attr in ("start", "end")
+                 and _shows_entrys(out[i], entries[0], attr)}  # (what _with_context gives one under no heading)
+        dates = {attr: str(out[i]["value"]) for i, attr in block["boxes"] if attr in ("start", "end") and i not in first
+                 and not _date_part(out[i]) and not is_empty_value(out[i].get("value"))}
+        its = _row_matches([(shown["company"], shown.get("title", ""), dates)], entries, "company").get(0) \
+            if shown["company"] else None
+        for i, attr in block["boxes"]:
+            f = out[i]
+            if attr in ("start", "end") and not section and not shown["company"]:
+                continue  # (the profile's first job's, until the employer says another: _with_context)
+            new = {**f, "page_section": f.get("section"), "row_key": f"block {section} {n}"}
+            if its is not None and (a_job or attr in ("start", "end")):  # (a reference may work where they do)
+                new["section"] = f"Work Experience {its + 1}"
+            else:
+                new["whose"] = shown["company"] or section or f"The employer above{_lettered(n)}"
+            if i in first and (its is None or not _shows_entrys(f, entries[its], str(attr))):
+                new["value"], new["echo"] = "", True
+            out[i] = new
+    return out
+
+
+def _shows_entrys(f: dict, entry: dict, attr: str) -> bool:
+    """Does a date box show this entry's own date, or the part of it the box takes?"""
+    given = _date_value(f, entry_dates(entry)[attr == "end"])
+    return bool(given) and not is_empty_value(f.get("value")) and (
+        norm(f["value"]) == norm(given) or _date_part(f) == "month" and month_named(f["value"]) == month_named(given))
+
+
+# What a question about a box of one of Phenom's pages carries beside its words: whose job or school it is about, and
+# that it takes a date
+PHENOMS = ("phenom", "whose", "row_key", "sublabel", "role", "date", "input_type")
+
+
+def asked_with(f: dict, keys: Iterable[str]) -> dict:
+    """What of a box its question on the card carries: these of its keys, and Phenom's own (PHENOMS), where it has
+    them."""
+    return {k: f[k] for k in (*keys, *(PHENOMS if f.get("phenom") else ())) if f.get(k) not in (None, [])}
+
+
+# What a row's box is given by its row (_with_rows), for everything that reads a page
+_ROWS_OWN = ("section", "page_section", "whose", "row_key", "label", "sublabel")
+
+
+def in_rows(fields: list[dict], prof: Profile) -> list[dict]:
+    """The page's boxes with their rows' words (_with_rows: `whose` too) and nothing else changed, for everything
+    that reads a page: a card's question carries them, and the person's answer is found by them again (placed_key)."""
+    return [f if new is f else {**{k: v for k, v in f.items() if k not in ("whose", "row_key")},
+                                **{k: new[k] for k in _ROWS_OWN if k in new}}
+            for f, new in zip(fields, _with_rows(fields, prof))]
+
+
 def _with_context(fields: list[dict]) -> list[dict]:
     """Greenhouse-style forms put School, Degree, Discipline and "Start date year" together
     with no section heading: they're one school's, the first in the profile's education
@@ -5887,8 +6455,9 @@ def _with_context(fields: list[dict]) -> list[dict]:
     out, block, school = [], None, False
     for f in fields:
         label = norm(clean_label(f.get("label") or ""))
-        if f.get("section") or not (_EDU_START.match(label) or _EDU_FIELD.match(label) or _JOB_FIELD.match(label)
-                                    or _DATE_PART.match(label) or _IN_BLOCK.match(label)):
+        if f.get("section") or f.get("other_row") or not (
+                _EDU_START.match(label) or _EDU_FIELD.match(label) or _JOB_FIELD.match(label)
+                or _DATE_PART.match(label) or _IN_BLOCK.match(label)):
             block, school = None, False
         else:
             if _EDU_START.match(label):
@@ -5902,7 +6471,7 @@ def _with_context(fields: list[dict]) -> list[dict]:
             elif _JOB_FIELD.match(label):
                 school = False
                 block = "Work Experience 1"
-            elif block and _DATE_PART.match(label):
+            elif block and _DATE_PART.match(label) and not f.get("whose"):
                 f = {**f, "section": block}
         out.append(f)
     return out
@@ -6163,6 +6732,8 @@ def _differs(f: dict, prof: Profile, job: dict | None, file_inputs: int, blocks:
         return ans if a and b and int(a) != int(b) else None
     entry = _ENTRY_RULE.fullmatch(ans.rule)
     field_of = entry.group(3) if entry else ans.rule
+    if field_of in ("start", "end") and f.get("phenom"):
+        said = _phenoms_date(said)
     if field_of in ("start", "end") and parse_month_year(said)[1] and parse_month_year(said) == parse_month_year(given):
         return None
     if field_of in ("postal", "postal_code") and _same_zip(said, given):
@@ -6353,7 +6924,7 @@ def entry_date(f: dict, prof: Profile) -> tuple[bool | None, str] | None:
     slot = _entry_slot(f, prof)
     if slot is None or slot[3] not in ("start", "end") or not 0 < slot[1] <= len(slot[2]):
         return None
-    entry, shown = slot[2][slot[1] - 1], f.get("value")
+    entry, shown = slot[2][slot[1] - 1], _phenoms_date(f.get("value")) if f.get("phenom") else f.get("value")
     part = next((p for p in ("month", "year", "day") if re.search(rf"\b{p}\b", _date_part(f))), "")
     said = (None, None) if part == "day" else (month_named(shown), None) if part == "month" else month_and_year(shown)
     if slot[3] == "end" and still_held(entry):
@@ -6441,7 +7012,7 @@ def kept_documents(fields: list[dict], prof: Profile, job: dict | None) -> list[
     that document, and that resolve_field fills with it: never one for another document as well (a transcript, a
     certificate), an unnamed page's one upload, nor one that reads the resume to fill the form in. With no tailored file
     for the job, none: a kept file stays as it is (the profile's resume too)."""
-    fields = _with_context([f for f in fields if not f.get("aside")])
+    fields = _with_context(_with_rows([f for f in fields if not f.get("aside")], prof))
     file_inputs = sum(1 for f in fields if f.get("kind") == "file")
     out: list[dict] = []
     for f in fields:
@@ -6480,7 +7051,7 @@ def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, ov
     `answered`: the keys (question_key, placed_key) of questions the person answered for this application or was
     asked on its card: the desk's own No to a sign-up (declinable_sign_up) never goes to one. `may_decline` False: it
     goes to none (a path that can't say so in the job's log)."""
-    fields = _with_context([f for f in fields if not f.get("aside")])
+    fields = _with_context(_with_rows([f for f in fields if not f.get("aside")], prof))
     file_inputs = sum(1 for f in fields if f.get("kind") == "file")
     to_fill: list[dict] = []
     needs_input: list[dict] = []
@@ -6492,6 +7063,9 @@ def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, ov
         # a read-only text box can't be typed in, but a read-only dropdown is a pick-only
         # menu (Infineon's "Preferred location"): it still takes a choice
         if f.get("disabled") or f.get("readonly") and f.get("kind") not in _CHOICE_KINDS:
+            continue
+        if f.get("echo") and _person_answered(f, answered):
+            already.append(f["id"])
             continue
         planned = _plan_field(f, fields, prof, job, overwrite, redo, presets_done, refresh, keep, file_inputs, blocks,
                               may_decline and not _person_answered(f, answered))
@@ -6592,6 +7166,12 @@ def _plan_field(f: dict, fields: list[dict], prof: Profile, job: dict | None, ov
                                            else choose_option(str(ans.value), [str(f.get("value"))],
                                                               major=degree_major(ans.rule, prof)) is not None)):
         return _Planned(key, blocks, already=True)  # (nothing else to give it, or the same answer: left to the person)
+    if f.get("echo") and (ans is None or ans.value == SKIP):
+        # (the row's employer where something else is asked, and the profile has no answer for it: emptied, and asked
+        # where it's required)
+        return _Planned(key, blocks, fill={"id": f["id"], "label": f.get("label", ""), "value": "",
+                                           "rule": "row.echo"},
+                        ask=_asked(f) if f.get("required") else None)
     if ans is not None and ans.value == SKIP:
         return _Planned(key, blocks)
     if ans is not None:
@@ -6673,9 +7253,8 @@ def _declined_by_box(fields: list[dict], to_fill: list[dict], needs_input: list[
 def _asked(f: dict) -> dict:
     # (and a date's part's role: the desk's card asks one for its own box, "spinbutton"; a file box drawn nowhere,
     # "unseen", that the desk never stops for)
-    return {k: f[k] for k in ("id", "kind", "label", "section", "sublabel", "required", "options", "role", "unseen",
-                               "around")
-            if k in f and f[k] not in (None, [])}
+    return asked_with(f, ("id", "kind", "label", "section", "sublabel", "required", "options", "role", "unseen",
+                          "around", "above", *(("heading", "named_by") if f.get("phenom") else ())))
 
 
 _SCHOOL_FROM_ENTRY = re.compile(r"education_history\[(\d+)\]\.school")
@@ -6705,17 +7284,20 @@ def _title_beside_its_company(fields: list[dict], to_fill: list[dict], needs_inp
     for i, f in enumerate(fields):
         if f.get("id") not in asked or f.get("kind") != "text":
             continue
-        if not _BARE_TITLE.fullmatch(norm(clean_label(f.get("label") or ""))):
-            continue
+        titles, employers = (_A_JOBS_TITLE, _AN_EMPLOYERS_NAME) if f.get("phenom") else (_BARE_TITLE, _COMPANY_BOX)
+        if f.get("whose") or not titles.fullmatch(norm(clean_label(f.get("label") or ""))):
+            continue  # (a row, by its dates, of another job than the profile's there)
         around = fields[max(0, i - 4):i + 5]
         if any(_SOMEONE_ELSE.search(norm(f"{g.get('section') or ''} {clean_label(g.get('label') or '')}"))
                for g in around):
             continue  # a reference's or a supervisor's row: their position, not the person's
         near = [g for g in fields[max(0, i - 2):i] + fields[i + 1:i + 3]
-                if _COMPANY_BOX.fullmatch(norm(clean_label(g.get("label") or "")))]
+                if employers.fullmatch(norm(clean_label(g.get("label") or "")))]
         if len(near) != 1:
             continue
         company = norm(planned.get(near[0]["id"], near[0].get("value")))
+        if any(str(g.get("row_key") or "").startswith("block ") and norm(g.get("whose")) == company for g in around):
+            continue  # (nor one by itself whose dates say so: _beside_employers)
         jobs = [e for e in entries if company and _same_employer(norm(e.get("company")), company)]
         title = str(jobs[0].get("title") or "").strip() if len(jobs) == 1 else ""
         if title:

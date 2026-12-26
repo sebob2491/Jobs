@@ -494,6 +494,12 @@ this file says otherwise, it wins.
   - one from another person's or thing's section (an emergency contact, a reference, a past employer, a school) only
     under that same section, and none from elsewhere under one; one about one employer's place or one posting's terms
     ("relocate to this location", "the hours listed") only at that employer;
+  - on Phenom's pages (known by their marks, `formjs.PHENOM_JS`; the only ones whose unnumbered rows and renamed ticks
+    are read, and whose calendars are typed in: on any other page none of it runs), an answer about one past job or
+    school on the form, about a row the page doesn't say is the person's (a reference's), or to ticks named only by
+    their choices is for that application alone, whatever Remember says, and stays with the row itself
+    (`autofill.one_entrys`, `row_key`); a past employer the profile doesn't have is named on the job's card alone, never
+    in a report, a note, a log line or the run history;
   - a job's number and a bare follow-up ("If yes, please explain") are for that application alone, never kept;
   - a Yes to something the desk never agrees to, and an answer that agrees to terms or a notice or certifies the
     answers (`review_check.agrees_to`), is for that application alone: asked each time, never given from memory;

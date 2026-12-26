@@ -2920,7 +2920,9 @@ function question(jobId, q, i, repeated = false, company = "") {
   repeated = repeated || (q.role === "spinbutton" && /^(month|day|year)$/i.test(q.sublabel || ""));
   // (and an account form's security questions: that form's alone, never remembered)
   repeated = repeated || !!q.account;
-  const key = repeated ? `${q.section || ""} | ${q.label} | ${q.sublabel || ""}` : q.label;
+  // (and one about one past job or school on the form: that one's in this application alone)
+  repeated = repeated || !!q.one_entrys;
+  const key = repeated ? `${q.whose || q.section || ""} | ${q.label} | ${q.sublabel || ""}` : q.label;
   // An agreement's "Remember" starts unticked, and so does one whose own words say little ("Acknowledgment"): what
   // it agrees to is the site's words above it, and another site's "Acknowledgment" is another thing
   const consent = /agree|consent|certify|acknowledg|terms|attest/i.test(q.label) || !!q.about;
@@ -2941,12 +2943,17 @@ function question(jobId, q, i, repeated = false, company = "") {
   } else if (opts.length) {
     input = `<select data-q="${esc(key)}"><option value=""></option>${opts.map((o) => `<option>${esc(o)}</option>`).join("")}</select>`;
   } else {
-    input = `<input type="text" data-q="${esc(key)}" autocomplete="off">`;
+    // (a date's box says how to write one; a date's part, Workday's Month, takes its number alone)
+    const dated = (q.date || q.input_type === "date" || q.input_type === "month")
+      && !/^(month|day|year)$/i.test(q.sublabel || "");
+    input = `<input type="text" data-q="${esc(key)}" autocomplete="off"${dated
+      ? ` placeholder="a date, like 01/04/2027"` : ""}>`;
   }
   // where it is, for a box whose words alone don't say ("Contact Details: Phone", "Date (Month)")
   // (and, for the entries a group opened, whose they are: "Citizenship Status* (for Canada)", the statuses of the
   // country picked)
-  const where = `${q.section ? `${esc(q.section)}: ` : ""}${esc(q.label)}${q.sublabel ? ` (${esc(q.sublabel)})` : ""}`
+  const place = q.whose || q.section;  // (the past job's name, where the form shows one the profile doesn't have)
+  const where = `${place ? `${esc(place)}: ` : ""}${esc(q.label)}${q.sublabel ? ` (${esc(q.sublabel)})` : ""}`
     + (q.group ? ` (for ${esc(q.group)})` : "");
   // and, for one whose words say little, the site's words above it (what it agrees to or certifies)
   // (and, for an account form's security questions, that the answers go nowhere else)
@@ -2958,13 +2965,13 @@ function question(jobId, q, i, repeated = false, company = "") {
     + "forget it on the Your answers page." : "";
   // (said to the keyboard, touch and screen reader too: the checkbox is described by the same words, unseen)
   const said = `rem-${jobId}-${i}`;
-  const once = q.id_unsure ? " For this application only." : "";
-  const eachTime = q.each_time ? `<span class="small">An answer that agrees to this is asked every time, never remembered.</span>` : "";
+  const once = q.id_unsure || q.one_entrys || q.unnamed ? " For this application only." : "";
+  const eachTime = q.unnamed ? `<span class="small">${once.trim()}</span>` : q.each_time ? `<span class="small">An answer that agrees to this is asked every time, never remembered.</span>` : "";
   const about = q.about ? `<span class="small">“${esc(q.about)}”</span>${eachTime}`
     : eachTime ? eachTime
     : q.account ? `<span class="small">For this account only: never remembered.</span>`
     : q.employer_id ? `<span class="small">Leave empty to skip.${once}</span>`
-    : q.id_unsure ? `<span class="small">${once.trim()}</span>` : "";
+    : once ? `<span class="small">${once.trim()}</span>` : "";
   const keep = q.own_id || q.employer_id ? "Remember for this employer only" : "Remember for later applications";
   // (an optional ID's Remember starts unticked: left empty for good at this employer only where it's ticked, by the
   // person; typing their ID ticks it, unless they've ticked or unticked it themselves)
@@ -2973,7 +2980,7 @@ function question(jobId, q, i, repeated = false, company = "") {
   // whether or not an offer has come)
   const slot = repeated ? "" : `<div class="similar" data-similar-for="${esc(q.label)}" hidden></div>`;
   return `${slot}<label class="q"${q.employer_id ? ` data-optional-id="1"` : ""}><span>${where}${q.error ? ` <span class="small">(${esc(q.error)})</span>` : ""}</span>${about}${input}
-    ${repeated || q.id_unsure ? "" : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
+    ${repeated || q.id_unsure || q.unnamed ? "" : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
       here ? ` aria-describedby="${said}"` : ""}> ${keep}</span>`}</label>${here && !repeated && !q.id_unsure ? `<span class="vh" id="${said}">${esc(here)}</span>` : ""}`;
 }
 
@@ -4846,7 +4853,7 @@ function sheetRows(needs) {
       any = true;
       const merged = q.sheet && !repeated.has(q.label);
       if (merged && by.has(q.sheet)) { by.get(q.sheet).jobs.push({job: r.job_id, company: r.company, label: q.label}); return; }
-      const row = {key: merged ? `s:${q.sheet}` : `j:${r.job_id}:${q.label}:${q.section || ""}:${q.sublabel || ""}`, q, merged: !!merged,
+      const row = {key: merged ? `s:${q.sheet}` : `j:${r.job_id}:${q.label}:${q.whose || q.section || ""}:${q.sublabel || ""}`, q, merged: !!merged,
         first: r, jobs: [{job: r.job_id, company: r.company, label: q.label}]};
       if (merged) by.set(q.sheet, row);
       rows.push(row);

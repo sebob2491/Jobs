@@ -1,0 +1,36 @@
+<!doctype html>
+<html data-ph-id="ph-page-element-page9-example"><head><meta charset="utf-8"><title>hvhapply | Careers</title>
+<style>.chat { position: fixed; right: 0; bottom: 0; width: 260px; border: 1px solid #999; background: #fff }</style>
+</head>
+<body class="phw-page-apply" data-ph-id="ph-page-element-page9-sample">
+<!-- The short first form of a Phenom "hiring automation" site and the thank-you page after it, made up in the shape of
+     Five Guys' (live, Dec 23): a chat beside them, and a link "Fill Out Application" to the application. -->
+<main>
+  <form id="first-form">
+    <label for="fn">First Name*</label><input id="fn" required>
+    <label for="ln">Last Name*</label><input id="ln" required>
+    <label for="em">Email*</label><input id="em" type="email" required>
+    <button type="button" id="next">Next</button>
+  </form>
+  <div id="thanks" hidden>
+    <p>Thank you,</p>
+    <p>The next step is to complete the application.</p>
+    <a class="phw-btn" href="https://careers.example.com/us/en/apply?jobSeqNo=EXEXUS1">Fill Out Application</a>
+  </div>
+</main>
+<div class="chat">
+  <h2>Amy</h2>
+  <button type="button" onclick="chat('explore')">Explore Jobs</button>
+  <button type="button" onclick="chat('ask')">Ask a question</button>
+  <label for="c">Chatbot User Input Box With Send Button</label><input id="c" type="text">
+  <button type="button" disabled>send</button>
+</div>
+<script>
+  const chat = (what) => fetch('/__fake/chat', { method: 'POST', body: JSON.stringify({ what }) });
+  document.getElementById('next').addEventListener('click', () => {
+    if (![...document.querySelectorAll('#first-form input')].every((i) => i.value)) return;
+    document.getElementById('first-form').remove();
+    document.getElementById('thanks').hidden = false;
+  });
+</script>
+</body></html>

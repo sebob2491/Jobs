@@ -1,0 +1,70 @@
+<!doctype html>
+<html data-ph-id="ph-page-element-page9-example"><head><meta charset="utf-8"><title>My Experience</title>
+<style>.panel { border: 1px solid #999; background: #fff } .cell { display: inline-block; width: 60px }
+.p-disabled { opacity: .4 }</style></head>
+<body class="phw-page-apply" data-ph-id="ph-page-element-page9-sample">
+<!-- Read-only month boxes as PrimeVue's calendar draws them (Michaels' rows, live Dec 23), made up: a combobox with no
+     typing, its calendar a dialog on the page's body with "Previous Year", "Next Year" and twelve months, and "Today"
+     and "Clear" below that must never be pressed. -->
+<form>
+  <fieldset><legend>Date Range</legend>
+    <label for="s">From*</label><input id="s" role="combobox" aria-haspopup="dialog" aria-expanded="false"
+      aria-controls="s_panel" placeholder="Select date" readonly required>
+    <label for="e">To*</label><input id="e" role="combobox" aria-haspopup="dialog" aria-expanded="false"
+      aria-controls="e_panel" placeholder="Select date" readonly required>
+    <label for="t">To*</label><input id="t" role="combobox" aria-haspopup="dialog" aria-expanded="false"
+      aria-controls="t_panel" placeholder="Select date" readonly disabled>
+  </fieldset>
+  <button type="button">Next</button>
+</form>
+<script>
+  window.presses = [];
+  const NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  let panel = null;
+  const close = () => { if (panel) { panel.remove(); panel = null; } };
+  for (const input of document.querySelectorAll('input[role=combobox]:not([disabled])')) {
+    let year = 2026;
+    const draw = () => {
+      close();
+      panel = document.createElement('div');
+      panel.id = input.getAttribute('aria-controls');
+      panel.className = 'panel p-datepicker p-datepicker-monthpicker';
+      panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-modal', 'true');
+      panel.setAttribute('aria-label', 'Choose Date');
+      const button = (words, attrs, press) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        Object.entries(attrs).forEach(([k, v]) => b.setAttribute(k, v));
+        b.textContent = words;
+        b.addEventListener('click', press);
+        panel.appendChild(b);
+      };
+      button('<', {'aria-label': 'Previous Year'}, () => { window.presses.push('previous'); year--; draw(); });
+      button(String(year), {'aria-label': 'Choose Year'}, () => window.presses.push('choose year'));
+      button('>', {'aria-label': 'Next Year'}, () => { window.presses.push('next'); year++; draw(); });
+      const months = document.createElement('div');
+      months.className = 'p-monthpicker';
+      NAMES.forEach((name, i) => {
+        const cell = document.createElement('span');
+        // (no month before 1990, as a site's earliest date keeps one out)
+        cell.className = 'cell p-monthpicker-month' + (year < 1990 ? ' p-disabled' : '');
+        cell.textContent = name;
+        cell.addEventListener('click', () => {
+          if (year < 1990) return;
+          window.presses.push(name);
+          input.value = `${String(i + 1).padStart(2, '0')}/${year}`;
+          close();
+        });
+        months.appendChild(cell);
+      });
+      panel.appendChild(months);
+      button('Today', {}, () => window.presses.push('today'));
+      button('Clear', {}, () => window.presses.push('clear'));
+      document.body.appendChild(panel);
+    };
+    input.addEventListener('click', draw);
+  }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+</script>
+</body></html>

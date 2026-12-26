@@ -1,0 +1,39 @@
+<!doctype html>
+<html data-ph-id="ph-page-element-page9-example"><head><meta charset="utf-8"><title>My Experience</title></head>
+<body class="phw-page-apply" data-ph-id="ph-page-element-page9-sample">
+<!-- Michaels' Phenom "My Experience" (live, Dec 23), made up and cut down: rows a list, each a group "Entry N" with no
+     heading of its own, its Remove labelled "Remove Work Experience: N" (a colon), its dates under "Date Range". The
+     site filled both jobs and the school from the resume. -->
+<form>
+  <h2>Work Experience:</h2>
+  <ol id="work" aria-label="Work Experience: list"></ol>
+  <button type="button" aria-label="Add Work Experience:" onclick="add('work')">+ Add Experience</button>
+  <h2>Education:</h2>
+  <ol id="education" aria-label="Education: list"></ol>
+  <button type="button" aria-label="Add Education:" onclick="add('education')">+ Add Education</button>
+  <h2>Websites:</h2>
+  <button type="button" aria-label="Add Websites:" onclick="window.sites = 1">+ Add Website</button>
+</form>
+<script>
+  const counts = { work: 0, education: 0 };
+  function add(kind, given) {
+    const n = counts[kind]++;
+    given = given || {};
+    const li = document.createElement('li');
+    const box = (name, label, value) => `<div><label for="${name}-${n}-${kind}">${label}<span>*</span></label>`
+      + `<input id="${name}-${n}-${kind}" name="${name}" value="${value || ''}"></div>`;
+    const dates = `<fieldset role="group"><legend class="hidden">Date Range</legend>`
+      + box('startDate', 'From', given.from) + box('endDate', 'To', given.to) + `</fieldset>`;
+    li.innerHTML = `<div role="group" aria-label="Entry ${n + 1}">` + (kind === 'work'
+        ? box('title', 'Job title', given.title) + box('companyName', 'Company', given.company) + dates
+          + `<label><input type="checkbox" name="currentlyWorkHere"${given.current ? ' checked' : ''}> I currently work here</label>`
+        : box('schoolName', 'School or University', given.school) + box('degree', 'Degree', given.degree) + dates)
+      + `</div><button type="button" aria-label="Remove ${kind === 'work' ? 'Work Experience' : 'Education'}: ${n + 1}"`
+      + ` onclick="this.closest('li').remove()">-</button>`;
+    document.getElementById(kind).appendChild(li);
+  }
+  add('work', { title: 'Equipment Technician', company: 'Intel', from: '03/2021', current: true });
+  add('work', { title: 'Maintenance Technician', company: 'Example Fab Services', from: '06/2018', to: '02/2021' });
+  add('education', { school: 'Arizona State University', degree: 'BS Electrical Engineering', from: '01/2016', to: '01/2020' });
+</script>
+</body></html>

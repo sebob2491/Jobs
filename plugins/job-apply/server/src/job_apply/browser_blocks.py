@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from playwright.async_api import Error as PlaywrightError, Frame, Page, TimeoutError as PlaywrightTimeout
 
-from .formjs import ADDED_BLOCKS_JS, ADD_UNWATCH_JS, ADD_WATCH_JS, ENTRIES_JS
+from .formjs import ADDED_BLOCKS_JS, ADDED_ROW_JS, ADD_UNWATCH_JS, ADD_WATCH_JS, ENTRIES_JS
 
 
 _JOB_CARDS = 'li[data-automation="panel-list-item"]:has([data-automation="work-experience-item"])'
@@ -42,6 +42,9 @@ class BlocksMixin:
 
     if TYPE_CHECKING:  # (the session's own, and its tabs': browser_tabs)
         @property
+        def adds_to_leave(self) -> dict[str, int | None]: ...
+
+        @property
         def _lock(self) -> asyncio.Lock: ...
 
         async def page(self) -> Page: ...
@@ -56,6 +59,20 @@ class BlocksMixin:
         return [f for f in page.frames if not f.is_detached() and (f is page.main_frame or (
             bool(f.url) and f.url != "about:blank" and not browser._CAPTCHA_FRAME.match(f.url)
             and not browser._MEDIA_FRAME.match(f.url)))]
+
+    async def form_documents(self) -> tuple[frozenset[str], str]:
+        """The page as it was loaded, and each frame in it that may hold the form, by a mark left on its window (a page
+        loaded again has another), and the words they show: what tells a form that started over from the same one."""
+        page = await self.page()
+        marks, words = set(), []
+        for frame in self._form_frames(page):
+            with contextlib.suppress(PlaywrightError, browser._Hung):  # (a frame that went away: not the form's)
+                mark, said = await browser._bounded(frame.evaluate(
+                    "() => [window.__jaLoaded = window.__jaLoaded || Math.random().toString(36).slice(2), "
+                    "document.body ? document.body.innerText : '']"), 5)
+                marks.add(mark)
+                words.append(said)
+        return frozenset(marks), "\n".join(words)
 
     async def _entries_frame(self, page: Page, kind_pattern: str) -> tuple[Frame, str, dict[str, Any]]:
         """The frame holding the section's Add button, its id prefix, and its entries as read: the page itself when it's
@@ -84,10 +101,16 @@ class BlocksMixin:
             page = await self.page()
             frame, prefix, state = await self._entries_frame(page, kind_pattern)
             framed = frame is not page.main_frame
+            state = self._pressable(state)
             before, clicks, covered = state["entries"], 0, False
+            schooling = "education" in kind_pattern
+            added, nothing = 0, ""  # (presses that drew a row; where one that showed none stands)
+            wrong: dict[str, bool] = {}  # where each button stands whose press drew another thing: taken out again?
 
             async def entries() -> dict[str, Any]:
-                return await frame.evaluate(ENTRIES_JS, [kind_pattern, prefix])
+                now = self._pressable(await frame.evaluate(ENTRIES_JS, [kind_pattern, prefix]))
+                now["buttons"] = [b for b in now["buttons"] if b.get("where") not in wrong]
+                return now
 
             # the block a press draws is marked as the desk's own (only such a block is ever deleted again: the review
             # of 0.3.173): watched from just before each press, and no longer after one that drew none
@@ -110,6 +133,8 @@ class BlocksMixin:
                     if not state["buttons"]:
                         break
                     pressed = False
+                    where = state["buttons"][-1].get("where", "")
+                    named = bool(re.search(kind_pattern, state["buttons"][-1]["text"], re.I))
                     for attempt in range(1, browser.ADD_TRIES + 1):
                         button = frame.locator(browser._by_ja_id(state["buttons"][-1]["id"]))
                         try:
@@ -145,8 +170,24 @@ class BlocksMixin:
                         new = await entries()
                         if new["entries"] <= state["entries"]:
                             await watch(False)  # (it drew none: a block drawn from here on isn't its)
-                            state = new
-                            break
+                            if not new.get("phenom"):
+                                state = new
+                                break
+                            # no row counted: a box of the kind drawn all the same (labels this doesn't count) is
+                            # left, and nothing more pressed; a row with none of the kind was the wrong button's, taken
+                            # out again where that is sure
+                            drawn = None
+                            if new["own"] <= state["own"]:
+                                drawn = await self._added_row(frame, prefix, schooling)
+                            # (never a press of a button that names the kind, nor a row whose boxes can't be told)
+                            if drawn is None or drawn["kind"] or named:
+                                nothing, state = where, new
+                                break
+                            # (another Add of the section, where there is one, is tried at once)
+                            wrong[where] = await self._take_out(page, frame, prefix, drawn, schooling)
+                            state = await entries()
+                            continue
+                    added += 1
                     state = new
                 # Workday draws a new block's heading first and its boxes a moment later: the page is read
                 # next (autofill) once they're there, or the new block isn't filled
@@ -169,7 +210,39 @@ class BlocksMixin:
                 await watch(False)
             return {"before": before, "after": state["entries"], "clicks": clicks,
                     "add_button_found": bool(state["buttons"]) or clicks > 0,
-                    **({"add_button_covered": True} if covered else {})}
+                    **({"add_button_covered": True} if covered else {}),
+                    **({"added": added} if state.get("phenom") else {}),
+                    **({"left_alone": state["left"][-1]} if state.get("left") and not state["buttons"] and not clicks
+                       and state["entries"] < count else {}),
+                    **({"wrong": True, "removed": all(wrong.values()), "where": next(iter(wrong)),
+                        "wrong_at": list(wrong)} if wrong else {}),
+                    **({"drew_none": True, "where": nothing} if nothing else {})}
+
+    def _pressable(self, state: dict[str, Any]) -> dict[str, Any]:
+        """A section's state without the Add buttons this application leaves alone (adds_to_leave: by where each
+        stands; None never to be pressed, a number only until the page counts more rows than it did then). On Phenom's
+        pages alone, whose buttons say where they stand."""
+        leave = self.adds_to_leave
+        state["buttons"] = [b for b in state["buttons"]
+                            if b.get("where") not in leave
+                            or (rows := leave[b["where"]]) is not None and state["entries"] > rows]
+        return state
+
+    async def _added_row(self, frame: Frame, prefix: str, schooling: bool) -> dict[str, Any] | None:
+        """What the last press of Add drew, as ADDED_ROW_JS reads it, or None where it drew no box."""
+        return await frame.evaluate(ADDED_ROW_JS, [prefix, schooling])
+
+    async def _take_out(self, page: Page, frame: Frame, prefix: str, drawn: dict[str, Any], schooling: bool) -> bool:
+        """The row a wrong press drew, taken out by its own Delete: only where every box in it is empty and one new
+        Delete stands with them (ADDED_ROW_JS). True where its boxes are gone after."""
+        if drawn["filled"] or not drawn["id"]:
+            return False
+        try:
+            await frame.locator(browser._by_ja_id(drawn["id"])).click(timeout=browser.ADD_PRESS_TIMEOUT)
+        except PlaywrightTimeout:
+            return False
+        await page.wait_for_timeout(600)
+        return await self._added_row(frame, prefix, schooling) is None
 
     async def job_cards(self) -> list[dict[str, Any]]:
         """The jobs a page shows as saved cards, each with its editor in the page but closed (UKG Pro's, which makes

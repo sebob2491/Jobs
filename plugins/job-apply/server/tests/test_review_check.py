@@ -1306,6 +1306,19 @@ def test_a_review_page_showing_a_degree_the_profile_lacks_is_said():
     assert "bachelor degree" in said and "associate, high_school" in said
 
 
+def test_a_degree_beside_a_school_the_profile_gives_none_for_is_said():
+    """A school kept with no degree said nothing of its level, so the university's Bachelor's beside it was sent."""
+    values = rc.profile_values(prof(education_history=[
+        {"school": "Arizona State University", "degree": "Bachelor of Science"},
+        {"school": "Mesa Community College", "degree": ""}]).data)
+    page = ("Education 1 School or University Arizona State University Degree Bachelor's (BS) "
+            "Education 2 School or University Mesa Community College Degree {}")
+    for right in ("High School (HS)", "Some college", ""):
+        assert list(rc.page_findings(page.format(right), values)) == [], right
+    [said] = rc.page_findings(page.format("Bachelor's (BS)"), values)
+    assert "bachelor degree" in said and said.endswith("the profile's there: no degree")
+
+
 def _business_graduate():
     return prof(education_history=[{"school": "Mesa Community College", "degree": "Bachelor of Science",
                                     "major": "Business Administration", "start": 2016, "end": 2018}])
@@ -2212,3 +2225,31 @@ def test_an_alert_that_the_resume_didnt_go_in_is_known_from_one_about_another_th
     assert [rc.file_refused([s], ["resume.pdf"]) for s in said] == said
     assert rc.file_refused(["Resume is required", "Cover letter upload failed", "transcript.pdf could not be uploaded",
                          "Invalid email address", "Something went wrong"], ["resume.pdf"]) == ""
+
+
+def test_ticks_named_by_their_choices_are_found_on_the_page_by_the_heading_they_had():
+    """Phenom's ticks are named by their choices joined with " / " (the form reader's `heading` is what they had
+    before), which no page says: the box wasn't found, so a waiver standing well below it was read as above it, and
+    the terms right above it weren't told from the rest."""
+    privacy = "I have read and agree to the Privacy Notice and Terms of Use."
+    box = {"id": "a", "kind": "checkbox_group", "label": f"Yes, send me news / {privacy}",
+           "heading": "You are applying for -", "options": ["Yes, send me news", privacy],
+           "value": [privacy], "required": True}
+    text = f"You are applying for -\nLine Cook\nYes, send me news\n{privacy}\nBack\nNext"
+    assert rc._box_at(text, box) == text.index(privacy)
+    assert rc._box_at(text, {**box, "heading": None}) == len(text)
+
+
+def test_a_choice_left_empty_beside_the_ticked_one_agrees_to_nothing():
+    """Phenom's ticks go by all their choices' words in one label: with only the privacy notice ticked, the marketing
+    texts beside it were read as agreed to, and held the application back. Ticked, they are."""
+    privacy = "I have read and agree to the Privacy Notice and Terms of Use."
+    texts = "By checking this box, I consent to receive marketing text messages from the Example Grill."
+    box = {"id": "a", "kind": "checkbox_group", "label": f"{texts} / {privacy}", "heading": "You are applying for -",
+           "options": [texts, privacy], "required": True}
+    for ticked, kind in (([privacy], None), (privacy, None), ([texts], "a sign-up"), ([privacy, texts], "a sign-up"),
+                         ("Yes", "a sign-up")):
+        assert rc._agreed_to({**box, "value": ticked}) == kind, ticked
+        # (an answer that accepts terms is asked each time, given as a word or as a list of ticks)
+        assert rc.agrees_to(box, ticked) == (kind or "terms"), ticked
+    assert rc.yes_agrees(box)  # (its card still says that an answer agreeing to it is asked each time)
