@@ -542,29 +542,39 @@ def test_a_radio_group_beside_words_that_are_no_question_stays_optional(srv):
     assert run(go())["required"] is False
 
 
-def _profile_form(*labels, heading="Create your profile", kind="text"):
-    return {"headings": ["Profile Bootstrapping", heading], "fields": [
+def _profile_form(*labels, heading="Create your profile", kind="text", said="Profile Bootstrapping"):
+    return {"headings": [h for h in (said, heading) if h], "fields": [
         {"id": str(n), "kind": kind, "label": label} for n, label in enumerate(labels)]}
 
 
 def test_only_a_create_your_profile_of_name_phone_and_place_boxes_is_that_step():
-    """Northrop's dialog (live check, Dec 23): its heading, and only contact and place boxes. A resume, a question, a
-    password or another heading is another page."""
+    """Northrop's dialog (live check, Dec 23): its heading, and only contact and place boxes. A resume, a question
+    (where the site doesn't name the step itself), a password or another heading is another page."""
     boxes = ("First Name", "Last Name", "Country code", "Phone number", "Location")
     assert pipeline._profile_dialog(_profile_form(*boxes))
     assert pipeline._profile_dialog(_profile_form("First Name *", "Middle Name", "Email Address", "City", "Zip Code"))
     assert not pipeline._profile_dialog(_profile_form(*boxes, heading="Review your application"))
-    assert not pipeline._profile_dialog(_profile_form(*boxes, "Resume"))
-    assert not pipeline._profile_dialog(_profile_form(*boxes, "Why do you want to work here?"))
-    assert not pipeline._profile_dialog(_profile_form(*boxes, "Choose Password"))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, "Resume", said=""))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, "Resume", kind="file"))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, "Why do you want to work here?", said=""))
+    # Starbucks' (live check, Dec 25) asks one name more: called the review page, its Submit offered as the
+    # application's. The site's own name for the step says it, whatever else is asked there
+    for extra in ("Known as First Name", "Pronouns", "Why do you want to work here?"):
+        assert pipeline._profile_dialog(_profile_form(*boxes, extra))
+    assert pipeline._profile_dialog(_profile_form(*boxes, "Known as First Name", "Preferred Name", said=""))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, heading="Application Form"))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, "Choose Password", said=""))
+    assert not pipeline._profile_dialog(_profile_form(*boxes, "Choose Password", kind="password"))
     assert not pipeline._profile_dialog({"headings": ["Create your profile"], "fields": []})
 
 
-@pytest.mark.parametrize("auto, beside", [(False, ""), (True, ""), (True, "?alerts"), (True, "?search")])
+@pytest.mark.parametrize("auto, beside", [(False, ""), (True, ""), (True, "?alerts"), (True, "?search"),
+                                          (False, "?known"), (True, "?known")])
 def test_a_create_your_profile_dialog_is_never_called_ready_nor_sent(srv, monkeypatch, auto, beside):
     """The dialog makes a profile on the site and sends no application: the desk stops there for the person, with
     Submit for me on too, and puts the profile's name over the site's own "1729" in its last name box. A box of the
-    page's own beside it (a job-alerts sign-up, a job search) doesn't make it the application."""
+    page's own beside it (a job-alerts sign-up, a job search) doesn't make it the application, nor one name more in it
+    (Starbucks' "Known as First Name": filled from the profile, and not asked)."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     job = srv.add_job(url=fixture_url("site/eightfold-create-profile.html") + beside, title="Technician",
                       company="Example Aerospace")["job"]

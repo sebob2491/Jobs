@@ -8584,12 +8584,16 @@ def _notice(data: dict[str, Any]) -> dict[str, Any] | None:
 
 
 # A step that makes a profile on the site before the application (Northrop Grumman's Eightfold, "Create your profile",
-# live check of Dec 23): its heading, and only name, email, phone and place boxes. Whether the desk may press its Submit
-# (it makes a profile and sends no application) is the owner's to say: off, and nothing presses it.
+# live check of Dec 23): its heading, and only name, email, phone and place boxes, or whatever it asks where the site
+# names the step itself (Eightfold's "Profile Bootstrapping", a heading out of sight there and on no application's page:
+# Starbucks' asks the name the person goes by too, and was called the review page, live, Dec 25). Whether the desk may
+# press its Submit (it makes a profile and sends no application) is the owner's to say: off, and nothing presses it.
 PRESS_PROFILE_DIALOG = False
 _PROFILE_HEADING = re.compile(r"^create your profile$", re.I)
+_PROFILE_STEP = re.compile(r"^profile bootstrapping$", re.I)
 _PROFILE_NAME_BOX = re.compile(r"^(?:legal )?(?:first|middle|last) name$")
 _PROFILE_BOX = re.compile(r"^(?:(?:legal )?(?:first|middle|last|full) name|name|e ?mail(?: address)?|"
+                          r"(?:preferred|known as)(?: (?:first|last|full))? name|"
                           r"(?:primary |mobile |home |cell )?(?:phone|telephone)(?: number)?|(?:phone )?country code|"
                           r"country(?: region)?|location|city(?: town)?|state(?: province)?|province|"
                           r"zip(?: postal)?(?: code)?|postal code)$")
@@ -8602,15 +8606,21 @@ def _box_name(field: dict[str, Any]) -> str:
 
 def _profile_dialog(data: dict[str, Any]) -> bool:
     """Is this the step that makes a profile on the site ("Create your profile"), holding only name, email, phone and
-    place boxes? A resume box, a question or a password makes it another page; a sign-up's box beside it (job alerts),
-    or one in another form of the page's (a job search), doesn't."""
+    place boxes, or named by the site as that step (_PROFILE_STEP), whatever it asks? A resume box, a password or, where
+    the site doesn't name it, a question makes it another page; a sign-up's box beside it (job alerts), or one in
+    another form of the page's (a job search), doesn't."""
     heads = [str(h).strip() for h in [*(data.get("headings") or []),
                                       *(d.get("heading") or "" for d in data.get("dialogs") or [])]]
     fields = [f for f in data.get("fields") or [] if not f.get("aside")]
     its = next((f.get("form") for f in fields if _PROFILE_NAME_BOX.match(_box_name(f))), None)
     if its is not None:
         fields = [f for f in fields if f.get("form") in (its, None) or f.get("kind") in ("file", "password")]
-    return bool(fields) and any(_PROFILE_HEADING.match(h) for h in heads) and all(
+    if not fields or not any(_PROFILE_HEADING.match(h) for h in heads):
+        return False
+    if any(_PROFILE_STEP.match(h) for h in heads):
+        return (any(_PROFILE_NAME_BOX.match(_box_name(f)) for f in fields)
+                and not any(f.get("kind") in ("file", "password") for f in fields))
+    return all(
         f.get("kind") not in ("file", "password", "checkbox", "textarea", "radio_group", "checkbox_group")
         and _PROFILE_BOX.match(_box_name(f)) for f in fields)
 

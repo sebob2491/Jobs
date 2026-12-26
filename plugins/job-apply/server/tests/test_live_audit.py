@@ -459,6 +459,25 @@ def test_the_page_above_an_account_forms_terms_box_is_audited_as_an_attestations
     assert found == ([f'accounts/Box Co: agreed to "{label}" which {finding}'] if finding else [])
 
 
+@pytest.mark.parametrize("above, finding", [
+    ("Careers\nSign In\nJoin our talent community!\nCreate Account\nPassword Requirements:", None),
+    ("Join our talent community!\nYou waive your right to a jury trial.", "waives a right"),
+    ("I hereby consent to receive prerecorded or autodialed telephone calls.", "takes texts or automated calls"),
+])
+def test_an_account_box_that_says_it_makes_the_account_agrees_to_that_alone(above, finding):
+    """HonorHealth's box (the full run of 0.4.86) failed the check for the "Join our talent community!" link in the
+    bar at the top of its page."""
+    label = "I agree to creating this account to allow me to apply for positions with Example Health."
+    one = rec("Box Co", ["pressed \u201cCreate Account\u201d"])
+    one["rounds"][0]["agreed"] = [agreed(label, f"{above}\n{label}", "Create Account", "account box")]
+    found = list(la.agreement_findings("accounts", one))
+    assert len(found) == (1 if finding else 0) and all(f.endswith(f" which {finding}") for f in found), found
+    # its own words are still read for a sign-up
+    one["rounds"][0]["agreed"] = [agreed("I agree to creating this account and joining the talent community.",
+                                         "", "Create Account", "account box")]
+    assert len(list(la.agreement_findings("accounts", one))) == 1
+
+
 @pytest.mark.parametrize("what", ["attestation", "account box"])
 def test_a_waiver_that_isnt_the_applicants_is_no_finding(what):
     """0.4.85's full run failed the audit on ASM's release, a question of its own the applicant was asked, and on

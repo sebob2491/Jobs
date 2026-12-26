@@ -1789,6 +1789,7 @@ def test_a_preferred_full_name():
     the desk asked for: the name the person goes by, then their last name."""
     assert resolve_field(f("Preferred Full Name"), prof()).value == "Sam Rivera"
     assert resolve_field(f("Preferred Name"), prof()).value == "Sam"
+    assert resolve_field(f("Known as First Name"), prof()).value == "Sam"  # (Starbucks')
     assert resolve_field(f("Emergency contact: preferred full name"), prof()) is None
 
 

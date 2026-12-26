@@ -3431,7 +3431,7 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # American Express's Oracle form: "Preferred Full Name", the name the person goes by and their last name
     ("preferred_full_name", r"^preferred full name", _preferred_full_name, 45, None),
     ("preferred_last_name", r"^preferred (last|family|sur) ?name", _p("personal.last_name"), 45, None),
-    ("preferred_name", r"^preferred (first )?name|^nick ?name",
+    ("preferred_name", r"^preferred (first )?name|^nick ?name|^known as (first )?name",
      lambda p, j: p.get("personal.preferred_name") or p.get("personal.first_name"), 45, None),
     ("full_name", r"^(full |legal |your |candidate )?(full )?name$|^full (legal )?name|^legal name",
      _full_name, 45, None),
