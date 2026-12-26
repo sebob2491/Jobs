@@ -459,11 +459,12 @@ Claude reads replies to your applications through its Gmail connector, and recor
 
 ## ap-h
 Autopilot
-Find, fill and send applications by myself, every day
+Let the desk find, fill and send applications by itself, every day
 Each day the desk searches, fills up to 10 openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake. Turning it off takes its waiting applications out of the queue.
 When it searches each day
 The most applications in a day
 The most to one employer in a week
+Counts the ones you sent yourself, and the ones it picked that wait for you.
 Sending by itself
 Not yet. It fills the first ones and waits. Check one on Home and press “Submit, and send the next ones for me”.
 Autopilot works while the desk is open.
