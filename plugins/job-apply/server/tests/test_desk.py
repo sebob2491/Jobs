@@ -4089,6 +4089,44 @@ def test_a_question_asked_for_want_of_the_profiles_choice_isnt_remembered_by_def
     assert run(go()) == {"Gender": False, "Do you have a clean room certification?": True}
 
 
+def test_a_date_questions_box_says_how_to_write_a_date(srv):
+    """Phenom's date questions (live, Dec 23): the card's box says what it takes from the start; a date's part
+    (Workday's Month) takes its number alone, and a box that isn't a date says nothing."""
+    from job_apply.pipeline import Run
+
+    desk = Desk(srv)
+    desk.applier.start = lambda: None
+    desk.search.update(status="done", at=time.time())
+    job = srv.add_job(url="https://example.com/job/1", title="Coordinator", company="Example Homes")["job"]
+    desk.applier.runs[job["id"]] = Run(job["id"], "Coordinator", "Example Homes", status="needs_you", need="questions",
+                                       reason="Waiting.", questions=[
+        {"id": "s", "kind": "text", "label": "What date are you available to start?", "required": True,
+         "input_type": "date", "date": "yyyy-mm-dd"},
+        {"id": "f", "kind": "text", "label": "From", "required": True, "date": True},
+        {"id": "m", "kind": "text", "label": "Date", "sublabel": "Month", "required": True, "date": True},
+        {"id": "g", "kind": "text", "label": "Favorite tool", "required": True}])
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await page.goto(desk.url)
+                await page.wait_for_selector("[data-q]")
+                said = {label: await page.locator(f'[data-q="{label}"]').get_attribute("placeholder")
+                        for label in ("What date are you available to start?", "From", "Favorite tool")}
+                part = await page.locator('[data-q$="Date | Month"], [data-q="Date"]').get_attribute("placeholder")
+                await browser.close()
+                return said, part
+        finally:
+            await desk.stop()
+
+    said, part = run(go())
+    assert said == {"What date are you available to start?": "a date, like 01/04/2027",
+                    "From": "a date, like 01/04/2027", "Favorite tool": None}, said
+    assert part is None
+
+
 def test_a_box_whose_words_say_little_shows_the_words_above_it_and_isnt_remembered_by_default(srv):
     """Taylor Morrison's Workday "Acknowledgment*" (runs 71 and 73): what it acknowledges and certifies is the site's
     words above it, now on its card. Its "Remember" box starts unticked: remembered, the answer would go in at every

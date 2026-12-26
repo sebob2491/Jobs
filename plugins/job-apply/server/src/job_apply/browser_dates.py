@@ -1,5 +1,5 @@
 """Dates, for BrowserSession (a mixin): a date's parts typed (Workday's MM / DD / YYYY), and a day picked in a date
-picker's calendar."""
+picker's calendar, and Phenom's date boxes: a calendar's text box typed in the form it takes, a month picked."""
 
 from __future__ import annotations
 
@@ -12,8 +12,99 @@ from typing import TYPE_CHECKING, Any
 
 from playwright.async_api import Error as PlaywrightError, Frame, Locator, Page, TimeoutError as PlaywrightTimeout
 
-from .autofill import date_form
-from .formjs import DAY_CELL_JS
+from .autofill import date_form, month_named, parse_date
+from .formjs import DATE_WORDS_JS, DAY_CELL_JS, MONTH_CELL_JS
+
+# Forms a calendar's text box is tried with, where its own words and its neighbours don't say which it takes. A date
+# with its day: month first (the US; react-datepicker 4 and 6 read it in every box, a month box's and a YYYY-MM-DD one
+# too, and write their own), then the ISO one, then the month alone. A month alone: the month first, so that no day is
+# put where none is asked, then those with the month's first day. The ISO form comes late on purpose: a box of another
+# form reads it as midnight UTC, the day before in the US, which reading the box back catches
+_DAY_FORMS = ("%m/%d/%Y", "%Y-%m-%d", "%m/%Y")
+_MONTH_FORMS = ("%m/%Y", "%m/%d/%Y", "%Y-%m-%d")
+_SAID_FORMS = (("mm/dd/yyyy", "%m/%d/%Y"), ("dd/mm/yyyy", "%d/%m/%Y"), ("yyyy-mm-dd", "%Y-%m-%d"),
+               ("mm/yyyy", "%m/%Y"), ("mm-yyyy", "%m-%Y"), ("yyyy-mm", "%Y-%m"))
+# Months a calendar of days is moved at most to reach one, for a text box that takes no typing: ten years
+_DAY_MONTHS = 120
+# Looks, 50 ms apart, for a calendar to draw the month or year it was moved to (three seconds: a slow page's)
+_REDRAW_LOOKS = 60
+# Years a calendar of months is moved at most
+_MONTH_YEARS = 80
+
+
+def shown_form(words: str, others: list[str]) -> str:
+    """The form (strftime's) a calendar's box takes, from its own words ("MM/YYYY") or else from what another calendar
+    box on the page shows ("05/2022"); "" when neither says."""
+    low = words.lower()
+    for said, form in _SAID_FORMS:
+        if said in low:
+            return form
+    for value in others:
+        if m := re.fullmatch(r"(\d{2})/(\d{2})/\d{4}", value):
+            return "%d/%m/%Y" if int(m.group(1)) > 12 else "%m/%d/%Y"
+        for pattern, form in ((r"\d{2}/\d{4}", "%m/%Y"), (r"\d{4}-\d{2}-\d{2}", "%Y-%m-%d"),
+                              (r"\d{4}-\d{2}", "%Y-%m"), (r"[A-Z][a-z]{2} \d{4}", "%b %Y")):
+            if re.fullmatch(pattern, value):
+                return form
+    return ""
+
+
+# A time written after a date ("01/04/2027 12:00 AM": a date and time picker's box), and a time alone
+_CLOCK = r"\d{1,2}(?::\d{2}(?::\d{2})?)? ?[ap]\.?m\.?|\d{1,2}:\d{2}(?::\d{2})?"
+_TIME_AFTER = re.compile(rf",? (?:at )?(?:{_CLOCK})$", re.I)
+_TIME_ALONE = re.compile(rf"(?:{_CLOCK})", re.I)
+
+
+def shows_date(shown: str, parts: tuple[int, int, int | None], form: str = "") -> bool:
+    """Does a box show this date: its month and year, and its day where the box writes one (the first of the month for
+    a month given without a day)."""
+    got = parse_date(_TIME_AFTER.sub("", shown.strip()), form)
+    return got is not None and got[:2] == parts[:2] and got[2] in (None, parts[2] or 1)
+
+
+_WEEKDAY_NAME = re.compile(r"(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?")
+
+
+def date_shown(shown: str, parts: tuple[int, int, int | None], form: str = "") -> bool | None:
+    """Does a box show this date (shows_date, or a month box's "05/22")? None where what it shows can't be read as this
+    date nor as another: "Jan 4", with no year, for January 4, 2027."""
+    text = _TIME_AFTER.sub("", " ".join(shown.split()))
+    year, month, day = parts
+    words = re.findall(r"[a-z]+|\d+", text.lower())
+    if not words or parse_date(text, form) is not None:
+        return shows_date(text, parts, form)
+    if browser._shows_day(text, date(year, month, day or 1)):  # ("01/04/27")
+        return True
+    named = [month_named(w) for w in words if len(w) >= 3 and not w.isdigit() and not _WEEKDAY_NAME.fullmatch(w)]
+    if None in named or any(len(w) < 3 for w in words if not w.isdigit()):
+        return None
+    if any(n != month for n in named):
+        return False
+    numbers = [int(w) for w in words if w.isdigit()]
+    if day is None and (numbers == [year % 100] if named else numbers == [month, year % 100]):
+        return True
+    # (each number is one of the date's own, none twice)
+    left = ([] if named else [month]) + [day or 1]
+    for n in numbers:
+        if n in left:
+            left.remove(n)
+        elif n in (year, year % 100) and year:
+            year = 0
+        else:
+            return False
+    return None
+
+
+class Unread(str):
+    """What a fill did, where the date box shows it in a way the desk can't read (`shown`): left in, and said."""
+
+    shown = ""
+
+
+def _unread(shown: str) -> Unread:
+    said = Unread(f"picked {shown}")
+    said.shown = shown
+    return said
 
 
 class DatesMixin:
@@ -227,6 +318,159 @@ class DatesMixin:
             if browser._shows_day(shown, day):
                 return f"picked {shown}"
         raise ValueError(f"picked {day:%m/%d/%Y} in its calendar, but the box shows {shown[:40]!r}")
+
+    async def _pick_phenom_date(self, page: Page, loc: Locator, field: dict, parts: tuple[int, int, int | None],
+                                months: int = 0) -> str:
+        """A date in one of Phenom's date boxes that opens a calendar (Michaels' read-only month box, live Dec 23;
+        react-datepicker's, where nothing typed stays): the calendar opened and moved to the date's month, and the day
+        or the month pressed, as _pick_date does. A calendar of months is moved a year at a time (_MONTH_YEARS at most),
+        one of days a month at a time (DATE_PICKER_MONTHS, or `months`, at most), each waited for as it draws. The box
+        must then show it. A box that opens no calendar has the date typed."""
+        frame = self._frame_for(page, field["id"])
+        before = ""
+        with contextlib.suppress(PlaywrightError):  # (one that's no text box holds nothing to put back)
+            before = (await loc.input_value(timeout=browser.FOCUS_TIMEOUT)).strip()
+        await frame.evaluate(DAY_CELL_JS,
+                             [field["id"], "", True])  # (a dialog open already is no calendar it opens)
+        await self._activate(loc)
+        year, month, day = parts
+        asked = [field["id"], year, month]
+        found = "none"
+        for _ in range(10):  # (a calendar drawn a moment after the click)
+            found = await frame.evaluate(MONTH_CELL_JS, asked)
+            if found != "none":
+                break
+            await page.wait_for_timeout(150)
+        of_months = found not in ("none", "days")
+        if not of_months and found != "none" and day is None:
+            await self._close_pickers(page, self._own_frames(page, field["id"]), field["id"])
+            raise browser.DateRefused("this box takes a full date, like 01/04/2027")
+        when = date(year, month, day or 1)
+        await loc.evaluate("el => el.removeAttribute('data-ja-unread')", timeout=browser.FOCUS_TIMEOUT)
+        script, args = (MONTH_CELL_JS, asked) if of_months else (DAY_CELL_JS, [field["id"], when.isoformat()])
+        found = "none"
+        for _ in range((_MONTH_YEARS if of_months else months or browser.DATE_PICKER_MONTHS) + 1):
+            found = "none"
+            for _ in range(10):
+                found = await frame.evaluate(script, args)
+                if found != "none":
+                    break
+                await page.wait_for_timeout(150)
+            if found.split()[0] not in ("next", "back"):
+                break
+            await frame.locator("[data-ja-day-nav]").first.click(timeout=3000)
+            # (until the year or month shown has changed: a press before the calendar drew again goes one too far)
+            shown_was = found
+            for _ in range(_REDRAW_LOOKS):
+                await page.wait_for_timeout(50)
+                found = await frame.evaluate(script, args)
+                if found != shown_was:
+                    break
+            else:
+                found = "stuck"
+                break
+        if found == "none":  # (no calendar: typed, a month alone as a month)
+            return await self._type_and_pick(page, loc, field, when.strftime(date_form(field) if day else "%m/%Y"))
+        wanted = f"{when:%m/%Y}" if of_months or day is None else f"{when:%m/%d/%Y}"
+        if found not in ("day", "month"):
+            await self._close_pickers(page, self._own_frames(page, field["id"]), field["id"])
+            raise ValueError(f"its calendar didn't offer {wanted} to pick"
+                             + (" (its days have no dates to read)" if found == "unread" else ""))
+        await frame.locator("[data-ja-day]").first.click(timeout=3000)
+        shown, it_shows = "", None
+        for _ in range(10):  # (the box showing it a moment after the press)
+            await page.wait_for_timeout(150)
+            shown = (await loc.input_value(timeout=browser.FOCUS_TIMEOUT)).strip()
+            it_shows = date_shown(shown, parts, date_form(field))
+            if it_shows or day is not None and browser._shows_day(shown, when):  # (or the day first, "04/01/2027")
+                await self._close_pickers(page, self._own_frames(page, field["id"]), field["id"])
+                return f"picked {shown}"
+        await self._close_pickers(page, self._own_frames(page, field["id"]), field["id"])
+        if it_shows is None and shown != before:  # (nothing says it's another date: never taken out again)
+            return _unread(shown)
+        await self._put_back(page, loc, before, wanted)
+        raise ValueError(f"picked {wanted} in its calendar, but the box showed {shown[:40]!r}")
+
+    async def _put_back(self, page: Page, loc: Locator, before: str, wanted: str) -> None:
+        """A date box that took another date than the one given it (`wanted`): what it held `before` is put back, or it
+        is emptied. DateLeft where neither goes in (a read-only one, filled by its calendar alone): the wrong date is
+        still in it, so the job is never gone on with as if the box were empty. (One left so by an earlier try is no
+        date the box held of its own: `data-ja-left` says it, for this alone.)"""
+        shown = await self._settled_value(page, loc)
+        if before and before == await loc.evaluate("el => el.getAttribute('data-ja-left')",
+                                                   timeout=browser.FOCUS_TIMEOUT):
+            before = ""
+        for text in dict.fromkeys((before, "")):
+            if shown in (before, ""):
+                return
+            with contextlib.suppress(PlaywrightError):  # (one that can't be typed in)
+                await loc.fill(text, timeout=browser.FOCUS_TIMEOUT)
+                await loc.press("Tab", timeout=browser.FOCUS_TIMEOUT)
+            shown = await self._settled_value(page, loc)
+        if shown not in (before, ""):
+            await loc.evaluate("(el, shown) => el.setAttribute('data-ja-left', shown)", shown,
+                               timeout=browser.FOCUS_TIMEOUT)
+            raise browser.DateLeft(wanted, shown)
+
+    async def _type_calendar_date(self, page: Page, loc: Locator, field: dict, value: Any) -> str:
+        """A date in a calendar's text box (react-datepicker's: Five Below's and the Venetian's rows, live Dec 23). One
+        typed in a form it doesn't take empties the box as focus leaves, so the form is found first: from the box's
+        own words or another calendar box's answer, else by typing and reading back once focus has left (at most the
+        three forms real ones use), else by its calendar. A form that worked is kept for the page's other boxes."""
+        parts = parse_date(value, date_form(field))
+        said = await loc.evaluate(DATE_WORDS_JS, timeout=browser.FOCUS_TIMEOUT)
+        # (the form a box of this page took: kept on the page itself, so a page loaded again is looked at afresh)
+        learned = await loc.evaluate("el => el.ownerDocument.defaultView.__jaDateForm || ''",
+                                     timeout=browser.FOCUS_TIMEOUT)
+        # (the box's own words first, then the form another box here took, then what another shows)
+        form = shown_form(said["words"], []) or learned or shown_form("", said["others"])
+        if parts is None:
+            # (a box whose own words or neighbours show months takes no year alone, unless its words say a year)
+            year_alone = re.fullmatch(r"(?:19|20)\d\d", str(value).strip())
+            asks_year = re.search(r"(?<![/-])\byyyy\b(?![/-])|\byear\b", said["words"], re.I)
+            if year_alone and "%m" in form and not asks_year:
+                raise browser.DateRefused("this box takes a month and a year, like 05/2022")
+            return await self._type_year_or_time(loc, str(value).strip(), page)
+        year, month, day = parts
+        when = date(year, month, day or 1)
+        forms = _DAY_FORMS if day else _MONTH_FORMS
+        before = (await loc.input_value(timeout=browser.FOCUS_TIMEOUT)).strip()
+        for each in dict.fromkeys((form, *forms) if form else forms):
+            await loc.fill(when.strftime(each))
+            await loc.press("Tab")  # (focus leaves: the calendar closes, and the box shows what it took)
+            shown = await self._settled_value(page, loc)
+            if date_shown(shown, parts, each):
+                await loc.evaluate("(el, form) => { el.ownerDocument.defaultView.__jaDateForm = form; }", each,
+                                   timeout=browser.FOCUS_TIMEOUT)
+                return "typed"
+        try:
+            picked = await self._pick_phenom_date(page, loc, field, parts, months=_DAY_MONTHS)
+            if date_shown(await self._settled_value(page, loc), parts, date_form(field)) is False:
+                raise ValueError(f"the box didn't keep {when:%m/%d/%Y}")
+        except Exception:
+            # (a date the box read as another is never left in it)
+            await self._put_back(page, loc, before, f"{when:%m/%d/%Y}" if day else f"{when:%m/%Y}")
+            raise
+        return picked
+
+    async def _type_year_or_time(self, loc: Locator, text: str, page: Page) -> str:
+        """A year alone or a time, for a calendar's box that takes one (a year picker's, a time picker's): typed as it
+        is and read back, and refused only where the box doesn't keep it. Words that are neither aren't typed."""
+        year = re.fullmatch(r"(?:19|20)\d\d", text)
+        if year or _TIME_ALONE.fullmatch(text):
+            before = (await loc.input_value(timeout=browser.FOCUS_TIMEOUT)).strip()
+            await loc.fill(text)
+            await loc.press("Tab")
+            shown = await self._settled_value(page, loc)
+            if shown == text if year else bool(_TIME_ALONE.fullmatch(shown)):
+                return "typed"
+            await self._put_back(page, loc, before, text)
+        raise browser.DateRefused(f"this box takes a date, like 01/04/2027, not {text[:40]!r}")
+
+    async def _settled_value(self, page: Page, loc: Locator) -> str:
+        """A box's value once the page has had its say about what was typed."""
+        await page.wait_for_timeout(200)
+        return (await loc.input_value(timeout=browser.FOCUS_TIMEOUT)).strip()
 
 
 # browser.py's own names (its waits, page scripts, helpers and exceptions) are read from it as browser.<name> when a

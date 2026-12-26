@@ -19,7 +19,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, AsyncIterator, Callable
+from typing import TYPE_CHECKING, Any, AsyncIterator, Awaitable, Callable
 from urllib.parse import urlparse, urlsplit, urlunsplit
 
 import httpx
@@ -32,8 +32,9 @@ from . import workplace as wplace
 from .never import _never_for_them
 from .ats import ATS_NAMES, detect_ats, greenhouse_form_url, host_of, shared_system, workday_parts
 from .autofill import common_questions as bank_questions
-from .autofill import (SIGN_UP_DECLINED, degree_major, documents_asked, is_eeo_rule, is_empty_value, is_how_heard,
-                       is_name_rule, is_school_rule, norm, place_words, plan_autofill, profile_entries, resolve_field)
+from .autofill import (SIGN_UP_DECLINED, asked_with, degree_major, documents_asked, in_rows, is_eeo_rule,
+                       is_empty_value, is_how_heard, is_name_rule, is_school_rule, norm, place_words,
+                       plan_autofill, profile_entries, resolve_field)
 from .browser import BrowserSession, BrowserUnavailable, SiteDown, SubmitBlocked, final_text
 from .browser_uploads import AGAIN
 from .mailbox import MailboxError, site_domain
@@ -146,12 +147,15 @@ def _desk_tab_job(tab: Any) -> int | None:
     return None
 
 
-def tool(drives: Callable[[dict[str, Any]], bool] | bool = False, **options: Any) -> Callable[[Any], Any]:
+def tool(drives: Callable[[dict[str, Any]], bool] | bool = False,
+         refuses: Callable[..., Awaitable[dict[str, Any] | None]] | None = None, **options: Any
+         ) -> Callable[[Any], Any]:
     """mcp.tool, with anticipated failures handed to Claude in their own words. The function
     itself is returned as written, so the desk calling it gets the same exceptions as before.
     `drives`: the tool acts in the browser's current tab (for these arguments), which the Job
     Desk uses while it fills an application; Claude's call waits its turn rather than
-    typing or clicking in the desk's tab mid-step."""
+    typing or clicking in the desk's tab mid-step. `refuses`: asked first, of Claude's own calls alone: what to hand
+    back in place of the tool's work, or None to go on (the desk asks for its presses itself)."""
     def message(e: Exception) -> str:
         said = str(e.args[0]) if isinstance(e, KeyError) and e.args else str(e)
         first = said.strip().split("\n", 1)[0].strip() or type(e).__name__
@@ -175,6 +179,8 @@ def tool(drives: Callable[[dict[str, Any]], bool] | bool = False, **options: Any
             async def wrapper(*args: Any, **kwargs: Any) -> Any:
                 check(kwargs)
                 try:
+                    if refuses is not None and (refused := await refuses(*args, **kwargs)) is not None:
+                        return refused
                     return await fn(*args, **kwargs)
                 except _ANTICIPATED as e:
                     raise said(e, fn) from e
@@ -1424,7 +1430,7 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
                  if i in {f["id"] for f in plan["to_fill"]} and i in {r["id"] for r in results if r.get("ok")}]
     seen.update(key for i, key in presets.items() if i in corrected or i not in {f["id"] for f in plan["to_fill"]})
     by_id = {f["id"]: f for f in plan["to_fill"]}
-    fields = {f["id"]: f for f in data["fields"]}
+    fields = {f["id"]: f for f in in_rows(data["fields"], prof)}  # (a row's under its row's section, as it's asked)
     # an answer that matched only a group (Robert Half's "Website / Job Board Posting", holding
     # "Company Career Site"): chosen again among the group's entries, and filled with that one.
     # So is a how-did-you-hear answer that matched nothing in a list the plan hadn't read (a Workday prompt
@@ -1465,6 +1471,7 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
         # (a file the fill sent itself, "uploaded <name>": never one it found the page showing already)
         entry = {"id": r["id"], "label": src.get("label"), "value": src.get("value"), "from": src.get("rule"),
                  **({"refreshed": True} if src.get("refreshed") else {}),
+                 **({"unread": r["unread"]} if r.get("unread") else {}),
                  **({"uploaded": True} if r["ok"] and str(r.get("result") or "").startswith("uploaded ") else {}),
                  **({"put_again": True} if r["ok"] and str(r.get("result") or "").endswith(f" {AGAIN}") else {})}
         if r["ok"]:
@@ -1482,10 +1489,16 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
                 r = {**r, "error": "ValueError: this list asks the country you're applying in, then your status "
                                    "there; your profile's citizenship isn't its answer"}
             failed.append({**entry, "error": r["error"], "kind": field.get("kind"),
-                           "required": bool(field.get("required", True)), **({"options": options} if options else {}),
-                           **{k: field[k] for k in ("section", "sublabel", "role") if field.get(k)}})
+                           # (one left on a wrong date is the person's to put right, required or not)
+                           "required": bool(field.get("required", True)) or bool(r.get("left")),
+                           **({"left": r["left"]} if r.get("left") else {}),
+                           **({"options": options} if options else {}),
+                           **{k: field[k] for k in ("section", "sublabel", "role") if field.get(k)},
+                           **asked_with(field, ())})
     after = await browser.inspect(include_dropdown_options=False)
     snapshot = await _auto_snapshot("autofill failures", failed) if failed else None
+    theirs = [{"id": f["id"], "label": f.get("label"), "agreement": f["signs"]} for f in after["fields"]
+              if f.get("signs")]
     # (the one answer the desk gives that is neither the profile's nor the person's: said plainly, so it's told to them)
     declined = [{"question": f["label"], "answer": f["value"]} for f in filled if f.get("from") == SIGN_UP_DECLINED]
     return {
@@ -1499,6 +1512,9 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
         "needs_input": plan["needs_input"],
         # (the boxes the plan leaves empty on purpose: a current job's end date)
         **({"skipped": plan["skipped"]} if plan.get("skipped") else {}),
+        **({"theirs_to_sign": theirs, "theirs_to_sign_note": "Each of these boxes would sign, in the person's name, an "
+            "agreement that gives up a right of theirs (what it says is beside it). Never fill one: tell the person, "
+            "who reads it and signs it in the browser window if they're happy to."} if theirs else {}),
         **({"countries_corrected": corrected} if corrected else {}),  # (the page may now draw that country's boxes)
         **({"made": ["references"]} if made else {}),  # (a references page laid out from the profile, just now)
         "already_filled": len(plan["already_filled"]),
@@ -1524,7 +1540,14 @@ async def add_entries(section: str, count: int | None = None) -> dict[str, Any]:
         return {"added": 0, "note": f"The profile has no {key} entries; add them to profile.yaml first."}
     result = await browser.add_entries(pattern, want)
     result["wanted"] = want
-    if not result["add_button_found"]:
+    if result.get("wrong"):
+        result["note"] = ("The press drew something that is not a " + ("school" if section.lower() == "education"
+                          else "job") + ", so don't press that button again. "
+                          + ("The empty row was taken out." if result["removed"] else "Its row is still there."))
+    elif result.get("drew_none"):
+        result["note"] = ("The press added no row that could be read. Don't press that button again unless the row "
+                          "shows up.")
+    elif not result["add_button_found"]:
         result["note"] = "No Add button found for this section on the current page."
     elif result.get("add_button_covered"):
         result["note"] = ("The section's Add button is covered by something on the page (a note or a dialog), so it "
@@ -1652,7 +1675,28 @@ async def fill_secret(field_id: str, secret_name: str) -> dict[str, Any]:
     return {"ok": True}
 
 
-@tool(drives=True)
+async def _agrees_by_it(target: str) -> dict[str, Any] | None:
+    """Claude's press of a step's button on a page that says going on from it gives a right up (or holds such an
+    agreement with no box to take it): the person's press, as it is for the desk (Applier._going_on_agrees)."""
+    from .pipeline import _forward, pick_next
+
+    words, named = browser.action_words(target), browser._actions.get(target)
+    data = await browser.read_again()
+    if named is not None:  # (a button the page has drawn again since: the click still finds it by its words)
+        browser._actions.setdefault(target, named)
+    actions = data.get("actions") or []
+    button = next((a for a in actions if a.get("id") == target or final_text(str(a.get("text") or "")) == words), None)
+    if button is None or not (_forward(button) or button is pick_next(actions, in_form=True)):
+        return None
+    said = await browser.unfilled_signature(data) or await browser.agreement_there(data, str(button["text"]))
+    if not said:
+        return None
+    return {"clicked": False, "blocked": f"Going on from this page may agree in the user's name to \u201c{said}\u201d, "
+            f"so its {str(button['text']).strip()!r} is theirs to press. Show them what it says, and let them press it "
+            "in the browser window if they're happy to."}
+
+
+@tool(drives=True, refuses=_agrees_by_it)
 async def click(target: str) -> dict[str, Any]:
     """Click a button/link by its id from inspect_form, or by visible text ("Next",
     "Save and Continue", "Apply", "Easy Apply", "Add"). Refuses final submit buttons —

@@ -7,24 +7,42 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
+from collections.abc import Collection
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from . import config
-from .autofill import (SIGN_UP_DECLINED, classes_only, clean_label, degree_kinds_listed, degree_not_listed, entry_of,
-                       held_job_of, is_empty_value, no_choice_for_no_degree, norm, parse_month_year, site_default,
-                       typed_id, unset_choice)
+from .autofill import (SIGN_UP_DECLINED, asked_with, classes_only, clean_label, degree_kinds_listed,
+                       degree_not_listed, entry_named, entry_of, held_job_of, held_jobs_end, is_empty_value,
+                       month_missing, no_choice_for_no_degree, norm, parse_month_year, past_places, profile_entries,
+                       site_default, typed_id, unset_choice)
 from .browser import final_text
 from .browser_blocks import card_dates, shows_end
 
 if TYPE_CHECKING:
-    from .pipeline import Run
+    from .pipeline import Run, _Pass
 
 # the boxes an Oracle application holding answers the site kept shows them in (Run.kept_looked): its lists and choices,
 # never the country and phone code lists it may set for anyone (the third review of 0.3.244)
 _KEPT_KINDS = {"select", "listbox", "combobox", "radio_group"}
 _PRESET_FOR_ANYONE = re.compile(r"\b(?:country|countries|phone|dial\w*|calling code|region|state|province|language|"
                                 r"locale|prefix|suffix)\b")
+
+# what the card is told of a box whose answer didn't go in: what it needs to ask it, and its place (placed_key)
+_ASKED_AGAIN = ("id", "kind", "label", "section", "required", "options")
+
+
+def _all_shown(entries: list[dict[str, Any]], words: str) -> bool:
+    """Do a page's words name each of these jobs (its title and its employer) or schools?"""
+    said = f" {norm(words)} "
+    return all(any(names) and all(f" {n} " in said for n in names if n) for names in (
+        [norm(e.get("school"))] if e.get("school") else [norm(e.get("title")), norm(e.get("company"))]
+        for e in entries))
+
+
+def _only_the_year(so: bool) -> str:
+    """What the card says of a date the profile gives only a year of, where the box takes no date without its month."""
+    return "It has only the year there, and the box needs the month. " if so else ""
 
 
 def _flagged(box: dict[str, Any], page: dict[str, Any]) -> bool:
@@ -74,8 +92,7 @@ class FillingMixin:
             fields = {f["id"]: f for f in data.get("fields") or []}
             # a box's own answer (the desk's "section | label | sub-label", for a label more than
             # one box has), else the answer to its label
-            by_id = {fid: placed if (placed := pipeline.placed_key(f)) in run.once
-                     else pipeline.question_key(f.get("label") or "") for fid, f in fields.items()}
+            by_id = {fid: pipeline.once_key(run.once, f) for fid, f in fields.items()}
             # an answer stays with the page it first went in on: "If yes, please explain" about
             # relatives isn't the answer to a later page's "If yes, please explain" (the same step with its errors
             # shown is the same page: Robert Half's Workday, run 59, came back with "Errors Found" over it and an
@@ -91,22 +108,26 @@ class FillingMixin:
             fills = [{"id": fid, "value": run.once[key], **({"secret": True} if typed_id(fields[fid]) else {})}
                      for fid, key in by_id.items()
                      if key in run.once and run.once_page.get(key, here) == here
+                     and not fields[fid].get("signs")  # (an agreement's signature: typed by the person alone)
                      # (never an optional box left empty before, while it still is optional and nothing says it's
                      # wrong: once required, or flagged, it's filled again: the third review of run 147's fixes)
-                     and not (pipeline.placed_key(fields[fid]) in run.once_left and not fields[fid].get("required")
+                     and not (pipeline.own_key(fields[fid]) in run.once_left and not fields[fid].get("required")
                               and not _flagged(fields[fid], data))
                      # (or still on its own "Not Specified", which isn't an answer: Kforce's, the probe of Oct 12; or on
                      # the site's first choice where the answer is another: the review of 0.3.138)
                      and (is_empty_value(fields[fid].get("value")) or unset_choice(fields[fid])
-                          or site_default(fields[fid]) and norm(run.once[key]) != norm(fields[fid].get("value")))]
+                          or site_default(fields[fid]) and norm(run.once[key]) != norm(fields[fid].get("value"))
+                          # (or on a wrong date the desk itself put in)
+                          or fields[fid].get("value") == run.left_wrong.get(
+                              pipeline.own_key(fields[fid]), {}).get("value", ""))]
             if not fills:
                 break
             sent.update({f["id"]: by_id[f["id"]] for f in fills})
             run.did("", [fields[f["id"]] for f in fills if f["id"] in fields], data)
             out = await self.srv.fill_form(fills)
-            failed = {by_id[r["id"]]: {**{k: fields[r["id"]][k] for k in ("id", "kind", "label", "section", "required",
-                                                                          "options")
-                                          if fields[r["id"]].get(k) not in (None, [])},
+            pipeline._note_left_wrong(run, out.get("results", []), fields.values())
+            self._said_unread(run, out.get("results") or [])
+            failed = {by_id[r["id"]]: {**asked_with(fields[r["id"]], _ASKED_AGAIN),
                                        "error": r.get("error") or "didn't take",
                                        **({"options": r["options"]} if r.get("options") else {}),
                                        # (the group those are the entries of: the card says whose they are)
@@ -133,13 +154,12 @@ class FillingMixin:
                         # (that box alone, by its own key, is not tried again on every look at the page: the answer
                         # stays for any other box its label's key answers, the second review of run 147's fixes)
                         dropped.add(key)
-                        run.once_left[pipeline.placed_key(asked)] = pipeline.question_key(asked.get("label") or "")
+                        run.once_left[pipeline.own_key(asked)] = pipeline.question_key(asked.get("label") or "")
                         self._log(run, "the site didn't keep your answer to the optional "
                                   f"“{pipeline._short(clean_label(asked.get('label') or '') or 'question')}”"
                                   + (" (the box takes a number)" if number else "") + ", so it's left empty")
                         continue
-                    failed[key] = {**{k: asked[k] for k in ("id", "kind", "label", "section", "required", "options")
-                                      if asked.get(k) not in (None, [])},
+                    failed[key] = {**asked_with(asked, _ASKED_AGAIN),
                                    "error": "the site didn't keep your answer" + (
                                        ": this box takes a number" if number else ", and emptied the box again")}
         filled -= set(failed) | dropped
@@ -161,6 +181,12 @@ class FillingMixin:
         doesn't answer, a self-identification or how-heard answer, this application's own answers (run.once), nor any
         other plan_autofill's refresh leaves alone. Said in the log either way. A box that won't take the profile's
         answer is read again: what it holds is said, and one left empty is asked as any box a fill didn't go into."""
+        run.past_places |= past_places((f for f in data.get("fields") or [] if isinstance(f, dict)),
+                                       config.Profile.load())
+        prof = config.Profile.load()
+        ends = {pipeline.own_key(f) for f in data.get("fields") or [] if isinstance(f, dict) and held_jobs_end(f, prof)}
+        ends -= run.ends_looked  # (never taken out a second time: the person's, or the site's own again)
+        run.ends_looked |= ends
         page = pipeline._answers_page(data)
         if (not run.kept_looked and not run.draft and not run.draft_off
                 and pipeline.detect_ats(str(data.get("url") or "")) == "oracle_hcm"
@@ -201,15 +227,15 @@ class FillingMixin:
                 out.append((box, old, f.get("value")))
             return out
         if not checking or page in run.draft_pages:
-            result = await self._profile_fill(run)
+            result = await self._profile_fill(run, ends)
             run.did("", result.get("filled"), data)
             if checking and (others := replaced(result.get("filled") or [])):
                 self._draft_changes(run, others, data)
             return result
         run.draft_pages.add(page)
         keep = [str(f["id"]) for f in data.get("fields") or [] if f.get("id") is not None
-                and (pipeline.placed_key(f) in run.once or pipeline.question_key(f.get("label") or "") in run.once)]
-        result = await self._profile_fill(run, refresh=True, keep=keep)
+                and pipeline.once_key(run.once, f) in run.once]
+        result = await self._profile_fill(run, ends, refresh=True, keep=keep)
         run.did("", result.get("filled"), data)
         changed = [f for f in result.get("filled") or [] if f.get("refreshed")]
         refused = [f for f in result.get("failed") or [] if f.get("refreshed")]
@@ -260,17 +286,20 @@ class FillingMixin:
                       + (f"; {len(emptied)} left empty, so they're asked" if emptied else ""))
         return result
 
-    async def _profile_fill(self, run: Run, **how: Any) -> dict[str, Any]:
-        """The profile's answers into the job's page (srv.autofill, with `how`: redo, refresh, keep), and the profile's
+    async def _profile_fill(self, run: Run, ends: Collection[str] = (), **how: Any) -> dict[str, Any]:
+        """The profile's answers into the job's page (srv.autofill, with `how`: redo, refresh, keep; `ends`: the end
+        dates of jobs still held that no pass has been over yet, the only ones taken out), and the profile's
         other documents it uploaded said in the job's log (_said_uploads): every fill of the desk's comes here."""
         # (the desk's own No to a sign-up never goes over what the person answered for this application, nor into a
         # question already put to them on its card: autofill's `answered`)
-        asked = {pipeline.question_key(str(q.get("label") or "")) for q in run.questions or [] if isinstance(q, dict)}
-        answered = {*run.once, *run.asked_once, *run.asked_once.values(), *asked} - {""}
+        asked = {pipeline.once_key((), q) for q in run.questions or [] if isinstance(q, dict)}
+        answered = {*(run.ends_looked - set(ends)), *run.once, *run.asked_once, *run.asked_once.values(), *asked} - {""}
         self._keep_heading(run)  # (before the resume goes in: a tab or a desk that ends midway forgets nothing)
         result = await self.srv.autofill(job_id=run.job_id, answered=sorted(answered), **how)
+        pipeline._note_left_wrong(run, result.get("failed") or [], result.get("failed") or [])
         self._said_uploads(run, result)
         self._said_declined(run, result)
+        self._said_unread(run, result.get("filled") or [])
         return result
 
     async def _note_theirs(self, run: Run) -> None:
@@ -354,6 +383,17 @@ class FillingMixin:
                     "(the site wouldn't go on without an answer)")
             if line not in run.log:
                 self._log(run, line)
+
+    def _said_unread(self, run: Run, filled: list[dict[str, Any]]) -> None:
+        """A date picked in a box's calendar that the box shows in a way the desk can't read ("Jan 4", with no year):
+        left as it is, and said once in the job's log for the person to look at."""
+        for f in filled:
+            if f.get("unread"):
+                asked = pipeline._box_said({"label": f.get("label") or ""})["label"]
+                line = (f"picked the date for “{asked}” in its calendar, and I can't tell from what the box shows "
+                        "whether it's the right one. Check it before you submit.")
+                if line not in run.log:
+                    self._log(run, line)
 
     def _said_uploads(self, run: Run, result: dict[str, Any]) -> None:
         """The profile's other documents a fill uploaded (its transcripts, reference list or certificates: autofill's
@@ -546,6 +586,67 @@ class FillingMixin:
             return True
         return False
 
+    async def _step_loaded(self, run: Run, data: dict[str, Any]) -> tuple[tuple[Any, ...], str]:
+        """Which step of the form this is, as it was loaded (its tab, its address, its first heading, and the marks of
+        the page and its frames: Browser.form_documents), and the words it shows."""
+        marks, words = frozenset[str](), ""
+        with contextlib.suppress(Exception):  # (a page that can't be read now: told by its address and heading)
+            marks, words = await self.srv.browser.form_documents()
+        heading = next(iter(pipeline._answers_page(data)[1]), "")
+        return (id(run.page), pipeline._bare(str(data.get("url") or "")), norm(heading), marks), words
+
+    async def _add_blocks(self, run: Run, ps: _Pass, section: str, data: dict[str, Any],
+                          step: tuple[Any, ...] = (), words: str = "") -> None:
+        """One section's blocks added for the profile's entries. On Phenom's pages (the only ones with a `step`), unless
+        this application is done with it: its rows were all there before on this same `step` (_step_loaded: a later pass
+        that reads fewer adds none), or were all there on another and `words`, what the page shows, name each (saved,
+        and shown without their boxes). A button whose press drew no row of the kind (the Venetian's "Gaps in
+        Employment", pressed on 14 passes) is left alone where it stands, on that page address; one whose press showed
+        no row at all, until a row it was slow to draw is there. The person is told where the row a press drew is left
+        in place."""
+        whole = run.entries_whole.get(section)
+        if whole is not None and whole[:3] == step[:3] and whole[3] <= step[3]:
+            return  # (the same step, as it was loaded: every mark it had is there)
+        entries = profile_entries(config.Profile.load(), "work_history" if section == "work" else "education_history")
+        if whole is not None and entries and _all_shown(entries, words):
+            return
+        url = run.page.url if run.page is not None else ""
+        here = f"{section}\n{url}\n"
+        self.srv.browser.adds_to_leave = {k[len(here):]: None if how == "wrong" else rows
+                                          for k, (how, rows) in run.entries_closed.items() if k.startswith(here)}
+        # (one block fewer for each school deleted from this job's form: never added back)
+        run.did("pressed", f"Add ({section})")
+        try:
+            added = await self.srv.add_entries(section, **({"count": len(profile_entries(
+                config.Profile.load(), "education_history")) - len(run.schools_dropped)}
+                if section == "education" and run.schools_dropped else {}))
+        finally:
+            self.srv.browser.adds_to_leave = {}
+        if drew := added.get("added", added.get("clicks")):  # (on Phenom's, those that drew a row)
+            self._log(run, f"added {drew} {section} block(s)")
+            ps.blocks_added[section] = ps.blocks_added.get(section, 0) + drew
+        if added.get("add_button_covered"):
+            self._log(run, f"couldn't press the {section} section's Add button: something on the page "
+                      "covers it, so its blocks are left as they are")
+        thing = "schools" if section == "education" else "jobs"
+        if (left := added.get("left_alone")) and not any(left in line for line in run.log):
+            self._log(run, f"left the Add button under “{left}” alone, as that section names something else. If your "
+                      f"{thing} go there, add them in the desk's browser window.")
+        if added.get("wrong"):
+            self._log(run, f"a press on an Add button for your {thing} drew something else, so I won't press it "
+                      "again here. " + ("I took the empty row out again." if added.get("removed") else
+                                        "The row it drew is still there: check it in the desk's browser window."))
+        if added.get("drew_none"):
+            self._log(run, f"a press on the Add button for your {thing} added no row I could read, so I won't press "
+                      "it again unless one shows up. Check your " + thing + " in the desk's browser window.")
+        for where in added.get("wrong_at") or ([added["where"]] if added.get("wrong") else []):
+            run.entries_closed[here + where] = ("wrong", 0)
+        if added.get("drew_none"):  # (left until the page counts more rows than it does now)
+            run.entries_closed[here + added["where"]] = ("nothing", added["after"])
+        elif step and added.get("wanted") and added.get("after", 0) >= added["wanted"]:
+            run.entries_whole[section] = step
+        self._note_short_entries(run, section, added, data)
+
     def _note_short_entries(self, run: Run, section: str, added: dict[str, Any], data: dict[str, Any]) -> None:
         """A section whose Add button stayed covered, with fewer blocks on the page than the profile has entries
         (Workday's My Experience, issue #112, note 32: 2 of 5 jobs reached the form, and on another site the job went
@@ -585,6 +686,8 @@ class FillingMixin:
         kinds: dict[str, tuple[str, list[str]]] = {}
         unloaded: dict[str, list[str]] = {}  # a school's lists with their placeholder alone: not loaded
         empty_lists = pipeline._unloaded_lists(pending, data, prof)
+        boxes = {f.get("id"): f for f in data.get("fields") or []}
+        years_only: set[str] = set()  # the lists with a date the profile gives a year of, in a box that takes its month
         rest = []
         for q in pending:
             found = entry_of(q, prof)
@@ -611,7 +714,10 @@ class FillingMixin:
                     unlisted.setdefault(name, degree)
                 continue
             what = clean_label(q.get("label") or "").strip() or "a box"
-            into = refused if q.get("error") else missing[kind]
+            if not q.get("error") and month_missing(boxes.get(q.get("id"), q), prof):
+                what = f"the month of {what}"
+                years_only.add(kind)
+            into = refused if q.get("error") or entry_named(q, prof) else missing[kind]
             if what not in into.setdefault(name, []):
                 into[name].append(what)
 
@@ -633,12 +739,12 @@ class FillingMixin:
         if missing["work"]:
             said.append(f"{pipeline._cap(site)} asks about your past jobs, and your profile doesn't have this for "
                 f"them: "
-                        f"{listed(missing['work'])}. "
+                        f"{listed(missing['work'])}. " + _only_the_year("work" in years_only)
                         + add_it("ask Claude: \u201cadd the start and end months of my jobs from my resume to my "
                                  "profile\u201d", last=not missing["education"]))
         if missing["education"]:
             said.append(f"{pipeline._cap(site)} asks about your schools, and your profile doesn't have this for them: "
-                        f"{listed(missing['education'])}. "
+                        f"{listed(missing['education'])}. " + _only_the_year("education" in years_only)
                         + add_it("ask Claude to add it from your resume (only what it says: never a degree you didn't "
                                  "finish)", last=True)
                         # (a Degree box: coursework is never a degree. The profile's form saves a college not finished,

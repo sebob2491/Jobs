@@ -335,7 +335,8 @@ Use the desk's own words when you talk about it, and keep to them when you chang
   each job", "I submitted it myself").
 - States: one word per state, the same in an opening's row and its card: Queued, Working…, Questions, Sign in,
   Emailed code, Bot check, CAPTCHA, Stuck, Your Submit (the site's own Submit is the user's), Check if it went in
-  (Submit was pressed and no confirmation showed: never "press Submit"), Waiting for a resume, Cover letter to
+  (Submit was pressed and no confirmation showed, or the page after a step's button says it went in: never "press
+  Submit"), Waiting for a resume, Cover letter to
   check, Restarted, Already begun?, Waiting for you (any other stop), Ready to submit, Submitted, Didn't finish,
   Skipped. The bar over the
   openings groups them: Not started, Working, Bot checks, Questions and sign-ins, Stuck, Ready, Done (and Any, New,

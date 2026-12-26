@@ -1,0 +1,112 @@
+<!doctype html>
+<html data-ph-id="ph-page-element-page9-example"><head><meta charset="utf-8"><title>Apply</title>
+<style>.panel { border: 1px solid #999; background: #fff } .cell { display: inline-block; width: 60px }
+.p-disabled { opacity: .4 }</style></head>
+<body class="phw-page-apply" data-ph-id="ph-page-element-page9-sample">
+<!-- A Phenom application step and its review page, made up (test_site_walks.py's Phenom walk): one fieldset round the
+     whole form named "You are applying for -", jobs and a school as the site read them from the resume (their titles and
+     companies, some dates left empty, in read-only month boxes), a date question of the browser's own, ticks with no
+     legend of their own, then a review page with Submit. -->
+<div class="job-summary"><h1>Equipment Technician (EX1)</h1></div>
+<form class="rjsf" id="app" novalidate>
+  <fieldset id="root">
+    <legend>You are applying for -</legend>
+    <div><label for="first">First Name*</label><input id="first" required></div>
+    <div><label for="last">Last Name*</label><input id="last" required></div>
+    <div><label for="email">Email*</label><input id="email" type="email" required></div>
+    <h3>Work Experience</h3>
+    <div id="work"></div>
+    <h3>Education</h3>
+    <fieldset id="educationData[0]">
+      <label for="s0">School or University*</label><input id="s0" value="Arizona State University" required>
+      <label for="d0">Degree*</label><input id="d0" value="BS Electrical Engineering" required>
+    </fieldset>
+    <div><label for="start">What date are you available to start?*</label><input id="start" type="date" required></div>
+    <div><div class="checkbox"><label><input type="checkbox" id="t1">
+      <span>Yes, I would like to receive updates from recruiters via text message.</span></label></div></div>
+    <div><div class="checkbox"><label><input type="checkbox" id="t2" required>
+      <span>I have read and agree to the Privacy Notice and Terms of Use.</span></label></div></div>
+    <button type="button" id="next">Next</button>
+  </fieldset>
+</form>
+<div id="review" hidden>
+  <h2>Review</h2>
+  <p>Please review your application before you submit it.</p>
+  <button type="button" onclick="fetch('/__fake/submit', {method: 'POST', body: '{}'})">Submit</button>
+</div>
+<script>
+  [['Equipment Technician', 'Intel', true], ['Maintenance Technician', 'Example Fab Services', false]]
+    .forEach(([title, company, current], i) => {
+      const box = (key, label, attrs) => `<label for="experienceData[${i}].${key}">${label}*</label>`
+        + `<input id="experienceData[${i}].${key}" ${attrs}>`;
+      const month = (key, label) => box(key, label, `role="combobox" aria-haspopup="dialog" aria-expanded="false" `
+        + `aria-controls="p_${key}_${i}" placeholder="Select date" readonly`);
+      const row = document.createElement('fieldset');
+      row.id = `experienceData[${i}]`;
+      row.innerHTML = box('title', 'Job Title', `value="${title}"`) + box('companyName', 'Company Name', `value="${company}"`)
+        + month('startDate', 'From') + (current ? '' : month('endDate', 'To'))
+        + `<label><input type="checkbox" name="currentlyWorkHere"> I currently work here</label>`;
+      document.getElementById('work').appendChild(row);
+    });
+  window.presses = [];
+  const NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  let panel = null;
+  const close = () => { if (panel) { panel.remove(); panel = null; } };
+  for (const input of document.querySelectorAll('input[role=combobox]')) {
+    let year = 2026;
+    const draw = () => {
+      close();
+      panel = document.createElement('div');
+      panel.id = input.getAttribute('aria-controls');
+      panel.className = 'panel p-datepicker p-datepicker-monthpicker';
+      panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-modal', 'true');
+      panel.setAttribute('aria-label', 'Choose Date');
+      const button = (words, attrs, press) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        Object.entries(attrs).forEach(([k, v]) => b.setAttribute(k, v));
+        b.textContent = words;
+        b.addEventListener('click', press);
+        panel.appendChild(b);
+      };
+      button('<', {'aria-label': 'Previous Year'}, () => { window.presses.push('previous'); year--; draw(); });
+      button(String(year), {'aria-label': 'Choose Year'}, () => window.presses.push('choose year'));
+      button('>', {'aria-label': 'Next Year'}, () => { window.presses.push('next'); year++; draw(); });
+      const months = document.createElement('div');
+      months.className = 'p-monthpicker';
+      NAMES.forEach((name, i) => {
+        const cell = document.createElement('span');
+        // (no month before 1990, as a site's earliest date keeps one out)
+        cell.className = 'cell p-monthpicker-month' + (year < 1990 ? ' p-disabled' : '');
+        cell.textContent = name;
+        cell.addEventListener('click', () => {
+          if (year < 1990) return;
+          window.presses.push(name);
+          input.value = `${String(i + 1).padStart(2, '0')}/${year}`;
+          close();
+        });
+        months.appendChild(cell);
+      });
+      panel.appendChild(months);
+      button('Today', {}, () => window.presses.push('today'));
+      button('Clear', {}, () => window.presses.push('clear'));
+      document.body.appendChild(panel);
+    };
+    input.addEventListener('click', draw);
+  }
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  document.getElementById('next').addEventListener('click', () => {
+    const value = (id) => document.getElementById(id).value;
+    const missing = [...document.querySelectorAll('#app input[required], #app input[readonly]')].filter((i) => !i.value);
+    if (missing.length) return;
+    fetch('/__fake/step', { method: 'POST', body: JSON.stringify({
+      months: [...document.querySelectorAll('input[role=combobox]')].map((i) => i.value), start: value('start'),
+      current: [...document.querySelectorAll('[name=currentlyWorkHere]')].map((i) => i.checked),
+      texts: document.getElementById('t1').checked, terms: document.getElementById('t2').checked,
+      rows: document.querySelectorAll('#work fieldset').length }) });
+    document.getElementById('app').hidden = true;
+    document.getElementById('review').hidden = false;
+  });
+</script>
+</body></html>

@@ -293,6 +293,25 @@ def test_next_visit_the_desk_presses_the_button_the_person_pressed(srv, job_appl
 
 
 # -------------------------------------------------------------------- 6: and only there
+def test_a_learned_press_that_gives_a_right_up_is_the_persons(srv, job_apply_home, quick, tmp_path):
+    """The page's words say that going on agrees to arbitration: pressed here once by the person, never by the desk."""
+    folder = tmp_path / "acme-careers"
+    folder.mkdir()
+    (folder / "apply.html").write_text(PAGE.format(go="go", words=WORDS, extra="").replace(
+        "<p>Tell us about it.</p>", "<p>By continuing you waive your right to a jury trial.</p>"), encoding="utf-8")
+    url = (folder / "apply.html").resolve().as_uri()
+    applier = Applier(srv)
+    seed(srv, url)
+
+    async def body(applier):
+        r = applier.enqueue(job_at(srv, url)["id"])
+        await settle(r, listening=False)
+        return r
+
+    r = over(applier, body)
+    assert r.code == "agreement_theirs" and not any("as you did here" in line for line in r.log), (r.reason, r.log)
+
+
 def _not_used(r):
     assert (r.status, r.code) == ("needs_you", "no_step_button"), (r.status, r.code, r.reason, r.log)
     assert not any("as you did here" in line for line in r.log), r.log

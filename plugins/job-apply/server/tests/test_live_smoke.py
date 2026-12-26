@@ -2,6 +2,7 @@
 kind of job a run looks for, where, and a fake applicant with a background to match. Run in a process of its own:
 live_smoke sets the environment it runs in. Nothing in a role is anyone's."""
 
+import datetime
 import importlib.util
 import json
 import os
@@ -241,6 +242,61 @@ def test_the_live_checks_answer_for_a_list_not_drawn_yet_is_the_profiles_own():
     line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
     assert line, out.stdout[-2000:] + out.stderr[-3000:]
     assert [a for a, _ in json.loads(line[len("RESULT "):])] == ["United States", "Nevada", "Test answer", "Days"]
+
+
+def _fake_answers(qs):
+    out = subprocess.run([sys.executable, "-c", RUN_FAKE, json.dumps(qs)], cwd=SERVER, capture_output=True, text=True,
+                         encoding="utf-8", timeout=120)
+    line = next((x for x in out.stdout.splitlines() if x.startswith("RESULT ")), None)
+    assert line, out.stdout[-2000:] + out.stderr[-3000:]
+    return [a for a, _ in json.loads(line[len("RESULT "):])]
+
+
+def test_the_live_checks_answer_to_a_date_question_is_a_date():
+    """The runs of Dec 23 to 26: Texas Roadhouse's "What date are you available to start?", Five Below's "Date
+    available for work:" and the Venetian's "Start Date" and "End Date" were answered "Test answer", which the desk
+    can't put in a date's box ("this box takes a date, like 01/04/2027, not 'Test answer'"): asked again, round after
+    round."""
+    ahead = ["What date are you available to start? *", "Date available for work:*", "Start Date*", "End Date*",
+             "What is your desired start date?*", "Availability to Start",
+             "If hired, what is the date you would be able to begin working?", "When can you start?"]
+    qs = [{"label": label, "kind": "text"} for label in ahead]
+    qs += [{"label": "Ready on", "kind": "text", "error": "this box takes a date, like 01/04/2027, not 'Test answer'"},
+           {"label": "Please provide your graduation date (mm/yy).", "kind": "textarea"},
+           {"label": "I certify that this is correct as of this date", "kind": "text"},
+           {"label": "What are you available to help with?", "kind": "text"}]
+    got = _fake_answers(qs)
+    today = datetime.date.today()
+    days = [datetime.datetime.strptime(a, "%m/%d/%Y").date() for a in got[:9]]
+    assert all(today < d < today + datetime.timedelta(days=90) for d in days), got
+    assert days[3] > days[2]
+    assert re.fullmatch(r"\d\d/\d\d", got[9]) and got[10:] == ["Test answer", "Test answer"], got
+
+
+def test_the_live_checks_hours_wages_and_least_age_are_ones_a_job_takes():
+    """The runs of Dec 16 to 26: Texas Roadhouse's hours a week were given as 0 and its wages a week as 50000;
+    Michaels' "are you sixteen (16) years old or older?" was answered its list's first, No, AutoZone's ages "Under 16
+    years old", and Dutch Bros' shifts "None"."""
+    yes_no, ages = ["No", "Yes"], ["Under 16 years old", "16-17 years old", "18+ years old"]
+    cases = [("How many hours per week are you available? *", None, "30"),
+             ("Desired wages per week? *", None, "700"),
+             ("What is your desired hourly rate?", None, "18"),
+             ("What is your desired base salary or hourly pay rate?*", None, "50000"),
+             ("Expected Monthly Basic Salary:", None, "4000"), ("Desired Salary*", None, "50000"),
+             ("For Applicants in the U.S., are you sixteen (16) years old or older?*", yes_no, "Yes"),
+             ("Are you 16 years or older? (Applicants under age 16 are not eligible for hire) *", yes_no, "Yes"),
+             ("Are you under 18 years of age?", yes_no, "No"),
+             ("If under age 18, can you furnish a work permit?", yes_no, "No"),
+             ("Our company requires you to be at least 16 years of age. Please select your age category as of today.",
+              ages, "18+ years old"),
+             ("Please indicate your age below:", ["I am at least 18 years of age", "I am 17 years of age",
+                                                  "I am under 16 years of age"], "I am at least 18 years of age"),
+             ("What shifts are you available to work during the week? (Select all that apply)*",
+              ["None", "Morning (5am-12pm)", "Graveyard (Overnight)"], "Morning (5am-12pm)"),
+             ("Are you available to work weekends?", ["Yes", "No"], "No")]
+    got = _fake_answers([{"label": label, "kind": "text" if options is None else "select",
+                          **({"options": options} if options else {})} for label, options, _ in cases])
+    assert got == [said for _, _, said in cases], [(c[0], g) for c, g in zip(cases, got) if c[2] != g]
 
 
 RUN_WAIT = """

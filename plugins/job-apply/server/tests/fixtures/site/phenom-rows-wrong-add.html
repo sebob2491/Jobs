@@ -1,0 +1,23 @@
+<!doctype html>
+<html data-ph-id="ph-page-element-page9-example"><head><meta charset="utf-8"><title>My Experience</title></head>
+<body class="phw-page-apply" data-ph-id="ph-page-element-page9-sample">
+<!-- An Add under a heading that shares the word "Employment" but draws something else: the row it draws holds no job's
+     title or employer. ?filled: the row comes with a value in it, so it is not the desk's to take out. -->
+<form>
+  <h3>Employment Documents</h3>
+  <div id="docs"></div>
+  <button type="button" onclick="add()">Add Item</button>
+  <button type="button">Next</button>
+</form>
+<script>
+  window.presses = 0;
+  function add() {
+    window.presses++;
+    const row = document.createElement('div');
+    const value = location.search.includes('filled') ? 'Passport' : '';
+    row.innerHTML = `<label>Document type<input value="${value}"></label><label>Document number<input></label>`
+      + `<button type="button" onclick="this.parentElement.remove()">Delete</button>`;
+    document.getElementById('docs').appendChild(row);
+  }
+</script>
+</body></html>

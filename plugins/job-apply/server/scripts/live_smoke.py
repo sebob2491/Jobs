@@ -1515,8 +1515,55 @@ _SELF_ID_BOX = re.compile(r"\bveterans?\b|\bdisab|\bhispanic\b|\blatino|\bafrica
 # with a disability who requires accommodation", and its No left the required box unticked for five rounds, Dec 17)
 _CLAIMS = re.compile(r"(?<!\bif )\bI(?: am|'m| identify| have (?:a |been )?(?:disab|served))\b", re.I)
 _LEAST_AGE = re.compile(r"\bat least (?:1[4-9]|2[01])(?: years)? (?:of age|old)\b"
-                        r"|\b(?:1[4-9]|2[01])(?: years)?(?: of age| old)? or (?:older|over|above)\b"
+                        # ("sixteen (16) years old or older": Michaels', the run of Dec 26, was answered No)
+                        r"|\b(?:1[4-9]|2[01])\b\)?(?: years)?(?: of age| old)?,? or (?:older|over|above)\b"
                         r"|\b(?:over|above) the age of (?:1[4-9]|2[01])\b", re.I)
+_AGE_RANGE = re.compile(r"\b(?:1[4-9]|2[01])\b.{0,8}(?:years?\b|\+)|\bunder (?:1[4-9]|2[01])\b", re.I)
+_UNDER_AGE = re.compile(r"\b(?:under|below|less than|younger)\b", re.I)
+# A question a date answers, by its words (a box that is one says so too, or in its refusal: "this box takes a date"):
+# "What date are you available to start?" (Texas Roadhouse), "Date available for work:" (Five Below), "Start Date*",
+# "Availability to Start"; never "true and correct as of this date", nor a period ("notice period to start")
+_ASKS_DATE = re.compile(r"\b(?:what|which|earliest|the) date\b|\bdate (?:available|you|of availability|when|on which)\b"
+                        r"|\b(?:start(?:ing)?|begin(?:ning)?|end(?:ing)?|available|availability|graduation|hire|"
+                        r"completion|expiration) date\b|\bavailab(?:le|ility) to (?:start|begin)\b"
+                        r"|\bwhen (?:can|could|would|will|are) you (?:be )?(?:able |available )?(?:to )?"
+                        r"(?:start|begin)\b"
+                        r"|\bdate of birth\b", re.I)
+
+
+def _fake_date(q: dict[str, Any], label: str) -> str:
+    """A date for a question one answers (_ASKS_DATE, or the box's own word), two weeks from now ("End Date": two
+    months; a graduation's or a birth's: past), as the question writes it, else as an American form does
+    ("01/04/2027"). "" for any other question."""
+    if not (_ASKS_DATE.search(label) or re.search(r"\btakes a date\b", str(q.get("error") or ""))
+            or q.get("input_type") in ("date", "month") or q.get("date")):
+        return ""
+    today = datetime.date.today()
+    day = datetime.date(1995, 6, 15) if re.search(r"\bbirth\b", label, re.I) else \
+        datetime.date(2015, 5, 15) if re.search(r"\bgraduat|\bcompletion\b", label, re.I) else \
+        today + datetime.timedelta(days=730 if re.search(r"\bexpir", label, re.I) else
+                                   60 if re.search(r"\bend(?:ing)? date\b", label, re.I) else 14)
+    form = re.search(r"\bmm\s*([/-])\s*(dd\s*[/-]\s*)?(yyyy|yy)\b", f"{label} {q.get('placeholder') or ''}", re.I)
+    if form is None:
+        return day.strftime("%m/%d/%Y")
+    parts = ["%m", *(["%d"] if form[2] else []), "%Y" if len(form[3]) == 4 else "%y"]
+    return day.strftime(form[1].join(parts))
+
+
+def _fake_pay(label: str) -> str:
+    """The pay a box asks for, by the time it asks it for: an hour's, a week's or a month's (Texas Roadhouse's "Desired
+    wages per week?" was given 50000), else a year's, which one that takes either ("hourly rate or salary") gets too."""
+    if re.search(r"\bsalary\b.{0,20}\b(?:or|and|/)|(?:\bor|\band|/)\s*(?:annual )?salary\b|\bannual|\byear",
+                 label, re.I) and not re.search(r"\bmonthly\b", label, re.I):
+        return "50000"
+    for asked, rate in ((r"\bhourly\b|\b(?:per|an|each) hour\b|/ ?h(?:ou)?r\b", "18"),
+                        (r"\bweekly\b|\b(?:per|a|each) week\b", "700"),
+                        (r"\bmonthly\b|\b(?:per|a|each) month\b", "4000")):
+        if re.search(asked, label, re.I):
+            return rate
+    return "50000"
+
+
 _ACKNOWLEDGES = re.compile(r"\backnowledg|\b(?:have )?read\b|\bcertif|\bagree|\bunderstand|\bconsent|\battest", re.I)
 
 
@@ -1570,6 +1617,11 @@ def fake_answer(q: dict[str, Any]) -> Any:
     yes = next((o for o in options if polarity(o) is True), None)
     if yes and _LEAST_AGE.search(str(q.get("label") or "")):
         return yes
+    # (the same asked as a list of ages: AutoZone's "Under 16 years old", "16-17 years old", "18+ years old")
+    if re.search(r"\bage\b|\bold\b", str(q.get("label") or ""), re.I) and len(options) > 1 \
+            and all(_AGE_RANGE.search(o) for o in options) \
+            and (grown := [o for o in options if not _UNDER_AGE.search(o)]):
+        return max(grown, key=lambda o: max(int(n) for n in re.findall(r"\d+", o)))
     # the hours a week it can work, of ranges ("15 or under", "16-25", "25+": Dutch Bros' form, the run of Dec 18: the
     # first ended the application at "we're looking for people who can work more than 15 hours a week"): the most
     if len(options) > 1 and all(re.search(r"\d", o) for o in options) \
@@ -1581,6 +1633,14 @@ def fake_answer(q: dict[str, Any]) -> Any:
         # Microchip's, the probe of Oct 12: picked again and again)
         refused = re.search(r"Picked '([^']+)'", str(q.get("error") or ""))
         options = [o for o in options if not refused or o != refused.group(1)] or options
+        # the days and shifts it can work ("What shifts are you available to work ...?", Dutch Bros': "None" was
+        # taken, the choice that says neither)
+        asks = str(q.get("label") or "")
+        if re.search(r"\bavailab(?:le|ility)\b", asks, re.I) \
+                and re.search(r"\b(?:shift|day|weekend|weekday|time)s?\b|\bschedule\b", asks, re.I) \
+                and not any(polarity(o) is not None for o in options if not _NEITHER.match(o)) \
+                and (works := [o for o in options if not re.match(r"\s*(?:none\b|never\b|neither\b|not\b)", o, re.I)]):
+            return works[0]
         # "No" where there is one, as most applicants answer "applied before?", "relatives
         # here?" or "terminated?"; a "Yes" brings follow-up questions the run then has to answer
         # (and where no choice is a plain No, the one that says never or neither: "I currently work for Dutch Bros
@@ -1592,12 +1652,17 @@ def fake_answer(q: dict[str, Any]) -> Any:
         today = datetime.date.today()
         return {"month": f"{today.month:02d}", "day": f"{today.day:02d}", "year": str(today.year)}[part]
     label = q.get("label") or ""
+    if day := _fake_date(q, label):  # ("this box takes a date, like 01/04/2027, not 'Test answer'": Texas Roadhouse's
+        return day  # and Five Below's, round after round, the runs of Dec 23 to 26)
+    # the hours a week it can work, in a box ("How many hours per week are you available?": "0" is no applicant)
+    if _WEEKS_HOURS.search(label):
+        return "30"
     # (an answer the site takes: U-Haul's and Baker Tilly's refused "0" hours, "0" salary and "Test answer" pay)
     if span := re.search(r"between (\d+) and (\d+)", label, re.I) or _SCALE.search(label):
         return span.group(2)
-    if re.search(r"salary|pay requirement|compensation|desired pay|wage|earnings", label, re.I):  # (Taylor Morrison's
-        # "Desired Annual Earnings" refused "Test answer" five rounds running, run 49)
-        return "50000"
+    if re.search(r"salary|pay requirement|compensation|desired pay|wage|earnings|\bpay rate\b|\bhourly rate\b", label,
+                 re.I):  # (Taylor Morrison's "Desired Annual Earnings" refused "Test answer", run 49)
+        return _fake_pay(label)
     # a phone number asked in so many words (Edward Jones's "... enter the phone number you would like to use to
     # receive your code(s) ... ###-###-####", the run of Nov 28: "0", for the word "number", was refused round after
     # round): the fake applicant's, which is written that way
@@ -2699,6 +2764,8 @@ async def check_pipeline(company: dict[str, Any], out: Path, rec: dict[str, Any]
         await applier.stop()
         if run is not None:
             rec["ats"] = detect_ats(run.url) or ""  # (the job system the desk ended on: the compare says it by this)
+        if run is not None and run.sends_refused:  # (practice mode's lock refused a send: the audit fails the check)
+            rec["sends_refused"] = list(run.sends_refused)
         if run is not None:  # what it agreed to after its last round was recorded (a code read, a time limit's end)
             rec["agreed_after"] = agreed_words(run.agreed, agreed)
         if (rec.get("rounds") or [{}])[-1].get("need") == "sign_in":

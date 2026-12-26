@@ -152,15 +152,18 @@ NEVER: dict[str, re.Pattern[str]] = {kind: re.compile(words, re.I | re.S) for ki
     # (and a programme of it by another name: "the Dispute Resolution Agreement", "our dispute resolution program", "a
     # Mutual Agreement to Resolve Disputes": the review of the look's page rules. Never the "dispute resolution
     # provider" or "process" a privacy notice names for a complaint about the person's data)
-    "arbitration": r"arbitrat|\bdispute[- ]resolution (?:agreements?|polic(?:y|ies))\b|"
-                   r"\b(?:agree\w*|bound|binding)\b[^.]{0,60}\bdispute[- ]resolution (?:program|plan)\b|"
+    # ("arbitraje", and "renuncio a mi derecho a un juicio por jurado": some chains' apply pages are in Spanish too)
+    "arbitration": r"arbitrat|\barbitraje\b|\bdispute[- ]resolution (?:agreements?|polic(?:y|ies))\b|"
+                   r"\b(?:agree\w*|bound|binding)\b[^.]{0,60}\bdispute[- ]resolution (?:\(\w+\) )?"
+                   r"(?:program|plan|process|procedure)\b|"
                    r"\bagreements? to resolve (?:(?:all|any|employment|legal|our) )?(?:disputes?|claims?)\b",
     # (and a release from liability, a class or collective action given up, an agreement not to compete, a shorter
     # time to sue: the review of fix-accept-gates; and a restrictive covenant, an indemnity given ("agree to
     # indemnify", never "professional indemnity insurance"), and someone held harmless in so many words within one
     # clause, "hold Example Inc. harmless", "shall be held harmless": the review of fix-notice-source; and a release
     # from damages, a promise not to hold someone liable, a discharge from claims: the review of the look's page rules)
-    "waiver": rf"\bwaive|\bjury\b|{_RESTRICTS}|{_NOT_TO}|\brestrictive covenants?\b|"
+    "waiver": rf"\bwaive|\bjury\b|\bjuicio (?:por|con|ante) (?:un )?jurado\b|\brenunci\w+\b[^.]{{0,60}}\bderechos?\b|"
+              rf"{_RESTRICTS}|{_NOT_TO}|\brestrictive covenants?\b|"
               r"\bindemnif(?:y|ies|ied|ying|ication)\b|"
               # (from the nearest "hold" before it: from each of a page's, one said over and over took half a second)
               rf"{_HOLD}(?:(?!{_HOLD})(?:{_ABBREVIATED}|[^.;:!?])){{0,250}}?\bharmless\b|"
@@ -172,9 +175,23 @@ NEVER: dict[str, re.Pattern[str]] = {kind: re.compile(words, re.I | re.S) for ki
               # information in response to a subpoena, ... or to defend us from claims" gives nothing up)
               rf"{_RELEASES}(?:(?!{_RELEASES})(?:{_ABBREVIATED}|[^.!?])){{0,600}}?"
               r"\bfrom (?:any and all |any |all )(?:liabilit\w*|claims?|damages)\b|"
-              r"\bnot (?:to )?hold\b[^.;:!?]{0,80}\bliable\b|"
+              # (or from plain "liability", the person's to release: "I release the Company, its parents, ... and
+              # references from liability for giving this information"; never what a release of data protects it from)
+              rf"{_RELEASES}(?:(?!{_RELEASES}|\b(?:protect|defend|shield)\w*)(?:{_ABBREVIATED}|[^.!?])){{0,600}}?"
+              r"\bfrom (?:\w+ ){0,2}liabilit\w*|"
+              r"\bnot (?:to )?hold\b[^.;:!?]{0,80}\b(?:liable|responsible)\b|"
+              # (a discharge of claims, a promise not to sue, a court given up, a claim brought alone or not at all, and
+              # one way alone to settle one: the second look at 0.4.89's signing)
+              r"\bdischarg\w*\b[^.]{0,80}\bof (?:any and all|any|all) (?:liabilit\w*|claims?)\b|"
+              r"\b(?:not|never) (?:to )?sue\b|\bnot be able to sue\b|"
+              r"\b(?:giv\w+ up|surrender\w*|forfeit\w*)\b[^.]{0,60}\b(?:go to court|trial|right to sue)\b|"
+              r"\bin (?:an?|my|your|their|his or her) individual capacity\b|"
+              r"\bnot as (?:an? |any )?(?:member|part|representative)s? (?:of|in) (?:an?|any) (?:\w+ or )?"
+              r"(?:class|group)\b|"
+              r"\bonly way to (?:resolve|settle|decide)\b[^.]{0,40}\b(?:claims?|disputes?)\b|"
               r"\bclass(?: or collective)? actions?\b|\bclass[- ]wide\b|\bcollective actions?\b|"
-              r"\b(?:class or collective|class,? collective,? or representative) (?:proceedings?|basis)\b|"
+              r"\b(?:class or collective|class,? collective,? (?:or|and|and/or) representative) "
+              r"(?:proceedings?|basis|actions?|claims?)\b|\bcovenants? not to sue\b|"
               r"\b(?:lawsuits?|suits?|claims?|actions?)\b[^.]{0,60}\b(?:filed|brought|commenced)\b[^.]{0,30}"
               r"\b(?:within|no (?:more|later) than)\b|"
               r"\bstatutes? of limitations?\b",

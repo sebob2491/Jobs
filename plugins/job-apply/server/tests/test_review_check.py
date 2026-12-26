@@ -1306,6 +1306,82 @@ def test_a_review_page_showing_a_degree_the_profile_lacks_is_said():
     assert "bachelor degree" in said and "associate, high_school" in said
 
 
+def test_a_degree_beside_a_school_the_profile_gives_none_for_is_said():
+    """A school kept with no degree said nothing of its level, so the university's Bachelor's beside it was sent."""
+    values = rc.profile_values(prof(education_history=[
+        {"school": "Arizona State University", "degree": "Bachelor of Science"},
+        {"school": "Mesa Community College", "degree": ""}]).data)
+    page = ("Education 1 School or University Arizona State University Degree Bachelor's (BS) "
+            "Education 2 School or University Mesa Community College Degree {}")
+    for right in ("High School (HS)", "Some college", ""):
+        assert list(rc.page_findings(page.format(right), values)) == [], right
+    [said] = rc.page_findings(page.format("Bachelor's (BS)"), values)
+    assert "bachelor degree" in said and said.endswith("the profile's there: no degree")
+
+
+TWO_SCHOOLS = [{"school": "Arizona State University", "degree": "Bachelor of Science"},
+               {"school": "Mesa Community College", "degree": ""}]
+
+
+@pytest.mark.parametrize("page", [
+    # (a page that puts each degree before its school; one whose last school shows none, before a question)
+    "Education Degree Bachelor of Science School Arizona State University School Mesa Community College",
+    "Education Degree: Bachelor of Science School: Arizona State University Degree: School: Mesa Community College",
+    "Education Degree: No degree School: Mesa Community College Degree: Bachelor of Science School: Arizona State "
+    "University",
+    "Education School Arizona State University Degree Bachelor of Science School Mesa Community College "
+    "Highest Degree: Bachelor's",
+    "Education School Arizona State University Degree Bachelor of Science School Mesa Community College "
+    "Highest Level of Degree Completed Bachelor's",
+    "Education School Arizona State University Degree Bachelor of Science School Mesa Community College "
+    "Questions Are you 18 or older? Yes Degree Bachelor's",
+])
+def test_a_degree_that_is_another_boxs_is_not_the_schools(page):
+    assert list(rc.page_findings(page, rc.profile_values(prof(education_history=TWO_SCHOOLS).data))) == []
+
+
+def test_a_degree_put_before_the_school_that_has_none_is_said():
+    page = ("Education Degree: Bachelor of Science School: Mesa Community College "
+            "Degree: Bachelor of Science School: Arizona State University")
+    [said] = rc.page_findings(page, rc.profile_values(prof(education_history=TWO_SCHOOLS).data))
+    assert said.endswith("the profile's there: no degree")
+
+
+@pytest.mark.parametrize("numbered", [True, False])
+def test_a_degree_the_site_put_beside_a_school_with_none_is_said(numbered):
+    """Its Degree box needn't be required: the site's reading of the resume put the university's there."""
+    who = prof(education_history=TWO_SCHOOLS)
+
+    def rows(degree, **more):
+        at = [{"section": f"Education {n}" if numbered else "Education", "phenom": not numbered, "required": False}
+              for n in (1, 2)]
+        return [box("School or University", "Arizona State University", **at[0]),
+                box("Degree", "Bachelor of Science", **at[0]),
+                {**box("School or University", "Mesa Community College", **at[1]), "id": "s2"},
+                {**box("Degree", degree, **at[1], **more), "id": "d2"}]
+    [look] = looks(*rows("BS Electrical Engineering"), prof=who)
+    assert look.code == "degree" and "no degree at that school" in look.said()
+    for right in ("", "Some college", "High School Diploma"):
+        assert looks(*rows(right), prof=who) == [], right
+    assert looks(*rows("Bachelor of Science"), prof=who, theirs=["d2"]) == []
+    assert looks(*rows("Bachelor of Science"), prof=prof(education_history=[
+        *TWO_SCHOOLS, {"school": "Mesa Community College", "degree": "Bachelor of Science"}])) == []
+
+
+def test_a_row_that_says_neither_whose_job_nor_which_school_is_said():
+    """A Phenom form whose headings the desk doesn't know, filled partly: every box of it optional, it was sent so."""
+    at = {"section": "Education", "phenom": True, "required": False}
+    row = [box("School Attended", "", **at), box("End Date", "05/2018", **at)]
+    [look] = looks(*row)
+    assert look.code == "row_unnamed" and "End Date" in look.said()
+    assert looks(*row, theirs=["End Date"]) == []
+    assert not any(k.code == "row_unnamed" for k in looks(
+        box("School Attended", "Mesa Community College", **at), box("End Date", "05/2018", **at)))
+    # (a box with a heading of its own may be the name; a page that isn't Phenom's is read as it was)
+    assert not any(k.code == "row_unnamed" for k in looks(box("Place of learning", "Mesa", **at), row[1]))
+    assert not any(k.code == "row_unnamed" for k in looks(*({**f, "phenom": False} for f in row)))
+
+
 def _business_graduate():
     return prof(education_history=[{"school": "Mesa Community College", "degree": "Bachelor of Science",
                                     "major": "Business Administration", "start": 2016, "end": 2018}])
@@ -2212,3 +2288,31 @@ def test_an_alert_that_the_resume_didnt_go_in_is_known_from_one_about_another_th
     assert [rc.file_refused([s], ["resume.pdf"]) for s in said] == said
     assert rc.file_refused(["Resume is required", "Cover letter upload failed", "transcript.pdf could not be uploaded",
                          "Invalid email address", "Something went wrong"], ["resume.pdf"]) == ""
+
+
+def test_ticks_named_by_their_choices_are_found_on_the_page_by_the_heading_they_had():
+    """Phenom's ticks are named by their choices joined with " / " (the form reader's `heading` is what they had
+    before), which no page says: the box wasn't found, so a waiver standing well below it was read as above it, and
+    the terms right above it weren't told from the rest."""
+    privacy = "I have read and agree to the Privacy Notice and Terms of Use."
+    box = {"id": "a", "kind": "checkbox_group", "label": f"Yes, send me news / {privacy}",
+           "heading": "You are applying for -", "options": ["Yes, send me news", privacy],
+           "value": [privacy], "required": True}
+    text = f"You are applying for -\nLine Cook\nYes, send me news\n{privacy}\nBack\nNext"
+    assert rc._box_at(text, box) == text.index(privacy)
+    assert rc._box_at(text, {**box, "heading": None}) == len(text)
+
+
+def test_a_choice_left_empty_beside_the_ticked_one_agrees_to_nothing():
+    """Phenom's ticks go by all their choices' words in one label: with only the privacy notice ticked, the marketing
+    texts beside it were read as agreed to, and held the application back. Ticked, they are."""
+    privacy = "I have read and agree to the Privacy Notice and Terms of Use."
+    texts = "By checking this box, I consent to receive marketing text messages from the Example Grill."
+    box = {"id": "a", "kind": "checkbox_group", "label": f"{texts} / {privacy}", "heading": "You are applying for -",
+           "options": [texts, privacy], "required": True}
+    for ticked, kind in (([privacy], None), (privacy, None), ([texts], "a sign-up"), ([privacy, texts], "a sign-up"),
+                         ("Yes", "a sign-up")):
+        assert rc._agreed_to({**box, "value": ticked}) == kind, ticked
+        # (an answer that accepts terms is asked each time, given as a word or as a list of ticks)
+        assert rc.agrees_to(box, ticked) == (kind or "terms"), ticked
+    assert rc.yes_agrees(box)  # (its card still says that an answer agreeing to it is asked each time)

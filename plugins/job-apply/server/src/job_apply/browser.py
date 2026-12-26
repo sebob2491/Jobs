@@ -10,11 +10,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import hashlib
 import json
 import os
 import re
 import time
+import weakref
 from collections import Counter
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
@@ -37,17 +39,20 @@ from playwright.async_api import (
 from . import config
 from .ats import detect_ats
 from .autofill import (asks_citizenship_status, choose_option, choose_place, date_form, is_empty_value, names_a_status,
-                       norm, polarity)
+                       norm, parse_date, polarity, row_says, still_says)
 from .browser_blocks import BlocksMixin
-from .browser_dates import DatesMixin
+from .browser_dates import DatesMixin, Unread, date_shown
+from .browser_lock import LockMixin
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin
 from .browser_uploads import AGAIN, NotShown, UploadsMixin
 from .formjs import (ACTED_JS, ALL_WORDS_JS, CARDS_TOUCHED_JS, STILL_THERE_JS,
-                     CHALLENGE_JS, CHOICE_ON_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
-                     LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, QUIET_JS, STEPS_BAR_JS, TOUCH_MARK_JS,
-                     TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, VISIBLE_TEXT_JS, WORKDAY_PROMPT_JS, Unopened)
-from .review_check import _is_own
+                     CHALLENGE_JS, CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS,
+                     GATE_READ_JS, LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, PRESS_ONLY_AS_JS, QUIET_JS,
+                     SITE_WORDS_JS, STEP_READ_JS, STEPS_BAR_JS, TOUCH_MARK_JS,
+                     TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
+                     WORKDAY_PROMPT_JS, Unopened)
+from .review_check import _is_own, going_on_agrees, might_sign, sending_takes, signs_away, unfilled_signature
 
 SUBMIT_RE = re.compile(r"\bsubmit\b|send (my )?application|finish (my )?application|complete (my )?application", re.I)
 # A form's own submit button with one of these labels is the final step too ("Apply", "Send").
@@ -113,6 +118,12 @@ LIST_JUMP_WAIT = 1500  # a long list after typing to jump to the answer in it
 LIST_FILTER_WAIT = 2500  # a list narrowed by the words typed into its box, or searched with Enter
 LIST_SEARCH_WAIT = 3000  # a search's results, where the list still shows what it opened with (Oracle's ZIP)
 LIST_NEW_WAIT = 1500  # the entries a choice opens as a group of its own (Workday's "How Did You Hear About Us?")
+# A box that would sign an agreement giving up a right of the person's (review_check.signs_away): what a fill of it
+# says, how much of a page is read for one, and what's said of a signature on a page whose words can't be read
+THEIRS_TO_SIGN = "This box signs an agreement that is the person's alone to sign, in the browser window"
+SIGNED_WORDS = 200_000
+_A_SIGNATURE = re.compile(r"\bsignature\b|\binitials\b", re.I)
+UNREAD_WORDS = "the page's words couldn't be read, so it can't be told what this signs"
 # s a frame's form read (EXTRACT_JS) is waited on: a page whose script has hung answers never
 READ_TIMEOUT = 20
 TOUCH_WAIT = 1.0  # seconds a frame is given to set or read the mark of the boxes the person changes (mark_touches)
@@ -299,6 +310,12 @@ CARD_EDIT_WAIT = 8000  # ms a saved job card's editor is given to open, and to s
 ADD_TRIES, ADD_PRESS_TIMEOUT, ADD_COVER_WAIT = 3, 3000, 1500
 # How long a click may wait for its button to become clickable, in ms.
 CLICK_TIMEOUT = 8000
+PRESSED_WAIT = 3  # seconds the page is given, after a click, to say whether the press was taken back (_press_as_it_was)
+CHANGED_AS_PRESSED = ("The button or the page's step became another one just as it was to be pressed, so nothing was "
+                      "pressed. Look at the page again (inspect_form).")
+# The reading of the page (its "reading") that the press the desk is making was decided on; 0 for none (Claude's tools)
+decided_on: contextvars.ContextVar[int] = contextvars.ContextVar("decided_on", default=0)
+READINGS_KEPT = 40  # how many of the last readings of a page keep the steps they were of (Browser._steps_read)
 FORM_DRAW_TRIES, FORM_DRAW_WAIT = 5, 500  # a page read with no form is read again, each this many ms apart
 UPLOAD_CHOOSER_WAIT = 3000  # ms for a button that opens a site's own upload to open a file chooser
 UPLOAD_SHOWN_WAIT = 15  # seconds for a file given through a site's own upload to show on the page
@@ -683,6 +700,28 @@ def _as_date(value: Any, field: dict) -> date | None:
     return None
 
 
+class DateRefused(ValueError):
+    """A date box given something it doesn't take: its words are what the box takes, for the person's card."""
+
+
+class DateLeft(DateRefused):
+    """A date box left showing another date than the one given it, which the desk couldn't take out again: `shown`."""
+
+    def __init__(self, wanted: str, shown: str) -> None:
+        super().__init__(f"its calendar put in {shown[:40]}, not {wanted}, and the desk couldn't take it out again")
+        self.shown = shown
+
+
+def _native_date(value: Any, input_type: str) -> str:
+    """A date box of the browser's own takes only the ISO form ("2027-01-04", a month box "2027-01"): the date as the
+    person or the profile writes it, put so. Words that are no date aren't typed."""
+    parts = parse_date(value)
+    if parts is None or input_type == "date" and parts[2] is None:
+        raise DateRefused(f"this box takes a date, like 01/04/2027, not {str(value)[:40]!r}")
+    year, month, day = parts
+    return f"{year:04d}-{month:02d}" + (f"-{day:02d}" if input_type == "date" else "")
+
+
 def _shows_day(shown: str, day: date) -> bool:
     """Does a date box show this day, in whatever form it writes dates ("11/02/2026", "2026-11-02", "Nov 2, 2026")?"""
     text = _SEPT.sub("Sep", re.sub(r"\s+", " ", str(shown or "")).strip())
@@ -736,6 +775,8 @@ class _View:
     actions: dict[str, dict] = field(default_factory=dict)
     follow_until: float = 0.0  # a new tab opened before then, by this view's tab, is followed
     date_typed: set[str] = field(default_factory=set)  # a date's parts typed in the fill under way
+    # Add buttons add_entries leaves alone, by where each stands (BlocksMixin._pressable)
+    adds_to_leave: dict[str, int | None] = field(default_factory=dict)
     # While the Job Desk works on a job, the tools stay on that job's tab (and the tabs it opens): a closed one
     # raises TabClosed instead of moving on to another tab
     strict: bool = False
@@ -763,15 +804,19 @@ def _per_loop(locks: dict[asyncio.AbstractEventLoop, asyncio.Lock]) -> asyncio.L
 
 # Its tabs, its lists and menus, its dates, its uploads and a section's blocks are mixins of their own (browser_tabs.py,
 # browser_menus.py, browser_dates.py, browser_uploads.py, browser_blocks.py); the state they act on is the session's
-class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixin):
+class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixin, LockMixin):
     def __init__(self) -> None:
         self._own = _View()  # Claude's tools' (and the desk's queue between jobs): _View
         self._desk_views: set[_View] = set()  # the views of the jobs the desk is filling now
+        self._rows: weakref.WeakKeyDictionary[Page, tuple[dict[str, str], dict[str, str]]] = \
+            weakref.WeakKeyDictionary()
         self._pw: Playwright | None = None
         self._ctx: BrowserContext | None = None
         self._launch_locks: dict[asyncio.AbstractEventLoop, asyncio.Lock] = {}
         self._openers: dict[Page, Page] = {}  # tab -> the tab that opened it
         self._frame_ids: dict[Frame, str] = {}
+        self._reading = 0  # the readings of a page so far, and the step each of the last ones was of (READINGS_KEPT)
+        self._steps_read: dict[int, dict[Frame, Any]] = {}
         # what the desk typed on a page (by address), and how often each box was typed again
         self._typed: dict[str, set[str]] = {}
         self._retyped: dict[tuple[str, str, str], int] = {}
@@ -804,6 +849,9 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         # The tab the person is at for the Job Desk (a sign-in or code that needs their hands, or one of its rounds),
         # if any: a new tab opened by a job filled meanwhile in another tab never stays in front of it
         self.keep_front: Callable[[], Page | None] | None = None
+        # practice mode's lock (browser_lock): the tabs it's on, and whom to tell of a send it refused
+        self._locked = weakref.WeakKeyDictionary()
+        self.on_send_refused = None
         self._fronting: set[asyncio.Future] = set()
 
     # ------------------------------------------------------------- views
@@ -869,6 +917,15 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
     @_follow_until.setter
     def _follow_until(self, until: float) -> None:
         self._view.follow_until = until
+
+    @property
+    def adds_to_leave(self) -> dict[str, int | None]:
+        """One job's own (its view's): never another's, filled at once with it."""
+        return self._view.adds_to_leave
+
+    @adds_to_leave.setter
+    def adds_to_leave(self, leave: dict[str, int | None]) -> None:
+        self._view.adds_to_leave = leave
 
     @property
     def _date_typed(self) -> set[str]:
@@ -1027,8 +1084,11 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         what heads a button is in its own frame, not in the careers page around an iCIMS frame. Each
         frame's own address under `frame_urls`, by the same prefix: a saved password goes only into a
         frame on its own system (the pipeline's _password_place)."""
+        self._reading += 1
         result: dict[str, Any] = {"fields": [], "actions": [], "errors": [], "headings": [], "dialogs": [],
-                                  "frame_headings": {}, "frame_urls": {}}
+                                  "frame_headings": {}, "frame_urls": {}, "reading": self._reading}
+        steps = self._steps_read[self._reading] = {}
+        self._steps_read.pop(self._reading - READINGS_KEPT, None)
         for frame in page.frames:
             if frame.is_detached():
                 continue
@@ -1050,6 +1110,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 continue
             except PlaywrightError:
                 continue  # cross-origin frame that refused, or navigated mid-read
+            steps[frame] = data.pop("step", None)
             if frame is not page.main_frame and not data.get("fields"):
                 data["errors"] = []  # nothing to fill: an embed (a player, a widget), whose errors aren't the form's
                 data.pop("wanted", None)
@@ -1057,6 +1118,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 result[key].extend(data.get(key, []))
             if data.get("wanted"):  # (a page's own word that a box is wanted: pipeline._page_says_wrong's alone)
                 result.setdefault("wanted", []).extend(data["wanted"])
+            if data.get("phenom"):  # (one of Phenom's pages: formjs.PHENOM_JS)
+                result["phenom"] = True
             if data.get("notices"):  # (its alerts, banners and headings outside any list: pipeline._applied_before's)
                 result.setdefault("notices", []).extend(data["notices"])
             if data.get("card_notices"):  # (and those in a card of its own, with the jobs the card names)
@@ -1071,11 +1134,94 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 result["empty_frame"] = True  # (Workday's application frame with nothing in it yet: formjs's unmounted)
             result["frame_headings"][prefix] = list(data.get("headings", []))
             result["frame_urls"][prefix] = frame.url
+        self._keep_rows(page, result["fields"])
         self._file_in(page, result["fields"], result["errors"])
         self.files_listed(page, result["fields"], result["errors"])
         self._fields = {f["id"]: f for f in result["fields"]}
+        await self._mark_signed(page, result)
+        if result.get("phenom") or page.context in self._locked:
+            await self._lock_sends(page)
         self._actions = {a["id"]: a for a in result["actions"]}
         return result
+
+    async def _mark_signed(self, page: Page, data: dict[str, Any]) -> None:
+        """Each box that would sign, for the person, an agreement that gives up a right marked with what says so
+        (`signs`: review_check.signs_away): nothing of the desk's, nor of Claude's tools, types in one (fill, retype,
+        autofill's plan). The page's words are read only where it has a box a name could sign. Where they can't be read,
+        no box is told apart and a signature isn't typed either: it can't be told what it signs."""
+        if not might_sign(data["fields"]):
+            return
+        try:
+            words = await self._without_the_sites(page, await self._every_word(page, SIGNED_WORDS))
+            apart = await self._parts_apart(page)
+        except (PlaywrightError, _Hung):
+            for f in data["fields"]:
+                if f.get("kind") == "text" and _A_SIGNATURE.search(str(f.get("label") or "")):
+                    f["signs"] = UNREAD_WORDS
+            return
+        theirs = signs_away(words, data["fields"], apart, data["headings"], [a["text"] for a in data["actions"]])
+        for f in data["fields"]:
+            if said := theirs.get(str(f.get("id"))):
+                f["signs"] = said
+
+    async def unfilled_signature(self, data: dict[str, Any]) -> str:
+        """What says that the page `data` was read from has a signature under an agreement that gives up a right on a
+        line the desk can't fill (editable text, a pad to draw on, a web component's box:
+        review_check.unfilled_signature), or ""."""
+        async with self._lock:
+            page, lines = await self.page(), list[str]()
+            for frame in self._form_frames(page):
+                with contextlib.suppress(PlaywrightError, _Hung):
+                    lines += await _bounded(frame.evaluate(UNREAD_LINES_JS))
+            words = await self._every_word(page, SIGNED_WORDS)
+            if not might_sign([{"kind": "text", "label": line} for line in lines]) and "___" not in words:
+                return ""
+            apart = await self._parts_apart(page)
+            headings = [str(h) for h in data.get("headings") or []]
+            return unfilled_signature(lines, await self._without_the_sites(page, words), data.get("fields") or [],
+                                      apart, headings, [a["text"] for a in data.get("actions") or []])
+
+    async def agreement_there(self, data: dict[str, Any], button: str, sends: bool = False,
+                              asked: Collection[str] = (), work: Collection[str] = ()) -> str:
+        """What on the page `data` was read from going on by its `button` may agree to that gives up a right of the
+        person's (review_check.going_on_agrees; `sends`: the button sends the application, sending_takes, with
+        `asked` and `work`), or ""; never where they signed it there."""
+        fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
+        if any(f.get("signs") and not is_empty_value(f.get("value")) for f in fields):
+            return ""
+        takes = functools.partial(sending_takes, asked=asked, work=work) if sends else going_on_agrees
+        return takes(await self.own_words(SIGNED_WORDS), fields, button, data.get("headings") or [],
+                     await self.words_apart())
+
+    def _keep_rows(self, page: Page, fields: list[dict]) -> None:
+        """A job's or school's row (the reader's `row`) keeps one id for as long as it shows the same job, so what the
+        person answered for it goes in that job's boxes and no other's: told by what it shows (row_says), never by its
+        place alone, as a page may draw the next job in the boxes of one taken out, or sort them. One that shows
+        what a row no longer there showed is that row, drawn again or on a page loaded again, where only one of each
+        is so; any other that has changed to another job, or was emptied, is a new one, asked for itself."""
+        rows: dict[str, list[dict]] = {}
+        for f in fields:
+            if (row := f.get("row")) and row.get("id"):
+                rows.setdefault(row["id"], []).append(f)
+        if not rows:
+            return
+        ids, last = self._rows.setdefault(page, ({}, {}))  # (each element's row, and what each row last showed)
+        says = {i: row_says(g) for i, g in rows.items()}
+        shown = list(says.values())
+        kept = {i for i in rows if i in ids and still_says(last.get(ids[i], ""), says[i])}
+        for i, said in says.items():
+            if said and shown.count(said) == 1 and (i not in kept or last.get(ids[i]) != said):
+                held = {ids[r] for r in kept if r != i}
+                gone = [g for g, was in last.items() if was == said and g not in held]
+                if len(gone) == 1:
+                    ids[i] = gone[0]
+                    kept.add(i)
+            if i not in kept:
+                ids[i] = f"{i} {len(last)}" if i in last else i
+                kept.add(i)
+            last[ids[i]] = said or last.get(ids[i], "")
+            for f in rows[i]:
+                f["row"]["id"] = ids[i]
 
     @staticmethod
     async def _shown(frame: Frame) -> bool:
@@ -1150,6 +1296,19 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         async with self._lock:
             return await self._every_word(await self.page(), max_chars)
 
+    async def own_words(self, max_chars: int) -> str:
+        """all_words, without the site's own foot and menus (its terms of use, its links): what the page's form says."""
+        async with self._lock:
+            page = await self.page()
+            return await self._without_the_sites(page, await self._every_word(page, max_chars))
+
+    async def _without_the_sites(self, page: Page, words: str) -> str:
+        with contextlib.suppress(PlaywrightError, _Hung):  # (not told apart: all the words count)
+            for part in await _bounded(page.main_frame.evaluate(SITE_WORDS_JS)):
+                if words.count(part) == 1:  # (one the form says too can't be told from it, so it stays)
+                    words = words.replace(part, " ")
+        return words
+
     async def _every_word(self, page: Page, max_chars: int) -> str:
         parts = []
         for frame in page.frames:
@@ -1177,17 +1336,20 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         component's, a read-only box's), one part a frame, each section's folded shut, and each window's not opened yet
         that a link beside a box to tick opens (Unopened): they can't be placed above or below a box."""
         async with self._lock:
-            page, parts = await self.page(), []
-            for frame in page.frames:
-                if frame is not page.main_frame and (_MEDIA_FRAME.match(frame.url) or _CAPTCHA_FRAME.match(frame.url)):
-                    continue
-                own = frame is page.main_frame
-                # (a frame that can't be read is passed over; the page itself never, which leaves its boxes theirs)
-                with contextlib.suppress(*() if own else (PlaywrightError, _Hung)):
-                    parts.append(str(await _bounded(frame.evaluate(ALL_WORDS_JS, own or "frame"))) or "")
-                    unseen = await _bounded(frame.evaluate(UNOPENED_TERMS_JS))
-                    parts += [*unseen["folded"], *map(Unopened, unseen["opened"])]
-            return [p for p in parts if p]
+            return await self._parts_apart(await self.page())
+
+    async def _parts_apart(self, page: Page) -> list[str]:
+        parts: list[str] = []
+        for frame in page.frames:
+            if frame is not page.main_frame and (_MEDIA_FRAME.match(frame.url) or _CAPTCHA_FRAME.match(frame.url)):
+                continue
+            own = frame is page.main_frame
+            # (a frame that can't be read is passed over; the page itself never, which leaves its boxes theirs)
+            with contextlib.suppress(*() if own else (PlaywrightError, _Hung)):
+                parts.append(str(await _bounded(frame.evaluate(ALL_WORDS_JS, own or "frame"))) or "")
+                unseen = await _bounded(frame.evaluate(UNOPENED_TERMS_JS))
+                parts += [*unseen["folded"], *map(Unopened, unseen["opened"])]
+        return [p for p in parts if p]
 
     async def still_there(self, ids: Collection[str]) -> set[str]:
         """Which of these boxes are still in the page, drawn or folded away: what they hold goes with the form."""
@@ -1758,6 +1920,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         continue
                     try:
                         field = await self._current(page, known.get(fid) or await self._field(page, fid))
+                        if signs := field.get("signs") or (known.get(fid) or {}).get("signs"):
+                            raise PermissionError(f"{THEIRS_TO_SIGN} (\u201c{signs[:200]}\u201d)")
                         if item.get("secret"):  # (the box as found now, marked before anything goes in: _keep_secret)
                             await self._keep_secret(page, field["id"])
                         if item.get("names"):  # a school or an employer: matched by name only
@@ -1793,6 +1957,11 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         if item.get("secret"):
                             await self._keep_secret(page, field["id"], confirmed=True)
                         out[i] = {"id": fid, "label": field.get("label", ""), "ok": True, "result": outcome}
+                        if isinstance(outcome, Unread):  # (a date the box shows in a way the desk can't read)
+                            out[i]["unread"] = outcome.shown
+                            await self._locator(page, field["id"]).evaluate(
+                                "(el, said) => el.setAttribute('data-ja-unread', said)",
+                                f"{item.get('value')} | {outcome.shown}", timeout=FOCUS_TIMEOUT)
                         if outcome in ("filled", "typed") and not item.get("secret"):
                             typed = self._typed.setdefault(page.url, set())
                             if len(typed) < 200:
@@ -1805,8 +1974,11 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                                 pass
                     except Exception as e:  # report and keep going; one odd widget shouldn't stop the rest
                         out[i] = {"id": fid, "ok": False,
-                                  "error": f"{type(e).__name__}: {str(e).splitlines()[0][:300]}",
+                                  "error": (str(e) if isinstance(e, DateRefused)
+                                            else f"{type(e).__name__}: {str(e).splitlines()[0][:300]}"),
                                   **({"options": e.entries} if isinstance(e, (PickedAGroup, NoMatch)) else {}),
+                                  # (it holds a wrong date, which only the person can take out)
+                                  **({"left": e.shown} if isinstance(e, DateLeft) else {}),
                                   # (the group whose entries those are: a citizenship's country, for its statuses)
                                   **({"group": e.group} if isinstance(e, PickedAGroup) else {})}
                     finally:
@@ -1965,6 +2137,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         async with self._lock:
             page = await self.page()
             for field_id in field_ids:
+                if (self._fields.get(field_id) or {}).get("signs"):
+                    continue  # (what's typed there is the person's own signature: never emptied, nor typed again)
                 loc = self._locator(page, field_id)
                 value = ""
                 try:
@@ -1988,6 +2162,23 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                             await loc.fill(value, timeout=FOCUS_TIMEOUT)
                     continue
         return done
+
+    async def take_back(self, typed: dict[str, str]) -> list[str]:
+        """Empty again the text boxes that still show just what the desk typed in them (`typed`: by their ids), under
+        an agreement that turned out to be the person's to sign. The ids of those that are empty now: never one whose
+        words have changed since, which may be the person's."""
+        emptied = []
+        async with self._lock:
+            page = await self.page()
+            for field_id, value in typed.items():
+                with contextlib.suppress(PlaywrightError, PlaywrightTimeout, KeyError):
+                    loc = self._locator(page, field_id)
+                    if value and await loc.input_value(timeout=FOCUS_TIMEOUT) == value:
+                        await loc.fill("", timeout=FOCUS_TIMEOUT)
+                        await loc.evaluate("el => el.blur()", timeout=FOCUS_TIMEOUT)
+                        if not await loc.input_value(timeout=FOCUS_TIMEOUT):
+                            emptied.append(field_id)
+        return emptied
 
     async def type_code(self, field_ids: list[str], code: str) -> list[str]:
         """An emailed code typed key by key, as the person would: a digit into each box of a box-per-digit
@@ -2063,8 +2254,17 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 return False
         except (PlaywrightError, PlaywrightTimeout):
             return False
-        if field.get("date") and (day := _as_date(value, field)) is not None and _shows_day(current, day):
-            return True  # (a date picker shows its day in its own form: "Nov 2, 2026" for "11/02/2026")
+        if not field.get("phenom"):
+            if field.get("date") and (day := _as_date(value, field)) is not None and _shows_day(current, day):
+                return True  # (a date picker shows its day in its own form: "Nov 2, 2026" for "11/02/2026")
+        elif field.get("date") and (parts := parse_date(value, date_form(field))) is not None:
+            # (in its own form here too, a month's box "05/22" for May 2022)
+            shows = date_shown(current, parts, date_form(field))
+            if shows or parts[2] and _shows_day(current, date(*parts)):  # type: ignore[arg-type]
+                return True
+            if shows is None and await loc.evaluate("el => el.getAttribute('data-ja-unread')") \
+                    == f"{value} | {current}":  # (one the desk put in, in words it can't read: never put in again)
+                return True
         return norm(current) == norm(str(value)) or choose_option(str(value), [current], exact_only=True) is not None
 
     async def _fill_one(self, page: Page, field: dict, value: Any, given: dict[str, Any] | None = None) -> str:
@@ -2157,13 +2357,25 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         if kind == "listbox":
             return await self._pick_from_listbox(page, loc, field, value)
         if kind == "combobox":
-            if field.get("date") and (day := _as_date(value, field)) is not None:  # a date picker's: its day picked
-                return await self._pick_date(page, loc, field, day)
+            if field.get("date") and not field.get("phenom"):  # a date picker's: its day picked
+                if (day := _as_date(value, field)) is not None:
+                    return await self._pick_date(page, loc, field, day)
+            elif field.get("date"):  # (Phenom's: its day, or month, picked in its calendar)
+                if (parts := parse_date(value, date_form(field))) is not None:
+                    return await self._pick_phenom_date(page, loc, field, parts)
+                if field.get("readonly"):
+                    raise DateRefused(f"this box takes a date, like 01/04/2027, not {str(value)[:40]!r}")
             if field.get("readonly"):  # pick-only: open the menu and choose, nothing to type into
                 return await self._pick_from_listbox(page, loc, field, value)
             if await loc.evaluate(TWIN_TICKED_JS) is not None:  # BrassRing's search box for several choices (run 88)
                 return await self._tick_in_multiselect(page, loc, field, value)
             return await self._type_and_pick(page, loc, field, value)
+        if field.get("calendar") and str(value or "").strip():
+            return await self._type_calendar_date(page, loc, field, value)
+        if field.get("phenom") and field.get("input_type") in ("date", "month") and str(value or "").strip():
+            await loc.fill(_native_date(value, field["input_type"]))
+            await loc.evaluate("el => el.blur()")
+            return "filled"
         text = "" if value is None else str(value)
         if isinstance(value, bool):
             text = "Yes" if value else "No"
@@ -2219,12 +2431,19 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if await loc.evaluate(state) != want:  # disabled until the terms are opened, or the page put it back
                 raise ValueError("the page didn't take it: " + ("still unticked" if want else "still ticked"))
 
+    def action_words(self, target: str) -> str:
+        """The words of the button a click names, by its id as last read, or by them."""
+        return final_text(str((self._actions.get(target) or {}).get("text") or target))
+
     async def click(self, target: str, allow_submit: bool = False, *, agreement: bool = False) -> dict[str, Any]:
         """Click an action/field by id, or the first visible button/link with that text.
 
         `agreement`: the Job Desk found the button agrees to an employer's notice or terms for the
         person (settings.accept_notices), which lets the live check's test identity press it in
-        practice mode (_check_clickable). Only the desk's own presses say so, never the click tool."""
+        practice mode (_check_clickable). Only the desk's own presses say so, never the click tool.
+
+        The press is made only while the page is still on the step it was decided on (formjs.STEP_JS): the reading's
+        that decided_on names, else the one it's on as the click begins. KeyError where it isn't."""
         async with self._lock:
             page = await self.page()
             marked = page  # (a report of the person's press heard meanwhile in this tab is this click's)
@@ -2233,6 +2452,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 by_id = (target in self._actions or target in self._fields
                          or re.fullmatch(r"(f\d+-)?[a-z]*\d+(\.\d+)?", target))
                 loc = self._locator(page, target) if by_id else None
+                steps = self._steps_read.get(decided_on.get()) or await self._steps_now(page)
                 text = self._actions[target]["text"] if target in self._actions else "" if by_id else target
                 loc, info = await self._clickable(page, loc, text, allow_submit, target, agreement)
                 before, note = page.url, None
@@ -2240,7 +2460,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 # another's tab, the review of Oct 15)
                 self._follow_until = time.monotonic() + POPUP_FOLLOW
                 try:
-                    await loc.click(timeout=CLICK_TIMEOUT)
+                    was = {"info": info, "step": await self._step_of(loc, steps)}
+                    await self._press_as_it_was(page, loc, was)
                 except PlaywrightTimeout:
                     present = await self._present(loc)
                     # A page that moved on took the click (a slow navigation can outlast the
@@ -2250,7 +2471,9 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         # click it directly, after finding and checking it again.
                         loc, info = await self._clickable(
                             page, loc if present else None, info["text"] or text, allow_submit, target, agreement)
-                        await loc.evaluate("el => el.click()", timeout=5000)
+                        was = {"info": info, "step": await self._step_of(loc, steps)}
+                        if not await loc.evaluate(CLICK_AS_JS, was, timeout=5000):
+                            raise KeyError(CHANGED_AS_PRESSED) from None
                         note = "clicked directly: the button was covered or replaced"
                     else:
                         note = "the click timed out but the page moved on, so it wasn't repeated; check the page"
@@ -2263,6 +2486,41 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     self._clicking[marked] -= 1
                 else:
                     self._clicking.pop(marked, None)
+
+    async def _steps_now(self, page: Page) -> dict[Frame, Any]:
+        """The step each frame of the page is on as it is this moment (formjs.STEP_JS), as _extract keeps them."""
+        steps: dict[Frame, Any] = {}
+        for frame in self._form_frames(page):
+            with contextlib.suppress(PlaywrightError, _Hung):
+                steps[frame] = await _bounded(frame.evaluate(STEP_READ_JS))
+        return steps
+
+    @staticmethod
+    async def _step_of(loc: Locator, steps: dict[Frame, Any]) -> Any:
+        """The step the button's own frame was on, by `steps`: one of nothing for a frame drawn since."""
+        frame = None
+        with contextlib.suppress(PlaywrightError, PlaywrightTimeout):
+            handle = await loc.element_handle(timeout=5000)
+            frame = await handle.owner_frame() if handle else None
+        return steps.get(frame) if frame in steps else {"at": "", "heads": [], "boxes": {}, "lines": []}
+
+    async def _press_as_it_was(self, page: Page, loc: Locator, was: dict[str, Any]) -> None:
+        """Click a button, only while it still is what it was judged by, on the step it was judged on (`was`): a click
+        waits for what's over the button to go, and by then the page may have made it the next step's, or its Submit.
+        KeyError, with nothing pressed, where it has: the page is to be looked at again."""
+        only = None
+        with contextlib.suppress(PlaywrightError, PlaywrightTimeout):  # (gone meanwhile: the click says so itself)
+            only = await loc.evaluate_handle(PRESS_ONLY_AS_JS, was, timeout=5000)
+        if only is None:
+            raise PlaywrightTimeout("the button went as it was about to be pressed")
+        refused = False
+        try:
+            await loc.click(timeout=CLICK_TIMEOUT)
+        finally:
+            with contextlib.suppress(PlaywrightError, _Hung):  # (the press took the page on: it went through)
+                refused = bool(await _bounded(only.evaluate("only => only.off()"), PRESSED_WAIT))
+        if refused:
+            raise KeyError(CHANGED_AS_PRESSED)
 
     async def _clickable(self, page: Page, loc: Locator | None, text: str, allow_submit: bool,
                          target: str, agreement: bool = False) -> tuple[Locator, dict[str, Any]]:
@@ -2307,6 +2565,11 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 f"Cookie and privacy banners aren't accepted for the user: {label!r} would accept one. Decline it if "
                 "the banner offers that, or leave the choice to the user in the browser window. (Only where they set "
                 "accept_cookies: true under settings: in profile.yaml is a banner with no way to decline accepted.)")
+        if info.get("sends"):  # (formjs.PHFF_JS: the last step's "Continue" of Phenom's newer form, or one that may be)
+            raise SubmitBlocked(f"{label!r} sends the application" + (
+                ": it's the last step's button." if info["sends"] == "last" else
+                ", or may: the page doesn't say whether another step follows.") + " Use submit_application (after the "
+                "user confirms), or let the user click it in the browser.")
         if info.get("signInForm"):
             return  # a sign-in form's own button, though it reads "Submit" (SuccessFactors'): it only signs in
         # a posting's own Apply on SuccessFactors' older sites: an empty form, so nothing is sent
@@ -2483,7 +2746,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 info = await button.evaluate(ELEMENT_INFO_JS, timeout=3000)
             except (PlaywrightError, PlaywrightTimeout):
                 raise SubmitBlocked("The submit button isn't on the page any more; look at the page again") from None
-            if not (SUBMIT_RE.search(info.get("label") or "")
+            if not (info.get("sends") or SUBMIT_RE.search(info.get("label") or "")
                     or info.get("formSubmit") and FINALISH_RE.match(final_text(info.get("text") or ""))):
                 # an id from before the page (or the tab) changed now names something else
                 raise SubmitBlocked(f"{info.get('label')!r} isn't a submit button; look at the page again")

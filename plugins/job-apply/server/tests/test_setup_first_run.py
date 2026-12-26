@@ -872,7 +872,9 @@ def test_the_age_bracket_answers_the_banks_age_questions_and_reopens_as_it_was(s
 
 
 def test_no_bracket_writes_no_answers_and_a_given_answer_is_never_replaced(job_apply_home):
-    assert [_asked(q) for q in ("Are you at least 16 years old?", "Are you 21 or older?")] == [None, None]
+    # (that the person is 18 or older, which the profile says, answers for 16 by itself; never for 21)
+    assert [_asked(q) for q in ("Are you at least 16 years old?", "Are you 21 or older?")] == ["Yes", None]
+    assert not [a for a in config.saved_answers() if a.get("bank")]
     config.save_bank_answer("age_16", "No")  # (their own, given on the card)
     config.save_age_answers("21")
     given = {a["bank"]: a["answer"] for a in config.saved_answers() if a.get("bank")}

@@ -5,8 +5,8 @@ import re
 import pytest
 from conftest import browser_available, fixture_url, run
 
-from job_apply import pipeline
-from job_apply.autofill import is_empty_value
+from job_apply import config, pipeline
+from job_apply.autofill import anothers_section, is_empty_value, resolve_field
 
 pytestmark = pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
 
@@ -1853,3 +1853,59 @@ def test_a_window_that_covers_nothing_is_no_loading_window(srv, tmp_path, style)
                     encoding="utf-8")
     run(srv.browser.goto(page.resolve().as_uri()))
     assert not run(srv.browser.inspect(include_dropdown_options=False)).get("loading_window")
+
+
+def line(label: str) -> str:
+    key = label.split()[0].lower().strip("*")
+    return f'<label for="{key}">{label}</label><input id="{key}" required>'
+
+
+THEM = line("Name*") + line("Email*") + line("Relationship*")
+OF_THEM = {
+    "a heading": "<h3>References</h3>" + THEM,
+    "the page's own": "<h1>References</h1>" + THEM,
+    "a numbered one": "<h3>Professional References</h3><h4>1.</h4>" + THEM,
+    "in a header": f"<section><header><h3>References</h3></header><div>{THEM}</div></section>",
+    "a bold line": "<p><b>References:</b></p>" + THEM,
+    "a sentence": "<p>Please list three professional references we may contact.</p>" + THEM,
+    "a part of it": "<h3>References</h3><h4>Contact</h4>" + THEM,
+    "a legend of its own": f"<h3>References</h3><fieldset><legend>Contact details</legend>{THEM}</fieldset>",
+    "an emergency contact": "<h3>Emergency Contact</h3>" + THEM,
+}
+
+
+@pytest.mark.parametrize("page", OF_THEM)
+def test_a_references_boxes_take_none_of_the_persons_details(srv, tmp_path, page):
+    """"Name*" and "Email*" under a "References" heading that no fieldset holds took the person's own."""
+    got = fields_of(srv, tmp_path, "<h2>Step 3 of 6</h2>" * (page != "the page's own") + OF_THEM[page])
+    prof = config.Profile.load()
+    assert [f["label"] for f in got] == ["Name*", "Email*", "Relationship*"]
+    assert not [a for f in got if (a := resolve_field(f, prof))], got
+    assert all(anothers_section(f.get("section")) for f in got), got
+
+
+def test_two_references_under_one_heading_are_two(srv, tmp_path):
+    """Both "Name*" boxes under "References" had one key: the person's answer for the first went into the second too."""
+    second = "".join(f'<label for="{n}2">{n}*</label><input id="{n}2">' for n in ("name", "email"))
+    got = fields_of(srv, tmp_path, "<h3>References:</h3>" + THEM + second.replace(">name", ">Name").replace(
+        ">email", ">Email"))
+    assert [f["section"] for f in got] == ["References:"] * 3 + ["References 2"] * 2
+    assert len({pipeline.placed_key(f) for f in got}) == 5
+    assert not [a for f in got if (a := resolve_field(f, config.Profile.load()))], got
+
+
+@pytest.mark.parametrize("before, after", [
+    ("<h3>References</h3>" + THEM + "<h3>Your details</h3>", ""),
+    ("<h3>References</h3>" + THEM + "<p>I certify that my answers are true.</p>", ""),
+    ("<h3>References</h3>" + THEM + "<h4>Signature</h4>", ""),
+    ("<ol><li><h3>My Information</h3></li><li><h3>References</h3></li></ol>", ""),
+    ("<div><div>My Information</div><div>References</div></div>", ""),
+    ("<nav><b>References</b></nav>", THEM),
+    ("<h3>Reference Librarian</h3>", ""),
+    ("", "<h3>References</h3>" + THEM),
+])
+def test_a_box_that_isnt_a_references_is_still_the_persons(srv, tmp_path, before, after):
+    box = '<label for="own">Full Name*</label><input id="own" required>'
+    got = fields_of(srv, tmp_path, before + box + after)
+    [own] = [f for f in got if f["label"] == "Full Name*"]
+    assert (resolve_field(own, config.Profile.load()) or None) is not None, own
