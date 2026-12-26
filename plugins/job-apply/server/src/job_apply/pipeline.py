@@ -5458,13 +5458,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.tab_mark = mark
 
     # --------------------------- a step's button that may have sent the application
-    def _may_send(self, run: Run, data: dict[str, Any], button: str, email: bool = False) -> None:
+    def _may_send(self, run: Run, data: dict[str, Any], button: str, email: bool = False, over: bool = False) -> None:
         """A step's button is about to be pressed on the application's page (`data`): until a further step of it shows
         (_step_shown), the press may have sent it. `email`: a step that only asks for an email (one after a step of the
-        application's own may be its last all the same). Autopilot's job, which a restart fills again otherwise, is kept
-        in the queue file so before the press."""
-        run.maybe_email = email and (not run.maybe_from or run.maybe_email)
-        run.maybe_sent, run.maybe_from, run.maybe_theirs = button.strip() or "a button", _step_place(data), False
+        application's own may be its last all the same); `over`: the button of a window over the page, which a press
+        before it may have opened, so that one's step is what the next page is held against. Autopilot's job, which a
+        restart fills again otherwise, is kept in the queue file so before the press."""
+        if not (over and run.maybe_sent):
+            run.maybe_email = email and (not run.maybe_from or run.maybe_email)
+            run.maybe_from = _step_place(data)
+        run.maybe_sent, run.maybe_theirs = button.strip() or "a button", False
         if run.by == "autopilot":
             self._save_queue()
 
@@ -5481,16 +5484,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
     def _step_shown(self, run: Run, ps: _Pass, data: dict[str, Any], text: str) -> None:
         """The page as the pass looks at it, after a press that may have sent the application: does it show that nothing
         was sent? A further step of it (_goes_on_with_it), on the same site and none this pass pressed on before; or the
-        very step pressed on, marked with what's wrong. In doubt it may have gone: the person is asked."""
-        if not run.maybe_sent:
+        very step pressed on, marked with what's wrong. Never while a window the desk may answer is open over the page
+        (its heading joins the page's, and its button may be what sends it), nor at the same address with the same boxes
+        as before the press. In doubt it may have gone: the person is asked."""
+        if not run.maybe_sent or _notice(data) is not None:
             return
-        place, (url, heads, _) = _step_place(data), run.maybe_from
+        place, (url, heads, boxes) = _step_place(data), run.maybe_from
         if host_of(place[0]) != host_of(url):
             return
         if _step_page(data) == _step_page({"url": url, "headings": heads}) and _flagged(data) and _app_fields(data):
             return self._sent_nothing(run)
         been = {(k[0], k[1], k[4]) for k in ps.pressed[ps.since:] if len(k) > 4}
-        if place != run.maybe_from and place not in been and _goes_on_with_it(data, text):
+        if (place[0], place[2]) != (url, boxes) and place not in been and _goes_on_with_it(data, text):
             self._sent_nothing(run)
 
     async def _says_it_went(self, run: Run, data: dict[str, Any], text: str) -> bool:
@@ -8592,9 +8597,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         allowed = ai and agree is not None and _may_accept_notices()
         if allowed and agree is not None and heading not in agreed:
             run.did("pressed", agree)
+            before = run.maybe
+            if run.seen_form:  # (a last step's Continue may open it, and its button be what sends the application)
+                self._may_send(run, data, agree.get("text") or "", over=True)
             try:
                 clicked = await self._press_agreement(agree["id"])
+                if clicked.get("clicked") is False:  # (a guard stopped the press)
+                    self._sent_nothing(run, before)
             except Exception as e:  # gone, or it won't take a click: the person's, as without the setting
+                if isinstance(e, KeyError):  # (gone before the press; any other may have come after it)
+                    self._sent_nothing(run, before)
+                elif run.may_have_sent and self.srv.browser.lost(run.page):  # (as any press its tab went with)
+                    raise
                 clicked = {"clicked": False, "blocked": _error_said(e)}
             if not clicked.get("clicked"):
                 self._log(run, f"the click on “{agree.get('text') or ''}” didn't go through: {clicked.get('blocked')}")

@@ -2963,6 +2963,99 @@ def test_a_taken_jobs_tab_gone_after_such_a_press_isnt_opened_afresh_by_itself(s
     assert posts == [f"{STEP}/posted"] * 2
 
 
+NOTICES = {
+    "privacy": ("Privacy Notice", "Please read our privacy notice. We process the personal data you give in this "
+                "application as our privacy notice describes. By selecting I Agree you agree to the privacy notice."),
+    "ai": ("Notice about AI screening", "We use artificial intelligence tools to help screen applications. By "
+           "continuing you agree to the use of AI in the review of your application."),
+    "terms": ("Terms of Use", "Please read and agree to the terms of use to continue with your application."),
+}
+
+
+def noticed(kind: str, then: str, form: str = "", opens: str = "f.onsubmit", tag: str = "h2") -> str:
+    """A step whose Continue (`opens`: or its own opening) shows a notice over it, with a heading of its own, whose
+    I Agree posts to /posted and draws `then` ("": only closes it)."""
+    heading, words = NOTICES[kind]
+    form = form or ('<label for="fn">First Name *</label><input id="fn" name="fn" required><label for="ln">Last Name *'
+                    '</label><input id="ln" name="ln" required>')
+    show = 'd.style.display="block"'
+    agreed = (f'fetch("/posted",{{method:"POST"}});document.body.innerHTML={json.dumps(then)}' if then
+              else 'd.style.display="none"')
+    return ('<html><head><title>Acme Fab application</title></head><body><h1>Apply: Field Service Engineer</h1>'
+            f'<form id="f">{form}<button type="submit">Continue</button></form>'
+            '<div id="d" role="dialog" aria-modal="true" aria-labelledby="dh" style="display:none;position:fixed;'
+            f'top:50px;left:50px;width:500px;height:300px;background:#fff"><{tag} id="dh">{heading}</{tag}>'
+            f'<p>{words}</p><button type="button" id="ag">I Agree</button></div><script>'
+            + (f"f.onsubmit=e=>{{e.preventDefault();{show}}};" if opens == "f.onsubmit" else f"{show};")
+            + f"ag.onclick=()=>{{{agreed}}}</script></body></html>")
+
+
+@needs_browser
+@pytest.mark.parametrize("cut", ["restart", "browser"])
+@pytest.mark.parametrize("then", ["<h1>Thank you for applying</h1>", "<h1>All done, Jordan</h1><p>See you soon.</p>"])
+@pytest.mark.parametrize("kind, tag", [("privacy", "h2"), ("ai", "h2"), ("terms", "h2"), ("privacy", "div")])
+def test_a_notices_agree_that_sends_is_never_pressed_again_by_itself(srv, job_apply_home, monkeypatch, kind, tag, then,
+                                                                     cut):
+    """The last step's Continue opens a notice over it, and agreeing to that is what sends: the notice's own heading
+    makes it no further step, and neither a restart nor a closed browser fills the job again."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(pipeline, "AGAIN_AFTER", 0)
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = a_desk_on(srv, job_apply_home).applier
+    sent: list[str] = []
+
+    class Posts(list):
+        def append(self, url):
+            sent.append(url)
+            if cut == "browser":
+                asyncio.get_running_loop().create_task(srv.browser._ctx.close())
+
+    pages = {f"{STEP}/apply/1": noticed(kind, then, tag=tag)}
+    r = one_pass(srv, a, pages, Posts(), lambda: a.enqueue(one, by="autopilot"))
+    assert sent == [f"{STEP}/posted"] and (cut == "browser" or "agreed to" in " ".join(r.log)), r.log
+    if cut == "browser" or "Thank" in then:  # (said for what it is)
+        assert r.need == "check_submit" and "\u201cI Agree\u201d" in r.reason, r.reason
+    a._again_due()
+    assert not a.tasks and not r.again_at
+    after = next_start(srv)
+    assert not after.tasks and after.runs[one].need == "check_submit", after.runs[one].reason
+
+
+@needs_browser
+def test_a_notice_over_a_further_step_leaves_the_job_to_be_filled_again(srv, job_apply_home, monkeypatch):
+    """A step that opens with a notice of its own is a further step all the same, once that is answered."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = a_desk_on(srv, job_apply_home).applier
+    asks = '<label for="q">Which moon would you repaint? *</label><input id="q" name="q" required>'
+    pages = {f"{STEP}/apply/1": _form("Acme Fab", button="Continue"),
+             ("POST", f"{STEP}/posted"): noticed("privacy", "", form=asks, opens="at once")}
+    posts: list[str] = []
+    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, by="autopilot"))
+    assert (r.need, posts, r.maybe_sent) == ("questions", [f"{STEP}/posted"], ""), (r.reason, r.log)
+    assert "agreed to" in " ".join(r.log), r.log
+    after = next_start(srv)
+    assert list(after.tasks) == [("apply", one)] and after.runs[one].held_why == "restart"
+
+
+@pytest.mark.parametrize("now, further", [
+    ({"headings": ["Privacy Notice"]}, False),  # (a notice drawn in the page, a dialog to no reader)
+    ({"dialogs": [{"heading": "Privacy Notice", "text": "Our notice", "buttons": [{"id": "x", "text": "I Agree"}]}],
+      "label": "Years repairing pumps"}, False),
+    ({"label": "Years repairing pumps"}, True),
+    ({"url": f"{STEP}/y"}, True),
+])
+def test_what_takes_back_that_a_press_may_have_sent_it(srv, now, further):
+    def step(label="First Name", headings=(), url=f"{STEP}/x", dialogs=()):
+        return {**the_page("Continue", label, heading="Your details", is_submit=False), "url": url,
+                "headings": ["Your details", *headings], "dialogs": list(dialogs)}
+
+    a, r = Applier(srv), Run(1, "Technician", "Acme Fab")
+    a._may_send(r, step(), "Continue")
+    a._step_shown(r, pipeline._Pass(began=0.0), step(**now), "")
+    assert bool(r.maybe_sent) is not further
+
+
 def the_page(button: str = "", *labels: str, heading: str = "Almost there", is_submit: bool = True) -> dict:
     fields = [{"id": f"f{i}", "kind": "text", "label": label, "value": ""} for i, label in enumerate(labels)]
     actions = [{"id": "b", "text": button, "is_submit": is_submit}] if button else []

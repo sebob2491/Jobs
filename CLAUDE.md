@@ -387,9 +387,11 @@ this file says otherwise, it wins.
   counts for nothing. The switches that decide a send, and the filters it picks by, are read from `desk.json` again
   before each look, each pick and each send (another open desk may have changed them; a file that can't be read picks
   and sends nothing, and one that couldn't be read as the desk started is taken up whole once it can be:
-  `Desk._take_up`). A step's button it pressed on a form may be the one that sends, whatever it reads: until a further
-  step of the application shows (`Applier._step_shown`), nothing but the person fills that job again, after a restart,
-  a closed browser or a site's error (`Run.maybe_sent`). Turning it off takes what it queued and hasn't begun out of the queue. It keeps
+  `Desk._take_up`). A step's button it pressed on a form may be the one that sends, whatever it reads, and so may the
+  agree button of a notice that press opened: until a further step of the application shows (`Applier._step_shown`:
+  never with a notice open over the page, nor at the same address with the same boxes), nothing but the person fills
+  that job again, after a restart, a closed browser or a site's error (`Run.maybe_sent`, `may_have_sent`). Turning it
+  off takes what it queued and hasn't begun out of the queue. It keeps
   every other rule here as any pass does, never tries another way past a bot check or a refusal (it slows down, rests
   that employer for a day, and says so), and stops sending after 3 sends in a day with no confirmation. Claude never
   turns it on: the switch is the person's, on the desk's page.
