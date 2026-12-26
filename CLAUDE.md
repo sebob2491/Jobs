@@ -376,25 +376,27 @@ this file says otherwise, it wins.
   With autopilot on, the desk also begins jobs by itself, under the rule below.
 - **Autopilot:** with `autopilot` on (off unless the person turns it on; never in practice mode, with
   `JOB_APPLY_NEVER_SUBMIT=1` or for the live check) the desk searches, queues and fills by itself, once a day, at most
-  `daily_cap` applications a day (10 unless the person changed it, never over 25) and `per_employer_week` to an employer
-  in 7 days, counting the person's own. It sends one only with "Submit for me" on, after the person checked a first one
-  it filled and pressed "Submit, and send the next ones for me", and only where the look before a send (Submitting)
-  found nothing; otherwise it waits for the person's Submit. It takes only openings from employers on the lists (never
-  one only a list update added), whose posting it has read, never one on LinkedIn or Indeed, one the person added or
-  already has, one that may be the same job as another, or one marked Not interested. It picks only once a search has
-  ended (openings are listed as they come), and nothing at an employer whose site refused that search. A posting that
-  has changed since waits for the person's own Carry on, whatever restarts between, and one gone before it was opened
-  counts for nothing. The switches that decide a send, and the filters it picks by, are read from `desk.json` again
-  before each look, each pick and each send (another open desk may have changed them; a file that can't be read picks
-  and sends nothing, and one that couldn't be read as the desk started is taken up whole once it can be:
-  `Desk._take_up`). A step's button it pressed on a form may be the one that sends, whatever it reads, and so may the
-  agree button of a notice that press opened: until a further step of the application shows (`Applier._step_shown`:
-  never with a notice open over the page, nor at the same address with the same boxes), nothing but the person fills
-  that job again, after a restart, a closed browser or a site's error (`Run.maybe_sent`, `may_have_sent`). Turning it
-  off takes what it queued and hasn't begun out of the queue. It keeps
-  every other rule here as any pass does, never tries another way past a bot check or a refusal (it slows down, rests
-  that employer for a day, and says so), and stops sending after 3 sends in a day with no confirmation. Claude never
-  turns it on: the switch is the person's, on the desk's page.
+  `daily_cap` applications a day (10 unless the person changed it, never over 25) and `per_employer_week` to an
+  employer in 7 days, counting the person's own. It sends one only with "Submit for me" on, after the person checked a
+  first one it filled and pressed "Submit, and send the next ones for me", and only where the look before a send
+  (Submitting) found nothing; otherwise it waits for the person's Submit. It takes only openings from employers on the
+  lists (never one only a list update added), whose posting it has read, never one on LinkedIn or Indeed, one the
+  person added or already has, one that may be the same job as another, or one marked Not interested. It picks only
+  once a search has ended (openings are listed as they come), and nothing at an employer whose site refused that
+  search. A posting that has changed since waits for the person's own Carry on, whatever restarts between, and one
+  gone before it was opened counts for nothing. The switches that decide a send, and the filters it picks by, are read
+  from `desk.json` again before each look, each pick and each send (another open desk may have changed them; a file
+  that can't be read picks and sends nothing, and one that couldn't be read as the desk started is taken up whole once
+  it can be: `Desk._take_up`). A step's button it pressed on a form may be the one that sends, whatever it reads, and
+  so may the agree button of a notice that press opened: until a further step of the application shows
+  (`Applier._step_shown`: never with a notice open over the page, nor at the same address with the same boxes),
+  nothing but the person fills that job again, after a restart, a closed browser or a site's error (`Run.maybe_sent`,
+  `may_have_sent`), nor is that button pressed a second time in the same pass where the site took what the first press
+  sent (`Applier._still_at_it`; while the site hasn't answered, for the person's own job too). The limits are asked at
+  the press itself, as the person has them then. Turning it off takes what it queued and hasn't begun out of the
+  queue. It keeps every other rule here as any pass does, never tries another way past a bot check or a refusal (it
+  slows down, rests that employer for a day, and says so), and stops sending after 3 sends in a day with no
+  confirmation. Claude never turns it on: the switch is the person's, on the desk's page.
 - **Looking on Indeed:** with `settings.indeed_search` (on unless the person turns it off; the page's "Also look on
   Indeed"), when Find jobs runs the desk keeps a request (`indeed.py`: `indeed_requests`, answered with `give_indeed`) of
   the person's job titles (at most 8, none holding an "@", a run of 4 digits or more, or over 60 characters) and their

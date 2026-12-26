@@ -322,8 +322,9 @@ to 10 openings that fit, and leaves them for you. It works while the desk is ope
 It sends nothing until you have checked one it filled and pressed **Submit, and send the next ones for me**, which
 also turns on **Submit for me**. From then on it sends the ones it is sure of and the rest wait for you. It never takes
 a LinkedIn or Indeed opening or one you added, sends at most 2 applications to one employer in 7 days (yours count),
-and slows down or stops where a site pushes back. On Windows, the installed desk can also **Start the Job Desk when I
-sign in**.
+and slows down or stops where a site pushes back. After a restart it goes on with the applications it had begun, and
+those then wait for your Submit. One that may have gone in already is never filled again by itself: its card asks you to
+check. On Windows, the installed desk can also **Start the Job Desk when I sign in**.
 
 #### Phone alerts
 

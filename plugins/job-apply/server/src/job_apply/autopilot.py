@@ -84,6 +84,7 @@ class Autopilot:
         self.daily_cap, self.per_employer_week = CAP_DEFAULT, WEEK_DEFAULT
         self.checked: dict[str, Any] | None = None  # the first application the person checked: {"at", "job_id"}
         self.started: float | None = None
+        self._due_at: float | None = None  # when the pass that is due was first said to be (next_at)
         self._pass: asyncio.Task | None = None
         self._history: tuple[tuple[int, int], list[dict[str, Any]]] | None = None
         # (each employer's last pass in the history, kept for the lines and the names it was worked out from)
@@ -159,6 +160,9 @@ class Autopilot:
         """why_not with its code, by which the page offers the one thing to do; ("", "") when it may."""
         if not self.on:
             return "off", "Autopilot is off."
+        if self.desk.settings_unread:
+            return "settings", ("The desk can't read its settings just now, so autopilot waits. It goes on by itself "
+                                "once they can be read.")
         if prof is None and problem is None:
             try:
                 prof = config.Profile.load()
@@ -333,7 +337,10 @@ class Autopilot:
         started = self.started if self.started is not None and self.started <= now else None
         soonest = max(now, started + START_DELAY) if started is not None else now
         if self.due():
-            return soonest
+            # (the same moment for as long as it is due: the page is sent everything again when a value changes)
+            self._due_at = soonest if self._due_at is None else min(self._due_at, soonest)
+            return self._due_at
+        self._due_at = None
         record = self.record()
         today = self._day()
         if record and record.get("ended") is None and record["day"] == today.isoformat() and _retry_at(record) > now:
@@ -565,8 +572,8 @@ class Autopilot:
         return out
 
     def _today(self) -> dict[str, int]:
-        """Today's taken jobs, and those sent today (by autopilot or the person); the taken jobs being filled, and those
-        that wait for the person now, whenever they were taken."""
+        """Today's taken jobs, and those sent today (by autopilot or the person); the taken jobs being filled, those
+        waiting their turn, and those that wait for the person now, whenever they were taken."""
         sent = 0
         for row in self.desk.srv.tracker().sends():
             if row["taken_at"] and row["state"] in ("confirmed", "unconfirmed"):
@@ -574,7 +581,8 @@ class Autopilot:
                     sent += self._day(datetime.fromisoformat(row["sent_at"]).timestamp()) >= self._day()
         mine = [r for r in self.desk.applier.runs.values() if r.by == "autopilot"]
         return {"taken": len(self._taken_today(self._taken())), "sent": sent,
-                "filling": sum(r.status in ("queued", "running") for r in mine),
+                "filling": sum(r.status == "running" for r in mine),
+                "queued": sum(r.status == "queued" for r in mine),
                 # (not one the desk tries again itself, nor one Claude is writing a resume for)
                 "waiting": sum(r.status in ("needs_you", "ready", "failed") and not (
                     r.again_at or r.retry_at or r.retry_on_start or r.need == "tailor") for r in mine)}

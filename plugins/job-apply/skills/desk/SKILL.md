@@ -542,17 +542,17 @@ plan's limit or can't reach Claude, the desk says so once at the top of the page
 
 ## Autopilot
 
-A switch on the desk's page (Settings, Applying, **Find, fill and send applications by myself, every day**), off
-unless the user turns it on. Once a day the desk searches, fills up to the day's limit (10, set there; never over 25)
-of the openings that fit, at most 2 to one employer in 7 days, and leaves them on Home. It sends by itself only after
-the user checked one it filled and pressed **Submit, and send the next ones for me** (which turns **Submit for me**
+A switch on the desk's page (Settings, Applying, **Let the desk find, fill and send applications by itself, every
+day**), off unless the user turns it on. Once a day the desk searches, fills up to the day's limit (10, set there;
+never over 25) of the openings that fit, at most 2 to one employer in 7 days, and leaves them on Home. It sends by
+itself only after the user checked one it filled and pressed **Submit, and send the next ones for me** (which turns **Submit for me**
 on), and only an application the look before a send found nothing on. It never takes a LinkedIn or Indeed opening or
 one the user added, never gets past a bot check, and stops sending after 3 sends in a day with no confirmation. After a
 restart it goes on with the jobs it had begun, but one that may have gone in already (a step's button was pressed and no
 further step showed) is never filled again by itself: its card asks the user to check.
 
 To say how it stands, read what the page says: Home's line ("Autopilot is on. Next: tomorrow at 9:00 AM. Today: 4
-sent, 1 being filled. 3 wait for you.", or why it isn't running) and Settings, Applying. `desk_history()` says what
+sent, 1 being filled, 2 in the queue. 3 wait for you.", or why it isn't running) and Settings, Applying. `desk_history()` says what
 the desk did. **Claude never turns autopilot on and never presses "Submit, and send the next ones for me"**, whatever
 it is asked and however it could (the browser tools, the desk's address): both are the user's own presses on the
 desk. Say where the switch is, and leave it to them.

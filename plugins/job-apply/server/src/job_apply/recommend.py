@@ -1682,9 +1682,10 @@ async def _finish(reading: _Reading, found: dict[str, Any], query: str, location
     # person's own connection: search.Reach)
     told, errors = dict(reading.answered), found.get("errors", {})
     unanswered = sorted({n for n, e in told.items() if e} | {n for n in errors if told.get(n) != ""})
-    # (did every employer's search fail, with no opening from any? Counted by employer, for the same reason)
+    # (did every employer's search fail, with no opening from any? Counted by employer, for the same reason. A site
+    # that turned the desk away answered, so it's no lost connection)
     failing = {n for n, e in told.items() if e} if told else set(errors)
-    none_answered = not items and 0 < found.get("asked", 0) <= len(failing)
+    none_answered = not items and not reading.refused and 0 < found.get("asked", 0) <= len(failing)
     reading.answered.update({name: "" for name in reading.expected if name not in reading.answered})
     ranks = _ranked(items, reading.home)
     readable = [i for i in items if i.get("company") not in reading.refused]

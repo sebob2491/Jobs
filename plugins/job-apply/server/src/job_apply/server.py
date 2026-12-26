@@ -2208,15 +2208,14 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
     # the press)
     if press.by == "autopilot" and (stopped := press.stopped()):
         return {"submitted": False, "held": "stopped", "reason": stopped}
+    cap, per_employer = press.limits()
     try:
-        refused = tracker().may_press(job["id"], press.by, press.cap, press.per_employer, press.clock())
+        refused = tracker().may_press(job["id"], press.by, cap, per_employer, press.clock())
     except sqlite3.Error:
-        if press.by != "person":
-            raise
         _log.warning("couldn't keep job %s's press", job["id"], exc_info=True)
-        refused = ""
+        refused = "" if press.by == "person" else "unread"
     if refused:
-        return {"submitted": False, "held": refused, "reason": held_says(refused, press)}
+        return {"submitted": False, "held": refused, "reason": held_says(refused, cap, per_employer)}
     try:
         earlier: str | None = record.read_text(encoding="utf-8")
     except OSError:

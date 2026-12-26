@@ -215,8 +215,9 @@ def _listed_names(fresh: bool = False) -> dict[str, str]:
                 for c in listed:
                     for other in c.get(field) or []:
                         got.setdefault(company_key(str(other)), company_key(_BRACKETED_END.sub("", str(c["name"]))))
-    except (OSError, ValueError, TypeError):  # (a companies file written oddly: each name is its own)
-        _LISTED = (home, now, (), {})
+    except (OSError, ValueError, TypeError):
+        # (one held by another program just now, or written oddly: the names as last read, else each name its own)
+        _LISTED = (home, now, (), kept[3] if kept is not None else {})
         return _LISTED[3]
     _LISTED = (home, now, stamp, got)
     return got
@@ -241,10 +242,10 @@ _PRESSED_NOTE = ("events.note LIKE 'pressed Submit;%' AND COALESCE((SELECT later
 
 class Press(NamedTuple):
     """Who is pressing Submit (server.submit_application, which asks Tracker.may_press at the press), and autopilot's
-    limits as the desk holds them: the most it sends a day, and to one employer in 7 days."""
+    limits: the most it sends a day, and to one employer in 7 days. Asked at the press too, so one the person lowered
+    while the page was looked over counts."""
     by: str = "person"
-    cap: int = 0
-    per_employer: int = 0
+    limits: Callable[[], tuple[int, int]] = lambda: (0, 0)
     clock: Callable[[], float] = time.time  # (the desk's, so a press is stamped by the clock its limits are counted by)
     # (autopilot's: why it may not go any more, asked at the press; "" while it may)
     stopped: Callable[[], str] = lambda: ""
@@ -256,26 +257,27 @@ PRESSING: ContextVar[Press] = ContextVar("pressing", default=_THE_PERSONS)
 
 
 @contextlib.contextmanager
-def pressed_by(by: str, cap: int, per_employer: int, clock: Callable[[], float] = time.time,
+def pressed_by(by: str, limits: Callable[[], tuple[int, int]], clock: Callable[[], float] = time.time,
                stopped: Callable[[], str] = lambda: "") -> Iterator[None]:
     """Within it, a press of Submit is `by`'s ("autopilot" or "person"), under these limits (Press)."""
-    token = PRESSING.set(Press(by, cap, per_employer, clock, stopped))
+    token = PRESSING.set(Press(by, limits, clock, stopped))
     try:
         yield
     finally:
         PRESSING.reset(token)
 
 
-def held_says(code: str, press: Press) -> str:
+def held_says(code: str, cap: int, per_employer: int) -> str:
     """Why autopilot's press was refused (Tracker.may_press's code), in words for the job's card."""
     return {
-        "day_full": f"Today's limit of {press.cap} is reached, so this one waits for your Submit.",
-        "employer_week": (f"{press.per_employer} went to this employer in the last 7 days, so this one waits for your "
+        "day_full": f"Today's limit of {cap} is reached, so this one waits for your Submit.",
+        "employer_week": (f"{per_employer} went to this employer in the last 7 days, so this one waits for your "
                           "Submit."),
         "unconfirmed": (f"{UNCONFIRMED_MOST} sends in the last day showed no confirmation, so the desk has stopped "
                         "sending. Check those first. This one waits for your Submit."),
         "pressed_before": ("Submit was pressed for this one before, so the desk won't press it again. Check whether it "
                            "went in."),
+        "unread": "The desk couldn't check its limits just now, so this one waits for your Submit.",
     }[code]
 
 

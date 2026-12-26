@@ -653,6 +653,11 @@ class Desk:
             "phone_summary_day": self.phone.summary_day, "made_passwords": self.made_passwords,
             **self.autopilot.saved(), "last_seen": self.last_seen, "seen_since": self.seen_since}))
 
+    @property
+    def settings_unread(self) -> bool:
+        """Is desk.json there, and couldn't be read at the last look?"""
+        return self._settings_unread
+
     def refresh_settings(self) -> bool:
         """Read again from desk.json the switches that decide what is sent and the filters autopilot picks by, where
         another desk changed them since this one last read or wrote them, and write what couldn't be written before

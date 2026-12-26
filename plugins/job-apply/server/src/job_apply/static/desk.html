@@ -1273,7 +1273,7 @@ body.stopped > :not(#stopped) { display: none; }
             <section class="card" aria-labelledby="ap-h" id="ap-group">
               <div class="card-head"><h3 id="ap-h">Autopilot</h3></div>
               <div class="setrow">
-                <div><p class="t" id="ap-on-name">Find, fill and send applications by myself, every day</p>
+                <div><p class="t" id="ap-on-name">Let the desk find, fill and send applications by itself, every day</p>
                   <p class="s" id="ap-on-said">Each day the desk searches, fills up to 10 openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake.</p></div>
                 <input type="checkbox" class="switch" id="ap-on" aria-labelledby="ap-on-name" aria-describedby="ap-on-said">
               </div>
@@ -1286,8 +1286,9 @@ body.stopped > :not(#stopped) { display: none; }
                 <input type="number" id="ap-cap" class="ap-num" min="1" max="25">
               </div>
               <div class="setrow">
-                <div><label class="t" for="ap-week">The most to one employer in a week</label></div>
-                <input type="number" id="ap-week" class="ap-num" min="1" max="5">
+                <div><label class="t" for="ap-week">The most to one employer in a week</label>
+                  <p class="s" id="ap-week-said">Counts the ones you sent yourself, and the ones it picked that wait for you.</p></div>
+                <input type="number" id="ap-week" class="ap-num" min="1" max="5" aria-describedby="ap-week-said">
               </div>
               <div class="setrow">
                 <div><p class="t">Sending by itself</p>
@@ -3259,17 +3260,19 @@ function autopilotLine() {
   const s = state.settings || {}, ap = state.autopilot || {}, p = state.profile || {};
   if (!ap.on) {
     const complete = !state.profile_problem && !(p.missing || []).length && !s.dry_run;
-    if (!complete || dismissed().has("autopilot")) return null;
+    // (nor while the desk can't read its switches: autopilot may be on)
+    if (!complete || state.settings_problem || dismissed().has("autopilot")) return null;
     return {said: "Autopilot can find, fill and send applications for you every day.", note: "",
       acts: `<a class="btn sm" href="#settings/applying">See how it works</a> <button class="link" data-act="dismiss" data-tip="autopilot">Not now</button>`};
   }
   const stopped = String(ap.sending || "").startsWith("stopped: ") ? "It has stopped sending: " + ap.sending.slice(9) : "";
   const note = [ap.cap_why, stopped].filter(Boolean).join(" ");
   if (ap.why_not) return {said: `Autopilot is on, but not running. ${ap.why_not}`, note, acts: AP_DO[ap.why_code] || ""};
-  const t = ap.today || {sent: 0, filling: 0, waiting: 0};
+  const t = ap.today || {sent: 0, filling: 0, queued: 0, waiting: 0};
   const next = ap.running ? "It is looking for openings now." : ap.waits || (ap.next ? `Next: ${whenSaid(ap.next)}.` : "");
   const yours = t.waiting ? `${t.waiting} ${t.waiting === 1 ? "waits" : "wait"} for you.` : "";
-  return {said: ["Autopilot is on.", next, `Today: ${t.sent} sent, ${t.filling} being filled.`, yours].filter(Boolean).join(" "),
+  const queued = t.queued ? `, ${t.queued} in the queue` : "";
+  return {said: ["Autopilot is on.", next, `Today: ${t.sent} sent, ${t.filling} being filled${queued}.`, yours].filter(Boolean).join(" "),
     note, acts: `<button class="btn sm" data-act="pause">Pause</button>${ap.running ? "" : ` <button class="btn sm" data-act="ap-run">Run now</button>`}`};
 }
 function apSendingSaid() {

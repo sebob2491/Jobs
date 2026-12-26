@@ -281,7 +281,7 @@ def passing_page(srv, monkeypatch, job_id: int) -> list[str]:
 
 
 def submit(srv, job_id: int, by: str, cap: int = 10, per_employer: int = 2) -> dict:
-    with pressed_by(by, cap, per_employer):
+    with pressed_by(by, lambda: (cap, per_employer)):
         return run(srv.submit_application(job_id=job_id, user_confirmed=True))
 
 
@@ -358,9 +358,8 @@ def test_a_ledger_that_cant_be_written_stops_autopilot_and_never_the_person(srv,
 
     monkeypatch.setattr(Tracker, "may_press", locked)
     pressed = review_page(srv, monkeypatch, one)
-    with pytest.raises(sqlite3.OperationalError):
-        submit(srv, one, "autopilot")
-    assert pressed == []
+    out = submit(srv, one, "autopilot")  # (said for what it is, never as an error on the site)
+    assert pressed == [] and out["held"] == "unread" and "couldn't check its limits" in out["reason"], out
     assert submit(srv, one, "person")["submitted"] and pressed == ["send"]
 
 
@@ -1466,7 +1465,8 @@ def test_run_now_begins_a_pass(auto):
 
     async def steps(page):
         await page.click(f"{_LINE} [data-act='ap-run']")
-        await page.wait_for_function("document.querySelector('#ap-said').textContent.includes('2 being filled')")
+        await page.wait_for_function(
+            "document.querySelector('#ap-said').textContent.includes('0 being filled, 2 in the queue')")
 
     on_the_page(auto, 1280, "home", steps)
     assert len(auto.autopilot.record()["taken"]) == 2
@@ -1926,6 +1926,50 @@ def test_a_job_list_that_cant_be_read_takes_nothing(auto, monkeypatch):
     assert len(auto.applier.runs) == 2
 
 
+def test_an_employers_other_names_still_count_while_the_lists_cant_be_read(job_apply_home, monkeypatch):
+    """A list file held by another program for a moment: the names read before it are still each employer's."""
+    from job_apply import tracker as tracker_module
+
+    name, other = "TSMC Arizona", "TSMC"
+    assert tracker_module.week_key(name) == tracker_module.week_key(other)
+
+    def held(*a):
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(search, "employer_lists", held)
+    listed = tracker_module._listed_names(fresh=True)
+    assert tracker_module.week_key(name, listed) == tracker_module.week_key(other, listed)
+
+
+@pytest.mark.parametrize("which", ["daily_cap", "per_employer_week"])
+def test_a_limit_lowered_while_the_press_is_prepared_is_obeyed(srv, job_apply_home, monkeypatch, which):
+    """Two went today at this employer, and the person lowers the limit to 2 while the desk looks for the button: the
+    third isn't sent. It waits for their Submit in the job list too, not as one only begun."""
+    wanted(job_apply_home)
+    desk = Desk(srv)
+    a, t = desk.applier, srv.tracker()
+    desk.autopilot.change({"autopilot": True, "daily_cap": 5, "per_employer_week": 5})
+    desk.autopilot.check(9)
+    a.auto_submit = True
+    one = job(t, 1)
+    for n in (2, 3):
+        press(t, job(t, n), cap=5, per_employer=5, now=time.time())
+    t.update(one, status="in_progress")
+    r = a.enqueue(one, submit=True, by="autopilot")
+    pressed = passing_page(srv, monkeypatch, one)
+
+    async def buttons():
+        desk.autopilot.change({which: 2})
+        return [{"id": "send", "text": "Submit Application"}]
+
+    monkeypatch.setattr(srv.browser, "find_submit", buttons)
+    r.status = "running"
+    run(a._submit(r, by_person=False))
+    assert not pressed and r.status == "ready", r.reason
+    assert ("limit of 2" if which == "daily_cap" else "2 went to this employer") in r.reason, r.reason
+    assert (row(t, one)["state"], t.get(one)["status"]) == ("taken", "ready_to_submit")
+
+
 @pytest.mark.parametrize("off", ["nothing", "submit for me", "autopilot", "pause"])
 def test_a_switch_turned_off_while_the_press_is_prepared_is_obeyed(srv, job_apply_home, monkeypatch, off):
     wanted(job_apply_home)
@@ -1950,12 +1994,14 @@ def test_a_switch_turned_off_while_the_press_is_prepared_is_obeyed(srv, job_appl
 
     monkeypatch.setattr(srv.browser, "find_submit", buttons)
     r.status = "running"
+    srv.tracker().update(one, status="in_progress")
     run(a._submit(r, by_person=False))
     assert r.look_at == [] and not r.went_in.over.looks, r.look_at
     if off == "nothing":  # (the page is one the check passes: nothing turned off, it goes)
         assert pressed == ["send"] and r.status == "submitted", r.reason
         return
     assert not pressed and r.status == "ready", r.reason
+    assert srv.tracker().get(one)["status"] == "ready_to_submit"  # (never left as one only begun)
     assert ("paused" if off == "pause" else "turned off") in r.reason
     assert row(srv.tracker(), one)["state"] == "taken"
 
@@ -2209,6 +2255,23 @@ def test_a_pass_made_with_the_clock_ahead_doesnt_stop_it(auto):
     auto.search["at"] = auto.clock.at
     run(auto.autopilot.tick())
     assert len(auto.applier.runs) == 3
+
+
+def test_the_next_pass_said_stays_the_same_while_one_is_due(auto, monkeypatch):
+    """The page asks every few seconds, and the whole state is sent again whenever a value in it changed."""
+    monkeypatch.setattr(auto.autopilot, "_waits_said", lambda: "It begins once the search is done.")
+    said = set()
+    for _ in range(5):
+        run(auto.autopilot.tick())
+        said.add(auto.autopilot.state()["next"])
+        auto.clock.at += 37.3
+    assert said == {NOON}
+    ran(auto, datetime.fromtimestamp(NOON))  # (over: the next day's, and that one's own moment once it's due)
+    assert auto.autopilot.next_at("") == (TODAY + timedelta(days=1, hours=9)).timestamp()
+    auto.clock.at = NOON + DAY
+    assert auto.autopilot.next_at("") == NOON + DAY
+    auto.clock.at -= HOUR  # (a clock set back never leaves it in the days to come)
+    assert auto.autopilot.next_at("") == NOON + DAY - HOUR
 
 
 def test_a_clock_set_back_since_the_desk_started_doesnt_hold_the_first_pass(auto):
@@ -2466,6 +2529,31 @@ def test_a_switch_pressed_while_the_file_cant_be_read_is_kept_and_said(auto, mon
     assert auto.state()["settings_problem"] is None
 
 
+def test_while_the_file_cant_be_read_home_says_why_nothing_begins(auto, monkeypatch, job_apply_home):
+    """Home's line said "Next: in a minute" for as long as it lasted, and Run now did nothing that showed."""
+    all_on(auto)
+    with locked(monkeypatch):
+        run(auto.autopilot.tick())
+        said = auto.state()["autopilot"]
+        assert (said["why_code"], said["next"]) == ("settings", None) and "can't read its settings" in said["why_not"]
+        assert auto.autopilot.run_now() is False and not auto.applier.runs
+    run(auto.autopilot.tick())  # (read again: it goes on)
+    assert auto.state()["autopilot"]["why_not"] == "" and len(auto.applier.runs) == 2
+
+
+@needs_browser
+def test_nothing_is_offered_while_the_switches_arent_known(auto, monkeypatch):
+    """Off by default only: the file, once it's read, may say autopilot is on."""
+    auto.autopilot.on = False
+
+    async def steps(page):
+        await page.wait_for_selector(f"{_LINE}:not([hidden])")
+        return await page.evaluate(f"""() => {{ state.settings_problem = "x"; renderAutopilot();
+                                       return document.querySelector("{_LINE}").hidden; }}""")
+
+    assert on_the_page(auto, 1280, "home", steps) is True
+
+
 def test_a_switch_turned_on_meanwhile_loses_to_another_desks_off(auto, monkeypatch, job_apply_home):
     all_on(auto)
     turned_off_elsewhere(job_apply_home)
@@ -2602,6 +2690,22 @@ def test_an_employer_whose_site_refused_the_search_is_left_alone(auto, job_apply
     assert taken(auto) == ["Alpha"]
 
 
+def test_a_site_that_refuses_is_no_lost_connection(auto, job_apply_home, monkeypatch):
+    """A person's only employer turned the search away: it answered, so the page never asks about the internet."""
+    import httpx
+
+    wanted(job_apply_home, titles=["Field Service Engineer"], locations=["AZ"])
+    (job_apply_home / "companies.yaml").write_text(yaml.safe_dump({"companies": [
+        {"name": "Alpha", "search": {"greenhouse": "alpha"}}]}), encoding="utf-8")
+    monkeypatch.setattr(search, "_plain_client", lambda: httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(403))))
+    monkeypatch.setattr(search, "RETRY_DELAY", 0)
+    searches(auto, monkeypatch)
+    run(auto.find_jobs())
+    assert (auto.search["status"], auto.search["error"], auto.search["unreachable"]) == ("done", None, False)
+    assert "Alpha" in auto.search["errors"]
+
+
 def test_an_employer_on_a_host_that_asked_for_checks_comes_after_the_rest(auto):
     """As the queue puts them (likely_order): the best score on that host is taken after an opening elsewhere."""
     host = "wd5.myworkdayjobs.com"
@@ -2656,7 +2760,7 @@ def test_an_opening_gone_before_its_turn_is_skipped_and_counts_as_nothing_sent(a
     assert taken(auto) == ["Acme Fab"] and auto.autopilot.state()["today"]["taken"] == 1
     r = its_turn(auto)
     assert (r.status, opened, auto.listings) == ("skipped", [], []) and "no longer posts it" in r.reason
-    assert auto.autopilot.state()["today"] == {"taken": 0, "sent": 0, "filling": 0, "waiting": 0}
+    assert auto.autopilot.state()["today"] == {"taken": 0, "sent": 0, "filling": 0, "queued": 0, "waiting": 0}
     assert auto.srv.tracker().week_counts(auto.clock.at).get(week_key("Acme Fab"), 0) == 0
     auto.listings = [listing(2, "Acme Fab"), listing(3, "Acme Fab")]
     assert run(run_now(auto)) and len(auto.srv.tracker().sends()) == 2  # (the employer's two, still)
@@ -2673,7 +2777,7 @@ def test_a_posting_that_changed_waits_for_the_person_whatever_autopilot_does(aut
     opened = as_of(auto, other)
     r = its_turn(auto)
     assert (r.status, r.code, opened) == ("needs_you", "posting_changed", []), r.reason
-    assert auto.autopilot.state()["today"] == {"taken": 1, "sent": 0, "filling": 0, "waiting": 1}
+    assert auto.autopilot.state()["today"] == {"taken": 1, "sent": 0, "filling": 0, "queued": 0, "waiting": 1}
     auto.applier.auto_submit = True
     auto.autopilot.check(999)
     auto.applier.send_the_next(999)
@@ -2839,6 +2943,8 @@ def test_a_continue_that_sends_is_never_pressed_again_after_a_restart(srv, job_a
         assert not after.tasks and after.runs[one].status == "needs_you"
         if who == "autopilot" or then is THANKED:
             assert after.runs[one].need == "check_submit" and after.runs[one].reason == pipeline.RESTART_MAYBE
+            # (filled again, that same button sends it: never promised otherwise)
+            assert "nothing is sent" not in after.runs[one].reason and "without a Submit" in after.runs[one].reason
         after._save_queue()
 
 
@@ -2961,6 +3067,96 @@ def test_a_taken_jobs_tab_gone_after_such_a_press_isnt_opened_afresh_by_itself(s
     assert (r.need, posts) == ("check_submit", [f"{STEP}/posted"]), (r.reason, r.log)
     one_pass(srv, a, pages, posts, lambda: a.resume(one))
     assert posts == [f"{STEP}/posted"] * 2
+
+
+def saving(moves: str, heading: str = "Apply: Field Service Engineer", error: str = "") -> str:
+    """A step whose Continue sends by script to /save. `moves`: the page's own code once that is answered (`a`), at
+    the n-th press (`n`). `error`: words marked as an error that stand there all along."""
+    alert = f'<div role="alert" class="error">{error}</div>' if error else ""
+    return ('<html><head><title>Acme Fab application</title></head><body><h1 id="h">' + heading + f'</h1><form id="f">'
+            f'{alert}<label for="fn">First Name *</label><input id="fn" name="fn" required><label for="ln">Last Name *'
+            '</label><input id="ln" name="ln" required><button type="submit">Continue</button></form><script>let n=0;'
+            'const go=()=>{document.body.innerHTML=' + json.dumps(step_two("Which moon would you repaint?")) + '};'
+            'f.onsubmit=async e=>{e.preventDefault();n++;const send=()=>fetch("/save",{method:"POST"});'
+            + moves + '}</script></body></html>')
+
+
+SAVED = "const a=await send();"
+
+
+@needs_browser
+@pytest.mark.parametrize("who, moves, more, posted, ends", [
+    # taken by the site, and nothing shown since: it may have gone in, so the person is asked
+    ("autopilot", SAVED, {}, 1, "check_submit"),
+    ("autopilot", SAVED, {"error": "Please enter your last name"}, 1, "check_submit"),
+    # the site is still at it: not pressed again under it, whoever's job it is
+    ("autopilot", "await send();", {"answers": [None]}, 1, "check_submit"),
+    ("person", "await send();", {"answers": [None]}, 1, "check_submit"),
+    # a step slow to show is waited for
+    ("autopilot", SAVED + "setTimeout(go,1500)", {}, 1, "questions"),
+    ("person", SAVED + "setTimeout(go,1500)", {}, 1, "questions"),
+    # pressed again as ever: a press the page lost, one the site turned down, and a step its page says isn't the last
+    ("autopilot", "if(n>1){await send();go()}", {}, 1, "questions"),
+    ("autopilot", SAVED + "if(a.ok)go()", {"answers": [422, 200]}, 2, "questions"),
+    ("autopilot", SAVED + "if(n>1)go()", {"heading": "Current step 1 of 3"}, 2, "questions"),
+])
+def test_a_step_the_site_took_is_not_pressed_again_while_nothing_shows(srv, job_apply_home, monkeypatch, who, moves,
+                                                                      more, posted, ends):
+    """A slow last step: the desk, seeing the page as it was, pressed its Continue two to four times in one pass, and
+    the site took an application each time."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = a_desk_on(srv, job_apply_home).applier
+    posts: list[str] = []
+    answers = list(more.pop("answers", []))
+
+    async def save(route):
+        posts.append(route.request.url)
+        status = answers.pop(0) if answers else 200
+        if status is not None:
+            await route.fulfill(status=status, content_type="application/json", body="{}")
+
+    async def beside():
+        await srv.browser._ctx.route(f"{STEP}/save", save)
+
+    r = one_pass(srv, a, {f"{STEP}/apply/1": saving(moves, **more)}, [], lambda: a.enqueue(one, by=who), beside)
+    assert (len(posts), r.need) == (posted, ends), (r.reason, r.log)
+    if ends == "check_submit":
+        assert "\u201cContinue\u201d" in r.reason and "may have gone in" in r.reason, r.reason
+        after = next_start(srv)
+        assert not after.tasks and after.runs[one].need == "check_submit"
+    else:
+        assert not r.maybe_sent
+
+
+@pytest.mark.parametrize("url, frame, method, kind, answer, says", [
+    ("https://careers.acme-fab.example/save", "", "POST", "fetch", 200, "took"),
+    ("https://api.acme-fab.example/save", "", "PUT", "xhr", 500, "took"),
+    ("https://careers.acme-fab.example/save", "", "POST", "document", None, "waiting"),
+    ("https://careers.acme-fab.example/save", "", "POST", "fetch", 422, ""),
+    ("https://careers.acme-fab.example/save", "", "POST", "fetch", "net::ERR_CONNECTION_REFUSED", ""),
+    ("https://careers.acme-fab.example/save", "", "POST", "fetch", "net::ERR_CONNECTION_RESET", "took"),
+    ("https://boards.greenhouse.io/x", "https://boards.greenhouse.io/embed", "POST", "fetch", 200, "took"),
+    ("https://boards.greenhouse.io/x", "", "POST", "fetch", 200, "took"),  # (a job system's own address)
+    ("https://stats.example.net/hit", "", "POST", "fetch", 200, ""),
+    ("https://careers.acme-fab.example/hit", "", "POST", "ping", 200, ""),
+    ("https://careers.acme-fab.example/save", "", "GET", "fetch", 200, "")])
+def test_what_a_press_sent_the_site(url, frame, method, kind, answer, says):
+    from types import SimpleNamespace
+
+    from job_apply import browser_tabs
+
+    tab = SimpleNamespace(url=f"{STEP}/apply/1", main_frame=None)
+    request = SimpleNamespace(url=url, method=method, resource_type=kind, frame=SimpleNamespace(url=frame or tab.url),
+                              failure=answer if isinstance(answer, str) else None, is_navigation_request=lambda: False)
+    at = time.monotonic()
+    browser_tabs._note_sent(tab, request)
+    if isinstance(answer, str):
+        browser_tabs._note_failed(tab, request)
+    elif answer:
+        browser_tabs._note_status(tab, SimpleNamespace(url=url, status=answer, request=request, frame=None))
+    assert browser_tabs.sent_since(tab, at) == says
+    assert browser_tabs.sent_since(tab, time.monotonic() + 1) == "" and browser_tabs.sent_since(None, at) == ""
 
 
 NOTICES = {
