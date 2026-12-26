@@ -3905,32 +3905,27 @@ def _said_back(answer: dict[str, Any], near: tuple[Place, float]) -> bool:
 async def _oracle_by_place(ask: Callable[..., Awaitable[dict[str, Any]]], host: str, site: str, terms: list[str],
                            spare: Callable[[], int] | None = None) -> list[Listing]:
     """Every opening an Oracle site has around the home town, or else in the state, ORACLE_PAGES pages of
-    ORACLE_MOST at most (NoPlaceFilter past that, and where neither can be asked: it's then searched by title).
-    `spare`: the requests it may still make, where that is fewer."""
-    near, facts, home, spare = _NEAR.get(), _FACTS.get(), _HOME.get(), spare or (lambda: ORACLE_PAGES)
-
-    async def unless_big(where: tuple[Place, float] | None, read: Callable[[], Awaitable[Any]]) -> Any:
-        # (a site with more than is read by place is remembered for a week: it's asked by title at once)
-        around = f"{where[0].label} {where[1]:g}" if where else ""
-        big = f"oracle-big|{host}|{site}|{json.dumps(sorted(terms))}|{around}"
-        if facts and facts.get(big):
-            raise NoPlaceFilter(f"{host} has more openings there than are read by place")
-        try:
-            return await read()
-        except _TooMany:
-            if facts:
-                facts.put(big, True)
-            raise
+    ORACLE_MOST at most (NoPlaceFilter past that, and where neither can be asked: it's then searched by title). An
+    hourly employer's that can't be read for the state, with no distance set, is asked for what is within HOME_AREA of
+    the home town first (left in _SO_FAR). `spare`: the requests it may still make, where that is fewer."""
+    near, facts, home, once = _NEAR.get(), _FACTS.get(), _HOME.get(), _ONCE.get()
+    spare = spare or (lambda: ORACLE_PAGES)
+    # (an employer that isn't hourly, with more than is read by place: asked by title alone for a week)
+    big = f"oracle-big|{host}|{site}|{json.dumps(sorted(terms))}|{near[1] if near else ''}"
+    if not once and facts and facts.get(big):
+        raise NoPlaceFilter(f"{host} has more openings there than are read by place")
     try:
-        return await unless_big(near, lambda: _oracle_place(ask, host, site, terms, spare))
-    except NoPlaceFilter:
-        notes = _NOTES.get()
-        if near is None and home is not None and notes is not None:
-            area = home, HOME_AREA
+        return await _oracle_place(ask, host, site, terms, spare)
+    except NoPlaceFilter as no:
+        if not once and facts and isinstance(no, _TooMany):
+            facts.put(big, True)
+        if once and near is None and home is not None:
             try:
-                notes["area"] = await unless_big(area, lambda: _oracle_around(ask, host, site, area, spare)) or []
-            except SearchError as e:  # (it can't be asked so, or has too many there: by title alone)
-                if e.status in REFUSED:
+                await _oracle_around(ask, host, site, (home, HOME_AREA), spare)
+            except (httpx.ConnectError, httpx.ConnectTimeout):  # (no site there to answer its titles either)
+                raise
+            except Exception as e:  # (it can't be asked so, or has too many there: its titles say the rest)
+                if getattr(e, "status", None) in REFUSED:
                     raise
         raise
 
@@ -3977,11 +3972,12 @@ async def _oracle_pages(ask: Callable[..., Awaitable[dict[str, Any]]], host: str
                         holds: Callable[[dict[str, Any]], bool], spare: Callable[[], int],
                         placed_by: bool = False) -> list[Listing] | None:
     """Every page of a search by place (`narrow`), or None where an answer doesn't say it did what was asked (`holds`).
-    As many pages as `spare` allows, ORACLE_PAGES at most: _TooMany, after the first, where it has more. `placed_by`: a
-    row that names only the United States is placed by its own coordinates."""
+    As many pages as `spare` allows, ORACLE_PAGES at most: _TooMany where it has more, after the first, or for an hourly
+    employer the ORACLE_NEWEST newest openings there (in _SO_FAR). `placed_by`: a row that names only the United
+    States is placed by its own coordinates."""
     out: list[Listing] = []
     notes, so_far = _NOTES.get(), _SO_FAR.get()
-    pages = min(ORACLE_PAGES, spare())
+    pages, over = min(ORACLE_PAGES, spare()), ""
     for _ in range(pages):
         answer = await ask(len(out), narrow, ORACLE_MOST)
         if not holds(answer):
@@ -3990,15 +3986,21 @@ async def _oracle_pages(ask: Callable[..., Awaitable[dict[str, Any]]], host: str
         page = _oracle_listings(answer, host, site, placed_by)
         # (by what the first page really held: a site may give fewer than the ORACLE_MOST asked for)
         if not out and total is not None and total > pages * (len(page) or ORACLE_MOST):
-            raise _TooMany(f"{host} has {total} openings there, more than are read by place")
-        _counted(total)
+            over = f"{host} has {total} openings there, more than are read by place"
+            if so_far is None or not _ONCE.get():
+                raise _TooMany(over)
+        if not over:
+            _counted(total)
         out.extend(page)
         if so_far is not None:
             so_far.extend(page)
         elif notes is not None:
             notes.setdefault("rows", []).extend(page)
-        if not page or (len(out) >= total if total is not None else len(page) < ORACLE_MOST) or ONE_TRY.get():
+        if not page or (len(out) >= (ORACLE_NEWEST if over else total) if total is not None
+                        else len(page) < ORACLE_MOST) or ONE_TRY.get():
             break
+    if over:
+        raise _TooMany(over)
     return out
 
 
@@ -4026,6 +4028,7 @@ def _oracle_place_id(items: list[Any], terms: list[str]) -> str:
 ORACLE_PAGE = 25  # the openings the career site asks for at once
 ORACLE_MOST = 200  # ... and a search here (it answers 200: Fry's, Dec 2026)
 ORACLE_PAGES = 8  # pages of ORACLE_MOST read by place; a site with more is searched by title
+ORACLE_NEWEST = 400  # ... an hourly employer's beside the newest of them, read all the same
 # Openings read per search when the site's own search can't take the area, so only some of
 # what it finds are in it (onsemi lists 200+ technicians, Micron 250+)
 AREA_SCAN = 200
@@ -4929,15 +4932,15 @@ async def search_companies(
                     todo = list(wordings)
                     total = notes["titles"] = len(todo)
                     _ONCE.set(False)
+                    area = [x for x in so_far if x.in_area or location_matches(x.location, terms) is not False]
                     so_far.clear()
-                    if area := notes.pop("area", None):  # (what is near home, nearest first; enough of it is enough)
-                        area = [x for x in area if x.in_area or location_matches(x.location, terms) is not False]
+                    if area and kind == "oracle":  # (what was read by place, nearest home first: enough is enough)
                         near_home = _each_title_in_turn(area, query, strict_titles, _miles_from(near, terms)) \
                             if query.strip() else area
                         found.extend(near_home)
                         # (counted as they will be kept: none of the next state's, nor posted too long ago)
                         if len({x.url for x in near_home if posted_within_days is None or (
-                                days_since(x.posted) or 0) <= posted_within_days}) >= HOURLY_KEEP:
+                                days_since(x.posted) or 0) <= posted_within_days}) >= max(cap, HOURLY_KEEP):
                             tried, total, todo = 1, 1, []
                 # no site there to answer: nor for its next wordings
                 except (httpx.ConnectError, httpx.ConnectTimeout) as e:
@@ -4980,8 +4983,8 @@ async def search_companies(
         if not once and not in_time:
             found.extend(notes.get("rows") or [])  # (... and what the wording stopped had read)
         if once:
-            if not in_time and not found:
-                found = list(so_far)  # (what the one search had read when it was stopped)
+            if (failed or not in_time) and not found:
+                found = list(so_far)  # (what the one search had read when it failed or was stopped)
             if query.strip() and is_hourly(company):
                 found = _each_title_in_turn(found, query, strict_titles, _miles_from(near, terms))
         if not in_time:
