@@ -551,7 +551,7 @@ Updates and about, opens it). Set `JOB_APPLY_HOME` to put it somewhere else.
 | `tracker.db` | Application tracker (SQLite). `export_jobs_csv` writes a spreadsheet. |
 | `answers.yaml` | Answers you gave in the Job Desk, reused on later applications. The desk's **Your answers** page lists the ones given on a job's card under **Answers the desk remembers**, with **Change** and **Forget** (an ID shows as dots until **Show**). Edit or delete entries freely. |
 | `companies.yaml` | Optional: which of the plugin's employer lists to search (`lists:`) and employers of your own, in place of the default list. |
-| `recommendations.json`, `desk.json` | The Job Desk's last search, and its switches ("Submit for me", "Jobs at once") and when you last looked at it |
+| `recommendations.json`, `desk.json` | The Job Desk's last search, and its switches ("Submit for me", "Jobs at once") and when you last looked at it. Where `desk.json` is damaged, the desk says that it can't read its settings and sends nothing by itself: move the file away, start the desk again and set your switches again |
 | `openings_found.json`, `whats_new.json` | When each opening was first found (for **New** and `whats_new`), and when `whats_new` was last called |
 | `desk-queue.json` | The Job Desk's queue, kept for a restart: each job's number and where it was, never your answers |
 | `runs.jsonl` | The Job Desk's history: a line each time it's done with a job for now (when, how long, how it ended and why), with your answers, codes and passwords kept out as far as the desk can tell. The newest 4000 lines or so are kept. |

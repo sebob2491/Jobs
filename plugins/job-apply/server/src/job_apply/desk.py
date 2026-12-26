@@ -138,11 +138,12 @@ def _lets_more_go(name: str, value: Any) -> bool:
 
 
 # said on the page while desk.json is there and can't be read
-_SETTINGS_UNREAD = ("The desk's settings file (desk.json) can't be read just now, so nothing is sent by itself. "
-                    "If this stays, close other programs that use it, or remove it and set your switches again.")
-_SETTINGS_UNSAVED = ("Your last change to the settings isn't saved yet, because desk.json can't be read just now. The "
-                     "desk saves it once it can, and sends nothing by itself until then. If this stays, close other "
-                     "programs that use the file, or remove it and set your switches again.")
+_IF_IT_STAYS = ("If this stays, close other programs that may be using its folder (a backup or an antivirus, say). If "
+                "it still stays, the file is damaged: press Open the folder in Settings, under Updates and about, move "
+                "the file called \u201cdesk\u201d out of there, start the desk again and set your switches again.")
+_SETTINGS_UNREAD = f"The desk can't read its settings just now, so nothing is sent by itself. {_IF_IT_STAYS}"
+_SETTINGS_UNSAVED = ("Your last change to the settings isn't saved yet, because the desk can't read them just now. It "
+                     f"saves it once it can, and sends nothing by itself until then. {_IF_IT_STAYS}")
 
 
 def _found_path() -> Path:
