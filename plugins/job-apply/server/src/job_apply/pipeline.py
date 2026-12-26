@@ -921,9 +921,11 @@ def _signs_them_up(action: dict[str, Any]) -> bool:
 # ("Thank you for your application. Please complete the below questions.")
 _GO_ON = re.compile(r"\bplease (?:complete|continue|answer|proceed|fill|finish|go on)\b|\b(?:complete|answer|"
                     r"fill (?:in|out)|respond to) (?:the |these |all )?(?:following|below|remaining)\b|"
-                    r"\b(?:following|below|remaining) questions\b|\bquestions below\b|"
-                    r"\bnot (?:yet )?(?:complete|completed|finished|submitted) (?:until|unless)\b", re.I)
-# (the same said more loosely, after thanks that don't say it went in; never a survey)
+                    r"\b(?:following|below|remaining) questions\b|\bquestions below\b", re.I)
+# The same said more loosely, which a sent application's thanks may say too ("a few more steps in our hiring process"):
+# read only on the page that the desk's own press of a step led to, never where the person may have sent it since
+_NOT_UNTIL = re.compile(r"\bnot (?:yet )?(?:complete|completed|finished|submitted) (?:until|unless)\b", re.I)
+# (after thanks that don't say it went in; never a survey)
 _MORE_TO_DO = re.compile(r"(?:\b(?:few|some|several) (?:more|additional|final|last) (?:questions|steps)\b|"
                          r"\b(?:click|press|select|tap)\W+(?:continue|next)\W+to (?:begin|start|complete|finish|go on)"
                          r"\b)(?![^.]*\b(?:survey|feedback|experience|search)\b)", re.I)
@@ -1644,6 +1646,7 @@ class Run:
     # (Applier.resume, _denied)
     thanked: tuple[Any, ...] = ()
     not_gone: tuple[Any, ...] = ()
+    part_way: tuple[Any, ...] = ()  # the page (_step_place) that thanked them, a step's press led to, with more to come
     # the desk went on with it, begun, without the person's Resume, where they may have worked in its tab meanwhile:
     # the queue picked it up by itself past its pause (_pick_up_left), their Undo of its Skip, or Apply on it again
     # (desk.apply). A file in its upload may be their own pick: never replaced (Applier._replace_kept: the
@@ -1945,7 +1948,7 @@ class Run:
                                 "pass_presses", "refused_depth", "count_restarted", "auto_tries", "auto_trying",
                                 "turn_held", "pass_mono", "watch_for", "carried", "carried_from",
                                 "carried_stop", "carried_mark", "carried_prior",
-                                "review_retyped", "maybe_sent", "maybe_from", "thanked", "not_gone",
+                                "review_retyped", "maybe_sent", "maybe_from", "thanked", "not_gone", "part_way",
                                 "hand_stop", "hand_press", "hand_heard", "hand_listening",
                                 "hand_bound", "learned_tried", "similar", "stop_boxes",
                                 "offer_n", "mail_told", "mail_theirs",
@@ -5163,6 +5166,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         job = self.srv.tracker().get(run.job_id, with_description=False) or {}
         went = _sent_already(data, text, _step_place(data) != run.maybe_from,
                              run.title or str(job.get("title") or ""), str(job.get("location") or ""))
+        if went and _mid_application(data, text, stepped=True):  # (its thanks say that more of it is to come)
+            run.part_way = _step_place(data)
+            return False
         if not went or self._denied(run, data, went):
             return False
         self._may_be_in(run, data, went)
@@ -5635,7 +5641,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if run.hand_stop is not None:
                 await self._learn_from_hand(run, data, text)
             if (run.seen_form and not ps.pressed and (gone := sorted(confirmations(text)))
-                    and not _mid_application(data, text) and not self._denied(run, data, gone[0])):
+                    and not _mid_application(data, text, run.part_way == _step_place(data))
+                    and not self._denied(run, data, gone[0])):
                 # Back on a job the desk filled in, before it has pressed anything: the person pressed the
                 # site's own Submit and then Resume (Workday's Candidate Home shows "Application Submitted").
                 # It went, so it's marked applied and never filled in again. (Not a step of the form that
@@ -6882,6 +6889,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 return _Then.AGAIN  # (an agreement drawn over the name typed: never gone on with, _theirs_to_sign)
             if boxes_as_shown(now) != boxes_as_shown(lap.data) and now["url"] == lap.data.get("url"):
                 await self._look_over(run, now)
+            await self._keep_passed(run, now, lap.action["text"])
         run.went_in.over.going_on(lap.data)
         before = (run.maybe_sent, run.maybe_from)
         if lap.kind == "form" or run.seen_form:  # (never the way in on a posting)
@@ -7443,6 +7451,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         button, looked = same[0], _fingerprint(data)
         if await self._going_on_agrees(run, data, "", button):  # (what it agrees to is theirs, whoever pressed it once)
             return _Then.STOP
+        await self._keep_passed(run, data, words)
         before, been = _step_place(data), {(k[0], k[1], k[4]) for k in ps.pressed if len(k) > 4}
         run.did("pressed", button)
         was = (run.maybe_sent, run.maybe_from)
@@ -10208,29 +10217,32 @@ _AFTER_SENT = re.compile(r"\b(?:browse|explore|search|look at|view (?:our|all|ot
                          r"\b(?:open|other|more|similar) (?:positions|jobs|roles|opportunities)\b", re.I)
 
 
-def _goes_on(text: str) -> bool:
+def _goes_on(text: str, stepped: bool = False) -> bool:
     """Does a page thank the person for applying and then ask them to go on with it, in the same
     sentence or the next ("Thank you for your application. Please complete the below questions.")?
-    Not on to more jobs, as a page says once the application has gone."""
+    Not on to more jobs, as a page says once the application has gone. `stepped`: the desk's own press of a step led to
+    it, so looser words count too (_NOT_UNTIL, _MORE_TO_DO)."""
     flat = re.sub(r"\s+", " ", (text or "").replace("\u2019", "'").replace("\xa0", " "))
     for m in CONFIRMATION_RE.finditer(flat):
         after = " ".join(re.split(r"(?<=[.!?]) ", flat[m.end():], maxsplit=2)[:2])
-        if _MORE_TO_DO.search(after) and not re.search(r"submitted|received|complete", m[0], re.I):
+        if stepped and (_NOT_UNTIL.search(after) or _MORE_TO_DO.search(after)
+                        and not re.search(r"submitted|received|complete", m[0], re.I)):
             return True
         if (go := _GO_ON.search(after)) and not _AFTER_SENT.search(after[go.start():go.start() + 80]):
             return True
     return False
 
 
-def _mid_application(data: dict[str, Any], text: str) -> bool:
+def _mid_application(data: dict[str, Any], text: str, stepped: bool = False) -> bool:
     """A page partway through the form, though it may thank the person for applying: one that asks them
     to go on after that, a progress bar short of its last step (Workday's "current step 3 of 6"), a
     required box of the application's still empty, or a button on to the next step beside its boxes
     (Save and Continue even with none: nothing is saved once it's sent). Not a page that thanks the
     person and offers job alerts (a required Email, its Subscribe) or a bare Continue (to a voluntary
     survey, or back to the careers site). In doubt, partway: a confirmation missed leaves the person to
-    press "I submitted it", and an application taken for sent is never filled in again."""
-    if _goes_on(text) or any(int(m[1]) < int(m[2]) for h in data.get("headings") or [] for m in _STEP_OF.finditer(h)):
+    press "I submitted it", and an application taken for sent is never filled in again. `stepped`: _goes_on's."""
+    if _goes_on(text, stepped) or any(
+            int(m[1]) < int(m[2]) for h in data.get("headings") or [] for m in _STEP_OF.finditer(h)):
         return True
     if any(a.get("way_link") and not a.get("disabled") for a in data.get("actions") or []):
         return True  # (a link to fill out the application: it has not gone, whatever thanks are said above it)

@@ -2277,12 +2277,36 @@ def _of_a_posting(words: str) -> bool:
                 or not _OF_BOTH.search(words) and _binds_them(words))
 
 
+# (a review page's answer after the question it repeats: "I agree to the Mutual Arbitration Agreement: Yes")
+_ITS_ANSWER = re.compile(r"\W+(?:yes|no|true|checked|selected|agreed)\W*$", re.I)
+AS_LONG = 12  # words of a sentence that no other would hold by chance: one that long is repeated wherever it stands
+
+
 def sending_takes(text: str, fields: Collection[dict[str, Any]], button: str, headings: Collection[str] = (),
-                  apart: Collection[str] = ()) -> str:
+                  apart: Collection[str] = (), said_before: Collection[str] = ()) -> str:
     """What stands on the page that sends the application, by its `button`, that sending it may agree to for the person:
     an agreement as for any step's button (going_on_agrees), or a waiver or a release of claims in their name; "" for
-    none, or with a box there that takes it."""
-    theirs = "\n".join(" ".join(s for s in _SENTENCE.split(line) if not _of_a_posting(s)) for line in text.splitlines())
+    none, or with a box there that takes it. `said_before`: the application's own words before this page, and the
+    person's answers; a sentence that only repeats a whole one of them takes nothing, nor does an agreement's name that
+    they hold, unless this page adds words that take what it names."""
+    earlier = [norm(words) for words in said_before]
+    whole = {norm(s) for words in said_before for said in (words, " ".join(words.split())) for s in _sentences(said)}
+
+    def repeats(words: str) -> bool:
+        said = norm(_ITS_ANSWER.sub("", words))
+        return (said in whole or norm(words.partition(": ")[2]) in whole - {""}
+                or len(said.split()) >= AS_LONG and any(said in e for e in earlier))
+
+    def named_before(words: str) -> bool:
+        said = norm(words)
+        return names_agreement(words) and not _binds_them(words) and any(f" {said} " in f" {e} " for e in earlier)
+
+    lines = [[s for s in _SENTENCE.split(line) if not _of_a_posting(s) and not repeats(s)]
+             for line in text.splitlines()]
+    adds = any(_TAKES_IT.search(_NOT_AGREEING.sub(" ", s)) and not named_before(s) and not _ITS_ANSWER.search(s)
+               for line in lines for s in line)
+    theirs = "\n".join(" ".join(s for s in line if adds or not named_before(s)) for line in lines)
+    headings = [h for h in map(str, headings) if adds or not named_before(h)]
     if found := going_on_agrees(theirs, fields, button, headings, apart, sends=True):
         return found
     if any(_takes_it(f) for f in fields if isinstance(f, dict)):

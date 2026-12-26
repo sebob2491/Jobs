@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import config, never_reached, pipeline
-from .browser import EVERY_WORD
+from .browser import EVERY_WORD, SIGNED_WORDS, is_empty_value
 from .never import _never_for_them
 from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
                            kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
@@ -160,6 +160,9 @@ class LookedOver:
     opened_at: str = ""  # that page, where the site opened it past pages the desk hasn't seen
     loading_stayed: bool = False  # a window saying the page was loading outlasted its wait once
     pages: dict[str, LeftPage] = field(default_factory=dict)  # each page of the form as it was left, by its step
+    # The words of each page of the form the desk went on from, where nothing on it would have been agreed to by sending
+    # the application, or a box of the person's took it: a review page may repeat them (_agreement_held)
+    passed: list[str] = field(default_factory=list)
     # What the person put in boxes by hand in the desk's browser at a stop, by the box's place, and whether it was heard
     # for sure (their own key or press on that box), or told from the page as the stop left it (Applier.hear); and
     # what the box asked
@@ -595,7 +598,7 @@ class SendingMixin:
             if signs := await self.srv.browser.unfilled_signature(data):  # (one the desk can't fill, nor see filled)
                 looks.append(Look("applying_agrees", why=f"\u201c{signs}\u201d"))
             elif not any(look.code == "applying_agrees" for look in boxes_looks):
-                looks += await self._agreement_held(data)
+                looks += await self._agreement_held(run, data)
             words = " ".join(shown.split())
             looks += [Look("review_page", why=why) for why in page_findings(words, profile_values(prof.data))]
             bar = await self.srv.browser.steps_bar()
@@ -627,11 +630,28 @@ class SendingMixin:
         whole = [look for look in boxes_looks if look.code in ("applying_agrees", "unread")]  # (a page's, not a box's)
         return [*looks, *whole, *(look for look in boxes_looks if look not in whole)]
 
-    async def _agreement_held(self, data: dict[str, Any]) -> list[Look]:
+    async def _agreement_held(self, run: Run, data: dict[str, Any]) -> list[Look]:
         """The agreement that gives up a right of the person's which the page with the Submit holds, with no box that
-        takes it: sending the application may agree to it, as a step's button may (Applier._going_on_agrees)."""
-        held = await self.srv.browser.agreement_there(data, str((its_submit(data) or {}).get("text") or ""), sends=True)
+        takes it: sending the application may agree to it, as a step's button may (Applier._going_on_agrees). Not what
+        it only repeats of the application: the words of its pages gone on from (their questions, an agreement that the
+        person's own tick took there), and what was filled in, their own past work too."""
+        over, jobs = run.went_in.over, config.Profile.load().get("work_history") or []
+        said = [*over.passed, *(str(value) for value, _, _ in over.hand.values()),
+                *(str(put.given) for put in run.went_in.put_in.values() if put is not None),
+                *(str(value) for job in jobs if isinstance(job, dict) for value in job.values())]
+        held = await self.srv.browser.agreement_there(data, str((its_submit(data) or {}).get("text") or ""), sends=True,
+                                                      said_before=said)
         return [Look("agreement", why=f"\u201c{pipeline._said_of(held)}\u201d")] if held else []
+
+    async def _keep_passed(self, run: Run, data: dict[str, Any], button: str) -> None:
+        """A page of the form is about to be gone on from by its `button`: its words, for LookedOver.passed."""
+        browser, passed = self.srv.browser, run.went_in.over.passed
+        with contextlib.suppress(Exception):  # (not kept: what the review page repeats of it is the person's to read)
+            if not await browser.agreement_there(data, button, sends=True):
+                # (its boxes' own words apart: on the page they may run into the next box's, or the button's)
+                asked = [str(f.get("label") or "") for f in data.get("fields") or [] if isinstance(f, dict)
+                         and not is_empty_value(f.get("value"))]
+                passed += [w for w in (await browser.own_words(SIGNED_WORDS), *asked) if w and w not in passed]
 
     async def _last_page_looks(self, run: Run, data: dict[str, Any]) -> int:
         """The page a Submit led to, whose own button sends the application (NEOGOV's Certify & Submit), looked over
@@ -640,7 +660,7 @@ class SendingMixin:
         had = set(run.went_in.over.looks)
         await self._look_over(run, data)
         looks = [look for key, look in run.went_in.over.looks.items() if key not in had] + _as_its_sent(data, "")
-        looks += await self._agreement_held(data) if not looks else []
+        looks += await self._agreement_held(run, data) if not looks else []
         if looks:
             self._log(run, f"to look at before it's sent: {looks_said(looks)}")
             run.look_at = lines_said(looks, pipeline._page_name(data))

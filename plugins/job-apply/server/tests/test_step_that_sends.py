@@ -113,7 +113,60 @@ def test_thanks_that_say_more_is_to_come_are_gone_on_from(srv, monkeypatch, says
     "Thank you for applying. Click Continue to start a new search."])
 def test_thanks_with_a_survey_after_them_are_a_sent_applications(says):
     data = {"fields": [], "actions": [{"text": "Continue"}], "headings": ["Example Fab"]}
-    assert not pipeline._mid_application(data, says)
+    assert not pipeline._mid_application(data, says, stepped=True)
+
+
+# What a sent application's thanks may say of the steps after it
+AFTER_IT = [
+    "Thank you for applying to Acme Fab. There are a few more steps in our hiring process. A recruiter will call you.",
+    "Your application has been submitted. It is not complete until your references reply to our email.",
+    "Thank you for applying. Click Continue to start exploring life at Acme Fab."]
+
+
+@pytest.mark.parametrize("says", AFTER_IT, ids=["steps", "references", "a click"])
+@pytest.mark.parametrize("at", ["a question", "no button", "its review page"])
+def test_what_the_person_sent_on_the_site_is_never_sent_again(srv, monkeypatch, says, at):
+    """The desk stopped, on a question, after its own press of a step or at the review page; the person finished it on
+    the site, whose thanks speak of more to come and whose Continue leads back to the job. Their press on the card
+    marks it applied, with nothing filled or sent a second time."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    job = srv.add_job(url=f"{SITE}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a, posts = Applier(srv), []
+    a.auto_submit = at != "its review page"
+    form = {"a question": _form("Acme Fab", "Do you own a unicorn", button="Next"),
+            "no button": _form("Acme Fab", button="Next"), "its review page": _form("Acme Fab")}[at]
+    pages = {f"{SITE}/apply/1": form, f"{SITE}/finished": page(f'<h1>Acme Fab</h1><p>{says}</p><a href="/job">'
+                                                               "Continue</a>"),
+             ("POST", f"{SITE}/posted"): page("<h1>One moment</h1><p>Your answers are kept.</p>"),
+             f"{SITE}/job": page('<h1>Field Service Engineer</h1><a href="/apply/2">Apply now</a>'),
+             f"{SITE}/apply/2": _form("Acme Fab")}
+
+    async def go():
+        await _serve(srv, pages, posts)
+        a.start()
+        try:
+            r = a.enqueue(job, submit=a.auto_submit)
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            had = list(posts)
+            await r.page.goto(f"{SITE}/finished")
+            if at == "its review page":
+                a.submit_now(job)
+            else:
+                a.resume(job)
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r, had
+        finally:
+            await a.stop()
+
+    r, had = run(go())
+    assert r.status == "submitted" and posts == had, (posts, r.reason, r.log)
+
+
+def test_carry_on_at_thanks_with_more_to_come_never_marks_it_applied(srv, monkeypatch):
+    """(The page that the desk's own press led to, with no button on it: nothing says that the person sent it since.)"""
+    r, posts = walk(srv, monkeypatch, {("POST", f"{SITE}/posted"): page(
+        "<h1>Acme Fab</h1><p>Thank you for applying. We have a few more questions for you.</p>")}, again=True)
+    assert (r.status, r.code, posts) == ("needs_you", "no_step_button", [f"{SITE}/posted"]), (r.reason, r.log)
 
 
 @pytest.mark.parametrize("button", ["Next", "Submit Application"])

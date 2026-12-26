@@ -1680,8 +1680,10 @@ async def _agrees_by_it(target: str) -> dict[str, Any] | None:
     agreement with no box to take it): the person's press, as it is for the desk (Applier._going_on_agrees)."""
     from .pipeline import _forward, pick_next
 
-    words = browser.action_words(target)
+    words, named = browser.action_words(target), browser._actions.get(target)
     data = await browser.read_again()
+    if named is not None:  # (a button the page has drawn again since: the click still finds it by its words)
+        browser._actions.setdefault(target, named)
     actions = data.get("actions") or []
     button = next((a for a in actions if a.get("id") == target or final_text(str(a.get("text") or "")) == words), None)
     if button is None or not (_forward(button) or button is pick_next(actions, in_form=True)):

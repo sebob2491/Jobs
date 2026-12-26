@@ -10,7 +10,8 @@ import json
 import threading
 
 import pytest
-from job_apply import pipeline
+import yaml
+from job_apply import config, pipeline
 from job_apply.pipeline import Applier
 from job_apply.review_check import going_on_agrees, sending_takes, signs_away
 from test_pipeline import run, state, until
@@ -569,10 +570,10 @@ UNTITLED = {
 }
 
 
-def go_through(srv, monkeypatch, form: str, title: str = TITLE, then=None, submit=False):
+def go_through(srv, monkeypatch, form: str, title: str = TITLE, then=None, submit=False, review=""):
     """A job whose one step holds `form`, driven to a stop: the Run, and what was posted as it went on. `then(applier,
     r, signed)`: what the person does at the first stop. `submit`: the step's button sends the application, with
-    "Submit for me" on."""
+    "Submit for me" on. `review`: that is the page after it, which holds this too."""
     signed: list[str] = []
 
     class Site(http.server.BaseHTTPRequestHandler):
@@ -588,9 +589,10 @@ def go_through(srv, monkeypatch, form: str, title: str = TITLE, then=None, submi
             if self.path == "/job/1":
                 body = "<h1>Technician</h1><p>" + "words " * 80 + '</p><a href="/apply"><button>Apply now</button></a>'
             elif self.path == "/apply":
-                body = page(form, title).replace(">Continue<", ">Submit application<" if submit else ">Continue<")
+                body = page(form, title).replace(
+                    ">Continue<", ">Submit application<" if submit and not review else ">Continue<")
             else:
-                body = page("<h3>Review</h3><p>First name: Alex</p>", "Review").replace(
+                body = page("<h3>Review</h3><p>First name: Alex</p>" + review, "Review").replace(
                     ">Continue<", ">Submit application<")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -830,6 +832,85 @@ def test_submit_for_me_never_sends_past_an_agreement_with_no_box(srv, monkeypatc
     go_through(srv, monkeypatch, form, "Apply", submits, submit=True)
 
 
+THEIR_DETAILS = "".join(map(name_box, ("First Name*", "Last Name*", "Email*", "Phone*")))
+# (two of the application's own questions, as Capital One's Workday asks them and its review page repeats them)
+QUESTIONS = [
+    "Are you subject to any restriction by a current or former employer? (Such restrictions can typically be found in "
+    "offer letters, non-compete or non-solicitation agreements, equity and incentive agreements, and/or company "
+    "handbooks)*",
+    "To proceed with your application, please acknowledge receipt and confirm your understanding of your obligation to "
+    "disclose directly to and receive pre-approval from the Ethics Office if you join Example Fab.*"]
+ASKED = "".join(f'<label for="q{n}">{q}</label><select id="q{n}" required><option></option><option>Yes</option>'
+                "<option>No</option></select>" for n, q in enumerate(QUESTIONS))
+DUTIES = "I release tools to production after maintenance."
+THEIR_TICK = f"<p>{SAYS}</p><label><input type=checkbox id=t required> I agree to the Mutual Arbitration " \
+             "Agreement</label>"
+REPEATED = {
+    "its questions": (ASKED, f"<p>{QUESTIONS[0]}</p><p>No</p><p>{QUESTIONS[1]}</p><p>Yes</p>"),
+    "their past work": ("", f"<h3>Work experience</h3><p>{DUTIES}</p>"),
+    "their own yes": (THEIR_TICK, "<h3>Agreement</h3><p>I agree to the Mutual Arbitration Agreement: Yes</p>"),
+    "their yes under its name": (THEIR_TICK, "<h3>Mutual Arbitration Agreement</h3><p>I agree: Yes</p>"),
+    "all of it": (THEIR_TICK, f"<h3>Agreement</h3><p>{SAYS}</p><p>I agree to the Mutual Arbitration Agreement</p>"
+                              "<p>Yes</p>"),
+}
+
+
+async def they_answer(applier, r, signed):
+    """The person answers what the desk stopped to ask, on its card, and carries on."""
+    for _ in range(3):
+        if r.status != "needs_you" or not r.questions:
+            return
+        for q in r.questions:
+            r.once[pipeline.question_key(q["label"])] = True if q.get("kind") == "checkbox" else \
+                "No" if q["label"].startswith("Are you subject") else "Yes"
+        applier.resume(r.job_id)
+        await until(lambda: r.status not in ("queued", "running"), about=state(r))
+
+
+@pytest.mark.parametrize("case", list(REPEATED))
+def test_a_review_page_that_only_repeats_the_application_is_sent(srv, monkeypatch, case):
+    """The application's own questions, the person's past work, or an agreement they took themselves a step before."""
+    asks, repeats = REPEATED[case]
+    prof = yaml.safe_load(config.profile_path().read_text(encoding="utf-8"))
+    prof["work_history"][0]["description"] = f"PMs on etch tools. {DUTIES}"
+    config.profile_path().write_text(yaml.safe_dump(prof), encoding="utf-8")
+    r, _, signed = go_through(srv, monkeypatch, THEIR_DETAILS + asks, "Your details", they_answer, submit=True,
+                              review=repeats)
+    assert len(signed) == 2, (signed, r.reason, r.look_at, r.log)  # (the step, and the Submit)
+
+
+ADDED = {  # what the last page says, its headings, and what an earlier page said
+    "taken by its name": ("Mutual Arbitration Agreement\nBy clicking Submit Application, I accept and agree to the "
+                          "agreement above.", ["Mutual Arbitration Agreement"],
+                          "Documents you will see: Mutual Arbitration Agreement (PDF). First name Last name"),
+    "after their own I agree": ("I agree\nMutual Arbitration Agreement\nBy submitting I agree to be bound by it.",
+                                ["Mutual Arbitration Agreement"],
+                                "I agree\nMutual Arbitration Agreement will be shown later"),
+    "words of a question": ("I release the company from all liability.", [],
+                            "Would you say that I release the company from all liability. on the last page?"),
+    "its start": ("I agree to binding arbitration", [],
+                  "In my last job I agree to binding arbitration of any dispute was a clause I drafted"),
+    "its name in a question": ("Arbitration Agreement\nBy submitting this application you agree to the terms above.",
+                               ["Arbitration Agreement"], "Experience with arbitration agreements\nArbitration "
+                               "Agreement drafting"),
+}
+
+
+@pytest.mark.parametrize("case", list(ADDED))
+def test_an_agreement_only_named_before_is_still_taken_by_sending(case):
+    """An earlier page that spoke of it, or held some of its words, isn't one where the person took it."""
+    words, headings, before = ADDED[case]
+    assert sending_takes(words, [], "Submit Application", headings, said_before=[before])
+
+
+def test_an_agreement_the_review_page_adds_is_still_the_persons(srv, monkeypatch):
+    """Beside what it repeats: one that nobody has taken."""
+    r, _, signed = go_through(srv, monkeypatch, THEIR_DETAILS + ASKED, "Your details", they_answer, submit=True,
+                              review=REPEATED["its questions"][1] + f"<p>{SAYS}</p>")
+    assert r.status == "ready" and len(signed) == 1, (signed, r.reason, r.log)
+    assert "binding arbitration" in " ".join(r.look_at), r.look_at
+
+
 @pytest.mark.parametrize("words, box, taken", [
     (RELEASE, None, True), (SAYS, None, True), (f"By clicking Submit you accept this.\n{SAYS}", None, True),
     (RELEASE, {"id": "t", "kind": "checkbox", "label": "I agree to the above", "required": True}, False),
@@ -871,6 +952,23 @@ def test_claudes_own_click_leaves_such_a_step_to_the_person(srv, monkeypatch):
     said, pressed = run(click(PRESSED["accepts this agreement"]))
     assert not pressed and all("theirs to press" in s and "arbitration" in s or "accept" in s for s in said), said
     assert run(click(f"<p>{TRUE}</p>"))[1] == 2
+
+
+@pytest.mark.parametrize("words", ["Continue", "Add another"])
+def test_claudes_click_finds_a_button_the_page_drew_again(srv, words):
+    """By the words its id had (Oracle's pages replace their buttons as they draw again)."""
+    async def go():
+        tab = await srv.browser.page()
+        await tab.set_content(f"<main><h2>Step 2</h2><label>City <input></label><div id=w><button type=button>{words}"
+                              "</button></div></main>")
+        button = next(a["id"] for a in (await srv.inspect_form())["actions"] if a["text"] == words)
+        await tab.evaluate("""words => { window.pressed = 0; const b = document.createElement('button');
+            b.type = 'button'; b.textContent = words; b.onclick = () => pressed++;
+            document.getElementById('w').replaceChildren(b); }""", words)
+        await srv.mcp.call_tool("click", {"target": button})
+        return await tab.evaluate("window.pressed")
+
+    assert run(go()) == 1
 
 
 def test_a_way_out_of_the_agreement_left_empty_is_never_gone_past(srv, monkeypatch):
