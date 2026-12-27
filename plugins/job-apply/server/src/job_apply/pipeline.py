@@ -12353,7 +12353,9 @@ def once_key(once: Collection[str], field: dict[str, Any]) -> str:
     one job's or school's box only by its own (one_entrys): an "Available Start Date" is never a past job's, and one
     of several boxes with the same words (`twin`) only by its own, or one answer would go in every row."""
     placed = own_key(field)
-    return placed if placed in once or one_entrys(field) or field.get("twin") else question_key(field.get("label") or "")
+    if placed in once or one_entrys(field) or field.get("twin"):
+        return placed
+    return question_key(field.get("label") or "")
 
 
 def _past_places(run: Run) -> set[str]:

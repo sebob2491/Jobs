@@ -8,7 +8,7 @@ import contextlib
 import re
 from typing import TYPE_CHECKING, Any
 
-from playwright.async_api import Error as PlaywrightError, Frame, Page, TimeoutError as PlaywrightTimeout
+from playwright.async_api import Error as PlaywrightError, Frame, Locator, Page, TimeoutError as PlaywrightTimeout
 
 from .formjs import ADDED_BLOCKS_JS, ADDED_ROW_JS, ADD_UNWATCH_JS, ADD_WATCH_JS, ENTRIES_JS
 
@@ -50,6 +50,8 @@ class BlocksMixin:
         async def page(self) -> Page: ...
 
         def _frame_prefix(self, frame: Frame, page: Page) -> str: ...
+
+        def _locator(self, page: Page, element_id: str) -> Locator: ...
 
         async def _settle(self, page: Page, timeout: int = 6000) -> None: ...
 
