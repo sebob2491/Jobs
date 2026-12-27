@@ -70,7 +70,10 @@ def test_the_persons_submit_on_its_card_presses_that_step_once(srv, job_apply_ho
 @needs_browser
 @pytest.mark.parametrize("says", [
     "<h2>Step 1 of 2</h2>", "<p>Section 1/2</p>",
-    '<ol><li><a href="#" aria-current="step">Contact</a></li><li>Questions</li><li>Review</li></ol>'])
+    '<ol><li><a href="#" aria-current="step">Contact</a></li><li>Questions</li><li>Review</li></ol>',
+    # (as Phenom's older form draws it)
+    '<ul role="presentation"><div><li role="button" aria-current="step">Contact</li></div><div><li role="button">Review'
+    '</li></div></ul>'])
 def test_a_step_its_page_says_another_follows_is_pressed_as_now(srv, job_apply_home, monkeypatch, says):
     one, a = begin(srv, job_apply_home, monkeypatch)
     posts: list[str] = []

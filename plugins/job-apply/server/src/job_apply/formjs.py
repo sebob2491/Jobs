@@ -2504,10 +2504,13 @@ STEPS_LEFT_JS = r"""
   const said = (el) => ((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
   const lists = new Map();
   for (const cur of document.querySelectorAll('[aria-current="step"]')) {
-    const item = cur.closest('li, [role="tab"], [role="listitem"]');
-    if (!item || !item.parentElement || !item.getClientRects().length) continue;
-    const all = [...item.parentElement.children].filter((el) => el.tagName === item.tagName && said(el));
-    lists.set(item.parentElement, all.slice(all.indexOf(item) + 1).map(said));
+    const ITEM = 'li, [role="tab"], [role="listitem"]', item = cur.closest(ITEM);
+    const list = item && item.parentElement && item.parentElement.closest('ul, ol, [role="tablist"], [role="list"]');
+    if (!list || !item.getClientRects().length) continue;
+    // (a carousel's items stand in boxes of their own, some twice: Phenom's)
+    const all = [...list.querySelectorAll(ITEM)].filter((el) => said(el) && !el.closest('.slick-cloned')
+      && !(el.parentElement.closest(ITEM) && list.contains(el.parentElement.closest(ITEM))));
+    lists.set(list, all.slice(all.indexOf(item) + 1).map(said));
   }
   return lists.size === 1 ? [...lists.values()][0] : null;
 }
