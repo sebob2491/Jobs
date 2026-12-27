@@ -2228,7 +2228,8 @@ def test_a_name_cut_at_the_sites_own_quote_is_read_whole_from_its_rows_label(srv
     other = "Are you 18 or older?"
     for body, want in (
             (f'<table><tr><td><label for="x">{said}</label></td></tr>' + row(2, other) + "</table>", cut.strip()),
-            ("<table>" + row(3, said).replace("</th>", f"<label>{said} Or not.</label></th>") + "</table>", cut.strip()),
+            ("<table>" + row(3, said).replace("</th>", f"<label>{said} Or not.</label></th>") + "</table>",
+             cut.strip()),
             ("<table>" + row(4, said).replace("<th>", '<th style="display:none">') + "</table>", cut.strip()),
             ("<table>" + row(5, "Are you a U.S. person? (whole)", "Are you a U.S. person?") + "</table>",
              "Are you a U.S. person?")):

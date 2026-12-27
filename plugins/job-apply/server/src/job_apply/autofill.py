@@ -1980,8 +1980,8 @@ _MILITARY_SAID = _background("military", unless=r"\b(spouse|family|parent|relati
 # The Section 4212 notice's own two endings (Linde's, Sysco's), as norm() writes them: whether the person serves or has
 # served in the U.S. armed forces, a voluntary self-identification beside the protected veterans'
 _FORCES_DISCLOSED = re.compile(
-    r"\bsection 4212\b.*\b(?:i am either currently serving or have served|are you currently serving or have you served) "
-    r"in the armed forces of the united states(?: of america)?"
+    r"\bsection 4212\b.*\b(?:i am either currently serving or have served|"
+    r"are you currently serving or have you served) in the armed forces of the united states(?: of america)?"
     r"(?: including (?:the )?reserves and (?:the )?national guard)?$")
 
 
@@ -4566,7 +4566,8 @@ def _document(prof: Profile, job: dict, kind: str) -> str | None:
 _CHOICE_KINDS = {"select", "listbox", "combobox", "radio_group", "checkbox_group", "checkbox"}
 SKIP = "__skip__"  # deliberately left empty, e.g. the end date of a current job
 # Legal attestations answered only when the exact choices are known.
-_NEEDS_OPTIONS = {"us_person", "us_person_listed", "citizenship", "us_citizen", "clearance", "clearance_held", "citizenship_proof"}
+_NEEDS_OPTIONS = {"us_person", "us_person_listed", "citizenship", "us_citizen", "clearance", "clearance_held",
+                  "citizenship_proof"}
 # Questions the profile can't answer honestly (ties to sanctioned countries, dual
 # citizenship, export licences). Only the user's own answers bank may answer them.
 _NEVER_GUESS = re.compile(r"\b(cuba|iran|north korea|syria|crimea|ofac)\b|\bsanction|\bembargo|denied part"
@@ -7394,6 +7395,7 @@ def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, ov
     _title_beside_its_company(fields, to_fill, needs_input, prof)
     _phone_of_another_kind(fields, to_fill, needs_input, prof, job, file_inputs)
     _declined_by_box(fields, to_fill, needs_input)
+    _none_above(fields, to_fill, needs_input)
     needs_input.sort(key=lambda f: not f.get("required"))
     # (and the boxes it leaves empty on purpose, neither filled nor asked: a current job's end date, a box that reads
     # the resume beside the one that attaches it; the desk's check for required boxes left empty passes them by)
@@ -7558,6 +7560,29 @@ def _declined_by_box(fields: list[dict], to_fill: list[dict], needs_input: list[
     declined = {d for f in fields if f.get("id") in ticking and (d := declined_by(f))}
     if declined:
         needs_input[:] = [q for q in needs_input if norm(clean_label(q.get("label") or "")) not in declined]
+
+
+# The Venetian's own instruction on the boxes under its relatives question
+_NONE_IF_NO = re.compile(r"\(\s*if you selected no above,\s*please (?:enter|select) n/a here\s*\)\s*\*?\s*$", re.I)
+
+
+def _none_above(fields: list[dict], to_fill: list[dict], needs_input: list[dict]) -> None:
+    """A required, empty text box that says "(If you selected No above, please enter N/A here)" gets that N/A, where the
+    nearest field above that isn't such a box is a plain Yes or No list of the same section, standing at No or about to
+    be filled with it."""
+    given = {t["id"]: t["value"] for t in to_fill}
+    above: dict = {}
+    for f in fields:
+        if not _NONE_IF_NO.search(f.get("label") or ""):
+            above = f
+            continue
+        options = {norm(o) for o in above.get("options") or [] if not is_empty_value(o)}
+        empty = is_empty_value(f.get("value")) and f.get("id") not in given
+        if (f.get("kind") == "text" and f.get("required") and empty and above.get("kind") in _YES_NO_KINDS and options == {"yes", "no"}
+                and norm(given.get(above.get("id"), above.get("value"))) == "no"
+                and norm(above.get("section")) == norm(f.get("section"))):
+            needs_input[:] = [q for q in needs_input if q.get("id") != f["id"]]
+            to_fill.append({"id": f["id"], "label": f.get("label", ""), "value": "N/A", "rule": "none_above"})
 
 
 def _asked(f: dict) -> dict:

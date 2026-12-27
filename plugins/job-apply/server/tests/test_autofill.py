@@ -8624,3 +8624,41 @@ def test_a_bare_please_select_over_anything_else_stays_asked(label, options, sec
 
 def test_boxes_to_tick_under_a_bare_please_select_stay_asked():
     assert _vet("Please select*", _VET_EMD, kind="checkbox_group") is None
+
+
+# ---- "If you selected No above, please enter N/A here" (questions91, point 4)
+
+_NA = ["Name (If you selected No above, please enter N/A here)*",
+       "Job Title (If you selected No above, please enter N/A here)*",
+       "Relationship (If you selected No above, please select N/A here)*"]
+
+
+def _na_plan(labels=_NA, shown="", said=False, options=("Please Select", "Yes", "No"), section="relativesEmployed",
+             of_boxes=None, **box):
+    fields = [{"id": "q", "kind": "select", "value": shown, "options": list(options), "section": section,
+               "required": True, "label": "Do you have any relatives employed by The Venetian Resort Las Vegas?*"}]
+    fields += [{"id": f"b{i}", "label": label, "kind": "text", "value": "", "section": of_boxes or section,
+                "required": True, **box} for i, label in enumerate(labels)]
+    plan = plan_autofill(fields, Profile({"background": {} if said is None else {"relatives_at_employer": said},
+                                          "personal": {"first_name": "Sam", "last_name": "Rivera"}}),
+                         {"company": "The Venetian Resort"})
+    return {x["id"]: x["value"] for x in plan["to_fill"] if x["id"] != "q"}
+
+
+def test_boxes_that_say_to_enter_na_after_a_no_get_na():
+    na = {"b0": "N/A", "b1": "N/A", "b2": "N/A"}
+    assert _na_plan(said=False) == na  # (the question about to be filled with No)
+    assert _na_plan(shown="No", said=None) == na  # (standing at No)
+
+
+@pytest.mark.parametrize("case", [
+    {"shown": "Yes"}, {"said": None}, {"said": True},
+    {"shown": "No", "of_boxes": "other"},
+    {"shown": "No", "options": ("Yes", "No", "Unsure")},
+    {"shown": "No", "labels": ["Name*", "Manager's name*"]},
+    {"shown": "No", "labels": ["Name (If you selected Yes above, please enter N/A here)*"]},
+    {"shown": "No", "labels": ["If you selected No above, please enter N/A here. If Yes, list them.*"]},
+    {"shown": "No", "required": False},
+])
+def test_na_is_entered_nowhere_else(case):
+    assert _na_plan(**case) == {}
