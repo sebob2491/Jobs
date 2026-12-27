@@ -1865,8 +1865,8 @@ _ITS_PLACE = (r"(?:locations?|facilit(?:y|ies)|stores?|sites?|branch(?:es)?|offi
               r"subsidiar(?:y|ies)|affiliates?|affiliated|parent|related|sister|predecessors?|successors?)\b")
 _ITS_COMPANY = (r"(?:compan(?:y|ies)|organi[sz]ations?|firms?|business(?:es)?|entit(?:y|ies)|brands?|restaurants?|"
                 r"hotels?|resorts?|propert(?:y|ies)|employer)\b")
-#   a warehouse or the like with its owner said ("any of its plants"), or bare at the end ("any Linde store or
-#   distribution center", "this hotel or casino"), never "a warehouse nearby"
+#   a warehouse or the like at the end, with its owner said ("any of its plants") or bare ("any Linde store or
+#   distribution center", "this hotel or casino"), never "a warehouse nearby" or "its warehouse operator Praxair"
 _ITS_SITE = (r"(?:(?:distribution|fulfillment) cent(?:er|re)s?|warehouses?|plants?|clubs?|casinos?|clinics?|"
              r"hospitals?)\b")
 # The rest of its name before the "or" ("Linde Gas and Equipment Inc or ..."), never words of the question's own
@@ -1875,8 +1875,8 @@ _REST_OF_ITS_NAME = (r"(?: (?!(?:or|and|as|in|at|on|by|for|with|within|full|part
                      r"[a-z0-9]+){0,4}?")
 # What may follow this employer's name and names nobody, taken out before the "or"s after it are read: who counts as a
 # relative ("including spouse, parents or in-laws", "or a significant other"), how they're related ("by blood or by
-# marriage"), whom they'd supervise, or a conflict of interest. Only whole, up to the end or an "or" ("... or a sibling
-# at Praxair" stays)
+# marriage"), or whom they'd supervise. Only whole, up to the end or an "or" ("... or a sibling at Praxair" stays), and
+# never a conflict of interest, which "no relatives here" says nothing of
 _KIN = (r"(?:(?:(?:a|an|any|your|other|immediate|close|personal) )*(?:spouses?|husbands?|wife|wives|"
         r"significant others?|(?:domestic|life) partners?|parents?|mothers?|fathers?|child(?:ren)?|sons?|daughters?|"
         r"step ?(?:parents?|child(?:ren)?|relatives?)|grand ?(?:parents?|child(?:ren)?)|siblings?|brothers?|sisters?|"
@@ -1887,8 +1887,7 @@ _NAMES_NOBODY = re.compile(
     rf"(?: (?:or|and)(?: or)? {_KIN})+|"
     rf"(?: either)? (?:by|through) {_BOND}(?:(?: (?:or|and))?(?: (?:by|through))? {_BOND})*|"
     r" (?:that|whom?)(?: (?:you|would|will|may|might|could|be|directly|indirectly|either|or|and|to|by|"
-    r"supervis(?:e|ed|ing)|manag(?:e|ed|ing)|reports?|reporting)\b)+|"
-    r" (?:or|and)(?: (?:a|any|other))*(?: (?:potential|possible))? conflicts? of interest)(?=$| (?:or|and)\b)")
+    r"supervis(?:e|ed|ing)|manag(?:e|ed|ing)|reports?|reporting)\b)+)(?=$| (?:or|and)\b)")
 
 
 def _background(key: str, *, unless: str | None = None) -> Getter:
@@ -1915,14 +1914,16 @@ _ANOTHERS_AGREEMENT = re.compile(r"\b(?:spous\w*|husband|wife|fianc\w*|(?:domest
                                  r"famil(?:y|ies)(?! of\b)|household|relatives?)\b")
 # (never what it limits the telling, the keeping or the use of: "...prevents you from discussing your work",
 # "...restricts the use of trade secrets in your work", "...from taking files from a job"; nor "will not affect your
-# ..."). The common question non_compete (data/question_bank.yaml) has the same words, and _ANOTHERS_AGREEMENT's
+# ..."), and only in a sentence that names the agreement (_BINDS): "Answering yes will not automatically affect your
+# candidacy" is about the answer. The common question non_compete (data/question_bank.yaml) has the same words, and
+# _ANOTHERS_AGREEMENT's
 _LIMITS_THE_WORK = re.compile(
     r"(?<!not )(?<!n t )\b(?:impact|interfere|impede|restrict(?!ive\b)|limit(?!ed to\b)|prevent|prohibit|affect|"
     r"preclude|hinder|impair|conflict(?=(?:s|ed|ing)? with\b)|bar(?=(?:s|red|ring)? (?:you|your|employment)\b)|"
     # (the job by itself right after the verb: "...that would impact this role", "...restrict you in this position")
     r"keep(?=(?:s|ing)? you from\b))\w*\b(?:(?: with)?(?: you (?:in|for|from))? (?:this|the) (?:position|role|job)\b|"
     r"(?:(?!\b(?:disclos|discuss|shar(?:e|ing)|reveal|divulg|say|tell|talk|speak|us(?:e|ing)\b|communicat|publish|"
-    r"posting\b|files?\b|documents?\b|information\b|secrets?\b)).){0,80}?\b"
+    r"posting\b|files?\b|documents?\b|information\b|secrets?\b))[^.?!]){0,80}?\b"
     r"(?:your (?:ability|eligibility|employment|work|job|role|candidacy|duties|performance|activities)\b|"
     r"you (?:from )?(?:being )?(?:work|perform|join|accept|start|provid|employed|hired|fulfil)\w*|"
     r"you from (?:doing|taking|assuming) (?:on )?(?:this|the|an?|any|another) (?:job|position|role)\b"
@@ -1932,16 +1933,19 @@ _LIMITS_THE_WORK = re.compile(
 
 # What binds a person, by the names that are no other thing's
 _BINDS = re.compile(r"\bnon ?(?:compet|solicit)\w*|\brestrictive covenant")
+# Where a sentence ends (never inside "e.g.," or "3.5")
+_SENTENCES_END = re.compile(r"[?!]|\.(?=\s|$|[A-Z(])")
 
 
 def _restrictive(prof: Profile, job: dict, label: str = "") -> Any:
     """Bound by a non-compete or the like: "No" as the background says, never where a competitor is named (the profile
-    says nothing of who is one), nor where a confidentiality agreement is asked about with no word that it limits the
-    work, nor of somebody else's agreement."""
+    says nothing of who is one), nor where a confidentiality agreement is asked about and no sentence says that a
+    non-compete or the like limits the work, nor of somebody else's agreement."""
     asked = norm(label)
     if _ANOTHERS_AGREEMENT.search(asked):
         return None
-    if _CONFIDENTIALITY.search(asked) and not _LIMITS_THE_WORK.search(asked):
+    if _CONFIDENTIALITY.search(asked) and not any(
+            _BINDS.search(said) and _LIMITS_THE_WORK.search(said) for said in map(norm, _SENTENCES_END.split(label))):
         return None
     return _RESTRICTIVE_SAID(prof, job, label)  # type: ignore[call-arg]
 
@@ -1960,7 +1964,7 @@ def _and_somebody_else(label: str, company: str, names: str, ours: str) -> bool:
     its = rf"(?:its|our|their|the|this|these|(?:{names})(?: s)?)"
     nobody = (rf"{_NOBODY_ELSE}|(?:(?:by|for|at|with|in|of|within) )?(?:{whose}(?:{its} (?:other )?)?{_ITS_PLACE}|"
               rf"(?:{whose}{its} (?:other )?)?{_ITS_COMPANY}|"
-              rf"{whose}(?!the ){its} (?:other )?{_ITS_SITE}|(?:the )?{_ITS_SITE}(?=$| (?:or|and)\b)|"
+              rf"(?:{whose}(?!the ){its} (?:other )?|(?:the )?){_ITS_SITE}(?=$| (?:or|and)\b)|"
               rf"{ours}(?!(?: s)? (?:[a-z]+ )?{_AROUND_IT}))")
     around = rf"(?:(?!(?:as|and|or|{_ITS_PLACE})\b)[a-z]+ ){{0,3}}?({_AROUND_IT})"
 
@@ -3614,6 +3618,8 @@ _WANTS_TO = (r"(?:are you (?:looking|available|hoping|wanting|seeking)|would you
              r"do you (?:want|wish|prefer|hope))")
 # An hourly figure's words, and a pay's (hourly_pay)
 _HOURLY = r"(?:hourly|per hour|an hour|per hr|an hr)"
+# The slash of a "Salary/Hourly expectations", read as the "or" it stands for before norm() drops it
+_EITHER_UNIT = re.compile(r"(?<=\bsalary)\s*/\s*(?=hourly\b)", re.I)
 _PAY = r"(?:pay rate|rate of pay|pay|wage|rate)"
 # A named day or shift asked on its own (availability): the whole plain question, from its first word to its last, with
 # one day, one time of day or one day's time, never two ("Saturdays and Sundays"), a clock time, a night or day shift,
@@ -4010,10 +4016,10 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # A salary or compensation question that says the job is by the hour (Carvana's "This is an HOURLY position. What is
     # your desired compensation"): never the yearly desired_salary; the common question's pay only where that answer is
     # itself by the hour (resolve_field, _by_the_hour). One that takes either unit, "Desired Salary (hourly or annual)",
-    # and a "Salary/Hourly expectations", is the yearly one's
+    # and a "Salary/Hourly expectations" (_EITHER_UNIT: never "Salary (Hourly) Expectations"), is the yearly one's
     ("hourly_salary", rf"(?!(?=.*\d).*\b(?:are|do|did|have|will|would|can|could) you\b)"
                       rf"(?=.*\b{_HOURLY}\b)"
-                      r"(?=^(?!(?:(?:what are )?your )?(?:desired )?salary (?:or |and )?hourly expectations?$)"
+                      r"(?=^(?!(?:(?:what are )?your )?(?:desired )?salary (?:or|and) hourly expectations?$)"
                       r"(?!.*\b(?:(?:annual|yearly)(?! (?:bonus|review|raise|increase))|"
                       r"annually|(?<!times )(?:per|a) year)\b).*\b(?:salary|compensation)\b)",
      lambda p, j: None, None, None),
@@ -5633,7 +5639,7 @@ def _only_exact(field: dict, ans: Answer) -> Answer | None:
 
 
 def _left_on_purpose(raw_label: str, rules: Collection[str] = _LEAVE_IT) -> bool:
-    label = norm(clean_label(_without_notes(raw_label)))
+    label = norm(clean_label(_EITHER_UNIT.sub(" or ", _without_notes(raw_label))))
     return any(name in rules and re.search(pattern, label) for name, pattern, *_ in RULES)
 
 
@@ -5652,7 +5658,7 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
     kind = field.get("kind", "text")
     asked = _AGE_NOTE.sub("", field.get("label") or field.get("name") or "")
     raw_label = _without_notes(asked)
-    label = norm(clean_label(raw_label))
+    label = norm(clean_label(_EITHER_UNIT.sub(" or ", raw_label)))
     if kind == "password":
         return None
 
