@@ -7837,6 +7837,29 @@ def test_a_try_held_for_the_persons_submit_holds_every_send_but_theirs(srv, job_
     assert not r.retry_held and list(applier.tasks) == [("submit", job["id"])]
 
 
+def test_a_page_that_couldnt_be_reached_keeps_chromiums_own_error(srv, job_apply_home, monkeypatch):
+    """The Windows run of 3701c61 met a chrome-error page, and neither the job's log nor the stop's record said why."""
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    job = srv.add_job(url=fixture_url("site/sso-unreachable.html"), title="FSE", company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status == "needs_you" and r.job_id not in applier._slots, about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert r.code == "site_unreachable" and r.net_error.startswith("ERR_"), (r.code, r.log)
+    assert f"the browser said {r.net_error}" in r.log, r.log
+    folder = Path(srv.tracker().get(job["id"])["folder"]) / "debug"
+    [record] = folder.glob("*/stop.json")
+    assert json.loads(record.read_text(encoding="utf-8"))["net_error"] == r.net_error
+
+
 @pytest.mark.parametrize("page", ["email-step-try-later.html", "email-step-then-502.html", "sso-unreachable.html"])
 def test_a_stop_on_a_step_that_may_email_or_one_saying_to_apply_elsewhere_is_never_tried_again(srv, monkeypatch,
                                                                                                 job_apply_home, page):

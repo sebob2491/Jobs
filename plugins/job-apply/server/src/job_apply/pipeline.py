@@ -1627,6 +1627,7 @@ class Run:
     # emailed code, a sign-in, a bot check: _DRAFT_GOES_ON), after which what they change in the tab is theirs.
     # draft_changed: a box the draft had filled holds another answer since (never sent by Submit for me: _finish)
     draft: bool = False
+    net_error: str = ""  # Chromium's error code on the last page that couldn't be reached
     draft_off: bool = False
     draft_changed: bool = False
     draft_pages: set[tuple] = field(default_factory=set)
@@ -5940,6 +5941,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if str(lap.data.get("url") or "").startswith("chrome-error://"):
             host = unreached_host(lap.data, lap.text)
             where = f"{host}, which" if host else "a page that"
+            # (Chromium's own code on that page, for the log and the stop's record: a reset, an address in use, ...)
+            code = re.search(r"\bERR_[A-Z0-9_]+\b", lap.text or "")
+            run.net_error = code[0] if code else ""
+            if run.net_error:
+                self._log(run, f"the browser said {run.net_error}")
             self._pause(run, "stuck", f"The application went on to {where} couldn't be reached, so the page "
                         "didn't load. Press Carry on to try again, or open the posting in your own browser "
                         "to apply there.", code="site_unreachable")
