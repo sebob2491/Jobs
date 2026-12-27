@@ -86,6 +86,7 @@ class Hands:
         self.wrote: dict[str, float] = {}  # when a key or a press last was in each box, by its id (or UNREAD)
         self.at: set[str] = set()  # the boxes the cursor is in, by their ids, as last looked
         self.here: list[tuple[str, tuple[str, ...]]] = []  # and the page then, each frame of it
+        self.filled = 0.0  # when the desk last put something in this page (0: it is at it): any box is theirs since
         self.done = False  # the desk has filled this page in, and has done nothing there since (desk_done)
         self.asked = 0.0  # when it was last asked whether they are at work there, before a press of the desk's own
         self.on: dict[str, Any] | None = None  # the application's page the desk filled last (pipeline)
@@ -111,10 +112,11 @@ class Hands:
     async def desk_done(self, ours: Collection[str] = ()) -> None:
         """The desk has filled the page in, and does nothing more there but look: from here on its keys and presses are
         the person's. Of those before, a press of a button the desk had none of was theirs too, and so was what was
-        typed in a box it put nothing in (`ours`: the ids of those it did)."""
+        typed in a box it put nothing in (`ours`: the ids of those it did), or since it last put something in any."""
         await self.look()
         theirs = sorted(at for box, at in self.wrote.items()
-                        if box not in ours and (box != UNREAD or UNREAD in self.at))  # (a menu's search box is gone)
+                        if self.filled and at > self.filled
+                        or box not in ours and (box != UNREAD or UNREAD in self.at))  # (a menu's search box is gone)
         self.since, self.done = time.monotonic(), True
         self.acts.clear()
         self.acts.extend(theirs)

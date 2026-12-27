@@ -292,9 +292,9 @@ opens a page on your computer (served by the plugin on `127.0.0.1`):
    the desk's own No to a sign-up, which you can turn off). Your name must be on it, and your
    resume where the site asks for one. Any jobs, schools, dates and degrees its review page shows
    must be your profile's. Nothing on it may sign you up for texts or marketing, or give up a
-   legal right. And the desk must have seen every page of it. While you type or click on that
-   page, it waits until you have been still for 5 seconds and looks it over again; press its
-   Submit yourself and the desk doesn't press it too. If anything is off, the job waits
+   legal right. And the desk must have seen every page of it. While you type or click on a
+   page of it, the desk waits until you have been still for 5 seconds and looks it over again;
+   press its Continue or Submit yourself and the desk doesn't press it too. If anything is off, the job waits
    for your own **Submit**, and its card lists what to look at. Each finished
    application's card (and a stopped one's)
    has a **What went in** panel: the answers the desk gave on each page, the files it

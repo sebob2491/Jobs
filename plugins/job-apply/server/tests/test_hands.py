@@ -462,3 +462,54 @@ def test_a_page_that_says_it_went_in_after_their_press_is_never_a_step_button_no
     r = goes(srv, job_apply_home, site, "person", person)
     assert len(site.sent()) == 1 and (r.status, r.need) == ("needs_you", "check_submit"), (r.reason, r.look_at, r.log)
     assert r.reason.startswith("You pressed"), r.reason
+
+
+@pytest.mark.parametrize("box, filled, busy", [
+    ("a1", False, False), ("a2", False, True), ("a1", True, True),  # (one the desk filled, till it had filled them all)
+    ("unread", False, False)])  # (a menu's search box, gone since: the cursor is in none)
+def test_a_key_heard_while_the_desk_fills_is_theirs_where_it_put_nothing(box, filled, busy):
+    class Tab:
+        frames = ()
+
+    hands = browser_hands.Hands(Tab())
+    hands.filled = time.monotonic() if filled else 0.0
+    time.sleep(0.02)
+    hands._heard({"payload": json.dumps({"kind": "keydown", "box": box})})
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(hands.desk_done({"a1"}))
+    finally:
+        loop.close()
+    assert hands.busy(5) is busy and hands.done
+
+
+def test_the_desks_press_never_lands_over_something_they_just_did():
+    """What was heard is over as the desk's press lands; an act since the desk last asked takes it back."""
+    class Tab:
+        pass
+
+    hands = browser_hands.Hands(Tab())
+    press = {"payload": json.dumps({"kind": "click", "id": "a7", "words": "Continue", "page": ["1 /a", ["Step 1"]]})}
+    hands._heard(press)
+    hands.asked = time.monotonic()
+    assert hands.desk_presses() and not hands.buttons
+    hands.asked = time.monotonic()
+    time.sleep(0.02)
+    hands._heard(press)
+    assert not hands.desk_presses() and hands.pressed("a7", "")
+    hands.here = [("1 /a", ("Step 1", "Section 2"))]  # (the page has drawn more since)
+    assert hands.pressed_here("", "Continue")
+    hands.here = [("1 /a", ("Step 2", "phone"))]  # (another step, in its place)
+    assert not hands.pressed_here("a7", "Continue")
+
+
+def test_a_press_of_the_desks_that_was_never_heard_leaves_the_persons_next():
+    class Tab:
+        pass
+
+    hands = browser_hands.Hands(Tab())
+    own_click(hands.tab, "Continue", "a7")
+    hands._heard({"payload": json.dumps({"kind": "click", "id": "", "words": "Submit Application"})})
+    assert hands.pressed("", "Submit Application")
+    hands._heard({"payload": json.dumps({"kind": "click", "id": "a7", "words": "Continue"})})
+    assert not hands.pressed("a7", "Continue")

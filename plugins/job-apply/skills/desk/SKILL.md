@@ -181,8 +181,9 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   jobs, schools, dates and degrees its review page shows are the profile's, it agrees to nothing the desk never agrees
   to, and the desk saw every page of it; any other, and one begun before the desk restarted, waits for the user's own
   Submit, with what to look at listed on its card.
-  While the user types or clicks in that page it waits until they have been still for 5 seconds, then looks the page
-  over again; where they press its Submit themselves, the desk doesn't press it too, and the card asks them to check.
+  While the user types or clicks in the application, on any page of it, the desk waits until they have been still for 5
+  seconds, then looks the page over again before it goes on or sends; where they press the page's button themselves
+  (Continue or Submit), the desk doesn't press it too, and if it may have sent it, the card asks them to check.
 - **May never have reached the employer** (a notice on Home, and `may_never_have_reached_them` in `list_jobs`): versions
   before 0.4.81 could press a posting's own button and record it as sent. Each one named has **Apply again** and **It
   went in**, both the user's to press: an email from the employer confirming the application means it went in.

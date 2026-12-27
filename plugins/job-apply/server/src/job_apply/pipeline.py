@@ -6046,8 +6046,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         else:
             await hands.reach()
         if data is not None:
-            hands.on, hands.done = data, False
+            hands.on, hands.done, hands.filled = data, False, 0.0
         return hands
+
+    def _put_all(self, run: Run) -> None:
+        """The desk has put in this page what it puts there: what's typed from now on, in any box, is the person's."""
+        if (hands := self._hears.get(run.job_id)) is not None:
+            hands.filled = time.monotonic()
 
     async def _desk_done(self, run: Run, data: dict[str, Any], tried: Iterable[str] = ()) -> None:
         """The desk has filled this page in: what's done there from now on is the person's, and what was typed before in
@@ -6958,12 +6963,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         ticked = asked - {str(q.get("id")) for q in pending}
         attested = bool(ticked)
         before, page_key = lap.data, (_steady_url(lap.data.get("url")), tuple(lap.data.get("headings") or []))
+        self._put_all(run)
         lap.data, lap.text = await self._look()  # filling can add or enable things (State after Country, Submit)
         run.page_info = _page_info(lap.data)  # what the person sees on the desk: the page as filled
         _went_in(run, result["filled"], before, lap.data, shown=lap.data)  # (and on the job's "What went in" panel)
         _put_in(run, lap.data, ticked)
         _went_left(run, result, before, lap.data)
         if await self._end_held_jobs(run, lap.data):
+            self._put_all(run)
             lap.data, lap.text = await self._look()
         if ps.back_from is not None and (result["filled"] or attested or _values(before) != _values(lap.data)):
             # something went in on the way back (the profile's, the person's own answers put back, an agreement):
