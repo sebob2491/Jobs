@@ -2085,6 +2085,10 @@ def test_the_name_before_a_note_is_enough_whatever_the_note_says(srv, tmp_path, 
     ("<p><b>References</b></p>" + boxes(*THEIRS) + "<p><b>Tell us about yourself.</b></p>" + boxes(*OWN), [*OWN]),
     ("<div>References</div>" + boxes(*THEIRS) + "<div>Certification</div><p>The above is true.</p>"
      + boxes("Full Name*"), ["Full Name*"]),
+    # (a resume's own words, or a statement of theirs, over the applicant's boxes)
+    ("<p><b>References</b></p><p>Available on request.</p><p><b>Tell us about yourself.</b></p>" + boxes(*OWN), [*OWN]),
+    (boxes(*OWN) + "<p><b>References</b></p>" + boxes(*THEIRS) + "<p>All of the above is true.</p>"
+     + boxes("Full Name*"), [*OWN, "Full Name*"]),
     (boxes(*OWN) + "<div>Parent or Guardian</div>" + boxes(*THEIRS) + "<div>Address</div>" + boxes("Address*", "City*"),
      [*OWN, "Address*", "City*"]),
     (boxes(*OWN) + "<p><b>Referral</b></p>" + ticks("Were you referred?") + "<p><b>Address</b></p>" + boxes(*ADDRESS),
@@ -2152,7 +2156,7 @@ def test_a_chosen_value_in_a_dropdown_begins_no_part(srv, tmp_path):
 
 @pytest.mark.parametrize("line", [
     "Job reference: JR-20431", "Reference: 12345", "Job Reference (JR-20431)", "Reference: ENG/45",
-    "Vacancy reference"])
+    "Reference - 12345", "Reference 12345", "Vacancy reference"])
 @pytest.mark.parametrize("style", [
     "<p>{}</p>", "<div>Phoenix, AZ</div><div>{}</div>", "<h3>{}</h3>", "<p><b>{}</b></p>"])
 def test_a_jobs_number_names_no_one(srv, tmp_path, line, style):
@@ -2175,7 +2179,7 @@ def test_an_employer_or_a_job_called_guardian_names_no_one(srv, tmp_path, head):
         assert said == [*OWN], got
 
 
-@pytest.mark.parametrize("over", ["In Case of Emergency", "Next of Kin / Spouse", "Emergency Contact"])
+@pytest.mark.parametrize("over", ["In Case of Emergency", "Spouse", "Spouse / Next of Kin"])
 @pytest.mark.parametrize("line", ["<p>Home address</p>", "<h5>Home address</h5>"])
 def test_a_headings_part_ends_past_its_own_section(srv, tmp_path, over, line):
     page = (boxes(*OWN) + f"<section><h3>{over}</h3>" + boxes(*THEIRS) + f"</section><section>{line}"
@@ -2210,6 +2214,81 @@ def test_two_parts_named_nearly_alike_are_two(srv, tmp_path):
     page = "".join(f"<h3>{name}</h3>" + boxes(*THEIRS) for name in names)
     _, got = filled(srv, tmp_path, page)
     assert [f["section"] for f in got[::2]] == [*names[:3], "Emergency Contact 2"], got
+
+
+# ---- 0.4.89's reading of references, emergency contacts and next of kin is a floor: what it asked is asked
+
+ONE = ("Name*", "Phone*", "Relationship")
+
+
+def one(name: str, *more: str) -> str:
+    return f"<h3>{name}</h3>" + "".join(more) + boxes(*ONE)
+
+
+@pytest.mark.parametrize("name", [
+    "Other Reference", "Other Emergency Contact", "Other Emergency Contacts", "Other next of kin", "Reference 001",
+    "Reference No. 101", "References (at least one job reference)", "Reference 1 (job reference)",
+    "References: one job reference and two personal references", "Emergency Contact 101", "Reference: 555-1234",
+    "Your references", "Business references: 2024", "Emergency Contact - reference no. 12345 on your badge"])
+def test_a_heading_of_other_people_begins_their_part_with_any_number_or_note(srv, tmp_path, name):
+    for before in ("", "<h3>Reference 1</h3>" + boxes(*ONE), "<h3>Emergency Contact</h3>" + boxes(*ONE)):
+        said, got = filled(srv, tmp_path, before + one(name))
+        assert said == [], got
+    said, got = filled(srv, tmp_path, boxes(*OWN) + one(name) + "<h3>Address</h3>" + boxes(*ADDRESS))
+    assert said == [*OWN, *ADDRESS], got
+
+
+@pytest.mark.parametrize("name", ["Job Reference", "Job Reference 1", "Position Reference", "Reference 001",
+                                  "Reference No. 101", "Professional Reference (Job Reference)"])
+def test_a_references_own_group_is_no_jobs_number(srv, tmp_path, name):
+    said, got = filled(srv, tmp_path, boxes(*OWN) + f"<fieldset><legend>{name}</legend>" + boxes(*ONE) + "</fieldset>")
+    assert said == [*OWN], got
+
+
+@pytest.mark.parametrize("note", [
+    "Please do not write \"Available upon request\".", "Please make sure the details you give are true and up to date.",
+    "\"References available on request\" is not enough."])
+@pytest.mark.parametrize("style", ["h3", "bold", "legend"])
+def test_a_note_under_their_heading_never_ends_their_part(srv, tmp_path, style, note):
+    said, got = filled(srv, tmp_path, {**STYLES, "h3": "<h3>{}</h3>{}"}[style].format(
+        "References", f"<p>{note}</p>" + boxes(*ONE)))
+    assert said == [], got
+
+
+@pytest.mark.parametrize("line", ["<p>How can we reach them?</p>", "<p>Address</p>", "<p>Contact details</p>",
+                                  "<p><b>Personal Details</b></p>", "<p><b>Personal Address</b></p>",
+                                  "<p><b>Authorization</b></p>", "<h5>Alternate</h5>"])
+@pytest.mark.parametrize("apart", ["{}", "</section><section>{}"])
+@pytest.mark.parametrize("name", ["References", "Emergency Contact", "Next of Kin"])
+def test_a_heading_of_other_people_runs_to_the_next_as_high(srv, tmp_path, name, apart, line):
+    """Whose a line within it is can't be told: "Personal Details" there may be the emergency contact's. So does a line
+    that is no heading, over a box that asks how they know the applicant."""
+    for style in ("<h3>{}</h3>", "<p><b>{}</b></p>", "<div>{}</div>"):
+        for first, rest in ((("Name*", "Relationship"), ("Phone*", "Email Address*")), (("Relationship",), THEIRS),
+                            ((*THEIRS, "Relationship"), ("Street Address*", "Zip Code*"))):
+            said, got = filled(srv, tmp_path, "<section>" + style.format(name) + boxes(*first) + apart.format(line)
+                               + boxes(*rest) + "</section>")
+            assert said == [], (style, got)
+
+
+@pytest.mark.parametrize("more", ["", RESUME])
+def test_a_plain_line_whose_note_asks_how_they_know_them_is_other_peoples(srv, tmp_path, more):
+    for line in ("<p><b>References</b></p>", "<p>Emergency Contact</p>"):
+        said, got = filled(srv, tmp_path, line + "<p>Please give the name, relationship and phone of one person.</p>"
+                           + boxes(*THEIRS) + more)
+        assert said == ["Resume*"] * bool(more), got
+
+
+@pytest.mark.parametrize("asks", ["Are you able to share a second one?", "Have you ever reported to this person?",
+                                  "I agree that you may contact them"])
+@pytest.mark.parametrize("name", ["Reference 1", "Emergency Contact"])
+def test_a_question_inside_their_part_never_ends_it_where_tags_stand_close(srv, tmp_path, name, asks):
+    """A form drawn with no space between its tags (React's): 0.4.89 saw no new start in "PhoneAre you able"."""
+    page = f"<h3>{name}</h3>" + "".join(
+        f"<div><label for='b{i}'>{label}</label><input id='b{i}'></div>"
+        for i, label in enumerate(("Name", "Phone", asks, "Email Address", "City", "Zip Code")))
+    said, got = filled(srv, tmp_path, page)
+    assert said == [], got
 
 
 def test_a_name_cut_at_the_sites_own_quote_is_read_whole_from_its_rows_label(srv, tmp_path):

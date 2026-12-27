@@ -257,10 +257,11 @@ FILLER = ("a an the of or and to in for by at is are who whom with this that you
           "third primary secondary alternate additional current present former previous prior past most recent immediate "
           "direct professional personal work working employment business character academic job legal domestic minor under "
           "18 notify call relationship employed employee employees here us we will can should after offer least last hiring "
-          "staffing members if any only required optional applicant applicants candidate form data new hire")
-# (a job's own number, which is nobody's: "Reference: 12345", "Job Reference (JR-20431)")
-NUMBERED = (r"\b(?:(?:job|vacancy|position|posting|requisition|req) reference\b|"
-            r"reference\b\W*(?:no\W+|number\W+|id\W+|code\W+)?(?:[a-z]{0,5}[-_#/]?\d{3,}|[a-z]{1,5}[-_/]\d))")
+          "staffing members if any only required optional applicant applicants candidate form data new hire other")
+# (a job's own number, which is nobody's, alone on its line: "Reference: 12345", "Job Reference (JR-20431)". Never
+# another reference's: "Reference 001", "Job Reference 1")
+NUMBERED = (r"^\W*(?:(?:job|vacancy|position|posting|requisition|req) )?reference\b\W*(?:(?:no|number|id|code)\b\W*)?"
+            r"(?:[a-z]{1,5}[-_/]?\d{2}[\w/-]*|\d{4,})\W*$")
 WHOSE_JS = r"""
   {
   const words = (t) => ` ${t.toLowerCase().replace(/['\u2019]s?\b/g, ' ').replace(/[^a-z\d]+/g, ' ').trim()} `;
@@ -269,7 +270,7 @@ WHOSE_JS = r"""
   // a part's name: past its number ("Step 4: References"), and before its note
   const nameOf = (t) => t.replace(/^\W*(?:(?:step|section|part|page)\s+\w+(?: of \d+)?|(?:employment |job )?application|\d+)\s*[.:)\u2013\u2014-]\s*/i, '')
     .split(/\s+-|-\s+|\s*[([:;.,\u2013\u2014]/)[0].trim();
-  const NUMBERED = /(?:/*NUMBERED*/)/i;
+  const NUMBERED = /(?:/*NUMBERED*/)|^\W*job reference\b/i;
   const about = (t, whom) => {
     if (NUMBERED.test(t)) return false;
     const name = words(nameOf(t)), rest = whom ? name.replace(new RegExp(whom, 'g'), ' ') : name;
@@ -278,7 +279,8 @@ WHOSE_JS = r"""
   const LISTS_THEM = /^(?:please )?(?:list|provide|give|enter|name)\b.{0,60}\breferences?\b/i;
   const KNOWS_THEM = /\brelationship\b|\byears? known\b|\bhow (?:long|do you know)\b/i;
   const THEIR_OWN = /\b(?:your (?:own|details|information|name)|applicant|candidate|signature|certif|acknowledge?ment|agreement|attestation|disclosure|voluntary|equal|education|employment|experience|questions?|questionnaire|resume)/i;
-  const THEIRS_AGAIN = /\bsignature\b|\bi (?:hereby |also )?(?:certify|attest|agree|acknowledge|declare)\b|\b(?:is|are) true\b|\bavailable (?:up)?on request\b|\bhave you ever\b|\bare you (?:legally|authori[sz]ed|at least|willing|able|an? |18|currently)/i;
+  const THEIRS_AGAIN = /\bsignature\b|\bi (?:hereby |also )?(?:certify|attest|agree|acknowledge|declare)\b|\bhave you ever\b|\bare you (?:legally|authori[sz]ed|at least|willing|able|an? |18|currently)/i;
+  const SAID_AGAIN = new RegExp(THEIRS_AGAIN.source + '|\\b(?:is|are) true\\b|\\bavailable (?:up)?on request\\b', 'i');
   const OWN_PART = /^\W*(?:applicant|candidate|terms|disclaimer|authori[sz]ation|declaration|certification|signature|(?:(?:your|my|the) )?(?:(?:applicant|candidate)(?:['\u2019]?s)?|personal|your|my) (?:(?:own|personal|contact|home|mailing|current) )*(?:information|info|details|data|address|statement|signature|certification))\W*$/i;
   const A_NOTE = /[.!]\W*$|^\W*(?:please|required|optional|all|note)\b/i;
   const JUST_A_NUMBER = /^\W*(?:(?:contact|person|name) )?#?\d*\W*$/i;
@@ -290,15 +292,50 @@ WHOSE_JS = r"""
       : /\bname\b|^\W*(?:first|last|middle|surname)\W*$/i.test(l) ? 'name'
       : /\baddress\b|\bstreet\b|^\W*(?:city|state|zip|postal|county|country|province)\b/i.test(l) ? 'address' : '';
   };
-  // the words between two elements, each text apart ("<b>Terms</b>I certify")
-  const between = (a, b) => {
+  // the words between two elements, each text apart ("<b>Terms</b>I certify"), or as they stand (`apart` '')
+  const between = (a, b, apart = ' ') => {
     const r = document.createRange(), said = []; a.contains(b) ? r.setStart(a, 0) : r.setStartAfter(a); r.setEndBefore(b);
     for (const w = document.createTreeWalker(r.commonAncestorContainer, NodeFilter.SHOW_TEXT); w.nextNode();) if (r.intersectsNode(w.currentNode)) said.push(w.currentNode.data);
-    return clean(said.join(' '));
+    return clean(said.join(apart));
+  };
+  // 0.4.89's reading of references, emergency contacts and next of kin, kept as a floor under whoseBoxes: a box it gave
+  // to one of them is never filled as the applicant's by what the rest makes of the page. A heading's boxes, or those
+  // of a plain line over words that ask how they know the applicant, are theirs up to a heading as high, or one of the
+  // applicant's own part (`own`: the lines that name the applicant outright, "Your Information", end it as well)
+  const OF_OTHERS = new RegExp('^(?:(?:professional|personal|work|employment|business|character|your|my|list|of|please|provide|'
+    + 'enter|add|at|least|one|two|three|first|second|third|the|other|contact|\\d+) )*(?:references?|emergency contacts?(?: person)?|'
+    + 'next of kin|person to notify)(?: (?:information|details|contacts?|list|section|one|two|three|#? ?\\d+))*\\s*(?:[(:\u2013\u2014-].*)?$', 'i');
+  const follows = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+  const peoplesParts = (own) => {
+    const HEADS = 'h1, h2, h3, h4, h5, h6, [role="heading"]', its = (t) => OF_OTHERS.test(t) && !NUMBERED.test(t);
+    const step = (el) => el.closest('nav, a, button, [role="tablist"], [role="navigation"]')
+      || el.closest('li') && !el.closest('li').querySelector('input, select, textarea');
+    const all = [...document.querySelectorAll(HEADS)].filter(visible)
+      .map((el) => ({ el, t: txt(el), level: +(/^H([1-6])$/.exec(el.tagName) || [])[1] || +el.getAttribute('aria-level') || 7 }));
+    const of = all.filter((h) => h.t.length <= 120 && its(h.t) && !step(h.el));
+    const controls = [...document.querySelectorAll('input:not([type="hidden"]), select, textarea')];
+    for (const el of document.querySelectorAll('p, div, span, strong, b, label, td, th')) {
+      const t = el.childElementCount > 1 || el.textContent.length > 400 ? '' : clean(el.textContent);
+      if (!t || t.length > 160 || !its(t) && !LISTS_THEM.test(t) || el.htmlFor || !visible(el) || step(el)
+          || el.closest(HEADS) || of.some((h) => h.el.contains(el))) continue;
+      const next = controls.filter((x) => follows(el, x)).slice(0, 8).pop(), r = document.createRange();
+      if (!next) continue;
+      r.setStartAfter(el); r.setEndBefore(next);
+      if (KNOWS_THEM.test(clean(r.toString()))) of.push({ el, t, level: 8 });
+    }
+    return of.map((h) => ({ ...h, asked: [], ends: [own.find((x) => follows(h.el, x.el)), all.find((x) => follows(h.el, x.el) && !h.el.contains(x.el)
+      && !OF_OTHERS.test(x.t) && !JUST_A_NUMBER.test(x.t) && (x.level <= h.level || THEIR_OWN.test(x.t)))].filter(Boolean) }));
+  };
+  const partOver = (parts, el, label, section) => {
+    const head = parts.filter((h) => follows(h.el, el) && !h.ends.some((x) => follows(x.el, el))).pop();
+    if (!head || /\b(?:your|applicant|candidate)\b/i.test(label) || /\b(?:reference|emergency contact|next of kin)/i.test(section)
+        || THEIRS_AGAIN.test(label) || THEIRS_AGAIN.test(between(head.el, el, ''))) return '';  // (as 0.4.89 read them)
+    const said = head.t.length > 80 ? 'References' : head.t, had = head.asked.filter((l) => l === label.toLowerCase()).length;
+    head.asked.push(label.toLowerCase());
+    return had ? `${said.replace(/[\s:]+$/, '')} ${had + 1}` : said;
   };
   const whoseBoxes = () => {
     if (!new RegExp(PEOPLE.source.slice(1, -5).replace(/ /g, '\\W'), 'i').test(document.body.innerHTML)) return;
-    const follows = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     const boxes = fields.filter((f) => fieldEls.get(f)).map((f) => ({ f, el: fieldEls.get(f), label: clean(f.label || ''), detail: detailOf(clean(f.label || '')), form: fieldEls.get(f).closest('form') }))
       .sort((a, b) => (follows(a.el, b.el) ? -1 : 1));
     // (a choice's own words, wherever its tick, its box or its list stands: "Friend", "Domestic Partner")
@@ -339,6 +376,7 @@ WHOSE_JS = r"""
     }
     const title = words(document.title || ''), asked = new Map(), own = new Set(), times = {};  // (what the applicant was asked, by form; and their boxes' labels)
     const has = (b, detail) => (asked.get(b.form) || '').includes(detail);
+    const parts = peoplesParts(lines.filter((l) => !l.label && OWN_PART.test(l.t) && /\b(?:your|my|applicant|candidate)/i.test(l.t)));
     let part = null, named = null, k = 0;
     const starts = (l, i) => {
       const sure = about(l.t, SURE), next = boxes.slice(i, i + 8), own = has(boxes[i], 'name') || has(boxes[i], 'job') && /supervisor|manager|employer/i.test(l.t);
@@ -364,11 +402,13 @@ WHOSE_JS = r"""
         }
         if (l.rank < 8 || OWN_PART.test(l.t)) named = null;
       }
-      if (part && THEIRS_AGAIN.test(between(part.el, b.el))) part = null;
-      const { f, label, detail } = b, its = /\b(?:your|applicant|candidate)\b/i.test(label) || THEIRS_AGAIN.test(label);
+      if (part && SAID_AGAIN.test(between(part.el, b.el))) part = null;
+      const { f, label, detail } = b, its = /\b(?:your|applicant|candidate)\b/i.test(label) || SAID_AGAIN.test(label);
       if (f.row || f.other_row || ['radio_group', 'checkbox_group', 'checkbox', 'radio', 'file'].includes(f.kind)) return;
+      const over89 = partOver(parts, b.el, label, f.section || '');
       const theirs = !its && part && (part.sure ? part.rank < 8 || detail || KNOWS_THEM.test(label) : detail && (detail === 'name' || has(b, detail) || part.had.has('name')));
       if (!theirs && part && !part.sure && detail) part = null;  // (their own address, asked for the first time)
+      if (!theirs && over89) { if (over89 !== label) f.section = over89; return; }
       if (theirs) part.had.add(detail === 'email' ? 'phone' : detail);
       if (!its && !part && about(label, PEOPLE)) { if (detail === 'name' || !detail) named = { t: nameOf(label) }; return; }
       const next = !its && !part && named && detail && about(label) && has(b, detail) && (detail !== 'name' || /\b(?:last|middle)\b/i.test(label));

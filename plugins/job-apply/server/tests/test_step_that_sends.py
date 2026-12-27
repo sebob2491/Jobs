@@ -471,6 +471,38 @@ def walks() -> dict[str, tuple]:
                                         "</button></form>"), "account_theirs > account_theirs", "")]:
         add(f"thanks, then {name}", {"/apply/9001": FULL, "/after": page(more + go_to("Continue", to)), to: there}, old,
             new)
+    # (thanks the desk doesn't read as gone in, other jobs' Applies left alone, and its form again, drawn otherwise)
+    asked_again = [FULL, step(f"Apply: {TITLE}", "/sent", "First Name", "Last Name", "Phone",
+                              button="Submit application")]
+    wet = {"/apply/2": step("Apply: Process Tech", "/others", "First Name", "Do you own a unicorn"),
+           "/apply/9001": asked_again}
+    for words in ("<h1>Thank you!</h1><p>A recruiter will review your application.</p>",
+                  "<h1>Thank you for your interest in Acme Fab</h1><p>We'll be in touch.</p>"):
+        said = " ".join(re.sub("<[^>]+>", " ", words).split())
+        add(f"similar jobs, then its form drawn otherwise: {said}", {
+            "/after": page(words + SIMILAR + go_to("Continue", "/home")), **wet}, "questions > questions",
+            "check_submit > ready")
+    add("similar jobs, then its form drawn otherwise, by its posting's own Apply", {"/after": page(
+        f"<main><h1>{TITLE}</h1><p>A recruiter will review your application.</p></main><section>{SIMILAR}</section>"
+        f"<div>{link('Apply now', '/apply/9001')}</div>"), **wet}, "questions > questions", "check_submit > ready")
+    add("similar jobs on its posting, then its email step once more", {
+        "/apply/9001": [step(f"Apply: {TITLE}", "/after", "Email"), step(f"Apply: {TITLE}", "/next", "Email")],
+        "/after": page(f"<main><h1>{TITLE}</h1><p>Keep the line running.</p>{link('Apply now', '/apply/9001')}</main>"
+                       f"<section>{SIMILAR}</section>"), "/next": step("Your details", "/review", *PERSON)},
+        "no_way_in > submitted")
+    add("similar jobs on its posting, between an email step and its form", {
+        "/apply/9001": [step(f"Apply: {TITLE}", "/after", "Email"), step(
+            f"Apply: {TITLE}", "/review", "Email", "First Name", "Last Name", "Phone")],
+        "/after": page(f"<main><h1>{TITLE}</h1><p>Keep the line running.</p>{link('Apply now', '/apply/9001')}</main>"
+                       f"<section>{SIMILAR}</section>")}, sent)
+    # (other jobs at the foot of every step: the last step asks the first's boxes again, and is no way back)
+    def footed(to: str, *labels: str, button: str = "Next") -> str:
+        top, foot = link("Apply now", "/apply/9001"), "<section><h2>Similar jobs</h2><h3><a href='/jobs/2'>Process Tech"
+        return step(TITLE, to, *labels, button=button).replace("<h1>", f"<header>{top}</header><h1>").replace(
+            "</form>", f"</form>{foot}</a></h3></section>")
+    add("similar jobs at the foot of each step, the last with the name again", {
+        "/apply/9001": footed("/two", "First Name", "Last Name"), "/two": footed("/three", "Phone"),
+        "/three": footed("/sent", "First Name", "Last Name", "Phone", button="Submit application")}, sent)
     add("thanks, then another job's under the same long number", {
         "/c/10442/apply/12": FULL, "/after": page(more + go_to("Continue", "/c/10442/apply/15")),
         "/c/10442/apply/15": others("Your details")}, theirs, start="/c/10442/apply/12")
