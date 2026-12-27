@@ -63,7 +63,7 @@ class Hands:
     def _heard(self, event: Any) -> None:
         with contextlib.suppress(Exception):
             said = json.loads(event["payload"])
-            trial = getattr(self.tab, "_ja_trial", {})  # (the desk trying its press, whose events reach no page's script)
+            trial = getattr(self.tab, "_ja_trial", {})  # (the desk trying its press: no page hears it)
             if trial.get(said["kind"]) == str(said.get("id") or ""):
                 del trial[said["kind"]]
                 return
