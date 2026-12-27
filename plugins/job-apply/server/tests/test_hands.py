@@ -11,9 +11,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 from conftest import run
-from test_autopilot import STEP, THANKED, _form, needs_browser, sending, state, step_two, until
+from test_autopilot import (STEP, THANKED, _form, needs_browser, next_start, sending, state, step_two, until)
 
-from job_apply import browser_hands
+from job_apply import browser_hands, pipeline
 from job_apply.browser_tabs import own_click
 
 BOXES = ('<label for="fn">First Name *</label><input id="fn" name="fn" required><label for="ln">Last Name *</label>'
@@ -515,3 +515,76 @@ def test_a_press_of_the_desks_that_was_never_heard_leaves_the_persons_next():
     assert hands.pressed("", "Submit Application")
     hands._heard({"payload": json.dumps({"kind": "click", "id": "a7", "words": "Continue"})})
     assert not hands.pressed("a7", "Continue")
+
+
+@needs_browser
+@pytest.mark.real_waits
+@pytest.mark.parametrize("button", ["Continue", "Submit Application"])
+@pytest.mark.parametrize("ends", ["the desk killed", "the browser closed"])
+@pytest.mark.parametrize("who", ["autopilot", "person"])
+def test_their_press_is_kept_the_moment_its_heard(srv, job_apply_home, monkeypatch, who, ends, button):
+    """The person presses the button that sends it, and the desk ends, or its browser is closed, before it has read the
+    page after it: nothing fills that application again by itself, and its card asks whether it went in."""
+    monkeypatch.setattr(pipeline, "AGAIN_AFTER", 1)
+    site = Site({"/apply/1": page().replace("Submit Application", button), "POST /sent": THANKED}, {"/sent": 3})
+    one = srv.add_job(url=f"{site.at}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a, begun = sending(srv, job_apply_home).applier, []
+
+    async def go():
+        await srv.browser.page()
+        a.start()
+        try:
+            r = a.enqueue(one, submit=True, by=who)
+            tab = await as_its_filled(srv)
+            begun.append(json.loads(pipeline.queue_path().read_text(encoding="utf-8"))["jobs"][0])
+            await tab.click("#s", no_wait_after=True)
+            await until(lambda: site.sent(), about=state(r))
+            await asyncio.sleep(0.2)
+            kept = pipeline.queue_path().read_text(encoding="utf-8")
+            if ends == "the desk killed":
+                a.keep_queue = False
+                return kept
+            await srv.browser._ctx.close()
+            await until(lambda: r.status not in ("queued", "running") and r.job_id not in a._slots, timeout=60,
+                        about=state(r))
+            assert not r.again_at and not a.tasks and (r.status, r.need) == ("needs_you", "check_submit"), r.reason
+            assert f"You pressed \u201c{button}\u201d yourself" in r.reason, r.reason
+            return pipeline.queue_path().read_text(encoding="utf-8")
+        finally:
+            await a.stop()
+
+    try:
+        kept = run(go())
+    finally:
+        site.server.shutdown()
+    pipeline.queue_path().write_text(kept, encoding="utf-8")
+    after = next_start(srv)
+    assert not after.tasks and (after.runs[one].need, after.runs[one].reason) == ("check_submit",
+                                                                                   pipeline.RESTART_MAYBE)
+    assert len(site.sent()) == 1
+    assert begun[0]["state"] == "under_way" and "submit" not in begun[0]  # (before any press of theirs, too)
+
+
+@needs_browser
+@pytest.mark.real_waits
+def test_their_press_of_a_step_says_nothing_once_the_next_one_shows(srv, job_apply_home):
+    """The person presses the first step's Continue themselves: once the desk is at the second, a restart may fill the
+    application again, as nothing of it went in."""
+    first = page().replace("Submit Application", "Continue").replace("/sent", "/posted")
+    second = page('<label for="em">Email *</label><input id="em" name="em" type="email" required>').replace(
+        "Apply: Field Service Engineer", "How to reach you")
+    site, seen = Site({"/apply/1": first, "POST /posted": second, "POST /sent": THANKED}, {}), []
+
+    async def person(srv, a):
+        r = next(iter(a.runs.values()))
+        tab = await as_its_filled(srv)
+        await tab.click("#s", no_wait_after=True)
+        await until(lambda: a._their_send(r), about=state(r))
+        seen.append(a._their_send(r))
+        await the_tab(srv, "() => !!em.value")
+        seen.append(a._their_send(r))
+        seen.append("may_have_gone" in json.dumps(a._saved_queue()))
+
+    r = goes(srv, job_apply_home, site, "autopilot", person)
+    assert seen == ["Continue", "", False], (seen, r.log)
+    assert r.status in ("ready", "submitted") and site.posts[0][0] == "/posted", (r.reason, r.log)

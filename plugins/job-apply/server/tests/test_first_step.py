@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from test_autopilot import STEP, THANKED, _form, a_desk_on, needs_browser, one_pass, step_two
+from test_autopilot import STEP, THANKED, _form, a_desk_on, needs_browser, next_start, one_pass, sending, step_two
 
 from job_apply import pipeline
 
@@ -32,9 +32,12 @@ def test_a_step_that_may_send_waits_for_the_first_check(srv, job_apply_home, mon
     one, a = begin(srv, job_apply_home, monkeypatch, checked)
     desk = a.taken_sends.__self__.desk
     posts: list[str] = []
-    r = one_pass(srv, a, the_pages(), posts, lambda: a.enqueue(one, by=who))
-    assert posts == ([f"{STEP}/posted"] if pressed else []), (r.reason, r.log)
-    assert r.status == "ready" and (SAID in r.reason) is not pressed, r.reason
+    a.auto_submit = checked
+    desk._save_settings()
+    r = one_pass(srv, a, the_pages(), posts, lambda: a.enqueue(one, submit=checked, by=who))
+    assert posts[:1] == ([f"{STEP}/posted"] if pressed else []), (r.reason, r.log)
+    assert (r.status == "submitted") is checked is (len(posts) == 2), (r.reason, r.log)
+    assert checked or r.status == "ready" and (SAID in r.reason) is not pressed, r.reason
     if not pressed:
         assert "until you have checked a first application" in r.reason
         assert not r.maybe_sent and not r.pressed_before
@@ -114,3 +117,99 @@ def test_a_step_in_a_job_systems_frame_is_that_systems():
             "frame_urls": {"f2-": "https://recruiting.ultipro.com/ACM1/JobBoard/x/Apply"}}
     assert pipeline._another_follows(data, {"id": "f2-a1", "text": "Next"}, "", None)
     assert not pipeline._another_follows(data, {"id": "a1", "text": "Next"}, "", None)
+
+
+def _three_unconfirmed(srv, a, r):
+    _sent_today(srv, a, "unconfirmed")
+
+
+def _day_full(srv, a, r):
+    a.taken_sends.__self__.change({"daily_cap": 3})
+    _sent_today(srv, a, "confirmed")
+
+
+def _employer_week(srv, a, r):
+    _sent_today(srv, a, "confirmed", "Acme Fab")
+
+
+def _sent_today(srv, a, state: str, company: str = "") -> None:
+    t = srv.tracker()
+    for n in range(3 if not company else a.per_employer_week):
+        job = t.upsert({"url": f"https://careers.example.com/{n}", "title": f"Technician {n}",
+                        "company": company or f"Fab {n}"})[0]["id"]
+        assert t.may_press(job, "autopilot", 25, 9, a.clock()) == ""
+        t.pressed(job, state)
+
+
+def _turned_off(srv, a, r):
+    a.auto_submit = False
+    a.taken_sends.__self__.desk._save_settings()
+
+
+# (what happens as its first page is filled, and what its card then says)
+STOPS = {"turned off": (_turned_off, "Submit for me is off, so it waits for your Submit."),
+         "paused": (lambda srv, a, r: a.pause_queue(), "You paused the queue, so it waits for your Submit."),
+         "3 sends with no confirmation": (_three_unconfirmed, "the desk has stopped sending"),
+         "the day's limit": (_day_full, "Today's limit of 3 is reached"),
+         "the employer's limit": (_employer_week, "went to this employer in the last 7 days"),
+         "tried once more by itself": (lambda srv, a, r: setattr(r, "retry_held", True), "")}
+
+
+@needs_browser
+@pytest.mark.parametrize("stop", [*STOPS, "off from the start", "nothing"])
+def test_a_step_that_may_send_waits_wherever_a_send_by_itself_would(srv, job_apply_home, monkeypatch, stop):
+    """A first one is checked, and the last step's Continue sends the application. Where autopilot's job would wait at a
+    Submit, it waits there too, its card saying why; the person's Submit then sends it."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a, posts, submit = sending(srv, job_apply_home).applier, [], stop != "off from the start"
+    if not submit:
+        _turned_off(srv, a, None)
+    happens, says = STOPS.get(stop, (None, STOPS["turned off"][1]))
+    fills = a._autofill
+
+    async def autofill(run, *args, **kwargs):
+        done = await fills(run, *args, **kwargs)
+        if happens is not None:
+            happens(srv, a, run)
+        return done
+
+    monkeypatch.setattr(a, "_autofill", autofill)
+    pages = the_pages(second=THANKED)
+    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, submit=submit, by="autopilot"))
+    if stop == "nothing":
+        assert posts == [f"{STEP}/posted"] and r.code == "check_submit", (r.reason, r.log)
+        return
+    assert posts == [] and r.status == "ready" and SAID in r.reason, (r.reason, r.log)
+    assert says in r.reason, r.reason
+    assert "until you have checked a first application" not in r.reason and "review page" not in r.reason, r.reason
+    r = one_pass(srv, a, pages, posts, lambda: a.submit_now(one))
+    assert posts == [f"{STEP}/posted"] and r.status == "submitted", (r.reason, r.log)
+
+
+@needs_browser
+def test_a_job_filled_again_after_a_restart_waits_at_a_step_that_may_send(srv, job_apply_home, monkeypatch):
+    """Its card says it waits for their Submit: so it does, whatever its last button reads."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+    r = a.enqueue(one, submit=True, by="autopilot")
+    a.tasks.clear()
+    r.status, r.started = "running", True
+    a._save_queue()
+    after, posts = next_start(srv), []
+    r = after.runs[one]
+    assert r.status == "queued" and "waits for your Submit" in r.reason
+    r = one_pass(srv, after, the_pages(second=THANKED), posts, lambda: r)
+    assert posts == [] and r.status == "ready" and SAID in r.reason, (r.reason, r.log)
+
+
+def test_the_one_more_try_brings_no_submit_of_theirs_with_it(srv, job_apply_home):
+    """Their Submit of a step was for the application the closed browser took: filled again, it waits for them anew."""
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+    r = a.enqueue(one, submit=True, by="autopilot")
+    a.tasks.clear()
+    r.status, r.again_at, r.step_theirs = "failed", 1.0, True
+    a._again_due()
+    assert r.status == "queued" and not r.step_theirs and a._left_to_them(r)[0]

@@ -7,7 +7,7 @@ import contextlib
 import json
 import time
 from collections import deque
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -90,6 +90,8 @@ class Hands:
         self.done = False  # the desk has filled this page in, and has done nothing there since (desk_done)
         self.asked = 0.0  # when it was last asked whether they are at work there, before a press of the desk's own
         self.on: dict[str, Any] | None = None  # the application's page the desk filled last (pipeline)
+        self.over: set[Pressed] = set()  # their presses on a page before that one: a step of the application followed
+        self.told: Callable[[], object] = lambda: None  # called as a press of theirs on a button is heard
         self._sessions: list[Any] = []
         self._frames: list[Any] = []
 
@@ -98,6 +100,7 @@ class Hands:
         self.since = self.asked = time.monotonic()
         self.acts.clear()
         self.buttons.clear()
+        self.over.clear()
         self.wrote.clear()
 
     def desk_presses(self) -> bool:
@@ -155,6 +158,14 @@ class Hands:
                 doc, marks = said.get("page") or ("", [])
                 self.buttons.append(Pressed(str(said["id"]), str(said["words"]), self.acts[-1], str(doc),
                                             tuple(str(m) for m in marks)))
+                self.told()
+
+    async def next_page(self) -> None:
+        """The desk begins to fill the page shown: a press of theirs on a page before it led to a step."""
+        if self.buttons:
+            await self.look()
+            if self.here:
+                self.over |= {p for p in self.buttons if not any(p.on(page) for page in self.here)}
 
     def busy(self, seconds: float, button: str = "", words: str = "") -> bool:
         """Did they type or press anything there, or press that button, in the last `seconds`?"""

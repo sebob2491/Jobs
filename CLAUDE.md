@@ -426,7 +426,9 @@ this file says otherwise, it wins.
   them on: `Desk._read_settings`). A job the person turned down or applied to since, wherever they said it (Claude's
   `update_job`, Not interested on another open desk), is asked of the tracker at its turn, at each page and at the press
   itself, and never sent by the desk, the person's own with "Submit for me" too (`Applier._says_no`).
-  Until the person has checked a first one, it presses no step's button that may itself send the application: where
+  Until the person has checked a first one, and after it wherever one of its jobs couldn't be sent by itself just then
+  ("Submit for me" off, the person's Pause, 3 unconfirmed sends, a limit reached, a job filled again after a restart or
+  a closed browser: `Applier._left_to_them`), it presses no step's button that may itself send the application: where
   the page doesn't say that another step follows (which step it is of how many, a progress bar, Phenom's own form, a
   button to the review page, or a job system whose last button is known to say it submits: `pipeline._another_follows`,
   `_SUBMITS_LAST`), the job waits, ready, for the person's Submit (`Applier._waits_first`), and such a page is never
@@ -435,8 +437,9 @@ this file says otherwise, it wins.
   so may the agree button of a notice that press opened: until a further step of the application shows
   (`Applier._step_shown`: never with a notice open over the page, nor at the same address with the same boxes),
   nothing but the person fills that job again, after a restart, a closed browser or a site's error (`Run.maybe_sent`,
-  `may_have_sent`), nor is that button pressed a second time in the same pass where the site took what the first press
-  sent (`Applier._still_at_it`; while the site hasn't answered, for the person's own job too). The limits are asked at
+  `may_have_sent`; the person's own press of a step's button or a Submit in the desk's window counts the same from the
+  moment it's heard, kept in the queue file then: `Applier._their_send`), nor is that button pressed a second time in
+  the same pass where the site took what the first press sent (`Applier._still_at_it`; while the site hasn't answered, for the person's own job too). The limits are asked at
   the press itself, as the person has them then. Left alone, it doesn't pile up: with two days' worth of its jobs
   waiting for the person it picks no more (`autopilot.PILE_DAYS`), and a restart fills at most 5 begun ones again by
   itself (`pipeline.FILL_AGAIN_MOST`; the others keep a card).

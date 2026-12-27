@@ -1282,6 +1282,11 @@ class Tracker:
         return ""
 
     @_locked
+    def held(self, job_id: int, cap: int, per_employer: int, now: float) -> str:
+        """The code of why autopilot may not press this job's Submit now, "" while it may: read alone, nothing kept."""
+        return self._held(job_id, self._send(job_id), cap, per_employer, now)
+
+    @_locked
     def pressed(self, job_id: int, state: str) -> None:
         """The press may_press allowed is over: "confirmed" or "unconfirmed" after it; "" when nothing was pressed, and
         the row goes back to what it was."""

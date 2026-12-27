@@ -2971,11 +2971,11 @@ def test_a_continue_that_sends_is_never_pressed_again_after_a_restart(srv, job_a
     neither desk nor restart fills it again. The restart after that one keeps the card."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
-    a = a_desk_on(srv, job_apply_home).applier
+    a = sending(srv, job_apply_home).applier
     pages = {f"{STEP}/apply/1": _form("Acme Fab", button="Continue"),
              ("POST", f"{STEP}/posted"): then if steps == 1 else step_two(), ("POST", f"{STEP}/sent"): then}
     posts: list[str] = []
-    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, by=who))
+    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, submit=True, by=who))
     sent = [f"{STEP}/posted", f"{STEP}/sent"][:steps]
     assert posts == sent
     if then is THANKED:  # (said for what it is, never a step button not found)
@@ -2998,7 +2998,7 @@ def test_a_desk_ended_during_the_press_keeps_that_it_may_have_sent(srv, job_appl
     has."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
-    a = a_desk_on(srv, job_apply_home).applier
+    a = sending(srv, job_apply_home).applier
     kept: list[str] = []
 
     class Posts(list):
@@ -3006,7 +3006,7 @@ def test_a_desk_ended_during_the_press_keeps_that_it_may_have_sent(srv, job_appl
             kept.append(pipeline.queue_path().read_text(encoding="utf-8"))
 
     one_pass(srv, a, {f"{STEP}/apply/1": _form("Acme Fab", button="Continue")}, Posts(),
-             lambda: a.enqueue(one, by="autopilot"))
+             lambda: a.enqueue(one, submit=True, by="autopilot"))
     pipeline.queue_path().write_text(kept[0], encoding="utf-8")
     after = next_start(srv)
     assert not after.tasks and after.runs[one].need == "check_submit"
@@ -3017,11 +3017,11 @@ def test_a_desk_ended_during_the_press_keeps_that_it_may_have_sent(srv, job_appl
 def test_a_job_on_a_further_step_is_still_filled_again_after_a_restart(srv, job_apply_home, monkeypatch, button):
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
-    a = a_desk_on(srv, job_apply_home).applier
+    a = sending(srv, job_apply_home).applier
     pages = {f"{STEP}/apply/1": _form("Acme Fab", button="Continue"),
              ("POST", f"{STEP}/posted"): step_two("Which moon would you repaint?", button=button)}
     posts: list[str] = []
-    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, by="autopilot"))
+    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, submit=True, by="autopilot"))
     assert (r.need, posts, r.maybe_sent) == ("questions", [f"{STEP}/posted"], ""), r.reason
     after = next_start(srv)
     assert list(after.tasks) == [("apply", one)] and after.runs[one].held_why == "restart"
@@ -3032,7 +3032,7 @@ def test_a_browser_closed_after_a_continue_that_sends_gets_no_second_try(srv, jo
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "AGAIN_AFTER", 0)
     one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
-    a = a_desk_on(srv, job_apply_home).applier
+    a = sending(srv, job_apply_home).applier
     posts: list[str] = []
 
     class Closing(list):
@@ -3041,7 +3041,7 @@ def test_a_browser_closed_after_a_continue_that_sends_gets_no_second_try(srv, jo
             asyncio.get_running_loop().create_task(srv.browser._ctx.close())
 
     r = one_pass(srv, a, {f"{STEP}/apply/1": _form("Acme Fab", button="Continue")}, Closing(),
-                 lambda: a.enqueue(one, by="autopilot"))
+                 lambda: a.enqueue(one, submit=True, by="autopilot"))
     assert posts == [f"{STEP}/posted"] and not r.again_at
     assert (r.status, r.need) == ("needs_you", "check_submit") and "\u201cContinue\u201d" in r.reason, r.reason
     a._again_due()
@@ -3058,7 +3058,7 @@ def test_the_one_more_try_never_sends_a_second_time(srv, job_apply_home, monkeyp
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "AGAIN_AFTER", 0)
     one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
-    a = a_desk_on(srv, job_apply_home).applier
+    a = sending(srv, job_apply_home).applier
     pages, posts = {f"{STEP}/apply/1": _form("Acme Fab", button="Continue"), ("POST", f"{STEP}/posted"): NO_WORDS}, []
     look, lost, cut = a._look, srv.browser.lost, []
 
@@ -3071,7 +3071,7 @@ def test_the_one_more_try_never_sends_a_second_time(srv, job_apply_home, monkeyp
     monkeypatch.setattr(a, "_look", cut_short)
     monkeypatch.setattr(srv.browser, "lost", lambda page: "browser" if cut == [True] and error == "closed"
                         else lost(page))
-    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, by="autopilot"))
+    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, submit=True, by="autopilot"))
     cut.append(False)  # (the browser is there again)
     a._again_due()
     if a.tasks:
@@ -3087,10 +3087,10 @@ def test_a_site_error_after_a_step_that_may_send_is_not_tried_again_for_a_taken_
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "_retry_after", lambda: 600.0)
     one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
-    a = a_desk_on(srv, job_apply_home).applier
+    a = sending(srv, job_apply_home).applier
     broken = "<html><head><title>502 Bad Gateway</title></head><body><h1>502 Bad Gateway</h1></body></html>"
     r = one_pass(srv, a, {f"{STEP}/apply/1": _form("Acme Fab", button="Continue"),
-                          ("POST", f"{STEP}/posted"): broken}, [], lambda: a.enqueue(one, by=who))
+                          ("POST", f"{STEP}/posted"): broken}, [], lambda: a.enqueue(one, submit=True, by=who))
     assert r.code == "site_error" and bool(r.retry_at) is (who == "person"), (r.reason, r.log)
 
 
@@ -3100,14 +3100,14 @@ def test_a_taken_jobs_tab_gone_after_such_a_press_isnt_opened_afresh_by_itself(s
     Carry on opens it."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
-    a = a_desk_on(srv, job_apply_home).applier
+    a = sending(srv, job_apply_home).applier
     pages, posts = {f"{STEP}/apply/1": _form("Acme Fab", button="Continue"), ("POST", f"{STEP}/posted"): NO_WORDS}, []
-    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, by="autopilot"))
+    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, submit=True, by="autopilot"))
 
     async def close():
         await r.page.close()
 
-    one_pass(srv, a, pages, posts, lambda: a.enqueue(one), after=close)
+    one_pass(srv, a, pages, posts, lambda: a.enqueue(one, submit=True), after=close)
     assert (r.need, posts) == ("check_submit", [f"{STEP}/posted"]), (r.reason, r.log)
     one_pass(srv, a, pages, posts, lambda: a.resume(one))
     assert posts == [f"{STEP}/posted"] * 2
@@ -3150,7 +3150,7 @@ def test_a_step_the_site_took_is_not_pressed_again_while_nothing_shows(srv, job_
     the site took an application each time."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
-    a = a_desk_on(srv, job_apply_home).applier
+    a = sending(srv, job_apply_home).applier
     posts: list[str] = []
     answers, more = list(more.get("answers", [])), {k: v for k, v in more.items() if k != "answers"}
 
@@ -3163,7 +3163,8 @@ def test_a_step_the_site_took_is_not_pressed_again_while_nothing_shows(srv, job_
     async def beside():
         await srv.browser._ctx.route(f"{STEP}/save", save)
 
-    r = one_pass(srv, a, {f"{STEP}/apply/1": saving(moves, **more)}, [], lambda: a.enqueue(one, by=who), beside)
+    r = one_pass(srv, a, {f"{STEP}/apply/1": saving(moves, **more)}, [],
+                 lambda: a.enqueue(one, submit=True, by=who), beside)
     assert (len(posts), r.need) == (posted, ends), (r.reason, r.log)
     if ends == "check_submit":
         assert "\u201cContinue\u201d" in r.reason and "may have gone in" in r.reason, r.reason
@@ -3262,7 +3263,7 @@ def test_a_notices_agree_that_sends_is_never_pressed_again_by_itself(srv, job_ap
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "AGAIN_AFTER", 0)
     one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
-    a = a_desk_on(srv, job_apply_home).applier
+    a = sending(srv, job_apply_home).applier
     sent: list[str] = []
 
     class Posts(list):
@@ -3272,7 +3273,7 @@ def test_a_notices_agree_that_sends_is_never_pressed_again_by_itself(srv, job_ap
                 asyncio.get_running_loop().create_task(srv.browser._ctx.close())
 
     pages = {f"{STEP}/apply/1": noticed(kind, then, tag=tag)}
-    r = one_pass(srv, a, pages, Posts(), lambda: a.enqueue(one, by="autopilot"))
+    r = one_pass(srv, a, pages, Posts(), lambda: a.enqueue(one, submit=True, by="autopilot"))
     assert sent == [f"{STEP}/posted"] and (cut == "browser" or "agreed to" in " ".join(r.log)), r.log
     if cut == "browser" or "Thank" in then:  # (said for what it is)
         assert r.need == "check_submit" and "\u201cI Agree\u201d" in r.reason, r.reason
@@ -3287,12 +3288,12 @@ def test_a_notice_over_a_further_step_leaves_the_job_to_be_filled_again(srv, job
     """A step that opens with a notice of its own is a further step all the same, once that is answered."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
-    a = a_desk_on(srv, job_apply_home).applier
+    a = sending(srv, job_apply_home).applier
     asks = '<label for="q">Which moon would you repaint? *</label><input id="q" name="q" required>'
     pages = {f"{STEP}/apply/1": _form("Acme Fab", button="Continue"),
              ("POST", f"{STEP}/posted"): noticed("privacy", "", form=asks, opens="at once")}
     posts: list[str] = []
-    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, by="autopilot"))
+    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, submit=True, by="autopilot"))
     assert (r.need, posts, r.maybe_sent) == ("questions", [f"{STEP}/posted"], ""), (r.reason, r.log)
     assert "agreed to" in " ".join(r.log), r.log
     after = next_start(srv)

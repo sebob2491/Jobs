@@ -45,7 +45,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeout
 from .systems import SYSTEMS
 from . import learned as learned_buttons
 from .search import TITLE_IDEAS, every_employer, hourly_title_matches, no_answer, unreached_at
-from .tracker import ONLY_A_STEP, city_key, pressed_by, title_key
+from .tracker import ONLY_A_STEP, city_key, held_says, pressed_by, title_key
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board, shared_system
 from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_label, documents_asked, documents_named,
                        entry_list_unloaded,
@@ -887,12 +887,14 @@ _FORWARD = re.compile(r"^(save (?:and|&) continue|continue|next|next step|review
                       r"go to next step)$", re.I)
 
 
-def _pressed_on(hands: Hands) -> str | None:
-    """The words of the button the person pressed last in the tab, None for none since the desk's own last press there.
+def _pressed_on(hands: Hands, over: Collection[Any] = ()) -> str | None:
+    """The words of the button the person pressed last in the tab, None for none since the desk's own last press there
+    (`over`: presses that say nothing more).
     While the desk fills a page its presses in it are heard too (a list it opens, a block it adds): of those, only a
     step's button or a Submit is theirs."""
-    return next((p.words for p in reversed(hands.buttons) if 0 < hands.filled < p.at or _forward({"text": p.words})
-                 or SUBMIT_RE.search(p.words) or FINALISH_RE.match(final_text(p.words))), None)
+    return next((p.words for p in reversed(hands.buttons) if p not in over and (
+        0 < hands.filled < p.at or _forward({"text": p.words})
+        or SUBMIT_RE.search(p.words) or FINALISH_RE.match(final_text(p.words)))), None)
 
 
 def _forward(a: dict[str, Any]) -> bool:
@@ -3731,6 +3733,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 self._no_again(run)
                 continue
             run.started, run.retry_held, run.held_why = True, True, "again"
+            run.step_theirs = False  # (their Submit of a step was for the one cut short)
 
     def _no_again(self, run: Run) -> None:
         """The one more try that won't come: its card no longer promises it, and says what to press."""
@@ -4328,12 +4331,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if run.submit_pressed or run.submit_unsent:  # (and one not sent before an earlier restart: said still)
                 entry["pressed"] = True
             # (autopilot's is filled again after a restart, so any sign it went in counts, a press the desk made or not)
-            if run.sending or run.pressed_before or run.by == "autopilot" and (
+            theirs = bool(self._their_send(run))  # (their own press in the desk's window, no answer to it seen yet)
+            if run.sending or run.pressed_before or theirs or run.by == "autopilot" and (
                     "check_submit" in (run.need, run.code) or run.seen_sent or run.looks_sent
                     # (a bot check's card stays the person's as it is, and holds its employer's other jobs still)
                     or run.may_have_sent and run.need != "bot_check"):
                 entry["may_have_gone"] = True
-                if not run.sending and (run.may_have_sent or run.thanked or run.led_off
+                if not run.sending and (run.may_have_sent or theirs or run.thanked or run.led_off
                                         or run.reason == RESTART_MAYBE):
                     entry["by_a_step"] = True  # (no Submit was: its card says so)
             if run.by == "autopilot":  # (what a restart may do with a taken job: flags alone)
@@ -5011,7 +5015,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if self._slots.get(run.job_id) is asyncio.current_task():
                 del self._slots[run.job_id]
             if not cancelled:  # (cut short: the queue stays as it was kept, this job under way in it)
-                if run.status == "failed" and kind != "submit" and run.may_have_sent:
+                if run.status == "failed" and kind != "submit" and (run.may_have_sent
+                                                                    or run.maybe_sent and run.maybe_yours):
                     self._said_maybe_sent(run)
                 if (broke or run.no_answer) and kind != "submit":
                     self._again_later(run)
@@ -5560,12 +5565,37 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._sent_nothing(run, before)
             raise _NotKept
 
+    def _left_to_them(self, run: Run) -> tuple[str, str]:
+        """Why what may send autopilot's job is the person's to press just now, as a send by itself is asked (_filled,
+        _submit, Tracker.may_press): for the job's log, and for its card where that doesn't say it already. ("", "")
+        while autopilot may send it."""
+        if not self.settings_read():  # (first: it takes up what another desk turned off)
+            return "can't read its settings just now", ""
+        if not self.first_checked():
+            return ("sends nothing before you have checked a first application",
+                    "Autopilot leaves such a button to you until you have checked a first application.")
+        if run.led_off:
+            return "leaves what may send this one a second time to you", ""
+        if (run.pressed_before or run.retry_held or run.carried_held or run.entries_short or run.draft_changed
+                or run.kept_unchecked or run.end_shown):
+            return "leaves the sending of this one to you", ""
+        if not self.auto_submit:
+            return "sends nothing while Submit for me is off", "Submit for me is off, so it waits for your Submit."
+        if not run.submit:
+            return "leaves the sending of this one to you", ""
+        if stopped := self._send_stopped():
+            return "may not send just now", stopped
+        try:
+            code = self.srv.tracker().held(run.job_id, self.daily_cap, self.per_employer_week, self.clock())
+        except sqlite3.Error:
+            code = "unread"
+        return ("may not send just now", held_says(code, self.daily_cap, self.per_employer_week)) if code else ("", "")
+
     async def _waits_first(self, run: Run, data: dict[str, Any], button: dict[str, Any]) -> bool:
-        """Autopilot's job, before the person has checked a first application it filled, or where the way on from a step
-        that may have sent it led off it (Run.led_off): may this step's button itself be what sends it (a site whose
-        last step's Continue does), as the page doesn't say that another step follows (_another_follows)? Then it's the
-        person's to press."""
-        if run.by != "autopilot" or run.step_theirs or self.first_checked() and not run.led_off:
+        """Autopilot's job, where it may not be sent by itself now (_left_to_them): may this step's button itself be
+        what sends it (a site whose last step's Continue does), as the page doesn't say that another step follows
+        (_another_follows)? Then it's the person's to press."""
+        if run.by != "autopilot" or run.step_theirs or not self._left_to_them(run)[0]:
             return False
         words, left = "", None
         with contextlib.suppress(Exception):  # (whole: which step it is may stand under a long form)
@@ -6153,13 +6183,21 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if hands is None or hands.tab is not run.page:
             await self._hear_no_more(run)
             hands = self._hears[run.job_id] = Hands(run.page)
+            hands.told = self._save_queue  # (kept as they press it: a restart meanwhile never fills it again)
             with contextlib.suppress(Exception):
                 await hands.listen()
         else:
             await hands.reach()
         if data is not None:
             hands.on, hands.done, hands.filled = data, False, 0.0
+            await hands.next_page()
         return hands
+
+    def _their_send(self, run: Run) -> str:
+        """The words of the button the person pressed in the desk's window that may have sent it, on the page the desk
+        is at or one no step of the application has followed yet; "" for none."""
+        hands = self._hears.get(run.job_id)
+        return "" if hands is None or (words := _pressed_on(hands, hands.over)) is None else words or "a button"
 
     def _put_all(self, run: Run) -> None:
         """The desk has put in this page what it puts there: what's typed from now on, in any box, is the person's."""
@@ -6194,6 +6232,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._log(run, "the page changed as I clicked one of its buttons, so I looked at it again")
             await self._drive(run)
         finally:
+            if run.status == "running" and not run.maybe_sent and (words := self._their_send(run)):
+                # (cut short right after their own press: it may have gone in, as after a step's press of the desk's)
+                with contextlib.suppress(_NotKept):
+                    self._may_send(run, self._hears[run.job_id].on or {}, words)
+                    run.maybe_yours = True
             await self._hear_no_more(run)
 
     def _maybe_done_elsewhere(self, run: Run) -> tuple[str, list[int]] | None:
@@ -6325,6 +6368,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                    "Press Carry on to apply anyway, or Skip.", code="posting_changed")
         run.pass_mono = time.monotonic()  # (a 429 from its site from here on, its page's opening too: a limit)
         run.started = True  # (its application begins: after a restart it's left on a card, never queued by itself)
+        self._save_queue()  # (kept so before its tab opens: a desk killed then never brings it back as one not begun)
         # (fresh only for a try after the site's error: a stand-in for _open, a test's, takes the job alone)
         if not await (self._open(run, fresh=True) if fresh else self._open(run)):
             return
@@ -7619,9 +7663,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 not run.maybe_from and _may_email(run, lap.data, lap.kind, lap.view, lap.finish)) \
                 and await self._waits_first(run, lap.data, lap.action):
             self._log(run, f"the page doesn't say whether another step follows its \u201c{lap.action['text'].strip()}"
-                      "\u201d, and autopilot " + ("sends nothing before you have checked a first application"
-                                                    if not self.first_checked() else
-                                                    "leaves what may send this one a second time to you"))
+                      f"\u201d, and autopilot {self._left_to_them(run)[0] or 'left it to you'}")
             srv.browser.may_send[run.page] = (lap.action["id"], lap.action["text"])
             await self._finish(run, *await self._look())
             return _Then.STOP
@@ -9349,7 +9391,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # (settings_read first: it takes up what another desk turned off before auto_submit is asked)
         unread = run.submit and not self.settings_read()
         sends = (not unread and run.submit and self.auto_submit and not self.hold_submits and not run.retry_held
-                 and not run.carried_held and (run.by != "autopilot" or self.taken_sends()))
+                 and not run.carried_held and (run.by != "autopilot" or self.taken_sends())
+                 and run.page not in srv.browser.may_send)  # (a step's button left to them: _waits_first)
         # (jobs or schools left off, and a saved draft whose answers the desk changed to the profile's: the person's to
         # check, and to send: issue #112, note 38's review; and an application the desk opened again by itself after
         # the site's error, which may have gone in meanwhile elsewhere: Run.retry_held)
@@ -9380,8 +9423,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                      if sends_it == "last" else
                      "Filled and waiting on a page whose \u201c" + said + "\u201d may send the application (the site "
                      "doesn't say whether another step follows)."
-                     + (" Autopilot leaves such a button to you until you have checked a first application."
-                        if run.page in self.srv.browser.may_send and not self.first_checked() else ""))
+                     + (f" {why}" if run.page in self.srv.browser.may_send and (why := self._left_to_them(run)[1])
+                        else ""))
         run.reason = f"{where} {READY_CHECKED}{sourced} Check it in the desk's browser window, then press Submit."
         if run.pressed_before:
             run.reason = (f"{where} {READY_CHECKED} Submit was pressed for this job "
