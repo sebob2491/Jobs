@@ -15,6 +15,11 @@ lc = importlib.util.module_from_spec(_spec)
 sys.modules["live_compare"] = lc  # dataclasses look their module up here
 _spec.loader.exec_module(lc)
 
+_spec = importlib.util.spec_from_file_location("nightly_summary", _PATH.with_name("nightly_summary.py"))
+nightly_summary = importlib.util.module_from_spec(_spec)
+sys.modules["nightly_summary"] = nightly_summary
+_spec.loader.exec_module(nightly_summary)
+
 Result, Change = lc.Result, lc.Change
 
 
@@ -742,6 +747,36 @@ def test_the_trend_body_with_five_checks_and_more_employers_sheds_runs_to_fit(si
     kept = lc.read_trend(body)
     assert len(body) <= lc.BODY_LIMIT and len(kept.runs) >= 1, (len(body), len(kept.runs))
     assert kept.runs == trend.runs[-len(kept.runs):] and kept.letters == trend.letters and kept.seconds == trend.seconds
+
+
+@pytest.mark.parametrize("spare", [7_000, 14_000, 22_000])
+def test_a_shortened_body_still_says_each_stops_code_and_that_a_search_failed(spare):
+    """The run of Dec 27, 2026: at 515 rows every detail was left out, with 22,000 characters to spare, and
+    `nightly_summary.py --handled` took 21 employers whose sites had only refused the check for steps back."""
+    failed = ("no postings found (the search failed: SearchError: HTTP 429 from https://acme.example.com/wday/cxs/acme/"
+              "jobs (it asks to be left 78 s before the next try))")
+    records = [pipeline_rec("Acme", "needs_you", "stuck", "Acme's site says \u201cTry again later.\u201d " * 4,
+                            title="Field Service Engineer With A Very Long Title Of Its Own"),
+               {"company": "Refused", "note": failed}]
+    records[0]["rounds"][-1]["code"], records[0]["ats"] = "try_later", "oracle"
+    accounts = {r["company"]: lc.pipeline_outcome(r) for r in records}
+    accounts |= {f"Employer {i}": Result("needs_you stuck", "Some Posting Title \u00b7 [step_not_saved@workday] "
+                                         + "said " * 30) for i in range(215)}
+    accounts["Reached"] = Result("ready", "Some Posting Title")
+    search = {f"Employer {i}": Result("works", "3 in AZ") for i in range(215)}
+    current = {"accounts": accounts, "search": search}
+    state = {check: {name: r.outcome for name, r in found.items()} for check, found in current.items()}
+    bare = lc.render_body(state, {check: {n: Result(o) for n, o in found.items()} for check, found in state.items()},
+                          checked_at="2026-12-27 10:35 UTC")
+    limit = len(bare) + spare
+    body = lc.render_body(state, current, checked_at="2026-12-27 10:35 UTC", limit=limit)
+    assert len(body) <= limit and "(The details are " in body and lc.read_state(body) == state
+    said = nightly_summary.details(body)["accounts"]
+    assert said["Acme"].startswith("[try_later@oracle]"), said["Acme"]  # (its posting's title is what is left out)
+    assert "search failed" in said["Refused"]
+    assert [nightly_summary.refused_only(state["accounts"][n], said[n]) != "" for n in ("Acme", "Refused", "Employer 1")
+            ] == [True, True, False]
+    assert said["Reached"] == "" and nightly_summary.details(body)["search"]["Employer 1"] == ""
 
 
 def test_the_issue_body_with_every_employers_review_page_form_fits_githubs_size():
