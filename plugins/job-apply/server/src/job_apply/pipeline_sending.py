@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import config, never_reached, pipeline
 from .browser import EVERY_WORD
+from .browser_tabs import sent_since
 from .never import _never_for_them
 from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
                            kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
@@ -46,6 +47,10 @@ _GOING_ON = re.compile(r"\bappl(?:y|ying|ied|ications?)\b|\b(?:continuing|procee
 LAST_LOOKS = 3  # times an application is looked over as it's about to go, where the page changes in between
 
 
+# how long back something the page sent and that has no answer yet holds a press of the desk's own, in seconds
+STILL_SENDING = 120
+
+
 @dataclass
 class OwnPress:
     """A Submit the desk is about to press by itself (Submit for me): the tab and the button it looked over, the page's
@@ -65,6 +70,11 @@ class OwnPress:
         if not self.may():
             self.held = "off"
             return "Not sent: sending by itself was turned off as it was about to go."
+        # (something the page sent and has no answer to may be the application, sent by the person's own press there:
+        # the page can look the same meanwhile. A draft being saved is waited for by the next look)
+        if sent_since(self.page, time.monotonic() - STILL_SENDING) == "waiting":
+            self.held = "changed"
+            return "Not sent: the page was still sending something as it was about to go."
         # (`words`: the page's, None where they couldn't be read; one that agreed to more when it was looked over was
         # never about to go)
         if words is None or applying_agrees(words, data.get("fields") or []) \

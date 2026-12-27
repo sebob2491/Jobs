@@ -3765,3 +3765,34 @@ def test_turning_autopilot_off_says_submit_for_me_is_still_on(auto):
         return off
 
     assert "within a few minutes" in on_the_page(auto, 1280, "settings/applying", steps)
+
+
+@needs_browser
+@pytest.mark.parametrize("who", ["autopilot", "person"])
+@pytest.mark.parametrize("when", ["before the look", "after it"])
+def test_the_persons_own_press_on_the_page_as_it_is_looked_over_goes_alone(srv, job_apply_home, monkeypatch, when, who):
+    """The person presses the page's Submit as the desk looks it over, and a slow site shows nothing for it yet."""
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+    page = saving('await send();document.body.innerHTML="<h1>Thank you for applying</h1>";').replace(
+        ">Continue<", ' id="s">Submit Application<', 1)
+    posts, real = [], a._last_looked_over
+
+    async def slow(route):
+        posts.append(route.request.url)
+        await asyncio.sleep(6)
+        with contextlib.suppress(Exception):
+            await route.fulfill(status=200, body="{}")
+
+    async def look(r, press):
+        if when == "before the look" and not posts:
+            await r.page.locator("#s").click()
+        out = await real(r, press)
+        if not posts:
+            await r.page.locator("#s").click()
+        return out
+
+    monkeypatch.setattr(a, "_last_looked_over", look)
+    r = one_pass(srv, a, {f"{STEP}/apply/1": page}, [], lambda: a.enqueue(one, submit=True, by=who),
+                 after=lambda: srv.browser._ctx.route(f"{STEP}/save", slow))
+    assert len(posts) == 1 and r.status == "ready", (posts, r.status, r.reason, r.log)

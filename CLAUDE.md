@@ -370,7 +370,8 @@ this file says otherwise, it wins.
   - a question the desk couldn't read, a resume the site kept from before, or a window still loading over the page;
   - a page of it the desk didn't see or couldn't read (a draft opened past its first pages, steps the site went past, one
     begun before the desk restarted), a dialog over it, or a way into an application still on it.
-  The desk presses only the button it looked over, in the tab it looked at. The person's own Submit on a card never
+  The desk presses only the button it looked over, in the tab it looked at, and not while something the page sent has no
+  answer yet (the person's own press there, say: `pipeline_sending.STILL_SENDING`). The person's own Submit on a card never
   presses a Submit in a window the site opened over the page for something the desk never agrees to (a waiver, a sign-up):
   the page's own is pressed where the window leaves it free, else the card says the window is theirs to answer first.
   With autopilot on, the desk also begins jobs by itself, under the rule below.
