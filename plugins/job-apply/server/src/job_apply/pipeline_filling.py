@@ -188,23 +188,41 @@ class FillingMixin:
         ends -= run.ends_looked  # (never taken out a second time: the person's, or the site's own again)
         run.ends_looked |= ends
         page = pipeline._answers_page(data)
-        if (not run.kept_looked and not run.draft and not run.draft_off
-                and pipeline.detect_ats(str(data.get("url") or "")) == "oracle_hcm"
-                and any(isinstance(f, dict) and f.get("kind") in _KEPT_KINDS for f in data.get("fields") or [])):
+        ats = pipeline.detect_ats(str(data.get("url") or ""))
+        # (a Workday job's or school's block that already holds answers: its dates are no list or choice)
+        blocks = [f for f in data.get("fields") or [] if isinstance(f, dict) and ats == "workday"
+                  and re.search(r"^(?:work experience|education) \d+$", norm(f.get("section")))]
+        jobs_page = ats == "workday" and bool(blocks or pipeline._EXPERIENCE_PAGE.search(
+            " ".join(data.get("headings") or [])))
+        if (not run.kept_looked and not run.draft and not run.draft_off and ats in ("oracle_hcm", "workday")
+                and (jobs_page or any(isinstance(f, dict) and f.get("kind") in _KEPT_KINDS
+                                      for f in data.get("fields") or []))):
             # an Oracle application, on the first of its pages with a list or choices: one that shows answers there
             # the desk didn't give (the site's, kept from the person's earlier applications once its emailed code
             # signed them in: NV Energy's, the accounts check's runs 176 and 177, "No" to being over 18 among them, and
             # the page taken as ready) has them checked against the profile as a saved draft's are. Where the person
             # had worked in its tab before (a Resume, a tab the queue went on with), they may be theirs: left as they
             # are, and never sent by Submit for me (the review of 0.3.244)
-            run.kept_looked = True
+            # (Workday reopens a draft it kept with no "Continue Application" button: looked for on each page until
+            # one with the person's jobs or schools has been, as it shows its own lists empty before them)
+            run.kept_looked = ats == "oracle_hcm" or jobs_page
             shown = [f for f in data.get("fields") or [] if isinstance(f, dict) and f.get("kind") in _KEPT_KINDS
                      and str(f.get("id")) not in (own or set()) and not is_empty_value(f.get("value"))
                      and not unset_choice(f) and not site_default(f)
                      and not _PRESET_FOR_ANYONE.search(norm(clean_label(f.get("label") or "")))]
+            shown += [f for f in blocks if f.get("kind") not in ("checkbox", "file")
+                      and str(f.get("id")) not in (own or set()) and not is_empty_value(f.get("value"))
+                      and not unset_choice(f)]
+            if ats == "workday":  # (never what the desk itself put in on an earlier look at this page)
+                places = pipeline._places_of(run, data)
+                shown = [f for f in shown if places.get(str(f.get("id"))) not in run.went_in.put_in]
             if shown and (run.hands_on or run.in_their_hands):
-                run.kept_unchecked = True
-                self._log(run, f"{pipeline._site(run, data)} shows answers on this application that may be ones it "
+                run.kept_looked = True
+                # (on Workday a Resume pressed for a bot check is no sign the person typed there: each box that isn't
+                # the profile's, or has no source, is held by the look over the page all the same)
+                run.kept_unchecked = ats == "oracle_hcm"
+                if run.kept_unchecked:
+                    self._log(run, f"{pipeline._site(run, data)} shows answers on this application that may be ones it "
                           "kept from an earlier application of yours; I didn't check them against your profile, as "
                           "you'd worked in its tab, so check them before you press Submit")
             elif shown:  # (said once the check finds one that isn't the profile's: never of a new applicant's)
