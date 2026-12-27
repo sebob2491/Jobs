@@ -68,7 +68,9 @@ def test_the_persons_submit_on_its_card_presses_that_step_once(srv, job_apply_ho
 
 
 @needs_browser
-@pytest.mark.parametrize("says", ["<h2>Step 1 of 2</h2>", "<p>Section 1/2</p>"])
+@pytest.mark.parametrize("says", [
+    "<h2>Step 1 of 2</h2>", "<p>Section 1/2</p>",
+    '<ol><li><a href="#" aria-current="step">Contact</a></li><li>Questions</li><li>Review</li></ol>'])
 def test_a_step_its_page_says_another_follows_is_pressed_as_now(srv, job_apply_home, monkeypatch, says):
     one, a = begin(srv, job_apply_home, monkeypatch)
     posts: list[str] = []
@@ -87,24 +89,25 @@ def test_the_last_of_the_steps_a_page_counts_waits(srv, job_apply_home, monkeypa
     assert posts == [] and r.status == "ready" and SAID in r.reason, (r.reason, r.log)
 
 
-@pytest.mark.parametrize("url, button, words, bar, follows", [
-    ("https://acme.wd1.myworkdayjobs.com/en-US/x/job/1/apply", {"text": "Save and Continue"}, "", [], True),
-    ("https://acme.csod.com/ux/ats/careersite/1/requisition/2/application", {"text": "Next"}, "", [], True),
-    ("https://careers.acme-fab.example/apply", {"text": "Next"}, "", [], False),
-    ("https://careers.acme-fab.example/apply", {"text": "Next", "step_follows": True}, "", [], True),
-    ("https://careers.acme-fab.example/apply", {"text": "Review"}, "", [], True),
-    ("https://careers.acme-fab.example/apply", {"text": "Next"}, "Page 1 of 9 jobs", [], False),
-    ("https://careers.acme-fab.example/apply", {"text": "Next"}, "Section 3 of 3", [], False),
-    ("https://acme.wd1.myworkdayjobs.com/apply", {"text": "Next"}, "", [("A", "completed"), ("B", "current")], False),
-    ("https://careers.acme-fab.example/apply", {"text": "Next"}, "", [("A", "current"), ("B", "")], True),
+@pytest.mark.parametrize("url, button, words, left, follows", [
+    ("https://acme.wd1.myworkdayjobs.com/en-US/x/job/1/apply", {"text": "Save and Continue"}, "", None, True),
+    ("https://acme.csod.com/ux/ats/careersite/1/requisition/2/application", {"text": "Next"}, "", None, True),
+    ("https://careers.acme-fab.example/apply", {"text": "Next"}, "", None, False),
+    ("https://careers.acme-fab.example/apply", {"text": "Next", "step_follows": True}, "", None, True),
+    ("https://careers.acme-fab.example/apply", {"text": "Review"}, "", None, True),
+    ("https://careers.acme-fab.example/apply", {"text": "Next"}, "Page 1 of 9 jobs", None, False),
+    ("https://careers.acme-fab.example/apply", {"text": "Next"}, "Section 3 of 3", None, False),
+    ("https://acme.wd1.myworkdayjobs.com/apply", {"text": "Next"}, "", [], False),
+    ("https://careers.acme-fab.example/apply", {"text": "Next"}, "", ["Questions", "Review"], True),
+    ("https://careers.acme-fab.example/apply", {"text": "Next"}, "", ["3. Confirmation"], False),
 ])
-def test_what_says_that_another_step_follows(url, button, words, bar, follows):
+def test_what_says_that_another_step_follows(url, button, words, left, follows):
     data = {"url": url, "headings": [], "frame_urls": {"": url}}
-    assert pipeline._another_follows(data, {"id": "a1", **button}, words, bar) is follows
+    assert pipeline._another_follows(data, {"id": "a1", **button}, words, left) is follows
 
 
 def test_a_step_in_a_job_systems_frame_is_that_systems():
     data = {"url": "https://careers.acme-fab.example/apply", "headings": [],
             "frame_urls": {"f2-": "https://recruiting.ultipro.com/ACM1/JobBoard/x/Apply"}}
-    assert pipeline._another_follows(data, {"id": "f2-a1", "text": "Next"}, "", [])
-    assert not pipeline._another_follows(data, {"id": "a1", "text": "Next"}, "", [])
+    assert pipeline._another_follows(data, {"id": "f2-a1", "text": "Next"}, "", None)
+    assert not pipeline._another_follows(data, {"id": "a1", "text": "Next"}, "", None)

@@ -2497,6 +2497,22 @@ STEPS_BAR_JS = r"""
 }
 """
 
+# The steps still to come after the one a page's own list of steps marks as the current one (aria-current="step": Phenom's
+# older form), each by its words; null where it marks none, or marks several lists
+STEPS_LEFT_JS = r"""
+() => {
+  const said = (el) => ((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
+  const lists = new Map();
+  for (const cur of document.querySelectorAll('[aria-current="step"]')) {
+    const item = cur.closest('li, [role="tab"], [role="listitem"]');
+    if (!item || !item.parentElement || !item.getClientRects().length) continue;
+    const all = [...item.parentElement.children].filter((el) => el.tagName === item.tagName && said(el));
+    lists.set(item.parentElement, all.slice(all.indexOf(item) + 1).map(said));
+  }
+  return lists.size === 1 ? [...lists.values()][0] : null;
+}
+"""
+
 # What an attestation's gate reads of its page, failing closed (the fifth review of fix-accept-gates): `visible`, the
 # page's drawn words (innerText); `hidden`, every other word the person can see or open, one line for each text node
 # (those not drawn, in a closed <details>, a collapsed or content-visibility: hidden box; all of an open shadow root's;

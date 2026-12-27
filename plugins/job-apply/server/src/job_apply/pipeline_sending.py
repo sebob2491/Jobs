@@ -90,7 +90,8 @@ class OwnPress:
 
     def settled(self) -> bool:
         """Has the person's own press there had its answer: nothing it sent is out, nor was it a moment ago?"""
-        return self.hands is None or not (self.hands.sending() or self.hands.busy(HANDS_STILL))
+        return self.hands is None or not (self.hands.sending(self.button, self.words)
+                                          or self.hands.busy(HANDS_STILL, self.button, self.words))
 
     def sure(self, data: dict[str, Any], words: str | None) -> str:
         if not self.may():

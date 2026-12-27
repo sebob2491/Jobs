@@ -49,7 +49,7 @@ from .browser_uploads import AGAIN, NotShown, UploadsMixin
 from .formjs import (ACTED_JS, ALL_WORDS_JS, CARDS_TOUCHED_JS, STILL_THERE_JS,
                      CHALLENGE_JS, CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS,
                      GATE_READ_JS, LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, PRESS_ONLY_AS_JS, QUIET_JS,
-                     SITE_WORDS_JS, STEP_READ_JS, STEPS_BAR_JS, TOUCH_MARK_JS,
+                     SITE_WORDS_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS, TOUCH_MARK_JS,
                      TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
                      WORKDAY_PROMPT_JS, Unopened)
 from .review_check import _is_own, going_on_agrees, might_sign, sending_takes, signs_away, unfilled_signature
@@ -1374,6 +1374,14 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             page = await self.page()
             found = await _bounded(page.evaluate(STEPS_BAR_JS))
         return [(str(name), str(state)) for name, state in found or []]
+
+    async def steps_left(self, element_id: str) -> list[str] | None:
+        """The steps to come after the current one, by the list of steps in the frame that holds this button
+        (STEPS_LEFT_JS); None where it shows none that says which step this is."""
+        async with self._lock:
+            page = await self.page()
+            found = await _bounded(self._frame_for(page, element_id).evaluate(STEPS_LEFT_JS))
+        return None if found is None else [str(name) for name in found]
 
     async def own_frame_text(self, element_id: str, max_chars: int = 8000) -> str | None:
         """The visible words of the frame that holds this element alone (the page itself for one in no frame): a

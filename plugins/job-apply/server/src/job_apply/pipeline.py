@@ -53,7 +53,7 @@ from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_labe
                        asked_with, in_rows, named_by_its_choices, one_entrys, resolve_field, unset_choice,
                        polarity, tailored_document,
                        works_there_now)
-from .browser_hands import Hands, hearing
+from .browser_hands import Hands
 from .browser_tabs import doc_status, limited_at, sent_since
 from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATION_RE, SUBMIT_RE, SubmitBlocked,
                       TabClosed, _accepts_cookies, _bounded, _Hung, _cookie_setting,
@@ -2457,6 +2457,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self.clock: Callable[[], float] = time.time
         self.taken_may_go: Callable[[], bool] = lambda: True
         self.taken_sends: Callable[[], bool] = lambda: True
+        self._hears: dict[int, Hands] = {}  # (each job the desk may send by itself: the person in its tab, _hear)
         self.first_checked: Callable[[], bool] = lambda: True  # (has the person checked a first one it filled?)
         # (the desk's: its settings file read again, False where it can't be: nothing is sent by itself then)
         self.settings_read: Callable[[], bool] = lambda: True
@@ -5542,11 +5543,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         (_another_follows)? Then it's the person's to press."""
         if run.by != "autopilot" or run.step_theirs or self.first_checked():
             return False
-        words, bar = "", []
+        words, left = "", None
         with contextlib.suppress(Exception):  # (whole: which step it is may stand under a long form)
             words = await self.srv.browser.all_words(PAGE_WORDS)
-            bar = await self.srv.browser.steps_bar()
-        return not _another_follows(data, button, words, bar)
+            states = [state for _, state in bar] if (bar := await self.srv.browser.steps_bar()) else []
+            left = ([name for name, _ in bar[states.index("current") + 1:]] if "current" in states
+                    else await self.srv.browser.steps_left(str(button["id"])))
+        return not _another_follows(data, button, words, left)
 
     def _sent_nothing(self, run: Run, before: tuple[Any, ...] | None = None) -> None:
         """That press sent nothing (a further step showed), or wasn't made: then `before` (Run.maybe), as it was until
@@ -5942,6 +5945,26 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._log(run, run.reason)
         return True
 
+    async def _hear(self, run: Run) -> Hands | None:
+        """The person heard in this job's tab, where the desk is to send it by itself, from its first form on until the
+        pass ends (_drive_again_if_redrawn); None for any other job."""
+        if not (run.submit and self.auto_submit) or run.page is None:
+            return None
+        hands = self._hears.get(run.job_id)
+        if hands is None or hands.tab is not run.page:
+            await self._hear_no_more(run)
+            hands = self._hears[run.job_id] = Hands(run.page)
+            with contextlib.suppress(Exception):
+                await hands.listen()
+        if hands.steps != run.pass_presses:  # (the desk's own press since, that led here: no one else's)
+            hands.steps = run.pass_presses
+            hands.afresh()
+        return hands
+
+    async def _hear_no_more(self, run: Run) -> None:
+        if (hands := self._hears.pop(run.job_id, None)) is not None:
+            await hands.let_go()
+
     async def _drive_again_if_redrawn(self, run: Run) -> None:
         """Drive the job, and once more, from its tab as it is, when a button went from the page as it was
         clicked and nothing like it was there to find (APS's SuccessFactors sign-in, live run 17, Oct 11:
@@ -5958,6 +5981,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             logging.getLogger(__name__).warning("job %s: a button went as it was clicked", run.job_id, exc_info=True)
             self._log(run, "the page changed as I clicked one of its buttons, so I looked at it again")
             await self._drive(run)
+        finally:
+            await self._hear_no_more(run)
 
     def _maybe_done_elsewhere(self, run: Run) -> tuple[str, list[int]] | None:
         """The card's words when this job may be the same posting as jobs begun or applied to on another site (the
@@ -6804,6 +6829,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 return _Then.STOP
         run.form_at = run.form_at or str(lap.data.get("url") or "")
         run.seen_form = True
+        await self._hear(run)
         run.came_back_empty = False  # (the site's back: an empty page later is another's, the review of 0.3.171)
         once_failed = await self._fill_once(run, lap.data)
         ps.filled_values |= {norm(v) for v in run.once.values() if isinstance(v, str) and v.strip()}
@@ -9032,13 +9058,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                            f"“{_short(str(f.get('value') or '').strip())}”, not what was typed again"
                            for f in data.get("fields") or [] if str(f.get("id")) in typed_as
                            and str(f.get("value") or "").strip() != typed_as[str(f.get("id"))]]
-        # (the desk's own last act on the page is behind it: from here on, what the person does there is heard, where
-        # the desk is to send it by itself)
-        async with hearing(run.page if run.submit and self.auto_submit else None) as hands:
-            if hands is not None and hands.at and any(
-                    place not in run.went_in.put_in for fid, place in _places_of(run, data).items() if fid in hands.at):
+        if (hands := await self._hear(run)) is not None:
+            await hands.desk_done()
+            if hands.at and any(place not in run.went_in.put_in for fid, place in _places_of(run, data).items()
+                                if fid in hands.at):
                 hands.acted()  # (the cursor is in a box the desk put nothing in: the person's, typing there, say)
-            await self._filled(run, data, text, changed, ats, job, hands)
+        await self._filled(run, data, text, changed, ats, job, hands)
 
     async def _filled(self, run: Run, data: dict[str, Any], text: str, changed: list[str], ats: str,
                       job: dict[str, Any] | None, hands: Hands | None) -> None:
@@ -11721,18 +11746,23 @@ _SUBMITS_LAST = frozenset({"workday", "oracle_hcm", "successfactors", "eightfold
 _WHICH_STEP = re.compile(r"\b(?:step|section|part)\s+(\d{1,2})\s*(?:of|/)\s*(\d{1,2})\b", re.I)
 
 
-def _another_follows(data: dict[str, Any], button: dict[str, Any], words: str, bar: list[tuple[str, str]]) -> bool:
-    """Does the page (`words`, its whole text, and `bar`, its progress bar's steps) say that another step of the
-    application follows this step's button, so that pressing it sends nothing? In doubt, no."""
+# A step of a progress bar that comes after the application went in
+_ONCE_SENT = re.compile(r"^\W*\d*\W*(?:all )?(?:done|complete[d]?|finish(?:ed)?|confirmation|submitted|success|"
+                        r"thank(?:s| you).*)\W*$", re.I)
+
+
+def _another_follows(data: dict[str, Any], button: dict[str, Any], words: str, left: list[str] | None) -> bool:
+    """Does the page (`words`, its whole text, and `left`, its progress bar's steps after the current one, None where it
+    has none) say that another step of the application follows this step's button, so that pressing it sends nothing? In
+    doubt, no."""
     if button.get("step_follows") or _REVIEWS.search(final_text(str(button.get("text") or ""))):
         return True  # (Phenom's own form says so; or it's a button to the review page)
     said = [(int(m[1]), int(m[2])) for h in data.get("headings") or [] for m in _STEP_OF.finditer(str(h))]
     said = said or [(int(m[1]), int(m[2])) for m in _WHICH_STEP.finditer(words)]
     if said:
         return all(at < of for at, of in said)
-    states = [state for _, state in bar]
-    if "current" in states:
-        return states[-1] != "current"
+    if left is not None:
+        return any(not _ONCE_SENT.match(name) for name in left)
     frame = re.match(r"f\d+-", str(button.get("id") or ""))
     at = (data.get("frame_urls") or {}).get(frame[0] if frame else "") or data.get("url") or ""
     return detect_ats(str(at)) in _SUBMITS_LAST

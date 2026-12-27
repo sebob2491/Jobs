@@ -372,8 +372,9 @@ this file says otherwise, it wins.
   - a page of it the desk didn't see or couldn't read (a draft opened past its first pages, steps the site went past, one
     begun before the desk restarted), a dialog over it, or a way into an application still on it.
   The desk presses only the button it looked over, in the tab it looked at. It doesn't send while the person is at work
-  in that page, for "Submit for me" and autopilot alike: from its own last act there it hears the person's keys and
-  presses out of the page's reach (`browser_hands.py`: that there was one, and which button; never what is typed).
+  in that page, for "Submit for me" and autopilot alike: it hears the person's keys and presses out of the page's reach
+  (`browser_hands.py`: that there was one, and which button; never what is typed), a press of the page's Submit from
+  the form's first page on, anything else from its own last act there.
   - A key or a press: it waits until the page has been still for 5 seconds (`pipeline_sending.HANDS_STILL`), then looks
     the page over again; still at work after 2 minutes, the job waits for their Submit.
   - Something the site sent right after an act of theirs, with no answer yet: it waits up to 30 seconds

@@ -183,6 +183,26 @@ def test_their_own_press_there_goes_once(srv, job_apply_home, monkeypatch, how, 
 
 
 @needs_browser
+@pytest.mark.real_waits
+@pytest.mark.parametrize("how", PRESSED)
+@pytest.mark.parametrize("after", [0, 0.3, 0.6])
+def test_their_press_as_soon_as_the_boxes_are_full_goes_once(srv, job_apply_home, how, after):
+    """The person presses the page's Submit while the desk is still at its own looks, before it is about to send."""
+    script, slow = PRESSED[how]
+    site = Site({"/apply/1": page(script=script), "POST /sent": THANKED}, {"/sent": slow})
+
+    async def person(srv, a):
+        tab = await as_its_filled(srv)
+        await asyncio.sleep(after)
+        await tab.click("#s", no_wait_after=True)
+
+    r = goes(srv, job_apply_home, site, "person", person)
+    assert len(site.sent()) == 1, (site.posts, r.log)
+    # (a plain form's page after it may be there before the desk is done looking: then it stops there, no step found)
+    assert r.status == "needs_you" and r.need in ("check_submit", *(["stuck"] if how == "a form" else [])), r.reason
+
+
+@needs_browser
 def test_a_box_of_theirs_the_site_never_answers_is_said_in_true_words(srv, job_apply_home, monkeypatch):
     """What the person put in is still being saved by the site after the longest wait: it's left to them."""
     from job_apply import pipeline
@@ -221,7 +241,9 @@ def test_hands_are_heard_in_a_frame_and_on_the_next_page_and_the_page_sees_nothi
         await srv.browser._ctx.route("https://**.example/**", answer)
         await tab.goto(f"{STEP}/apply/1")
         await tab.frame_locator("#fr").locator("#b").wait_for()
-        async with browser_hands.hearing(tab) as hands:
+        hands = browser_hands.Hands(tab)
+        try:
+            await hands.listen()
             await tab.fill("#y", "typed by value")
             await tab.evaluate("document.getElementById('c').click()")
             assert not hands.acts and not hands.buttons
@@ -234,6 +256,11 @@ def test_hands_are_heard_in_a_frame_and_on_the_next_page_and_the_page_sees_nothi
             await tab.goto(f"{STEP}/apply/2")
             await tab.click("#n")
             await until(lambda: hands.pressed("", "Next page"), about=lambda: str(hands.buttons))
+            await tab.focus("#n")
+            await hands.desk_done()  # (what they typed until then isn't theirs for sure; the button they pressed is)
+            assert not hands.busy(5) and hands.pressed("", "Next page")
+        finally:
+            await hands.let_go()
         n = len(hands.acts)
         await tab.click("#n")
         await asyncio.sleep(0.3)
