@@ -1626,7 +1626,9 @@ def _currently_employed(prof: Profile, job: dict, label: str = "") -> Any:
     the profile can't say (the reviews of 0.3.244)."""
     company = str(job.get("company") or "")
     own = _employer_key(re.sub(r"\([^)]*\)", " ", company))
-    names = sorted({n for n in (own, *employer_aliases(company)) if n}, key=len, reverse=True)
+    # (and its first word where that names this one alone, as in the question of having worked there before)
+    names = sorted({n for n in (own, *employer_aliases(company), *_distinctive_first_word(job)) if n},
+                   key=len, reverse=True)
     if not names:
         return _NOT_ASKED
     # the question alone (to its "?", without a bracket's words), and whatever follows it only a note ("If yes, please
@@ -2956,9 +2958,9 @@ def _no_sponsorship(prof: Profile, job: dict, label: str = "") -> Any:
 # to maintain your work authorization?" (Grant Thornton), "...require sponsorship in order to have work authorization in
 # the United States?" (APS's SuccessFactors, run 56)
 _FOR_AUTHORIZATION = re.compile(r"\b((in order )?to (obtain|maintain|keep|retain|continue|extend)|in order to (have|"
-                                r"get|gain|secure|receive))( your| my| the)?( current)?"
+                                r"get|gain|secure|receive))( your| my| the)?( current)?( u s| us| united states)?"
                                 r"( work| employment)? (authori[sz]ation|eligibility)\b|"
-                                r"\bfor (work |employment )?authori[sz]ation\b")
+                                r"\bfor ((u s|us|united states) )?(work |employment )?authori[sz]ation\b")
 # and the other half of a question that also asks whether they can work now ("Are you able to work in the US now, or
 # will you need sponsorship to obtain work authorization?"): a single Yes or No can't answer both (the review of
 # 0.3.146) (never what the sponsorship is for: "...require sponsorship to be able to work in the United States?"; nor a
@@ -2966,6 +2968,52 @@ _FOR_AUTHORIZATION = re.compile(r"\b((in order )?to (obtain|maintain|keep|retain
 _ABLE_NOW = re.compile(r"(?<!\bto be )\b(able|permitted|allowed|eligible) to (legally |lawfully )?work\b|\b(currently|"
                        r"already) (have|hold|possess)( it| (the right to work|work authori[sz]ation|"
                        r"authori[sz]ation))?( or| and|$)")
+
+
+# The country of citizenship, asked as that and nothing more
+_WHICH_COUNTRY = re.compile(
+    r"(?:(?:please )?(?:list|select|indicate|choose|enter|provide) |what is )?(?:the |your )?(?:country of (?:your )?"
+    r"citizenship|country (?:where|in which) you (?:hold|have) citizenship(?: (?:or )?permanent residen(?:ce|cy))?)")
+
+
+def _citizenship(prof: Profile, job: dict, label: str = "") -> Any:
+    """The profile's citizenship; where it names none but says the person is a U.S. citizen, the United States, to a
+    question of the country of citizenship alone (never another or a second one)."""
+    said = prof.get("work_authorization.citizenship")
+    if said:
+        return said
+    return "United States" if prof.get("work_authorization.us_citizen") is True \
+        and _WHICH_COUNTRY.fullmatch(norm(clean_label(label))) else None
+
+
+def _export_choice(field: dict, prof: Profile, label: str) -> str | None:
+    """The choice of two export-control lists whose words say what each means, from us_citizen or us_person alone
+    (never a list's first choice, never a No): Microchip's "status as 'A' or 'B'", whose A names citizens, permanent
+    residents and refugees; and a U.S. citizen's "Other" on a list of countries of citizenship that leaves the United
+    States out and itself says to choose Other then (Lam's)."""
+    if field.get("kind") not in ("select", "listbox", "combobox", "radio_group") \
+            or not re.search(r"\bexport (?:control\w*|licens\w+|administration)\b", label):
+        return None
+    options = [str(o) for o in field.get("options") or [] if not is_empty_value(o)]
+    citizen = prof.get("work_authorization.us_citizen") is True
+    if re.search(r"\bstatus as a or b\b", label):
+        a, b = ([o for o in options if norm(o).startswith(f"{x} ")] for x in "ab")
+        if len(options) == 2 and len(a) == len(b) == 1 and norm(b[0]).startswith("b other ") \
+                and re.match(r"a (?:u s|us) citizen\b", norm(a[0])) and "permanent resident" in norm(a[0]) \
+                and not re.search(r"\b(?:not|non)\b", norm(a[0])) \
+                and (citizen or prof.get("work_authorization.us_person") is True):
+            return a[0]
+        return None
+    other = [o for o in options if norm(o) == "other"]
+    if citizen and len(other) == 1 and same_country(prof.get("work_authorization.citizenship") or "United States",
+                                                    "United States") \
+            and re.search(r"\bcitizenship\b", label) \
+            and re.search(r"\bnot (?:listed|in (?:the|this) list)\b.{0,30}\b(?:choose|select) (?:the )?other\b", label) \
+            and not field.get("search") and not (field.get("paged") and len(field["options"]) >= PAGED_LIST_PAGE) \
+            and not any(same_country(o, "United States") or re.search(r"\b(?:united states|u s a?|usa)\b", norm(o))
+                        for o in options):
+        return other[0]
+    return None
 
 
 def _sponsorship(prof: Profile, job: dict, label: str = "") -> Any:
@@ -3603,7 +3651,7 @@ def _reads_question(getter: Getter) -> bool:
     return getter in _READS_QUESTION or bool(getattr(getter, "reads_question", False))
 
 
-_READS_QUESTION = {_contracted_here, _no_relatives_named, _relatives, _government, _travel, _previously_employed,
+_READS_QUESTION = {_citizenship, _contracted_here, _no_relatives_named, _relatives, _government, _travel, _previously_employed,
                    _currently_employed, _no_sponsorship, _sponsorship, _UNDER_18, _OVER_18, _phone, _masked_phone,
                    _local_or_relocate, _lives_in, _veteran, _has_degree, _citizenship_proof, _clearance_held,
                    _clearance_said, _us_service, _military, _work_proof, _dod_employee}
@@ -3775,7 +3823,8 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     ("address1", r"address line 1|^address 1|^street|^full street address( ex .*)?$|^(home |mailing |street )?address$",
      _p("personal.address.line1"), 45, None),
     # (not a city of birth, a hometown, or where a passport or license was issued: the review of Oct 15)
-    ("city", r"^(?!.*\b(birth|born|hometown|home town|issu\w*|passport|licen[cs]e)\b).*?(?:^city|\btown|location city|"
+    ("city", r"^(?!(?:preferred|desired) (?:work |job )?(?:location|site)s?\b)"
+             r"(?!.*\b(birth|born|hometown|home town|issu\w*|passport|licen[cs]e)\b).*?(?:^city|\btown|location city|"
              r"current city|city of residence|"
              r"^(in )?(what|which) city do you (currently |presently )?(live|reside)( in)?$)",
      _p("personal.address.city"), 45, None),
@@ -3934,7 +3983,7 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
      {"select", "listbox", "combobox", "radio_group"}),
     # (nor, as the U.S. citizen question, one that goes on with "or ..." or "by ...": its country is no answer to it)
     ("citizenship", r"citizenship|country of citizen|are you a (u ?s )?citizen\b" + _CITIZEN_GOES_ON,
-     _p("work_authorization.citizenship"), None, None),
+     _citizenship, None, None),
     # "Do you currently have a Security Clearance granted by the U.S. Government?" (NNSS's question 9, run 148)
     # (and one naming a level: "Do you hold an active Secret clearance or higher?", "...a TS/SCI clearance?")
     ("clearance_held", r"^(\d+[a-z]? )?(do|are) you (currently |presently |now )?(have|hold|possess|holding|in "
@@ -5705,6 +5754,9 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
                 and (kept := _employee_id(prof, job)):
             ans = Answer(kept, "employee_id")
         return ans
+    if ans is None and not anothers_section(field.get("section")) \
+            and (choice := _export_choice(field, prof, label)) is not None:
+        return Answer(choice, "export_status")  # (before the never-guess: the two lists' own words say the choice)
     if ans is None and _NEVER_GUESS.search(label):
         return None
     section = norm(field.get("section"))
@@ -6096,6 +6148,12 @@ def _not_theirs_to_say(name: str, label: str, self_identification: bool = False)
             and (name not in _READS_ITS_NOT or name == "no_sponsorship" and _TWICE_TURNED.search(label) is not None))
 
 
+def _a_list_of_degrees(label: str, field: dict) -> bool:
+    """A list labelled "Education" and no more, whose choices are degrees (Knight-Swift's): the highest degree asked."""
+    return label == "education" and field.get("kind") in ("select", "listbox", "combobox") \
+        and sum(degree_key(str(o)) is not None for o in field.get("options") or []) >= 2
+
+
 def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, raw_label: str, label: str,
                  someone_else: re.Match[str] | bool | None) -> tuple[bool, Answer | None]:
     """The answer of the first of RULES that takes the question (`asked`: its label or name; `raw_label`: that without
@@ -6125,7 +6183,7 @@ def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, r
             continue
         if kinds is not None and kind not in kinds:
             continue
-        if own or re.search(pattern, label):
+        if own or re.search(pattern, label) or name == "degree" and _a_list_of_degrees(label, field):
             if name not in _CONTACT_RULES and _not_theirs_to_say(name, label, bool(own) or name in _EEO_RULES):
                 return True, None  # (someone else's, or its Yes would say the opposite)
             if name == "signature" and (_named_for_another(raw_label) or _SIGNS_TOO.search(
@@ -7547,6 +7605,10 @@ def shows_the_profiles(f: dict, prof: Profile, job: dict | None, file_inputs: in
         return dated[0]
     if ans is None and _by_its_first_words(f, held, prof, job, file_inputs):
         return True
+    if ans is not None and ans.rule == "preferred_location" \
+            and re.search(r"\bcity\b.*\bstate\b", norm(f.get("label") or "")):
+        wanted = [[_place_part(p) for p in _place_parts(str(x))] for x in _listed(prof.get("preferences.locations"))]
+        return len(held) == 1 and len(here := [_place_part(p) for p in _place_parts(held[0])]) >= 2 and here in wanted
     if _names_the_job(f, held, job, blocks):
         return True
     if ans is None or ans.value in (None, "", SKIP):
