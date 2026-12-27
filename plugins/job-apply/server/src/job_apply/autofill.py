@@ -765,6 +765,13 @@ _SAYS_NO_MORE = re.compile(
 _CITIZEN_GOES_ON = r"(?! (?:by\b|or\b(?! (?:not|(?:an? )?(?:u ?s )?national)\b)))"
 
 
+# Qorvo's note inside the definition's brackets, which says no more to a U.S. citizen (a refugee, a U.S. person, may
+# have such an application pending: read out for no one else)
+_NOT_FOR_A_CITIZEN = re.compile(
+    r"[.\s]*Note:\s*Select\s+No\s+if\s+you\s+hold\s+a\s+temporary\s+visa\s+status\s+or\s+have\s+a\s+pending\s+"
+    r"application\s+for\s+(?:lawful\s+)?permanent\s+residence,?\s+or\s+asylum\s+status\.?\s*(?=\)\s*\*?\s*$)", re.I)
+
+
 def _asks_more_than_citizenship(raw_label: str, persons: bool = False) -> bool:
     """Whether the label holds anything beside "Are you a U.S. citizen" that isn't on the short list of what says no
     more (_OWN_HEADING before it; after it its end, the answers it takes, "or not", "(or a US national)", and
@@ -834,9 +841,13 @@ _RULES_NAMED = (r"(?:(?:the\s+)?(?:itar|ear)(?:\s*/\s*(?:itar|ear))?|(?:the\s+)?
                 rf"regulations?)(?:\s*\((?:ear|itar)\))?|{_CITE})")
 _DEFINITION = (rf"(?:as\s+(?:that\s+term\s+is\s+)?defined\s+(?:by|in|under)|under)\s+{_RULES_NAMED}(?:\s*(?:and|or|"
                rf"/)\s*{_RULES_NAMED})?(?:\s*\(\s*{_CITE}\s*\))?")
-_PERSON_ITEM = rf"{_PERSON_NAMED}(?:\s*,?\s*{_DEFINITION})?"
+# ("green card" holder), in brackets of its own right after a person's name, its quotes or none
+_GREEN_CARD = r"(?:\s*\(\s*[\"'\u201c\u201d]?green\s+card[\"'\u201c\u201d]?\s+holder\s*\))?"
+_PERSON_ITEM = rf"{_PERSON_NAMED}{_GREEN_CARD}(?:\s*,?\s*{_DEFINITION})?"
 _JOINED = r"(?:\s*,\s*(?:or\s+|and/or\s+)?|\s*/\s*|\s+(?:or|and/or)\s+)"
-_PERSONS_IN_BRACKETS = rf"\s*\(\s*(?:{_PERSON_ITEM}(?:{_JOINED}{_PERSON_ITEM})*|{_DEFINITION})\s*\)"
+# (its definition may open "A U.S. person is ...")
+_PERSONS_IN_BRACKETS = (rf"\s*\(\s*(?:(?:an?\s+)?us\s+person\s+(?:is|means)\s+)?"
+                        rf"(?:{_PERSON_ITEM}(?:{_JOINED}{_PERSON_ITEM})*|{_DEFINITION})\s*\.?\s*\)")
 _PERSONS_AFTER = re.compile(rf"(?:{_JOINED}{_PERSON_ITEM}(?:{_PERSONS_IN_BRACKETS})?)+(?:\s*,?\s*{_DEFINITION})?", re.I)
 _PERSON_DEFINED = re.compile(rf"(?:{_PERSONS_IN_BRACKETS}|\s*,?\s*{_DEFINITION}){{0,2}}", re.I)
 _QUOTED = "[\"'\u201c\u201d\u2018\u2019]?"
@@ -853,7 +864,7 @@ _NAMES_RESIDENTS = re.compile(r"permanent\s+residen|green\s+card|\bus\s+person\b
 _ANOTHER_HEAD = re.compile(r"\?\s*$|^[^?:]{1,60}(?::|\s[-\u2013\u2014])\s*$")
 # Which rules read each question (_citizen_question)
 _ASKED_BY = {"us_citizen": {"us_citizen", "citizenship", "citizen_or_authorized"},
-             "us_person": {"us_person", "citizen_or_authorized"}}
+             "us_person": {"us_person", "us_person_listed", "citizen_or_authorized"}}
 
 
 def _citizen_question(raw_label: str) -> str:
@@ -900,6 +911,20 @@ def _among_the_named(prof: Profile, job: dict) -> Any:
     if prof.get("work_authorization.us_citizen") is True:
         return "Yes"
     return "No" if prof.get("work_authorization.us_person") is False else None
+
+
+# Infineon's list of the persons (the run of Dec 27), the whole question as norm() writes it: its last, a temporary
+# resident, the profile doesn't hold
+_US_PERSONS_LISTED = (
+    r"^are you one of the following (?:a )?citizen or national of the united states lawful permanent resident refugee "
+    r"asylee or temporary resident does not include nonimmigrant visas such as (?:(?:[a-z] \d[a-z]?|etc) ?)+$")
+
+
+def _one_of_the_persons(prof: Profile, job: dict) -> Any:
+    """Yes for a U.S. citizen or a U.S. person; never No: a temporary resident is among them, whom the profile's "not a
+    U.S. person" doesn't rule out."""
+    facts = (prof.get("work_authorization.us_person"), prof.get("work_authorization.us_citizen"))
+    return "Yes" if True in facts else None
 
 
 def _us_citizen(prof: Profile, job: dict) -> Any:
@@ -3678,6 +3703,7 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # Only questions that ask whether you are a U.S. person: export-control wording
     # also comes with other questions, e.g. Micron's "are you a citizen of Cuba, Iran ...?"
     # (never one that leaves them out: "...(not a permanent resident)?", "...(do not include permanent residents)?")
+    ("us_person_listed", _US_PERSONS_LISTED, _one_of_the_persons, None, _YES_NO_KINDS),
     ("us_person", r"^(?!.*\b(other than|another country|any (other )?country|foreign)\b)"
      r"(?!.*\b(not|excluding|exclud\w*|except|without)\b( \w+){0,4}? (lawful )?(permanent residen|green card)).*"
      r"(\bu ?s person\b|citizen.{0,80}(permanent resident|green card|refugee|asyl|protected individual))",
@@ -4524,7 +4550,7 @@ def _document(prof: Profile, job: dict, kind: str) -> str | None:
 _CHOICE_KINDS = {"select", "listbox", "combobox", "radio_group", "checkbox_group", "checkbox"}
 SKIP = "__skip__"  # deliberately left empty, e.g. the end date of a current job
 # Legal attestations answered only when the exact choices are known.
-_NEEDS_OPTIONS = {"us_person", "citizenship", "us_citizen", "clearance", "clearance_held", "citizenship_proof"}
+_NEEDS_OPTIONS = {"us_person", "us_person_listed", "citizenship", "us_citizen", "clearance", "clearance_held", "citizenship_proof"}
 # Questions the profile can't answer honestly (ties to sanctioned countries, dual
 # citizenship, export licences). Only the user's own answers bank may answer them.
 _NEVER_GUESS = re.compile(r"\b(cuba|iran|north korea|syria|crimea|ofac)\b|\bsanction|\bembargo|denied part"
@@ -5876,6 +5902,8 @@ def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, r
                 continue  # the U.S. citizen's or person's question: only its own rules read it, whatever's around it
             if name == "citizen_or_authorized" and norm(raw_label) != norm(asked):
                 return True, None  # (a note read out of it may change what a Yes says: "If on a visa, select No")
+            if name == "us_person" and prof.get("work_authorization.us_citizen") is True:
+                asked = _NOT_FOR_A_CITIZEN.sub("", asked)
             if name == "us_person" and (asked_as != "us_person" or _asks_more_than_citizenship(asked, persons=True)):
                 continue  # more than the U.S. person's question asked, or a wording the check doesn't know: theirs
             if name == "us_person" and not _NAMES_RESIDENTS.search(_undotted(_from_the_question(asked))):

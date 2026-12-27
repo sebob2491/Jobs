@@ -8457,3 +8457,59 @@ def test_a_read_carefully_before_signing_box_never_takes_a_salary(kind):
              "employment can be changed by the Company at any time in its sole discretion. MY SIGNATURE CERTIFIES "
              "THAT I HAVE READ AND AGREE WITH THE ABOVE STATEMENTS.*")
     assert _answered(label, "TJX", kind, answers={"desired_pay": "$70,000"}) is None
+
+
+# ---- the U.S. person's question with its definition in brackets (questions91, point 1)
+
+_US_DEF = ('(A US Person is a U.S. citizen or national, lawful permanent resident ("green card" holder), asylee or '
+           'refugee)')
+_US_NOTE = ('Are you a U.S. person? (A U.S. person is a U.S. citizen or national, lawful permanent resident ("green '
+            'card" holder), asylee, or refugee. Note: Select No if you hold a temporary visa status or have a pending '
+            'application for lawful permanent residence, or asylum status.)*')
+_US_LISTED = ("Are you one of the following: Citizen or National of the United States, Lawful Permanent Resident, "
+              "Refugee, Asylee, or Temporary Resident (does not include nonimmigrant visas such as F-1, J-1, H-1, "
+              "etc.)?")
+
+
+def _persons(citizen, person) -> Profile:
+    return Profile({"work_authorization": {"authorized_to_work": True, "requires_sponsorship": False,
+                                           "us_citizen": citizen, "us_person": person}})
+
+
+def _person_said(label, p):
+    return _answer(label, p, "select", {"company": "Qorvo"},
+                   options=["No Selection", "Yes, I am a U.S. person", "No, I am not a U.S. person"])
+
+
+def test_the_us_persons_question_with_its_definition_in_brackets_is_answered():
+    yes = "Yes, I am a U.S. person"
+    citizen, holder, unsaid = _persons(True, True), _persons(False, True), _persons(None, None)
+    for label in ("Are you a US Person? " + _US_DEF,
+                  "Are you a US Person? " + _US_DEF.replace('"green card"', "\u201cgreen card\u201d"),
+                  "Are you a US Person? " + _US_DEF.replace('"green card"', "green card"), _US_NOTE, _US_LISTED):
+        assert _person_said(label, citizen) == yes, label
+        assert _person_said(label, unsaid) is None, label
+    assert _person_said("Are you a US Person? " + _US_DEF, holder) == yes
+    assert _person_said(_US_LISTED, holder) == yes
+    # (a refugee is a U.S. person and may have such an application pending: the note is a citizen's alone)
+    assert _person_said(_US_NOTE, holder) is None
+    assert _person_said(_US_LISTED, _persons(False, False)) is None  # (a temporary resident isn't in the profile)
+
+
+@pytest.mark.parametrize("label", [
+    "Are you a U.S. person? (A U.S. person is a U.S. citizen or national, lawful permanent resident (",
+    "Are you a US Person? " + _US_DEF[:-1] + ", and do you hold an active clearance?)",
+    "Are you a US Person? (A US Person is a U.S. citizen who holds a passport)",
+    "Are you a US Person? " + _US_DEF + " If you hold dual citizenship, select No.",
+    "Is your spouse a US Person? " + _US_DEF, "Are you not a US Person? " + _US_DEF,
+    _US_NOTE.replace("Select No if you hold", "Select No unless you hold"),
+    'Are you a US Person? (A US Person is a U.S. citizen or lawful permanent resident ("green card" holder, '
+    "with a clearance))",
+    _US_LISTED.replace("Citizen or National of the United States, ", ""),
+    _US_LISTED.replace("etc.)?", "etc. and do you hold a clearance)?"),
+    _US_LISTED + " Do you hold an active clearance?",
+    "Are you one of the following: Lawful Permanent Resident, Refugee, Asylee, or Temporary Resident?",
+])
+def test_a_us_persons_wording_that_asks_more_stays_asked(label):
+    for p in (_persons(True, True), _persons(False, True)):
+        assert _person_said(label, p) is None, label

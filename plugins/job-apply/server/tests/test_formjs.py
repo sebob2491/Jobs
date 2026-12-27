@@ -2210,3 +2210,27 @@ def test_two_parts_named_nearly_alike_are_two(srv, tmp_path):
     page = "".join(f"<h3>{name}</h3>" + boxes(*THEIRS) for name in names)
     _, got = filled(srv, tmp_path, page)
     assert [f["section"] for f in got[::2]] == [*names[:3], "Emergency Contact 2"], got
+
+
+def test_a_name_cut_at_the_sites_own_quote_is_read_whole_from_its_rows_label(srv, tmp_path):
+    """Qorvo's SuccessFactors (the run of Dec 27): the list's aria-label ends at the site's own unescaped quote, "...
+    lawful permanent resident (", and the whole question stands in the row's <label>, which names a hidden input."""
+    said = 'Are you a U.S. person? (A U.S. person is a citizen or lawful permanent resident ("green card" holder).)'
+    cut = said.partition('"')[0]
+
+    def row(n, label, name=cut):
+        return (f'<tr><th><label for="h{n}">{label}<span>*</span></label></th><td><input aria-label="{name}" green="" '
+                f'role="combobox"><input type="hidden" id="h{n}"></td></tr>')
+    got = fields_of(srv, tmp_path, "<table>" + row(1, said) + "</table>")
+    assert [f["label"] for f in got] == [said + "*"], got
+    # (never another row's, a label that starts otherwise, two that both do, or one hidden; nor for a name that isn't
+    # cut)
+    other = "Are you 18 or older?"
+    for body, want in (
+            (f'<table><tr><td><label for="x">{said}</label></td></tr>' + row(2, other) + "</table>", cut.strip()),
+            ("<table>" + row(3, said).replace("</th>", f"<label>{said} Or not.</label></th>") + "</table>", cut.strip()),
+            ("<table>" + row(4, said).replace("<th>", '<th style="display:none">') + "</table>", cut.strip()),
+            ("<table>" + row(5, "Are you a U.S. person? (whole)", "Are you a U.S. person?") + "</table>",
+             "Are you a U.S. person?")):
+        got = fields_of(srv, tmp_path, body)
+        assert [f["label"] for f in got] == [want], (body, got)

@@ -676,7 +676,16 @@ EXTRACT_JS = r"""
     // (a site may write its star as HTML in the name, Linde's salary box "...?<a style=...>*</a>": the tags out, the
     // star left for isRequired and nothing of the markup shown to the person)
     const al = (el.getAttribute('aria-label') || '').replace(/<\/?[a-z][^<>]*>/gi, ' ');
-    if (clean(al)) return clean(al);
+    const said = clean(al);
+    // a name cut at the site's own unescaped quote ends inside a bracket (Qorvo's SuccessFactors, "... lawful permanent
+    // resident ("): the whole of it, where one label shown in the same row begins with those very words
+    if (said && said.split('(').length > said.split(')').length) {
+      const row = el.closest('tr');
+      const whole = !row ? [] : [...row.querySelectorAll('label')]
+        .filter((n) => visible(n) && txt(n).length > said.length && txt(n).startsWith(said));
+      if (whole.length === 1) return txt(whole[0]);
+    }
+    if (said) return said;
     if (el.placeholder) return clean(el.placeholder);
     if (el.title) return clean(el.title);
     // a file box inside an upload widget labelled for it: Workday's questionnaire, its "...-FileUpload" wrapper
