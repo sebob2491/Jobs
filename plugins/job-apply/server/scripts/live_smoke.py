@@ -1657,6 +1657,11 @@ def fake_answer(q: dict[str, Any]) -> Any:
         today = datetime.date.today()
         return {"month": f"{today.month:02d}", "day": f"{today.day:02d}", "year": str(today.year)}[part]
     label = q.get("label") or ""
+    # a signature is the applicant's name, whatever else its words ask about (TJX's "READ CAREFULLY BEFORE SIGNING
+    # ... compensation" got 50000)
+    if q.get("kind") in ("text", "textarea") and re.search(r"\bsignature\b|\bbefore signing\b", label, re.I) \
+            and not (len(label) < 80 and re.search(r"\bdate\b", label, re.I)):
+        return f"{FAKE_PROFILE['personal']['first_name']} {FAKE_PROFILE['personal']['last_name']}"
     if day := _fake_date(q, label):  # ("this box takes a date, like 01/04/2027, not 'Test answer'": Texas Roadhouse's
         return day  # and Five Below's, round after round, the runs of Dec 23 to 26)
     # the hours a week it can work, in a box ("How many hours per week are you available?": "0" is no applicant)
@@ -2769,6 +2774,9 @@ async def check_pipeline(company: dict[str, Any], out: Path, rec: dict[str, Any]
         await applier.stop()
         if run is not None:
             rec["ats"] = detect_ats(run.url) or ""  # (the job system the desk ended on: the compare says it by this)
+        if run is not None and (run.draft or run.kept_unchecked):
+            # (it showed answers the desk didn't give: a draft of an earlier night's, its holds counted apart)
+            rec["reopened_draft"] = True
         if run is not None and run.sends_refused:  # (practice mode's lock refused a send: the audit fails the check)
             rec["sends_refused"] = list(run.sends_refused)
         if run is not None:  # what it agreed to after its last round was recorded (a code read, a time limit's end)
