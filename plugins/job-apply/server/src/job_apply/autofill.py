@@ -7578,7 +7578,8 @@ def _none_above(fields: list[dict], to_fill: list[dict], needs_input: list[dict]
             continue
         options = {norm(o) for o in above.get("options") or [] if not is_empty_value(o)}
         empty = is_empty_value(f.get("value")) and f.get("id") not in given
-        if (f.get("kind") == "text" and f.get("required") and empty and above.get("kind") in _YES_NO_KINDS and options == {"yes", "no"}
+        plain = above.get("kind") in _YES_NO_KINDS and options == {"yes", "no"}
+        if (f.get("kind") == "text" and f.get("required") and empty and plain
                 and norm(given.get(above.get("id"), above.get("value"))) == "no"
                 and norm(above.get("section")) == norm(f.get("section"))):
             needs_input[:] = [q for q in needs_input if q.get("id") != f["id"]]
