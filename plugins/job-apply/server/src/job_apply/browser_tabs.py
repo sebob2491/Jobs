@@ -279,6 +279,26 @@ def sent_since(tab: Any, at: float) -> str:
     return "waiting" if "" in said else "took" if "took" in said else ""
 
 
+OWN_CLICK_HEARD = 12  # seconds within which a press of the desk's own is over (8, at most) and its events are heard
+
+
+def own_click(tab: Any) -> None:
+    """The desk is about to press a button there, or to try whether it may: that press's events, which may be heard only
+    once it's over, are no act of the person's (browser_hands)."""
+    expected = tab.__dict__.setdefault("_ja_own_clicks", {"pointerdown": [], "click": []})
+    for until in expected.values():
+        until.append(time.monotonic() + OWN_CLICK_HEARD)
+
+
+def is_own_click(tab: Any, kind: str) -> bool:
+    """Is an event heard there one of a press the desk said it makes (each of its kinds, once a press)?"""
+    expected = tab.__dict__.get("_ja_own_clicks", {}).get(kind) or []
+    while expected:
+        if expected.pop(0) > time.monotonic():
+            return True
+    return False
+
+
 # how soon after a key or a press of the person's something the page sends is taken for what it did, in seconds
 _THEIR_ACTS = 10
 

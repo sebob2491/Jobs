@@ -44,7 +44,7 @@ from .browser_blocks import BlocksMixin
 from .browser_dates import DatesMixin, Unread, date_shown
 from .browser_lock import LockMixin
 from .browser_menus import MenusMixin
-from .browser_tabs import TabsMixin
+from .browser_tabs import TabsMixin, own_click
 from .browser_uploads import AGAIN, NotShown, UploadsMixin
 from .formjs import (ACTED_JS, ALL_WORDS_JS, CARDS_TOUCHED_JS, STILL_THERE_JS,
                      CHALLENGE_JS, CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS,
@@ -2769,7 +2769,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if sure is not None:
                 # (may it be pressed at all, before it's asked: a click would wait for what's over it to go. The trial's
                 # events are never the person's: browser_hands)
-                page._ja_trial = {"pointerdown": "", "click": action_id}  # type: ignore[attr-defined]
+                own_click(page)
                 words = None
                 try:
                     await button.click(trial=True, timeout=8000)
@@ -2778,12 +2778,11 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 except (PlaywrightError, PlaywrightTimeout):
                     raise SubmitBlocked("Something on the page is over its Submit button, so the desk didn't press "
                                         "it") from None
-                finally:
-                    page._ja_trial = {}  # type: ignore[attr-defined]
                 if why := sure(await self._extract(page), words):
                     raise SubmitBlocked(why)
             pressed_in = page
             self._follow_until = time.monotonic() + POPUP_FOLLOW  # a confirmation in a new tab
+            own_click(page)
             await button.click(timeout=8000)
             try:
                 await page.wait_for_load_state(SETTLE_STATE, timeout=15000)

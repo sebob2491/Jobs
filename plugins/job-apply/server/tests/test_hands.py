@@ -4,6 +4,7 @@ accord holds an ordinary application."""
 
 import asyncio
 import contextlib
+import json
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,6 +14,7 @@ from conftest import run
 from test_autopilot import STEP, THANKED, _form, needs_browser, sending, state, step_two, until
 
 from job_apply import browser_hands
+from job_apply.browser_tabs import own_click
 
 BOXES = ('<label for="fn">First Name *</label><input id="fn" name="fn" required><label for="ln">Last Name *</label>'
          '<input id="ln" name="ln" required>')
@@ -267,3 +269,21 @@ def test_hands_are_heard_in_a_frame_and_on_the_next_page_and_the_page_sees_nothi
         assert len(hands.acts) == n  # (let go)
 
     run(go())
+
+
+@pytest.mark.parametrize("button", [{"id": "a7", "words": "Submit"}, {}])
+def test_the_desks_own_press_heard_late_is_no_act_of_the_persons(button):
+    """On a busy computer the events of the desk's own press are heard once it is over (a site walk held its send so,
+    once in 14 runs): each is taken for the desk's once, and the next is the person's."""
+    class Tab:
+        pass
+
+    hands = browser_hands.Hands(Tab())
+    own_click(hands.tab)
+    said = [{"payload": json.dumps({"kind": "pointerdown"})}, {"payload": json.dumps({"kind": "click", **button})}]
+    for event in said:
+        hands._heard(event)
+    assert not hands.busy(5) and not hands.pressed("a7", "Submit")
+    for event in said:
+        hands._heard(event)
+    assert hands.busy(5) and hands.pressed("a7", "Submit") is bool(button)

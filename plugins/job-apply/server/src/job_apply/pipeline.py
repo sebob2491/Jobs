@@ -2041,9 +2041,9 @@ class Run:
                 # page's state megabytes, every poll)
                 "went_in": None if self.status in ("queued", "running") else self.went_in.public(),
                 "form_check": self.form_check if self.status == "needs_you" else None,
-                # (what to look at before it goes, on the cards that wait for its Submit)
                 # (it waits on a step whose button may send it, not on its review page: no first one to check there)
                 "at_a_step": self.at_a_step(),
+                # (what to look at before it goes, on the cards that wait for its Submit)
                 "look_at": list(self.look_at) if self.status == "ready" or self.status == "needs_you"
                 and self.need in ("your_submit", "captcha") else [],
                 "code": self.code if self.status == "needs_you" else "",  # (a stop's alone: never one gone by)
@@ -11744,8 +11744,6 @@ _SUBMITS_LAST = frozenset({"workday", "oracle_hcm", "successfactors", "eightfold
                            "jobvite", "applicantstack", "neogov", "greenhouse", "lever"})
 # Where a page says which of its steps it is ("Step 2 of 4", "Section 1/3"); never a list's "Page 1 of 9"
 _WHICH_STEP = re.compile(r"\b(?:step|section|part)\s+(\d{1,2})\s*(?:of|/)\s*(\d{1,2})\b", re.I)
-
-
 # A step of a progress bar that comes after the application went in
 _ONCE_SENT = re.compile(r"^\W*\d*\W*(?:all )?(?:done|complete[d]?|finish(?:ed)?|confirmation|submitted|success|"
                         r"thank(?:s| you).*)\W*$", re.I)

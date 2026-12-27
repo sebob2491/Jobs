@@ -10,7 +10,7 @@ from collections import deque
 from typing import Any
 
 from . import browser
-from .browser_tabs import still_sending
+from .browser_tabs import is_own_click, still_sending
 
 HANDS_WORLD = "jobdesk-hands"  # the isolated world the listener is set in: the page's scripts reach nothing of it
 # It hears the browser's own trusted key, press and click events (event.isTrusted, which no page script can make), and
@@ -77,9 +77,7 @@ class Hands:
     def _heard(self, event: Any) -> None:
         with contextlib.suppress(Exception):
             said = json.loads(event["payload"])
-            trial = getattr(self.tab, "_ja_trial", {})  # (the desk trying its press: no page hears it)
-            if trial.get(said["kind"]) == str(said.get("id") or ""):
-                del trial[said["kind"]]
+            if is_own_click(self.tab, str(said["kind"])):
                 return
             self.acts.append(time.monotonic())
             if "id" in said:
