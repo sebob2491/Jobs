@@ -1675,6 +1675,10 @@ async def fill_secret(field_id: str, secret_name: str) -> dict[str, Any]:
     return {"ok": True}
 
 
+# A step's way on in longer words than the desk itself presses ("Continue to the next step", "Proceed with application")
+_GOES_ON = re.compile(r"^(?:save (?:and|&) )?(?:continue|proceed|next|go on)\b(?: (?:on|to|with|and)\b.*)?$", re.I)
+
+
 async def _agrees_by_it(target: str) -> dict[str, Any] | None:
     """Claude's press of a step's button on a page that says going on from it gives a right up (or holds such an
     agreement with no box to take it): the person's press, as it is for the desk (Applier._going_on_agrees)."""
@@ -1685,8 +1689,13 @@ async def _agrees_by_it(target: str) -> dict[str, Any] | None:
     if named is not None:  # (a button the page has drawn again since: the click still finds it by its words)
         browser._actions.setdefault(target, named)
     actions = data.get("actions") or []
+    pressed = await browser.would_press(target)  # (as the click finds it: "Continue" is "Continue to the next step")
     button = next((a for a in actions if a.get("id") == target or final_text(str(a.get("text") or "")) == words), None)
-    if button is None or not (_forward(button) or button is pick_next(actions, in_form=True)):
+    if pressed and (button is None or final_text(str(button.get("text") or "")) != final_text(pressed)):
+        button = next((a for a in actions if final_text(str(a.get("text") or "")) == final_text(pressed)),
+                      {"text": pressed})
+    if button is None or not (_forward(button) or button is pick_next(actions, in_form=True)
+                              or _GOES_ON.match(final_text(str(button.get("text") or "")))):
         return None
     said = await browser.unfilled_signature(data) or await browser.agreement_there(data, str(button["text"]))
     if not said:

@@ -9,7 +9,7 @@ from pathlib import Path
 SERVER = Path(__file__).parent.parent
 
 RUN = """
-import asyncio, json, sys
+import asyncio, contextlib, json, sys
 from pathlib import Path
 sys.path.insert(0, "scripts")
 import live_smoke
@@ -24,8 +24,15 @@ COUNTY = {"company": "Clark County", "title": "Road Crew Lead", "location": "Las
 ONLY_THE_OTHER = False
 asked = []
 
+SITE = None  # ("other work": openings of no title the check asks for; "refused": HTTP 429 to every search)
+queries = []
+
 async def search(query, companies=None, location=None, limit_per_company=20):
     asked.append(companies)
+    queries.append(query)
+    if SITE:
+        return {"results": [dict(COUNTY)] if SITE == "other work" and not query else [],
+                "errors": {"Clark County": "HTTP 429 from its site"} if SITE == "refused" else {}}
     # as the tool answers a search for "Clark County": the school district's too, its posting the better match
     return {"results": [dict(DISTRICT)] if ONLY_THE_OTHER else [dict(DISTRICT), dict(COUNTY)],
             "errors": {"Clark County School District": "HTTP 500 from its board"}}
@@ -46,7 +53,14 @@ live_smoke.fetch_posting = unread
 live_smoke.read_posting = unread
 
 async def main():
-    global ONLY_THE_OTHER
+    global ONLY_THE_OTHER, SITE
+    for SITE in ("other work", "nothing", "refused"):
+        rec = {}
+        queries.clear()
+        with contextlib.suppress(Reached):
+            await live_smoke.check_company({"name": "Clark County"}, Path("out"), False, rec)
+        print("RESULT " + json.dumps({"site": SITE, "queries": queries, "untitled": rec.get("search_untitled")}))
+    SITE = None
     for check in ("pipeline", "company"):
         for ONLY_THE_OTHER in (False, True):
             rec = {}
@@ -76,7 +90,11 @@ def test_the_check_applies_only_to_a_posting_of_the_employer_it_is_checking():
                          encoding="utf-8", timeout=180)
     lines = [json.loads(x[len("RESULT "):]) for x in out.stdout.splitlines() if x.startswith("RESULT ")]
     assert lines, out.stdout[-2000:] + out.stderr[-3000:]
-    added = [x["added"] for x in lines if "added" in x]
+    # a site with none of the role's titles is asked once more, with no title; never one that refused
+    sites = {x["site"]: x for x in lines if "site" in x}
+    assert sites["other work"]["untitled"]["count"] == 1 and sites["nothing"]["untitled"]["count"] == 0
+    assert [x["queries"].count("") for x in sites.values()] == [1, 1, 0] and sites["refused"]["untitled"] is None
+    added = [x["added"] for x in lines if "added" in x][1:]  # (the first is that site's, with other work alone)
     # the pipeline's check and the search's each add one job, the county's own (never the district's better match),
     # and none when the search found only the other employer's
     assert [(a["company"], a["url"], a["title"]) for a in added] == [

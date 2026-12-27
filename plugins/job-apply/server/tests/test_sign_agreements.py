@@ -322,6 +322,37 @@ def test_a_statement_after_other_peoples_part_is_the_persons_whatever_stands_ove
             assert signs_away(plain, form, headings=[others]) == {}
 
 
+@pytest.mark.parametrize("others", ["References", "Emergency Contact", "Current Supervisor", "Parent or Guardian 2",
+                                    "Another person: Doctor"])
+@pytest.mark.parametrize("label", ["Full Name*", "Full Legal Name*", "Name*"])
+def test_a_line_about_arbitration_after_other_peoples_part_holds_the_name_under_it(others, label):
+    """The form reader ends another person's part only where the page says so: a name after it, under a line that binds
+    nobody in so many words, may be the applicant's to sign with, whatever part the reader gives it."""
+    part, labels = others.removeprefix("Another person: "), ["Name*", "Phone*", label, "Date*"]
+    form = [{**b, "section": s} for b, s in zip(boxes(*labels), (others, others, others, ""))]
+    for says, theirs in (("Arbitration applies to all disputes with Example Fab.", ["2", "3"]), (TRUE, [])):
+        text = f"{part}\nName*\nPhone*\n{says}\n{label}\nDate*"
+        assert sorted(signs_away(text, form, headings=[part])) == theirs
+
+
+@pytest.mark.parametrize("title", ["Employee Relations Specialist", "Family and Parent Liaison Coordinator"])
+def test_a_jobs_title_with_a_persons_word_in_it_frees_no_name(title):
+    text = f"Mutual Arbitration\n{SAYS}\n{title}\nFull Name*\nDate*"
+    for section in ("", title):
+        form = [{**b, "section": section} for b in boxes("Full Name*", "Date*")]
+        assert sorted(signs_away(text, form, headings=[title])) == ["0", "1"], section
+
+
+@pytest.mark.parametrize("others", ["Parent or Guardian", "Spouse", "Another person: Doctor",
+                                    "Another person: Who referred you?"])
+def test_another_persons_whole_name_is_no_signature(others):
+    """Their part named by the reader's newer words: a page that speaks of arbitration doesn't have them sign it."""
+    part = others.removeprefix("Another person: ")
+    form = [{**b, "section": others} for b in boxes("Full Legal Name*", "Relationship")]
+    text = f"Arbitration applies to all disputes with Example Fab.\n{part}\nFull Legal Name*\nRelationship"
+    assert signs_away(text, form) == {}
+
+
 def test_a_check_of_references_by_its_title_is_signed_by_the_applicant():
     title = "Reference Check Authorization"
     says = "I authorize the persons named to give Example Fab any information and release all parties from liability."
@@ -1029,6 +1060,32 @@ def test_claudes_click_finds_a_button_the_page_drew_again(srv, words):
         return await tab.evaluate("window.pressed")
 
     assert run(go()) == 1
+
+
+@pytest.mark.parametrize("by", ["its old id", "its words"])
+@pytest.mark.parametrize("there, theirs", [
+    ("Continue to the next step", True), ("Continue", True), ("Continue shopping", False)])
+def test_claudes_click_that_lands_on_a_longer_named_step_is_held_too(srv, by, there, theirs):
+    """The click finds a button that isn't there now by its words, as a part of another's: what it would press is what
+    is looked at, on the page as it is. A button that is no step's is pressed as ever."""
+    def step(button, words=""):
+        return ("<title>x</title><script>window.hit = []</script><main><h2>Step</h2><button type=button>Back</button>"
+                f"<button type=button onclick='hit.push(1)'>{button}</button>{words}</main>")
+    agree = (f"<p>You and Example Fab agree that any dispute shall be resolved exclusively by final and binding "
+             f"arbitration.</p><p>By clicking {there} you accept this agreement.</p>")
+
+    async def go():
+        tab = await srv.browser.page()
+        await tab.route("http://x.test/**", lambda r: r.fulfill(status=200, content_type="text/html", body=(
+            step(there, agree) if "/2" in r.request.url else step("Continue"))))
+        await tab.goto("http://x.test/1")
+        button = next(a["id"] for a in (await srv.inspect_form())["actions"] if a["text"] == "Continue")
+        await tab.goto("http://x.test/2")
+        said = str(await srv.mcp.call_tool("click", {"target": button if by == "its old id" else "Continue"}))
+        return said, await tab.evaluate("hit.length")
+
+    said, pressed = run(go())
+    assert ("theirs to press" in said, pressed) == ((True, 0) if theirs else (False, 1)), said
 
 
 def test_a_way_out_of_the_agreement_left_empty_is_never_gone_past(srv, monkeypatch):

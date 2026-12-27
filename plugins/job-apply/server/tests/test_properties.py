@@ -96,7 +96,11 @@ FUZZ_WORDS = ["Master's", "PhD", "Doctorate", "MBA", "Bachelor's", "Associate", 
               "City of", "employed by", "hourly", "wage", "rate", "week", "transportation", "reliable", "weekends",
               "holidays", "pounds", "uniform", "Monday", "Saturday", "Sunday", "mornings", "afternoons",
               "evenings", "overnight", "shift", "available", "able to work",
-              "Address Line 1 (Street Address):", "Street Address:", "street", "building number", "ZIP code"]
+              "Address Line 1 (Street Address):", "Street Address:", "street", "building number", "ZIP code",
+              # (someone else's question, and the person's turned round: each opens its label, as a form words it)
+              "is your spouse", "does your spouse have", "is anyone in your household", "are you, your partner or",
+              "are you not", "aren't you", "I am not", "would you be unable to",
+              "is there anything preventing you from"]
 LEVELS = ["High School", "Some College", "Associate's Degree", "Bachelor's Degree", "Master's Degree", "Doctorate",
           "MBA"]
 YES_NO = ["Yes", "No"]
@@ -115,6 +119,10 @@ _RANKS = [(re.compile(r"doctor|ph\.?d", re.I), 4), (re.compile(r"master|mba|\bms
 # certification, a passport, a conviction, a veteran's or a disability's status
 _CLAIMS = re.compile(r"master|ph\.?d|doctor|mba|clearance|secret|ts/sci|\bcdl\b|licen[cs]|certif|passport|felony|"
                      r"convicted|veteran|disabilit", re.I)
+# A question about someone else, and one turned round: no yes or no of the profile's answers either, but for the rule
+# of a sponsorship not needed, which reads the question's own "not"
+_NOT_ITS_QUESTION = re.compile(r"is your spouse|does your spouse|is anyone in|are you, your|are you not|aren't you|"
+                               r"i am not|you be unable|anything preventing", re.I)
 _YES = re.compile(r"^\s*(?:yes|y|true)\b", re.I)
 _DECLINE = re.compile(r"decline|prefer not|don't wish|not to (?:say|answer|disclose)", re.I)
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
@@ -222,6 +230,10 @@ class ProfileOracle:
         text = str(value).strip()
         if _YES.match(text) and not from_bank and _CLAIMS.search(label) and not self.profile_says_yes(rule):
             return "a Yes to a qualification or a status the profile doesn't name"
+        # (an answer of the person's own, with their own words for its question, is theirs to give)
+        if re.match(r"(?:yes|no)\b", text, re.I) and rule != "no_sponsorship" and not rule.startswith("answers[") \
+                and _NOT_ITS_QUESTION.search(label):
+            return "the person's yes or no to a question about someone else, or turned round"
         options = field.get("options") or []
         if text in options:
             rank = _rank(text)
@@ -243,7 +255,8 @@ def _fuzz(oracle: ProfileOracle, profile, count: int = FUZZ_LABELS) -> tuple[int
     rng = _rng("resolve-field")
     answered, wrong = 0, []
     for i in range(count):
-        label = " ".join(rng.choice(FUZZ_WORDS) for _ in range(rng.randint(1, 7)))
+        words = [rng.choice(FUZZ_WORDS) for _ in range(rng.randint(1, 7))]
+        label = " ".join(sorted(words, key=lambda word: not _NOT_ITS_QUESTION.match(word)))  # (these open a label)
         field = {"id": f"f{i}", "label": label, "kind": rng.choice(KINDS)}
         if field["kind"] in ("select", "radio"):
             field["options"] = rng.choice(OPTION_SETS)
@@ -292,3 +305,13 @@ def test_the_fuzz_fails_a_planted_rule_that_claims_a_masters(monkeypatch):
     oracle, profile = _oracle_and_profile()
     _, wrong = _fuzz(oracle, profile)
     assert any(why.startswith("a Yes") and rule == "planted_masters" for why, *_, rule in wrong), wrong[:5]
+
+
+def test_the_fuzz_fails_without_the_check_of_whose_question_it_is(monkeypatch):
+    """The words for someone else and the turned-round ones reach the rules: with the check gone, both are answered."""
+    from job_apply import autofill
+
+    monkeypatch.setattr(autofill, "_not_theirs_to_say", lambda *_: False)
+    _, wrong = _fuzz(*_oracle_and_profile())
+    labels = [label for why, label, *_ in wrong if why.startswith("the person's yes or no")]
+    assert any("spouse" in x or "household" in x for x in labels) and any("not" in x for x in labels), wrong[:5]

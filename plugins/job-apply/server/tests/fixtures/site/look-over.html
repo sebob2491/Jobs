@@ -8,7 +8,11 @@
        degree: the review page shows a degree the profile hasn't; noname: the applicant's name nowhere;
        noresume: an "Add Resume" the desk finds no box behind; many: nine required boxes the site filled; signup: a list
        that asks for a sign-up and that the site requires; ask: a required question only the person can answer, and
-       with writes the site writes that answer its own way as it takes it, with swaps it puts another in its place.
+       with writes the site writes that answer its own way as it takes it, with swaps it puts another in its place;
+       emergency: a name and a phone under "In Case of Emergency", consent under a line that agrees to have them called,
+       accordion under a heading that is a button, and named with only the first box's label to say whose they are;
+       asides under one with a question of its own between, plain under a line that is no heading, with one no part of a
+       person usually has, theirs under a reference's LinkedIn, and closing a plain line that ends plain references.
      And posting: not an application at all, a posting with its Apply Now and a "Hear from us" form.
      What the pages are like (pipeline_sending.py):
        extra: a step between the two, "Questions", with a required question only the person can answer, and with kept2 one
@@ -70,6 +74,18 @@
       + (has('ask') ? box('locker', 'Which locker room do you want? *', 'required') : '')
       + (has('texts') ? '<input type="checkbox" id="sms" checked><label for="sms">I agree to receive text messages about '
         + 'future openings</label><br>' : '')
+      + (has('emergency') ? '<h3>In Case of Emergency</h3>' + box('who', 'Name *', 'required') + box('ring', 'Phone *', 'required') : '')
+      + (has('consent') ? '<h3>References</h3><p>I authorize Example Fab to contact the references listed below.</p>' : '')
+      + (has('accordion') ? '<h2><button type="button">Emergency Contact</button></h2>' : '')
+      + (has('consent') || has('accordion') ? box('who', 'Name *', 'required') + box('ring', 'Phone *', 'required') : '')
+      + (has('named') ? box('who', 'Emergency Contact Name', '') + box('ring', 'Phone *', 'required') : '')
+      + (has('asides') ? '<h2>References</h2><fieldset><legend>May we contact them?</legend><label><input type="radio" '
+        + 'name="may" id="may" value="Yes"> Yes</label></fieldset>' + box('ring', 'Phone Number *', 'required') : '')
+      + (has('plain') ? '<div>Emergency Contact</div> ' + ['Name', 'Relationship', 'Language Spoken'].map((l, i) => box(`w${i}`, l)).join(' ')
+        + box('ring', 'Phone *', 'required') : '')
+      + (has('theirs') ? '<h2>Professional References</h2>' + box('who', 'Name') + box('link', 'LinkedIn *', 'required') : '')
+      + (has('closing') ? '<div>References</div>' + box('who', 'Name') + box('ring', 'Phone') + '<div>Certification</div>'
+        + '<p>The information provided is true and complete.</p>' + box('full', 'Full Name *', 'required') + box('on', 'Date') : '')
       + (has('noresume') ? '<button type="button">Add Resume*</button><br>' : ''),
       has('onepage') ? null : has('expires') ? () => job(true) : middle ? questions : review);
   }

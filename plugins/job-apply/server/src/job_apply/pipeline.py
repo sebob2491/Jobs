@@ -1647,6 +1647,11 @@ class Run:
     thanked: tuple[Any, ...] = ()
     not_gone: tuple[Any, ...] = ()
     part_way: tuple[Any, ...] = ()  # the page (_thanks_place) that a step's press led to, its thanks with more to come
+    # meanwhile: what such a page said of an application gone in; the other jobs one listed, by name, and that page's
+    # address; and the first step pressed on with boxes in it (_step_asks), which the way on may lead back to (_led_off)
+    said_in: str = ""
+    listed: tuple[str, frozenset[str]] = ("", frozenset())
+    first_step: tuple[Any, ...] = ()
     # the desk went on with it, begun, without the person's Resume, where they may have worked in its tab meanwhile:
     # the queue picked it up by itself past its pause (_pick_up_left), their Undo of its Skip, or Apply on it again
     # (desk.apply). A file in its upload may be their own pick: never replaced (Applier._replace_kept: the
@@ -1949,6 +1954,7 @@ class Run:
                                 "turn_held", "pass_mono", "watch_for", "carried", "carried_from",
                                 "carried_stop", "carried_mark", "carried_prior",
                                 "review_retyped", "maybe_sent", "maybe_from", "thanked", "not_gone", "part_way",
+                                "said_in", "listed", "first_step",
                                 "hand_stop", "hand_press", "hand_heard", "hand_listening",
                                 "hand_bound", "learned_tried", "similar", "stop_boxes",
                                 "offer_n", "mail_told", "mail_theirs",
@@ -2042,6 +2048,7 @@ class _Pass:
     # when the pass began (time.monotonic()), later by the waits that are no part of its own time: PASS_SECONDS from it
     began: float
     stalls: int = 0
+    others: set[str] = field(default_factory=set)  # the Applies on the lap's page that are other jobs' (_other_jobs)
     # the lap's page asked for an email or a code (a step that may email the person, but a sign-in with its password):
     # a stop on the next lap is never tried again by itself either (a 5xx right after the email step's NEXT: another
     # try would go through the email step again and ask for another code, the coordinator's call)
@@ -3253,7 +3260,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 or _FIX_DATE.search(value):
             return None
         places = [str(box.get("section") or ""), str(box.get("sublabel") or ""), *[str(h) for h in headings]]
-        if any(_FIX_PLACE_NEVER.search(p) for p in places):
+        if any(_FIX_PLACE_NEVER.search(p) for p in places) or autofill.another_persons(places[0]):
             return None
         if similar.sheet_key(box, company) is None or not similar.may_ask(asked, company):
             return None
@@ -5135,12 +5142,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """A step's button is about to be pressed on the application's page (`data`): until a further step of it shows
         (_step_shown), the press may have sent it."""
         run.maybe_sent, run.maybe_from = button.strip() or "a button", _step_place(data)
+        if _app_fields(data):
+            run.first_step = run.first_step or _step_asks(data)
 
     def _sent_nothing(self, run: Run, before: tuple[Any, ...] | None = None) -> None:
         """That press sent nothing (a further step showed), or wasn't made: then `before`, as it was until then."""
         run.maybe_sent, run.maybe_from = before or ("", run.maybe_from)
         if before is None:
-            run.not_gone = ()
+            run.not_gone, run.said_in, run.listed = (), "", ("", frozenset())
 
     def _step_shown(self, run: Run, ps: _Pass, data: dict[str, Any], text: str) -> None:
         """The page as the pass looks at it, after a press that may have sent the application: does it show that nothing
@@ -5156,6 +5165,91 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         been = {(k[0], k[1], k[4]) for k in ps.pressed[ps.since:] if len(k) > 4}
         if place != run.maybe_from and place not in been and _goes_on_with_it(data, text):
             self._sent_nothing(run)
+
+    async def _other_jobs(self, run: Run, ps: _Pass, data: dict[str, Any], text: str) -> None:
+        """Which Applies on a page after such a press are plainly another job's (ps.others), never a way on; and the
+        jobs it lists so. Never one that sends a form with boxes, nor one whose link names this job. Another's stands
+        under a heading over other jobs, or in a card with other names than this job's title where the page or a link
+        says so: the Apply's link names another job; the page says the application went in; or it is one of several,
+        its card a job's by a title the desk knows or by its link."""
+        ps.others = set()
+        ways = [a for a in data.get("actions") or [] if _action_in(a)]
+        if not run.maybe_sent or _application_boxes(data) and not ways:
+            return
+        job = self.srv.tracker().get(run.job_id, with_description=False) or {}
+        title = run.title or str(job.get("title") or "")
+        # (after its thanks, an "Apply": never a "Start application")
+        gone = {a["id"] for a in ways if re.search(r"\bapply\b", a["text"], re.I)} if _says_it_is_in(text) else set()
+
+        def another(link: str) -> bool | None:  # (by the job's id in it; None where it names none)
+            return _names_another_job(link, job, run.form_at) if _names_a_job(link) else None
+        applies, listed = await self.srv.browser.other_jobs([a["id"] for a in ways])
+        names = {n["text"] for n in listed if not _its_title(n["text"], title) and (
+            _a_jobs_title(n["text"]) or another(n["href"]))}
+        for a in applies:
+            link = another(a["href"])
+            if a["sends"] or link is False:
+                continue
+            # (its title is the first name in a card, or a name that holds it whole: never a "Phoenix, AZ" after it)
+            card = [] if any(_its_title(n["text"], title) if n is a["card"][0] else _has_title(n["text"], title)
+                             for n in a["card"]) else [n for n in a["card"] if not _ABOUT_IT.search(n["text"])]
+            jobs = [n for n in card if link or a["id"] in gone and n["strong"] or len(applies) > 1 and (
+                _a_jobs_title(n["text"]) or another(n["href"]))]
+            # (a heading as big between the two is a card's own, but one about the application, or this job's title)
+            ends = a["past"] or _its_title(a["under"], title) or _ABOUT_IT.search(a["under"]) \
+                or any(_its_title(x, title) for x in a["after"])
+            if a["over"] and not ends or jobs:
+                ps.others.add(a["id"])
+                names |= {n["text"] for n in jobs or card[:1]}
+        if names:
+            run.listed = _steady_url(data.get("url")), frozenset(map(norm, names))
+
+    async def _led_off(self, run: Run, ps: _Pass, data: dict[str, Any], text: str) -> bool:
+        """Did the way on from a page after such a press lead off the application: to a job that page listed as another,
+        by its heading; or, once a page has said that it went in, back to its first step, or to its posting (not after
+        thanks for applying alone, which a site also says before it asks how to)? The person is asked, and nothing is
+        filled or pressed there; a form their Carry on finds in its tab is their word that it goes on there, its Submit
+        theirs."""
+        if not run.maybe_sent:
+            return False
+        heads, page = [str(h) for h in data.get("headings") or []], _steady_url(data.get("url"))
+        # (a page before this one listed other jobs: not its own foot, which every step of a form may have)
+        listed = bool(run.listed[1]) and page != run.listed[0]
+        first = bool(run.first_step) and _back_at(run.first_step, _step_asks(data), listed)
+        said, where = _says_it_is_in(text), ""
+        if page != run.listed[0] and (other := next((h for h in heads if norm(_FOR_A_JOB.sub("", h)) in run.listed[1]),
+                                                    "")) and not any(_its_title(h, run.title) for h in heads):
+            where = f"another job's page (\u201c{_short(other)}\u201d)"
+        elif first and (run.said_in or listed and len(run.first_step[2]) > 1):
+            where = "this application's first step"
+        elif run.said_in and not _ONLY_THANKS.match(run.said_in) and not said and self._its_posting(run, ps, data):
+            where = "this job's posting"
+        if not where:
+            if not first and (not run.said_in or said and _ONLY_THANKS.match(run.said_in)):
+                run.said_in = said
+            return False
+        run.pressed_before = True
+        if not ps.pressed and not run.opened_fresh and _app_fields(data):
+            run.said_in, run.listed, run.submit = "", ("", frozenset()), False
+            return False
+        how = (f"\u201c{_short(run.maybe_sent)}\u201d then led to {where}" if ps.pressed else
+               f"the job's tab is at {where}")
+        await self._bring_forward(run)
+        self._pause(run, "check_submit", "A step's button I pressed may have sent the application"
+                    + (f" (the page said \u201c{_short(run.said_in)}\u201d)" if run.said_in else "")
+                    + f", and {how}, so I filled in nothing there. Check your email or the site: if it went in, press "
+                    "\u201cI submitted it myself\u201d; if it didn't, open this job's application form in the desk's "
+                    "browser window, then press Carry on. Its Submit is yours to press.", code="check_submit")
+        return True
+
+    def _its_posting(self, run: Run, ps: _Pass, data: dict[str, Any]) -> bool:
+        """Is a page with nothing to fill the job's own posting: its Apply, at its address or under its title?"""
+        job = self.srv.tracker().get(run.job_id, with_description=False) or {}
+        return not _application_like(data) and any(
+            re.search(r"\bapply\b", final_text(a["text"]), re.I) and a["id"] not in ps.others
+            for a in data.get("actions") or [] if _action_in(a)) and (
+            _steady_url(data.get("url")) in {_steady_url(job.get(k)) for k in ("url", "apply_url")}
+            or any(_has_title(str(h), run.title) for h in data.get("headings") or []))
 
     async def _says_it_went(self, run: Run, data: dict[str, Any], text: str) -> bool:
         """The page says the application went in, right after a step's press of the desk's (a last step whose Continue
@@ -5682,7 +5776,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 data, text = await self._look()
                 run.page_info = _page_info(data)
             kind = classify(data, text)
+            await self._other_jobs(run, ps, data, text)
+            if await self._led_off(run, ps, data, text):
+                return
             self._step_shown(run, ps, data, text)
+            if not run.maybe_sent:  # (a further step of this application: its own buttons, whatever stands there)
+                ps.others = set()
             limited = _try_later(data)
             if limited and not (waited_out and not ps.pressed and not ps.sign_ins):
                 # "Too Many Attempts. Try Again Later." (Oracle after many sign-up emails in a day):
@@ -6621,7 +6720,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         forward_here = any(_forward(a) and not a.get("disabled") and not a.get("is_submit")
                            for a in lap.data.get("actions") or [])
         if ((lap.kind == "form" or run.seen_form and not lap.entry_here) and not forward_here
-                and (submits := await srv.browser.find_submit())):
+                and (submits := [a for a in await srv.browser.find_submit() if a["id"] not in ps.others])):
             if _sign_up_box(lap.data, submits):
                 # the State of Arizona's "Apply Now": its button sends the name and email on, and the
                 # application is after it. A sending button is the person's to press
@@ -6635,7 +6734,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     return _Then.AGAIN
             await self._finish(run, lap.data, lap.text)
             return _Then.STOP
-        lap.action = pick_next(lap.data.get("actions") or [], in_form=lap.kind == "form")
+        lap.action = pick_next([a for a in lap.data.get("actions") or [] if a["id"] not in ps.others],
+                               in_form=lap.kind == "form")
         note = next((a for a in lap.data.get("actions") or [] if _DISMISS_NOTE.match(a.get("text", "").strip())
                      and not a.get("disabled")), None) if lap.action is None and lap.kind == "page" else None
         if note is not None and note["text"] not in ps.dismissed:
@@ -7389,6 +7489,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         code="application_ended")
             return _Then.STOP
         if await self._says_it_went(run, data, text):
+            return _Then.STOP
+        if ps.others and run.not_gone[:1] != (_step_place(data),):
+            self._may_be_in(run, data, "")
+            await self._bring_forward(run)
+            self._pause(run, "check_submit", f"I pressed \u201c{_short(run.maybe_sent)}\u201d, and the page now has "
+                        "no way on but another job's Apply: it may have gone in. Check your email or the site: if it "
+                        "did, press \u201cI submitted it myself\u201d; if it didn't, press Carry on.",
+                        code="check_submit")
             return _Then.STOP
         if run.not_gone and run.not_gone[1] and run.not_gone[0] == _step_place(data):
             # (the page whose thanks the person said aren't this application's, with nothing on it that goes on)
@@ -10260,6 +10368,42 @@ def _mid_application(data: dict[str, Any], text: str, stepped: bool = False) -> 
         _FORWARD.match(t) and (boxes or t.lower().startswith("save")) for t in steps)
 
 
+# An application gone in, in words that browser.CONFIRMATION_RE leaves out ("Application sent!"): they only keep the
+# desk from beginning it again (Applier._led_off)
+_IS_IN = re.compile(r"\bapplication (?:(?:is|was|has been) )?(?:now )?(?:sent|received|submitted|complete)\b|"
+                    r"\b(?:received|got) your application\b", re.I)
+
+
+def _says_it_is_in(text: str) -> str:
+    """A page's own words that the application went in, or ""."""
+    flat = " ".join((text or "").replace("\u2019", "'").split())
+    said = [*sorted(confirmations(text)), *(
+        m[0] for m in _IS_IN.finditer(flat) if not _NOT_IN_YET.search(flat[:m.start()][-60:]))]
+    return min(said, key=lambda x: bool(_ONLY_THANKS.match(x)), default="")  # (its plainest words first)
+
+
+# (thanks that don't say it is in: "Thank you for applying", "Thanks for your application")
+_ONLY_THANKS = re.compile(r"thank(?:s| you) for (?:applying|your\b)", re.I)
+# (a heading about this application and what's left of it: no job's title)
+_ABOUT_IT = re.compile(r"\b(?:apply|application|you|your|steps?|start(?:ed)?|finish|complete|questions?)\b", re.I)
+_NOT_IN_YET = re.compile(r"\b(?:no|not|never|once|after|when|if|until|before|unless)\b[^.!?]*$", re.I)
+_FOR_A_JOB = re.compile(r"^\W*(?:apply(?:ing)?(?: now)?|(?:job )?application)\s*(?:\bfor\b|\bto\b|[:\u2013\u2014-])\s*"
+                        r"(?:the )?|\s+[|\u2013\u2014-]\s.*$", re.I)  # ("Apply: Process Tech - Tempe")
+
+
+def _step_asks(data: dict[str, Any]) -> tuple[Any, ...]:
+    """A step by its bare address, its headings and the questions of its boxes."""
+    return (_bare(str(data.get("url") or "")), tuple(data.get("headings") or []),
+            frozenset(norm(clean_label(str(f.get("label") or ""))) for f in _app_fields(data)))
+
+
+def _back_at(step: tuple[Any, ...], now: tuple[Any, ...], more: bool = False) -> bool:
+    """Is a page this step again: its headings and its questions, or at its address no others than its own; or
+    (`more`), drawn otherwise, all of the two or more it asked with others beside them?"""
+    return bool(now[2]) and now[1] == step[1] and (now[2] == step[2] or now[0] == step[0] and now[2] <= step[2]
+                                                  or more and len(step[2]) > 1 and step[2] <= now[2])
+
+
 def _new_required(before: dict[str, Any], after: dict[str, Any]) -> bool:
     """Did filling the page bring up required fields that weren't there before?"""
     seen = {f.get("id") for f in before.get("fields") or []}
@@ -11159,6 +11303,14 @@ def _named_jobs(url: str, whole: bool = False) -> set[str]:
     return {i.casefold() for i in ids} | more
 
 
+def _names_a_job(href: str) -> bool:
+    """Does a link name a job by a job's own key or path ("?jobId=80012", "/job/80012/apply"), not only by a number that
+    may be an employer's or an application's ("/c/10442/apply/15", "/application/55512/start", "?id=77120")?"""
+    parts = urlparse(href)
+    return bool(_LINK_JOB_PATH.search(parts.path)) or any(
+        k.lower() != "id" and _LINK_JOB_KEY.fullmatch(k) and re.search(r"\d", v) for k, v in parse_qsl(parts.query))
+
+
 def _names_another_job(href: str, job: dict[str, Any], form_at: str = "") -> bool | None:
     """Does this link to an application name a job by its id, and not this one? This one's ids are those of its
     addresses in the tracker, its own there, and of the first form filled for it (`form_at`: the site's own id, which
@@ -11202,6 +11354,20 @@ def _after_own_form(run: Run, action: dict[str, Any], data: dict[str, Any], text
     if any(_a_jobs_title(h) and not _names_job(h, run.title) for h in heads):
         return False
     return bool(_NEXT_IS_THE_REST.search(" ".join(text.split()))) or any(_has_title(h, run.title) for h in heads)
+
+
+# (words that don't tell a job's title written one way from it written another)
+_NOT_OF_A_TITLE = frozenset("a an and at for in of on or the to with".split())
+
+
+def _its_title(said: str, job_title: str) -> bool:
+    """Is this the job's title, or that written otherwise: one's words all in the other's, but for a store's number and
+    how senior is spelled ("Barista, Chandler AZ" for "Barista - Chandler, AZ", "Senior ..." for "Sr. ...")?"""
+    def words(x: str) -> set[str]:
+        return {{"sr": "senior", "jr": "junior"}.get(w, w) for w in norm(x).split()
+                if w not in _NOT_OF_A_TITLE and not w.isdigit()}
+    a, b = words(said), words(job_title)
+    return _names_job(said, job_title) or bool(a and b) and (a <= b or b <= a)
 
 
 def _has_title(said: str, job_title: str) -> bool:

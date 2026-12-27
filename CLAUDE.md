@@ -198,7 +198,9 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - The search check (no `--pipeline`, no `--role`) asks each employer for its own list's role and state
     (`live_identity.search_roles`; an hourly list's employer the store jobs'), puts one Workday data centre's employers
     in one process (`data_centre_groups`), and prints a `::warning::` line where a site counts openings in the area and
-    the desk kept none (for an hourly Oracle site that gave no count, one request by distance).
+    the desk kept none (for an hourly Oracle site that gave no count, one request by distance). An employer
+    whose site answers with nothing for its role is asked once more with no title (never one that refused): openings
+    then make it "works", "none for this role", not "empty".
   - Add `--save-postings <dir>` (the search check, not `--pipeline`) to save each job system's first posting API
     answer, scrubbed, as `<dir>/<system>.json`: the form of the posting readers' fixtures (`tests/fixtures/postings`,
     made up today). Look one over before it replaces a made-up one (the repo is public).
@@ -339,6 +341,20 @@ this file says otherwise, it wins.
   page as it lands: one that waited while a step was saved, its button the Submit by then or another
   step of the application there (`formjs.STEP_JS`: one the desk hasn't looked at), is taken back
   (`browser._press_as_it_was`), and the page is looked at again.
+  - After a step's press that may have sent the application (until a further step of it shows), an Apply that the page
+    says is another job's is never pressed, as a way on or as a Submit (`browser.OTHER_JOBS_JS`,
+    `Applier._other_jobs`). The page says so where the Apply stands under a heading over other jobs ("Similar jobs",
+    "You may also like"), or in a card with another name than this job's title: once the page thanks for applying or
+    says it went in, by that alone (its heading or link saying nothing of the application or its steps); else where the
+    Apply's link names another job's id, or, of several Applies, the card's title is one the desk knows or its link
+    names another job's. Never one whose link names this job's id, nor a form's own Submit over its boxes. What this can't tell, as before: the one Apply of a page with no thanks, in a card
+    whose name the page ties to no other job, is gone on with (many sites write this job's title otherwise there).
+    The desk stops for the person to check, filling in nothing there, where nothing else goes on, where the way on opens
+    a page headed by a job the page before listed as another, and, once a page has thanked for applying, where it leads
+    back to the first step (or, once an earlier page has listed other jobs so, whatever its thanks, to that step with other boxes
+    beside its own two or more), or, once one has said it was received, sent, submitted or complete, to the posting
+    (`_led_off`). A form their Carry on finds in the tab after that is their word to go on there; its Submit is theirs.
+
   "Submit for me" sends only an application the desk looked over, each page as it left it and the last one again right
   before the press, and found nothing on for the person to look at; any other waits for the person's own Submit, which
   none of this holds back, with what to look at listed on its card (`review_check.py`, `pipeline_sending.py`; its answers
@@ -519,6 +535,29 @@ this file says otherwise, it wins.
   answers by itself (as automatic as possible: the owner's call, Oct 21; e.g. "Can you provide
   proof of U.S. citizenship?" from `us_citizen`); it asks only what the profile can't say, and
   never overstates.
+  - The person's own name, phone, email and address never go into a box the page says is someone else's
+    (`formjs.WHOSE_JS`, which gives the box that part's name as its section). Two things say so, and nothing else does:
+    - a heading, a legend or a bold or plain line whose name, before any note on it, is one of a short list
+      (`formjs.SURE`: references, an emergency contact, next of kin, a spouse, a parent or guardian, a witness, a
+      beneficiary, dependents, relatives employed here); never a choice's words beside its tick ("Friend"), nor a job's
+      own number alone on its line ("Job reference: JR-20431"; "Reference 001" is a person's). Its boxes are
+      theirs until the applicant's part by name, another heading as high, a statement to sign or the end of its container (a heading's own section: a line past it
+      over details neither was asked yet): never until a note, a sentence, a
+      question of its own or a box no list knows (one begun by a line that is no heading ends as well at a line over
+      details the applicant hasn't been asked yet, once it had a phone or email of its own);
+    - once the form has asked the applicant's own of the same, or beside a "Relationship" box: any other word for
+      people (`formjs.PEOPLE`: a referral, a contact person, a guardian; a supervisor after a job's company too), or a
+      bare box right after one named for someone else ("Emergency Contact Name", then "Phone"). Before that such a word is the
+      posting's: a job's title, an employer's or a recruiter's name stops nothing.
+    - Under both, as a floor, 0.4.89's reading of references, emergency contacts and next of kin (`peoplesParts`): under
+      a heading of theirs, or a plain line over words that ask how they know the applicant, whatever its number or note
+      says, every box is theirs up to the next heading as high or a line that names the applicant outright ("Your
+      Information"). "Personal Details" or a new section under "Emergency Contact" may be the contact's: asked.
+    - Where the page leaves it open, the box is asked. What it can't tell yet, as before: another person's part first
+      on a page under a name not on the short list ("Current Supervisor"), or in no word it knows (another language).
+  - A yes or no of the profile's answers only a question put to the person: one about someone else ("Is your spouse a
+    U.S. citizen?"), turned round ("Are you not a U.S. citizen?", "Would you have any objection to relocating?") or
+    about their authorization's end is asked (`autofill._not_theirs_to_say`).
 - **Remembered answers** (an answer given on a card, kept in the person's `answers.yaml`) stay where they were given:
   - one from another person's or thing's section (an emergency contact, a reference, a past employer, a school) only
     under that same section, and none from elsewhere under one; one about one employer's place or one posting's terms
