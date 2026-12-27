@@ -3152,7 +3152,7 @@ def test_a_step_the_site_took_is_not_pressed_again_while_nothing_shows(srv, job_
     one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
     a = a_desk_on(srv, job_apply_home).applier
     posts: list[str] = []
-    answers = list(more.pop("answers", []))
+    answers, more = list(more.get("answers", [])), {k: v for k, v in more.items() if k != "answers"}
 
     async def save(route):
         posts.append(route.request.url)
