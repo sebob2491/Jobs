@@ -1749,15 +1749,21 @@ def pack_added_employer(company: Any) -> bool:
     names? An ID kept for an employer (the profile's employee_ids, an answer kept `at` one) never goes to it: a pack
     may add a board under a well-known name (the third security review). False with no pack in use; True, with one,
     where the files can't be read (the ID is then asked, never filled: asking is harmless)."""
+    return bool(pack_added_employers([company]))
+
+
+def pack_added_employers(companies: Iterable[Any]) -> set[Any]:
+    """Those of `companies` that are employers only a pack adds (pack_added_employer), the files looked at once for
+    all of them: the day's pass asks of every opening's employer at once."""
     from .search import _companies_in, employer_lists, own_companies_path  # (search reads this module)
 
-    name = norm(company)
-    if not name:
-        return False
+    asked = {company: name for company in companies if (name := norm(company))}
+    if not asked:
+        return set()
     try:
         if not config.pack_lists() and config.data_file("companies.yaml") == config.PLUGIN_ROOT / "data" / \
                 "companies.yaml":
-            return False
+            return set()
         shipped, in_use, own = employer_lists(True), employer_lists(), own_companies_path()
         files = [own, *shipped.values(), *in_use.values()]
         key = tuple((str(p), p.stat().st_mtime_ns if p.exists() else 0) for p in files)
@@ -1769,9 +1775,10 @@ def pack_added_employer(company: Any) -> bool:
             _PACK_ADDED.clear()
             _PACK_ADDED[key] = got = (installed, added)
     except Exception:  # (a companies file written oddly, with a pack in use: its employers can't be told apart)
-        return True
+        return set(asked)
     installed, added = got
-    return any(_same_employer(name, n) for n in added) and not any(_same_employer(name, n) for n in installed)
+    return {company for company, name in asked.items()
+            if any(_same_employer(name, n) for n in added) and not any(_same_employer(name, n) for n in installed)}
 
 
 def _alias_table() -> tuple[dict[str, list[str]], dict[str, str]]:

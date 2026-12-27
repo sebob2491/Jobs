@@ -133,7 +133,8 @@ def test_the_settings_menu_marks_the_panel_pressed_and_back_returns_to_the_one_b
 
 def test_the_keyboard_goes_through_settings_menu_and_into_the_panel_in_reading_order(srv):
     """Tab goes down Settings' menu, its eight links in order, and from the last into the panel shown: its first
-    control, then the next, as they read (the Applying panel: Submit for me, Practice mode, Make my accounts, Agree to
+    control, then the next, as they read (the Applying panel: Autopilot's switch, time (Chromium stops at each of its
+    parts) and two limits, Submit for me, Practice mode, Make my accounts, Agree to
     required notices, Cookie banners' two choices, Keep the browser in the background, Say No to sign-ups the site
     insists on, Jobs at once's 1 to 5,
     Don't wait for me, the Safety window's button, For fixing the desk). Enter on a link opens its panel."""
@@ -145,12 +146,13 @@ def test_the_keyboard_goes_through_settings_menu_and_into_the_panel_in_reading_o
             async with person_browser() as browser:
                 page = await browser.new_page(viewport={"width": 1280, "height": 900})
                 await open_desk(page, desk, "settings/applying")
+                await page.wait_for_function("document.querySelector('#ap-cap').value !== ''")
                 focused = """() => { const el = document.activeElement;
                     return el.getAttribute('href') || el.id || (el.dataset.atOnce && 'at-once-' + el.dataset.atOnce)
                       || el.textContent.trim(); }"""
                 await page.focus(".snav a[href='#settings/profile']")
                 order = []
-                for _ in range(len(PANELS) + 18):  # (four switches more: Quiet, Decline sign-ups, Learn, Suggest)
+                for _ in range(len(PANELS) + 25):  # (four switches more: Quiet, Decline sign-ups, Learn, Suggest)
                     order.append(await page.evaluate(focused))
                     await page.keyboard.press("Tab")
                 # (Shift+Tab back up to Accounts and passwords, the menu's fourth link; Enter: its panel shows, and
@@ -172,7 +174,8 @@ def test_the_keyboard_goes_through_settings_menu_and_into_the_panel_in_reading_o
             await desk.stop()
 
     order, pressed, ring, then = run(go())
-    assert order == [*(f"#settings/{panel}" for panel in PANELS), "set-auto", "set-practice", "set-accounts",
+    assert order == [*(f"#settings/{panel}" for panel in PANELS), "ap-on", "ap-at", "ap-at", "ap-at", "ap-at",
+                     "ap-cap", "ap-week", "set-auto", "set-practice", "set-accounts",
                      "set-notices", "Decline", "Accept if there is no other way", "set-quiet", "set-decline",
                      "at-once-1", "at-once-2", "at-once-3", "at-once-4", "at-once-5", "dont-wait", "learn-me",
                      "similar-me", "safety-btn", "For fixing the desk"], order

@@ -47,7 +47,7 @@ from .search import (ICIMS_FRAME, WATCH, Reach, all_alternatives, companies_path
                      places_read_once, rmk_search, search_companies, set_search_area, sfclassic_search,
                      sitecore_search, title_in_query, ukg_board_url, ukg_search, unanswered, unreached_at, wordings_for)
 from .search import search_area as search_area_now
-from .tracker import APPLICATION_STATUSES, Tracker, standing
+from .tracker import APPLICATION_STATUSES, PRESSING, Tracker, held_says, standing
 
 if TYPE_CHECKING:  # (the mcp package is imported only once a tool is offered: _made_server)
     from mcp.server.mcpserver import MCPServer
@@ -1982,6 +1982,14 @@ def _mark_ready(job: dict[str, Any], note: str) -> None:
         tracker().update(job["id"], note=note)
 
 
+def _pressed(job_id: int, state: str) -> None:
+    """tracker.pressed, never in the way of what the press did: a row left at "pressing" counts as sent."""
+    try:
+        tracker().pressed(job_id, state)
+    except sqlite3.Error:
+        _log.warning("couldn't keep how job %s's press ended", job_id, exc_info=True)
+
+
 def _write_record(path: Path, record: dict[str, Any]) -> None:
     with contextlib.suppress(OSError):  # the tracker keeps the note either way
         path.write_text(json.dumps(record, indent=2), encoding="utf-8")
@@ -2021,6 +2029,7 @@ async def _through_certify(first: dict[str, Any], review_url: str) -> tuple[dict
     from .pipeline import _may_accept_notices
     from .pipeline_sending import its_submit, own_press, things_said
 
+    own = own_press.get()
     now = await browser.inspect(include_dropdown_options=False)
     headings = " · ".join(str(h) for h in now.get("headings") or [])
     errors = [str(e) for e in first.get("errors") or [] if _FORM_ERROR.search(str(e or ""))]
@@ -2045,7 +2054,7 @@ async def _through_certify(first: dict[str, Any], review_url: str) -> tuple[dict
                        f"press “{said}” yourself (settings.accept_notices is off, so certifying is yours)."), ""
     # (the desk sending it by itself, "Submit for me": this page looked over first, as each one before it was)
     # (what's there to look at is on the job's card, never in these words: they go to its log and the run history)
-    press, own = final[-1]["id"], own_press.get()
+    press = final[-1]["id"]
     if own is not None and (n := await own.looks(now)):
         return first, (f"This application needs your certification, and {things_said(n)}. Read the page in the desk's "
                        f"browser window, then press “{said}” there yourself."), ""
@@ -2055,6 +2064,9 @@ async def _through_certify(first: dict[str, Any], review_url: str) -> tuple[dict
     try:
         second = await browser.press_submit(press, **({"sure": own.sure} if own is not None else {}))
     except SubmitBlocked as e:  # (gone meanwhile: nothing more pressed)
+        if own is not None and own.in_their_hands() == "theirs":
+            return first, (f"You pressed “{said}” yourself on the page that sends it, so the desk didn't. Check the "
+                           "page or your email, and press it again only if it didn't go in."), ""
         return first, f"I couldn't press “{said}” on the page that sends it ({e}). Press it yourself there.", ""
     return second, "", f"{headings or 'the final page'}: {said}"
 # A job the tracker kept apart from one it may be the same posting as (an Indeed job and the employer's): what Claude's
@@ -2124,7 +2136,7 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
     if policy == "user_clicks_submit":
         _mark_ready(job, f"filled on {ATS_NAMES.get(ats, ats)}")
         return {
-            "submitted": False,
+            "submitted": False, "theirs_to_press": ATS_NAMES.get(ats, ats),
             "reason": f"{ATS_NAMES.get(ats, ats)} prohibits automated submission. Ask the user to review the "
                       "browser window and click Submit themselves, then call update_job(status='applied').",
         }
@@ -2202,6 +2214,21 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
     if now != was and now in _SUBMIT_GONE:
         return {"submitted": False, "already": True,
                 "reason": "Not pressed: the job was marked as applied (or skipped) while its page was checked."}
+    # who presses, kept for autopilot's limits (tracker.may_press): asked here, at the press, so that nothing comes
+    # between the check and it. Only autopilot is ever refused; the person's press goes on even if it can't be kept
+    press = PRESSING.get()
+    # (autopilot's: a switch turned off while the page was looked over is obeyed, with nothing awaited between this and
+    # the press)
+    if press.by == "autopilot" and (stopped := press.stopped()):
+        return {"submitted": False, "held": "stopped", "reason": stopped}
+    cap, per_employer = press.limits()
+    try:
+        refused = tracker().may_press(job["id"], press.by, cap, per_employer, press.clock())
+    except sqlite3.Error:
+        _log.warning("couldn't keep job %s's press", job["id"], exc_info=True)
+        refused = "" if press.by == "person" else "unread"
+    if refused:
+        return {"submitted": False, "held": refused, "reason": held_says(refused, cap, per_employer)}
     try:
         earlier: str | None = record.read_text(encoding="utf-8")
     except OSError:
@@ -2219,13 +2246,16 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
                                  "is yours")
                 _write_record(record, {**result, "confirmed": False, "state": "left to the person", **pressed_on,
                                        "at": datetime.now().isoformat()})
+                _pressed(job["id"], "")
                 return {"submitted": False, "for_person": for_person, "reason": for_person, "url": result["url"]}
     except SubmitBlocked as e:  # nothing was pressed: the record is as it was
         with contextlib.suppress(OSError):
             record.write_text(earlier, encoding="utf-8") if earlier is not None else record.unlink(missing_ok=True)
+        _pressed(job["id"], "")
         return {"submitted": False, "reason": str(e)}
     except Exception:
         tracker().update(job["id"], note="pressed Submit; it didn't finish, so it may or may not have gone")
+        _pressed(job["id"], "unconfirmed")
         raise
     # the tracker first: a full disk mustn't lose a confirmed submit
     if result["confirmed"]:
@@ -2233,6 +2263,7 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
     else:
         tracker().update(job["id"], note="pressed Submit; no confirmation showed")
     _write_record(record, {**result, **pressed_on, "at": datetime.now().isoformat()})
+    _pressed(job["id"], "confirmed" if result["confirmed"] else "unconfirmed")
     with contextlib.suppress(Exception):  # a tab the confirmation closed
         await browser.screenshot(full_page=False, save_to=folder / "after-submit.jpg")
     return {

@@ -51,6 +51,9 @@ FLOORS: dict[str, float] = {
     "job_apply.pipeline_accounts": 85.2,
     "job_apply.pipeline_filling": 94.3,
     "job_apply.pipeline_mail": 87.9,
+    "job_apply.autopilot": 95.0,  # (tests/test_autopilot.py alone, Dec 23)
+    "job_apply.picks": 97.0,  # (tests/test_picks.py alone, Dec 23)
+    "job_apply.startup": 95.0,  # (tests/test_autopilot.py alone, Dec 24)
     "job_apply.postings": 95.5,
     "job_apply.recommend": 94.5,
     "job_apply.render": 92.2,

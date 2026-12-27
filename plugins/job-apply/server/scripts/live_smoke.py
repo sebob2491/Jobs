@@ -83,6 +83,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlsplit
 
+# (which also keeps autopilot off, whatever a desk.json says: nothing here begins a job by itself)
 os.environ["JOB_APPLY_NEVER_SUBMIT"] = "1"
 # each step of a Workday date said in the log (what the site does with it)
 os.environ.setdefault("JOB_APPLY_DATE_TRACE", "1")

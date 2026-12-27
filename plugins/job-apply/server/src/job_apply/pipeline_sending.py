@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import config, never_reached, pipeline
 from .browser import EVERY_WORD
+from .browser_hands import Hands
 from .never import _never_for_them
 from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
                            kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
@@ -46,6 +47,19 @@ _GOING_ON = re.compile(r"\bappl(?:y|ying|ied|ications?)\b|\b(?:continuing|procee
 LAST_LOOKS = 3  # times an application is looked over as it's about to go, where the page changes in between
 
 
+# The person at work in the page as the desk is about to send it: how long they must have been still, how long the desk
+# waits for that, and how long for the site's answer to what their own press there may have sent, in seconds
+HANDS_STILL = 5
+HANDS_WAIT = 120
+ANSWER_WAIT = 30
+# Why a send waits for them (OwnPress.held), as the desk says it
+HANDS_SAY = {
+    "theirs": "you pressed its Submit yourself",
+    "typing": "you were at work in the page",
+    "sending": "the site was still working on something you did in the page",
+}
+
+
 @dataclass
 class OwnPress:
     """A Submit the desk is about to press by itself (Submit for me): the tab and the button it looked over, the page's
@@ -56,15 +70,37 @@ class OwnPress:
     boxes: tuple[Any, ...]
     may: Callable[[], bool]  # may it still go by itself (Submit for me on, Troubleshooting off, the job not skipped)?
     looks: Callable[[dict[str, Any]], Awaitable[int]]  # looks over the page this one leads to, whose button sends it
-    held: str = ""  # why it wasn't pressed: "changed" (the page: to be looked over again), or "off"
+    hands: Hands | None = None  # what the person does in that tab meanwhile
+    words: str = ""  # the button's own
+    held: str = ""  # why it wasn't pressed: "changed" (the page: to be looked over again), HANDS_SAY's, or "off"
+    shown: dict[str, Any] = field(default_factory=dict)  # the page as it was looked over
 
     def looked_over(self, page: Any, data: dict[str, Any], button: str) -> None:
-        self.page, self.button, self.boxes = page, button, boxes_as_shown(data)
+        self.page, self.button, self.boxes, self.shown = page, button, boxes_as_shown(data), data
+        self.words = next((" ".join(str(a.get("text") or "").split())[:60] for a in data.get("actions") or []
+                           if a.get("id") == button), "")
+
+    def in_their_hands(self) -> str:
+        """Why the page is the person's just now (HANDS_SAY's), "" when it isn't: they pressed the button that sends it
+        themselves, are typing there, or did something there that the site hasn't answered. Only their own keys and
+        presses count: no request the page makes by itself holds a send."""
+        if self.hands is None:
+            return ""
+        return ("theirs" if self.hands.pressed(self.button, self.words) else "typing" if self.hands.busy(HANDS_STILL)
+                else "sending" if self.hands.sending() else "")
+
+    def settled(self) -> bool:
+        """Has the person's own press there had its answer: nothing it sent is out, nor was it a moment ago?"""
+        return self.hands is None or not (self.hands.sending(self.button, self.words)
+                                          or self.hands.busy(HANDS_STILL, self.button, self.words))
 
     def sure(self, data: dict[str, Any], words: str | None) -> str:
         if not self.may():
             self.held = "off"
             return "Not sent: sending by itself was turned off as it was about to go."
+        if hands := self.in_their_hands():
+            self.held = hands
+            return f"Not sent: {HANDS_SAY[hands]} as it was about to go."
         # (`words`: the page's, None where they couldn't be read; one that agreed to more when it was looked over was
         # never about to go)
         if words is None or applying_agrees(words, data.get("fields") or []) \
@@ -72,6 +108,8 @@ class OwnPress:
                 or not any(a.get("id") == self.button for a in _submits(data)):
             self.held = "changed"
             return "Not sent: the page changed as it was about to go."
+        if self.hands is not None:  # (the desk's press now: what's heard after it is theirs, wherever it leads)
+            self.hands.afresh()
         return ""
 
 
@@ -89,13 +127,14 @@ def _submits(data: dict[str, Any]) -> list[dict[str, Any]]:
     """The buttons that send the application (browser.find_submit's), never a cookie banner's, nor a dialog's where the
     page has one of its own, greyed for a moment or not."""
     ours = _the_pages_own(data) or [a for a in data.get("actions") or [] if a.get("is_submit")]
-    return [a for a in ours if not (a.get("disabled") or a.get("aside") or a.get("covered") or a.get("cookie"))]
+    return [a for a in ours if not (a.get("disabled") or a.get("aside") or a.get("covered") or a.get("cookie")
+                                    or a.get("other_job"))]
 
 
 def _the_pages_own(data: dict[str, Any]) -> list[dict[str, Any]]:
     """The page's Submits outside any dialog, one it has greyed for now too."""
     return [a for a in data.get("actions") or [] if a.get("is_submit") and not (
-        a.get("in_dialog") or a.get("aside") or a.get("covered") or a.get("cookie"))]
+        a.get("in_dialog") or a.get("aside") or a.get("covered") or a.get("cookie") or a.get("other_job"))]
 
 
 def _over_the_page(data: dict[str, Any]) -> str:
@@ -181,6 +220,7 @@ class LookedOver:
     noted: bool = False  # FOUND_FILE says something was found
     named: bool = False  # the person's name was on it
     asked_who: bool = False  # and a page of it asked for their name, or how to reach them
+    they_went_on: bool = False  # their own press took it on from a page before it was looked over (_took_it_on)
     resume_asked: bool = False
     resume_in: bool = False
     by_heading: str = ""  # a resume box one of its pages had only as a heading, by its label (_by_its_heading)
@@ -609,7 +649,7 @@ class SendingMixin:
             if unseen := _unseen(over, bar):
                 looks.append(Look("unseen", why=unseen))
             elif over.named and not over.asked_who and not bar and not run.account_in and not run.account_made:
-                looks.append(Look("unseen", why=NEVER_ASKED))
+                looks.append(Look("unseen", why=THEY_WENT_ON if over.they_went_on else NEVER_ASKED))
             # (its posting's words, as the search or the link's own page gave them: one may draw them after its Apply)
             job = self.srv.tracker().get(run.job_id) or {}
             said_there = applying_agrees("\n".join(line for line in str(job.get("description") or "").splitlines()
@@ -662,6 +702,9 @@ class SendingMixin:
 # (an application the person began earlier, which the site went on with by itself where they were signed in)
 NEVER_ASKED = ("it shows your name, though no page the desk went through asked for it or for how to reach you, so "
                "there may be pages before them that the desk hasn't looked at")
+# (nor this: pages the desk filled, gone on from by the person's own press)
+THEY_WENT_ON = ("you went on from pages of it before the desk had looked them over, so look through those before "
+                "it's sent")
 
 
 def _as_its_sent(data: dict[str, Any], text: str) -> list[Look]:

@@ -45,6 +45,7 @@ companies:
     search: {workday: https://intel.wd1.myworkdayjobs.com/External}
   - name: TSMC Arizona
     careers_url: https://careers.tsmc.com
+    related: [TSMC]           # its parent: autopilot's week counts the two as one; a job there is the person's to place
     ats: successfactors
     az_sites: Phoenix
     confidence: medium

@@ -570,6 +570,12 @@ button.score:hover { box-shadow: 0 0 0 2px var(--control-line); }
 .trow [data-open][aria-expanded=true] .ico { transform: rotate(180deg); }
 @media (prefers-reduced-motion: reduce) { .trow [data-open] .ico { transition: none; } }
 .tbody { margin: 8px 0 0 52px; }
+.ap-line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 4px 2px; }  /* (a line, not a card) */
+.ap-line[hidden] { display: none; }
+.ap-words { flex: 1 1 240px; min-width: 0; }
+.ap-words p { margin: 0; }
+.ap-line .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ap-num { width: 5em; }
 .tbody > p:first-child { margin-top: 0; }
 .red { background: var(--bad-bg); color: var(--bad); }
 .task.hands .itico.amber { background: var(--panel); }  /* (on the card's own yellow) */
@@ -988,6 +994,12 @@ body.stopped > :not(#stopped) { display: none; }
       <!-- Home (C1): Getting started (C6) goes first, above the tiles; then four tiles; then what needs the person at the
            left, what the desk is working on and this week at the right -->
       <div class="page" data-pages="home">
+        <!-- Autopilot, in one line: on or why it isn't running, or the one quiet offer of it (renderAutopilot). The words
+             are a live region, written only when they change -->
+        <div class="ap-line" id="ap-line" role="region" aria-label="Autopilot" hidden>
+          <div class="ap-words"><p id="ap-said" role="status" aria-live="polite"></p><p class="small" id="ap-note" hidden></p></div>
+          <span class="acts" id="ap-acts"></span>
+        </div>
         <!-- Next: the one thing most worth doing now (renderNext reads the state; its button only shows a card or presses one the page has) -->
         <section class="card next" id="next" aria-labelledby="next-h" hidden>
           <div class="next-body"><h2 id="next-h">Next</h2><p id="next-said"></p><span class="grow"></span><span id="next-act"></span></div>
@@ -1227,7 +1239,7 @@ body.stopped > :not(#stopped) { display: none; }
               <ul class="added-list" id="employers-added" aria-label="Employers you added" hidden></ul>
               <div class="setrow">
                 <div><p class="t" id="auto-search-name">Search by itself every 12 hours</p>
-                  <p class="s" id="auto-search-said">The desk searches again when the openings are over 12 hours old. Never while the queue is paused.</p></div>
+                  <p class="s" id="auto-search-said">The desk searches again when the openings are over 12 hours old. Never while the queue is paused. While autopilot runs, its daily search takes this one's place.</p></div>
                 <input type="checkbox" class="switch" id="auto-search" aria-labelledby="auto-search-name" aria-describedby="auto-search-said">
               </div>
               <div class="setrow" id="set-indeed-row">
@@ -1258,6 +1270,38 @@ body.stopped > :not(#stopped) { display: none; }
           <div class="spanel" id="panel-applying" data-panel="applying" hidden>
             <div class="spanel-h"><h2 id="panel-applying-h">Applying</h2>
               <p>What the desk may do in your name. It never solves a CAPTCHA, and never signs you up for a newsletter or job alerts.</p></div>
+            <section class="card" aria-labelledby="ap-h" id="ap-group">
+              <div class="card-head"><h3 id="ap-h">Autopilot</h3></div>
+              <div class="setrow">
+                <div><p class="t" id="ap-on-name">Let the desk find, fill and send applications by itself, every day</p>
+                  <p class="s" id="ap-on-said">Each day the desk searches, fills up to 10 openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake.</p></div>
+                <input type="checkbox" class="switch" id="ap-on" aria-labelledby="ap-on-name" aria-describedby="ap-on-said">
+              </div>
+              <div class="setrow">
+                <div><label class="t" for="ap-at">When it searches each day</label></div>
+                <input type="time" id="ap-at">
+              </div>
+              <div class="setrow">
+                <div><label class="t" for="ap-cap">The most applications in a day</label></div>
+                <input type="number" id="ap-cap" class="ap-num" min="1" max="25">
+              </div>
+              <div class="setrow">
+                <div><label class="t" for="ap-week">The most to one employer in a week</label>
+                  <p class="s" id="ap-week-said">Counts the ones you sent yourself, and the ones it picked that wait for you.</p></div>
+                <input type="number" id="ap-week" class="ap-num" min="1" max="5" aria-describedby="ap-week-said">
+              </div>
+              <div class="setrow">
+                <div><p class="t">Sending by itself</p>
+                  <p class="s" id="ap-sending"></p></div>
+                <button class="btn" id="ap-uncheck" data-act="ap-uncheck" hidden title="Autopilot fills the next ones and waits until you have checked one again">Check a first one again</button>
+              </div>
+              <div class="setrow" id="ap-start-row" hidden>
+                <div><p class="t" id="ap-start-name">Start the Job Desk when I sign in</p>
+                  <p class="s" id="ap-start-said"></p></div>
+                <input type="checkbox" class="switch" id="ap-start" aria-labelledby="ap-start-name" aria-describedby="ap-start-said">
+              </div>
+              <div class="setrow" id="ap-open-row" hidden><div><p class="s">Autopilot works while the desk is open.</p></div></div>
+            </section>
             <section class="card" aria-labelledby="panel-applying-h">
               <!-- (Submit for me: the twin of the apply bar's #auto, both drawn from the same state, the same question
                    asked before either turns it on) -->
@@ -2174,7 +2218,8 @@ const NEED_PILL = {
   maybe_duplicate: "Already begun?", cover_letter: "Cover letter to check", posting_changed: "Posting changed",
 };
 const needPill = (r) => stopMark(r) ? [stopMark(r), "warn"]
-  : [NEED_PILL[r.need] || "Waiting for you", STUCK_NEEDS.has(r.need) ? "bad" : "warn"];
+  : r.went_on ? ["Waiting for you", "warn"]
+  : [NEED_PILL[r.need] || "Waiting for you", isStuck(r) ? "bad" : "warn"];
 
 // The Status groups (under More filters), in their order: where each opening stands; and one more, New (first saved
 // since your last visit, of any of the others). The ones marked Not interested are in none: they have their own tab
@@ -2191,6 +2236,8 @@ const STOPS = [
 ];
 const NI_WORDS = {title: "Title", company: "Company", location: "Location", pay: "Pay", other: "Other"};
 const STUCK_NEEDS = new Set(["stuck", "submit_failed"]);
+// (one whose step's button only went on to the next step isn't stuck: it waits for Carry on)
+const isStuck = (r) => STUCK_NEEDS.has(r.need) && !r.went_on;
 function stopOf(row) {
   const r = row.run;
   if (!r) return DONE.has(row.status) ? "done" : row.status === "ready_to_submit" ? "ready" : "new";
@@ -2200,7 +2247,7 @@ function stopOf(row) {
   if (r.status === "needs_you") {
     if (reading(r)) return "working";
     if (r.need === "bot_check") return "bot";  // (a CAPTCHA on the review page is part of the Submit: Ready)
-    if (STUCK_NEEDS.has(r.need)) return "stuck";
+    if (isStuck(r)) return "stuck";
     return SEND_NEEDS.has(r.need) ? "ready" : "you";
   }
   return "done";  // submitted, skipped
@@ -3184,6 +3231,111 @@ function actLabels(r) {
   return out;
 }
 
+// The first application autopilot filled, while none is checked yet: its card offers to send it and the next ones
+const FIRST_SAYS = "Autopilot filled this one. If everything on it is right, it can send the next ones by itself.";
+function offersSendNext(r) {
+  const s = state.settings || {}, ap = state.autopilot || {};
+  return r.by === "autopilot" && !!ap.on && !s.autopilot_checked && !s.dry_run && !s.troubleshoot
+    && !r.at_a_step && (r.status === "ready" || (r.status === "needs_you" && r.need === "captcha"));
+}
+
+// "today at 9:00 AM", "tomorrow at 9:00 AM" or a day by name, in the computer's own format
+function whenSaid(at) {
+  const then = new Date(at * 1000), now = new Date();
+  if (then - now < 90000) return "in a minute";
+  const time = then.toLocaleTimeString([], {hour: "numeric", minute: "2-digit"});
+  const day = (d) => d.toDateString();
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (day(then) === day(now)) return `today at ${time}`;
+  if (day(then) === day(next)) return `tomorrow at ${time}`;
+  return `${then.toLocaleDateString([], {weekday: "long", month: "short", day: "numeric"})} at ${time}`;
+}
+// The one thing to do about each reason autopilot isn't running (autopilot.py's why codes)
+const AP_DO = {
+  paused: `<button class="btn sm" data-act="resume">Carry on with the queue</button>`,
+  missing: `<button class="btn sm" data-act="setup">Finish your profile</button>`,
+  titles: `<button class="btn sm" data-act="area">What and where</button>`,
+  places: `<button class="btn sm" data-act="area">What and where</button>`,
+  troubleshoot: `<button class="btn sm" data-act="troubleshoot-off">Turn Troubleshooting off</button>`,
+  practice: `<a class="btn sm" href="#settings/applying">Open Settings</a>`,
+};
+function autopilotLine() {
+  const s = state.settings || {}, ap = state.autopilot || {}, p = state.profile || {};
+  if (!ap.on) {
+    const complete = !state.profile_problem && !(p.missing || []).length && !s.dry_run;
+    // (nor while the desk can't read its switches: autopilot may be on)
+    if (!complete || state.settings_problem || dismissed().has("autopilot")) return null;
+    return {said: "Autopilot can find, fill and send applications for you every day.", note: "",
+      acts: `<a class="btn sm" href="#settings/applying">See how it works</a> <button class="link" data-act="dismiss" data-tip="autopilot">Not now</button>`};
+  }
+  const stopped = String(ap.sending || "").startsWith("stopped: ") ? "It has stopped sending: " + ap.sending.slice(9) : "";
+  // (why nothing goes by itself, as only Settings said it)
+  const held = ap.sending === "first one to check" ? "It sends none by itself until you have checked a first one it filled."
+    : ap.sending === "Submit for me is off" ? "Submit for me is off, so every one waits for your Submit." : "";
+  const note = [ap.cap_why, held || stopped].filter(Boolean).join(" ");
+  if (ap.why_not) return {said: `Autopilot is on, but not running. ${ap.why_not}`, note, acts: AP_DO[ap.why_code] || ""};
+  const t = ap.today || {sent: 0, filling: 0, queued: 0, waiting: 0};
+  const next = ap.running ? "It is looking for openings now." : ap.waits || (ap.next ? `Next: ${whenSaid(ap.next)}.` : "");
+  const yours = t.waiting ? `${t.waiting} ${t.waiting === 1 ? "waits" : "wait"} for you.` : "";
+  const queued = t.queued ? `, ${t.queued} in the queue` : "";
+  return {said: ["Autopilot is on.", next, `Today: ${t.sent} sent, ${t.filling} being filled${queued}.`, yours].filter(Boolean).join(" "),
+    note, acts: `<button class="btn sm" data-act="pause" title="Pauses the whole queue, the ones you picked too">Pause</button>${ap.running ? "" : ` <button class="btn sm" data-act="ap-run">Run now</button>`}`};
+}
+function apSendingSaid() {
+  const s = state.settings || {}, ap = state.autopilot || {};
+  const first = "It fills the first ones and waits. Check one on Home and press \u201cSubmit, and send the next ones for me\u201d.";
+  if (s.dry_run) return "Practice mode sends nothing.";
+  if (!s.autopilot) return s.autopilot_checked ? "Once autopilot is on, it sends the ones it is sure of." : `Not yet. ${first}`;
+  const said = String(ap.sending || "");
+  if (said === "yes") return "Yes. It sends the ones it is sure of, and the rest wait for you.";
+  if (said === "first one to check") return `Not yet. ${first}`;
+  if (said === "Submit for me is off") return "No. Submit for me is off. Turn it on and it sends again.";
+  return said.startsWith("stopped: ") ? "No. It stopped: " + said.slice(9) : "";
+}
+let apAsked = null;  // (the pass there was when Run now was pressed: null with nothing to say)
+async function apRun() {
+  const before = ((state.autopilot || {}).last || {}).began;
+  const said = await api("/api/autopilot", {run: true});
+  if (said.started) apAsked = before ?? 0; else if (said.why_not) toast(said.why_not);
+}
+// Home's autopilot line and Settings' Autopilot rows. The line's words are written only when they change, so a screen
+// reader hears them once; its buttons only when they change, so the keyboard stays on them
+function renderAutopilot() {
+  const s = state.settings || {}, line = autopilotLine();
+  $("ap-line").hidden = !line;
+  const set = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+  set($("ap-said"), line ? line.said : "");
+  set($("ap-note"), line ? line.note : "");
+  $("ap-note").hidden = !(line && line.note);
+  const acts = line ? line.acts : "";
+  if ($("ap-acts").dataset.html !== acts) {
+    const had = $("ap-acts").contains(document.activeElement);
+    $("ap-acts").innerHTML = acts; $("ap-acts").dataset.html = acts;
+    if (had) $("ap-acts").querySelector("button, a")?.focus();  // (the keyboard stays on the line)
+  }
+  // what came of the person's Run now, once that pass is over
+  const ap = state.autopilot || {};
+  if (apAsked !== null && !ap.running && ap.last && ap.last.said && ap.last.began !== apAsked) {
+    apAsked = null;
+    toast(ap.last.said);
+  }
+  const free = (el) => !el.dataset.saving && document.activeElement !== el;
+  if (free($("ap-on"))) $("ap-on").checked = !!s.autopilot;
+  for (const [id, key] of [["ap-at", "autopilot_at"], ["ap-cap", "daily_cap"], ["ap-week", "per_employer_week"]]) {
+    if (free($(id))) $(id).value = s[key] ?? "";
+  }
+  set($("ap-on-said"), `Each day the desk searches, fills up to ${s.daily_cap ?? 10} openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake. ${s.autopilot ? "Turning it off takes its waiting applications out of the queue." : "Its first search begins within a few minutes of turning it on."}`);
+  set($("ap-sending"), apSendingSaid());
+  $("ap-uncheck").hidden = !s.autopilot_checked;
+  const start = state.startup || {};
+  $("ap-start-row").hidden = !start.can;
+  $("ap-open-row").hidden = !!start.can;
+  if (free($("ap-start"))) $("ap-start").checked = !!start.on;
+  set($("ap-start-said"), s.autopilot && !start.on
+    ? "After a restart, autopilot waits until the desk is opened. Turn this on so it goes on by itself."
+    : "The desk starts out of sight when you sign in to Windows.");
+}
+
 // A card's controls (C3): its one main button (primary), at most one next, and the rest in its More menu, each an act
 // key of jobButtons. `flat`: all of them in the line, no menu (the last card of a site that kept refusing: the one card
 // where the person chooses among ways out)
@@ -3525,19 +3677,22 @@ function taskCard(r, list) {
   else if (has("show")) [icon, tint, act] = ["i-alert", "red", "show"];
   else [icon, tint, open] = ["i-alert", "red", "Details"];
   if (act && !has(act)) act = "";
+  // (the first one autopilot filled: its row opens the card, where the two ways to send it stand together)
+  const firstOne = list === "done" && offersSendNext(r);
+  if (firstOne) [act, open] = ["", "Look it over"];
   const id = r.job_id;
   const button = act ? jobButtons(r, [act], true, false, plan.main)
     : open ? `<button class="btn sm" data-open-row="${id}"${focus ? ` data-focus="1"` : ""}>${esc(open)}</button>` : "";
   const since = list !== "finished" && r.paused_at > 0
     ? `<span class="wait" data-since="${Math.round(r.paused_at)}" title="How long it has waited for you"></span>` : "";
   const row = `<div class="trow"><span class="itico ${tint}"><svg class="ico" aria-hidden="true"><use href="#${icon}"/></svg></span>
-    <div><h3>${esc(r.title)} <span class="small">· ${esc(r.company)}</span> <span class="pill ${cls}">${esc(said)}</span></h3>
+    <div><h3>${esc(r.title)} <span class="small">· ${esc(r.company)}</span> <span class="pill ${cls}">${esc(said)}</span>${pickedSaid(r)}</h3>
     <p class="tline">${esc(r.reason)}</p></div>
     <div class="acts">${since}${button}<button class="btn sm ghost icon" data-open="${id}" aria-label="Open or close this card"><svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></button></div></div>`;
   // (the body: the main button if the row hasn't it, the next one, then More; the last card keeps all its ways out in view)
   const shown = [plan.main, plan.next, ...plan.also].filter((a) => a && a !== act);
   const actions = plan.flat ? jobButtons(r, plan.flat, false, false, "") : plan.plain ? jobButtons(r, plan.plain, false, false, "")
-    : `<div class="actions">${jobButtons(r, shown, false, false, plan.main)}${moreMenu(r, plan.more)}</div>`;
+    : `<div class="actions">${jobButtons(r, shown, false, false, plan.main)}${firstOne ? `<button data-job="${id}" data-job-act="send_next">Submit, and send the next ones for me</button>` : ""}${moreMenu(r, plan.more)}</div>`;
   // (a bot check's or CAPTCHA's card: the way out if the check keeps coming back, the posting in the person's own browser)
   const checked = r.status === "needs_you" && (r.need === "bot_check" || r.need === "captcha");
   const turnedAway = r.status === "needs_you" && (r.code === "try_later" || r.code === "site_blocks");
@@ -3547,8 +3702,9 @@ function taskCard(r, list) {
     : "If the site keeps turning the desk away, apply in your own browser with Open the posting: your details are below to copy.";
   const wayOut = (checked || turnedAway) && webUrl(r.posting)
     ? `<p class="small" data-own-browser>${ownLine}</p>${handoffPanel(r)}` : "";
-  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}</div>`;
-  const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}`;
+  const first = firstOne ? `<p class="first-one" data-first-one="${id}">${FIRST_SAYS}</p>` : "";
+  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}</div>`;
+  const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}` + (firstOne ? ":first" : "");
   return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}">${row}${body}</div>`};
 }
 
@@ -3599,13 +3755,16 @@ function tickClocks() {
   }
 }
 
+// A job autopilot put in the queue says so beside its title
+const pickedSaid = (r) => r.by === "autopilot" ? ` <span class="pill picked">Picked by autopilot</span>` : "";
+
 // A job carrying on, in its old place in Needs you (A3): its row and body say so; no buttons but the chevron. It is
 // in no count: it isn't in `needs`
 const GOING_SAYS = "Carrying on with the next page. If it asks more, the questions show here.";
 function goingCard(r) {
   const id = r.job_id;
   return {key: `${id}:going`, html: `<div class="task" data-task="${id}" data-going="1"><div class="trow"><span class="itico indigo"><svg class="ico" aria-hidden="true"><use href="#i-ask"/></svg></span>
-    <div><h3>${esc(r.title)} <span class="small">· ${esc(r.company)}</span></h3><p class="tline">${GOING_SAYS}</p></div>
+    <div><h3>${esc(r.title)} <span class="small">· ${esc(r.company)}</span>${pickedSaid(r)}</h3><p class="tline">${GOING_SAYS}</p></div>
     <div class="acts"><button class="btn sm ghost icon" data-open="${id}" aria-label="Open or close this card"><svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></button></div></div>
     <div class="tbody" data-body="${id}"><p>${GOING_SAYS}</p></div></div>`};
 }
@@ -3674,7 +3833,7 @@ function workCard(r) {
   const at = stepOf(r), began = (r.log_at || []).find((t) => t > 0);
   const since = began ? `<em data-since="${Math.round(began)}" title="How long it has run"></em>` : "";
   return {key: "w" + r.job_id + ":" + offerKey(r), html: `<div class="task job" data-run="${r.job_id}">
-    <div class="head"><b>${esc(r.title)}</b><span>${esc(r.company)}</span>${since}</div>
+    <div class="head"><b>${esc(r.title)}</b>${pickedSaid(r)}<span>${esc(r.company)}</span>${since}</div>
     <div class="steps" aria-hidden="true">${STEPS.map((_, i) => `<i class="${i < at ? "done" : i === at ? "now" : ""}"></i>`).join("")}</div>
     <div class="steplabels">${STEPS.map((s, i) => `<span${i === at ? ` class="on" aria-current="step"` : ""}>${s}</span>`).join("")}</div>
     ${reading(r) ? `<p class="small" data-reading>${esc(r.mail_said)}</p>` : ""}
@@ -3688,8 +3847,9 @@ const KIND_SAID = {questions: "questions", sign_in: "a sign-in", email_code: "an
   stuck: "something stuck"};
 const kindOf = (r) => r.status === "failed" ? KIND_SAID.stuck
   : (r.questions || []).length || r.need === "questions" ? KIND_SAID.questions : KIND_SAID[r.need] || "something to decide";
-function renderTiles(runs, needs, done, queued) {
+function renderTiles(runs, needs, done, waiting) {
   const s = state.settings || {}, apps = state.applications || [], week = weekDays();
+  const held = heldAmong(runs.filter((r) => r.status === "queued")).length, queued = waiting - held;
   const kinds = [...new Set(needs.map(kindOf))].slice(0, 3).join(", ");
   const auto = s.auto_submit && !s.dry_run && !s.troubleshoot;
   const tile = (id, label, n, sub, icon, tint, attn = false) => `<div class="card tile${attn ? " attn" : ""}" id="${id}">
@@ -3699,11 +3859,12 @@ function renderTiles(runs, needs, done, queued) {
     tile("tile-needs", "Needs you", needs.length, needs.length ? kinds[0].toUpperCase() + kinds.slice(1) : "Nothing right now",
       "i-inbox", "amber", needs.length > 0),
     tile("tile-work", "Working on", runs.filter((r) => r.status === "running" || reading(r)).length,
-      state.paused ? "Paused" : queued ? `${queued} more waiting` : "Nothing waiting", "i-clock", "indigo"),
+      state.paused ? "Paused" : [queued ? `${queued} more waiting` : "", heldSaid(held)].filter(Boolean).join(", ") || "Nothing waiting",
+      "i-clock", "indigo"),
     tile("tile-ready", "Ready to submit", done.length, !done.length ? "Nothing yet"
       : auto ? "Left for you to look at" : "Filled in, waiting for your OK", "i-checkc", "green"),
     tile("tile-sent", "Sent this week", apps.filter((j) => week.has(localDay(j.applied_at))).length,
-      `${apps.length} sent in all`, "i-send", "gray"),
+      `${apps.filter((j) => j.applied_at).length} sent in all`, "i-send", "gray"),
   ].join("");
   if ($("tiles").dataset.html !== html) { $("tiles").innerHTML = html; $("tiles").dataset.html = html; }
 }
@@ -3870,9 +4031,12 @@ function nextStep() {
       : `${application} ${many(n, "is", "are")} ready for you to look over and submit.`, ...show(ready[0], n)};
   }
   const lined = runs.filter((r) => r.status === "queued"), working = runs.filter((r) => r.status === "running" || reading(r));
-  const filling = lined.length + working.length;
+  const held = heldAmong(lined).length, filling = lined.length - held + working.length;
   if (state.paused && lined.length) return {said: `The queue is paused with ${lined.length} waiting.`, button: "Carry on with the queue", act: "resume"};
-  if (filling) return {said: `The desk is filling ${many(filling, "1 application", filling + " applications")}. Nothing needs you right now.`};
+  const yours = held ? `${held} of yours ${held === 1 ? "is" : "are"} held since the restart.` : "";
+  const carry = yours ? {button: "Carry on with the queue", act: "resume"} : {};
+  if (filling) return {said: `The desk is filling ${many(filling, "1 application", filling + " applications")}. ${yours || "Nothing needs you right now."}`, ...carry};
+  if (yours) return {said: yours, ...carry};
   if (sr.status === "running") return {said: "The desk is looking for jobs. Nothing needs you right now."};
   const listings = state.listings || [];
   if (!listings.length) return {said: sr.status === "failed" ? "The last search didn't finish." : sr.at ? "The last search found no openings." : "You haven't looked for jobs yet.",
@@ -3881,6 +4045,9 @@ function nextStep() {
   if (open) return {said: `${many(open, "1 opening matches", open + " openings match")}. Pick the ones to apply to.`, button: "Go to Openings", href: "#openings"};
   return {said: "You're all caught up. The desk tells you when something needs you."};
 }
+// Queued jobs that wait for the person's Carry on since a restart, while others go
+const heldAmong = (queued) => queued.filter((r) => (state.held_jobs || []).includes(r.job_id));
+const heldSaid = (n) => n ? `${n} held since the restart` : "";
 function renderNext() {
   // (the welcome's own Set up is the one button a first run shows: Next would say the same again)
   if (welcoming()) { $("next").hidden = true; $("next").dataset.html = ""; return; }
@@ -4493,7 +4660,8 @@ function renderHeader() {
   $("clear-queue-btn").hidden = !state.clearable;  // (the jobs not started yet: taken out, back to the openings)
   const fresh = (state.listings || []).filter((r) => isNew(r) && (r.added || (r.fit && r.fit.recommended))).length;
   $("searched").textContent = sr.status === "running"
-    ? (sr.auto ? "Searching by itself (the openings were over 12 hours old), started " : "Searching, started ") + ago(sr.started)
+    ? (sr.by_autopilot ? "Autopilot is searching, started " : sr.auto
+      ? "Searching by itself (the openings were over 12 hours old), started " : "Searching, started ") + ago(sr.started)
       + (sr.of ? ` · ${sr.looked} of ${sr.of} employers looked at` : "")
     : [sr.stopped && sr.stopped > (sr.at || 0) ? "Search stopped" : "",
        sr.at ? "Searched " + ago(sr.at) + (fresh ? ` · ${fresh} new` : "") : "",
@@ -4635,6 +4803,7 @@ function renderHeader() {
   if (state.vault_problem) notes.push({cls: "notice bad", html: problemSaid(esc(state.vault_problem))});
   if (state.letters_problem) notes.push({cls: "notice bad", html: problemSaid(esc(state.letters_problem))});
   if ((state.phone || {}).problem) notes.push({cls: "notice bad", html: problemSaid(esc(state.phone.problem))});
+  if (state.settings_problem) notes.push({cls: "notice bad", html: `Problem: ${esc(state.settings_problem)}`});
   if (state.answers_problem) notes.push({cls: "notice bad", html: `Problem: your saved answers aren't being used: ${esc(state.answers_problem)}.`});
   if (state.tracker_problem && state.tracker_damaged) notes.push({cls: "notice bad", html: `Problem: your list of jobs can't be read `
     + `(${esc(state.tracker_problem)}). Close the desk, move <code>${esc(state.tracker_path)}</code> (and a `
@@ -5073,11 +5242,13 @@ function renderMenu() {
     $("nav-" + page).textContent = n;
     $("nav-" + page).hidden = !n;
   }
-  const filling = runs.filter((r) => r.status === "running").length, waiting = runs.filter((r) => r.status === "queued").length;
+  const filling = runs.filter((r) => r.status === "running").length, lined = runs.filter((r) => r.status === "queued");
+  const held = state.paused ? 0 : heldAmong(lined).length, waiting = lined.length - held;
   const atOnce = `${(state.settings || {}).jobs_at_once || 1} at a time`;
   const [said, more] = state.paused ? ["Paused", waiting ? `${waiting} waiting` : "Nothing waiting"]
-    : filling ? [`Working on ${jobsSaid(filling)}`, waiting ? `${waiting} more waiting · ${atOnce}` : atOnce]
-    : waiting ? [`${waiting} waiting`, state.queue_note || "Starting soon"]
+    : filling ? [`Working on ${jobsSaid(filling)}`, [waiting ? `${waiting} more waiting` : "", heldSaid(held), atOnce].filter(Boolean).join(" · ")]
+    : waiting ? [`${waiting} waiting`, heldSaid(held) || state.queue_note || "Starting soon"]
+    : held ? [heldSaid(held), "Press Carry on with the queue."]
     // (only Clear the queue shows: jobs held before they begin, each waiting on its card for the person)
     : ["Waiting for you", `${jobsSaid(state.clearable || 0)} not started yet`];
   $("queue-card").hidden = $("pause-btn").hidden && $("clear-queue-btn").hidden;
@@ -5985,6 +6156,7 @@ function render() {
   renderProgram();
   renderUpdate();
   renderSettingsRows();
+  renderAutopilot();
   renderPasswords();
   announce();
   // (a profile that lacks what an application needs: Set up your profile, once a visit, over no other window)
@@ -6070,7 +6242,8 @@ async function load(at = changes) {
     if (early) pressEarly();
     const sr = state.search;
     const now = Date.now() / 1000;
-    if (state.settings.auto_search && !state.paused && sr.status !== "running"
+    const ap = state.autopilot || {};  // (autopilot searches for itself, only while it may)
+    if (state.settings.auto_search && !(ap.on && !ap.why_not) && !state.paused && sr.status !== "running"
         && (!sr.at || now - sr.at > STALE_SEARCH) && now - autoSearchedAt > STALE_SEARCH) {
       autoSearchedAt = now;  // fresh listings on opening, and twice a day on a desk left open
       await api("/api/search", {auto: true});
@@ -6112,12 +6285,12 @@ async function act(fn, hold = true) {
 // which posts it). While the save is under way the control is disabled (a choice row's buttons, all of them), and the
 // page's refresh doesn't draw it. If the save fails, `undo` puts it back as it was, and the desk's sentence shows
 // under its row in red (.set-err), until a save of that row goes through
-async function saveRow(control, send, undo = () => {}) {
+async function saveRow(control, send, undo = () => {}, keep = false) {
   const row = control.closest(".setrow");
   const parts = control.matches(".seg") ? [...control.querySelectorAll("button")] : [control];
   const focused = parts.includes(document.activeElement) ? document.activeElement : null;
   control.dataset.saving = "1";
-  parts.forEach((p) => { p.disabled = true; });
+  if (!keep) parts.forEach((p) => { p.disabled = true; });  // (keep: a box still being typed in)
   changes += 1;  // (a state asked before this save is out of date when it comes: load)
   busy = true;
   let said = "";
@@ -6137,6 +6310,15 @@ async function saveRow(control, send, undo = () => {}) {
     await refresh();
   }
 }
+// Autopilot's time, saved as the box is left or Enter is pressed: its "change" comes with each part typed, and saving
+// then lost the keys typed after. A half typed time is put back, never sent
+function saveTime(box) {
+  const was = (state && state.settings.autopilot_at) || "", said = box.value;
+  if (!said) { box.value = was; return; }
+  if (said !== was) saveRow(box, () => api("/api/settings", {autopilot_at: said}), () => { box.value = was; }, true);
+}
+document.addEventListener("focusout", (e) => { if (e.target.id === "ap-at") saveTime(e.target); });
+document.addEventListener("keydown", (e) => { if (e.target.id === "ap-at" && e.key === "Enter") saveTime(e.target); });
 // A setting kept in the profile (the control's data-setting names it) saved through /api/profile/settings, by saveRow
 function saveSetting(control, value, undo) {
   return saveRow(control, () => api("/api/profile/settings", {key: control.dataset.setting, value}), undo);
@@ -6656,6 +6838,8 @@ document.addEventListener("click", (e) => {
   if (a === "area-place-add") { areaAdd("places", $("area-place-new").value); $("area-place-new").value = ""; }
   if (a === "area-avoid-add") { areaAdd("avoid_titles", $("area-avoid-new").value); $("area-avoid-new").value = ""; }
   if (a === "pause" || a === "resume") act(() => api(`/api/queue/${a}`, {}));
+  if (a === "ap-run") act(apRun);
+  if (a === "ap-uncheck") act(() => api("/api/settings", {autopilot_checked: null}));
   if (a === "open-home") saveRow(t, () => postEmpty("/api/open/home"));  // (the desk's own folder, and only it)
   if (a === "update-check") saveRow(t, () => api("/api/update/check", {}));  // (Check now: the server keeps its pace)
   if (a === "update-start") updateNow(t);
@@ -6676,7 +6860,8 @@ document.addEventListener("click", (e) => {
   if (a === "set-doc") $(`set-${t.dataset.docKind}-pick`).click();  // (the file picked: documentPicked)
   if (a === "doc-remove") documentRemove(t);
   if (a === "set-letter-remove") saveRow(t, () => api("/api/profile/document", {kind: "cover_letter", remove: true}));
-  if (a === "quit" && confirm("Quit the Job Desk? Jobs it is working on stop where they are. The queue is kept for next time.")) {
+  if (a === "quit" && confirm("Quit the Job Desk? Jobs it is working on stop where they are. The queue is kept for next time."
+    + ((state.settings || {}).autopilot ? " Autopilot does nothing until you open the desk again." : ""))) {
     act(async () => { await api("/api/quit", {}); stopPage(); });
   }
   if (a === "clear-queue") {
@@ -6717,7 +6902,11 @@ document.addEventListener("click", (e) => {
     try { localStorage.setItem(START_FOLD, now ? "folded" : "open"); } catch (e) {}
     renderStart();
   }
-  if (a === "dismiss") { dismiss(t.dataset.tip); renderHeader(); renderStart(); }
+  if (a === "dismiss") {
+    const line = t.closest("#ap-line");
+    dismiss(t.dataset.tip); renderHeader(); renderStart(); renderAutopilot();
+    if (line) [...line.parentElement.querySelectorAll("a[href], button, summary")].find((el) => el.offsetParent)?.focus();
+  }
   if (a === "report-close") $("report").close();
   if (a === "week") act(async () => { renderWeek(await api("/api/history?days=7")); if (!$("week").open) $("week").showModal(); }, false);
   if (a === "week-close") $("week").close();
@@ -6839,6 +7028,11 @@ document.addEventListener("click", (e) => {
   } else if (jobAct === "unskip") {  // back where it was: queued again, or in the list unticked
     (state.listings || []).filter((r) => String(r.job_id) === job).forEach((r) => selected.delete(r.url));
     act(() => api(`/api/job/${job}/unskip`, {}));
+  } else if (jobAct === "send_next") {
+    if (confirm("Submit this application, and let autopilot send the next ones by itself? Submit for me will be turned on.")) {
+      if (startRun) startRun.sent.add(Number(job));
+      act(() => api(`/api/job/${job}/submit`, {send_next: true}));
+    }
   } else if (jobAct === "submit") {
     if (confirm(sendQuestion(allRuns().find((r) => String(r.job_id) === job)))) {
       if (startRun) startRun.sent.add(Number(job));
@@ -7052,6 +7246,28 @@ document.addEventListener("change", (e) => {
     else act(send);
   }
   if (t.id === "set-resume-file" || t.id === "set-letter-pick" || t.dataset.docKind && t.type === "file") documentPicked(t);
+  // (autopilot's own rows: its switch, its time and its two limits)
+  if (t.id === "ap-on") {
+    const on = t.checked, start = (state || {}).startup || {};
+    saveRow(t, async () => {
+      const now = await api("/api/settings", {autopilot: on}), out = now.autopilot_dropped;
+      dismiss("autopilot");  // (they know it: Home offers it no more once it's off)
+      const left = out ? `${out === 1 ? "1 waiting application" : out + " waiting applications"} left the queue. Find ${out === 1 ? "it" : "them"} in Openings.` : "";
+      const still = now.auto_submit ? "Submit for me is still on for the ones you pick." : "";
+      if (!on && (left || still)) toast(["Autopilot is off.", left, still].filter(Boolean).join(" "));
+    }, () => { t.checked = !on; });
+    // (offered, never set: starting at sign-in is the person's own switch)
+    if (on && start.can && !start.on) toast("To keep autopilot going after a restart, turn on Start the Job Desk when I sign in.");
+  }
+  if (t.id === "ap-start") {
+    const on = t.checked;
+    saveRow(t, () => api("/api/settings", {start_at_sign_in: on}), () => { t.checked = !on; });
+  }
+  const limits = {"ap-cap": "daily_cap", "ap-week": "per_employer_week"};  // (the time: saveTime)
+  if (limits[t.id] && state) {
+    const key = limits[t.id], was = state.settings[key], said = t.value.trim();
+    saveRow(t, () => api("/api/settings", {[key]: /^\d+$/.test(said) ? Number(said) : said}), () => { t.value = was ?? ""; });
+  }
   // (the desk's own switches on the Settings page, saved by the same rule as the profile's: saveRow)
   if (t.id === "auto-search" || t.id === "dont-wait") {
     const on = t.checked;

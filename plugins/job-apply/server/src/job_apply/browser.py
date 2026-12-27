@@ -44,12 +44,12 @@ from .browser_blocks import BlocksMixin
 from .browser_dates import DatesMixin, Unread, date_shown
 from .browser_lock import LockMixin
 from .browser_menus import MenusMixin
-from .browser_tabs import TabsMixin
+from .browser_tabs import TabsMixin, own_click
 from .browser_uploads import AGAIN, NotShown, UploadsMixin
 from .formjs import (ACTED_JS, ALL_WORDS_JS, CARDS_TOUCHED_JS, STILL_THERE_JS,
                      CHALLENGE_JS, CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS,
                      GATE_READ_JS, LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, PRESS_ONLY_AS_JS, QUIET_JS,
-                     SITE_WORDS_JS, STEP_READ_JS, STEPS_BAR_JS, TOUCH_MARK_JS,
+                     SITE_WORDS_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS, TOUCH_MARK_JS,
                      TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
                      WORKDAY_PROMPT_JS, Unopened)
 from .review_check import _is_own, going_on_agrees, might_sign, sending_takes, signs_away, unfilled_signature
@@ -315,6 +315,9 @@ CHANGED_AS_PRESSED = ("The button or the page's step became another one just as 
                       "pressed. Look at the page again (inspect_form).")
 # The reading of the page (its "reading") that the press the desk is making was decided on; 0 for none (Claude's tools)
 decided_on: contextvars.ContextVar[int] = contextvars.ContextVar("decided_on", default=0)
+# Asked as a press of the desk's own lands (Browser.click): may it still? No where the person has been at work in the
+# page since the desk decided on it (Hands.desk_presses): nothing pressed, and the page looked at again
+at_press: contextvars.ContextVar[Callable[[], bool] | None] = contextvars.ContextVar("at_press", default=None)
 READINGS_KEPT = 40  # how many of the last readings of a page keep the steps they were of (Browser._steps_read)
 FORM_DRAW_TRIES, FORM_DRAW_WAIT = 5, 500  # a page read with no form is read again, each this many ms apart
 UPLOAD_CHOOSER_WAIT = 3000  # ms for a button that opens a site's own upload to open a file chooser
@@ -892,6 +895,12 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         # the tabs a click of the desk's or Claude's tools is under way in (click): a press the Job Desk hears there
         # meanwhile is that click, never the person's (pipeline._listen_for_hand)
         self._clicking: dict[Page, int] = {}
+        # a step's button the desk leaves to the person as what may send the application, by its id and words, in each
+        # tab (pipeline.Applier._waits_first): read as the Submit it may be, until it's pressed or the job goes on
+        self.may_send: dict[Page, tuple[str, str]] = {}
+        # the Applies on each tab's page that are other jobs' (their ids and words: pipeline.Applier._other_jobs), never
+        # read as a button that sends this one
+        self.other_applies: dict[Page, set[tuple[str, str]]] = {}
         # how many times the desk's or Claude's tools took each tab to act in or read (page()): a box changed in a tab
         # while this count moved may be theirs, never taken for the person's (pipeline.Applier.corrections)
         self._acts: dict[Page, int] = {}
@@ -1205,6 +1214,11 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         await self._mark_signed(page, result)
         if result.get("phenom") or page.context in self._locked:
             await self._lock_sends(page)
+        for a in result["actions"]:
+            if (a["id"], a["text"]) == self.may_send.get(page):
+                a.update(is_submit=True, sends="unknown")
+            if (a["id"], a["text"]) in self.other_applies.get(page, ()):
+                a["other_job"] = True
         self._actions = {a["id"]: a for a in result["actions"]}
         return result
 
@@ -1443,6 +1457,14 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             page = await self.page()
             found = await _bounded(page.evaluate(STEPS_BAR_JS))
         return [(str(name), str(state)) for name, state in found or []]
+
+    async def steps_left(self, element_id: str) -> list[str] | None:
+        """The steps to come after the current one, by the list of steps in the frame that holds this button
+        (STEPS_LEFT_JS); None where it shows none that says which step this is."""
+        async with self._lock:
+            page = await self.page()
+            found = await _bounded(self._frame_for(page, element_id).evaluate(STEPS_LEFT_JS))
+        return None if found is None else [str(name) for name in found]
 
     async def own_frame_text(self, element_id: str, max_chars: int = 8000) -> str | None:
         """The visible words of the frame that holds this element alone (the page itself for one in no frame): a
@@ -2546,6 +2568,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             self._clicking[marked] = self._clicking.get(marked, 0) + 1
             try:
                 loc, text = self._named(page, target)
+                button = target if loc is not None else ""  # (named by its id)
                 steps = self._steps_read.get(decided_on.get()) or await self._steps_now(page)
                 loc, info = await self._clickable(page, loc, text, allow_submit, target, agreement)
                 before, note = page.url, None
@@ -2554,7 +2577,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 self._follow_until = time.monotonic() + POPUP_FOLLOW
                 try:
                     was = {"info": info, "step": await self._step_of(loc, steps)}
-                    await self._press_as_it_was(page, loc, was)
+                    await self._press_as_it_was(page, loc, was, button)
                 except PlaywrightTimeout:
                     present = await self._present(loc)
                     # A page that moved on took the click (a slow navigation can outlast the
@@ -2565,6 +2588,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         loc, info = await self._clickable(
                             page, loc if present else None, info["text"] or text, allow_submit, target, agreement)
                         was = {"info": info, "step": await self._step_of(loc, steps)}
+                        if (may := at_press.get()) is not None and not may():
+                            raise KeyError(CHANGED_AS_PRESSED) from None
                         if not await loc.evaluate(CLICK_AS_JS, was, timeout=5000):
                             raise KeyError(CHANGED_AS_PRESSED) from None
                         note = "clicked directly: the button was covered or replaced"
@@ -2597,17 +2622,21 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             frame = await handle.owner_frame() if handle else None
         return steps.get(frame) if frame in steps else {"at": "", "heads": [], "boxes": {}, "lines": []}
 
-    async def _press_as_it_was(self, page: Page, loc: Locator, was: dict[str, Any]) -> None:
+    async def _press_as_it_was(self, page: Page, loc: Locator, was: dict[str, Any], button: str = "") -> None:
         """Click a button, only while it still is what it was judged by, on the step it was judged on (`was`): a click
         waits for what's over the button to go, and by then the page may have made it the next step's, or its Submit.
-        KeyError, with nothing pressed, where it has: the page is to be looked at again."""
+        KeyError, with nothing pressed, where it has, or where the person is at work there (at_press): the page is to be
+        looked at again. `button`: its id, for its events to be known as the desk's (own_click)."""
         only = None
         with contextlib.suppress(PlaywrightError, PlaywrightTimeout):  # (gone meanwhile: the click says so itself)
             only = await loc.evaluate_handle(PRESS_ONLY_AS_JS, was, timeout=5000)
         if only is None:
             raise PlaywrightTimeout("the button went as it was about to be pressed")
-        refused = False
+        refused = (may := at_press.get()) is not None and not may()
         try:
+            if refused:
+                raise KeyError(CHANGED_AS_PRESSED)
+            own_click(page, str(was["info"].get("text") or ""), button)
             await loc.click(timeout=CLICK_TIMEOUT)
         finally:
             with contextlib.suppress(PlaywrightError, _Hung):  # (the press took the page on: it went through)
@@ -2729,9 +2758,10 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             page = await self.page()
             data = await self._extract(page)
             # not a footer's job-alerts "Submit" (marked aside): pressing it sends no application
-            # nor Workday's hidden button under the cover that takes the click (covered): pressing it does nothing
+            # nor Workday's hidden button under the cover that takes the click (covered): pressing it does nothing; nor
+            # another job's Apply (other_job)
             return [a for a in data["actions"] if a.get("is_submit") and not a.get("disabled") and not a.get("aside")
-                    and not a.get("covered")]
+                    and not a.get("covered") and not a.get("other_job")]
 
     async def behind_something(self, element_id: str) -> bool:
         """Would a press on an element land on something over it instead (a window of the site's)? True if it's gone."""
@@ -2839,24 +2869,29 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 info = await button.evaluate(ELEMENT_INFO_JS, timeout=3000)
             except (PlaywrightError, PlaywrightTimeout):
                 raise SubmitBlocked("The submit button isn't on the page any more; look at the page again") from None
-            if not (info.get("sends") or SUBMIT_RE.search(info.get("label") or "")
+            theirs = action_id == self.may_send.get(page, ("", ""))[0] and self._actions.get(action_id, {}).get("sends")
+            if not (info.get("sends") or theirs or SUBMIT_RE.search(info.get("label") or "")
                     or info.get("formSubmit") and FINALISH_RE.match(final_text(info.get("text") or ""))):
                 # an id from before the page (or the tab) changed now names something else
                 raise SubmitBlocked(f"{info.get('label')!r} isn't a submit button; look at the page again")
             before = await self._page_text(page)
             if sure is not None:
-                try:  # (may it be pressed at all, before it's asked: a click would wait for what's over it to go)
+                # (may it be pressed at all, before it's asked: a click would wait for what's over it to go. The trial's
+                # events are never the person's: browser_hands)
+                own_click(page, str(info.get("text") or ""), action_id)
+                words = None
+                try:
                     await button.click(trial=True, timeout=8000)
+                    with contextlib.suppress(PlaywrightError, _Hung):
+                        words = await self._every_word(page, EVERY_WORD)
                 except (PlaywrightError, PlaywrightTimeout):
                     raise SubmitBlocked("Something on the page is over its Submit button, so the desk didn't press "
                                         "it") from None
-                words = None
-                with contextlib.suppress(PlaywrightError, _Hung):
-                    words = await self._every_word(page, EVERY_WORD)
                 if why := sure(await self._extract(page), words):
                     raise SubmitBlocked(why)
             pressed_in = page
             self._follow_until = time.monotonic() + POPUP_FOLLOW  # a confirmation in a new tab
+            own_click(page, str(info.get("text") or ""), action_id)
             await button.click(timeout=8000)
             try:
                 await page.wait_for_load_state(SETTLE_STATE, timeout=15000)

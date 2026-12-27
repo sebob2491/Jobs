@@ -38,8 +38,9 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import (autofill, config, datapack, employers, employment, history, indeed, letters, mailbox, never_reached,
-               outcomes, pay, phone, places, profile_setup, report, same_job, similar, vault, window, workplace)
+from . import (autofill, autopilot, config, datapack, employers, employment, history, indeed, letters, mailbox,
+               never_reached, outcomes, pay, phone, picks, places, profile_setup, report, same_job, similar, startup,
+               vault, window, workplace)
 from . import learned as learned_buttons
 from .browser import _cookie_setting
 from .desk_open import DEFAULT_PORT, _desk_window, main, watch_path
@@ -114,6 +115,38 @@ SETUP_PATHS = ("hourly", "office", "technician")  # the first-run setup's three 
 
 def _settings_path() -> Path:
     return config.home() / "desk.json"
+
+
+def _settings_there() -> dict[str, Any] | None:
+    """desk.json as it is now; None where there is none. Raises OSError or ValueError where it's there and can't be
+    read, or doesn't hold settings."""
+    try:
+        text = _settings_path().read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    there = json.loads(text)
+    if not isinstance(there, dict):
+        raise ValueError(f"{_settings_path()} doesn't hold the desk's settings")
+    return there
+
+
+def _lets_more_go(name: str, value: Any) -> bool:
+    """Would this value of a setting let something be sent that another value holds back?"""
+    if name == "troubleshoot":
+        return not value
+    return name in ("auto_submit", "autopilot", "autopilot_checked") and bool(value)
+
+
+# said on the page while desk.json is there and can't be read
+_IF_IT_STAYS = "If this stays, close other programs that may be using its folder (a backup or an antivirus, say)."
+_SETTINGS_UNREAD = f"The desk can't read its settings just now, so nothing is sent by itself. {_IF_IT_STAYS}"
+_SETTINGS_UNSAVED = ("Your last change to the settings isn't saved yet, because the desk can't read them just now. It "
+                     f"saves it once it can, and sends nothing by itself until then. {_IF_IT_STAYS}")
+
+
+# and once a damaged one was put aside (Desk._read_settings), until the person changes a setting
+_SETTINGS_DAMAGED = ("The desk's saved settings were damaged and couldn't be used, so Submit for me and autopilot are "
+                     "off. Look over your switches in Settings.")
 
 
 def _found_path() -> Path:
@@ -367,6 +400,7 @@ class Desk:
         self.applier.listed = lambda: self.listings  # (the openings listed here: for its Not interested check)
         self.applier.still_posted = self.still_posted
         self.gone: set[str] = set()  # openings read again and found gone since the last search began
+        self.refused_search: set[str] = set()  # the employers whose site refused the last search (autopilot's rest)
         # host -> when it refused such a read, or a search (not asked so again for an hour, whatever is searched since)
         self._turned_away: dict[str, float] = {}
         self.fetch = fetch_posting  # reads each recommended posting's requirements
@@ -443,7 +477,19 @@ class Desk:
         self._adding_employer = False
         self._unsent: list[dict[str, Any]] | None = None  # (never_reached's jobs, once looked for)
         self._unsent_as_of: tuple[int, ...] = ()  # (and what the tracker and the history held then)
+        # autopilot (autopilot.py): its settings are desk.json's too, and its loop runs as long as the desk serves
+        self.autopilot = autopilot.Autopilot(self, now=time.time)
+        self._settings_seen: dict[str, Any] = {}  # desk.json as last read or written (refresh_settings)
+        # the settings set here that desk.json doesn't hold yet, as it couldn't be read; and whether it couldn't be
+        self._unsaved: set[str] = set()
+        self._pressed: set[str] = set()  # (of those, the ones the person pressed)
+        self._settings_unread = False
+        self._settings_damaged = False  # it held no settings, and was put aside: the page says so
+        self._settings_unloaded = False  # it couldn't be read as the desk started: read whole once it can be (_take_up)
+        self.applier.settings_read = self.refresh_settings  # (asked before anything is sent by itself)
+        self._autopilot_task: asyncio.Task | None = None
         self._load()
+        self.autopilot.sync()
 
     @property
     def listings(self) -> list[dict[str, Any]]:
@@ -482,63 +528,204 @@ class Desk:
         except (OSError, ValueError, AttributeError):
             pass
         try:
-            saved = json.loads(_settings_path().read_text(encoding="utf-8"))
-            self.last_seen, self.seen_since = _seconds(saved.get("last_seen")), _seconds(saved.get("seen_since"))
-            self.made_passwords = _made_days(saved.get("made_passwords"))
-            self.applier.auto_submit = saved.get("auto_submit") is True
-            self.applier.tailor = saved.get("tailor_resumes") is True
-            self.applier.letters = saved.get("cover_letters") is True
-            self.applier.letters_approved = saved.get("cover_letters_approved") is True
-            self.handled_only = saved.get("handled_only") is True
-            self.setup_path = saved.get("setup_path") if saved.get("setup_path") in SETUP_PATHS else None
-            self.resume_given = saved.get("resume_given") is True
-            self.min_pay = _min_pay(saved.get("min_pay"))
-            self.posted_within = saved.get("posted_within") if saved.get("posted_within") in POSTED_WITHIN else None
-            self.within_miles = saved.get("within_miles") if saved.get("within_miles") in WITHIN_MILES else None
-            self.chips = {name: _chips(name, saved.get(name)) or [] for name in CHIP_FILTERS}
-            self.companies = _companies(saved.get("companies")) or []
-            self.auto_search = saved.get("auto_search") is True
-            if isinstance(saved.get("phone_summary_day"), str):
-                self.phone.summary_day = saved["phone_summary_day"]
-            self.applier.dont_wait = saved.get("dont_wait") is True
-            self.applier.learn_from_me = saved.get("learn_from_me") is not False  # (on unless turned off)
-            self.applier.suggest_similar = saved.get("suggest_similar") is not False  # (on unless turned off)
-            self.troubleshoot = saved.get("troubleshoot") is True and not self.handled_only
-            self.applier.hold_submits = self.troubleshoot
-            # "Jobs at once" as chosen on the desk, while profile.yaml's settings.jobs_at_once is still as it was
-            # written then (changed there since, that's the newer choice; a profile that doesn't read just now keeps it)
-            chosen, written = saved.get("jobs_at_once"), _profile_jobs_at_once()
-            if type(chosen) is int and 1 <= chosen <= config.JOBS_AT_ONCE_MAX and (
-                    written is _UNREAD or saved.get("jobs_at_once_profile") == written):
-                self.applier.jobs_at_once = chosen
-                self._at_once_profile = saved.get("jobs_at_once_profile")
+            there = self._read_settings()
+            if there is not None:
+                self._take_settings(there)
         except (OSError, ValueError, AttributeError):
-            pass
+            self._settings_unread = self._settings_unloaded = True
+        self._settings_seen = self._settings_now()
 
-    def _save_settings(self) -> None:
+    def _read_settings(self) -> dict[str, Any] | None:
+        """_settings_there, with a damaged file (no settings in it: a power cut's, say) put aside as desk-damaged.json,
+        as it would stay so for good: None then, and nothing is sent by itself until the person turns it on again.
+        OSError where the file can't be read, or put aside, just now."""
+        try:
+            return _settings_there()
+        except ValueError:
+            _settings_path().replace(_settings_path().with_name("desk-damaged.json"))
+            logging.getLogger(__name__).warning("the desk's settings were damaged, and put aside", exc_info=True)
+        self._settings_damaged = True
+        self.applier.auto_submit = False
+        if self.autopilot.on:
+            self.autopilot.change({"autopilot": False})
+        return None
+
+    def _take_settings(self, saved: dict[str, Any]) -> None:
+        """Every setting as desk.json (`saved`) has it: what it doesn't say is at its default."""
+        self.last_seen, self.seen_since = _seconds(saved.get("last_seen")), _seconds(saved.get("seen_since"))
+        self.made_passwords = _made_days(saved.get("made_passwords"))
+        self.applier.auto_submit = saved.get("auto_submit") is True
+        self.applier.tailor = saved.get("tailor_resumes") is True
+        self.applier.letters = saved.get("cover_letters") is True
+        self.applier.letters_approved = saved.get("cover_letters_approved") is True
+        self._take_filters(saved)
+        self.setup_path = saved.get("setup_path") if saved.get("setup_path") in SETUP_PATHS else None
+        self.resume_given = saved.get("resume_given") is True
+        self.auto_search = saved.get("auto_search") is True
+        if isinstance(saved.get("phone_summary_day"), str):
+            self.phone.summary_day = saved["phone_summary_day"]
+        self.applier.dont_wait = saved.get("dont_wait") is True
+        self.applier.learn_from_me = saved.get("learn_from_me") is not False  # (on unless turned off)
+        self.applier.suggest_similar = saved.get("suggest_similar") is not False  # (on unless turned off)
+        self.troubleshoot = saved.get("troubleshoot") is True and not self.handled_only
+        self.applier.hold_submits = self.troubleshoot
+        # "Jobs at once" as chosen on the desk, while profile.yaml's settings.jobs_at_once is still as it was
+        # written then (changed there since, that's the newer choice; a profile that doesn't read just now keeps it)
+        chosen, written = saved.get("jobs_at_once"), _profile_jobs_at_once()
+        if type(chosen) is int and 1 <= chosen <= config.JOBS_AT_ONCE_MAX and (
+                written is _UNREAD or saved.get("jobs_at_once_profile") == written):
+            self.applier.jobs_at_once = chosen
+            self._at_once_profile = saved.get("jobs_at_once_profile")
+        self.autopilot.load(saved)
+
+    def _take_filters(self, saved: dict[str, Any]) -> None:
+        """The page's filters as desk.json (`saved`) has them (FILTER_SETTINGS)."""
+        self.handled_only = saved.get("handled_only") is True
+        self.min_pay = _min_pay(saved.get("min_pay"))
+        self.posted_within = saved.get("posted_within") if saved.get("posted_within") in POSTED_WITHIN else None
+        self.within_miles = saved.get("within_miles") if saved.get("within_miles") in WITHIN_MILES else None
+        self.chips = {name: _chips(name, saved.get(name)) or [] for name in CHIP_FILTERS}
+        self.companies = _companies(saved.get("companies")) or []
+
+    def filters(self) -> dict[str, Any]:
+        """The page's filters as they stand (FILTER_SETTINGS): which openings it shows, and autopilot picks from."""
+        return {"handled_only": self.handled_only, "min_pay": self.min_pay, "posted_within": self.posted_within,
+                "within_miles": self.within_miles, **{k: list(v) for k, v in self.chips.items()},
+                "companies": list(self.companies)}
+
+    def _take_up(self, there: dict[str, Any]) -> None:
+        """desk.json couldn't be read as the desk started, and now it can: every setting as it has it, as at a start,
+        but for those the person set here meanwhile, which stay (never one that lets more be sent than the file does,
+        where the file's isn't the default this desk had). Until this, the filters and switches are only defaults."""
+        a, now, seen = self.applier, self._settings_now(), self._settings_seen
+        mine = {k: v for k, v in now.items() if (k in self._unsaved or v != seen.get(k)) and not (
+            _lets_more_go(k, v) and k in there and there[k] != seen.get(k))}
+        looked, before = self.last_seen if "last_seen" in mine else None, self.troubleshoot
+        for name in ("last_seen", "seen_since"):  # (worked out again below, from the last look the file has)
+            mine.pop(name, None)
+        if "made_passwords" in mine:
+            mine["made_passwords"] = {**_made_days(there.get("made_passwords")), **self.made_passwords}
+        if mine.get("troubleshoot"):  # (one or the other: settings_view)
+            mine["handled_only"] = False
+        was = {name: getattr(a, name) for name in ("tailor", "letters", "dont_wait", "learn_from_me",
+                                                   "suggest_similar")}
+        self._take_settings({**there, **mine})
+        self._settings_unloaded = False
+        for name, before_it in was.items():  # (each as if switched now: what waits on it, or is under way, follows)
+            if (on := getattr(a, name)) != before_it:
+                getattr(a, f"set_{name}")(on)
+        if self.troubleshoot != before and self._search_task is not None:
+            self.listings = []  # (found the other way since the start: never applied to from here)
+            self.search.update(at=None)
+        now = self._settings_now()
+        self._settings_seen = {**now, **{k: there[k] for k in now if k in there}}
+        if looked is not None:
+            self.seen_since, self.last_seen = self._seen_since_at(looked), looked
+        self._unsaved = set(mine)
+        a.wake()
+
+    def _save_settings(self, pressed: Collection[str] = ()) -> None:
         """desk.json, all or nothing (it's written at each look at the page too): a write cut short (a full disk, the
         program ending) leaves it as it was, never torn, which would turn every switch back to its default,
-        Troubleshooting's hold on sending among them."""
+        Troubleshooting's hold on sending among them. One that's there and can't be read just now (another program
+        holds it, say) is left alone: writing this desk's whole memory over it would undo what another desk set. What
+        was set here (`pressed`, the page's settings, and whatever else changed) is written once it can be read."""
         config.ensure_home()
-        config.write_text_atomic(_settings_path(), json.dumps({"auto_submit": self.applier.auto_submit,
-                                                "tailor_resumes": self.applier.tailor,
-                                                "cover_letters": self.applier.letters,
-                                                "cover_letters_approved": self.applier.letters_approved,
-                                                "handled_only": self.handled_only,
-                                                "setup_path": self.setup_path, "resume_given": self.resume_given,
-                                                "min_pay": self.min_pay, "posted_within": self.posted_within,
-                                                "within_miles": self.within_miles, **self.chips,
-                                                "companies": self.companies,
-                                                "troubleshoot": self.troubleshoot,
-                                                "auto_search": self.auto_search,
-                                                "dont_wait": self.applier.dont_wait,
-                                                "learn_from_me": self.applier.learn_from_me,
-                                                "suggest_similar": self.applier.suggest_similar,
-                                                "jobs_at_once": self.applier.jobs_at_once,
-                                                "jobs_at_once_profile": self._at_once_profile,
-                                                "phone_summary_day": self.phone.summary_day,
-                                                "made_passwords": self.made_passwords,
-                                                "last_seen": self.last_seen, "seen_since": self.seen_since}))
+        mine = self._settings_now()
+        self._unsaved |= set(pressed) & mine.keys()
+        self._pressed |= set(pressed) & mine.keys()
+        try:
+            there = self._read_settings()
+            if there is None:  # (switches a damaged one turned off among them)
+                mine = self._settings_now()
+        except OSError:
+            self._unsaved |= {k for k, v in mine.items() if v != self._settings_seen.get(k)}
+            self._settings_unread = True
+            return
+        if self._settings_unloaded:
+            if there is not None:
+                self._take_up(there)
+                mine = self._settings_now()
+            self._settings_unloaded = False
+        out = mine
+        if there is not None:
+            # (only what this desk changed goes over the file: another desk's switches stay as it set them)
+            theirs = {k for k, v in there.items() if k not in mine or (
+                _lets_more_go(k, mine[k]) and v != self._settings_seen.get(k) if k in self._unsaved
+                else k in self._settings_seen and mine[k] == self._settings_seen[k])}
+            out = {**mine, **{k: there[k] for k in theirs}}
+        try:
+            config.write_text_atomic(_settings_path(), json.dumps(out))
+        except OSError:
+            self._unsaved |= {k for k, v in mine.items() if v != self._settings_seen.get(k)}
+            raise
+        self._settings_seen = mine
+        self._unsaved, self._pressed, self._settings_unread = set(), set(), False
+
+    def _settings_now(self) -> dict[str, Any]:
+        """desk.json as this desk holds it (through json, so it compares with what is read back)."""
+        return json.loads(json.dumps({
+            "auto_submit": self.applier.auto_submit, "tailor_resumes": self.applier.tailor,
+            "cover_letters": self.applier.letters, "cover_letters_approved": self.applier.letters_approved,
+            "handled_only": self.handled_only, "setup_path": self.setup_path, "resume_given": self.resume_given,
+            "min_pay": self.min_pay, "posted_within": self.posted_within, "within_miles": self.within_miles,
+            **self.chips, "companies": self.companies, "troubleshoot": self.troubleshoot,
+            "auto_search": self.auto_search, "dont_wait": self.applier.dont_wait,
+            "learn_from_me": self.applier.learn_from_me, "suggest_similar": self.applier.suggest_similar,
+            "jobs_at_once": self.applier.jobs_at_once, "jobs_at_once_profile": self._at_once_profile,
+            "phone_summary_day": self.phone.summary_day, "made_passwords": self.made_passwords,
+            **self.autopilot.saved(), "last_seen": self.last_seen, "seen_since": self.seen_since}))
+
+    @property
+    def settings_unread(self) -> bool:
+        """Is desk.json there, and couldn't be read at the last look?"""
+        return self._settings_unread
+
+    def refresh_settings(self) -> bool:
+        """Read again from desk.json the switches that decide what is sent and the filters autopilot picks by, where
+        another desk changed them since this one last read or wrote them, and write what couldn't be written before
+        (_save_settings). All of it, where it couldn't be read as the desk started (_take_up). False when the file is
+        there and can't be read: nothing is picked or sent by itself then."""
+        try:
+            there = self._read_settings()
+        except OSError:
+            self._settings_unread = True
+            return False
+        self._settings_unread = False
+        if self._settings_unloaded:
+            if there is not None:
+                self._take_up(there)
+            self._settings_unloaded = False
+        if there is None:
+            if self._unsaved or self._settings_damaged:
+                self._save_settings_quietly()
+            return True
+        changed = {k: there[k] for k in ("auto_submit", "troubleshoot", *autopilot.SETTINGS, *FILTER_SETTINGS)
+                   if k in there and there[k] != self._settings_seen.get(k)}
+        if self._unsaved:  # (set here and not yet written: this desk's, unless theirs holds more back)
+            mine = self._settings_now()
+            changed = {k: v for k, v in changed.items() if k not in self._unsaved or _lets_more_go(k, mine[k])}
+            self._unsaved -= changed.keys()
+        if not changed:
+            if self._unsaved:
+                self._save_settings_quietly()
+            return True
+        self._settings_seen.update(changed)
+        if "auto_submit" in changed:
+            self.applier.auto_submit = changed["auto_submit"] is True
+        if changed.keys() & set(FILTER_SETTINGS):
+            self._take_filters({**self.filters(), **changed})
+        if "troubleshoot" in changed:
+            was, self.troubleshoot = self.troubleshoot, changed["troubleshoot"] is True and not self.handled_only
+            self.applier.hold_submits = self.troubleshoot
+            if was != self.troubleshoot:  # (openings found the other way are never applied to from here)
+                self.listings = []
+                self.search.update(at=None)
+        if changed.keys() & set(autopilot.SETTINGS):
+            self.autopilot.load({**self.autopilot.saved(), **changed})
+        if self._unsaved:
+            self._save_settings_quietly()
+        return True
 
     def _save_settings_quietly(self) -> None:
         with contextlib.suppress(OSError):
@@ -621,6 +808,7 @@ class Desk:
             r("/api/job/{job_id:int}/{action}", self.job_view, methods=["POST"]),
             r("/api/notes/{action}", self.notes_view, methods=["POST"]),
             r("/api/queue/{action}", self.queue_view, methods=["POST"]),
+            r("/api/autopilot", self.autopilot_view, methods=["GET", "POST"]),
             r("/api/settings", self.settings_view, methods=["POST"]),
             r("/api/password", self.password_view, methods=["POST"]),
             r("/api/password/make", self.password_make_view, methods=["POST"]),
@@ -658,6 +846,9 @@ class Desk:
 
     async def start(self, port: int = DEFAULT_PORT, open_browser: bool = True) -> str:
         """Serve the desk in the running event loop (inside the MCP server)."""
+        startup.mend()
+        if self._settings_unloaded:  # (a desk.json locked for a moment: whether autopilot's jobs go on is in it)
+            self.refresh_settings()
         # the queue kept before a restart, back before the page is served: a call from it never meets (nor writes over)
         # the queue before that
         self.applier.restore()
@@ -704,6 +895,8 @@ class Desk:
             self._update_task = asyncio.get_running_loop().create_task(self._watch_updates())
         if self._phone_task is None or self._phone_task.done():
             self._phone_task = asyncio.get_running_loop().create_task(self._watch_phone())
+        if self._autopilot_task is None or self._autopilot_task.done():
+            self._autopilot_task = asyncio.get_running_loop().create_task(self.autopilot.run_loop())
         if open_browser:
             # in a window of its own, or a tab of the person's usual browser (settings.desk_window: window.py)
             # (with a one-time code, never the key: window_url; the profile read off the event loop, with the opening)
@@ -789,13 +982,16 @@ class Desk:
 
     async def stop(self) -> None:
         self._remove_watch_file()
+        if self._autopilot_task is not None:
+            self._autopilot_task.cancel()
+        await self.autopilot.stop()
         await self.applier.stop()
         if self._ready_task is not None:  # (a thread can't be cancelled: waited on before what it reads is closed)
             await asyncio.wait({self._ready_task}, timeout=STOP_WAIT)
             self._ready_task = None
         # (each is cancelled and waited on STOP_WAIT at most: a look at the network that is closing its connection can
         # outlast its cancel, and a stop that waited on it never ended)
-        for task in (self._update_task, self._phone_task, self._search_task):
+        for task in (self._update_task, self._phone_task, self._autopilot_task, self._search_task):
             if task is not None and not task.done():
                 task.cancel()
                 with contextlib.suppress(BaseException):
@@ -969,7 +1165,12 @@ class Desk:
         presses); what undoes both, should the installer not start (the queue left paused when it was already)."""
         a = self.applier
         was = a.paused
-        a.pause_queue()
+        # (paused by an earlier restart alone, never the person's own Pause: it stays that, so the new desk neither says
+        # the person paused it nor holds autopilot's jobs for it)
+        restarts = was and a._restore_held
+        a.pause_queue(by_you=False)
+        if restarts:
+            a.hold_as_restarted()
         a.updating = True
 
         def undo() -> None:
@@ -1020,10 +1221,13 @@ class Desk:
             auto = (await self._body(request)).get("auto") is True
         except ValueError as e:
             return self._bad(e)
-        if auto and (not self.auto_search or self.applier.paused):
-            # (a page that asks by itself: only with the switch on, and never while the queue is paused)
+        if auto and (not self.auto_search or self.applier.paused
+                     or self.autopilot.on and not self.autopilot.why_not()):
+            # (a page that asks by itself: only with the switch on, never while the queue is paused, and not while
+            # autopilot searches for itself)
             return JSONResponse({"started": False})
         if self._search_task is None or self._search_task.done():
+            self.search["by_autopilot"] = False
             self._search_task = asyncio.get_running_loop().create_task(self.find_jobs(auto=auto))
         return JSONResponse({"started": True})
 
@@ -1128,7 +1332,11 @@ class Desk:
                 await a.unskip(job_id)
             elif action == "submit":
                 await a.hear(job_id)
-                a.submit_now(job_id)
+                # ("send_next": Submit, and send the next ones for me, on the first application autopilot filled)
+                if await request.body() and (await self._body(request)).get("send_next") is True:
+                    self._send_next(job_id)
+                else:
+                    a.submit_now(job_id)
             elif action == "show":
                 if not await a.focus(job_id):
                     # (tab_closed: the page says it with the name of that card's own button that opens it again;
@@ -1150,7 +1358,7 @@ class Desk:
                 try:
                     (a.approve_letter if action == "letter_ok" else a.letters_off_for)(job_id)
                 finally:
-                    self._save_settings()
+                    self._save_settings(pressed=("cover_letters", "cover_letters_approved"))
             elif action == "apply_anyway":  # a job that may be one begun or applied to on another site: it isn't
                 a.apply_anyway(job_id)
             elif action == "applied":
@@ -1208,6 +1416,30 @@ class Desk:
             t.update(job_id, status="applied", note=never_reached.WENT_IN)
             self.applier.mark_applied(job_id)
         self._unsent = [j for j in self._unsent or [] if j["job_id"] != job_id]
+
+    def _send_next(self, job_id: int) -> None:
+        """"Submit, and send the next ones for me": the person looked at an application autopilot filled, and sends it
+        themselves. Only for a job autopilot took, waiting on its review page, with autopilot on. Their Submit goes
+        first, with every refusal it has; then "Submit for me" is on, the first one is checked, and autopilot's jobs
+        not yet at their review page may be sent. Those already waiting there stay the person's."""
+        a = self.applier
+        run = a.runs[job_id]
+        if not self.autopilot.on:
+            raise ValueError("Autopilot is off. Press Submit to send this one.")
+        if self.autopilot.in_practice():
+            raise ValueError("Practice mode is on, so autopilot sends nothing.")
+        if run.by != "autopilot":
+            raise ValueError("Autopilot didn't pick this one. Press Submit to send it.")
+        if not (run.status == "ready" or run.status == "needs_you" and run.need == "captcha"):
+            raise ValueError("It isn't waiting on its review page. Press Submit there once it is.")
+        if run.at_a_step():
+            raise ValueError("It waits on a step whose button may or may not send it, so it can't be the first one you "
+                             "check. Press Submit to go on with this one.")
+        a.submit_now(job_id)
+        a.auto_submit = True
+        self.autopilot.check(job_id)
+        a.send_the_next(job_id)
+        self._save_settings(pressed=("auto_submit", "autopilot_checked"))
 
     async def _remember_fix(self, job_id: int, body: dict[str, Any]) -> Response:
         """Yes or No to an offer on a job's card to remember an answer the person fixed in the desk's browser
@@ -1306,6 +1538,22 @@ class Desk:
         (self.applier.pause_queue if action == "pause" else self.applier.resume_queue)()
         return JSONResponse({"paused": self.applier.paused})
 
+    async def autopilot_view(self, request: Request) -> Response:
+        """Autopilot's state with the last pass's left-out openings; POST {"run": true} begins a pass now, where
+        nothing stands in its way (never more than the day's room)."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        started = False
+        if request.method == "POST":
+            try:
+                body = await self._body(request)
+            except ValueError as e:
+                return self._bad(e)
+            if body.get("run") is True:
+                started = self.autopilot.run_now()
+        return JSONResponse({**self.autopilot.state(), "skipped": self.autopilot.skipped(), "started": started},
+                            headers={"Cache-Control": "no-store"})
+
     async def notes_view(self, request: Request) -> Response:
         """The notes the desk took on its stops (report.take_note): shown as the one issue they'd
         make, filed on GitHub by the person, then cleared."""
@@ -1350,6 +1598,22 @@ class Desk:
         if "companies" in body and _companies(body["companies"]) is None:
             return self._bad(ValueError(f"companies should be a list of up to {COMPANIES_MOST} company names, each up "
                                         f"to {COMPANY_LONGEST} characters (an empty list, or null, for every company)"))
+        for name in autopilot.SETTINGS:
+            if name in body and (problem := autopilot.setting_problem(name, body[name])):
+                return self._bad(ValueError(problem))
+        self.refresh_settings()  # (another desk's switches first: what this page sends goes over them)
+        self._settings_damaged = False  # (they are at their switches now: said until then)
+        # (starting at sign-in is the computer's own setting, not desk.json's: startup.py)
+        if "start_at_sign_in" in body:
+            if not isinstance(body["start_at_sign_in"], bool):
+                return self._bad(ValueError("start_at_sign_in should be true or false"))
+            try:
+                startup.set_on(body["start_at_sign_in"])
+            except ValueError as e:
+                return self._bad(e)
+            except OSError as e:
+                return self._bad(ValueError(f"Windows didn't let the desk change that ({_first_line(e)})."))
+        dropped = self.autopilot.change(body)
         for name in CHIP_FILTERS:
             if name in body:
                 self.chips[name] = _chips(name, body[name]) or []
@@ -1394,8 +1658,9 @@ class Desk:
         self.applier.hold_submits = self.troubleshoot
         if any(k in body for k in ("auto_submit", "tailor_resumes", "cover_letters", "handled_only", "troubleshoot",
                                    "auto_search", "dont_wait", "learn_from_me", "suggest_similar", "jobs_at_once",
-                                   "min_pay", "posted_within", "within_miles", "companies", *CHIP_FILTERS)):
-            self._save_settings()
+                                   "min_pay", "posted_within", "within_miles", "companies", *CHIP_FILTERS,
+                                   *autopilot.SETTINGS)):
+            self._save_settings(pressed=body)
         return JSONResponse({"auto_submit": self.applier.auto_submit, "tailor_resumes": self.applier.tailoring_on(),
                              "cover_letters": self.applier.letters,
                              "handled_only": self.handled_only, "troubleshoot": self.troubleshoot,
@@ -1404,7 +1669,8 @@ class Desk:
                              "auto_search": self.auto_search, "dont_wait": self.applier.dont_wait,
                              "learn_from_me": self.applier.learn_from_me,
                              "suggest_similar": self.applier.suggest_similar,
-                             "jobs_at_once": self.applier.at_once()})
+                             "jobs_at_once": self.applier.at_once(), **self.autopilot.saved(),
+                             **({"autopilot_dropped": dropped} if dropped else {})})
 
     def _forget_openings(self) -> None:
         """The openings found so far cleared, for Find jobs to search again (where or how it searches changed). A
@@ -2121,7 +2387,8 @@ class Desk:
     async def find_jobs(self, auto: bool = False) -> None:
         """Every employer's career site searched for the profile's titles and places (`auto`: the page's own search
         of openings 12 hours old, said as such while it runs). Stopped (Stop search), the openings before it stay."""
-        self.search.update(status="running", error=None, started=time.time(), auto=auto, stopped=None)
+        self.search.update(status="running", error=None, started=time.time(), auto=auto, stopped=None,
+                           unreachable=False)
         self.ask_indeed()  # (Claude looks while the desk searches: the desk's own openings never wait on it)
         searching = self._searches  # (a search started before the openings were cleared keeps none it finds)
         self.search.update(looked=0, of=0)
@@ -2148,6 +2415,11 @@ class Desk:
                 return
             rows = come.seen(out["results"], out["query"], out["location"], {})
             self.listings = come.with_kept(rows, out.get("failed", out["errors"]), out["query"], out["location"])
+            if out.get("none_answered"):  # (no network, or every site down: no newer than the search before it)
+                self.search.update(status="failed", unreachable=True, errors=out["errors"],
+                                   error="No employer's site answered. Is this computer online?")
+                self._save_listings()
+                return
             at = time.time()
             for item in self.listings:  # (first found now, unless an earlier search found it)
                 self.found.setdefault(item["url"], at)
@@ -2172,6 +2444,8 @@ class Desk:
         finally:
             come.stop()
             refused = come.latest.refused if come.latest is not None else set()
+            if searching == self._searches:
+                self.refused_search = set(refused)
             for row in self.listings:  # (a site that refused the search isn't asked at one of its jobs' turn either)
                 if row.get("company") in refused:
                     self._turned_away[urlsplit(str(row["url"])).hostname or ""] = time.monotonic()
@@ -2478,16 +2752,18 @@ class Desk:
         return self.srv.tracker().find_by_url(url)
 
     def apply(self, urls: list[str], job_ids: list[int], submit: bool,
-              notes: dict[str, Any] | None = None) -> tuple[list[int], list[str]]:
+              notes: dict[str, Any] | None = None, by: str = "person") -> tuple[list[int], list[str]]:
         """Queue these jobs. Returns the ids queued, and the titles of any already applied to,
         which are never queued again (with "Submit for me" on, that would apply twice), or
         skipped (queued once the person's Undo puts them back). Never one the person said Not interested in (until its
         Undo): their titles go in `notes["not_interested"]`. Two or more queued together go the likeliest to go all the
         way first (likely_order; `notes["ordered"]` when that changed their order); one alone keeps its place, after
-        those queued before it."""
+        those queued before it. `by` is who queues them: "person" (their Apply), or "autopilot", which leaves
+        out a job the desk has or took before."""
         t = self.srv.tracker()
         left_out: list[str] = []
         ids = [int(j) for j in job_ids]
+        made: set[int] = set()  # (the jobs this call saved: autopilot's to take)
         # (an Indeed address the person has no job for is theirs to open and apply on there, whether listed or not: a
         # job they added themselves is a tracked job, and goes as it always did)
         titles = {i["url"]: i["title"] for i in self.indeed.items}
@@ -2508,7 +2784,7 @@ class Desk:
                 continue
             item = self._listing(url) or {"url": url}
             posting = item.get("posting") or {}
-            job, _ = t.upsert({
+            job, created = t.upsert({
                 "url": url, "apply_url": posting.get("apply_url") or "",
                 "title": item.get("title") or posting.get("title"), "company": item.get("company"),
                 "location": item.get("location") or posting.get("location"),
@@ -2521,6 +2797,8 @@ class Desk:
                 **{k: (posting if workplace.better(posting, item) else item).get(k) for k in workplace.FIELDS},
             })
             ids.append(job["id"])
+            if created:
+                made.add(job["id"])
         # and by the job each is (by its number, or any of its addresses: one made one with a job marked on another
         # site is that job)
         kept = []
@@ -2540,10 +2818,20 @@ class Desk:
         queued, refused = [], []
         for job_id in ids:
             begun = self.applier.runs.get(job_id)
-            if begun is not None and begun.started and begun.status not in ("queued", "running"):
+            # (autopilot never takes over a job the desk has, the person's Apply during its pass included, nor takes
+            # one the ledger holds again: it isn't queued, and whether it's sent stays as it was)
+            if by == "autopilot" and (begun is not None or t.send_state(job_id)):
+                continue
+            # (nor one the person has: an opening can turn out to be their job only as it is saved, made one with it or
+            # marked maybe the same)
+            if by == "autopilot" and (why := self._not_autopilots(t, job_id, job_id in made)):
+                if notes is not None:
+                    notes.setdefault("left_to_person", []).append(why)
+                continue
+            if by == "person" and begun is not None and begun.started and begun.status not in ("queued", "running"):
                 begun.in_their_hands = True  # (Apply on a job begun before: its tab may hold what they did in it)
             try:
-                self.applier.enqueue(job_id, submit=submit)
+                self.applier.enqueue(job_id, submit=submit, by=by)
                 queued.append(job_id)
             except KeyError:  # no such job (a stale page)
                 continue
@@ -2551,6 +2839,15 @@ class Desk:
                 job = t.get(job_id, with_description=False) or {}
                 refused.append(job.get("title") or f"job {job_id}")
         return queued, refused
+
+    def _not_autopilots(self, t: Any, job_id: int, made: bool) -> str:
+        """Why autopilot leaves a job the tracker just gave back to the person, or "": one this call didn't save that
+        is theirs (not one the desk saved and never began), or one that may be the same as another job."""
+        job = t.get(job_id, with_description=False) or {}
+        if not made and not (job.get("status") == "saved" and job.get("source") == "job desk"
+                             and not t.aliases().get(job_id)):
+            return "theirs_to_send"
+        return "maybe_same" if t.maybe_same(job_id) else ""
 
     async def add_links(self, links: list[str]) -> list[dict[str, Any]]:
         """Pasted job links (LinkedIn, Indeed, a company site): read each posting, save it to
@@ -2953,6 +3250,8 @@ class Desk:
             return config.Profile({}), _first_line(e)
 
     def state(self) -> dict[str, Any]:
+        if self._settings_unloaded:  # (the page's filters and switches are only defaults until desk.json is read)
+            self.refresh_settings()
         prof, profile_problem = self._profile()
         try:
             return self._state(prof, profile_problem, self.srv.tracker(), None)
@@ -3211,7 +3510,7 @@ class Desk:
                          "learn_from_me": self.applier.learn_from_me,
                          "suggest_similar": self.applier.suggest_similar, "similar_by": self._similar_by(),
                          "jobs_at_once": self.applier.at_once(),
-                         "follow_up_days": settings.follow_up_days,
+                         "follow_up_days": settings.follow_up_days, **self.autopilot.saved(),
                          "learn_from_responses": settings.learn_from_responses,
                          "data_updates": settings.data_updates, "quiet_browser": settings.quiet_browser,
                          "indeed_search": settings.indeed_search,
@@ -3222,6 +3521,8 @@ class Desk:
                          "desk_window": settings.desk_window, "browser_channel": settings.browser_channel,
                          "cover_letter_model": settings.cover_letter_model,
                          "phone_alerts_server": settings.phone_alerts_server},
+            "autopilot": self.autopilot.state(prof, profile_problem),
+            "startup": {"can": startup.can(), "on": startup.is_on()},
             "tailoring": len(self.applier.tailoring()),
             # why no cover letter is being written (the switch on), said once at the top of the page
             "letters_problem": self.applier.letters_problem if self.applier.letters else None,
@@ -3253,6 +3554,9 @@ class Desk:
             "update": self.updates.state(self.standalone),
             "data_pack": self.datapack.state(),
             "answers_problem": config.answers_problem(),
+            "settings_problem": _SETTINGS_UNSAVED if self._pressed & self._unsaved and self._settings_unread else
+                                _SETTINGS_UNREAD if self._settings_unread else
+                                _SETTINGS_DAMAGED if self._settings_damaged else None,
             "search": self.search,
             "indeed": {"waiting": self.indeed.waiting(), "listed": len(self.indeed.items), "at": self.indeed.at,
                        "why": self.indeed_why},
@@ -3275,6 +3579,7 @@ class Desk:
             # the jobs back in the queue after a restart, waiting for Resume queue; and why the queue isn't kept here,
             # if it isn't (another desk keeps it, or the folder allows no lock)
             "restored": self._restored(),
+            "held_jobs": self.applier.held_jobs(),
             "clearable": len(self.applier.clearable()),  # (the jobs never begun, for Clear the queue)
             "queue_note": self.applier.queue_note(),
             # (a queue this folder can't keep is a problem, said in red; one another desk keeps is only so)
@@ -3375,6 +3680,21 @@ class Desk:
         line("boards", "LinkedIn and Indeed", "always yours",
              "The desk fills LinkedIn and Indeed applications but never presses their Submit, whatever the settings: "
              "you do, in the desk's browser window.", "Not a setting: always so")
+        where = applying + "Autopilot"
+        ap, name = self.autopilot, "Autopilot"
+        does = (f"once a day it searches, takes up to {ap.daily_cap} applications that fit, at most "
+                f"{ap.per_employer_week} to one employer in 7 days, and fills them. It sends one only with Submit for "
+                "me on, after you checked a first one it filled, and only where the look before a send finds nothing. "
+                "It never takes a LinkedIn or Indeed opening, one you added or marked Not interested, and never tries "
+                "another way past a bot check.")
+        if not ap.on:
+            line("autopilot", name, "off", f"It does nothing. Turned on, {does}", where)
+        elif dry:
+            line("autopilot", name, "off in practice mode", "Practice mode sends nothing and starts nothing.", where)
+        elif unread:
+            line("autopilot", name, fix, "It starts nothing while your profile can't be read.", where)
+        else:
+            line("autopilot", name, "on", does[0].upper() + does[1:], where)
         where = applying + "Agree to required notices and statements for me"
         if notices is None:
             line("accept_notices", "Agree to required notices and statements for me", unknown, busy, where)
@@ -3841,6 +4161,14 @@ def bot_check_hosts(employers: set[str]) -> tuple[set[str], set[str]]:
     return hosts, seen
 
 
+def on_checked_host(job: dict[str, Any], checked: tuple[set[str], set[str]]) -> bool:
+    """Is this job on the host of an employer that met bot checks, at one the desk has no history at? (`checked`:
+    bot_check_hosts)"""
+    hosts, known = checked
+    return (str(job.get("company") or "").strip().casefold() not in known
+            and any(_check_host(str(job[k])) in hosts for k in ("url", "apply_url") if job.get(k)))
+
+
 def likely_order(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Jobs queued together (Apply to selected), the ones most likely to go all the way first: at employers where the
     live check went all the way (desk_handled.yaml); then on job systems the desk usually goes all the way on
@@ -3850,19 +4178,13 @@ def likely_order(jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     than not (bot_check_employers). Each tier keeps the person's order. Only the order: never an address or a way
     to try."""
     handled, systems, bots = config.handled_employers(), usual_systems(), bot_check_employers()
-    checked_hosts, known = bot_check_hosts(bots)
+    checked = bot_check_hosts(bots)
 
     def tier(job: dict[str, Any]) -> float:
         who = str(job.get("company") or "").strip().casefold()
         urls = [str(job.get(k) or "") for k in ("url", "apply_url") if job.get(k)]
         systems_of = {str(job.get("ats") or "")} | {detect_ats(u) for u in urls}
-        if systems_of & config.HUMAN_SUBMIT_ONLY or who in bots:
-            return 3
-        if who not in known and any(_check_host(u) in checked_hosts for u in urls):
-            return 2.5
-        if who in handled:
-            return 0
-        return 1 if systems_of & systems else 2
+        return picks.likely_tier(who, systems_of, who in handled, systems, bots, on_checked_host(job, checked))
 
     return sorted(jobs, key=tier)  # (sorted keeps the order of the ones alike)
 
@@ -3890,6 +4212,10 @@ SYSTEM_NAMES = {**{s.key: s.short or s.name for s in SYSTEMS if s.in_ats_names},
                 "jibe": "iCIMS Jibe", "talemetry": "Talemetry", "amazon": "amazon.jobs"}
 # what the search calls an employer's own site: one System chip
 _OWN_SITE = {"", "custom", "unknown", "company_site"}
+
+
+# The settings of desk.json that say which openings the page shows, and autopilot picks from
+FILTER_SETTINGS = ("handled_only", "min_pay", "posted_within", "within_miles", "companies", *CHIP_FILTERS)
 
 
 def _chips(name: str, value: Any) -> list[str] | None:

@@ -454,15 +454,17 @@ def _app(n: int, applied_at: str, group: str = "waiting", heard: str = "") -> di
             "last_heard": {"category": "interview", "received_at": heard, "day": "", "summary": ""} if heard else None}
 
 
-# Seven applications: four applied for in the 7 days ending Friday the 13th in Phoenix (Saturday the 7th, Tuesday, late
-# Thursday there, which is Friday in UTC, and Friday); one the day before those 7 that heard back in them (an email's
-# Date header) and one that heard back in them (ISO); one heard back before them; one long before. Two at the
-# interview stage
+# Seven applications sent: four applied for in the 7 days ending Friday the 13th in Phoenix (Saturday the 7th,
+# Tuesday, late Thursday there, which is Friday in UTC, and Friday); one the day before those 7 that heard back in them
+# (an email's Date header) and one that heard back in them (ISO); one heard back before them; one long before. Two at
+# the interview stage
 _APPS = [_app(1, "2026-11-13T17:00:00+00:00"), _app(2, "2026-11-13T02:00:00+00:00"),
          _app(3, "2026-11-10T16:00:00+00:00", heard="2026-11-12T18:00:00+00:00"), _app(4, "2026-11-07T20:00:00+00:00"),
          _app(5, "2026-11-06T20:00:00+00:00", "interviews", heard="Wed, 11 Nov 2026 09:30:00 -0700"),
          _app(6, "2026-10-20T16:00:00+00:00", "interviews", heard="2026-11-01T16:00:00+00:00"),
-         _app(7, "2026-10-01T16:00:00+00:00")]
+         _app(7, "2026-10-01T16:00:00+00:00"),
+         # (and one filled and waiting, never sent: not one "sent in all")
+         {**_app(8, ""), "status": "ready_to_submit", "applied_at": None}]
 
 
 def test_the_tiles_and_this_week_from_fixed_applications_and_a_fixed_clock(srv, job_apply_home, monkeypatch):
