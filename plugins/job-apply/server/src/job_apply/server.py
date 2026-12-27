@@ -2055,7 +2055,7 @@ async def _through_certify(first: dict[str, Any], review_url: str) -> tuple[dict
     try:
         second = await browser.press_submit(press, **({"sure": own.sure} if own is not None else {}))
     except SubmitBlocked as e:  # (gone meanwhile: nothing more pressed)
-        if own is not None and own.held == "theirs":
+        if own is not None and own.in_their_hands() == "theirs":
             return first, (f"You pressed “{said}” yourself on the page that sends it, so the desk didn't. Check the "
                            "page or your email, and press it again only if it didn't go in."), ""
         return first, f"I couldn't press “{said}” on the page that sends it ({e}). Press it yourself there.", ""

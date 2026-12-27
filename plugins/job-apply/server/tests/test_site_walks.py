@@ -1012,6 +1012,27 @@ def test_submit_for_me_looks_over_neogovs_certify_page_before_it_presses_it(srv,
 
 
 @pytest.mark.slow
+def test_their_own_press_on_neogovs_certify_page_is_never_made_again(srv, fake_ats, job_apply_home, monkeypatch):
+    """The person presses "Accept and Submit" on the page the desk's own first press led to, while the desk still looks
+    that page over: theirs alone goes, and the card says so rather than to press it."""
+    from job_apply import pipeline_sending
+
+    monkeypatch.setenv("JOB_APPLY_SECRET_NEOGOV_PASSWORD", NEOGOV_PASSWORD)
+    settings(job_apply_home, manage_accounts=True)
+    look = pipeline_sending.SendingMixin._last_page_looks
+
+    async def pressed_meanwhile(self, run, data):
+        n = await look(self, run, data)
+        await run.page.get_by_text("Accept and Submit", exact=True).click()
+        return n
+
+    monkeypatch.setattr(pipeline_sending.SendingMixin, "_last_page_looks", pressed_meanwhile)
+    r, _, _, _ = _neogov_walk(srv, fake_ats, account=True, for_me=True)
+    assert len(fake_ats.said("submit")) == 1, (r.reason, r.log)
+    assert r.status == "needs_you" and "You pressed \u201cAccept and Submit\u201d yourself" in r.reason, r.reason
+
+
+@pytest.mark.slow
 def test_an_answer_on_neogovs_certify_page_stays_on_the_card(srv, fake_ats, job_apply_home, monkeypatch):
     """The second review of the sending check: what the look finds on NEOGOV's last page was put in the stop's reason,
     answers and all, which goes to the job's log, the run history, a problem report and the public issue's address. It's
