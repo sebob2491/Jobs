@@ -184,6 +184,9 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   While the user types or clicks in the application, on any page of it, the desk waits until they have been still for 5
   seconds, then looks the page over again before it goes on or sends; where they press the page's button themselves
   (Continue or Submit), the desk doesn't press it too, and if it may have sent it, the card asks them to check.
+  Where a step's button may have sent the application, whoever pressed it, the desk never presses another job's Apply on
+  the page after it, nor fills in another job's form it led to: the card asks the user to check whether it went in. If
+  it didn't, they open this job's form in the desk's browser window and press Carry on; its Submit is then theirs.
 - **May never have reached the employer** (a notice on Home, and `may_never_have_reached_them` in `list_jobs`): versions
   before 0.4.81 could press a posting's own button and record it as sent. Each one named has **Apply again** and **It
   went in**, both the user's to press: an email from the employer confirming the application means it went in.

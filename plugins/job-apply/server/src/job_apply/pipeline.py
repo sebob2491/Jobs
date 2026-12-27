@@ -887,6 +887,14 @@ _FORWARD = re.compile(r"^(save (?:and|&) continue|continue|next|next step|review
                       r"go to next step)$", re.I)
 
 
+def _pressed_on(hands: Hands) -> str | None:
+    """The words of the button the person pressed last in the tab, None for none since the desk's own last press there.
+    While the desk fills a page its presses in it are heard too (a list it opens, a block it adds): of those, only a
+    step's button or a Submit is theirs."""
+    return next((p.words for p in reversed(hands.buttons) if 0 < hands.filled < p.at or _forward({"text": p.words})
+                 or SUBMIT_RE.search(p.words) or FINALISH_RE.match(final_text(p.words))), None)
+
+
 def _forward(a: dict[str, Any]) -> bool:
     """Is this button a step's way on (_FORWARD: Next, Continue, Review)? Never a progress bar's own entry (the form
     reader's step_tab: Phenom's "Review" tab names the last step, on every step: Dutch Bros, the live check of
@@ -1702,6 +1710,12 @@ class Run:
     thanked: tuple[Any, ...] = ()
     not_gone: tuple[Any, ...] = ()
     part_way: tuple[Any, ...] = ()  # the page (_thanks_place) that a step's press led to, its thanks with more to come
+    # meanwhile: what such a page said of an application gone in; the other jobs one listed, by name, and that page's
+    # address; and the first step pressed on with boxes in it (_step_asks), which the way on may lead back to (_led_off)
+    said_in: str = ""
+    listed: tuple[str, frozenset[str]] = ("", frozenset())
+    first_step: tuple[Any, ...] = ()
+    led_off: bool = False  # it did (_led_off): from then on, what may send this application is the person's to press
     # the desk went on with it, begun, without the person's Resume, where they may have worked in its tab meanwhile:
     # the queue picked it up by itself past its pause (_pick_up_left), their Undo of its Skip, or Apply on it again
     # (desk.apply). A file in its upload may be their own pick: never replaced (Applier._replace_kept: the
@@ -2018,6 +2032,7 @@ class Run:
                                 "review_retyped", "maybe_sent", "maybe_from", "maybe_email", "maybe_theirs",
                                 "maybe_at", "maybe_said", "maybe_yours", "step_theirs",
                                 "thanked", "not_gone", "part_way",
+                                "said_in", "listed", "first_step", "led_off",
                                 "hand_stop", "hand_press", "hand_heard", "hand_listening",
                                 "hand_bound", "learned_tried", "similar", "stop_boxes",
                                 "offer_n", "mail_told", "mail_theirs",
@@ -2118,6 +2133,8 @@ class _Pass:
     # when the pass began (time.monotonic()), later by the waits that are no part of its own time: PASS_SECONDS from it
     began: float
     stalls: int = 0
+    others: set[str] = field(default_factory=set)  # the Applies on the lap's page that are other jobs' (_other_jobs)
+    at: tuple[Any, ...] = ()  # the page the lap began on, and whether it had boxes of the application (_took_it_on)
     # the lap's page asked for an email or a code (a step that may email the person, but a sign-in with its password):
     # a stop on the next lap is never tried again by itself either (a 5xx right after the email step's NEXT: another
     # try would go through the email step again and ask for another code, the coordinator's call)
@@ -3433,7 +3450,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 or _FIX_DATE.search(value):
             return None
         places = [str(box.get("section") or ""), str(box.get("sublabel") or ""), *[str(h) for h in headings]]
-        if any(_FIX_PLACE_NEVER.search(p) for p in places):
+        if any(_FIX_PLACE_NEVER.search(p) for p in places) or autofill.another_persons(places[0]):
             return None
         if similar.sheet_key(box, company) is None or not similar.may_ask(asked, company):
             return None
@@ -4316,7 +4333,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     # (a bot check's card stays the person's as it is, and holds its employer's other jobs still)
                     or run.may_have_sent and run.need != "bot_check"):
                 entry["may_have_gone"] = True
-                if not run.sending and (run.may_have_sent or run.thanked or run.reason == RESTART_MAYBE):
+                if not run.sending and (run.may_have_sent or run.thanked or run.led_off
+                                        or run.reason == RESTART_MAYBE):
                     entry["by_a_step"] = True  # (no Submit was: its card says so)
             if run.by == "autopilot":  # (what a restart may do with a taken job: flags alone)
                 if _persons_hands(run):
@@ -5536,15 +5554,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.maybe_from, run.maybe_said = _step_place(data), tuple(_flagged(data))
         run.maybe_sent, run.maybe_theirs, run.maybe_at = button.strip() or "a button", False, time.monotonic()
         run.maybe_yours = False
+        if _app_fields(data):
+            run.first_step = run.first_step or _step_asks(data)
         if run.by == "autopilot" and not self._save_queue():
             self._sent_nothing(run, before)
             raise _NotKept
 
     async def _waits_first(self, run: Run, data: dict[str, Any], button: dict[str, Any]) -> bool:
-        """Autopilot's job, before the person has checked a first application it filled: may this step's button itself
-        be what sends it (a site whose last step's Continue does), as the page doesn't say that another step follows
-        (_another_follows)? Then it's the person's to press."""
-        if run.by != "autopilot" or run.step_theirs or self.first_checked():
+        """Autopilot's job, before the person has checked a first application it filled, or where the way on from a step
+        that may have sent it led off it (Run.led_off): may this step's button itself be what sends it (a site whose
+        last step's Continue does), as the page doesn't say that another step follows (_another_follows)? Then it's the
+        person's to press."""
+        if run.by != "autopilot" or run.step_theirs or self.first_checked() and not run.led_off:
             return False
         words, left = "", None
         with contextlib.suppress(Exception):  # (whole: which step it is may stand under a long form)
@@ -5560,7 +5581,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         (run.maybe_sent, run.maybe_from, run.maybe_email, run.maybe_theirs, run.maybe_at,
          run.maybe_said, run.maybe_yours) = before or ("", run.maybe_from, run.maybe_email, False, 0.0, (), False)
         if before is None:
-            run.not_gone = ()
+            run.not_gone, run.said_in, run.listed = (), "", ("", frozenset())
         if run.by == "autopilot":
             self._save_queue()
 
@@ -5674,42 +5695,133 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     "the desk was about to, so the desk didn't. Check the page or your email: if it went in, press "
                     "\u201cI submitted it myself\u201d; if it didn't, press Carry on.", code="check_submit")
 
-    def _their_press(self, run: Run, data: dict[str, Any]) -> bool:
-        """Did a press of the person's own take the application on to the page shown now, the desk having pressed
-        nothing there since? Then it is what may have sent it."""
+    def _their_press(self, run: Run, data: dict[str, Any]) -> None:
+        """Where a press of the person's own took the application on to the page shown now, the desk having pressed
+        nothing there since, it is what may have sent it, as a step's press of the desk's is."""
         hands = self._hears.get(run.job_id)
-        if hands is None or not hands.buttons or hands.on is None or _step_place(data) == _step_place(hands.on):
+        if hands is None or hands.on is None or (words := _pressed_on(hands)) is None \
+                or _step_place(data) == _step_place(hands.on):
+            return
+        if not run.maybe_sent:
+            self._may_send(run, hands.on, words)
+        run.maybe_sent, run.maybe_yours = words or run.maybe_sent, True
+
+    async def _took_it_on(self, run: Run, ps: _Pass, data: dict[str, Any] | None = None) -> bool:
+        """Has the person's own press taken the tab on from the page this lap began on (as `data` reads it, else read
+        now)? Then nothing is picked on what it led to: it's looked at from the start, as after a press of the
+        desk's."""
+        hands = self._hears.get(run.job_id)
+        if hands is None or _pressed_on(hands) is None:
             return False
-        self._may_send(run, hands.on, hands.buttons[-1].words)
-        run.maybe_yours = True
-        return True
+        now = data if data is not None else (await self._look(text=False))[0]
+        return (_step_page(now), bool(_app_fields(now))) != ps.at
 
     @staticmethod
     def _who_pressed(run: Run) -> str:
         return (f"You pressed \u201c{_short(run.maybe_sent)}\u201d yourself" if run.maybe_yours
                 else f"I pressed \u201c{_short(run.maybe_sent)}\u201d")
 
+    async def _other_jobs(self, run: Run, ps: _Pass, data: dict[str, Any], text: str) -> None:
+        """Which Applies on a page after such a press are plainly another job's (ps.others), never a way on; and the
+        jobs it lists so. Never one that sends a form with boxes, nor one whose link names this job. Another's stands
+        under a heading over other jobs, or in a card with other names than this job's title where the page or a link
+        says so: the Apply's link names another job; the page says the application went in; or it is one of several,
+        its card a job's by a title the desk knows or by its link."""
+        ps.others = set()
+        ways = [a for a in data.get("actions") or [] if _action_in(a)]
+        if not run.maybe_sent or _application_boxes(data) and not ways:
+            return
+        job = self.srv.tracker().get(run.job_id, with_description=False) or {}
+        title = run.title or str(job.get("title") or "")
+        # (after its thanks, an "Apply": never a "Start application")
+        gone = {a["id"] for a in ways if re.search(r"\bapply\b", a["text"], re.I)} if _says_it_is_in(text) else set()
+
+        def another(link: str) -> bool | None:  # (by the job's id in it; None where it names none)
+            return _names_another_job(link, job, run.form_at) if _names_a_job(link) else None
+        applies, listed = await self.srv.browser.other_jobs([a["id"] for a in ways])
+        names = {n["text"] for n in listed if not _its_title(n["text"], title) and (
+            _a_jobs_title(n["text"]) or another(n["href"]))}
+        for a in applies:
+            link = another(a["href"])
+            if a["sends"] or link is False:
+                continue
+            # (its title is the first name in a card, or a name that holds it whole: never a "Phoenix, AZ" after it)
+            card = [] if any(_its_title(n["text"], title) if n is a["card"][0] else _has_title(n["text"], title)
+                             for n in a["card"]) else [n for n in a["card"] if not _ABOUT_IT.search(n["text"])]
+            jobs = [n for n in card if link or a["id"] in gone and n["strong"] or len(applies) > 1 and (
+                _a_jobs_title(n["text"]) or another(n["href"]))]
+            # (a heading as big between the two is a card's own, but one about the application, or this job's title)
+            ends = a["past"] or _its_title(a["under"], title) or _ABOUT_IT.search(a["under"]) \
+                or any(_its_title(x, title) for x in a["after"])
+            if a["over"] and not ends or jobs:
+                ps.others.add(a["id"])
+                names |= {n["text"] for n in jobs or card[:1]}
+        if names:
+            run.listed = _steady_url(data.get("url")), frozenset(map(norm, names))
+
+    async def _led_off(self, run: Run, ps: _Pass, data: dict[str, Any], text: str) -> bool:
+        """Did the way on from a page after such a press lead off the application: to a job that page listed as another,
+        by its heading; or, once a page has said that it went in, back to its first step, or to its posting (not after
+        thanks for applying alone, which a site also says before it asks how to)? The person is asked, and nothing is
+        filled or pressed there; a form their Carry on finds in its tab is their word that it goes on there (never one
+        the desk took up again by itself), its Submit theirs, and what may be its Submit (Run.led_off)."""
+        if not run.maybe_sent:
+            return False
+        heads, page = [str(h) for h in data.get("headings") or []], _steady_url(data.get("url"))
+        first = bool(run.first_step) and _back_at(run.first_step, _step_asks(data))
+        said, where = _says_it_is_in(text), ""
+        if page != run.listed[0] and (other := next((h for h in heads if norm(_FOR_A_JOB.sub("", h)) in run.listed[1]),
+                                                    "")) and not any(_its_title(h, run.title) for h in heads):
+            where = f"another job's page (\u201c{_short(other)}\u201d)"
+        elif run.said_in and first:
+            where = "this application's first step"
+        elif run.said_in and not _ONLY_THANKS.match(run.said_in) and not said and self._its_posting(run, ps, data):
+            where = "this job's posting"
+        if not where:
+            if not first and (not run.said_in or said and _ONLY_THANKS.match(run.said_in)):
+                run.said_in = said
+            return False
+        run.pressed_before = run.led_off = True
+        if run.maybe_theirs and not ps.pressed and not run.opened_fresh and _app_fields(data):
+            run.said_in, run.listed, run.submit = "", ("", frozenset()), False
+            return False
+        how = (f"\u201c{_short(run.maybe_sent)}\u201d then led to {where}" if ps.pressed else
+               f"the job's tab is at {where}")
+        run.step_theirs = False
+        await self._bring_forward(run)
+        self._pause(run, "check_submit", "An earlier step's button may have sent the application"
+                    + (f" (the page said \u201c{_short(run.said_in)}\u201d)" if run.said_in else "")
+                    + f", and {how}, so I filled in nothing there. Check your email or the site: if it went in, press "
+                    "\u201cI submitted it myself\u201d; if it didn't, open this job's application form in the desk's "
+                    "browser window, then press Carry on. Its Submit is yours to press.", code="check_submit")
+        return True
+
+    def _its_posting(self, run: Run, ps: _Pass, data: dict[str, Any]) -> bool:
+        """Is a page with nothing to fill the job's own posting: its Apply, at its address or under its title?"""
+        job = self.srv.tracker().get(run.job_id, with_description=False) or {}
+        return not _application_like(data) and any(
+            re.search(r"\bapply\b", final_text(a["text"]), re.I) and a["id"] not in ps.others
+            for a in data.get("actions") or [] if _action_in(a)) and (
+            _steady_url(data.get("url")) in {_steady_url(job.get(k)) for k in ("url", "apply_url")}
+            or any(_has_title(str(h), run.title) for h in data.get("headings") or []))
+
     async def _says_it_went(self, run: Run, data: dict[str, Any], text: str) -> bool:
         """The page says the application went in, right after a step's press of the desk's (a last step whose Continue
         sends), or a press of the person's own: stopped for the person to check, as after a Submit with no confirmation,
         never a step button not found."""
-        before = run.maybe
-        if not run.maybe_sent and not self._their_press(run, data):
+        self._their_press(run, data)
+        if not run.maybe_sent:
             return False
         job = self.srv.tracker().get(run.job_id, with_description=False) or {}
         went = _sent_already(data, text, _step_place(data) != run.maybe_from,
                              run.title or str(job.get("title") or ""), str(job.get("location") or ""))
         if went and _mid_application(data, text, stepped=True):  # (its thanks say that more of it is to come)
             run.part_way = _thanks_place(data, text)
-            went = ""
+            return False
         if not went or self._denied(run, data, went):
-            if not before[0]:
-                self._sent_nothing(run, before)
             return False
         self._may_be_in(run, data, went)
         await self._bring_forward(run)
-        if (hands := self._hears.get(run.job_id)) is not None and hands.buttons:  # (the last press there was theirs)
-            run.maybe_sent, run.maybe_yours = hands.buttons[-1].words or run.maybe_sent, True
         self._pause(run, "check_submit", f"{self._who_pressed(run)}, and the page now "
                     f"says \u201c{_short(went)}\u201d: it may have gone in. Check your email or the site: if "
                     "it did, press \u201cI submitted it myself\u201d; if it didn't, press Carry on.",
@@ -6285,7 +6397,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 data, text = await self._look()
                 run.page_info = _page_info(data)
             kind = classify(data, text)
+            ps.at = _step_page(data), bool(_app_fields(data))
+            self._their_press(run, data)
+            await self._other_jobs(run, ps, data, text)
+            if await self._led_off(run, ps, data, text):
+                return
             self._step_shown(run, ps, data, text)
+            if not run.maybe_sent:  # (a further step of this application: its own buttons, whatever stands there)
+                ps.others = set()
             limited = _try_later(data)
             if limited and not (waited_out and not ps.pressed and not ps.sign_ins):
                 # "Too Many Attempts. Try Again Later." (Oracle after many sign-up emails in a day):
@@ -6969,6 +7088,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         _went_in(run, result["filled"], before, lap.data, shown=lap.data)  # (and on the job's "What went in" panel)
         _put_in(run, lap.data, ticked)
         _went_left(run, result, before, lap.data)
+        if await self._took_it_on(run, ps, lap.data):
+            return _Then.AGAIN
         if await self._end_held_jobs(run, lap.data):
             self._put_all(run)
             lap.data, lap.text = await self._look()
@@ -7225,12 +7346,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         page's (_finish) or a sign-up's; a note over a posting is dismissed; a page or step that draws its buttons late
         is waited on, once; and with no button to press, _no_way_on says what's next. ON only with lap.action set."""
         srv = self.srv
+        if await self._took_it_on(run, ps):
+            return _Then.AGAIN
         # a step button beside a Submit (a footer "Submit" on step 1 of 4) means there's more to
         # fill: the review page is only where Submit is the way on
         forward_here = any(_forward(a) and not a.get("disabled") and not a.get("is_submit")
                            for a in lap.data.get("actions") or [])
         if ((lap.kind == "form" or run.seen_form and not lap.entry_here) and not forward_here
-                and (submits := await srv.browser.find_submit())):
+                and (submits := [a for a in await srv.browser.find_submit() if a["id"] not in ps.others])):
             if _sign_up_box(lap.data, submits):
                 # the State of Arizona's "Apply Now": its button sends the name and email on, and the
                 # application is after it. A sending button is the person's to press
@@ -7244,7 +7367,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     return _Then.AGAIN
             await self._finish(run, lap.data, lap.text)
             return _Then.STOP
-        lap.action = pick_next(lap.data.get("actions") or [], in_form=lap.kind == "form")
+        lap.action = pick_next([a for a in lap.data.get("actions") or [] if a["id"] not in ps.others],
+                               in_form=lap.kind == "form")
         note = next((a for a in lap.data.get("actions") or [] if _DISMISS_NOTE.match(a.get("text", "").strip())
                      and not a.get("disabled")), None) if lap.action is None and lap.kind == "page" else None
         if note is not None and note["text"] not in ps.dismissed:
@@ -7495,7 +7619,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 not run.maybe_from and _may_email(run, lap.data, lap.kind, lap.view, lap.finish)) \
                 and await self._waits_first(run, lap.data, lap.action):
             self._log(run, f"the page doesn't say whether another step follows its \u201c{lap.action['text'].strip()}"
-                      "\u201d, and autopilot sends nothing before you have checked a first application")
+                      "\u201d, and autopilot " + ("sends nothing before you have checked a first application"
+                                                    if not self.first_checked() else
+                                                    "leaves what may send this one a second time to you"))
             srv.browser.may_send[run.page] = (lap.action["id"], lap.action["text"])
             await self._finish(run, *await self._look())
             return _Then.STOP
@@ -8019,6 +8145,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         code="application_ended")
             return _Then.STOP
         if await self._says_it_went(run, data, text):
+            return _Then.STOP
+        if ps.others and run.not_gone[:1] != (_step_place(data),):
+            self._may_be_in(run, data, "")
+            await self._bring_forward(run)
+            self._pause(run, "check_submit", f"{self._who_pressed(run)}, and the page now has no way on but another "
+                        "job's Apply: it may have gone in. Check your email or the site: if it did, press "
+                        "\u201cI submitted it myself\u201d; if it didn't, press Carry on.",
+                        code="check_submit")
             return _Then.STOP
         if run.not_gone and run.not_gone[1] and run.not_gone[0] == _step_place(data):
             # (the page whose thanks the person said aren't this application's, with nothing on it that goes on)
@@ -9247,7 +9381,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                      "Filled and waiting on a page whose \u201c" + said + "\u201d may send the application (the site "
                      "doesn't say whether another step follows)."
                      + (" Autopilot leaves such a button to you until you have checked a first application."
-                        if run.page in self.srv.browser.may_send else ""))
+                        if run.page in self.srv.browser.may_send and not self.first_checked() else ""))
         run.reason = f"{where} {READY_CHECKED}{sourced} Check it in the desk's browser window, then press Submit."
         if run.pressed_before:
             run.reason = (f"{where} {READY_CHECKED} Submit was pressed for this job "
@@ -9596,7 +9730,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.step_theirs = run.step_theirs or srv.browser.may_send.pop(run.page, None) is not None
         if result.get("submitted") and not result.get("confirmed"):
             run.pressed_before = True  # it may have gone: Submit for me never presses it again
-            run.thanked = ()  # (what an earlier step's press may have done says nothing of this one)
+            run.thanked, run.led_off = (), False  # (an earlier step's press, and what it may have done, say no more)
         if result.get("certified"):  # (NEOGOV's Certify & Submit: its final button certifies the application)
             self._log(run, f"certified the application for you by pressing “{_short(result['certified'])}” "
                       "(settings.accept_notices)")
@@ -9617,10 +9751,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return self._pause(run, "stuck", "That button went on to another step of the application, so nothing was "
                                "sent yet. Press Carry on and the desk fills it.", code="not_submitted")
         elif result.get("submitted"):
-            try:
-                still = bool(await srv.browser.find_submit())
-            except Exception:
-                still = False
+            still = False
+            with contextlib.suppress(Exception):
+                submits, ps = await srv.browser.find_submit(), _Pass(began=time.monotonic())
+                if maybe_step is not None:  # (a step's button for all the page said: what's after it is read as such)
+                    self._may_send(run, maybe_step, str((its_submit(maybe_step) or {}).get("text") or ""))
+                    await self._other_jobs(run, ps, *await self._look())
+                still = any(a["id"] not in ps.others for a in submits)
             problems = "; ".join(e for e in result.get("errors") or [] if _errorish(e))[:300]
             if still:  # the form is still there: the site didn't take it
                 return self._pause(run, "submit_failed", "I pressed Submit, but the form is still there"
@@ -11046,6 +11183,40 @@ def _mid_application(data: dict[str, Any], text: str, stepped: bool = False) -> 
         _FORWARD.match(t) and (boxes or t.lower().startswith("save")) for t in steps)
 
 
+# An application gone in, in words that browser.CONFIRMATION_RE leaves out ("Application sent!"): they only keep the
+# desk from beginning it again (Applier._led_off)
+_IS_IN = re.compile(r"\bapplication (?:(?:is|was|has been) )?(?:now )?(?:sent|received|submitted|complete)\b|"
+                    r"\b(?:received|got) your application\b", re.I)
+
+
+def _says_it_is_in(text: str) -> str:
+    """A page's own words that the application went in, or ""."""
+    flat = " ".join((text or "").replace("\u2019", "'").split())
+    said = [*sorted(confirmations(text)), *(
+        m[0] for m in _IS_IN.finditer(flat) if not _NOT_IN_YET.search(flat[:m.start()][-60:]))]
+    return min(said, key=lambda x: bool(_ONLY_THANKS.match(x)), default="")  # (its plainest words first)
+
+
+# (thanks that don't say it is in: "Thank you for applying", "Thanks for your application")
+_ONLY_THANKS = re.compile(r"thank(?:s| you) for (?:applying|your\b)", re.I)
+# (a heading about this application and what's left of it: no job's title)
+_ABOUT_IT = re.compile(r"\b(?:apply|application|you|your|steps?|start(?:ed)?|finish|complete|questions?)\b", re.I)
+_NOT_IN_YET = re.compile(r"\b(?:no|not|never|once|after|when|if|until|before|unless)\b[^.!?]*$", re.I)
+_FOR_A_JOB = re.compile(r"^\W*(?:apply(?:ing)?(?: now)?|(?:job )?application)\s*(?:\bfor\b|\bto\b|[:\u2013\u2014-])\s*"
+                        r"(?:the )?|\s+[|\u2013\u2014-]\s.*$", re.I)  # ("Apply: Process Tech - Tempe")
+
+
+def _step_asks(data: dict[str, Any]) -> tuple[Any, ...]:
+    """A step by its bare address, its headings and the questions of its boxes."""
+    return (_bare(str(data.get("url") or "")), tuple(data.get("headings") or []),
+            frozenset(norm(clean_label(str(f.get("label") or ""))) for f in _app_fields(data)))
+
+
+def _back_at(step: tuple[Any, ...], now: tuple[Any, ...]) -> bool:
+    """Is a page this step again: its headings and its questions, or at its address no others than its own?"""
+    return bool(now[2]) and now[1] == step[1] and (now[2] == step[2] or now[0] == step[0] and now[2] <= step[2])
+
+
 def _new_required(before: dict[str, Any], after: dict[str, Any]) -> bool:
     """Did filling the page bring up required fields that weren't there before?"""
     seen = {f.get("id") for f in before.get("fields") or []}
@@ -11973,6 +12144,14 @@ def _named_jobs(url: str, whole: bool = False) -> set[str]:
     return {i.casefold() for i in ids} | more
 
 
+def _names_a_job(href: str) -> bool:
+    """Does a link name a job by a job's own key or path ("?jobId=80012", "/job/80012/apply"), not only by a number that
+    may be an employer's or an application's ("/c/10442/apply/15", "/application/55512/start", "?id=77120")?"""
+    parts = urlparse(href)
+    return bool(_LINK_JOB_PATH.search(parts.path)) or any(
+        k.lower() != "id" and _LINK_JOB_KEY.fullmatch(k) and re.search(r"\d", v) for k, v in parse_qsl(parts.query))
+
+
 def _names_another_job(href: str, job: dict[str, Any], form_at: str = "") -> bool | None:
     """Does this link to an application name a job by its id, and not this one? This one's ids are those of its
     addresses in the tracker, its own there, and of the first form filled for it (`form_at`: the site's own id, which
@@ -12016,6 +12195,20 @@ def _after_own_form(run: Run, action: dict[str, Any], data: dict[str, Any], text
     if any(_a_jobs_title(h) and not _names_job(h, run.title) for h in heads):
         return False
     return bool(_NEXT_IS_THE_REST.search(" ".join(text.split()))) or any(_has_title(h, run.title) for h in heads)
+
+
+# (words that don't tell a job's title written one way from it written another)
+_NOT_OF_A_TITLE = frozenset("a an and at for in of on or the to with".split())
+
+
+def _its_title(said: str, job_title: str) -> bool:
+    """Is this the job's title, or that written otherwise: one's words all in the other's, but for a store's number and
+    how senior is spelled ("Barista, Chandler AZ" for "Barista - Chandler, AZ", "Senior ..." for "Sr. ...")?"""
+    def words(x: str) -> set[str]:
+        return {{"sr": "senior", "jr": "junior"}.get(w, w) for w in norm(x).split()
+                if w not in _NOT_OF_A_TITLE and not w.isdigit()}
+    a, b = words(said), words(job_title)
+    return _names_job(said, job_title) or bool(a and b) and (a <= b or b <= a)
 
 
 def _has_title(said: str, job_title: str) -> bool:

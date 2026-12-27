@@ -357,6 +357,70 @@ _FORM_ERROR = re.compile(r"required|invalid|error|must be|can'?t be blank|missin
                          r"please (enter|select|provide|fix|correct|complete|review)", re.I)
 
 
+# A page's Applies (their ids): each with whether it stands under a heading over other jobs ("Similar jobs", "You may
+# also like ..."; `over`), whether that part is past by then (`past`: a list closed before the Apply, or a banner over
+# the whole page with words of its own after it, `after`), the last heading as big between the two (`under`), whether it
+# sends a form with boxes (`sends`: a page of the application's own), its link, and the names in its card, the nearest
+# block around it that has any (none where that block holds the page's first heading; `strong`: a heading, a link or a
+# row's first cell). And the names listed under such headings, with their links.
+OTHER_JOBS_JS = r"""
+(ids) => {
+  const JOBS = '(?:jobs|roles|positions|openings|opportunities|vacancies|careers)\\b';
+  const OVER = new RegExp('^\\W*(?:(?:view|see|explore|browse|discover|check out|here are) )?(?:(?:our|some|all|the) )?'
+    + '(?:similar|recommended|related|suggested|other|more|open|featured|latest)\\b[^.?!]{0,30}\\b' + JOBS
+    + '[^.?!]{0,40}\\W*$|^\\W*' + JOBS + ' (?:for you|like this|you (?:may|might))'
+    + '|^\\W*(?:you (?:may|might) (?:also )?(?:like|be interested in)\\b'
+    + '|(?:recommended for you|more like this)\\W*$)', 'i');
+  const ASIDE = new RegExp('^\\W*(?:(?:see|view|show|browse|all|more|read|learn|next|prev(?:ious)?|back|return|apply|'
+    + 'start|job description|details|share|save)\\b.*)?$|:$', 'i');  // (nor a label: "Recruiter:")
+  const all = [], walk = (root) => {
+    for (const el of root.children) { all.push(el); if (el.shadowRoot) walk(el.shadowRoot); walk(el); }
+  };
+  walk(document);
+  const at = new Map(all.map((el, i) => [el, i]));
+  const up = (el) => el.parentElement || (el.getRootNode() instanceof ShadowRoot ? el.getRootNode().host : null);
+  const holds = (box, el) => { for (let n = el; n; n = up(n)) if (n === box) return true; return false; };
+  const words = (el) => (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+  const level = (el) => /^H[1-6]$/.test(el.tagName) ? +el.tagName[1]
+    : el.getAttribute('role') === 'heading' ? +el.getAttribute('aria-level') || 2 : 0;
+  const short = (el) => el.getClientRects().length > 0 && words(el) && words(el).length <= 120;
+  const heads = all.filter((el) => level(el) && short(el));
+  const applies = all.filter((el) => ids.includes(el.getAttribute('data-ja-id')));
+  const links = all.filter((el) => /^(?:A|BUTTON)$/.test(el.tagName) && !applies.includes(el)
+    && !ASIDE.test(words(el)));
+  const strong = (el) => level(el) || el.tagName === 'A' || el.matches('tr > :first-child');
+  const names = all.filter((el) => (strong(el) || /^(?:B|STRONG)$/.test(el.tagName)) && !applies.includes(el)
+    && short(el) && !OVER.test(words(el)) && !ASIDE.test(words(el)));
+  // (a heading, or a line of its own, and the block it stands over: the nearest that holds an Apply or a link besides)
+  const overs = all.filter((el) => (level(el) || !el.children.length) && !/^(?:A|BUTTON|OPTION)$/.test(el.tagName)
+    && short(el) && OVER.test(words(el))).map((el) => {
+    let box = el;
+    while (up(box) && ![...applies, ...links].some((x) => holds(box, x) && !holds(el, x))) box = up(box);
+    return { el, box, level: level(el) || 2 };
+  });
+  const said = (el) => ({ text: words(el), href: (el.closest('a') || el.querySelector('a') || el).href || '',
+    strong: !!strong(el) });
+  const listed = names.filter((n) => overs.some((o) => at.get(n) > at.get(o.el) && holds(o.box, n)));
+  return { listed: listed.slice(0, 80).map(said), applies: applies.map((el) => {
+    const over = overs.filter((o) => at.get(o.el) < at.get(el) && holds(o.box, el)).pop();
+    const since = (n) => over && at.get(n) > at.get(over.el) && at.get(n) < at.get(el);
+    const between = heads.filter((h) => since(h) && level(h) <= over.level && !h.closest('a') && !h.querySelector('a'));
+    let card = up(el), found = [];
+    while (card && card !== document.body && !(found = names.filter((n) => holds(card, n))).length) card = up(card);
+    const apart = card && card !== document.body && !(heads.length && holds(card, heads[0]));
+    const last = names.filter(since).pop(), item = last && last.closest('li, tr, article');
+    const its = el.form && el.type === 'submit' ? [...el.form.elements] : [];
+    return { id: el.getAttribute('data-ja-id'), href: el.href || '', over: !!over,
+      past: !apart && !!item && !holds(item, el), under: between.length ? words(between.pop()) : '',
+      after: over && over.el === heads[0] && applies.length === 1
+        ? all.filter((n) => since(n) && !n.children.length && short(n)).slice(0, 40).map(words) : [],
+      sends: its.some((x) => x.getClientRects().length && x.matches('select, textarea, input:not([type="submit"], '
+        + '[type="button"], [type="image"], [type="reset"], [type="hidden"])')),
+      card: apart ? found.map(said) : [] };
+  }) };
+}
+"""
+
 # Is this spinbutton a date's part: one of several in its date, or named a month, day or year?
 DATE_LIKE_JS = """
 (el) => {
@@ -1368,6 +1432,17 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 with contextlib.suppress(PlaywrightError, _Hung):
                     found |= set(await _bounded(frame.evaluate(STILL_THERE_JS, sorted(ids))))
             return found
+
+    async def other_jobs(self, ids: Collection[str]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """What says whose job each of these Applies is for, and the names a page lists over other jobs, with their
+        links (OTHER_JOBS_JS)."""
+        async with self._lock:
+            page, applies, listed = await self.page(), list[dict[str, Any]](), list[dict[str, Any]]()
+            for frame in page.frames:
+                with contextlib.suppress(PlaywrightError, _Hung):
+                    found = await _bounded(frame.evaluate(OTHER_JOBS_JS, sorted(ids)))
+                    applies, listed = applies + found["applies"], listed + found["listed"]
+            return applies, listed
 
     async def steps_bar(self) -> list[tuple[str, str]]:
         """The steps of the site's progress bar, in order, each with its name and "completed", "current" or "" (still to
@@ -2452,6 +2527,27 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         """The words of the button a click names, by its id as last read, or by them."""
         return final_text(str((self._actions.get(target) or {}).get("text") or target))
 
+    def _named(self, page: Page, target: str) -> tuple[Locator | None, str]:
+        """What a click names: its element by its id, and the words it's found by where that one is gone."""
+        by_id = (target in self._actions or target in self._fields
+                 or re.fullmatch(r"(f\d+-)?[a-z]*\d+(\.\d+)?", target))
+        return (self._locator(page, target) if by_id else None,
+                self._actions[target]["text"] if target in self._actions else "" if by_id else target)
+
+    async def would_press(self, target: str) -> str:
+        """The words of the button a click by this name would press on the page as it is, found as the click finds it
+        (by its id; else by its words, exactly or as a part of a button's: _find_by_text), or "" where it finds none."""
+        async with self._lock:
+            page = await self.page()
+            loc, text = self._named(page, target)
+            with contextlib.suppress(PlaywrightError, PlaywrightTimeout):
+                if (loc is None or not await self._present(loc)) and text:
+                    loc = await self._find_by_text(page, text)
+                if loc is not None and await self._present(loc):
+                    info = await loc.evaluate(ELEMENT_INFO_JS, timeout=5000)
+                    return str(info.get("text") or info.get("label") or "").strip()
+        return ""
+
     async def click(self, target: str, allow_submit: bool = False, *, agreement: bool = False) -> dict[str, Any]:
         """Click an action/field by id, or the first visible button/link with that text.
 
@@ -2466,11 +2562,9 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             marked = page  # (a report of the person's press heard meanwhile in this tab is this click's)
             self._clicking[marked] = self._clicking.get(marked, 0) + 1
             try:
-                by_id = (target in self._actions or target in self._fields
-                         or re.fullmatch(r"(f\d+-)?[a-z]*\d+(\.\d+)?", target))
-                loc = self._locator(page, target) if by_id else None
+                loc, text = self._named(page, target)
+                button = target if loc is not None else ""  # (named by its id)
                 steps = self._steps_read.get(decided_on.get()) or await self._steps_now(page)
-                text = self._actions[target]["text"] if target in self._actions else "" if by_id else target
                 loc, info = await self._clickable(page, loc, text, allow_submit, target, agreement)
                 before, note = page.url, None
                 # (a new tab from now on is this press's: set under the lock, so a click waiting for it never claims
@@ -2478,7 +2572,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 self._follow_until = time.monotonic() + POPUP_FOLLOW
                 try:
                     was = {"info": info, "step": await self._step_of(loc, steps)}
-                    await self._press_as_it_was(page, loc, was, target if by_id else "")
+                    await self._press_as_it_was(page, loc, was, button)
                 except PlaywrightTimeout:
                     present = await self._present(loc)
                     # A page that moved on took the click (a slow navigation can outlast the

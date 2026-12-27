@@ -655,6 +655,11 @@ async def check_company(company: dict[str, Any], out: Path, fixtures: bool, rec:
         # The tool again, so boards read in the browser (iCIMS, Paycom) get a posting to check too.
         found = await employers_postings(company["name"], QUERY_ANY, None, 3)
         rec["search_any"] = search_brief(found, company["name"])
+        if not found["results"] and not az["errors"] and not found["errors"]:
+            # (both answered with nothing: asked once more with no title, one request a site, as any title is, so an
+            # employer with openings of other work alone isn't taken for a search that no longer reads its site)
+            found = await employers_postings(company["name"], "", None, 3)
+            rec["search_untitled"] = search_brief(found, company["name"])
     if not found["results"]:
         return
     first = best_posting(found["results"])

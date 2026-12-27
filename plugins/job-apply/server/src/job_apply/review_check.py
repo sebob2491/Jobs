@@ -20,10 +20,10 @@ from pathlib import Path
 from typing import Any
 
 from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _degree_words, _employer_key, _entry_slot, _may_be_employer,
-                       _partial_study, _with_context, anothers_section, choose_option, clean_label, degree_key,
-                       entry_date, entry_dates, is_empty_value, is_present, month_and_year, named_by_its_choices,
-                       norm, plain_letters, polarity, profile_entries, resolve_field, said_the_same, same_date,
-                       shows_the_profiles, still_held, still_to_come, typed_id, unset_choice)
+                       _partial_study, _with_context, another_persons, anothers_section, choose_option, clean_label,
+                       degree_key, entry_date, entry_dates, is_empty_value, is_present, month_and_year,
+                       named_by_its_choices, norm, plain_letters, polarity, profile_entries, resolve_field,
+                       said_the_same, same_date, shows_the_profiles, still_held, still_to_come, typed_id, unset_choice)
 from .config import Profile
 from .formjs import Unopened
 from .never import (_RESTRICTS, BEYOND_CHECK, EMAILS, FUTURE_ROLES, JOB_NEWS, MAIL, PARAGRAPH_WORDS, PRECISE,
@@ -553,6 +553,10 @@ _DATE_WORDS = frozenset("from start started to end ended until date dates month 
 _IN_A_ROW = re.compile(r"(?:(?:role|job) )?(?:description|duties|responsibilit\w*|summary)\b.*|minor|gpa|"
                        r"overall result.*|(?:name of )?supervisor.*|reason for leaving|state|country")
 _ROW_KINDS = {"text", "textarea", "select", "listbox", "combobox"}
+# A supervisor's part among a job's own boxes (the form reader names it for the boxes of their name and phone)
+_ITS_SUPERVISOR = re.compile(r"(?:another person )?"
+                             r"(?:(?:your|current|present|former|previous|last|most recent|immediate|direct) )*"
+                             r"(?:supervisor|manager)s?(?: s)?(?: (?:name|contact|information|info|details|\d+))*")
 
 
 @dataclass
@@ -616,6 +620,8 @@ def _rows(raw: list[dict[str, Any]], fields: list[dict[str, Any]], prof: Profile
             continue
         if f.get("kind") not in _ROW_KINDS:
             continue
+        if row is not None and row.key == "work_history" and _ITS_SUPERVISOR.fullmatch(section):
+            continue  # (the job goes on after them)
         loose = not section or bool(_DATES_SECTION.fullmatch(section))  # (under no heading that says whose)
         key = "" if loose else next((k for k, p in _ROW_SECTIONS.items() if p.search(section)), None)
         date = _which_date(label, f"{norm(f.get('sublabel'))} {section if loose else ''}")
@@ -1927,9 +1933,15 @@ def _without_its_notes(label: str) -> str:
 def _of_other_people(section: str, label: str) -> bool:
     """Is a name's box in a part of the form that is of other people ("References", "Emergency Contact": not theirs to
     sign), or, for a bare "Name", another thing's ("Previous Employer")? Never in one that is an agreement's by its
-    name ("Agreement Between Applicant and Employer")."""
+    name ("Agreement Between Applicant and Employer"), nor one that is a job's title ("Family Liaison Coordinator")."""
+    if _A_JOBS_TITLE.search(section) and not another_persons(section) and not _ITS_SUPERVISOR.fullmatch(norm(section)):
+        return False
     return bool(anothers_section(section) and not _OF_AN_AGREEMENT.search(section)
-                and (_OTHER_PEOPLE.search(section) or _BARE_NAME.fullmatch(label)))
+                and (_of_people(section) or _BARE_NAME.fullmatch(label)))
+
+
+def _of_people(section: str) -> bool:
+    return bool(_OTHER_PEOPLE.search(section)) or another_persons(section)
 
 
 def _sign_kind(f: dict[str, Any], stated: bool = False) -> str:
@@ -2030,7 +2042,8 @@ def signs_away(text: str, fields: Collection[dict[str, Any]], apart: Collection[
       person to more than an application's own statement does (_binds_to_more).
 
     A name in a part of the form that is of other people ("References") is none of these, unless words that bind the
-    person stand between it and the box before: the part may have ended with no heading the form reader gives.
+    person, or speak of such a right, stand between it and the box before: the part may have ended with no heading the
+    form reader gives.
 
     An agreement folded shut, or in a frame, counts by its words."""
     text = text.replace("\xa0", " ")  # (as the labels are read: "* First name", Edwards Vacuum's, live)
@@ -2051,8 +2064,11 @@ def signs_away(text: str, fields: Collection[dict[str, Any]], apart: Collection[
         return text[after(i):at[k]] if 0 <= at[i] < at[k] else ""
 
     def stated(n: int, part: str) -> bool:  # (past the heading of that part, and the box before)
+        part = part.removeprefix("Another person: ")  # (the page's own words of it)
         begins = max([text.rfind(part, 0, max(at[n], 0)), 0, *(after(i) for i in range(n) if 0 <= at[i] < at[n])])
-        return any(_binds_them(s) or _binds_to_more(s) for s in _sentences(text[begins:max(at[n], 0)]))
+        words = text[begins:max(at[n], 0)]
+        return any(_binds_them(s) or _binds_to_more(s) for s in _sentences(words)) \
+            or any(True for _ in _lines_of_a_right(words, own))
 
     def more(words: str) -> list[str]:
         return [s for _, lines in _paragraphs(words) for s in _SENTENCE.split(" ".join(lines))
@@ -2072,7 +2088,7 @@ def signs_away(text: str, fields: Collection[dict[str, Any]], apart: Collection[
         over = [h for i, h in titles if i < here]
         label = clean_label(str(f.get("label") or ""))
         if kind in ("name", "part") and over and _of_other_people(over[-1], label) \
-                and (contact or _OTHER_PEOPLE.search(over[-1])) and not stated(n, over[-1]):
+                and (contact or _of_people(over[-1])) and not stated(n, over[-1]):
             continue
         if signed_before and not contact:
             out[str(f["id"])] = signed_before

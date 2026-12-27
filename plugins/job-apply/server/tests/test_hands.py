@@ -200,9 +200,9 @@ def test_their_press_as_soon_as_the_boxes_are_full_goes_once(srv, job_apply_home
 
     r = goes(srv, job_apply_home, site, "person", person)
     assert len(site.sent()) == 1, (site.posts, r.log)
-    # (a plain form's page after it may be there before the desk is done looking: then it stops there, no step found)
-    assert r.status == "needs_you" and r.need in ("check_submit", *(["stuck"] if how == "a form" else [])), (
-        r.reason, r.look_at, r.log)
+    # (a plain form's page after it may be there before the desk is done looking: then its own words say that it went)
+    assert (r.status, r.need) == ("needs_you", "check_submit") or how == "a form" and (
+        r.status == "submitted" and r.marked and "says" in r.reason), (r.reason, r.look_at, r.log)
 
 
 @needs_browser

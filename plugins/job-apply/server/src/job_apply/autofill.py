@@ -23,6 +23,7 @@ from typing import Any, Callable, Iterable, NamedTuple
 from . import config
 from .ats import ATS_NAMES
 from .config import Profile, expand, question_core
+from .formjs import FILLER, NUMBERED, PEOPLE, SURE
 from .never import JOB_NEWS, _never_for_them
 
 US_STATES = {
@@ -4126,12 +4127,47 @@ _ONE_OF_THEIR_JOBS = re.compile(r"\b(?:previous|prior|former|past|current|presen
                                 r"(?:employers?|managers?)\b")
 
 
+# Another person's part of the form by its name (formjs.WHOSE_JS, which reads a page's headings by the same words)
+_SURE_NAME = re.compile(rf"\b(?:{SURE})\b")
+_PEOPLES_NAME = re.compile(rf"\b(?:{PEOPLE})\b")
+_BESIDE_A_PERSON = frozenset(FILLER.split())
+_JOBS_NUMBER = re.compile(NUMBERED, re.I)
+
+
+# ... of those, who may sign a form themselves (never a reference or an emergency contact: a signature after theirs is
+# the applicant's)
+_SIGNS_TOO = re.compile(r"^another person\b|\b(?:witness|guardian|parent|spouse|partner)")
+
+
+def another_persons(section: Any) -> bool:
+    """Is a part of the form another person's for sure: by its name alone, before any note ("Spouse's Information",
+    "Reference 2 - Former Employer"), or as the form reader says it ("Another person: Recruiter")? Never one with
+    another word in its name: that may be the job's title or the employer's ("Emergency Contact Center Agent")."""
+    text = str(section or "")
+    if _JOBS_NUMBER.search(text):
+        return False
+    name = norm(re.split(r"\s+-|-\s+|[(\[:;.,\u2013\u2014]", text, maxsplit=1)[0])
+    return text.startswith("Another person: ") or bool(_SURE_NAME.search(name)) and all(
+        w in _BESIDE_A_PERSON or re.fullmatch(r"\d{1,2}(?:st|nd|rd|th)?|[a-z]", w)
+        for w in _SURE_NAME.sub(" ", name).split())
+
+
+def _named_for_another(raw_label: str) -> re.Match[str] | None:
+    """Does a box's own name say it's someone else's ("Doctor's Phone", "Full Name of Parent", "City (guardian)")? Its
+    name alone, before a note ("Phone - a recruiter may call"), or a bracket that only says whose."""
+    label = clean_label(raw_label)
+    name = norm(re.split(r"\s+[-\u2013\u2014]\s+|[(:;.]", label, maxsplit=1)[0])
+    whose = re.search(r"\(([^()]*)\)", label)
+    return (_PEOPLES_NAME.search(name) if len(name) <= 60 else None) \
+        or (re.fullmatch(rf"(?:(?:your|of|the|an?|for) )*(?:{PEOPLE})(?: s)?", norm(whose[1])) if whose else None)
+
+
 def anothers_section(section: Any) -> bool:
     said = norm(section)
     if _ASKING_SECTION.search(said) and not _ONE_OF_THEIR_JOBS.search(said):
         return False
     return bool(_SOMEONE_ELSE.search(said) or _OTHER_PARTY_SECTION.search(said) or _ROLE_SECTION.search(said)
-                or _OTHERS_BLOCK.search(said))
+                or _OTHERS_BLOCK.search(said) or another_persons(section))
 
 
 # What the note after an email box's own name may say for the box still to be the person's own address's, past the
@@ -5224,6 +5260,10 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
         return None  # (a row showing a job or school the profile doesn't have: left as it is)
     if field.get("heading"):
         return _renamed_ticks(field, prof, job, unmatched)
+    if (title := norm((job or {}).get("title"))) and norm(field.get("section")) == title \
+            or _JOBS_NUMBER.search(str(field.get("section") or "")):
+        # (the job's title or number over its form names no one: "Emergency Room Nurse", "Job Reference: JR-20431")
+        field = {**field, "section": ""}
     ans = _dated(field, _resolve_field(field, prof, job, file_inputs_on_page, unmatched))
     kind = field.get("kind", "text")
     label = field.get("label") or field.get("name") or ""
@@ -5234,9 +5274,10 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
     # question a rule leaves to the person on purpose: a past job's pay, a move under way: the review of 0.3.187)
     if ans is None and kind not in ("checkbox", "file", "password") \
             and not _PAST_BLOCK.search(norm(field.get("section"))) and not anothers_section(field.get("section")) \
-            and not (kind in ("text", "textarea") and _EXPLAIN.search(norm(label))) and not _left_on_purpose(label):
+            and not (kind in ("text", "textarea") and _EXPLAIN.search(norm(label))) and not _left_on_purpose(label) \
+            and not _not_theirs_to_say("", re.sub(r"\bthat you .*", " ", norm(label))):
         # (nor under another person's section: a reference's "Best time to call" isn't the person's own, the review of
-        # 0.4.55)
+        # 0.4.55; nor a question about someone else, or turned round)
         ans = _dated(field, _answer_bank(prof, _without_notes(label), job, common=True, field=field))
         if ans is not None and _plain_entry(ans.rule):
             # (a `plain` common question's: never where a note was read out of the label, and in a list only the
@@ -5372,7 +5413,7 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
     someone_else = _SOMEONE_ELSE.search(f"{label} {section}") or _OTHER_PARTY_LABEL.search(label) \
         or _OTHER_PARTY_SECTION.search(section) or _ROLE_PARTY.search(norm(re.sub(r"\([^)]*\)", " ", raw_label))) \
         or _ROLE_SECTION.search(section) or _NOT_THEIR_OWN_SECTION.search(section) \
-        or _ANOTHERS_DETAILS.search(section)
+        or _ANOTHERS_DETAILS.search(section) or another_persons(field.get("section")) or _named_for_another(raw_label)
     if ans is None and _METRO_SECTION.search(section) and _METRO_PART.fullmatch(label) and not someone_else \
             and not re.search(r"\b(prefer|desired|willing|like to work|relocat)", f"{section} {label}"):
         # Taleo's "Closest Metropolitan City": its Region list is cities (Kforce's, live run 12, Oct 2026: Anthem,
@@ -5676,8 +5717,74 @@ def _one_number(value: Any, rule: str) -> str | None:
     return m[1] if m and 0 < float(m[1]) <= most else None
 
 
+# Who a yes or no asks about: the profile's facts are the person's own, so its rules read only a question put to them.
+# Another's: a question whose subject is someone else ("Is your spouse authorized to work ...?", "Does anyone in your
+# household ...?", "Are you and your spouse ...?", "If you have a spouse, is he or she ...?"), or a label that opens
+# with them and asks the person nothing ("Spouse's citizenship"). A few rules are about others by their own words
+_AUXILIARY = r"(?:am|is|are|was|were|does|do|did|has|have|had|will|would|can|could|may|should|must)"
+_WHICH_OTHER = (r"(?:(?:your|their|his|her|the|any|an?|either|each|all|one|both|some|of|members?|other|current|former|"
+                r"immediate|minor|legal|present|domestic|you (?:and|or)|you(?= (?:your|any) )) )")
+_ANOTHERS_QUESTION = re.compile(
+    rf"\b{_AUXILIARY} {_WHICH_OTHER}*(?:(?!you )\w+ )?(?:(?:{PEOPLE}|everyone|everybody|employees|fianc\w*|girlfriend|"
+    r"boyfriend)\b|(?:he|she|they)\b)|"
+    r"(?<!you )\b(?:anyone|anybody|someone|somebody) (?:who (?:is|are) )?(?:under|over|younger|older|at least)\b|"
+    rf"^(?!.*\byou\b){_WHICH_OTHER}*(?:{PEOPLE})\b|"
+    rf"\b{_AUXILIARY} (?:the |a |any )?(?:person|people|persons|someone|somebody) (?:you|who|that)\b|"
+    r"\b(?:of|for) (?:you(?:rself)? (?:and|or) )?(?:your|the) (?:spouse|husband|wife|partner|child(?:ren)?|parents?|"
+    r"dependents?|relatives?|family)\b")
+_ABOUT_OTHERS = {"relatives", "how_heard"}
+# Turned round, so that the profile's Yes would say the opposite ("Are you not a U.S. citizen ...?", "Aren't you ...?",
+# "Are you unable to ...?", "I am not authorized to work ..."): asked, as even a flipped answer is a guess at what the
+# site takes a No for. A few rules read their question's own "not"
+_NOT_IN_IT = re.compile(
+    rf"\b{_AUXILIARY} (?:you|i) "
+    r"(?:(?:currently|presently|now|legally|still|also|yet|either|or have you|be|ever|been|at (?:this time|present)) )*"
+    r"(?:not|never|unable|unwilling|ineligible|unauthori[sz]ed|incapable|prohibited|barred|prevented|denied|refused?|"
+    r"un(?:available|licensed))\b|"
+    r"\b(?:is|are|was|were|does|do|did|has|have|had|wo|would|ca|could|should|must)n t (?:you|i)\b|"
+    rf"(?:^you|\b(?:that|why|reason|because) you|\bi) (?:{_AUXILIARY} "
+    r"(?:not|never|unable|unwilling|ineligible|unauthori[sz]ed)|"
+    r"(?:cannot|never|lack|(?:do|have|wo|would|ca|could|are|did)n t))\b|"
+    r"\b(?:are|am) (?:you|i) an? (?:non|un)\b|\bneither (?:i|you)\b|"
+    r"\b(?:i m|you re) (?:not|unable|unwilling|ineligible|unauthori[sz]ed)\b|"
+    rf"\b(?:certify|confirm|attest|affirm|declare|represent|state|agree) you {_AUXILIARY} (?:not|never|unable)\b")
+# ... or by what it asks about: something in the way, whose Yes says they can't ("Would you have any objection to
+# relocating?", "Is there anything that would prevent you from ...?"). An agreement that would is that rule's question
+_IN_THE_WAY = re.compile(
+    r"\b(?:anything|something|reasons?|circumstances?|commitments?|obligations?|restrictions?)\b.{0,60}?"
+    r"\b(?:prevent|keep|stop|prohibit|preclud|barr?|limit|hinder|interfer)(?:e|s|es|ed|ing)?\b|"
+    r"(?<!without )\b(?:any|an?) (?:\w+ )?(?:objections?|problems?|issues?|difficult(?:y|ies)|trouble|concerns?|"
+    r"hesitations?|reservations?)\b"
+    r"(?= (?:to|with|about|for|in|if|working|travell?ing|relocating|meeting|performing|lifting|standing)\b)|"
+    r"\b(?:you|i) (?:\w+ )?(?:opposed|averse|against|object) ")
+_READS_WHATS_IN_THE_WAY = {"restrictive_agreement"}
+# About the authorization's own end or terms, which a Yes to having one doesn't say ("Will your work authorization
+# expire ...?", "Is your work authorization dependent on a spouse's visa?")
+_AUTHORIZATIONS_TERMS = re.compile(
+    rf"^{_AUXILIARY} (?:your|the) .{{0,40}}?\b(?:authori[sz]ation|right to work|permit|visa|eligibility)\b.*"
+    r"\b(?:depend\w*|expir\w*|limited|temporary|end|ends|conditional|restricted|sponsored)\b")
+_READS_ITS_NOT = {"no_sponsorship", "over_younger", "under_younger", "how_heard", "alien"}
+# ("Are you not authorized to work ... without sponsorship?" has two: the no_sponsorship rule reads the second)
+_TWICE_TURNED = re.compile(r"(?:\b(?:not|never|unable|ineligible|unauthori[sz]ed)|n t (?:you|i))\b"
+                           r"(?:(?!\brequir|\bneed).){0,80}\b(?:without|no)\b")
+
+
+def _not_theirs_to_say(name: str, label: str, self_identification: bool = False) -> bool:
+    """Is a question a rule's words match (`label`, normalised) one the profile's answer isn't for: about someone else
+    (_ANOTHERS_QUESTION), about an authorization's end (_AUTHORIZATIONS_TERMS), or turned round (_IN_THE_WAY,
+    _NOT_IN_IT)? The person's, whatever the rule. Never a self-identification question, whose words may hold its own
+    choices or terms ("I am not a protected veteran", "a person who has ..."): _FAMILY reads whose that is."""
+    if self_identification:
+        return False
+    if name not in _ABOUT_OTHERS and _ANOTHERS_QUESTION.search(label) or _AUTHORIZATIONS_TERMS.search(label):
+        return True
+    return (_IN_THE_WAY.search(label) is not None and name not in _READS_WHATS_IN_THE_WAY
+            or _NOT_IN_IT.search(label) is not None
+            and (name not in _READS_ITS_NOT or name == "no_sponsorship" and _TWICE_TURNED.search(label) is not None))
+
+
 def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, raw_label: str, label: str,
-                 someone_else: re.Match[str] | None) -> tuple[bool, Answer | None]:
+                 someone_else: re.Match[str] | bool | None) -> tuple[bool, Answer | None]:
     """The answer of the first of RULES that takes the question (`asked`: its label or name; `raw_label`: that without
     its notes; `label`: that normalised; `someone_else`: a match where it's about another person), as (False, the
     answer), or (False, None) where none takes it; (True, None) where one takes it and leaves it unanswered: another
@@ -5706,6 +5813,12 @@ def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, r
         if kinds is not None and kind not in kinds:
             continue
         if own or re.search(pattern, label):
+            if name not in _CONTACT_RULES and _not_theirs_to_say(name, label, bool(own) or name in _EEO_RULES):
+                return True, None  # (someone else's, or its Yes would say the opposite)
+            if name == "signature" and (_named_for_another(raw_label) or _SIGNS_TOO.search(
+                    norm(field.get("section"))) and another_persons(field.get("section"))
+                    and not re.search(r"\b(?:your|applicant|candidate)\b", label)):
+                return True, None  # (a parent's, a witness's: never the person's name)
             if pattern == _DEVICE_TYPE and not _phones_to_choose_from(field):
                 continue  # a choice of other devices: not the phone's kind
             if name in _WORK_RULES and (_OTHER_COUNTRIES.search(label) or _OTHER_THAN.search(label)):
@@ -7005,6 +7118,28 @@ def entry_date(f: dict, prof: Profile) -> tuple[bool | None, str] | None:
     return said[1] in (None, year) and (None in (said[0], month) or said[0] == month), due
 
 
+# A label that begins with what it asks for, then tells how to answer ("City: Enter the name of your city only.")
+_FIRST_WORDS = re.compile(r"\s*([^:.?!\n]{2,60}?)\s*[:.]\s+(\S.*)", re.S)
+# ... whose rest may ask for another person's, or another place than where the person lives
+_OF_ANOTHER = re.compile(rf"\b(?:{PEOPLE}|contact|employers?|employment|company|school|college|university|born|birth|"
+                         r"previous|prior|former|past|last|jobs? (?:site|location)|stores?|work(?:ed|ing)?|prefer\w*|"
+                         r"desired|want|relocat\w*|locations?|plants?|facilit(?:y|ies)|sites?|offices?|licen[sc]e\w*|issued?|"
+                         r"incident|sign\w*|agree\w*)\b", re.I)
+_WHERE_THEY_LIVE = {"address1", "address2", "city", "state", "postal", "county", "country"}
+
+
+def _by_its_first_words(f: dict, held: list[str], prof: Profile, job: dict | None, file_inputs: int) -> bool:
+    """Does a box no rule answers for show the profile's own, word for word, of what its label's first words ask for: a
+    part of the person's address, where the label goes on to say how to fill it in and names other boxes (Five Below's
+    City)? Only ever to tell where an answer a page already shows is from, never to fill one in."""
+    m = _FIRST_WORDS.match(clean_label(f.get("label") or ""))
+    if m is None or len(held) != 1 or _OF_ANOTHER.search(m[2]):
+        return False
+    ans = resolve_field({**f, "label": m[1]}, prof, job, file_inputs)
+    return ans is not None and ans.rule in _WHERE_THEY_LIVE and ans.value not in (None, "", SKIP) \
+        and norm(plain_letters(held[0])) == norm(plain_letters(str(ans.value)))
+
+
 def shows_the_profiles(f: dict, prof: Profile, job: dict | None, file_inputs: int, blocks: set[str]) -> bool | None:
     """Does a box that shows an answer show the profile's: True where it does, however it's written there (_differs's
     tests: a number, a place, a date or an address written another way, the choice the answer picks), False where it
@@ -7023,6 +7158,8 @@ def shows_the_profiles(f: dict, prof: Profile, job: dict | None, file_inputs: in
             return code
     if str(f.get("section") or "") in blocks and (dated := entry_date(f, prof)) is not None and dated[0] is not None:
         return dated[0]
+    if ans is None and _by_its_first_words(f, held, prof, job, file_inputs):
+        return True
     if ans is None or ans.value in (None, "", SKIP):
         return None
     if _ENTRY_RULE.fullmatch(ans.rule) and str(f.get("section") or "") not in blocks:
