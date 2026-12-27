@@ -54,8 +54,6 @@ BANK = {q["id"]: q for q in config.question_bank()}
     # run 88's (Oct 14): the HR applications at BDO, Knight-Swift and Robert Half, and EMD, ASM and Matheson
     ("non_compete", "Are you currently subject to a non-compete or employment agreement with another employer?"),
     ("non_compete", "Do you have a Non-Solicitation or Non-Compete Agreement?"),
-    ("non_compete", "Do you have any agreement with your current employer or any other employer that you had in the "
-                    "past 2 years (such as any non-solicit, non-competition, or non-disclosure agreement)?"),
     ("non_compete", "Have you entered into any restrictive covenant, non-compete agreement, or nondisclosure agreement "
                     "with your current or any former employer that would restrict your employment?"),
     ("non_compete", "Have you ever entered in to a non-disclosure or non-compete agreement or any other agreement to "
@@ -68,8 +66,19 @@ def test_each_common_question_covers_the_wordings_employers_asked(bank_id, label
     assert hits == [bank_id], (label, hits)
 
 
+def test_the_non_compete_question_has_the_rules_own_words_for_an_agreement_that_limits_the_work():
+    """autofill._LIMITS_THE_WORK reads norm()'s words, the entry's pattern the label as written: the same words else."""
+    words = autofill._LIMITS_THE_WORK.pattern.replace("(?<!n t )", "(?<!n['\u2019]t )")
+    assert words in BANK["non_compete"]["match"]
+
+
 @pytest.mark.parametrize("label", [
     "Start Date",  # a past job's
+    # (questions91: a confidentiality agreement with no word that it limits the work, which most people have signed,
+    # and a competitor, which the profile doesn't name)
+    "Do you have any agreement with your current employer or any other employer that you had in the past 2 years (such "
+    "as any non-solicit, non-competition, or non-disclosure agreement)?",
+    "Are you bound by a non-compete with any of our competitors?",
     "Have you received notice from any government agency in the last 18 months?",
     # the review of Oct 15: another question about a background check, not consent to one; a count of 18, not an age
     "Have you ever refused to consent to a background check?",
