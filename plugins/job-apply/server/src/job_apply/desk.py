@@ -2610,6 +2610,7 @@ class Desk:
         each hold only the rows answered): a save holding none of the account form's security answers keeps those an
         earlier save gave, where a card, which sends every question it shows, sets them anew."""
         problem = None
+        self._one_answer_each(run, answers)
         # (an answer sent as "use it" for a suggested one: its value is the offer's, taken here, never the page's; one
         # with no offer refuses the whole answer before anything is filled)
         # (and only while the job is at the questions stop the offer was made for, the question on its card: a stale
@@ -2755,6 +2756,23 @@ class Desk:
                     problem = f"Couldn't remember your answers ({e}); they're used for this application only."
             run.once[question_key(label)] = value
         return problem
+
+    @staticmethod
+    def _one_answer_each(run: Any, answers: list[dict[str, Any]]) -> None:
+        """Several boxes of a card that one key answers (rows with no words of their own) take one answer: two
+        different ones are never put one over the other, nor one given for one box put in the rest. Refused, saying
+        so, before anything is taken."""
+        boxes: dict[str, list[str]] = {}
+        for q in run.questions:
+            if q.get("twin"):
+                boxes.setdefault(placed_key(q), []).append(str(q.get("label") or ""))
+        for key, labels in boxes.items():
+            given = [str(a.get("value")) for a in answers
+                     if question_key(str(a.get("label") or "")) == key and a.get("value") not in (None, "")]
+            if len(labels) > 1 and given and (len(given) < len(labels) or len(set(given)) > 1):
+                raise ValueError(f'The form asks "{labels[0]}" in more than one row and the desk can\'t tell those '
+                                 "rows apart, so nothing was taken. Answer them in the desk's browser window, then "
+                                 "Carry on.")
 
     def _go_on(self, run: Any, given: set[str], *, pressed: bool) -> None:
         """Send a job whose card is answered on (`given`: the keys the person answered). `pressed`: the person's own

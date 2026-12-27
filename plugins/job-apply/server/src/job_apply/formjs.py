@@ -574,6 +574,58 @@ STEP_JS = r"""
   };
 """
 
+# Boxes that one answer's key can't tell apart (the same section, label and sub-label: a skills table's "Type*" in every
+# row) are marked `twin`, and each gets `row_text`: its own row's words, never its place. A box's row is the largest
+# block round it that holds no other of them, and the rows must ask the same things, or no text is taken: the first
+# name typed into another text box there, else the words that stand in it. Rows whose words are alike get none
+TWINS_JS = r"""
+  if (!PHENOM) {
+    const keyOf = (f) => [f.section, f.label, f.sublabel].map((s) => String(s || '').toLowerCase()
+      .replace(/&/g, ' and ').replace(/[^a-z0-9+]+/g, ' ')).join(' ').replace(/\s+/g, ' ').trim();
+    const same = new Map();
+    for (const f of fields) {
+      if (f.kind === 'password' || f.kind === 'file' || !fieldEls.get(f)) continue;
+      const k = keyOf(f);
+      same.set(k, (same.get(k) || []).concat(f));
+    }
+    const ownWords = (row) => {
+      const walk = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      const out = [];
+      for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+        const p = t.parentElement, said = clean(t.textContent);
+        if (!/\p{L}{2}/u.test(said) || !visible(p) || p.closest('label, legend, select, option, button, textarea, '
+            + '[role="button"], [role="combobox"], [role="listbox"], [role="option"], [role="spinbutton"], '
+            + '[role="alert"], [aria-live], script, style')) continue;
+        out.push(said);
+      }
+      return clean(out.join(' '));
+    };
+    for (const twins of same.values()) {
+      if (twins.length < 2) continue;
+      const rows = twins.map((f) => {
+        let n = fieldEls.get(f);
+        while (n.parentElement && n.parentElement !== document.body
+               && !twins.some((o) => o !== f && n.parentElement.contains(fieldEls.get(o)))) n = n.parentElement;
+        return n;
+      });
+      const inside = rows.map((n) => fields.filter((o) => fieldEls.get(o) && n.contains(fieldEls.get(o))));
+      const shapes = inside.map((fs) => fs.map(keyOf).sort().join('|'));
+      const alike = shapes.every((s) => s === shapes[0]);
+      const texts = twins.map((f, i) => {
+        if (!alike) return '';
+        const named = inside[i].find((o) => o !== f && (o.kind === 'text' || o.kind === 'textarea') && !o.date
+          && !o.numeric && !o.id_number && !fieldEls.get(o).hasAttribute('data-ja-secret')
+          && keyOf(o) !== keyOf(f) && /\p{L}/u.test(o.value || ''));
+        return clean(named ? named.value : ownWords(rows[i])).slice(0, 80);
+      });
+      twins.forEach((f, i) => {
+        f.twin = true;
+        if (texts[i] && texts.filter((t) => t === texts[i]).length === 1) f.row_text = texts[i];
+      });
+    }
+  }
+"""
+
 EXTRACT_JS = r"""
 (prefix) => {
   const W = window;
@@ -2414,14 +2466,15 @@ EXTRACT_JS = r"""
     .some((el) => visible(el) && !faded(el) && LOADING_SAID.test((el.innerText || '').replace(/\s+/g, ' ').trim())
       && ![...el.querySelectorAll('button, a[href], [role="button"], input:not([type="hidden"]), select, textarea')]
         .some((c) => c.getClientRects().length > 0) && covers(el));
+  /*TWINS*/
   return { fields, actions, errors, ...(PHENOM ? { phenom: true } : {}), ...(wanted.length ? { wanted } : {}), ...(notices.length ? { notices } : {}),
            ...(cardNotices.length ? { card_notices: cardNotices } : {}),
            headings, dialogs, ...(busy ? { busy: true } : {}),
            ...(loadingWindow ? { loading_window: true } : {}),
            ...(empty ? { empty_frame: true } : {}), step: stepOf() };
 }
-""".replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS).replace("/*OPEN_DIALOGS*/", OPEN_DIALOGS_JS).replace(
-    "/*PILL_ON*/", PILL_ON_JS).replace("/*PHENOM*/", PHENOM_JS + NOT_TAKEN_JS).replace(
+""".replace("/*TWINS*/", TWINS_JS).replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS).replace(
+    "/*OPEN_DIALOGS*/", OPEN_DIALOGS_JS).replace("/*PILL_ON*/", PILL_ON_JS).replace("/*PHENOM*/", PHENOM_JS + NOT_TAKEN_JS).replace(
     "/*PHFF*/", PHFF_JS).replace("/*ROW_WORDS*/", ROW_WORDS_JS).replace("/*WHOSE*/", WHOSE_JS).replace(
     "/*STEP*/", STEP_JS)
 

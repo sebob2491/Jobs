@@ -12325,15 +12325,17 @@ def _rowed(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # What a box read on the page is asked with on the card
-_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "role")
+_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "role", "twin", "row_text")
 
 
 def placed_key(field: dict[str, Any]) -> str:
     """The key of an answer given for one box: the desk sends "section | label | sub-label" (in a job's or school's row
     the profile doesn't have, whose row it is in the section's place, so its answer stays its own as rows come and
-    go)."""
+    go). A box another on the page shares all of those with (`twin`: a skills table's "Type*") has its row's own words
+    after them (`row_text`), never its place."""
     where = field.get("whose") or field.get("section") or ""
-    return question_key(f"{where} | {field.get('label') or ''} | {field.get('sublabel') or ''}")
+    row = f" | {field.get('row_text') or ''}" if field.get("twin") else ""
+    return question_key(f"{where} | {field.get('label') or ''} | {field.get('sublabel') or ''}{row}")
 
 
 def own_key(field: dict[str, Any]) -> str:
@@ -12347,9 +12349,10 @@ def own_key(field: dict[str, Any]) -> str:
 
 def once_key(once: Collection[str], field: dict[str, Any]) -> str:
     """The key this box's answer for this application is under (`once`: Run.once): its own (own_key), else its label's;
-    one job's or school's box only by its own (one_entrys): an "Available Start Date" is never a past job's."""
+    one job's or school's box only by its own (one_entrys): an "Available Start Date" is never a past job's, and one
+    of several boxes with the same words (`twin`) only by its own, or one answer would go in every row."""
     placed = own_key(field)
-    return placed if placed in once or one_entrys(field) else question_key(field.get("label") or "")
+    return placed if placed in once or one_entrys(field) or field.get("twin") else question_key(field.get("label") or "")
 
 
 def _past_places(run: Run) -> set[str]:

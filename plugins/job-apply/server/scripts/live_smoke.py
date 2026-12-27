@@ -2714,7 +2714,7 @@ async def check_pipeline(company: dict[str, Any], out: Path, rec: dict[str, Any]
                 for q in run.questions:
                     # (as the desk's card keys them: a label more than one box has, a date's Month, Day and Year,
                     # by its own box, or the year's answer goes in all three and the date is asked again and again)
-                    own = labels.count(q.get("label") or "") > 1 or (
+                    own = bool(q.get("twin")) or labels.count(q.get("label") or "") > 1 or (
                         q.get("role") == "spinbutton"
                         and str(q.get("sublabel") or "").lower() in ("month", "day", "year"))
                     key = placed_key(q) if own else question_key(q.get("label") or "")

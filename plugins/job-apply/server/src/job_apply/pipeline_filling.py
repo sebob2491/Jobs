@@ -29,7 +29,7 @@ _PRESET_FOR_ANYONE = re.compile(r"\b(?:country|countries|phone|dial\w*|calling c
                                 r"locale|prefix|suffix)\b")
 
 # what the card is told of a box whose answer didn't go in: what it needs to ask it, and its place (placed_key)
-_ASKED_AGAIN = ("id", "kind", "label", "section", "required", "options")
+_ASKED_AGAIN = ("id", "kind", "label", "section", "sublabel", "required", "options", "twin", "row_text")
 
 
 def _all_shown(entries: list[dict[str, Any]], words: str) -> bool:

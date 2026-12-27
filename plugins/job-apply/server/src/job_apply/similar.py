@@ -297,7 +297,7 @@ def sheet_key(q: dict[str, Any], company: str) -> str | None:
     one employer to another once remembered. When in doubt, not merged: a missed merge costs a second answer, a wrong
     one sends an answer to a job it wasn't given for."""
     label = str(q.get("label") or "")
-    if not label.strip() or " | " in label or one_entrys(q):
+    if not label.strip() or " | " in label or one_entrys(q) or q.get("twin"):
         return None
     if any(q.get(k) for k in ("account", "about", "own_id", "id_unsure", "employer_id", "left_here", "unmatched",
                               "error", "group")):
