@@ -2364,12 +2364,16 @@ def going_on_agrees(text: str, fields: Collection[dict[str, Any]], button: str, 
         # (one only named isn't what a privacy policy's own words take: Randstad's "waiver" heading, live)
         takes = [s for s in takes if there and (not _A_POLICY.search(s) or _MORE_THAN_IT.search(_A_POLICY.sub(" ", s)))]
     if takes:
-        return takes[0][:ABOUT_WHOLE]
+        # (the release or waiver itself, where the page's words hold it: above "by clicking below you are signing")
+        right = next((s for s in _lines_of_a_right(text, own) if _THEY_RELEASE.search(s) and _gives_a_right(s)), "")
+        return (right or takes[0])[:ABOUT_WHOLE]
     # (nor a posting's Apply: what stands beside it is the posting and its site's terms, Henderson's NEOGOV, saved)
     taken = any(_takes_it(f) for f in fields if isinstance(f, dict))
     return "" if taken or _ENTERS.match(button) and not sends else (binds or named)[:ABOUT_WHOLE]
 
 
+_THEY_RELEASE = re.compile(r"\bhereby (?:release|discharge|waive)s?\b|"
+                           r"\b(?:i|you|applicant|undersigned)\b[^.]{0,60}?\b(?:release|discharge|waive)s?\b", re.I)
 # (the applicant speaks, never a posting of the work: "You waive late fees and resolve customer claims")
 _THEY_SAY = re.compile(r"\b(?:i|undersigned|hereby|the applicant)\b|\byou (?:\w+ )?agree\b", re.I)
 # (and what a posting over a one-page form says of the job's own agreement, taken with an offer, or of its work)
