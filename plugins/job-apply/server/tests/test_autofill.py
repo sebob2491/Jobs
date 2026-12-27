@@ -4,7 +4,7 @@ import re
 import pytest
 import yaml
 
-from job_apply import autofill
+from job_apply import autofill, config
 
 from job_apply.autofill import (
     choose_option,
@@ -8318,3 +8318,142 @@ def test_a_sponsor_is_no_other_person(label, rule):
     prof = Profile({**_ADULT, "work_authorization": {"authorized_to_work": True, "requires_sponsorship": False}})
     ans = resolve_field(f(label, kind="select", options=["Yes", "No"]), prof)
     assert ans is not None and ans.rule == rule
+
+
+# ---- answers that said more than the profile does: each is asked now (questions91, point 10)
+
+_SAYS = {"background": {k: False for k in ("relatives_at_employer", "restrictive_agreement")},
+         "preferences": {"willing_to_relocate": True, "willing_to_travel": True, "desired_salary": "$70,000"},
+         "personal": {"first_name": "Sam", "last_name": "Rivera", "email": "sam@example.com",
+                      "phone": "480-555-0100"}}
+
+
+def _answered(label, company="Linde", kind="radio_group", answers=(), profile=None, **field):
+    entries = [{"match": q["match"], "bank": q["id"], "answer": dict(answers)[q["id"]]}
+               for q in config.question_bank() if q["id"] in dict(answers)]
+    options = ["Yes", "No"] if kind in ("radio_group", "select", "listbox") else []
+    ans = resolve_field(f(label, kind, options=options, **field),
+                        Profile({**_SAYS, **(profile or {}), "answers": entries}),
+                        {"company": company, "title": "Technician", "location": "Tempe, AZ"})
+    return None if ans is None else ans.value
+
+
+@pytest.mark.parametrize("label, company", [
+    ("Close family ties to a Deloitte employee could also impair Deloitte\u2019s independence as Chewy\u2019s auditor "
+     "should you become employed by Chewy. Do you have a close family member (spouse or equivalent, parent, "
+     "dependent, non-dependent child, and/or sibling) that currently works for Deloitte?", "Chewy"),
+    ("Do you have any relatives employed by a competitor of Linde?", "Linde"),
+    ("Do you have a relative who works for a supplier of Linde?", "Linde"),
+    ("Are any of your relatives employed at Linde or by one of its vendors?", "Linde"),
+    ("Do you have a family member who works for a Linde customer?", "Linde"),
+    ("Do you have relatives who work at Linde or work full time for Praxair?", "Linde"),
+    ("Do you have any relatives or close acquaintances that work at Swift/Knight Transportation?",
+     "Knight-Swift Transportation"),
+])
+def test_a_relative_at_another_company_is_never_answered_from_relatives_at_employer(label, company):
+    assert _answered(label, company) is None
+
+
+@pytest.mark.parametrize("label, company", [
+    ("Do you have any friends/relatives presently employed by Example Fab?", "Example Fab"),
+    ("Is your spouse or partner employed by Acme?", "Acme"),
+    ("4. Is any member of your immediate family currently employed at Kforce or a member of the Board of Directors? "
+     ". Required", "Kforce"),
+    ("Are any of your relatives currently employed with Edward Jones?", "Edward Jones"),
+    ("Do you have a relative that works for the company?", "Matheson"),
+    ("Do you have any relatives employed by The Venetian Resort Las Vegas?", "The Venetian Resort"),
+    ("Do you have relatives working at any of our locations?", "Linde"),
+])
+def test_a_relative_at_this_employer_is_still_no(label, company):
+    assert _answered(label, company) == "No"
+
+
+_NDA_ASM = ("Do you have any agreement with your current employer or any other employer that you had in the past 2 "
+            "years (such as any non-solicit, non-competition, or non-disclosure/confidentiality agreement)?*")
+
+
+@pytest.mark.parametrize("label", [
+    "Do you currently work for a competitor of Linde or any of its affiliates and/or are you subject to any "
+    "post-employment restrictions, such as a noncompete or other agreement, that could impact your ability to "
+    "provide services to Linde?*",
+    "Are you bound by a non-compete with any of our competitors?",
+    _NDA_ASM,
+    "Are you subject to a non-compete or confidentiality agreement?",
+    "Have you signed a restrictive covenant or nondisclosure agreement?",
+    "Are you bound by a non-solicitation agreement or an NDA, including but not limited to one that prohibits you from "
+    "disclosing your employer's information?",
+])
+def test_a_competitor_or_a_confidentiality_agreement_is_asked(label):
+    # (asked even where the person answered the common question: "non-compete or similar" says nothing of either)
+    assert _answered(label, answers={"non_compete": "No"}) is None
+    assert _answered(label) is None
+
+
+@pytest.mark.parametrize("label", [
+    "To the best of your knowledge and belief, are you aware of a contract or agreement with your current employer (or "
+    "other company), such as a non-competition, non-disclosure, or non-solicitation agreement, that impact or "
+    "interfere with your ability to work for the Company?",
+    "Are you currently subject to a non-compete or employment agreement with another employer?",
+    "Have you entered into any restrictive covenant, non-compete agreement, or nondisclosure agreement entered into "
+    "with your current or any former employer that would restrict you from performing any duties of position(s) for "
+    "which you are applying with Matheson Tri-Gas?",
+])
+def test_an_agreement_that_limits_the_work_is_still_no(label):
+    assert _answered(label, "Matheson") == "No"
+
+
+@pytest.mark.parametrize("label", [
+    "Do you require relocation?", "Will you need to relocate for this position?", "Do you need to relocate?",
+    "Would you require relocation if hired?", "Will relocation be required?", "Will you be relocating for this role?",
+])
+def test_being_willing_to_relocate_is_not_needing_to(label):
+    for kind in ("radio_group", "select", "textarea"):
+        assert _answered(label, kind=kind, answers={"relocate": "Yes"}) is None
+
+
+@pytest.mark.parametrize("label", ["Are you willing to relocate?", "Are you willing to relocate if required?",
+                                   "This position requires relocation. Are you willing to relocate?"])
+def test_willing_to_relocate_is_still_answered(label):
+    assert _answered(label) == "Yes"
+
+
+def test_a_section_named_in_camel_case_is_still_someone_elses():
+    for label in ("Name*", "Phone*"):
+        assert _answered(label, kind="text", section="relativesEmployed") is None
+        assert _answered(label, kind="text", section="emergencyContact") is None
+    assert _answered("Name*", kind="text", section="usaEEO") == "Sam Rivera"
+
+
+@pytest.mark.parametrize("label", [
+    "This is an HOURLY position. What is your desired compensation for this position? *",
+    "Desired wages per week? *", "What weekly pay are you expecting? Desired pay per week",
+    "Desired salary per month",
+])
+def test_an_hourly_weekly_or_monthly_figure_is_never_the_yearly_one(label):
+    assert _answered(label, kind="text") is None
+    assert _answered(label, kind="text", answers={"desired_pay": "$28 per hour"}) is None
+
+
+def test_the_plain_salary_is_still_answered():
+    assert _answered("What is your desired salary?", kind="text") == "$70,000"
+
+
+@pytest.mark.parametrize("label", [
+    "What's your email and phone?", "Email address and phone number", "Phone number & email",
+    "Date available for work travel", "What date are you available to travel?",
+])
+def test_two_things_asked_at_once_or_a_date_to_travel_is_the_persons(label):
+    assert _answered(label, kind="text") is None
+
+
+@pytest.mark.parametrize("kind", ["textarea", "checkbox"])
+def test_a_read_carefully_before_signing_box_never_takes_a_salary(kind):
+    label = ("READ CAREFULLY BEFORE SIGNING AS THESE ITEMS REPRESENT SIGNIFICANT MATTERS IN CONNECTION WITH YOUR "
+             "APPLICATION It is unlawful in Massachusetts and Maryland to require or administer a lie detector test as "
+             "a condition of employment or continued employment. An employer who violates this law shall be subject to "
+             "criminal penalties and civil liability. I certify that the statements and information furnished by me in "
+             "this application are true and correct. I acknowledge that my employment and compensation can be "
+             "terminated, with or without cause, at any time. I understand that my wages, benefits and conditions of "
+             "employment can be changed by the Company at any time in its sole discretion. MY SIGNATURE CERTIFIES "
+             "THAT I HAVE READ AND AGREE WITH THE ABOVE STATEMENTS.*")
+    assert _answered(label, "TJX", kind, answers={"desired_pay": "$70,000"}) is None

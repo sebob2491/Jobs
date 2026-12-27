@@ -161,7 +161,7 @@ questions:
   - id: non_compete
     example: "Are you currently subject to a non-compete or employment agreement with another employer?"
     ask: Are you bound by a non-compete, non-solicitation or similar agreement with a current or past employer?
-    match: "^(?!.*\\b(?:competitor|willing|sign|if hired|if offered|agree[sd]?|acknowledg\\w*|consent\\w*|understand\\w*|read)\\b).*(?:\\bnon[- ]?compet\\w*|\\bnon[- ]?solicit\\w*|restrictive covenant|\\b(?:bound by|subject to|party to|entered into)\\b.{0,30}\\bagreements?\\b.{0,60}\\b(?:prohibit|restrict)\\w*)"
+    match: "^(?!(?=[\\s\\S]*\\b(?:non[- ]?disclosure|confidentiality|nda)\\b)(?![\\s\\S]*\\b(?:impact|interfere|impede|restrict(?!ive\\b)|limit(?!ed to\\b)|prevent|prohibit|affect|preclude)\\w*\\b[\\s\\S]{0,80}?\\b(?:your (?:ability|employment|work)\\b|you (?:from )?(?:work|perform|join|accept|provid)\\w*)))(?!.*\\b(?:competitors?|willing|sign|if hired|if offered|agree[sd]?|acknowledg\\w*|consent\\w*|understand\\w*|read)\\b).*(?:\\bnon[- ]?compet\\w*|\\bnon[- ]?solicit\\w*|restrictive covenant|\\b(?:bound by|subject to|party to|entered into)\\b.{0,30}\\bagreements?\\b.{0,60}\\b(?:prohibit|restrict)\\w*)"
     kind: choice
     choices: ["No", "Yes"]
     seen: 6

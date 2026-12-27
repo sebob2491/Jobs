@@ -1797,6 +1797,11 @@ _ELSEWHERE = re.compile(r"\b(at|by|of|with|for) (?!(us|this|our|"
                         r"dod|military|armed)\b)[a-z]")
 
 
+# A business beside the employer, whose people the profile's "no relatives at this employer" says nothing of
+_ANOTHER_BUSINESS = re.compile(r"\b(?:competitor|supplier|vendor|customer|client|auditor|acquaintance)s?\b")
+_WORKS_FOR = re.compile(r"\b(?:work\w*|employed)(?: (?:full|part) time| currently| presently)? (?:for|by|at|with) ")
+
+
 def _background(key: str, *, unless: str | None = None) -> Getter:
     """A recurring yes/no question about the person's past or plans (background.<key>, which
     setup asks once). A "no" answers it however it's worded and whatever time it covers ("in
@@ -1812,17 +1817,45 @@ def _background(key: str, *, unless: str | None = None) -> Getter:
     return g
 
 
+_RESTRICTIVE_SAID = _background("restrictive_agreement", unless=r"\b(willing|sign|agree to|competitors?)\b")
+# A confidentiality agreement, which most people have signed and the profile's "no" (an agreement that limits where they
+# work) says nothing of, and the words that say the agreement asked about limits the person's work
+_CONFIDENTIALITY = re.compile(r"\b(?:non ?disclosure|confidentiality|nda)\b")
+_LIMITS_THE_WORK = re.compile(r"\b(?:impact|interfere|impede|restrict(?!ive\b)|limit(?!ed to\b)|prevent|prohibit|"
+                              r"affect|preclude)\w*\b.{0,80}?\b(?:your (?:ability|employment|work)\b|you (?:from )?"
+                              r"(?:work|perform|join|accept|provid)\w*)")
+
+
+def _restrictive(prof: Profile, job: dict, label: str = "") -> Any:
+    """Bound by a non-compete or the like: "No" as the background says, never where a competitor is named (the profile
+    says nothing of who is one), nor where a confidentiality agreement is asked about with no word that it limits the
+    work."""
+    asked = norm(label)
+    if _CONFIDENTIALITY.search(asked) and not _LIMITS_THE_WORK.search(asked):
+        return None
+    return _RESTRICTIVE_SAID(prof, job, label)  # type: ignore[call-arg]
+
+
+_restrictive.reads_question = True  # type: ignore[attr-defined]
+
+
 def _relatives(prof: Profile, job: dict, label: str = "") -> Any:
     """"Do you have any friends or relatives currently employed by <the employer>?" Never one
     about another organization ("an immediate family member of a partner at <a firm>") or a
-    government official."""
+    government official; nor one that takes in another business (a competitor, a supplier, a customer, an auditor) or
+    an acquaintance, who is neither a relative nor a friend; nor one where any "work for" or "employed by" names
+    someone else, though another part names this employer."""
     asked = norm(label)
-    company = norm(job.get("company"))
-    first = company.split()[0] if company else ""
-    if re.search(r"government|official|public office|politic", asked):
+    company = re.sub(r"^\s*the\s+", "", str(job.get("company") or ""), flags=re.I)  # ("The Venetian": "venetian")
+    names = "|".join(re.escape(n) for n in _employer_names({"company": company}))
+    if re.search(r"government|official|public office|politic", asked) or _ANOTHER_BUSINESS.search(asked):
+        return None
+    ours = (rf"(?:(?:any|one) of )?(?:(?:(?:the|an?|any) )?(?:{names or '(?!)'})\b|(?:us|our)\b|(?:this|the) "
+            r"(?:company|organi[sz]ation|firm|business|employer|location|facility|store|site)\b)")
+    if any(not re.match(ours, asked[m.end():]) for m in _WORKS_FOR.finditer(asked)):
         return None
     named = _ELSEWHERE.search(asked)
-    if named and not (first and re.search(rf"\b(at|by|of|with|for) (the )?{re.escape(first)}\b", asked)):
+    if named and not (names and re.search(rf"\b(at|by|of|with|for) (the )?(?:{names})\b", asked)):
         return None
     return "No" if _said_no(prof, "relatives_at_employer") else None
 
@@ -3179,6 +3212,9 @@ def _travel(prof: Profile, job: dict, label: str = "") -> Any:
                  r"overseas|abroad|outside (of )?(the )?(u s|us|united states|country)|"
                  # (getting to work: "reliable transportation to travel to work?", the review of Oct 15; never a
                  # customer's site, which is the travel asked about: the review of 0.3.187)
+                 # (a date to travel, or to be there for it, is no yes or no)
+                 r"^(?:(?:what|which) )?(?:(?:is|are) )?(?:(?:the|your) )?(?:(?:earliest|first) )?dates?\b|"
+                 r"\b(?:what|which) dates?\b|"
                  r"(reliable|own|dependable|personal) transportation|commut|to and from (work|home|the (job|"
                  r"work) ?site)|travel to work\b(?! at| on| in| with)|travel to the (job|work) ?site",
                  norm(label)) or _TRAVEL_BY_NAME.search(norm(label)):
@@ -3458,6 +3494,10 @@ def _availability_grid(value: Any) -> dict[str, set[str]] | None:
 RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     ("how_heard", HOW_HEARD, _p("preferences.how_did_you_hear"), None, None),
     ("how_heard", HOW_HEARD_LIST, _p("preferences.how_did_you_hear"), None, _SOURCE_LISTS),
+    # two things asked in one box: the person's ("What's your email and phone?" isn't the phone alone)
+    ("email_and_phone", r"\be ?mail\b.{0,20}\band\b.{0,20}\b(?:phone|mobile|cell|telephone)\b|"
+                        r"\b(?:phone|mobile|cell|telephone)\b.{0,20}\band\b.{0,20}\be ?mail\b",
+     _no_answer, 60, {"text", "textarea"}),
     # contact details: short labels only, so long questions that merely mention
     # "state" or "name" don't match
     ("email", r"^(confirm |re ?enter |re ?type |verify )?e ?mail( address)?( again)?$|"
@@ -3698,7 +3738,11 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
      _local_or_relocate, None, None),
     # relocation money, or a role with none: not whether the person would move
     ("relocation_help", r"relocat\w* (assistance|package|benefit|reimburse|support|expense|allowance)|no relocat|"
-     r"(assistance|help) .{0,20}relocat", lambda p, j: None, None, None),
+     r"(assistance|help) .{0,20}relocat|"
+     # (needing to move, which being willing to doesn't say: "Do you require relocation?")
+     r"\b(?:do|does|will|would) you (?:now )?(?:need|require|have)(?: to| any| a)? (?:be )?relocat|"
+     r"^(?:will|would|is|does|do) (?:a )?relocation (?:be )?(?:required|needed|necessary)|"
+     r"\bwill you be relocating\b", lambda p, j: None, None, None),
     # a move already under way, or one at the person's own expense: facts or terms the willingness doesn't say ("Are you
     # in the process of relocating to the Phoenix area?", the review of Oct 15)
     ("relocating_now", r"\b(process of|currently|presently|already|now|planning to|plan to|intend(ing)? to) relocat|"
@@ -3756,7 +3800,7 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # (not a figure said beside a question of another kind, "Pay rate is $16 an hour. Are you willing to relocate?":
     # that question keeps its own answer, as before these rules)
     ("hourly_other", rf"(?!(?=.*\d).*\b(?:are|do|did|have|will|would|can|could) you\b)"
-                     rf"(?=.*\b{_HOURLY}\b)(?=.*\b(?:rates?|wages?|pay|earnings)\b)",
+                     rf"(?=.*\b{_HOURLY}\b)(?=.*\b(?:rates?|wages?|pay|earnings|salary|compensation)\b)",
      lambda p, j: None, None, None),
     # The hours a week the person wants (`hours_per_week`), asked as how many or as a desired figure: not the hours of
     # a past job ("How many hours per week did you work there?", a bare "Hours per week"), nor a yes or no about the
@@ -3775,7 +3819,11 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # desired_salary is one yearly figure: not an answer to "current salary" or a monthly/hourly rate
     ("other_salary",
      r"(current|last|previous|prior|former|present|most recent|drawn) .{0,25}(salary|compensation|pay\b)"
-     r"|(monthly|per month|hourly|per hour|weekly|per week) .{0,25}(salary|compensation|pay\b|rate)"
+     r"|(monthly|per month|hourly|per hour|weekly|per week) .{0,25}(salary|compensation|pay\b|wages?|rate)"
+     r"|(salary|compensation|pay|wages?)\b.{0,10}\b(per|a|each|every) (week|month)\b"
+     # (a statement to sign that mentions pay is no box for a figure: TJX's "READ CAREFULLY BEFORE SIGNING ...")
+     r"|\b(i certify|i acknowledge|my signature)\b.*\b(salary|compensation)\b"
+     r"|\b(salary|compensation)\b.*\b(i certify|i acknowledge|my signature)\b"
      # (what a past job paid, the other way round: "What was the salary at your previous job?", the review of Oct 15)
      r"|(salary|compensation|pay\b|wages?)\b.{0,20}\b(at|in|from|of|with|for) (your |the |that )?(current|last|"
      r"previous|prior|former|present|most recent) (job|employer|position|role|company|employment)|"
@@ -3809,7 +3857,7 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     ("restrictive_agreement",
      r"\bnon ?(compet\w*|solicit\w*)\b|restrictive covenant|\bagreements?\b.{0,160}\b(impact|interfere|"
      r"restrict|limit|prevent|prohibit)\w*",
-     _background("restrictive_agreement", unless=r"\b(willing|sign|agree to)\b"), None,
+     _restrictive, None,
      _YES_NO_KINDS),
     ("intellectual_property",
      r"\b(own|control|hold)\b.{0,60}\b(intellectual property|patents?|trademarks?|copyrights?)|"
@@ -4155,8 +4203,14 @@ def _named_for_another(raw_label: str) -> re.Match[str] | None:
         or (re.fullmatch(rf"(?:(?:your|of|the|an?|for) )*(?:{PEOPLE})(?: s)?", norm(whose[1])) if whose else None)
 
 
+def _section_words(section: Any) -> str:
+    """A section's name as norm() writes it, its words split where only their capitals part them (the Venetian's
+    "relativesEmployed")."""
+    return norm(re.sub(r"(?<=[a-z])(?=[A-Z])", " ", str(section or "")))
+
+
 def anothers_section(section: Any) -> bool:
-    said = norm(section)
+    said = _section_words(section)
     if _ASKING_SECTION.search(said) and not _ONE_OF_THEIR_JOBS.search(said):
         return False
     return bool(_SOMEONE_ELSE.search(said) or _OTHER_PARTY_SECTION.search(said) or _ROLE_SECTION.search(said)
@@ -4247,7 +4301,7 @@ def _profile_answers_contact(prof: Profile, label: str, field: dict | None, job:
     kind = (field or {}).get("kind", "text")
     plain_email = _plain_email_box(label, (field or {}).get("section"), kind)
     if not plain_email and (_SOMEONE_ELSE.search(f"{said} {section}") or _OTHER_PARTY_LABEL.search(said)
-                            or _ROLE_PARTY.search(said) or anothers_section(section)):
+                            or _ROLE_PARTY.search(said) or anothers_section((field or {}).get("section"))):
         return None
     for name, pattern, getter, max_len, kinds in RULES:
         if plain_email and name != "email":
@@ -4345,7 +4399,8 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
         if bool(item.get("bank")) != common:
             continue
         if item.get("question") and (once or norm(item.get("section")) != section
-                                     and (anothers_section(section) or anothers_section(item.get("section")))):
+                                     and (anothers_section((field or {}).get("section"))
+                                          or anothers_section(item.get("section")))):
             continue
         # (nor one with no section to a box the profile's own contact rule answers from what it holds; nor, kept before
         # every save said its section, to one that rule is for at all: an emergency contact's "Middle name" isn't the
@@ -5403,7 +5458,8 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
             and not (_OTHER_EVENT.search(section) if label == "date"
                      else len(label) > 45 and (_OTHER_EVENT.search(this_form) or _OTHER_SIGNING.search(label))):
         return Answer(_today_for(field), "signed_date")
-    someone_else = _SOMEONE_ELSE.search(f"{label} {section}") or _OTHER_PARTY_LABEL.search(label) \
+    someone_else = _SOMEONE_ELSE.search(f"{label} {_section_words(field.get('section'))}") \
+        or _OTHER_PARTY_LABEL.search(label) \
         or _OTHER_PARTY_SECTION.search(section) or _ROLE_PARTY.search(norm(re.sub(r"\([^)]*\)", " ", raw_label))) \
         or _ROLE_SECTION.search(section) or _NOT_THEIR_OWN_SECTION.search(section) \
         or _ANOTHERS_DETAILS.search(section) or another_persons(field.get("section")) or _named_for_another(raw_label)
