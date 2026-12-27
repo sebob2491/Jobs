@@ -64,6 +64,8 @@ SAID = {
     "certify": "sending it certifies its answers for you ({why}), and that's yours to do while Settings leaves notices "
                "to you",
     "changing": "the page kept changing as the desk was about to send it",
+    "typing": "you were still at work in its page as the desk was about to send it",
+    "sending": "the site was still working on something you did in its page as the desk was about to send it",
     "review_page": "{why}",
     "unread": "the desk couldn't read this page back",
     "folded": "the site has folded away what it took from your resume ({why} in all), and the desk didn't read it: "

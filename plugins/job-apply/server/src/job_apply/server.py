@@ -2020,6 +2020,8 @@ async def _through_certify(first: dict[str, Any], review_url: str) -> tuple[dict
     from .pipeline import _may_accept_notices
     from .pipeline_sending import its_submit, own_press, things_said
 
+    if (own := own_press.get()) is not None and own.hands is not None:  # (the desk's press is no act of the person's)
+        own.hands.afresh()
     now = await browser.inspect(include_dropdown_options=False)
     headings = " · ".join(str(h) for h in now.get("headings") or [])
     errors = [str(e) for e in first.get("errors") or [] if _FORM_ERROR.search(str(e or ""))]
@@ -2044,7 +2046,7 @@ async def _through_certify(first: dict[str, Any], review_url: str) -> tuple[dict
                        f"press “{said}” yourself (settings.accept_notices is off, so certifying is yours)."), ""
     # (the desk sending it by itself, "Submit for me": this page looked over first, as each one before it was)
     # (what's there to look at is on the job's card, never in these words: they go to its log and the run history)
-    press, own = final[-1]["id"], own_press.get()
+    press = final[-1]["id"]
     if own is not None and (n := await own.looks(now)):
         return first, (f"This application needs your certification, and {things_said(n)}. Read the page in the desk's "
                        f"browser window, then press “{said}” there yourself."), ""

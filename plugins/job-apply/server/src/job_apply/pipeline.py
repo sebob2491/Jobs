@@ -53,6 +53,7 @@ from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_labe
                        asked_with, in_rows, named_by_its_choices, one_entrys, resolve_field, unset_choice,
                        polarity, tailored_document,
                        works_there_now)
+from .browser_hands import Hands, hearing
 from .browser_tabs import doc_status, limited_at, sent_since
 from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATION_RE, SUBMIT_RE, SubmitBlocked,
                       TabClosed, _accepts_cookies, _bounded, _Hung, _cookie_setting,
@@ -63,8 +64,9 @@ from .pipeline_accounts import AccountsMixin, account_known, note_account
 from .pipeline_filling import FillingMixin
 from .pipeline_letters import LettersMixin
 from .pipeline_mail import MailAsk, MailMixin
-from .pipeline_sending import (LAST_LOOKS, LookedOver, OwnPress, SendingMixin, _asks, _asks_the_same, begun_before,
-                               boxes_as_shown, its_submit, lines_said, looks_said, step_numbers, own_press, things_said)
+from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress, SendingMixin,
+                               _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit, lines_said, looks_said,
+                               step_numbers, own_press, things_said)
 from .review_check import (ABOUT_WHOLE, Look, Put, box_agrees, from_the_box_before, goes_on_by, going_on_agrees,
                            going_on_said, names_agreement, signatures_in, takes_it_for_them, waiver_above, words_above,
                            yes_agrees)
@@ -8995,6 +8997,19 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                            f"“{_short(str(f.get('value') or '').strip())}”, not what was typed again"
                            for f in data.get("fields") or [] if str(f.get("id")) in typed_as
                            and str(f.get("value") or "").strip() != typed_as[str(f.get("id"))]]
+        # (the desk's own last act on the page is behind it: from here on, what the person does there is heard, where
+        # the desk is to send it by itself)
+        async with hearing(run.page if run.submit and self.auto_submit else None) as hands:
+            if hands is not None and hands.at and any(
+                    place not in run.went_in.put_in for fid, place in _places_of(run, data).items() if fid in hands.at):
+                hands.acted()  # (the cursor is in a box the desk put nothing in: the person's, typing there, say)
+            await self._filled(run, data, text, changed, ats, job, hands)
+
+    async def _filled(self, run: Run, data: dict[str, Any], text: str, changed: list[str], ats: str,
+                      job: dict[str, Any] | None, hands: Hands | None) -> None:
+        """The rest of _finish: the page as the desk leaves it checked, and called ready, sent, or left to the
+        person."""
+        srv = self.srv
         if self._unready(run, data, changed):
             return
         # what on it the person should look at before it goes; with none, the desk may send it itself (Submit for me)
@@ -9027,7 +9042,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                        + (", but for the No the desk gave to a sign-up" if run.went_in.declined else ""))
         if (sends and not run.entries_short and not run.draft_changed and not run.kept_unchecked and not looks
                 and not run.end_shown):
-            return await self._submit(run, by_person=False)
+            return await self._submit(run, by_person=False, hands=hands, data=data)
         self._call_ready(run, data, sends)
         if unread:
             run.reason += f" {_SETTINGS_WAIT}"
@@ -9162,6 +9177,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self.srv.browser.stay_in(run.page)
         press.held = ""
         data = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
+        if press.in_their_hands() == "theirs":  # (pressed meanwhile: the page is what that led to)
+            await self._hands_off(run, press, time.monotonic())
+            return False
         if await self._before_the_application(run, data):
             return False
         if empty := [f.get("label") or "a field" for f in _left_empty(data)]:
@@ -9220,9 +9238,46 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 self.srv._mark_ready(job, "filled by the Job Desk")
         self._log(run, run.reason)
 
-    async def _submit(self, run: Run, by_person: bool = True) -> None:
+    async def _hands_off(self, run: Run, own: OwnPress, until: float) -> bool:
+        """The desk is about to send this one by itself. Is the person at work in its page (OwnPress.in_their_hands)?
+        Waited for until they have been still a while (never past `until`, time.monotonic()) and the site has answered
+        what they did there; the page is looked over after it. True where it's left to them, said on its card: they
+        pressed its Submit themselves, so it may have gone in, or the wait was over."""
+        asked, told = 0.0, False
+        while (why := own.in_their_hands()) and own.may():
+            now = time.monotonic()
+            if not told:
+                self._log(run, f"{HANDS_SAY[why]}, so I'm waiting before it's sent")
+                told = True
+            if why == "typing":
+                asked = 0.0
+                if now >= until:
+                    break
+            else:
+                asked = asked or now
+                if now - asked >= ANSWER_WAIT or own.settled():
+                    break
+            await asyncio.sleep(WAIT_STEP)
+        if run.status in ("skipped", "submitted"):
+            return True
+        if not why or not own.may():
+            return False
+        if why == "theirs":
+            run.pressed_before, run.thanked = True, ()  # (Submit for me never presses it again)
+            self._pause(run, "check_submit", f"You pressed its \u201c{_short(own.words) or 'Submit'}\u201d yourself as "
+                        "the desk was about to, so the desk didn't. Check the page or your email: if it went in, press "
+                        "\u201cI submitted it myself\u201d; if it didn't, press Carry on.", code="check_submit")
+            return True
+        self._log(run, f"not sent: {HANDS_SAY[why]}")
+        run.look_at = [Look(why).said()]
+        self._call_ready(run, _rowed(await self.srv.browser.read_again()), True)
+        return True
+
+    async def _submit(self, run: Run, by_person: bool = True, hands: Hands | None = None,
+                      data: dict[str, Any] | None = None) -> None:
         """Press the final button: the person pressed Submit for this job, or (by_person
-        False) "Submit for me" is on, which also needs every required field filled."""
+        False) "Submit for me" is on, which also needs every required field filled. `hands`: the person heard in its tab
+        since the desk's last act there, on the page as `data` read it."""
         srv = self.srv
         if run.status == "skipped" or self._already_done(run):
             return
@@ -9276,14 +9331,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 return (self.settings_read() and (run.submit, self.auto_submit) == was and not self.hold_submits
                         and run.status not in ("skipped", "submitted")
                         and not (run.by == "autopilot" and self._send_stopped()))
-            own = OwnPress(run.page, "", (), may, functools.partial(self._last_page_looks, run))
+            own = OwnPress(run.page, "", (), may, functools.partial(self._last_page_looks, run), hands)
+            if data is not None:  # (its button: pressed by them already, say)
+                own.looked_over(run.page, data, str((its_submit(data) or {}).get("id") or ""))
         result: dict[str, Any] = {}
         review = run.url  # (the page it waited on for this Submit)
         job, pressed_before, record = srv.tracker().get(run.job_id) or {}, run.pressed_before, None
         with contextlib.suppress(OSError, KeyError, ValueError):
             record = (Path(job["folder"]) / never_reached.RECORD).read_text(encoding="utf-8")
-        for _ in range(LAST_LOOKS if own is not None else 1):
-            if own is not None and not await self._last_looked_over(run, own):
+        looks, until = LAST_LOOKS if own is not None else 1, time.monotonic() + HANDS_WAIT
+        while looks:
+            if own is not None and (await self._hands_off(run, own, until)
+                                    or not await self._last_looked_over(run, own)):
                 return
             if run.status in ("skipped", "submitted"):  # skipped, or "I submitted it" pressed, while it was checked
                 return
@@ -9313,6 +9372,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                 self._send_stopped):
                     result = await srv.submit_application(job_id=run.job_id, user_confirmed=True)
             except Exception as e:
+                if own is not None and own.in_their_hands() == "theirs" and not self._press_recorded(job):
+                    continue  # (the page went on under the desk by their own press: _hands_off)
                 if run.status in ("skipped", "submitted") or not self._press_recorded(job):
                     raise
                 # (the press went, and the page never answered: never "Try again", as it may have gone in)
@@ -9331,8 +9392,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if result.get("held"):  # (autopilot's limits: nothing pressed, and it waits for the person's Submit)
                 run.last_action = did
                 return self._waits_for_submit(run, str(result["reason"]))
-            if own is None or own.held != "changed" or result.get("submitted") or result.get("for_person"):
+            if own is not None and not own.held and own.in_their_hands() == "theirs":  # (no button left to press, say)
+                own.held = "theirs"
+            if own is None or own.held in ("", "off") or result.get("submitted") or result.get("for_person"):
                 break
+            looks -= own.held == "changed"  # (the person at work in it uses none up: waited for)
         if own is not None and own.held and not result.get("submitted") and not result.get("for_person") \
                 and run.status not in ("skipped", "submitted"):
             # nothing was pressed: it waits on its review page for theirs

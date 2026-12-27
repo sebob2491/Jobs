@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import config, never_reached, pipeline
 from .browser import EVERY_WORD
-from .browser_tabs import sent_since
+from .browser_hands import Hands
 from .never import _never_for_them
 from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
                            kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
@@ -47,8 +47,17 @@ _GOING_ON = re.compile(r"\bappl(?:y|ying|ied|ications?)\b|\b(?:continuing|procee
 LAST_LOOKS = 3  # times an application is looked over as it's about to go, where the page changes in between
 
 
-# how long back something the page sent and that has no answer yet holds a press of the desk's own, in seconds
-STILL_SENDING = 120
+# The person at work in the page as the desk is about to send it: how long they must have been still, how long the desk
+# waits for that, and how long for the site's answer to what their own press there may have sent, in seconds
+HANDS_STILL = 5
+HANDS_WAIT = 120
+ANSWER_WAIT = 30
+# Why a send waits for them (OwnPress.held), as the desk says it
+HANDS_SAY = {
+    "theirs": "you pressed its Submit yourself",
+    "typing": "you were typing in the page",
+    "sending": "the site was still working on something you did in the page",
+}
 
 
 @dataclass
@@ -61,20 +70,35 @@ class OwnPress:
     boxes: tuple[Any, ...]
     may: Callable[[], bool]  # may it still go by itself (Submit for me on, Troubleshooting off, the job not skipped)?
     looks: Callable[[dict[str, Any]], Awaitable[int]]  # looks over the page this one leads to, whose button sends it
-    held: str = ""  # why it wasn't pressed: "changed" (the page: to be looked over again), or "off"
+    hands: Hands | None = None  # what the person does in that tab meanwhile
+    words: str = ""  # the button's own
+    held: str = ""  # why it wasn't pressed: "changed" (the page: to be looked over again), HANDS_SAY's, or "off"
 
     def looked_over(self, page: Any, data: dict[str, Any], button: str) -> None:
         self.page, self.button, self.boxes = page, button, boxes_as_shown(data)
+        self.words = next((" ".join(str(a.get("text") or "").split())[:60] for a in data.get("actions") or []
+                           if a.get("id") == button), "")
+
+    def in_their_hands(self) -> str:
+        """Why the page is the person's just now (HANDS_SAY's), "" when it isn't: they pressed the button that sends it
+        themselves, are typing there, or did something there that the site hasn't answered. Only their own keys and
+        presses count: no request the page makes by itself holds a send."""
+        if self.hands is None:
+            return ""
+        return ("theirs" if self.hands.pressed(self.button, self.words) else "typing" if self.hands.busy(HANDS_STILL)
+                else "sending" if self.hands.sending() else "")
+
+    def settled(self) -> bool:
+        """Has the person's own press there had its answer: nothing it sent is out, nor was it a moment ago?"""
+        return self.hands is None or not (self.hands.sending() or self.hands.busy(HANDS_STILL))
 
     def sure(self, data: dict[str, Any], words: str | None) -> str:
         if not self.may():
             self.held = "off"
             return "Not sent: sending by itself was turned off as it was about to go."
-        # (something the page sent and has no answer to may be the application, sent by the person's own press there:
-        # the page can look the same meanwhile. A draft being saved is waited for by the next look)
-        if sent_since(self.page, time.monotonic() - STILL_SENDING) == "waiting":
-            self.held = "changed"
-            return "Not sent: the page was still sending something as it was about to go."
+        if hands := self.in_their_hands():
+            self.held = hands
+            return f"Not sent: {HANDS_SAY[hands]} as it was about to go."
         # (`words`: the page's, None where they couldn't be read; one that agreed to more when it was looked over was
         # never about to go)
         if words is None or applying_agrees(words, data.get("fields") or []) \

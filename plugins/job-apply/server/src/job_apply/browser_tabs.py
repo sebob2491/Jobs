@@ -7,7 +7,7 @@ import asyncio
 import contextlib
 import re
 import time
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Iterable
 from urllib.parse import unquote, urlsplit
 
 from playwright.async_api import BrowserContext, Error as PlaywrightError, Frame, Page
@@ -275,6 +275,30 @@ def sent_since(tab: Any, at: float) -> str:
     nothing was sent, or all of it was turned down (a 4xx) or never left."""
     said = [answer for when, _, answer in _sent(tab) if when >= at] if tab is not None else []
     return "waiting" if "" in said else "took" if "took" in said else ""
+
+
+# how soon after a key or a press of the person's something the page sends is taken for what it did, in seconds
+_THEIR_ACTS = 10
+
+
+def still_sending(tab: Any, since: float, acts: Iterable[float]) -> bool:
+    """Is something the tab's page sent since `since` still without an answer that may be the application, sent by the
+    person themselves: a form that takes the whole tab on, or whatever went right after a key or press of theirs
+    (`acts`: when each was)? Never what a page sends of its own accord (a counter, a draft saved, a request it keeps
+    open), nor what went before."""
+    theirs = list(acts)
+    return any(not answer and when >= since and (_takes_the_tab_on(tab, request)
+                                                 or any(at - 1 <= when <= at + _THEIR_ACTS for at in theirs))
+               for when, request, answer in _sent(tab))
+
+
+def _takes_the_tab_on(tab: Any, request: Any) -> bool:
+    if not request.is_navigation_request():
+        return False
+    try:
+        return bool(request.frame == tab.main_frame)
+    except Exception:  # (a page's own form being sent has no frame yet)
+        return True
 
 
 def _same_site(url: str, page_url: str) -> bool:
