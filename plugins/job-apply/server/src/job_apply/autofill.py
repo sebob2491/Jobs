@@ -1977,9 +1977,23 @@ def _dod_employee(prof: Profile, job: dict, label: str = "") -> Any:
 _MILITARY_SAID = _background("military", unless=r"\b(spouse|family|parent|relative)\b")
 
 
+# The Section 4212 notice's own two endings (Linde's, Sysco's), as norm() writes them: whether the person serves or has
+# served in the U.S. armed forces, a voluntary self-identification beside the protected veterans'
+_FORCES_DISCLOSED = re.compile(
+    r"\bsection 4212\b.*\b(?:i am either currently serving or have served|are you currently serving or have you served) "
+    r"in the armed forces of the united states(?: of america)?"
+    r"(?: including (?:the )?reserves and (?:the )?national guard)?$")
+
+
 def _military(prof: Profile, job: dict, label: str = "") -> Any:
     """The background's military service ("no" answers any wording of it), never where the profile's history says
-    the person served in the U.S. military (history.us_military)."""
+    the person served in the U.S. military (history.us_military). The Section 4212 notice's question is the one about
+    the U.S. forces: declined where the veteran question is (eeo.veteran), else as the history says."""
+    asked = norm(label)
+    if _FORCES_DISCLOSED.search(asked) and not re.search(r"\b(spouse|family|parent|relative)\b", asked):
+        if is_decline(prof.get("eeo.veteran")):
+            return prof.get("eeo.veteran")
+        return {True: "Yes", False: "No"}.get(_served_us_military(prof))  # type: ignore[arg-type]
     return None if _served_us_military(prof) else _MILITARY_SAID(prof, job, label)  # type: ignore[call-arg]
 
 
@@ -2068,7 +2082,9 @@ def _us_service_asked(raw_label: str) -> tuple[str, bool] | None:
     if not said or any(not (_IF_YES_DETAILS.match(norm(s)) or _SAYS_NO_MORE.match(s.strip().lstrip("([").strip()))
                        for s in said[1:]):
         return None
-    asked = norm(said[0])
+    # (TJX's opening asks it ever: "currently or" adds no one a No would be wrong for)
+    asked = re.sub(r"^(?:please )?indicate if you (?:currently or )?have ever served in ", "have you ever served in ",
+                   norm(said[0]))
     if _SERVICE_NOT_OURS.search(asked):
         return None
     civilian = r"\bcivilian\b|\b(?:excluding|other than|not including) (?:the )?military\b"
@@ -5523,7 +5539,8 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         # (one of its own choices, as it reads; only where no rule took the question)
         return Answer(outside, "work_history")
     if ans is None and kind in _CHOICE_KINDS and field.get("options") and _INSTRUCTION_ONLY.match(label) \
-            and _POINTS_AT_CHOICES.search(label):
+            and (_POINTS_AT_CHOICES.search(label) or not someone_else
+                 and not anothers_section(field.get("section")) and _only_protected_veteran(field)):
         ans = _topic_from_options(field["options"], prof, job)
     if (ans is None and kind == "text" and field.get("autocomplete") and not someone_else
             and _BARE_NUMBER.fullmatch(label)):
@@ -5999,6 +6016,9 @@ def _choose_from_options(field: dict, prof: Profile, job: dict, ans: Answer, kin
                                    major=degree_major(ans.rule, prof)))
         if chosen is None and is_how_heard(ans.rule, label):
             chosen = _own_website(ans.value, options, job)
+        if ans.rule == "us_service" and chosen is not None and _fact(prof, "background.military") is True \
+                and re.fullmatch(r"no (?:(?:prior|previous|u s) )?military service", norm(chosen)):
+            return None  # (one who served in another country's forces picks the kind of service themselves: TJX's list)
         if chosen is None and ans.rule == "start_date":
             chosen = _same_wait(ans.value, options)
         # a search prompt lists only its top level, and a full page of a paged list (Qorvo's
@@ -6055,6 +6075,18 @@ def _self_identification(label: str, field: dict) -> tuple[str, str, Getter, int
                 and (_SELF_ID.search(label) or any(is_decline(o) for o in options)):
             return rule
     return None
+
+
+def _only_protected_veteran(field: dict) -> bool:
+    """Is this a one-choice list of exactly the protected veteran self-identification's three: "I am not a protected
+    veteran", one other that names protected veterans, and one that only declines? Its label may then say no more than
+    "Please select" (EMD's, Rogers', the run of Dec 27)."""
+    said = [o for o in field.get("options") or [] if not is_empty_value(o)]
+    if field.get("kind") not in {"select", "listbox", "combobox", "radio_group"} or len(said) != 3:
+        return False
+    named = [o for o in said if re.search(r"\bprotected veterans?\b", norm(o)) and not is_decline(o)]
+    return len(named) == 2 and any(_only_declines(o) for o in said if o not in named) \
+        and sum(bool(re.fullmatch(r"(?:no )?i am not a protected veteran", norm(o))) for o in named) == 1
 
 
 def _topic_from_options(options: list[str], prof: Profile, job: dict) -> Answer | None:

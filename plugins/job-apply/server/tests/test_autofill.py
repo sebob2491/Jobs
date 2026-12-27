@@ -8513,3 +8513,114 @@ def test_the_us_persons_question_with_its_definition_in_brackets_is_answered():
 def test_a_us_persons_wording_that_asks_more_stays_asked(label):
     for p in (_persons(True, True), _persons(False, True)):
         assert _person_said(label, p) is None, label
+
+
+# ---- service in the U.S. armed forces, in two employers' words (questions91, point 3)
+
+_4212_LINDE = (
+    "In addition to our obligations under Section 4212, our company values all forms of military service. If you do "
+    "not meet the criteria of one or more of the Section 4212 veteran categories described above, but would otherwise "
+    "like to disclose your status as a member of the U.S. Armed Forces, you may do so below. Providing this "
+    "information is completely voluntary. I am either currently serving, or have served, in the Armed Forces of the "
+    "United States of America (including the Reserves and the National Guard):")
+_4212_SYSCO = (
+    "In addition to our affirmative action obligations under Section 4212, our company values all forms of military "
+    "service. If you are not a protected veteran but would like to disclose your status as a member of the Armed "
+    "Forces, you may do so below. Are you currently serving, or have you served in the Armed Forces of the United "
+    "States of America (including Reserves and National Guard)?*")
+_TJX_SERVED = "Please indicate if you currently or have ever served in the United States Armed Services:*"
+_TJX_LIST = ["Select One", "Active Military", "No Military Service", "Other Military", "Retired Military",
+             "Prefer Not To Disclose"]
+_NOT_PV = "I am not a protected veteran"
+
+
+def _served(label, options, veteran="Decline to self-identify", history=False, background=None):
+    p = Profile({"eeo": {"veteran": veteran}, "history": {"us_military": history},
+                 "background": {} if background is None else {"military": background}})
+    return _answer(label, p, "listbox", {"company": "TJX"}, options=options)
+
+
+def test_the_section_4212_disclosure_declines_as_the_profiles_veteran_answer_does():
+    linde, sysco = ["I do not want to answer", "Yes", "No"], ["Select One", "Yes", "No", "Wish Not To Disclose"]
+    for label, options, declined in ((_4212_LINDE, linde, "I do not want to answer"),
+                                     (_4212_SYSCO, sysco, "Wish Not To Disclose")):
+        assert _served(label, options) == declined
+        assert _served(label, options, _NOT_PV) == "No"
+        assert _served(label, options, _NOT_PV, True) == "Yes"
+        assert _served(label, options, _NOT_PV, None) is None
+        # (another country's forces aren't these)
+        assert _served(label, options, _NOT_PV, False, True) == "No"
+
+
+def test_a_declined_veteran_question_declines_the_disclosure_rather_than_say_no():
+    # (the background's "no military" answered No before: the decline says less)
+    assert _served(_4212_LINDE, ["I do not want to answer", "Yes", "No"], background=False) \
+        == "I do not want to answer"
+
+
+def test_tjxs_served_list_takes_no_military_service():
+    assert _served(_TJX_SERVED, _TJX_LIST) == "No Military Service"
+    # (which kind of service is theirs; a history that doesn't say; another country's forces)
+    assert _served(_TJX_SERVED, _TJX_LIST, history=True) is None
+    assert _served(_TJX_SERVED, _TJX_LIST, history=None) is None
+    assert _served(_TJX_SERVED, _TJX_LIST, background=True) is None
+
+
+@pytest.mark.parametrize("label", [
+    _4212_LINDE.replace("I am either currently serving", "My spouse is either currently serving"),
+    _4212_LINDE.replace("Armed Forces of the United States of America", "Armed Forces of the United Kingdom"),
+    _4212_LINDE + " If yes, list your branch",
+    _4212_LINDE.replace("or have served,", "or was discharged after I served,"),
+    "Please indicate if you currently serve in the United States Armed Services",
+    "Please indicate if your spouse has ever served in the United States Armed Services",
+    "Please indicate if you have ever served in the armed forces of another country",
+    "Please indicate your branch of service in the United States Armed Services",
+    "Please indicate if you currently or have ever served in the United States Armed Services and were discharged",
+])
+def test_a_service_question_about_anything_else_stays_asked(label):
+    for history in (False, True):
+        assert _served(label, _TJX_LIST, _NOT_PV, history) is None
+    assert _served(label, ["I do not want to answer", "Yes", "No"]) is None
+
+
+# ---- a protected veteran's list under a bare "Please select" (questions91, point 2)
+
+_VET_EMD = ["Please Select", "I am not a protected veteran",
+            "I identify as one or more of the classifications of protected veteran's listed above",
+            "I do not wish to disclose"]
+_VET_ROGERS = ["No Selection", "I IDENTIFY AS ONE OR MORE OF THE CLASSIFICATIONS OF PROTECTED VETERAN LISTED ABOVE",
+               "I AM NOT A PROTECTED VETERAN", "I PREFER NOT TO ANSWER"]
+
+
+def _vet(label, options, veteran="Decline to self-identify", kind="select", **field):
+    return _answer(label, Profile({"eeo": {"veteran": veteran}}), kind, {"company": "Rogers"}, options=options, **field)
+
+
+def test_a_protected_veteran_list_under_a_bare_please_select_is_the_profiles():
+    assert _vet("Please select*", _VET_EMD, section="usaEEO") == "I do not wish to disclose"
+    assert _vet("Please select one of the options", _VET_ROGERS, kind="combobox") == "I PREFER NOT TO ANSWER"
+    assert _vet("Please select*", _VET_EMD, "I am not a protected veteran") == "I am not a protected veteran"
+    assert _vet("Please select*", _VET_EMD, None) is None
+
+
+@pytest.mark.parametrize("label, options, section", [
+    ("Please select", ["Yes, I need an accommodation due to a disability",
+                       "No, I do not need an accommodation for a disability"], None),
+    ("Please select", ["I am a veteran", "I am not a veteran", "I prefer not to answer"], None),
+    ("Please select", ["Yes, I have a disability", "No, I do not have a disability", "I do not want to answer"], None),
+    ("Please select", ["I am not a protected veteran", "I identify as a protected veteran", "Other"], None),
+    ("Please select", ["Yes, I am a protected veteran", "No, I am not a protected veteran"], None),
+    ("Please select", _VET_ROGERS + ["I am a veteran but not a protected veteran"], None),
+    ("", _VET_ROGERS, None),
+    ("Please select your status with the company", _VET_ROGERS, None),
+    ("Please select", _VET_ROGERS, "Spouse"),
+    ("Please select", _VET_ROGERS, "Emergency Contact"),
+    ("Please select", _VET_ROGERS, "spouseInformation"),
+])
+def test_a_bare_please_select_over_anything_else_stays_asked(label, options, section):
+    assert _vet(label, options, section=section) is None
+    assert _vet(label, options, "I am not a protected veteran", section=section) is None
+
+
+def test_boxes_to_tick_under_a_bare_please_select_stay_asked():
+    assert _vet("Please select*", _VET_EMD, kind="checkbox_group") is None
