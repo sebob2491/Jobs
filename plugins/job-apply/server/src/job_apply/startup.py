@@ -2,7 +2,8 @@
 
 Windows only, and only the installed copy (JobDeskSetup.exe's): a value named "Job Desk" in the person's own Run key,
 holding the shortcut's command with --no-browser. Windows lists it under Startup apps, where the person can turn it off
-too; the uninstaller takes it away. Only the person's switch on the desk writes it: an update leaves it as it is."""
+too; the uninstaller takes it away. Only the person's switch on the desk adds it; an update that changes the command has
+the desk's next start put it right (mend)."""
 
 from __future__ import annotations
 
@@ -54,6 +55,18 @@ def is_on() -> bool:
     with contextlib.suppress(OSError, TypeError, IndexError), reg.OpenKey(reg.HKEY_CURRENT_USER, APPROVED_KEY) as key:
         return not reg.QueryValueEx(key, NAME)[0][0] & 1
     return True
+
+
+def mend() -> None:
+    """At the desk's start: a value the person's switch wrote before an update, whose command isn't today's any more
+    (another Python, another folder), is written again. Never added where there is none."""
+    if not can():
+        return
+    reg = _winreg()
+    with contextlib.suppress(OSError), reg.OpenKey(reg.HKEY_CURRENT_USER, RUN_KEY, 0,
+                                                   reg.KEY_QUERY_VALUE | reg.KEY_SET_VALUE) as key:
+        if reg.QueryValueEx(key, NAME)[0] != command():
+            reg.SetValueEx(key, NAME, 0, reg.REG_SZ, command())
 
 
 def set_on(on: bool) -> None:

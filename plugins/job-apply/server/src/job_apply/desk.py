@@ -138,12 +138,15 @@ def _lets_more_go(name: str, value: Any) -> bool:
 
 
 # said on the page while desk.json is there and can't be read
-_IF_IT_STAYS = ("If this stays, close other programs that may be using its folder (a backup or an antivirus, say). If "
-                "it still stays, the file is damaged: press Open the folder in Settings, under Updates and about, move "
-                "the file called \u201cdesk\u201d out of there, start the desk again and set your switches again.")
+_IF_IT_STAYS = "If this stays, close other programs that may be using its folder (a backup or an antivirus, say)."
 _SETTINGS_UNREAD = f"The desk can't read its settings just now, so nothing is sent by itself. {_IF_IT_STAYS}"
 _SETTINGS_UNSAVED = ("Your last change to the settings isn't saved yet, because the desk can't read them just now. It "
                      f"saves it once it can, and sends nothing by itself until then. {_IF_IT_STAYS}")
+
+
+# and once a damaged one was put aside (Desk._read_settings), until the person changes a setting
+_SETTINGS_DAMAGED = ("The desk's saved settings were damaged and couldn't be used, so Submit for me and autopilot are "
+                     "off. Look over your switches in Settings.")
 
 
 def _found_path() -> Path:
@@ -480,6 +483,7 @@ class Desk:
         # the settings set here that desk.json doesn't hold yet, as it couldn't be read; and whether it couldn't be
         self._unsaved: set[str] = set()
         self._settings_unread = False
+        self._settings_damaged = False  # it held no settings, and was put aside: the page says so
         self._settings_unloaded = False  # it couldn't be read as the desk started: read whole once it can be (_take_up)
         self.applier.settings_read = self.refresh_settings  # (asked before anything is sent by itself)
         self._autopilot_task: asyncio.Task | None = None
@@ -523,12 +527,27 @@ class Desk:
         except (OSError, ValueError, AttributeError):
             pass
         try:
-            there = _settings_there()
+            there = self._read_settings()
             if there is not None:
                 self._take_settings(there)
         except (OSError, ValueError, AttributeError):
             self._settings_unread = self._settings_unloaded = True
         self._settings_seen = self._settings_now()
+
+    def _read_settings(self) -> dict[str, Any] | None:
+        """_settings_there, with a damaged file (no settings in it: a power cut's, say) put aside as desk-damaged.json,
+        as it would stay so for good: None then, and nothing is sent by itself until the person turns it on again.
+        OSError where the file can't be read, or put aside, just now."""
+        try:
+            return _settings_there()
+        except ValueError:
+            _settings_path().replace(_settings_path().with_name("desk-damaged.json"))
+            logging.getLogger(__name__).warning("the desk's settings were damaged, and put aside", exc_info=True)
+        self._settings_damaged = True
+        self.applier.auto_submit = False
+        if self.autopilot.on:
+            self.autopilot.change({"autopilot": False})
+        return None
 
     def _take_settings(self, saved: dict[str, Any]) -> None:
         """Every setting as desk.json (`saved`) has it: what it doesn't say is at its default."""
@@ -614,8 +633,10 @@ class Desk:
         mine = self._settings_now()
         self._unsaved |= set(pressed) & mine.keys()
         try:
-            there = _settings_there()
-        except (OSError, ValueError):
+            there = self._read_settings()
+            if there is None:  # (switches a damaged one turned off among them)
+                mine = self._settings_now()
+        except OSError:
             self._unsaved |= {k for k, v in mine.items() if v != self._settings_seen.get(k)}
             self._settings_unread = True
             return
@@ -664,8 +685,8 @@ class Desk:
         (_save_settings). All of it, where it couldn't be read as the desk started (_take_up). False when the file is
         there and can't be read: nothing is picked or sent by itself then."""
         try:
-            there = _settings_there()
-        except (OSError, ValueError):
+            there = self._read_settings()
+        except OSError:
             self._settings_unread = True
             return False
         self._settings_unread = False
@@ -674,7 +695,7 @@ class Desk:
                 self._take_up(there)
             self._settings_unloaded = False
         if there is None:
-            if self._unsaved:
+            if self._unsaved or self._settings_damaged:
                 self._save_settings_quietly()
             return True
         changed = {k: there[k] for k in ("auto_submit", "troubleshoot", *autopilot.SETTINGS, *FILTER_SETTINGS)
@@ -823,6 +844,7 @@ class Desk:
 
     async def start(self, port: int = DEFAULT_PORT, open_browser: bool = True) -> str:
         """Serve the desk in the running event loop (inside the MCP server)."""
+        startup.mend()
         if self._settings_unloaded:  # (a desk.json locked for a moment: whether autopilot's jobs go on is in it)
             self.refresh_settings()
         # the queue kept before a restart, back before the page is served: a call from it never meets (nor writes over)
@@ -1575,6 +1597,7 @@ class Desk:
             if name in body and (problem := autopilot.setting_problem(name, body[name])):
                 return self._bad(ValueError(problem))
         self.refresh_settings()  # (another desk's switches first: what this page sends goes over them)
+        self._settings_damaged = False  # (they are at their switches now: said until then)
         # (starting at sign-in is the computer's own setting, not desk.json's: startup.py)
         if "start_at_sign_in" in body:
             if not isinstance(body["start_at_sign_in"], bool):
@@ -3527,7 +3550,8 @@ class Desk:
             "data_pack": self.datapack.state(),
             "answers_problem": config.answers_problem(),
             "settings_problem": _SETTINGS_UNSAVED if self._unsaved and self._settings_unread else
-                                _SETTINGS_UNREAD if self._settings_unread else None,
+                                _SETTINGS_UNREAD if self._settings_unread else
+                                _SETTINGS_DAMAGED if self._settings_damaged else None,
             "search": self.search,
             "indeed": {"waiting": self.indeed.waiting(), "listed": len(self.indeed.items), "at": self.indeed.at,
                        "why": self.indeed_why},

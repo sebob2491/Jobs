@@ -2123,7 +2123,7 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
     if policy == "user_clicks_submit":
         _mark_ready(job, f"filled on {ATS_NAMES.get(ats, ats)}")
         return {
-            "submitted": False,
+            "submitted": False, "theirs_to_press": ATS_NAMES.get(ats, ats),
             "reason": f"{ATS_NAMES.get(ats, ats)} prohibits automated submission. Ask the user to review the "
                       "browser window and click Submit themselves, then call update_job(status='applied').",
         }

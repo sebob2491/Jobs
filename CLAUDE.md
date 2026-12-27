@@ -387,13 +387,20 @@ this file says otherwise, it wins.
   gone before it was opened counts for nothing. The switches that decide a send, and the filters it picks by, are read
   from `desk.json` again before each look, each pick and each send (another open desk may have changed them; a file
   that can't be read picks and sends nothing, and one that couldn't be read as the desk started is taken up whole once
-  it can be: `Desk._take_up`). A step's button it pressed on a form may be the one that sends, whatever it reads, and
+  it can be: `Desk._take_up`; a damaged one is put aside, with autopilot and "Submit for me" off until the person turns
+  them on: `Desk._read_settings`). A job the person turned down or applied to since, wherever they said it (Claude's
+  `update_job`, Not interested on another open desk), is asked of the tracker at its turn, at each page and at the press
+  itself, and never sent by the desk, the person's own with "Submit for me" too (`Applier._says_no`).
+  A step's button it pressed on a form may be the one that sends, whatever it reads, and
   so may the agree button of a notice that press opened: until a further step of the application shows
   (`Applier._step_shown`: never with a notice open over the page, nor at the same address with the same boxes),
   nothing but the person fills that job again, after a restart, a closed browser or a site's error (`Run.maybe_sent`,
   `may_have_sent`), nor is that button pressed a second time in the same pass where the site took what the first press
   sent (`Applier._still_at_it`; while the site hasn't answered, for the person's own job too). The limits are asked at
-  the press itself, as the person has them then. Turning it off takes what it queued and hasn't begun out of the
+  the press itself, as the person has them then. Left alone, it doesn't pile up: with two days' worth of its jobs
+  waiting for the person it picks no more (`autopilot.PILE_DAYS`), and a restart fills at most 5 begun ones again by
+  itself (`pipeline.FILL_AGAIN_MOST`; the others keep a card).
+  Turning it off takes what it queued and hasn't begun out of the
   queue. It keeps every other rule here as any pass does, never tries another way past a bot check or a refusal (it
   slows down, rests that employer for a day, and says so), and stops sending after 3 sends in a day with no
   confirmation. Claude never turns it on: the switch is the person's, on the desk's page.

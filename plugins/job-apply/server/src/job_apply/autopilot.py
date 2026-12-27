@@ -42,6 +42,9 @@ CLOCK_AHEAD = 24 * 60 * 60  # a time kept further ahead than this was made by a 
 # a search no employer's site answered (no network): tried again this often, this many times a day, before the pass
 # picks from what was there
 SEARCH_AGAIN, SEARCH_TRIES = 15 * 60, 4
+# it takes nothing more while this many days' worth of what it took waits for the person: left alone for two weeks it
+# would otherwise fill the desk's browser with tabs nobody looks at
+PILE_DAYS = 2
 SEARCHES_MOST = 3  # searches of one pass, when the titles or places change while it looks
 _AT = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 RECORD_FILE = "autopilot.json"
@@ -196,7 +199,16 @@ class Autopilot:
             return "titles", "There is no job title to look for. Add one under What and where."
         if not any(str(p).strip() for p in places):
             return "places", "There is no place to search. Add one under What and where."
+        if (waiting := len(self._waiting())) >= self.daily_cap * PILE_DAYS:
+            return "piled", f"{waiting} wait for you, so it picks no more until you have gone through some of them."
         return "", ""
+
+    def _waiting(self) -> list[Any]:
+        """The jobs it took that wait for the person now, whenever they were taken (not one the desk tries again itself,
+        nor one Claude is writing a resume for)."""
+        return [r for r in self.desk.applier.runs.values() if r.by == "autopilot"
+                and r.status in ("needs_you", "ready", "failed")
+                and not (r.again_at or r.retry_at or r.retry_on_start or r.need == "tailor")]
 
     def _practice(self, prof: config.Profile | None) -> str:
         if (config.never_submit() or prof is not None and (
@@ -482,8 +494,12 @@ class Autopilot:
         listed, alike = _listed_names(fresh=True), tracker.with_maybe_same()
         week = tracker.week_counts(self.now())
         await asyncio.sleep(BREATH)
+        # (those still to be filled may wait for the person too, once they are)
+        under_way = sum(r.by == "autopilot" and r.status in ("queued", "running")
+                        for r in self.desk.applier.runs.values())
+        pile = self.daily_cap * PILE_DAYS - len(self._waiting()) - under_way
         rules = picks.Rules(
-            room=max(cap - len(taken_today), 0), per_employer=self.per_employer_week,
+            room=max(min(cap - len(taken_today), pile), 0), per_employer=self.per_employer_week,
             week=week, walled=walled,
             # (and one whose site refused this search: its openings are kept from before, and it is left alone too)
             resting=self.resting() | {week_key(name, listed) for name in self.desk.refused_search},
@@ -521,7 +537,8 @@ class Autopilot:
             await asyncio.sleep(BREATH)  # (the page and the queue go on between them)
         count = len(chosen) - left
         said = (f"Autopilot picked {count} opening{'s' if count != 1 else ''}." if count > 0 else
-                f"Today's {cap} are taken already." if full else "Nothing new fits.")
+                f"Today's {cap} are taken already." if full else
+                "It picked no more: enough are being filled or wait for you." if pile <= 0 else "Nothing new fits.")
         record.update(ended=self.now(), how=how, said=said)
         self._write(record)
 
@@ -583,9 +600,7 @@ class Autopilot:
         return {"taken": len(self._taken_today(self._taken())), "sent": sent,
                 "filling": sum(r.status == "running" for r in mine),
                 "queued": sum(r.status == "queued" for r in mine),
-                # (not one the desk tries again itself, nor one Claude is writing a resume for)
-                "waiting": sum(r.status in ("needs_you", "ready", "failed") and not (
-                    r.again_at or r.retry_at or r.retry_on_start or r.need == "tailor") for r in mine)}
+                "waiting": len(self._waiting())}
 
     def skipped(self) -> list[dict[str, Any]]:
         """The last pass's openings left out, each with why in words."""

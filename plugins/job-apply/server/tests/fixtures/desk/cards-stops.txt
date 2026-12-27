@@ -460,7 +460,7 @@ Claude reads replies to your applications through its Gmail connector, and recor
 ## ap-h
 Autopilot
 Let the desk find, fill and send applications by itself, every day
-Each day the desk searches, fills up to 10 openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake. Turning it off takes its waiting applications out of the queue.
+Each day the desk searches, fills up to 10 openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake. Its first search begins within a few minutes of turning it on.
 When it searches each day
 The most applications in a day
 The most to one employer in a week

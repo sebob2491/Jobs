@@ -322,8 +322,8 @@ to 10 openings that fit, and leaves them for you. It works while the desk is ope
 It sends nothing until you have checked one it filled and pressed **Submit, and send the next ones for me**, which
 also turns on **Submit for me**. From then on it sends the ones it is sure of and the rest wait for you. It never takes
 a LinkedIn or Indeed opening or one you added, sends at most 2 applications to one employer in 7 days (yours count),
-and slows down or stops where a site pushes back. After a restart it goes on with the applications it had begun, and
-those then wait for your Submit. One that may have gone in already is never filled again by itself: its card asks you to
+and slows down or stops where a site pushes back. While two days' worth of its applications wait for you, it picks no more. After a restart it goes on with the applications it had begun, and
+those then wait for your Submit (at most 5 at a time: the others wait on their cards). One that may have gone in already is never filled again by itself: its card asks you to
 check. On Windows, the installed desk can also **Start the Job Desk when I sign in**.
 
 #### Phone alerts
@@ -552,7 +552,7 @@ Updates and about, opens it). Set `JOB_APPLY_HOME` to put it somewhere else.
 | `tracker.db` | Application tracker (SQLite). `export_jobs_csv` writes a spreadsheet. |
 | `answers.yaml` | Answers you gave in the Job Desk, reused on later applications. The desk's **Your answers** page lists the ones given on a job's card under **Answers the desk remembers**, with **Change** and **Forget** (an ID shows as dots until **Show**). Edit or delete entries freely. |
 | `companies.yaml` | Optional: which of the plugin's employer lists to search (`lists:`) and employers of your own, in place of the default list. |
-| `recommendations.json`, `desk.json` | The Job Desk's last search, and its switches ("Submit for me", "Jobs at once") and when you last looked at it. Where `desk.json` is damaged, the desk says that it can't read its settings and sends nothing by itself: move the file away, start the desk again and set your switches again |
+| `recommendations.json`, `desk.json` | The Job Desk's last search, and its switches ("Submit for me", "Jobs at once") and when you last looked at it. Where `desk.json` is damaged, the desk puts it aside as `desk-damaged.json`, starts over with "Submit for me" and autopilot off, and says so |
 | `openings_found.json`, `whats_new.json` | When each opening was first found (for **New** and `whats_new`), and when `whats_new` was last called |
 | `desk-queue.json` | The Job Desk's queue, kept for a restart: each job's number and where it was, never your answers |
 | `runs.jsonl` | The Job Desk's history: a line each time it's done with a job for now (when, how long, how it ended and why), with your answers, codes and passwords kept out as far as the desk can tell. The newest 4000 lines or so are kept. |

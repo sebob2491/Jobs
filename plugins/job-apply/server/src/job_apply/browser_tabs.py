@@ -235,16 +235,28 @@ def _sent(tab: Any) -> list[list[Any]]:
 
 def _note_sent(tab: Page, request: Any) -> None:
     """Something sent to the page's own site or a job system (a form, or a call from inside the page that isn't a plain
-    read), kept for sent_since. Never another site's (what counts visits goes there at every press), nor a beacon."""
+    read), kept for sent_since. Another site's only where it takes a form or an email address (an employer's own
+    server elsewhere), never what counts visits there at every press; nor a beacon."""
     if request.method not in ("POST", "PUT", "PATCH") or request.resource_type in ("ping", "beacon"):
         return
     places = [tab.url]
     with contextlib.suppress(Exception):  # (a page's own form being sent has no frame yet)
         places.append(request.frame.url)
-    if shared_system(request.url) or any(_same_site(request.url, place) for place in places):
+    if shared_system(request.url) or any(_same_site(request.url, place) for place in places) or _takes_a_form(request):
         kept = _sent(tab)
         kept.append([time.monotonic(), request, ""])
         del kept[:-_SENT_KEPT]
+
+
+def _takes_a_form(request: Any) -> bool:
+    """Does this request carry a form with its files, or an email address, as an application does? (Its body isn't
+    always the browser's to read: then its kind says it.)"""
+    with contextlib.suppress(Exception):
+        if "multipart/form-data" in str((request.headers or {}).get("content-type") or "").lower():
+            return True
+        body = request.post_data_buffer or b""
+        return b"@" in body or b"%40" in body
+    return False
 
 
 def _note_failed(tab: Page, request: Any) -> None:

@@ -3266,14 +3266,17 @@ function autopilotLine() {
       acts: `<a class="btn sm" href="#settings/applying">See how it works</a> <button class="link" data-act="dismiss" data-tip="autopilot">Not now</button>`};
   }
   const stopped = String(ap.sending || "").startsWith("stopped: ") ? "It has stopped sending: " + ap.sending.slice(9) : "";
-  const note = [ap.cap_why, stopped].filter(Boolean).join(" ");
+  // (why nothing goes by itself, as only Settings said it)
+  const held = ap.sending === "first one to check" ? "It sends none by itself until you have checked a first one it filled."
+    : ap.sending === "Submit for me is off" ? "Submit for me is off, so every one waits for your Submit." : "";
+  const note = [ap.cap_why, held || stopped].filter(Boolean).join(" ");
   if (ap.why_not) return {said: `Autopilot is on, but not running. ${ap.why_not}`, note, acts: AP_DO[ap.why_code] || ""};
   const t = ap.today || {sent: 0, filling: 0, queued: 0, waiting: 0};
   const next = ap.running ? "It is looking for openings now." : ap.waits || (ap.next ? `Next: ${whenSaid(ap.next)}.` : "");
   const yours = t.waiting ? `${t.waiting} ${t.waiting === 1 ? "waits" : "wait"} for you.` : "";
   const queued = t.queued ? `, ${t.queued} in the queue` : "";
   return {said: ["Autopilot is on.", next, `Today: ${t.sent} sent, ${t.filling} being filled${queued}.`, yours].filter(Boolean).join(" "),
-    note, acts: `<button class="btn sm" data-act="pause">Pause</button>${ap.running ? "" : ` <button class="btn sm" data-act="ap-run">Run now</button>`}`};
+    note, acts: `<button class="btn sm" data-act="pause" title="Pauses the whole queue, the ones you picked too">Pause</button>${ap.running ? "" : ` <button class="btn sm" data-act="ap-run">Run now</button>`}`};
 }
 function apSendingSaid() {
   const s = state.settings || {}, ap = state.autopilot || {};
@@ -3318,7 +3321,7 @@ function renderAutopilot() {
   for (const [id, key] of [["ap-at", "autopilot_at"], ["ap-cap", "daily_cap"], ["ap-week", "per_employer_week"]]) {
     if (free($(id))) $(id).value = s[key] ?? "";
   }
-  set($("ap-on-said"), `Each day the desk searches, fills up to ${s.daily_cap ?? 10} openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake. Turning it off takes its waiting applications out of the queue.`);
+  set($("ap-on-said"), `Each day the desk searches, fills up to ${s.daily_cap ?? 10} openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake. ${s.autopilot ? "Turning it off takes its waiting applications out of the queue." : "Its first search begins within a few minutes of turning it on."}`);
   set($("ap-sending"), apSendingSaid());
   $("ap-uncheck").hidden = !s.autopilot_checked;
   const start = state.startup || {};
@@ -6854,7 +6857,8 @@ document.addEventListener("click", (e) => {
   if (a === "set-doc") $(`set-${t.dataset.docKind}-pick`).click();  // (the file picked: documentPicked)
   if (a === "doc-remove") documentRemove(t);
   if (a === "set-letter-remove") saveRow(t, () => api("/api/profile/document", {kind: "cover_letter", remove: true}));
-  if (a === "quit" && confirm("Quit the Job Desk? Jobs it is working on stop where they are. The queue is kept for next time.")) {
+  if (a === "quit" && confirm("Quit the Job Desk? Jobs it is working on stop where they are. The queue is kept for next time."
+    + ((state.settings || {}).autopilot ? " Autopilot does nothing until you open the desk again." : ""))) {
     act(async () => { await api("/api/quit", {}); stopPage(); });
   }
   if (a === "clear-queue") {
@@ -7243,8 +7247,11 @@ document.addEventListener("change", (e) => {
   if (t.id === "ap-on") {
     const on = t.checked, start = (state || {}).startup || {};
     saveRow(t, async () => {
-      const out = (await api("/api/settings", {autopilot: on})).autopilot_dropped;
-      if (out) toast(`Autopilot is off. ${out === 1 ? "1 waiting application" : out + " waiting applications"} left the queue. Find ${out === 1 ? "it" : "them"} in Openings.`);
+      const now = await api("/api/settings", {autopilot: on}), out = now.autopilot_dropped;
+      dismiss("autopilot");  // (they know it: Home offers it no more once it's off)
+      const left = out ? `${out === 1 ? "1 waiting application" : out + " waiting applications"} left the queue. Find ${out === 1 ? "it" : "them"} in Openings.` : "";
+      const still = now.auto_submit ? "Submit for me is still on for the ones you pick." : "";
+      if (!on && (left || still)) toast(["Autopilot is off.", left, still].filter(Boolean).join(" "));
     }, () => { t.checked = !on; });
     // (offered, never set: starting at sign-in is the person's own switch)
     if (on && start.can && !start.on) toast("To keep autopilot going after a restart, turn on Start the Job Desk when I sign in.");

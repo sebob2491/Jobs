@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import re
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -1576,7 +1577,7 @@ def test_the_safety_window_lists_what_it_may_do(auto, on, value):
 # ================================================================================ Part 7: starting with the computer
 class FakeWinreg:
     """winreg's calls startup.py makes, over a dict: {key path: {value name: data}}."""
-    HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ = "HKCU", 2, 1
+    HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ = "HKCU", 1, 2, 1
 
     def __init__(self):
         self.keys: dict[str, dict] = {startup.RUN_KEY: {}}
@@ -1654,6 +1655,19 @@ def test_turned_off_under_startup_apps_it_reads_as_off_until_switched_on_again(w
     windows.keys[startup.APPROVED_KEY] = {"Job Desk": b"\x03\x00\x00\x00"}
     startup.set_on(True)
     assert startup.is_on() and windows.keys[startup.APPROVED_KEY] == {}
+
+
+def test_an_update_that_changes_the_command_is_put_right_at_the_desks_start(windows, monkeypatch):
+    startup.mend()
+    assert windows.keys[startup.RUN_KEY] == {}  # (never added: the switch is the person's)
+    startup.set_on(True)
+    windows.keys[startup.APPROVED_KEY] = {"Job Desk": b"\x03\x00\x00\x00"}
+    monkeypatch.setattr(startup, "PYTHON", "9.99")
+    startup.mend()
+    assert windows.keys[startup.RUN_KEY]["Job Desk"] == startup.command() and "9.99" in startup.command()
+    assert not startup.is_on()  # (turned off under Startup apps: it stays off)
+    del windows.keys[startup.RUN_KEY]
+    startup.mend()
 
 
 def test_the_uninstaller_takes_the_value_away_and_setup_never_adds_it():
@@ -1872,6 +1886,28 @@ def test_a_desk_json_that_cant_be_read_sends_nothing(srv, job_apply_home):
     assert a.applier.taken_sends() is True
     (job_apply_home / "desk.json").write_text("{torn", encoding="utf-8")
     assert a.applier.taken_sends() is False
+
+
+@pytest.mark.parametrize("holds", [b"{torn", b"", b"\x00\x00\x00\x00", b"[1]", b"\xff\xfe{"])
+@pytest.mark.parametrize("when", ["at the start", "as it runs"])
+def test_a_damaged_settings_file_is_put_aside_and_the_desk_goes_on(srv, job_apply_home, holds, when):
+    """A power cut's file: it stays so for good, so the desk would have picked and sent nothing until the person moved
+    the file away. Both sending switches are off, the page says why, and what is set next is kept."""
+    if when == "as it runs":
+        desk, _ = two_desks(srv, job_apply_home)
+        desk.autopilot.change({"autopilot": True})
+        desk.applier.auto_submit = True
+        desk._save_settings()
+    (job_apply_home / "desk.json").write_bytes(holds)
+    if when == "at the start":
+        desk = Desk(srv)
+    assert desk.applier.taken_sends() is False and not desk.applier.auto_submit and not desk.autopilot.on
+    assert (job_apply_home / "desk-damaged.json").read_bytes() == holds
+    assert "were damaged" in desk.state()["settings_problem"]
+    assert post(desk, "/api/settings", {"autopilot": True, "min_pay": 70000})[0] == 200
+    assert desk.state()["settings_problem"] is None
+    now = saved_settings(job_apply_home)
+    assert (now["autopilot"], now["auto_submit"], now["min_pay"]) == (True, False, 70000)
 
 
 @pytest.mark.parametrize("restart_hold", [False, True])
@@ -3159,6 +3195,23 @@ def test_what_a_press_sent_the_site(url, frame, method, kind, answer, says):
     assert browser_tabs.sent_since(tab, time.monotonic() + 1) == "" and browser_tabs.sent_since(None, at) == ""
 
 
+@pytest.mark.parametrize("kind, body, counts", [
+    ("multipart/form-data; boundary=x", None, True), ("application/json", b'{"email":"jordan@example.com"}', True),
+    ("application/x-www-form-urlencoded", b"mail=jordan%40example.com", True),
+    ("application/json", b'{"event":"click","page":"/apply/1"}', False), ("", None, False)])
+def test_a_form_sent_to_another_sites_server_counts_and_a_counter_doesnt(kind, body, counts):
+    from types import SimpleNamespace
+
+    from job_apply import browser_tabs
+
+    tab = SimpleNamespace(url=f"{STEP}/apply/1", main_frame=None)
+    at = time.monotonic()
+    browser_tabs._note_sent(tab, SimpleNamespace(
+        url="https://api.smallvendor.example/v1/applications", method="POST", resource_type="fetch",
+        frame=SimpleNamespace(url=tab.url), headers={"content-type": kind}, post_data_buffer=body))
+    assert browser_tabs.sent_since(tab, at) == ("waiting" if counts else "")
+
+
 NOTICES = {
     "privacy": ("Privacy Notice", "Please read our privacy notice. We process the personal data you give in this "
                 "application as our privacy notice describes. By selecting I Agree you agree to the privacy notice."),
@@ -3423,3 +3476,292 @@ def test_filters_set_on_another_desk_count_in_autopilots_pick(srv, job_apply_hom
         run(desk.autopilot.tick())  # (the day's pass goes on, by the filters as they are now)
     assert sorted(r.company for r in desk.applier.runs.values()) == [*first, "Beta Fab"]
     assert desk.state()["settings"]["companies"] == ["Beta"] and desk.autopilot.record()["ended"]
+
+
+def sending(srv, job_apply_home) -> Desk:
+    """A desk whose autopilot may send: a first one checked, and Submit for me on."""
+    desk = a_desk_on(srv, job_apply_home)
+    desk.autopilot.check(999)
+    desk.applier.auto_submit = True
+    desk._save_settings()
+    return desk
+
+
+TURNED_DOWN = {"skipped": lambda srv, one: srv.update_job(one, status="skipped"),  # (what Claude does on a Skip)
+               # (the other open desk's page, whose applier has no card for the job)
+               "not_interested": lambda srv, one: Desk(srv).not_interested(srv.tracker().get(one)["url"]),
+               # (and what isn't turned down, but is no longer the desk's to send)
+               "applied": lambda srv, one: srv.update_job(one, status="applied"),
+               "withdrawn": lambda srv, one: srv.update_job(one, status="withdrawn")}
+
+
+@needs_browser
+@pytest.mark.parametrize("who", ["autopilot", "person"])
+@pytest.mark.parametrize("when", ["queued", "opened", "looked over", "at the press"])
+@pytest.mark.parametrize("how", TURNED_DOWN)
+def test_a_job_turned_down_where_this_desk_didnt_hear_it_is_never_sent(srv, job_apply_home, monkeypatch, how, when,
+                                                                       who):
+    """Skipped by Claude, or marked Not interested on another open desk: only the tracker says so. Nothing goes, at
+    whatever moment, for the person's own job with Submit for me too; and their Undo brings it back."""
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+    at = {"opened": (a, "_open"), "looked over": (a, "_last_looked_over"), "at the press": (srv.browser, "screenshot")}
+
+    def begin() -> Run:
+        r = a.enqueue(one, submit=True, by=who)
+        if when == "queued":
+            TURNED_DOWN[how](srv, one)
+        return r
+
+    if when in at:
+        real = getattr(*at[when])
+
+        async def then(*args, **said):
+            out = await real(*args, **said)
+            if srv.tracker().get(one)["status"] in ("saved", "in_progress", "ready_to_submit"):
+                TURNED_DOWN[how](srv, one)
+            return out
+
+        monkeypatch.setattr(*at[when], then)
+    posts: list[str] = []
+    r = one_pass(srv, a, {f"{STEP}/apply/1": _form("Acme Fab")}, posts, begin)
+    if how in ("applied", "withdrawn"):
+        assert (posts, r.status, r.marked) == ([], "submitted", True), state(r)
+        return
+    assert (posts, r.status) == ([], "skipped"), state(r)
+    assert srv.tracker().get(one)["status"] == "skipped" and srv.tracker().send_state(one) in ("", "taken")
+    assert ("Not interested" in r.reason) == (how == "not_interested")
+    run(a.unskip(one))
+    assert r.status == "queued" and not r.submit and list(a.tasks) == [("apply", one)]
+
+
+@needs_browser
+def test_a_job_skipped_and_put_back_by_claude_before_its_turn_still_goes(srv, job_apply_home):
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+
+    def begin() -> Run:
+        r = a.enqueue(one, submit=True, by="autopilot")
+        srv.update_job(one, status="skipped")
+        srv.update_job(one, status="saved")
+        return r
+
+    posts: list[str] = []
+    r = one_pass(srv, a, {f"{STEP}/apply/1": _form("Acme Fab")}, posts, begin)
+    assert (r.status, len(posts)) == ("submitted", 1), state(r)
+
+
+@needs_browser
+def test_a_job_turned_down_while_a_step_is_filled_goes_no_further(srv, job_apply_home):
+    """Two steps whose Continue goes on: skipped as the first is pressed, the second is never pressed."""
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+
+    class Posts(list):
+        def append(self, url):
+            super().append(url)
+            srv.update_job(one, status="skipped")
+
+    posts = Posts()
+    r = one_pass(srv, a, {f"{STEP}/apply/1": _form("Acme Fab", button="Continue"),
+                          ("POST", f"{STEP}/posted"): step_two(button="Submit Application")}, posts,
+                 lambda: a.enqueue(one, submit=True, by="autopilot"))
+    assert (list(posts), r.status) == ([f"{STEP}/posted"], "skipped"), state(r)
+
+
+@needs_browser
+def test_a_slow_last_step_sent_to_another_sites_server_goes_once(srv, job_apply_home, monkeypatch):
+    """The last step's Continue sends the form to a vendor's server that takes its time: pressed once, whoever looks."""
+    monkeypatch.setattr(pipeline, "STEP_SAVE_WAIT", 1)
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+    vendor = "https://api.smallvendor.example/v1/applications"
+    page = saving("const a=await send();").replace(
+        'fetch("/save",{', f'fetch("{vendor}",{{body:new FormData(f),')
+    assert vendor in page
+    posts: list[str] = []
+
+    async def slow(route):
+        if route.request.method == "POST":
+            posts.append(route.request.url)
+        await asyncio.sleep(6)
+        with contextlib.suppress(Exception):
+            await route.fulfill(status=200, body="{}", headers={"access-control-allow-origin": "*",
+                                                                 "access-control-allow-headers": "*"})
+
+    r = one_pass(srv, a, {f"{STEP}/apply/1": page}, [], lambda: a.enqueue(one, submit=True, by="autopilot"),
+                 after=lambda: srv.browser._ctx.route("https://api.smallvendor.example/**", slow))
+    assert len(posts) == 1 and r.need == "check_submit", state(r)
+
+
+@needs_browser
+def test_a_step_that_cant_be_kept_is_not_pressed(srv, job_apply_home, monkeypatch):
+    """The queue file held by another program (or a full disk) as a step that may send is about to be pressed."""
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+    real, may = config.write_text_atomic, a._may_send
+    stuck: list[bool] = []
+
+    def write(path, text, *args, **said):
+        if stuck and path == pipeline.queue_path():
+            raise PermissionError("held")
+        return real(path, text, *args, **said)
+
+    def _may(*args, **said):
+        stuck.append(True)
+        return may(*args, **said)
+
+    monkeypatch.setattr(config, "write_text_atomic", write)
+    monkeypatch.setattr(a, "_may_send", _may)
+    posts: list[str] = []
+    r = one_pass(srv, a, {f"{STEP}/apply/1": _form("Acme Fab", button="Continue")}, posts,
+                 lambda: a.enqueue(one, submit=True, by="autopilot"))
+    assert posts == [] and not r.maybe_sent, state(r)
+    assert (r.need, r.code) == ("stuck", "not_submitted") and "didn't press it" in r.reason
+
+
+@needs_browser
+def test_a_notice_that_opens_over_the_form_by_itself_sends_nothing(srv, job_apply_home, monkeypatch):
+    """Drawn once the form is being filled, with no step pressed before it: its I Agree keeps the consent alone, and
+    the application goes on to its next step."""
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+    page = noticed("privacy", "", opens="at once").replace('d.style.display="block";ag', (
+        'fn.addEventListener("input",()=>{d.style.display="block"},{once:true});ag')).replace(
+        'd.style.display="none"}', 'fetch("/consent",{method:"POST"});d.style.display="none"}').replace(
+        '<form id="f">', '<form id="f" method="post" action="/posted">')
+    assert "/consent" in page and "once:true" in page
+    posts: list[str] = []
+    r = one_pass(srv, a, {f"{STEP}/apply/1": page,
+                          ("POST", f"{STEP}/posted"): step_two("Which moon would you repaint?")}, posts,
+                 lambda: a.enqueue(one, submit=True, by="autopilot"))
+    assert posts == [f"{STEP}/consent", f"{STEP}/posted"] and r.need == "questions", (r.reason, r.log)
+
+
+@needs_browser
+def test_a_submit_the_site_never_answered_asks_whether_it_went_in(srv, job_apply_home, monkeypatch):
+    """Never "Press Try again": the press went. Its card outlasts a restart."""
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+    real = srv.browser.press_submit
+
+    async def press(*args, **said):
+        await real(*args, **said)
+        raise pipeline.PlaywrightTimeout("Timeout 30000ms exceeded.")
+
+    monkeypatch.setattr(srv.browser, "press_submit", press)
+    posts: list[str] = []
+    r = one_pass(srv, a, {f"{STEP}/apply/1": _form("Acme Fab")}, posts,
+                 lambda: a.enqueue(one, submit=True, by="autopilot"))
+    assert len(posts) == 1 and (r.status, r.need) == ("needs_you", "check_submit"), state(r)
+    assert "Try again" not in r.reason and srv.tracker().send_state(one) == "unconfirmed"
+    after = next_start(srv)
+    assert not after.tasks and after.runs[one].need == "check_submit"
+
+
+def test_a_job_list_that_cant_be_written_queues_nothing(auto, monkeypatch):
+    def take(*args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(auto.srv.tracker(), "take", take)
+    with contextlib.suppress(sqlite3.Error):
+        run(auto.autopilot.tick())
+    assert not auto.applier.runs and not auto.applier.tasks
+
+
+def test_an_indeed_form_met_at_the_press_is_said_to_the_person(srv, monkeypatch):
+    """Its Submit is theirs, in words for them: submit_application's are for Claude."""
+    one = job(srv.tracker(), 1)
+    a = Desk(srv).applier
+    r = a.runs[one] = Run(one, "Technician", "Example Fab", status="ready")
+
+    async def refused(**said):
+        return {"submitted": False, "theirs_to_press": "Indeed", "reason": "Ask the user, then call update_job(...)"}
+
+    async def nothing(*args, **said):
+        return {}
+
+    monkeypatch.setattr(srv, "submit_application", refused)
+    monkeypatch.setattr(srv, "inspect_form", nothing)
+    monkeypatch.setattr(srv.browser, "use_tab", lambda tab: True)
+    run(a._submit(r))
+    assert (r.need, r.code) == ("your_submit", "submit_not_allowed") and "update_job" not in r.reason, r.reason
+    assert "Indeed doesn't allow" in r.reason
+
+
+def test_a_restart_fills_only_a_few_of_autopilots_begun_jobs_again(srv, job_apply_home):
+    """Ten at their review page: five are filled again, the rest keep a card, at the next start too."""
+    before = keeping(srv)
+    ids = [job(srv.tracker(), n, f"Fab {n}") for n in range(10)]
+    for one in ids:
+        before.enqueue(one, by="autopilot")
+        begun(before, one, status="ready", need="")
+    for _ in range(2):
+        after = restarted(srv)
+        assert [j for _, j in after.tasks] == ids[:pipeline.FILL_AGAIN_MOST]
+        assert all(after.runs[j].reason == pipeline.RESTART_BEGUN for j in ids[pipeline.FILL_AGAIN_MOST:])
+
+
+# ----------------------------------------------------------------------------- left alone for days
+def left_waiting(desk, many: int) -> None:
+    """`many` jobs autopilot took on an earlier day, all waiting for the person."""
+    for n in range(100, 100 + many):
+        one = job(desk.srv.tracker(), n, f"Old {n}")
+        desk.applier.runs[one] = Run(one, "Technician", f"Old {n}", status="needs_you", need="questions",
+                                     by="autopilot")
+
+
+def test_autopilot_picks_no_more_while_two_days_worth_wait(auto):
+    auto.autopilot.daily_cap = 3
+    left_waiting(auto, 6)
+    run(auto.autopilot.tick())
+    said = auto.state()["autopilot"]
+    assert len(auto.applier.runs) == 6 and said["why_code"] == "piled" and "6 wait for you" in said["why_not"]
+    assert auto.autopilot.may_go_on()  # (what it took already goes on)
+    auto.applier.runs.popitem()
+    run(auto.autopilot.tick())
+    assert len(auto.applier.runs) == 6 and sum(r.status == "queued" for r in auto.applier.runs.values()) == 1
+
+
+def test_what_the_person_picked_never_counts_as_autopilots_pile(auto):
+    auto.autopilot.daily_cap = 1
+    left_waiting(auto, 5)
+    for r in auto.applier.runs.values():
+        r.by = "person"
+    run(auto.autopilot.tick())
+    assert auto.state()["autopilot"]["why_not"] == "" and len(auto.applier.runs) == 6
+
+
+@needs_browser
+def test_home_says_why_autopilot_sends_none_yet(auto):
+    ran(auto, datetime.fromtimestamp(NOON))
+    auto.applier.auto_submit = True
+
+    async def steps(page):
+        await page.wait_for_function("document.querySelector('#ap-note').textContent !== ''")
+        first = await page.inner_text("#ap-note")
+        await page.evaluate("state.autopilot.sending = 'Submit for me is off'; renderAutopilot()")
+        off = await page.inner_text("#ap-note")
+        await page.evaluate("state.autopilot.sending = 'yes'; renderAutopilot()")
+        return first, off, await page.inner_text("#ap-note")
+
+    first, off, sends = on_the_page(auto, 1280, "home", steps)
+    assert "checked a first one" in first and "waits for your Submit" in off and sends == ""
+
+
+@needs_browser
+def test_turning_autopilot_off_says_submit_for_me_is_still_on(auto):
+    auto.applier.auto_submit = True
+    auto._save_settings()
+
+    async def steps(page):
+        await page.wait_for_function("document.querySelector('#ap-on').checked")
+        await page.uncheck("#ap-on")
+        await page.wait_for_function("document.body.innerText.includes('Submit for me is still on')")
+        await page.wait_for_function("state.settings.autopilot === false")
+        off = await page.inner_text("#ap-on-said")
+        await page.evaluate("location.hash = '#home'")
+        await page.wait_for_function("document.querySelector('#ap-line').hidden")  # (offered to nobody who used it)
+        return off
+
+    assert "within a few minutes" in on_the_page(auto, 1280, "settings/applying", steps)

@@ -547,8 +547,9 @@ day**), off unless the user turns it on. Once a day the desk searches, fills up 
 never over 25) of the openings that fit, at most 2 to one employer in 7 days, and leaves them on Home. It sends by
 itself only after the user checked one it filled and pressed **Submit, and send the next ones for me** (which turns **Submit for me**
 on), and only an application the look before a send found nothing on. It never takes a LinkedIn or Indeed opening or
-one the user added, never gets past a bot check, and stops sending after 3 sends in a day with no confirmation. After a
-restart it goes on with the jobs it had begun, but one that may have gone in already (a step's button was pressed and no
+one the user added, never gets past a bot check, and stops sending after 3 sends in a day with no confirmation. While two days' worth of its
+jobs wait for the user, it picks no more. A job marked skipped, or applied to, with `update_job` is not sent. After a
+restart it goes on with the jobs it had begun (5 at most; the others wait on their cards), but one that may have gone in already (a step's button was pressed and no
 further step showed) is never filled again by itself: its card asks the user to check.
 
 To say how it stands, read what the page says: Home's line ("Autopilot is on. Next: tomorrow at 9:00 AM. Today: 4
