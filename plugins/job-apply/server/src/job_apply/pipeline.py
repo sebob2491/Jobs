@@ -5798,12 +5798,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if not run.maybe_sent:
             return False
         heads, page = [str(h) for h in data.get("headings") or []], _steady_url(data.get("url"))
-        first = bool(run.first_step) and _back_at(run.first_step, _step_asks(data))
+        # (a page before this one listed other jobs: not its own foot, which every step of a form may have)
+        listed = bool(run.listed[1]) and page != run.listed[0]
+        first = bool(run.first_step) and _back_at(run.first_step, _step_asks(data), listed)
         said, where = _says_it_is_in(text), ""
         if page != run.listed[0] and (other := next((h for h in heads if norm(_FOR_A_JOB.sub("", h)) in run.listed[1]),
                                                     "")) and not any(_its_title(h, run.title) for h in heads):
             where = f"another job's page (\u201c{_short(other)}\u201d)"
-        elif run.said_in and first:
+        elif first and (run.said_in or listed and len(run.first_step[2]) > 1):
             where = "this application's first step"
         elif run.said_in and not _ONLY_THANKS.match(run.said_in) and not said and self._its_posting(run, ps, data):
             where = "this job's posting"
@@ -11255,9 +11257,11 @@ def _step_asks(data: dict[str, Any]) -> tuple[Any, ...]:
             frozenset(norm(clean_label(str(f.get("label") or ""))) for f in _app_fields(data)))
 
 
-def _back_at(step: tuple[Any, ...], now: tuple[Any, ...]) -> bool:
-    """Is a page this step again: its headings and its questions, or at its address no others than its own?"""
-    return bool(now[2]) and now[1] == step[1] and (now[2] == step[2] or now[0] == step[0] and now[2] <= step[2])
+def _back_at(step: tuple[Any, ...], now: tuple[Any, ...], more: bool = False) -> bool:
+    """Is a page this step again: its headings and its questions, or at its address no others than its own; or
+    (`more`), drawn otherwise, all of the two or more it asked with others beside them?"""
+    return bool(now[2]) and now[1] == step[1] and (now[2] == step[2] or now[0] == step[0] and now[2] <= step[2]
+                                                  or more and len(step[2]) > 1 and step[2] <= now[2])
 
 
 def _new_required(before: dict[str, Any], after: dict[str, Any]) -> bool:
