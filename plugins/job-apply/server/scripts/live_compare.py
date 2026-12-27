@@ -79,6 +79,7 @@ STATE_MARK = "<!-- live-check state -->"  # the saved outcomes' JSON block comes
 # each apply check's employers at their review page had there ("forms": {check: {employer: "<boxes>:<sha>"}})
 STATE_VERSION = 3
 DETAIL_CHARS = 140
+CODES_ONLY = 1  # (as a detail's length: a stop's code alone, or that the search failed)
 BODY_LIMIT = 65536  # GitHub's issue body, in characters: an edit past it fails (the body held 55k on Oct 16, 2026)
 
 
@@ -491,6 +492,26 @@ def _title(check: str) -> str:
     return CHECKS[check].title if check in CHECKS else check
 
 
+_CODED = re.compile(r"\[[a-z_]+(?:@[a-z0-9_]+)?\]")  # a stop's code in its detail (pipeline_outcome)
+SEARCH_FAILED = "the search failed"  # (live_smoke's note of an employer with no posting for that)
+
+
+def _told(result: Result, chars: int) -> str:
+    """A result's detail in at most `chars`. A shortened one starts at its stop's code, not at the posting's title, and
+    a result that says it all (the review page, a search that works) has none: nightly_summary.py tells a site's refusal
+    from the desk's own step back by that code, and by the search having failed (run of Dec 27, 2026: every detail left
+    out of a body of 43,000 characters, and `--handled` dropped 21 employers whose sites had only turned the check
+    away)."""
+    if chars >= DETAIL_CHARS:
+        return _short(result.detail, chars)
+    if not chars or result.outcome in {"ready", "works"}:
+        return ""
+    code = _CODED.search(result.detail)
+    if chars == CODES_ONLY:
+        return code[0] if code else SEARCH_FAILED if SEARCH_FAILED in result.detail else ""
+    return _short(result.detail[code.start():] if code else result.detail, chars)
+
+
 # as far as an apply check's run goes (the person's own Submit, or Apply, is next)
 REACHED = frozenset({"ready", "needs_you your_submit"})
 _APPLY_CHECKS = frozenset({"pipeline", "hr", "finance", "accounts"})
@@ -557,8 +578,9 @@ def _body(state: dict[str, dict[str, str]], current: dict[str, dict[str, Result]
     if slow:
         lines += ["", f"**{SLOWER_SAID}:** " + "; ".join(_slow_said(s) for s in slow) + "."]
     if detail_chars < DETAIL_CHARS:
-        lines += ["", "(The details are " + ("shortened" if detail_chars else "left out")
-                  + " to keep this page within GitHub's size for an issue.)"]
+        lines += ["", "(The details are " + ("shortened" if detail_chars > CODES_ONLY else "left out")
+                  + " to keep this page within GitHub's size for an issue"
+                  + (", but for each stop's code" if detail_chars == CODES_ONLY else "") + ".)"]
     for check, outcomes in state.items():
         now = current.get(check) or {}
         lines += ["", f"### {_title(check)}", ""]
@@ -569,7 +591,7 @@ def _body(state: dict[str, dict[str, str]], current: dict[str, dict[str, Result]
         lines += ["| Employer | Result | Detail |", "|---|---|---|"]
         for name, outcome in outcomes.items():
             r = now.get(name)
-            detail = (_code(_short(r.detail, detail_chars)) if detail_chars else "") if r else "not checked in this run"
+            detail = _code(_told(r, detail_chars)) if r else "not checked in this run"
             lines.append(f"| {_cell(name)} | {_code(outcome)} | {detail} |")
     saved = json.dumps({"version": STATE_VERSION,
                         "outcomes": {check: _grouped(found) for check, found in state.items()},
@@ -594,10 +616,10 @@ def render_body(state: dict[str, dict[str, str]], current: dict[str, dict[str, R
                 slow: list[Slower] | None = None, limit: int = BODY_LIMIT) -> str:
     """The issue's body: the tables, the still-back line, the review pages whose form changed and the employers slower
     than usual (`reshaped`, `slow`), and the saved state (the outcomes, the dates and the review pages' forms:
-    forms_to_save), within GitHub's size (the details shortened, then left out, when the tables outgrow it;
-    BodyTooLong when even that doesn't fit)."""
+    forms_to_save), within GitHub's size (the details shortened, then cut to each stop's code, then left out, when the
+    tables outgrow it; BodyTooLong when even that doesn't fit)."""
     # (and then the forms left out: the next run's form alarm is lost, never the outcomes it compares with)
-    for detail_chars, kept in ((DETAIL_CHARS, forms), (DETAIL_CHARS // 2, forms), (0, forms), (0, None)):
+    for detail_chars, kept in (*((n, forms) for n in (DETAIL_CHARS, 100, 70, 45, CODES_ONLY, 0)), (0, None)):
         body = _body(state, current, checked_at=checked_at, run_url=run_url, partial=partial, reached=reached or {},
                      forms=kept or {}, reshaped=reshaped or [], slow=slow or [], detail_chars=detail_chars)
         if len(body) <= limit:
