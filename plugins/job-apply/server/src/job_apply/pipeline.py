@@ -8142,13 +8142,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
         await self._until(ACCOUNT_DRAW_WAIT, WAIT_STEP, drawn)
 
-    async def _said_terms(self, boxes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False) -> list[dict[str, Any]]:
         """A Create Account form's terms boxes, less a bare one ("I agree", "I consent") or one agreeing to "the
         documents above" (Air Liquide's) whose words just above it say what it agrees to and that's more than the
         site's terms: job alerts, a talent network, texts, marketing (the safety audit of Oct 12). Those are the
         person's (_terms_above); and so is any whose page has it agree to what the desk never agrees to, read as an
         application's own box is (review_check.box_agrees: a jury trial given up, or autodialed calls taken, in the
-        words above "I agree to the Terms and Conditions"), or whose page can't be read."""
+        words above "I agree to the Terms and Conditions"), or whose page can't be read. `in_window`: a box in a modal
+        window is read with that window's words alone (an email-first site's agreement step)."""
         if not boxes:
             return []
         kept = []
@@ -8159,6 +8160,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             now = there.get(str(box.get("id")))
             if not words or now is None:
                 continue
+            window = await self.srv.browser.window_words(box["id"]) if in_window else None
+            said = window if window is not None and len(window) < PAGE_WORDS else words
             if _BARE_AGREE.match(label) or _READ_ABOVE.search(label) or _READ_UNDERSTOOD.match(label):
                 # (gone, or not read: not ticked; agreed to, or read and understood, anything else: the person's)
                 above = await self.srv.browser.words_before(box["id"]) or ""
@@ -8167,15 +8170,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 # (from the last box above it, a bare "I agree" too; one of two boxes of the same words can't be told
                 # from the other in the page's, and is read in those just above it)
                 twins = sum(norm(f.get("label") or "") == norm(label) for f in others) > 1
-                near = f"{above}\n{label}" if twins else from_the_box_before(words, now, others)
+                near = f"{above}\n{label}" if twins else from_the_box_before(said, now, others)
                 own = max(near.rfind(label), 0)
                 last = max((m.end() for m in _BARE_AGREE_LINE.finditer(near, 0, own)), default=0)
                 if box_agrees(near[last:], [now] if twins else others, now, apart):
                     continue
             else:
-                if box_agrees(words, others, now, apart):
+                if box_agrees(said, others, now, apart):
                     continue
-                above = words_above(words, now, AGREED_WORDS, apart)
+                above = words_above(said, now, AGREED_WORDS, apart)
             kept.append({**box, "words_above": above})  # (what it agrees to, kept with the agreement: Run.agreed)
         return kept
 
