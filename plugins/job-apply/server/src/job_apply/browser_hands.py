@@ -62,7 +62,8 @@ class Hands:
     async def desk_done(self) -> None:
         """The desk has filled the page in, and does nothing more there but look: from here on its keys and presses are
         the person's. A press of the page's Submit was theirs before too, as the desk makes none while it fills."""
-        await self._each_frame()
+        with contextlib.suppress(Exception):  # (a tab gone meanwhile)
+            await self._each_frame()
         self.at.clear()
         for session in self._sessions:
             with contextlib.suppress(Exception):

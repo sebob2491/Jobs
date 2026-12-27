@@ -2052,7 +2052,8 @@ class Run:
 
     def at_a_step(self) -> bool:
         """Does it wait on a page whose button may be a mere step's (review_check's "may_send"), not its review page?"""
-        return self.status == "ready" and any(MAY_SEND_SAYS in line for line in self.look_at)
+        return (self.status == "ready" or self.status == "needs_you" and self.need == "captcha") and any(
+            MAY_SEND_SAYS in line for line in self.look_at)
 
     def did(self, what: str, target: Any, data: dict[str, Any] | None = None) -> None:
         """A record only (the review of Oct 18, T10): what the desk last did on the job's pages, for the stop's record
@@ -9275,14 +9276,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             data, text = await self._look()
         except Exception:
             return False
-        if not before.get("phenom"):  # (a step's button left to them, on any other site: _waits_first)
-            return bool(host_of(data.get("url") or "") == host_of(before.get("url") or "")
-                        and _step_place(data) != _step_place(before) and _app_labels(data) - _app_labels(before)
-                        and _goes_on_with_it(data, text))
-        same_form = _bare(data.get("url") or "") == _bare(before.get("url") or "")
-        return bool(same_form and _app_labels(data) - _app_labels(before) and not confirmations(text)
-                    and not CONFIRMATION_RE.search(text or "")
-                    and (any(a.get("sends") for a in data.get("actions") or []) or _further_step(data, text)))
+        if not _app_labels(data) - _app_labels(before) or confirmations(text) or CONFIRMATION_RE.search(text or ""):
+            return False
+        if _bare(data.get("url") or "") == _bare(before.get("url") or ""):
+            return any(a.get("sends") for a in data.get("actions") or []) or _further_step(data, text)
+        # (a step's button left to them on another site, whose next step has an address of its own: _waits_first)
+        return bool(not before.get("phenom") and _goes_on_with_it(data, text)
+                    and host_of(data.get("url") or "") == host_of(before.get("url") or ""))
 
     def _nothing_sent(self, job: dict[str, Any], record: str | None) -> None:
         """The page proves that the Submit just pressed only went on to a step (_went_to_a_step): its record goes back
