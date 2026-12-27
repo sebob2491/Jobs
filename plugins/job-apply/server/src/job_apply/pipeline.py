@@ -56,7 +56,7 @@ from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_labe
 from .browser_hands import Hands
 from .browser_tabs import doc_status, limited_at, sent_since
 from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATION_RE, SUBMIT_RE, SubmitBlocked,
-                      TabClosed, _accepts_cookies, _bounded, _Hung, _cookie_setting,
+                      TabClosed, _accepts_cookies, _bounded, _Hung, _cookie_setting, at_press,
                       confirmations, decided_on, declines_cookies, final_text, may_accept_cookies, questions_shown)
 from .never import (ANYWHERE, CALLS_OR_TEXTS, EMAILS, FUTURE_ROLES, GATE_OWN, GATE_PAGE, MAIL, NEVER,
                     PARAGRAPH_WORDS, PRECISE, _never_for_them)
@@ -64,9 +64,9 @@ from .pipeline_accounts import AccountsMixin, account_known, note_account
 from .pipeline_filling import FillingMixin
 from .pipeline_letters import LettersMixin
 from .pipeline_mail import MailAsk, MailMixin
-from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress, SendingMixin,
-                               _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit, lines_said, looks_said,
-                               step_numbers, own_press, things_said)
+from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
+                               SendingMixin, _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit,
+                               lines_said, looks_said, step_numbers, own_press, things_said)
 from .review_check import (ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, box_agrees, from_the_box_before, goes_on_by,
                            going_on_agrees, going_on_said, names_agreement, signatures_in, takes_it_for_them,
                            waiver_above, words_above, yes_agrees)
@@ -1692,6 +1692,7 @@ class Run:
     maybe_theirs: bool = False
     maybe_at: float = 0.0
     maybe_said: tuple[str, ...] = ()
+    maybe_yours: bool = False  # it was the person who pressed it, in the desk's window (_theirs_first)
     # the person pressed Submit on the card of a step whose button may be what sends it (_waits_first): the steps after
     # it go on as in a job of their own
     step_theirs: bool = False
@@ -1971,10 +1972,10 @@ class Run:
     updated: float = field(default_factory=time.time)
 
     @property
-    def maybe(self) -> tuple[str, tuple[Any, ...], bool, bool, float, tuple[str, ...]]:
+    def maybe(self) -> tuple[str, tuple[Any, ...], bool, bool, float, tuple[str, ...], bool]:
         """What a step's press may have done, as it stands (Applier._may_send): put back where a press wasn't made."""
         return (self.maybe_sent, self.maybe_from, self.maybe_email, self.maybe_theirs, self.maybe_at,
-                self.maybe_said)
+                self.maybe_said, self.maybe_yours)
 
     @property
     def may_have_sent(self) -> bool:
@@ -2015,7 +2016,7 @@ class Run:
                                 "turn_held", "pass_mono", "watch_for", "carried", "carried_from",
                                 "carried_stop", "carried_mark", "carried_prior",
                                 "review_retyped", "maybe_sent", "maybe_from", "maybe_email", "maybe_theirs",
-                                "maybe_at", "maybe_said", "step_theirs",
+                                "maybe_at", "maybe_said", "maybe_yours", "step_theirs",
                                 "thanked", "not_gone", "part_way",
                                 "hand_stop", "hand_press", "hand_heard", "hand_listening",
                                 "hand_bound", "learned_tried", "similar", "stop_boxes",
@@ -5534,6 +5535,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.maybe_email = email and (not run.maybe_from or run.maybe_email)
             run.maybe_from, run.maybe_said = _step_place(data), tuple(_flagged(data))
         run.maybe_sent, run.maybe_theirs, run.maybe_at = button.strip() or "a button", False, time.monotonic()
+        run.maybe_yours = False
         if run.by == "autopilot" and not self._save_queue():
             self._sent_nothing(run, before)
             raise _NotKept
@@ -5556,7 +5558,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """That press sent nothing (a further step showed), or wasn't made: then `before` (Run.maybe), as it was until
         then."""
         (run.maybe_sent, run.maybe_from, run.maybe_email, run.maybe_theirs, run.maybe_at,
-         run.maybe_said) = before or ("", run.maybe_from, run.maybe_email, False, 0.0, ())
+         run.maybe_said, run.maybe_yours) = before or ("", run.maybe_from, run.maybe_email, False, 0.0, (), False)
         if before is None:
             run.not_gone = ()
         if run.by == "autopilot":
@@ -5610,23 +5612,105 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return _Then.STOP
         return _Then.ON
 
+    async def _theirs_first(self, run: Run, data: dict[str, Any], button: dict[str, Any],
+                            typing: bool = True) -> _Then:
+        """The desk is about to press this button of a job it may send by itself (a step's, on the page as `data` read
+        it). Has the person been at work in its page (_hear)? Where they pressed that button themselves, it isn't
+        pressed as well: the page is given time to go on (AGAIN), and where the site still hasn't answered they are
+        asked whether it went in (STOP). While they are typing there, it waits until they are still, and the page is
+        looked over again (AGAIN): never gone on with half a sentence. ON where they did nothing there, or their press
+        was lost."""
+        hands = self._hears.get(run.job_id)
+        if hands is None or hands.tab is not run.page:
+            return _Then.ON
+        name, words = str(button["id"]), " ".join(str(button.get("text") or "").split())[:60]
+        if hands.pressed(name, words):
+            await hands.look()
+            here, place, asked = hands.pressed_here(name, words), _step_place(data), time.monotonic()
+            before, told = run.maybe, False
+
+            async def gone_on() -> bool:
+                now, _ = await self._look(text=False)
+                return bool(_step_place(now) != place or now.get("challenge")
+                            or set(_flagged(now)) - set(_flagged(data)))
+
+            # (one of a step before this one says nothing of this one's, unless the site is still at what it sent)
+            waits = bool(here)
+            while waits or hands.sending(name, words):
+                waits = ((hands.sending(name, words) or bool(here) and hands.busy(HANDS_STILL, name, words))
+                         and time.monotonic() - asked < ANSWER_WAIT and run.status not in ("skipped", "submitted"))
+                if not told:
+                    self._may_send(run, data, words)
+                    run.maybe_yours, told = True, True
+                    self._log(run, f"you pressed \u201c{_short(words)}\u201d yourself, so I'm waiting for the site "
+                              "rather than press it too")
+                heard = [p for p in hands.pressed_here(name, words) if p in here]
+                if await gone_on():
+                    hands.answered(heard)
+                    return _Then.AGAIN
+                if not waits:  # (looked at once more, the site's answer in)
+                    break
+                await asyncio.sleep(WAIT_STEP)
+            if here and (hands.sending(name, words) or run.by == "autopilot" and sent_since(run.page, here[0].at - 1)):
+                await self._bring_forward(run)
+                self._they_pressed(run, words)
+                return _Then.STOP
+            hands.answered(here)
+            if told:
+                self._sent_nothing(run, before)
+        if typing and hands.busy(HANDS_STILL):
+            self._log(run, f"{HANDS_SAY['typing']}, so I'm waiting before I go on")
+            until = time.monotonic() + HANDS_WAIT
+            while hands.busy(HANDS_STILL) and time.monotonic() < until and run.status not in ("skipped", "submitted"):
+                await asyncio.sleep(WAIT_STEP)
+            return _Then.AGAIN
+        hands.asked = time.monotonic()
+        return _Then.ON
+
+    def _they_pressed(self, run: Run, words: str) -> None:
+        """The person pressed the button that may send it themselves: the desk presses nothing more, and asks."""
+        run.pressed_before, run.thanked = True, ()  # (Submit for me never presses it again)
+        self._pause(run, "check_submit", f"You pressed its \u201c{_short(words) or 'Submit'}\u201d yourself as "
+                    "the desk was about to, so the desk didn't. Check the page or your email: if it went in, press "
+                    "\u201cI submitted it myself\u201d; if it didn't, press Carry on.", code="check_submit")
+
+    def _their_press(self, run: Run, data: dict[str, Any]) -> bool:
+        """Did a press of the person's own take the application on to the page shown now, the desk having pressed
+        nothing there since? Then it is what may have sent it."""
+        hands = self._hears.get(run.job_id)
+        if hands is None or not hands.buttons or hands.on is None or _step_place(data) == _step_place(hands.on):
+            return False
+        self._may_send(run, hands.on, hands.buttons[-1].words)
+        run.maybe_yours = True
+        return True
+
+    @staticmethod
+    def _who_pressed(run: Run) -> str:
+        return (f"You pressed \u201c{_short(run.maybe_sent)}\u201d yourself" if run.maybe_yours
+                else f"I pressed \u201c{_short(run.maybe_sent)}\u201d")
+
     async def _says_it_went(self, run: Run, data: dict[str, Any], text: str) -> bool:
         """The page says the application went in, right after a step's press of the desk's (a last step whose Continue
-        sends): stopped for the person to check, as after a Submit with no confirmation, never a step button not
-        found."""
-        if not run.maybe_sent:
+        sends), or a press of the person's own: stopped for the person to check, as after a Submit with no confirmation,
+        never a step button not found."""
+        before = run.maybe
+        if not run.maybe_sent and not self._their_press(run, data):
             return False
         job = self.srv.tracker().get(run.job_id, with_description=False) or {}
         went = _sent_already(data, text, _step_place(data) != run.maybe_from,
                              run.title or str(job.get("title") or ""), str(job.get("location") or ""))
         if went and _mid_application(data, text, stepped=True):  # (its thanks say that more of it is to come)
             run.part_way = _thanks_place(data, text)
-            return False
+            went = ""
         if not went or self._denied(run, data, went):
+            if not before[0]:
+                self._sent_nothing(run, before)
             return False
         self._may_be_in(run, data, went)
         await self._bring_forward(run)
-        self._pause(run, "check_submit", f"I pressed \u201c{_short(run.maybe_sent)}\u201d, and the page now "
+        if (hands := self._hears.get(run.job_id)) is not None and hands.buttons:  # (the last press there was theirs)
+            run.maybe_sent, run.maybe_yours = hands.buttons[-1].words or run.maybe_sent, True
+        self._pause(run, "check_submit", f"{self._who_pressed(run)}, and the page now "
                     f"says \u201c{_short(went)}\u201d: it may have gone in. Check your email or the site: if "
                     "it did, press \u201cI submitted it myself\u201d; if it didn't, press Carry on.",
                     code="check_submit")
@@ -5642,7 +5726,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """A job whose press may have sent it, and that can't go on: a card that asks whether it went in."""
         if not run.thanked:
             run.thanked, run.pressed_before = (run.maybe_from, "", run.pressed_before), True
-        self._pause(run, "check_submit", f"I pressed \u201c{_short(run.maybe_sent)}\u201d and then saw no further step "
+        self._pause(run, "check_submit", f"{self._who_pressed(run)}, and then I saw no further step "
                     "of this application, so it may have gone in. Check your email or the site: if it did, press "
                     "\u201cI submitted it myself\u201d; if it didn't, press Carry on.", code="check_submit")
 
@@ -5946,9 +6030,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._log(run, run.reason)
         return True
 
-    async def _hear(self, run: Run) -> Hands | None:
+    async def _hear(self, run: Run, data: dict[str, Any] | None = None) -> Hands | None:
         """The person heard in this job's tab, where the desk is to send it by itself, from its first form on until the
-        pass ends (_drive_again_if_redrawn); None for any other job."""
+        pass ends (_drive_again_if_redrawn); None for any other job. `data`: a page of it the desk begins to fill. What
+        was heard is over only as a press of the desk's own lands (Hands.desk_presses): what they do on the page that
+        leads to is theirs from the moment it shows, however long the desk takes to read it."""
         if not (run.submit and self.auto_submit) or run.page is None:
             return None
         hands = self._hears.get(run.job_id)
@@ -5957,10 +6043,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             hands = self._hears[run.job_id] = Hands(run.page)
             with contextlib.suppress(Exception):
                 await hands.listen()
-        if hands.steps != run.pass_presses:  # (the desk's own press since, that led here: no one else's)
-            hands.steps = run.pass_presses
-            hands.afresh()
+        else:
+            await hands.reach()
+        if data is not None:
+            hands.on, hands.done = data, False
         return hands
+
+    async def _desk_done(self, run: Run, data: dict[str, Any], tried: Iterable[str] = ()) -> None:
+        """The desk has filled this page in: what's done there from now on is the person's, and what was typed before in
+        a box it neither put anything in nor `tried` (Hands.desk_done)."""
+        if (hands := self._hears.get(run.job_id)) is not None:
+            await hands.desk_done({*tried, *(fid for fid, place in _places_of(run, data).items()
+                                             if place in run.went_in.put_in)})
 
     async def _hear_no_more(self, run: Run) -> None:
         if (hands := self._hears.pop(run.job_id, None)) is not None:
@@ -6830,7 +6924,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 return _Then.STOP
         run.form_at = run.form_at or str(lap.data.get("url") or "")
         run.seen_form = True
-        await self._hear(run)
+        await self._hear(run, lap.data)
         run.came_back_empty = False  # (the site's back: an empty page later is another's, the review of 0.3.171)
         once_failed = await self._fill_once(run, lap.data)
         ps.filled_values |= {norm(v) for v in run.once.values() if isinstance(v, str) and v.strip()}
@@ -6979,6 +7073,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 return _Then.STOP
         actions = lap.data.get("actions") or []
         lap.entry_here = any(_action_in(a) and not a.get("disabled") for a in actions)
+        await self._desk_done(run, lap.data, (str(f.get("id")) for f in result.get("failed") or []))
         return _Then.ON
 
     def _send_refused(self, page: Any, where: str) -> bool:
@@ -7360,16 +7455,19 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return _Then.STOP
         return _Then.ON
 
-    async def _click_as_read(self, data: dict[str, Any], button: str) -> dict[str, Any]:
+    async def _click_as_read(self, run: Run, data: dict[str, Any], button: str) -> dict[str, Any]:
         """The driver's click on a button of the page as `data` read it: KeyError, with nothing pressed, where another
         step is there by the time the press lands, one the desk hasn't looked at (browser.decided_on). With none read,
-        where it goes to another as the click waits."""
-        reading = decided_on.set(int(data.get("reading") or 0))
+        where it goes to another as the click waits; nor where the person has been at work there since _theirs_first."""
+        hands = self._hears.get(run.job_id)
+        reading, asked = decided_on.set(int(data.get("reading") or 0)), at_press.set(
+            hands.desk_presses if hands is not None else None)
         try:
             clicked: dict[str, Any] = await self.srv.click(button)
             return clicked
         finally:
             decided_on.reset(reading)
+            at_press.reset(asked)
 
     async def _press(self, run: Run, ps: _Pass, lap: _Lap) -> _Then:
         """lap.action pressed, and counted for the circle checks and the desk's history: a button gone by then
@@ -7382,6 +7480,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 and await self._says_it_went(run, lap.data, lap.text)):
             return _Then.STOP  # (a thank-you page's own Continue: on to a survey, or back to the careers site)
         if (then := await self._still_at_it(run, lap.data)) is not _Then.ON:
+            return then
+        if run.seen_form and (then := await self._theirs_first(run, lap.data, lap.action)) is not _Then.ON:
             return then
         account = lap.kind in ("sign_in", "email_code") or lap.view is not None or lap.finish is not None
         if (lap.kind == "form" or run.seen_form) and not account and not (
@@ -7415,7 +7515,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                            email=_may_email(run, lap.data, lap.kind, lap.view, lap.finish))
         try:
             clicked = await self._click_as_read(
-                lap.data if lap.kind == "form" or run.seen_form else {}, lap.action["id"])
+                run, lap.data if lap.kind == "form" or run.seen_form else {}, lap.action["id"])
         except KeyError:  # the page changed between looking and clicking (a tab opened): look again
             self._sent_nothing(run, before)
             ps.taken_back[lap.key] += 1
@@ -7423,7 +7523,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 ps.pressed.pop()
                 ps.pressed_on.pop()
                 run.pass_presses = len(ps.pressed)
-            self._log(run, f"“{lap.action['text']}” was gone by the time I clicked; looking again")
+            self._log(run, f"{HANDS_SAY['typing']} as I was about to press “{lap.action['text']}”, so I look again"
+                      if (hands := self._hears.get(run.job_id)) is not None and hands.busy(HANDS_STILL) else
+                      f"“{lap.action['text']}” was gone by the time I clicked; looking again")
             run.page = srv.browser.current_tab or run.page
             return _Then.AGAIN
         if clicked.get("clicked") is False:  # (a guard stopped the press)
@@ -7691,6 +7793,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if (_terms_gate(agree, data, words, await self._gate_own_words(agree))
                     or _attestation_gate(agree, data, *await self._gate_read())) \
                     and _may_accept_notices() and not (run.seen_form and await self._waits_first(run, data, agree)):
+                if run.seen_form and (then := await self._theirs_first(run, data, agree, False)) is not _Then.ON:
+                    return then
                 run.did("pressed", agree)
                 before = run.maybe
                 if run.seen_form:  # (an attestation's page may be the last step)
@@ -7972,13 +8076,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return None
         if await self._going_on_agrees(run, data, "", button):  # (what it agrees to is theirs, whoever pressed it once)
             return _Then.STOP
+        if (then := await self._theirs_first(run, data, button)) is not _Then.ON:
+            run.learned_tried.discard(key)  # (not tried yet: the page is looked at again first)
+            return then
         run.went_in.over.keep_asked(data)
         before, been = _step_place(data), {(k[0], k[1], k[4]) for k in ps.pressed if len(k) > 4}
         run.did("pressed", button)
         was = run.maybe
         self._may_send(run, data, words)
         try:
-            clicked = await self._click_as_read(data, button["id"])
+            clicked = await self._click_as_read(run, data, button["id"])
         except KeyError:  # (gone between looking and clicking: not this press's trouble)
             self._sent_nothing(run, was)
             return None
@@ -8753,12 +8860,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                            or takes_ok and _TAKES_IN.match(final_text(b.get("text") or "")))), None)
         allowed = ai and agree is not None and _may_accept_notices() and not (  # (their own press may have opened it)
             run.seen_form and _persons_hands(run) and await self._waits_first(run, data, agree))
+        if allowed and agree is not None and heading not in agreed and run.seen_form and (
+                then := await self._theirs_first(run, data, agree, False)) is not _Then.ON:
+            return "started" if then is _Then.AGAIN else "paused"
         if allowed and agree is not None and heading not in agreed:
             run.did("pressed", agree)
             before = run.maybe
             # (a last step's Continue may open it, and its button be what sends the application; the person's own press
             # there too. One that opened over the form by itself sends nothing)
-            if run.seen_form and (run.maybe_sent or _persons_hands(run)):
+            if run.seen_form and (run.maybe_sent or _persons_hands(run)
+                                  or (hands := self._hears.get(run.job_id)) and hands.buttons):
                 self._may_send(run, data, agree.get("text") or "", over=True)
             try:
                 clicked = await self._press_agreement(agree["id"])
@@ -9059,11 +9170,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                            f"“{_short(str(f.get('value') or '').strip())}”, not what was typed again"
                            for f in data.get("fields") or [] if str(f.get("id")) in typed_as
                            and str(f.get("value") or "").strip() != typed_as[str(f.get("id"))]]
-        if (hands := await self._hear(run)) is not None:
-            await hands.desk_done()
-            if hands.at and any(place not in run.went_in.put_in for fid, place in _places_of(run, data).items()
-                                if fid in hands.at):
-                hands.acted()  # (the cursor is in a box the desk put nothing in: the person's, typing there, say)
+        if (hands := await self._hear(run)) is not None and (lost or not hands.done):
+            await self._desk_done(run, data)
         await self._filled(run, data, text, changed, ats, job, hands)
 
     async def _filled(self, run: Run, data: dict[str, Any], text: str, changed: list[str], ats: str,
@@ -9078,6 +9186,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.look_at = lines_said(looks, _page_name(data))
         if run.status in ("skipped", "submitted"):  # (meanwhile, by the person)
             return
+        if hands is not None:  # (their own press of its Submit, whatever the look at a page going on from it found)
+            own = OwnPress(run.page, "", (), lambda: True, functools.partial(self._last_page_looks, run), hands)
+            own.looked_over(run.page, data, str((its_submit(data) or {}).get("id") or ""))
+            if own.in_their_hands() == "theirs":
+                await self._hands_off(run, own, time.monotonic())
+                return
         if ats in config.HUMAN_SUBMIT_ONLY:
             srv._mark_ready(job, f"filled on {ATS_NAMES.get(ats, ats)} by the Job Desk")
             system, site = ATS_NAMES.get(ats, ats), _site(run, data)
@@ -9330,10 +9444,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if not why or not own.may():
             return False
         if why == "theirs":
-            run.pressed_before, run.thanked = True, ()  # (Submit for me never presses it again)
-            self._pause(run, "check_submit", f"You pressed its \u201c{_short(own.words) or 'Submit'}\u201d yourself as "
-                        "the desk was about to, so the desk didn't. Check the page or your email: if it went in, press "
-                        "\u201cI submitted it myself\u201d; if it didn't, press Carry on.", code="check_submit")
+            self._they_pressed(run, own.words)
             return True
         self._log(run, f"not sent: {HANDS_SAY[why]}")
         run.look_at = [Look(why).said()]

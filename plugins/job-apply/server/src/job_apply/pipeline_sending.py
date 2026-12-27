@@ -107,6 +107,8 @@ class OwnPress:
                 or not any(a.get("id") == self.button for a in _submits(data)):
             self.held = "changed"
             return "Not sent: the page changed as it was about to go."
+        if self.hands is not None:  # (the desk's press now: what's heard after it is theirs, wherever it leads)
+            self.hands.afresh()
         return ""
 
 

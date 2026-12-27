@@ -282,19 +282,23 @@ def sent_since(tab: Any, at: float) -> str:
 OWN_CLICK_HEARD = 12  # seconds within which a press of the desk's own is over (8, at most) and its events are heard
 
 
-def own_click(tab: Any) -> None:
-    """The desk is about to press a button there, or to try whether it may: that press's events, which may be heard only
-    once it's over, are no act of the person's (browser_hands)."""
+def own_click(tab: Any, words: str = "", button: str = "") -> None:
+    """The desk is about to press a button there (its words, its id), or to try whether it may: that press's events,
+    which may be heard only once it's over, are no act of the person's (browser_hands)."""
     expected = tab.__dict__.setdefault("_ja_own_clicks", {"pointerdown": [], "click": []})
-    for until in expected.values():
-        until.append(time.monotonic() + OWN_CLICK_HEARD)
+    for coming in expected.values():
+        coming.append((time.monotonic() + OWN_CLICK_HEARD, " ".join(words.split()).casefold(), button))
 
 
-def is_own_click(tab: Any, kind: str) -> bool:
-    """Is an event heard there one of a press the desk said it makes (each of its kinds, once a press)?"""
+def is_own_click(tab: Any, kind: str, words: str = "", button: str = "") -> bool:
+    """Is an event heard there one of a press the desk said it makes (each of its kinds, once a press)? Never a click on
+    a button of other words than its own: one whose events never came leaves the person's press of the next page's."""
     expected = tab.__dict__.get("_ja_own_clicks", {}).get(kind) or []
-    while expected:
-        if expected.pop(0) > time.monotonic():
+    expected[:] = [coming for coming in expected if coming[0] > time.monotonic()]
+    said = words.casefold()
+    for coming in expected:
+        if not said or not coming[1] or said in coming[1] or coming[1] in said or button and button == coming[2]:
+            expected.remove(coming)
             return True
     return False
 

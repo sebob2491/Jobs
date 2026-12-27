@@ -315,6 +315,9 @@ CHANGED_AS_PRESSED = ("The button or the page's step became another one just as 
                       "pressed. Look at the page again (inspect_form).")
 # The reading of the page (its "reading") that the press the desk is making was decided on; 0 for none (Claude's tools)
 decided_on: contextvars.ContextVar[int] = contextvars.ContextVar("decided_on", default=0)
+# Asked as a press of the desk's own lands (Browser.click): may it still? No where the person has been at work in the
+# page since the desk decided on it (Hands.desk_presses): nothing pressed, and the page looked at again
+at_press: contextvars.ContextVar[Callable[[], bool] | None] = contextvars.ContextVar("at_press", default=None)
 READINGS_KEPT = 40  # how many of the last readings of a page keep the steps they were of (Browser._steps_read)
 FORM_DRAW_TRIES, FORM_DRAW_WAIT = 5, 500  # a page read with no form is read again, each this many ms apart
 UPLOAD_CHOOSER_WAIT = 3000  # ms for a button that opens a site's own upload to open a file chooser
@@ -2475,7 +2478,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 self._follow_until = time.monotonic() + POPUP_FOLLOW
                 try:
                     was = {"info": info, "step": await self._step_of(loc, steps)}
-                    await self._press_as_it_was(page, loc, was)
+                    await self._press_as_it_was(page, loc, was, target if by_id else "")
                 except PlaywrightTimeout:
                     present = await self._present(loc)
                     # A page that moved on took the click (a slow navigation can outlast the
@@ -2486,6 +2489,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         loc, info = await self._clickable(
                             page, loc if present else None, info["text"] or text, allow_submit, target, agreement)
                         was = {"info": info, "step": await self._step_of(loc, steps)}
+                        if (may := at_press.get()) is not None and not may():
+                            raise KeyError(CHANGED_AS_PRESSED) from None
                         if not await loc.evaluate(CLICK_AS_JS, was, timeout=5000):
                             raise KeyError(CHANGED_AS_PRESSED) from None
                         note = "clicked directly: the button was covered or replaced"
@@ -2518,17 +2523,21 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             frame = await handle.owner_frame() if handle else None
         return steps.get(frame) if frame in steps else {"at": "", "heads": [], "boxes": {}, "lines": []}
 
-    async def _press_as_it_was(self, page: Page, loc: Locator, was: dict[str, Any]) -> None:
+    async def _press_as_it_was(self, page: Page, loc: Locator, was: dict[str, Any], button: str = "") -> None:
         """Click a button, only while it still is what it was judged by, on the step it was judged on (`was`): a click
         waits for what's over the button to go, and by then the page may have made it the next step's, or its Submit.
-        KeyError, with nothing pressed, where it has: the page is to be looked at again."""
+        KeyError, with nothing pressed, where it has, or where the person is at work there (at_press): the page is to be
+        looked at again. `button`: its id, for its events to be known as the desk's (own_click)."""
         only = None
         with contextlib.suppress(PlaywrightError, PlaywrightTimeout):  # (gone meanwhile: the click says so itself)
             only = await loc.evaluate_handle(PRESS_ONLY_AS_JS, was, timeout=5000)
         if only is None:
             raise PlaywrightTimeout("the button went as it was about to be pressed")
-        refused = False
+        refused = (may := at_press.get()) is not None and not may()
         try:
+            if refused:
+                raise KeyError(CHANGED_AS_PRESSED)
+            own_click(page, str(was["info"].get("text") or ""), button)
             await loc.click(timeout=CLICK_TIMEOUT)
         finally:
             with contextlib.suppress(PlaywrightError, _Hung):  # (the press took the page on: it went through)
@@ -2769,7 +2778,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if sure is not None:
                 # (may it be pressed at all, before it's asked: a click would wait for what's over it to go. The trial's
                 # events are never the person's: browser_hands)
-                own_click(page)
+                own_click(page, str(info.get("text") or ""), action_id)
                 words = None
                 try:
                     await button.click(trial=True, timeout=8000)
@@ -2782,7 +2791,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     raise SubmitBlocked(why)
             pressed_in = page
             self._follow_until = time.monotonic() + POPUP_FOLLOW  # a confirmation in a new tab
-            own_click(page)
+            own_click(page, str(info.get("text") or ""), action_id)
             await button.click(timeout=8000)
             try:
                 await page.wait_for_load_state(SETTLE_STATE, timeout=15000)

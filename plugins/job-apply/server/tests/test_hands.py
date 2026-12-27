@@ -201,7 +201,8 @@ def test_their_press_as_soon_as_the_boxes_are_full_goes_once(srv, job_apply_home
     r = goes(srv, job_apply_home, site, "person", person)
     assert len(site.sent()) == 1, (site.posts, r.log)
     # (a plain form's page after it may be there before the desk is done looking: then it stops there, no step found)
-    assert r.status == "needs_you" and r.need in ("check_submit", *(["stuck"] if how == "a form" else [])), r.reason
+    assert r.status == "needs_you" and r.need in ("check_submit", *(["stuck"] if how == "a form" else [])), (
+        r.reason, r.look_at, r.log)
 
 
 @needs_browser
@@ -287,3 +288,177 @@ def test_the_desks_own_press_heard_late_is_no_act_of_the_persons(button):
     for event in said:
         hands._heard(event)
     assert hands.busy(5) and hands.pressed("a7", "Submit") is bool(button)
+
+
+CONT = {"/apply/1": _form("Acme Fab", button="Continue")}
+AS_ITS_SENT = ('f.onsubmit=async e=>{e.preventDefault();await fetch("/sent",{method:"POST",body:new FormData(f)});'
+               'document.body.innerHTML="<h1>Thank you for applying</h1>"}')
+REVIEW = '<h2>Review your application</h2><p>First Name: Sam</p><p>Last Name: Rivera</p><div id="r"></div>'
+# (its sections drawn one after another, as a review page read from the site does)
+DRAWN = (';let n=0;const k=setInterval(()=>{r.insertAdjacentHTML("beforeend","<h3>Section "+n+"</h3><p>Work</p>");'
+         "if(++n>9)clearInterval(k)},300)")
+
+
+async def the_tab(srv, js: str):
+    """The tab whose page says yes to that script."""
+    while True:
+        for tab in srv.browser._ctx.pages if srv.browser._ctx else []:
+            with contextlib.suppress(Exception):
+                if await tab.evaluate(js):
+                    return tab
+        await asyncio.sleep(0.02)
+
+
+@needs_browser
+@pytest.mark.real_waits
+@pytest.mark.parametrize("who", ["autopilot", "person"])
+@pytest.mark.parametrize("script, after", [(AS_ITS_SENT, 0.6), (AS_ITS_SENT + DRAWN, 0.6), (AS_ITS_SENT + DRAWN, 1.5)])
+def test_their_press_on_the_page_the_desks_continue_led_to_goes_once(srv, job_apply_home, script, after, who):
+    """The review page shows after the desk's own Continue, and the person presses its Submit while the desk is still
+    reading it: theirs alone goes."""
+    review = page(REVIEW, script).replace('id="s"', 'id="s" style="position:fixed;top:8px;right:8px"')
+    site = Site({**CONT, "POST /posted": review, "POST /sent": THANKED}, {"/sent": 6})
+    pressed_first = []
+
+    async def person(srv, a):
+        tab = await the_tab(srv, "() => !!document.querySelector('#s') && !document.querySelector('#fn, #first')"
+                                 " && document.title.includes('application') && !!document.querySelector('#r')")
+        await asyncio.sleep(after)
+        pressed_first.append(not site.sent())
+        await tab.click("#s", no_wait_after=True)
+
+    r = goes(srv, job_apply_home, site, who, person)
+    assert pressed_first == [True] and len(site.sent()) == 1, (site.posts, r.log)
+    assert (r.status, r.need) == ("needs_you", "check_submit"), (r.reason, r.log)
+    assert "You pressed its \u201cSubmit Application\u201d yourself" in r.reason, r.reason
+
+
+@needs_browser
+@pytest.mark.real_waits
+@pytest.mark.parametrize("who", ["autopilot", "person"])
+@pytest.mark.parametrize("gap", [0.15, 0.6])
+def test_what_they_are_typing_on_a_step_is_never_gone_on_with_half_way(srv, job_apply_home, who, gap):
+    """The person writes in an optional box of the first of two steps: its Continue waits for them, and the step is
+    saved with what they ended with."""
+    said = "I can start Monday, and work nights."
+
+    async def person(srv, a):
+        tab = await as_its_filled(srv)
+        await tab.focus("#more")
+        for letter in said:
+            await tab.keyboard.type(letter)
+            await asyncio.sleep(gap)
+
+    step = page(BOXES + MORE).replace("Submit Application", "Continue").replace("/sent", "/posted")
+    site = Site({"/apply/1": step, "POST /posted": page(REVIEW), "POST /sent": THANKED}, {})
+    r = goes(srv, job_apply_home, site, who, person)
+    saved = [body for path, body in site.posts if path == "/posted"]
+    assert len(saved) == 1 and "nights." in saved[0], (saved, r.log)
+    assert r.status == "submitted" and len(site.sent()) == 1, (r.status, r.reason, r.look_at, r.log)
+
+
+@needs_browser
+@pytest.mark.real_waits
+@pytest.mark.parametrize("who", ["autopilot", "person"])
+@pytest.mark.parametrize("steps, after", [(1, 0), (1, 0.6), (2, 0.3)])
+def test_their_press_of_a_continue_that_sends_goes_once(srv, job_apply_home, steps, after, who):
+    """A last step whose Continue is what sends it, the person pressing it as the desk is about to: once, and nothing is
+    said to be the desk's press."""
+    last = page(script=AS_ITS_SENT).replace("Submit Application", "Continue")
+    pages = {"/apply/1": last} if steps == 1 else {**CONT, "POST /posted": last}
+    site = Site({**pages, "POST /sent": THANKED}, {"/sent": 6})
+
+    async def person(srv, a):
+        tab = await as_its_filled(srv) if steps == 1 else await the_tab(
+            srv, "() => !!(fn.value && ln.value) && document.body.innerHTML.includes('f.onsubmit')")
+        await asyncio.sleep(after)
+        await tab.click("#s", no_wait_after=True)
+
+    r = goes(srv, job_apply_home, site, who, person)
+    assert len(site.sent()) == 1, (site.posts, r.log)
+    assert (r.status == "submitted" and r.marked and "says" in r.reason
+            or r.need == "check_submit" and r.reason.startswith("You pressed")), (r.reason, r.log)
+    assert any("you pressed \u201cContinue\u201d yourself" in line for line in r.log), r.log
+
+
+RICH = {
+    "an editor": '<label>Cover letter (optional)</label><div id="more" class="ql-editor" contenteditable="true" '
+                 'style="min-height:80px;border:1px solid"><p><br></p></div><input type="hidden" name="more" id="hm">',
+    "a web component": '<cover-letter id="host"></cover-letter><input type="hidden" name="more" id="hm">',
+    "an editor's own frame": '<iframe id="fr" style="height:80px"></iframe><input type="hidden" name="more" id="hm">',
+}
+RICH_JS = {
+    "an editor": 'more.addEventListener("input",()=>{hm.value=more.innerText})',
+    "a web component": 'const h=document.getElementById("host"),t=h.attachShadow({mode:"open"});t.innerHTML="<label>'
+                       'Cover letter (optional) <textarea id=more></textarea></label>";'
+                       't.getElementById("more").addEventListener("input",e=>{hm.value=e.target.value})',
+    "an editor's own frame": 'const d=fr.contentDocument;d.body.id="more";d.designMode="on";'
+                             'd.addEventListener("input",()=>{hm.value=d.body.innerText})',
+}
+
+
+@needs_browser
+@pytest.mark.real_waits
+@pytest.mark.parametrize("gap", [0.7, 2.0])
+@pytest.mark.parametrize("how", RICH)
+def test_what_they_are_writing_in_an_editor_is_never_sent_half_way(srv, job_apply_home, how, gap):
+    """A box the desk's form reader knows nothing of (a cover letter's editor, a web component's), a pause between the
+    words longer than the desk's last look."""
+    site = Site({"/apply/1": page(BOXES + RICH[how], RICH_JS[how]), "POST /sent": THANKED}, {})
+
+    async def person(srv, a):
+        tab = await as_its_filled(srv)
+        spot = tab.frame_locator("#fr") if "frame" in how else tab
+        await spot.locator("#more").click()
+        for word in "I have worked with vacuum pumps for years".split():
+            await tab.keyboard.type(word + " ", delay=40)
+            await asyncio.sleep(gap)
+
+    r = goes(srv, job_apply_home, site, "person", person)
+    assert len(site.sent()) == 1 and "for" in site.sent()[0] and "years" in site.sent()[0], (site.sent(), r.log)
+
+
+@needs_browser
+@pytest.mark.real_waits
+def test_a_page_that_puts_its_cursor_in_a_box_holds_nothing(srv, job_apply_home):
+    """The cursor in a box the desk left empty, put there by the page: no one's typing there."""
+    site = Site({"/apply/1": page(BOXES + MORE, "setInterval(()=>more.focus(),200)"), "POST /sent": THANKED}, {})
+    r = goes(srv, job_apply_home, site, "person")
+    assert r.status == "submitted" and len(site.sent()) == 1, (r.reason, r.log)
+    assert not any("waiting" in line for line in r.log), r.log
+
+
+@needs_browser
+def test_their_press_as_the_desk_looks_the_last_page_over_is_said(srv, job_apply_home):
+    """Their press takes the page on in the middle of the desk's look, which finds it couldn't be looked over: the card
+    asks whether it went in, and offers no Submit of an application that has gone."""
+    site = Site({"/apply/1": page(), "POST /sent": THANKED}, {"/sent": 1})
+
+    async def person(srv, a):
+        real = a._to_look_at
+
+        async def look(r, data):
+            await r.page.click("#s")
+            return await real(r, data)
+
+        a._to_look_at = look
+
+    r = goes(srv, job_apply_home, site, "person", person)
+    assert len(site.sent()) == 1 and (r.status, r.need) == ("needs_you", "check_submit"), (r.reason, r.look_at, r.log)
+
+
+@needs_browser
+@pytest.mark.real_waits
+def test_a_page_that_says_it_went_in_after_their_press_is_never_a_step_button_not_found(srv, job_apply_home):
+    """A review page's plain form, sent by the person as the desk begins to read it: the thank-you page is there before
+    the desk is done, and the card says what happened."""
+    review = page(REVIEW).replace('id="s"', 'id="s" style="position:fixed;top:8px;right:8px"')
+    site = Site({**CONT, "POST /posted": review, "POST /sent": THANKED}, {})
+
+    async def person(srv, a):
+        tab = await the_tab(srv, "() => !!document.querySelector('#r')")
+        await tab.click("#s", no_wait_after=True)
+
+    r = goes(srv, job_apply_home, site, "person", person)
+    assert len(site.sent()) == 1 and (r.status, r.need) == ("needs_you", "check_submit"), (r.reason, r.look_at, r.log)
+    assert r.reason.startswith("You pressed"), r.reason

@@ -2020,8 +2020,7 @@ async def _through_certify(first: dict[str, Any], review_url: str) -> tuple[dict
     from .pipeline import _may_accept_notices
     from .pipeline_sending import its_submit, own_press, things_said
 
-    if (own := own_press.get()) is not None and own.hands is not None:  # (the desk's press is no act of the person's)
-        own.hands.afresh()
+    own = own_press.get()
     now = await browser.inspect(include_dropdown_options=False)
     headings = " · ".join(str(h) for h in now.get("headings") or [])
     errors = [str(e) for e in first.get("errors") or [] if _FORM_ERROR.search(str(e or ""))]
@@ -2056,6 +2055,9 @@ async def _through_certify(first: dict[str, Any], review_url: str) -> tuple[dict
     try:
         second = await browser.press_submit(press, **({"sure": own.sure} if own is not None else {}))
     except SubmitBlocked as e:  # (gone meanwhile: nothing more pressed)
+        if own is not None and own.held == "theirs":
+            return first, (f"You pressed “{said}” yourself on the page that sends it, so the desk didn't. Check the "
+                           "page or your email, and press it again only if it didn't go in."), ""
         return first, f"I couldn't press “{said}” on the page that sends it ({e}). Press it yourself there.", ""
     return second, "", f"{headings or 'the final page'}: {said}"
 # A job the tracker kept apart from one it may be the same posting as (an Indeed job and the employer's): what Claude's
