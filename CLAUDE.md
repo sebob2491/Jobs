@@ -351,7 +351,8 @@ this file says otherwise, it wins.
     whose name the page ties to no other job, is gone on with (many sites write this job's title otherwise there).
     The desk stops for the person to check, filling in nothing there, where nothing else goes on, where the way on opens
     a page headed by a job the page before listed as another, and, once a page has thanked for applying, where it leads
-    back to the first step, or, once one has said it was received, sent, submitted or complete, to the posting
+    back to the first step (or, once a page has listed other jobs so, whatever its thanks, to that step with other boxes
+    beside its own two or more), or, once one has said it was received, sent, submitted or complete, to the posting
     (`_led_off`). A form their Carry on finds in the tab after that is their word to go on there; its Submit is theirs.
 
   "Submit for me" sends only an application the desk looked over, each page as it left it and the last one again right
@@ -539,8 +540,8 @@ this file says otherwise, it wins.
     - a heading, a legend or a bold or plain line whose name, before any note on it, is one of a short list
       (`formjs.SURE`: references, an emergency contact, next of kin, a spouse, a parent or guardian, a witness, a
       beneficiary, dependents, relatives employed here); never a choice's words beside its tick ("Friend"), nor a job's
-      own number ("Job reference: JR-20431"). Its boxes are theirs until the applicant's part by name,
-      another heading as high, a statement to sign or the end of its container (a heading's own section: a line past it
+      own number alone on its line ("Job reference: JR-20431"; "Reference 001" is a person's). Its boxes are
+      theirs until the applicant's part by name, another heading as high, a statement to sign or the end of its container (a heading's own section: a line past it
       over details neither was asked yet): never until a note, a sentence, a
       question of its own or a box no list knows (one begun by a line that is no heading ends as well at a line over
       details the applicant hasn't been asked yet, once it had a phone or email of its own);
@@ -548,6 +549,10 @@ this file says otherwise, it wins.
       people (`formjs.PEOPLE`: a referral, a contact person, a guardian; a supervisor after a job's company too), or a
       bare box right after one named for someone else ("Emergency Contact Name", then "Phone"). Before that such a word is the
       posting's: a job's title, an employer's or a recruiter's name stops nothing.
+    - Under both, as a floor, 0.4.89's reading of references, emergency contacts and next of kin (`peoplesParts`): under
+      a heading of theirs, or a plain line over words that ask how they know the applicant, whatever its number or note
+      says, every box is theirs up to the next heading as high or a line that names the applicant outright ("Your
+      Information"). "Personal Details" or a new section under "Emergency Contact" may be the contact's: asked.
     - Where the page leaves it open, the box is asked. What it can't tell yet, as before: another person's part first
       on a page under a name not on the short list ("Current Supervisor"), or in no word it knows (another language).
   - A yes or no of the profile's answers only a question put to the person: one about someone else ("Is your spouse a
