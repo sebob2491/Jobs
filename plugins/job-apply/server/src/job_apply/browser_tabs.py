@@ -27,6 +27,7 @@ class TabsMixin:
         _openers: dict[Page, Page]
         _frame_ids: dict[Frame, str]
         tab_jobs: dict[Page, int]
+        may_send: dict[Page, tuple[str, str]]
         _acts: dict[Page, int]
         _crashed: set[Page]
         keep_front: Callable[[], Page | None] | None
@@ -71,6 +72,7 @@ class TabsMixin:
     def _closed(self, tab: Page) -> None:
         opener = self._openers.pop(tab, None)
         self.tab_jobs.pop(tab, None)
+        self.may_send.pop(tab, None)
         for view in self._views():
             if tab is view.page and opener is not None and not opener.is_closed():
                 view.page = opener  # a popup that closed itself (a sign-in window): back to its tab

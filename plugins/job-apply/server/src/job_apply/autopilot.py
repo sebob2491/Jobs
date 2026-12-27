@@ -146,6 +146,7 @@ class Autopilot:
         and be sent, and the limits asked at each of its presses, as they are today."""
         applier = self.desk.applier
         applier.clock, applier.taken_may_go, applier.taken_sends = self.now, self.may_go_on, self._sends_now
+        applier.first_checked = lambda: self.checked is not None
         applier.employer_rests = lambda company: week_key(company) in self.resting()
         applier.before_takeover = self.desk.refresh_settings
         cap = self.daily_cap

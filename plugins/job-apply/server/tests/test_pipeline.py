@@ -717,7 +717,7 @@ def test_a_create_your_profile_page_is_not_pressed_by_the_submit_of_a_page_looke
     async def nothing(run, data):
         return []
 
-    async def turned(run, by_person=True):
+    async def turned(run, by_person=True, **more):
         pressed_by.append(by_person)
         await run.page.evaluate("() => document.getElementById('cv').remove()")
         await submit(run, by_person)
@@ -15782,7 +15782,7 @@ def test_a_review_page_reached_with_a_section_left_short_is_never_submitted_for_
     applier.auto_submit = True
     sent = []
 
-    async def submit(r, by_person=True):
+    async def submit(r, by_person=True, **more):
         sent.append(r.job_id)
 
     async def nothing(r, data):  # (a page with no words: what to look at on one is test_look_over.py's)
@@ -19708,7 +19708,7 @@ def test_a_submit_the_person_pressed_goes_before_the_jobs_queued_ahead_of_it(srv
     ahead of it."""
     started: list = []
 
-    async def submit(self, r, by_person=True):
+    async def submit(self, r, by_person=True, **more):
         started.append(("submit", r.job_id))
 
     async def drive(self, r):
@@ -19976,7 +19976,7 @@ def test_a_submit_pressed_in_a_review_round_goes_while_jobs_are_under_way(srv, m
     started: dict = {}
     under_urls = [f"https://careers.employer{n}.example/apply/{n}" for n in range(at_once)]
 
-    async def submit(self, r, by_person=True):
+    async def submit(self, r, by_person=True, **more):
         started[r.job_id] = (time.monotonic(), [self.runs[j].status for j in under])
         r.status = "submitted"
 
@@ -21483,7 +21483,7 @@ def test_i_submitted_it_while_submit_for_me_checks_the_page_sends_nothing(srv, m
     real_submit, real_inspect = Applier._submit, srv.inspect_form
     held = {"checking": False, "marked": False}
 
-    async def submit(self, run_, by_person=True):
+    async def submit(self, run_, by_person=True, **more):
         held["checking"] = not by_person  # (Submit for me's: the page read for empty fields first)
         try:
             return await real_submit(self, run_, by_person)

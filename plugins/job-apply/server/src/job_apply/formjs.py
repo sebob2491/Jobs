@@ -210,8 +210,9 @@ PHFF_JS = r"""
     const at = steps.indexOf([...here][0]);
     return at < 0 ? 'unknown' : at === steps.length - 1 ? 'last' : '';
   };
+  const PHFF_NEXT = '#phff-next-button, .phff-sticky-bottom .phff-btn, .phff-bottom-navigation-buttons .phff-btn';
   const phffSends = (el) => {
-    if (!PHENOM || !el.matches('#phff-next-button, .phff-sticky-bottom .phff-btn, .phff-bottom-navigation-buttons .phff-btn'))
+    if (!PHENOM || !el.matches(PHFF_NEXT))
       return '';
     const says = (el.innerText || el.getAttribute('aria-label') || '').trim();
     if (/^(?:back|previous|cancel|close|exit|save (?:(?:and|&) (?:exit|close|finish later)|for later|draft|progress))\b/i.test(says)) return '';
@@ -1826,6 +1827,7 @@ EXTRACT_JS = r"""
     if (formSubmit) a.form_submit = true;
     if (isSubmit) a.is_submit = true;
     if (sends) a.sends = sends;
+    else if (PHENOM && el.matches(PHFF_NEXT)) a.step_follows = true;  // (its own form says another step does)
     if (stepTab) a.step_tab = true;
     if (covered) a.covered = true;
     // how many boxes the form around a plain button shows: a page's script can send a

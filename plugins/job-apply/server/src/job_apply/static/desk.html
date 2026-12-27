@@ -3233,7 +3233,7 @@ const FIRST_SAYS = "Autopilot filled this one. If everything on it is right, it 
 function offersSendNext(r) {
   const s = state.settings || {}, ap = state.autopilot || {};
   return r.by === "autopilot" && !!ap.on && !s.autopilot_checked && !s.dry_run && !s.troubleshoot
-    && (r.status === "ready" || (r.status === "needs_you" && r.need === "captcha"));
+    && !r.at_a_step && (r.status === "ready" || (r.status === "needs_you" && r.need === "captcha"));
 }
 
 // "today at 9:00 AM", "tomorrow at 9:00 AM" or a day by name, in the computer's own format

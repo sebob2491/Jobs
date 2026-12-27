@@ -29,6 +29,7 @@ from .formjs import Unopened
 from .never import (_RESTRICTS, BEYOND_CHECK, EMAILS, FUTURE_ROLES, JOB_NEWS, MAIL, PARAGRAPH_WORDS, PRECISE,
                     _never_for_them)
 
+MAY_SEND_SAYS = "may send the application"  # (how a job's card tells such a page from its review page: Run.at_a_step)
 # What a Look may be, each with its words for the person ({label}, {shows}, {yours} and {why} as Look has them)
 SAID = {
     "other_answer": "{label} shows {shows}; {why} {yours}",
@@ -60,7 +61,7 @@ SAID = {
     "way_in": "{label} is still on the page, so it may be the job's posting, not your application",
     "dialog": "{why} is open over the page, and it's yours to answer",
     "button": "its button says {label}, which agrees to more than sending the application",
-    "may_send": "its {label} may send the application: the page doesn't say whether another step follows",
+    "may_send": f"its {{label}} {MAY_SEND_SAYS}: the page doesn't say whether another step follows",
     "certify": "sending it certifies its answers for you ({why}), and that's yours to do while Settings leaves notices "
                "to you",
     "changing": "the page kept changing as the desk was about to send it",

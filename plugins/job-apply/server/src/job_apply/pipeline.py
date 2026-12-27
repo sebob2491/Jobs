@@ -67,9 +67,9 @@ from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress, SendingMixin,
                                _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit, lines_said, looks_said,
                                step_numbers, own_press, things_said)
-from .review_check import (ABOUT_WHOLE, Look, Put, box_agrees, from_the_box_before, goes_on_by, going_on_agrees,
-                           going_on_said, names_agreement, signatures_in, takes_it_for_them, waiver_above, words_above,
-                           yes_agrees)
+from .review_check import (ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, box_agrees, from_the_box_before, goes_on_by,
+                           going_on_agrees, going_on_said, names_agreement, signatures_in, takes_it_for_them,
+                           waiver_above, words_above, yes_agrees)
 
 # ---------------------------------------------------------- timings and limits
 TAKEN_BACK_MOST = 3  # presses on one step taken back as they landed that count as none (_Pass.taken_back)
@@ -1692,6 +1692,9 @@ class Run:
     maybe_theirs: bool = False
     maybe_at: float = 0.0
     maybe_said: tuple[str, ...] = ()
+    # the person pressed Submit on the card of a step whose button may be what sends it (_waits_first): the steps after
+    # it go on as in a job of their own
+    step_theirs: bool = False
     # a stop that said such a press may have sent it: the page (_step_place), its thanks, and pressed_before as it was;
     # and, once the person's Carry on said that it didn't go in, that page's thanks, which say nothing more
     # (Applier.resume, _denied)
@@ -2012,7 +2015,7 @@ class Run:
                                 "turn_held", "pass_mono", "watch_for", "carried", "carried_from",
                                 "carried_stop", "carried_mark", "carried_prior",
                                 "review_retyped", "maybe_sent", "maybe_from", "maybe_email", "maybe_theirs",
-                                "maybe_at", "maybe_said",
+                                "maybe_at", "maybe_said", "step_theirs",
                                 "thanked", "not_gone", "part_way",
                                 "hand_stop", "hand_press", "hand_heard", "hand_listening",
                                 "hand_bound", "learned_tried", "similar", "stop_boxes",
@@ -2039,11 +2042,17 @@ class Run:
                 "went_in": None if self.status in ("queued", "running") else self.went_in.public(),
                 "form_check": self.form_check if self.status == "needs_you" else None,
                 # (what to look at before it goes, on the cards that wait for its Submit)
+                # (it waits on a step whose button may send it, not on its review page: no first one to check there)
+                "at_a_step": self.at_a_step(),
                 "look_at": list(self.look_at) if self.status == "ready" or self.status == "needs_you"
                 and self.need in ("your_submit", "captcha") else [],
                 "code": self.code if self.status == "needs_you" else "",  # (a stop's alone: never one gone by)
                 # (an offer to remember a fix, while the job is still the person's to finish: Applier.corrections)
                 "remember_offers": [] if self.status in OFFERS_GONE else list(self.remember_offers)}
+
+    def at_a_step(self) -> bool:
+        """Does it wait on a page whose button may be a mere step's (review_check's "may_send"), not its review page?"""
+        return self.status == "ready" and any(MAY_SEND_SAYS in line for line in self.look_at)
 
     def did(self, what: str, target: Any, data: dict[str, Any] | None = None) -> None:
         """A record only (the review of Oct 18, T10): what the desk last did on the job's pages, for the stop's record
@@ -2448,6 +2457,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self.clock: Callable[[], float] = time.time
         self.taken_may_go: Callable[[], bool] = lambda: True
         self.taken_sends: Callable[[], bool] = lambda: True
+        self.first_checked: Callable[[], bool] = lambda: True  # (has the person checked a first one it filled?)
         # (the desk's: its settings file read again, False where it can't be: nothing is sent by itself then)
         self.settings_read: Callable[[], bool] = lambda: True
         self.employer_rests: Callable[[str], bool] = lambda company: False  # (autopilot's: a refused site's day off)
@@ -5526,6 +5536,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._sent_nothing(run, before)
             raise _NotKept
 
+    async def _waits_first(self, run: Run, data: dict[str, Any], button: dict[str, Any]) -> bool:
+        """Autopilot's job, before the person has checked a first application it filled: may this step's button itself
+        be what sends it (a site whose last step's Continue does), as the page doesn't say that another step follows
+        (_another_follows)? Then it's the person's to press."""
+        if run.by != "autopilot" or run.step_theirs or self.first_checked():
+            return False
+        words, bar = "", []
+        with contextlib.suppress(Exception):  # (whole: which step it is may stand under a long form)
+            words = await self.srv.browser.all_words(PAGE_WORDS)
+            bar = await self.srv.browser.steps_bar()
+        return not _another_follows(data, button, words, bar)
+
     def _sent_nothing(self, run: Run, before: tuple[Any, ...] | None = None) -> None:
         """That press sent nothing (a further step showed), or wasn't made: then `before` (Run.maybe), as it was until
         then."""
@@ -6069,6 +6091,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # (fresh only for a try after the site's error: a stand-in for _open, a test's, takes the job alone)
         if not await (self._open(run, fresh=True) if fresh else self._open(run)):
             return
+        self.srv.browser.may_send.pop(run.page, None)  # (its step's button is judged again as the page is now)
         ps = _Pass(began=time.monotonic())  # what this pass has done so far, lap by lap
         run.pass_presses = 0
         while ps.steps < MAX_STEPS + ps.more:
@@ -7333,6 +7356,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return _Then.STOP  # (a thank-you page's own Continue: on to a survey, or back to the careers site)
         if (then := await self._still_at_it(run, lap.data)) is not _Then.ON:
             return then
+        account = lap.kind in ("sign_in", "email_code") or lap.view is not None or lap.finish is not None
+        if (lap.kind == "form" or run.seen_form) and not account and not (
+                not run.maybe_from and _may_email(run, lap.data, lap.kind, lap.view, lap.finish)) \
+                and await self._waits_first(run, lap.data, lap.action):
+            self._log(run, f"the page doesn't say whether another step follows its \u201c{lap.action['text'].strip()}"
+                      "\u201d, and autopilot sends nothing before you have checked a first application")
+            srv.browser.may_send[run.page] = (lap.action["id"], lap.action["text"])
+            await self._finish(run, *await self._look())
+            return _Then.STOP
         ps.pressed.append(lap.key)
         run.pass_presses = len(ps.pressed)  # (how far a pass the site refused got: Run.refused_depth)
         run.pass_steps.add(lap.key)  # (the steps gone through, for the pass's line in the desk's history)
@@ -7631,7 +7663,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             # (which reads the page again, whole, failing closed: Browser.gate_read)
             if (_terms_gate(agree, data, words, await self._gate_own_words(agree))
                     or _attestation_gate(agree, data, *await self._gate_read())) \
-                    and _may_accept_notices():
+                    and _may_accept_notices() and not (run.seen_form and await self._waits_first(run, data, agree)):
                 run.did("pressed", agree)
                 before = run.maybe
                 if run.seen_form:  # (an attestation's page may be the last step)
@@ -7909,6 +7941,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             learned_buttons.forget(place, key)
             return None
         button, looked = same[0], _fingerprint(data)
+        if await self._waits_first(run, data, button):
+            return None
         if await self._going_on_agrees(run, data, "", button):  # (what it agrees to is theirs, whoever pressed it once)
             return _Then.STOP
         run.went_in.over.keep_asked(data)
@@ -8690,7 +8724,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         agree = next((b for b in notice.get("buttons") or [] if not b.get("disabled")
                       and (_AGREES.match(final_text(b.get("text") or ""))
                            or takes_ok and _TAKES_IN.match(final_text(b.get("text") or "")))), None)
-        allowed = ai and agree is not None and _may_accept_notices()
+        allowed = ai and agree is not None and _may_accept_notices() and not (  # (their own press may have opened it)
+            run.seen_form and _persons_hands(run) and await self._waits_first(run, data, agree))
         if allowed and agree is not None and heading not in agreed:
             run.did("pressed", agree)
             before = run.maybe
@@ -9063,7 +9098,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             where = ("Filled and waiting on its last page, whose \u201c" + said + "\u201d sends the application."
                      if sends_it == "last" else
                      "Filled and waiting on a page whose \u201c" + said + "\u201d may send the application (the site "
-                     "doesn't say whether another step follows).")
+                     "doesn't say whether another step follows)."
+                     + (" Autopilot leaves such a button to you until you have checked a first application."
+                        if run.page in self.srv.browser.may_send else ""))
         run.reason = f"{where} {READY_CHECKED}{sourced} Check it in the desk's browser window, then press Submit."
         if run.pressed_before:
             run.reason = (f"{where} {READY_CHECKED} Submit was pressed for this job "
@@ -9205,13 +9242,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
     async def _went_to_a_step(self, before: dict[str, Any]) -> bool:
         """After the person's Submit pressed a button that might send the application or go on to a step of it (Phenom's
-        newer form, formjs.PHFF_JS): does the same form show other boxes now, its own way on or its send still to press,
-        and nothing that thanks the person? What proves that nothing was sent (_nothing_sent): a page that only might be
-        a step (a survey after it went in, a sign-up's) is none, and the person is asked to look."""
+        newer form, formjs.PHFF_JS; a step's button that autopilot left to them, _waits_first): does the same form show
+        other boxes now, its own way on or its send still to press, and nothing that thanks the person? What proves that
+        nothing was sent (_nothing_sent): a page that only might be a step (a survey after it went in, a sign-up's) is
+        none, and the person is asked to look."""
         try:
             data, text = await self._look()
         except Exception:
             return False
+        if not before.get("phenom"):  # (a step's button left to them, on any other site: _waits_first)
+            return bool(host_of(data.get("url") or "") == host_of(before.get("url") or "")
+                        and _step_place(data) != _step_place(before) and _app_labels(data) - _app_labels(before)
+                        and _goes_on_with_it(data, text))
         same_form = _bare(data.get("url") or "") == _bare(before.get("url") or "")
         return bool(same_form and _app_labels(data) - _app_labels(before) and not confirmations(text)
                     and not CONFIRMATION_RE.search(text or "")
@@ -9407,6 +9449,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return self._call_ready(run, data, own.held == "changed")
         if not result.get("submitted") and run.status in ("skipped", "submitted"):  # (and so not pressed: see there)
             return
+        if by_person and result.get("submitted"):
+            run.step_theirs = run.step_theirs or srv.browser.may_send.pop(run.page, None) is not None
         if result.get("submitted") and not result.get("confirmed"):
             run.pressed_before = True  # it may have gone: Submit for me never presses it again
             run.thanked = ()  # (what an earlier step's press may have done says nothing of this one)
@@ -11667,6 +11711,31 @@ _REVIEWS = re.compile(r"^\W*(?:final )?(?:review|summary)\W*$|\breview (?:and|&|
                       r"information))\b|\bapplication (?:review|summary)\b", re.I)
 _SENDS_IT = re.compile(r"^(?!.*\b(?:another|new|view|withdraw)\b).*\bapplication\b", re.I)
 _ONLY_IT_ASKS = re.compile(r"r[e\u00e9]sum[e\u00e9]|\bcv\b|authori[sz]ed to work|sponsor", re.I)
+
+
+# The job systems whose application ends in a button that says it sends it, known from the review pages the live checks
+# reached there: a step's Next or Continue on one never does. (Phenom's says it for itself, step by step: PHFF_JS)
+_SUBMITS_LAST = frozenset({"workday", "oracle_hcm", "successfactors", "eightfold", "ukg", "csod", "brassring",
+                           "jobvite", "applicantstack", "neogov", "greenhouse", "lever"})
+# Where a page says which of its steps it is ("Step 2 of 4", "Section 1/3"); never a list's "Page 1 of 9"
+_WHICH_STEP = re.compile(r"\b(?:step|section|part)\s+(\d{1,2})\s*(?:of|/)\s*(\d{1,2})\b", re.I)
+
+
+def _another_follows(data: dict[str, Any], button: dict[str, Any], words: str, bar: list[tuple[str, str]]) -> bool:
+    """Does the page (`words`, its whole text, and `bar`, its progress bar's steps) say that another step of the
+    application follows this step's button, so that pressing it sends nothing? In doubt, no."""
+    if button.get("step_follows") or _REVIEWS.search(final_text(str(button.get("text") or ""))):
+        return True  # (Phenom's own form says so; or it's a button to the review page)
+    said = [(int(m[1]), int(m[2])) for h in data.get("headings") or [] for m in _STEP_OF.finditer(str(h))]
+    said = said or [(int(m[1]), int(m[2])) for m in _WHICH_STEP.finditer(words)]
+    if said:
+        return all(at < of for at, of in said)
+    states = [state for _, state in bar]
+    if "current" in states:
+        return states[-1] != "current"
+    frame = re.match(r"f\d+-", str(button.get("id") or ""))
+    at = (data.get("frame_urls") or {}).get(frame[0] if frame else "") or data.get("url") or ""
+    return detect_ats(str(at)) in _SUBMITS_LAST
 
 
 def _goes_on_with_it(data: dict[str, Any], text: str) -> bool:

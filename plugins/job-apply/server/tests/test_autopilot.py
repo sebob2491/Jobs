@@ -24,6 +24,7 @@ from job_apply import desk as desk_module
 from job_apply.browser import SubmitBlocked
 from job_apply.desk import Desk
 from job_apply.pipeline import Applier, Run
+from job_apply.review_check import Look
 from job_apply.tracker import Tracker, pressed_by, week_key
 
 NOON = datetime.now().replace(hour=12, minute=0, second=0, microsecond=0).timestamp()
@@ -1384,11 +1385,14 @@ def test_the_first_ones_card_offers_to_send_the_next_ones(auto, width):
 
 
 @pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
-@pytest.mark.parametrize("why", ["off", "checked"])
+@pytest.mark.parametrize("why", ["off", "checked", "a_step"])
 def test_no_offer_with_autopilot_off_or_a_first_one_checked(auto, why):
     ids = waiting_jobs(auto)
     if why == "off":
         auto.autopilot.on = False
+    elif why == "a_step":  # (it waits on a step whose button may send it: no review page to check)
+        for r in auto.applier.runs.values():
+            r.look_at = [Look("may_send", label="Continue").said()]
     else:
         auto.autopilot.checked = {"at": "2026-12-01", "job_id": 1}
 
@@ -2920,10 +2924,14 @@ def step_two(*questions: str, button: str = "Continue") -> str:
             f'required>{asked}<button type="submit">{button}</button></form></body></html>')
 
 
-def a_desk_on(srv, job_apply_home) -> Desk:
+def a_desk_on(srv, job_apply_home, checked: bool = True) -> Desk:
+    """A desk with autopilot on, its first application checked (else no step's button that may send is pressed:
+    test_first_step.py)."""
     wanted(job_apply_home)
     desk = Desk(srv)
     desk.autopilot.change({"autopilot": True})
+    if checked:
+        desk.autopilot.check(0)
     desk._save_settings()
     a = desk.applier
     a.keep_queue = a._queue_owner = a._queue_restored = True

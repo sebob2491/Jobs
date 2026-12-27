@@ -292,7 +292,9 @@ opens a page on your computer (served by the plugin on `127.0.0.1`):
    the desk's own No to a sign-up, which you can turn off). Your name must be on it, and your
    resume where the site asks for one. Any jobs, schools, dates and degrees its review page shows
    must be your profile's. Nothing on it may sign you up for texts or marketing, or give up a
-   legal right. And the desk must have seen every page of it. If anything is off, the job waits
+   legal right. And the desk must have seen every page of it. While you type or click on that
+   page, it waits until you have been still for 5 seconds and looks it over again; press its
+   Submit yourself and the desk doesn't press it too. If anything is off, the job waits
    for your own **Submit**, and its card lists what to look at. Each finished
    application's card (and a stopped one's)
    has a **What went in** panel: the answers the desk gave on each page, the files it
@@ -320,7 +322,8 @@ opens a page on your computer (served by the plugin on `127.0.0.1`):
 **Autopilot** (Settings, Applying; off unless you turn it on) does this by itself once a day: it searches, fills up
 to 10 openings that fit, and leaves them for you. It works while the desk is open and your computer is on and awake.
 It sends nothing until you have checked one it filled and pressed **Submit, and send the next ones for me**, which
-also turns on **Submit for me**. From then on it sends the ones it is sure of and the rest wait for you. It never takes
+also turns on **Submit for me**. Until then, where a page doesn't say whether its **Continue** goes on to another step
+or sends the application, it leaves that button to you: press **Submit** on the job's card. From then on it sends the ones it is sure of and the rest wait for you. It never takes
 a LinkedIn or Indeed opening or one you added, sends at most 2 applications to one employer in 7 days (yours count),
 and slows down or stops where a site pushes back. While two days' worth of its applications wait for you, it picks no more. After a restart it goes on with the applications it had begun, and
 those then wait for your Submit (at most 5 at a time: the others wait on their cards). One that may have gone in already is never filled again by itself: its card asks you to

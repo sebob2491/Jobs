@@ -181,6 +181,8 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   jobs, schools, dates and degrees its review page shows are the profile's, it agrees to nothing the desk never agrees
   to, and the desk saw every page of it; any other, and one begun before the desk restarted, waits for the user's own
   Submit, with what to look at listed on its card.
+  While the user types or clicks in that page it waits until they have been still for 5 seconds, then looks the page
+  over again; where they press its Submit themselves, the desk doesn't press it too, and the card asks them to check.
 - **May never have reached the employer** (a notice on Home, and `may_never_have_reached_them` in `list_jobs`): versions
   before 0.4.81 could press a posting's own button and record it as sent. Each one named has **Apply again** and **It
   went in**, both the user's to press: an email from the employer confirming the application means it went in.
@@ -546,7 +548,9 @@ A switch on the desk's page (Settings, Applying, **Let the desk find, fill and s
 day**), off unless the user turns it on. Once a day the desk searches, fills up to the day's limit (10, set there;
 never over 25) of the openings that fit, at most 2 to one employer in 7 days, and leaves them on Home. It sends by
 itself only after the user checked one it filled and pressed **Submit, and send the next ones for me** (which turns **Submit for me**
-on), and only an application the look before a send found nothing on. It never takes a LinkedIn or Indeed opening or
+on), and only an application the look before a send found nothing on. Until that first check it also leaves the user
+any step's button that may itself send the application (the page doesn't say whether another step follows): the job's
+card says so, and their Submit there presses it. It never takes a LinkedIn or Indeed opening or
 one the user added, never gets past a bot check, and stops sending after 3 sends in a day with no confirmation. While two days' worth of its
 jobs wait for the user, it picks no more. A job marked skipped, or applied to, with `update_job` is not sent. After a
 restart it goes on with the jobs it had begun (5 at most; the others wait on their cards), but one that may have gone in already (a step's button was pressed and no

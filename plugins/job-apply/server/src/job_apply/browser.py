@@ -828,6 +828,9 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         # the tabs a click of the desk's or Claude's tools is under way in (click): a press the Job Desk hears there
         # meanwhile is that click, never the person's (pipeline._listen_for_hand)
         self._clicking: dict[Page, int] = {}
+        # a step's button the desk leaves to the person as what may send the application, by its id and words, in each
+        # tab (pipeline.Applier._waits_first): read as the Submit it may be, until it's pressed or the job goes on
+        self.may_send: dict[Page, tuple[str, str]] = {}
         # how many times the desk's or Claude's tools took each tab to act in or read (page()): a box changed in a tab
         # while this count moved may be theirs, never taken for the person's (pipeline.Applier.corrections)
         self._acts: dict[Page, int] = {}
@@ -1141,6 +1144,9 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         await self._mark_signed(page, result)
         if result.get("phenom") or page.context in self._locked:
             await self._lock_sends(page)
+        for a in result["actions"]:
+            if (a["id"], a["text"]) == self.may_send.get(page):
+                a.update(is_submit=True, sends="unknown")
         self._actions = {a["id"]: a for a in result["actions"]}
         return result
 
@@ -2746,7 +2752,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 info = await button.evaluate(ELEMENT_INFO_JS, timeout=3000)
             except (PlaywrightError, PlaywrightTimeout):
                 raise SubmitBlocked("The submit button isn't on the page any more; look at the page again") from None
-            if not (info.get("sends") or SUBMIT_RE.search(info.get("label") or "")
+            theirs = action_id == self.may_send.get(page, ("", ""))[0] and self._actions.get(action_id, {}).get("sends")
+            if not (info.get("sends") or theirs or SUBMIT_RE.search(info.get("label") or "")
                     or info.get("formSubmit") and FINALISH_RE.match(final_text(info.get("text") or ""))):
                 # an id from before the page (or the tab) changed now names something else
                 raise SubmitBlocked(f"{info.get('label')!r} isn't a submit button; look at the page again")

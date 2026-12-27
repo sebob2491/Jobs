@@ -27,7 +27,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     each page and the review page with them;
   - `browser.py` and `formjs.py`: the browser and the form reader; the browser's tabs, menus, dates, uploads and
     blocks are in `browser_tabs.py`, `browser_menus.py`, `browser_dates.py`, `browser_uploads.py`, `browser_blocks.py`,
-    and practice mode's lock on a send in `browser_lock.py`;
+    practice mode's lock on a send in `browser_lock.py`, and the person's own keys and presses in a page about to be
+    sent in `browser_hands.py`;
   - `config.py`: paths, the profile, settings and secrets (and `live_test_identity`);
   - `systems.py`: the job systems' names, domains, password domains and mail domains, one table (standard library only,
     nothing a person writes reaches it); `ats.py`, `pipeline.PASSWORD_SITES`, `mailbox.ATS_MAIL_DOMAINS`,
@@ -370,8 +371,16 @@ this file says otherwise, it wins.
   - a question the desk couldn't read, a resume the site kept from before, or a window still loading over the page;
   - a page of it the desk didn't see or couldn't read (a draft opened past its first pages, steps the site went past, one
     begun before the desk restarted), a dialog over it, or a way into an application still on it.
-  The desk presses only the button it looked over, in the tab it looked at, and not while something the page sent has no
-  answer yet (the person's own press there, say: `pipeline_sending.STILL_SENDING`). The person's own Submit on a card never
+  The desk presses only the button it looked over, in the tab it looked at. It doesn't send while the person is at work
+  in that page, for "Submit for me" and autopilot alike: from its own last act there it hears the person's keys and
+  presses out of the page's reach (`browser_hands.py`: that there was one, and which button; never what is typed).
+  - A key or a press: it waits until the page has been still for 5 seconds (`pipeline_sending.HANDS_STILL`), then looks
+    the page over again; still at work after 2 minutes, the job waits for their Submit.
+  - Something the site sent right after an act of theirs, with no answer yet: it waits up to 30 seconds
+    (`ANSWER_WAIT`), then the job waits for them. What a site sends by itself never holds a send.
+  - Their own press of the page's Submit: the desk never presses it after them, and its card asks them to check.
+
+  The person's own Submit on a card never
   presses a Submit in a window the site opened over the page for something the desk never agrees to (a waiver, a sign-up):
   the page's own is pressed where the window leaves it free, else the card says the window is theirs to answer first.
   With autopilot on, the desk also begins jobs by itself, under the rule below.
@@ -392,6 +401,11 @@ this file says otherwise, it wins.
   them on: `Desk._read_settings`). A job the person turned down or applied to since, wherever they said it (Claude's
   `update_job`, Not interested on another open desk), is asked of the tracker at its turn, at each page and at the press
   itself, and never sent by the desk, the person's own with "Submit for me" too (`Applier._says_no`).
+  Until the person has checked a first one, it presses no step's button that may itself send the application: where
+  the page doesn't say that another step follows (which step it is of how many, a progress bar, Phenom's own form, a
+  button to the review page, or a job system whose last button is known to say it submits: `pipeline._another_follows`,
+  `_SUBMITS_LAST`), the job waits, ready, for the person's Submit (`Applier._waits_first`), and such a page is never
+  the first one checked (`Run.at_a_step`). Their Submit there presses the button; steps after it go on as before.
   A step's button it pressed on a form may be the one that sends, whatever it reads, and
   so may the agree button of a notice that press opened: until a further step of the application shows
   (`Applier._step_shown`: never with a notice open over the page, nor at the same address with the same boxes),

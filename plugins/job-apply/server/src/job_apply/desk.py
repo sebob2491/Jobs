@@ -1430,6 +1430,9 @@ class Desk:
             raise ValueError("Autopilot didn't pick this one. Press Submit to send it.")
         if not (run.status == "ready" or run.status == "needs_you" and run.need == "captcha"):
             raise ValueError("It isn't waiting on its review page. Press Submit there once it is.")
+        if run.at_a_step():
+            raise ValueError("It waits on a step whose button may or may not send it, so it can't be the first one you "
+                             "check. Press Submit to go on with this one.")
         a.submit_now(job_id)
         a.auto_submit = True
         self.autopilot.check(job_id)
