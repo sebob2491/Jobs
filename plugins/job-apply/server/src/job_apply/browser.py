@@ -898,6 +898,9 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         # a step's button the desk leaves to the person as what may send the application, by its id and words, in each
         # tab (pipeline.Applier._waits_first): read as the Submit it may be, until it's pressed or the job goes on
         self.may_send: dict[Page, tuple[str, str]] = {}
+        # the Applies on each tab's page that are other jobs' (their ids and words: pipeline.Applier._other_jobs), never
+        # read as a button that sends this one
+        self.other_applies: dict[Page, set[tuple[str, str]]] = {}
         # how many times the desk's or Claude's tools took each tab to act in or read (page()): a box changed in a tab
         # while this count moved may be theirs, never taken for the person's (pipeline.Applier.corrections)
         self._acts: dict[Page, int] = {}
@@ -1214,6 +1217,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         for a in result["actions"]:
             if (a["id"], a["text"]) == self.may_send.get(page):
                 a.update(is_submit=True, sends="unknown")
+            if (a["id"], a["text"]) in self.other_applies.get(page, ()):
+                a["other_job"] = True
         self._actions = {a["id"]: a for a in result["actions"]}
         return result
 
@@ -2753,9 +2758,10 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             page = await self.page()
             data = await self._extract(page)
             # not a footer's job-alerts "Submit" (marked aside): pressing it sends no application
-            # nor Workday's hidden button under the cover that takes the click (covered): pressing it does nothing
+            # nor Workday's hidden button under the cover that takes the click (covered): pressing it does nothing; nor
+            # another job's Apply (other_job)
             return [a for a in data["actions"] if a.get("is_submit") and not a.get("disabled") and not a.get("aside")
-                    and not a.get("covered")]
+                    and not a.get("covered") and not a.get("other_job")]
 
     async def behind_something(self, element_id: str) -> bool:
         """Would a press on an element land on something over it instead (a window of the site's)? True if it's gone."""

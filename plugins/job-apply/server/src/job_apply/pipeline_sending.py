@@ -73,9 +73,10 @@ class OwnPress:
     hands: Hands | None = None  # what the person does in that tab meanwhile
     words: str = ""  # the button's own
     held: str = ""  # why it wasn't pressed: "changed" (the page: to be looked over again), HANDS_SAY's, or "off"
+    shown: dict[str, Any] = field(default_factory=dict)  # the page as it was looked over
 
     def looked_over(self, page: Any, data: dict[str, Any], button: str) -> None:
-        self.page, self.button, self.boxes = page, button, boxes_as_shown(data)
+        self.page, self.button, self.boxes, self.shown = page, button, boxes_as_shown(data), data
         self.words = next((" ".join(str(a.get("text") or "").split())[:60] for a in data.get("actions") or []
                            if a.get("id") == button), "")
 
@@ -126,13 +127,14 @@ def _submits(data: dict[str, Any]) -> list[dict[str, Any]]:
     """The buttons that send the application (browser.find_submit's), never a cookie banner's, nor a dialog's where the
     page has one of its own, greyed for a moment or not."""
     ours = _the_pages_own(data) or [a for a in data.get("actions") or [] if a.get("is_submit")]
-    return [a for a in ours if not (a.get("disabled") or a.get("aside") or a.get("covered") or a.get("cookie"))]
+    return [a for a in ours if not (a.get("disabled") or a.get("aside") or a.get("covered") or a.get("cookie")
+                                    or a.get("other_job"))]
 
 
 def _the_pages_own(data: dict[str, Any]) -> list[dict[str, Any]]:
     """The page's Submits outside any dialog, one it has greyed for now too."""
     return [a for a in data.get("actions") or [] if a.get("is_submit") and not (
-        a.get("in_dialog") or a.get("aside") or a.get("covered") or a.get("cookie"))]
+        a.get("in_dialog") or a.get("aside") or a.get("covered") or a.get("cookie") or a.get("other_job"))]
 
 
 def _over_the_page(data: dict[str, Any]) -> str:

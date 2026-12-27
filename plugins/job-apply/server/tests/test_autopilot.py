@@ -130,6 +130,33 @@ def test_three_sends_with_no_confirmation_stop_autopilot_until_settled(job_apply
     assert t.may_press(ids[4], "autopilot", 10, 2, NOON + DAY + 60) == ""  # (a day on)
 
 
+@pytest.mark.parametrize("taken", [True, False])
+@pytest.mark.parametrize("by", ["autopilot", "person"])
+def test_a_steps_press_counts_until_a_further_step_shows(job_apply_home, taken, by):
+    """As a Submit's press does, in the day (autopilot's) and the employer's week; among those with no confirmation only
+    once the desk has seen none; never against its own job, and never in place of a Submit's."""
+    t = Tracker()
+    one, two, there = job(t, 1, "Fab 1"), job(t, 2, "Fab 2"), job(t, 3, "Fab 1")
+    if taken:
+        t.take(one, NOON - 60)
+    before = row(t, one)
+    for _ in range(2):  # (a step, and the next)
+        t.step_pressed(one, by, NOON)
+        assert t.held(two, 1, 1, NOON) == ("day_full" if by == "autopilot" else "")
+        assert t.held(there, 9, 1, NOON) == "employer_week" and t.held(one, 1, 1, NOON) == ""
+        assert t.unsure(NOON) == 0
+        t.step_over(one, sent=False)
+        assert row(t, one) == before and t.held(two, 1, 1, NOON) == t.held(there, 9, 1, NOON) == ""
+    t.step_pressed(one, by, NOON)
+    t.step_over(one, sent=True)
+    assert t.unsure(NOON) == t.unsure(NOON + 60) == (by == "autopilot")
+    assert press(t, one, cap=1, per_employer=1) == ""  # (its Submit after all: the one row, confirmed)
+    t.step_pressed(one, by, NOON)
+    t.step_over(one, sent=False)
+    assert row(t, one)["state"] == "confirmed" and t.unsure(NOON) == 0
+    assert len(t.sends()) == 1 and t.held(two, 1, 1, NOON) == "day_full"
+
+
 @pytest.mark.parametrize("how", ["row", "applied", "history"])
 def test_a_job_pressed_already_is_never_autopilots_again(job_apply_home, how):
     t = Tracker()

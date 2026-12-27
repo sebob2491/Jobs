@@ -168,9 +168,10 @@ class NotInterested:
         addresses = [url, *((job.get("url"), job.get("apply_url")) if job is not None else ()), *aliases]
         return next((self.by_url[u] for u in {normalize_url(a) for a in addresses if a} if u in self.by_url), None)
 
-# A send's states, each further on than the one before: autopilot queued the job; its Submit is being pressed (and, left
-# so by a crash, may have gone); pressed with no confirmation; confirmed
-SEND_STATES = ("taken", "pressing", "unconfirmed", "confirmed")
+# A send's states, each further on than the one before: autopilot queued the job; a step's button that may be what sends
+# it was pressed and no further step has shown since (step_pressed); its Submit is being pressed (and, left so by a
+# crash, may have gone); pressed with no confirmation; confirmed
+SEND_STATES = ("taken", "step", "pressing", "unconfirmed", "confirmed")
 # how long an employer's sends count against its limit, and how many of autopilot's own sends in a day may show no
 # confirmation before it stops sending
 SEND_WEEK = timedelta(days=7)
@@ -1320,17 +1321,48 @@ class Tracker:
             else:
                 self.conn.execute("DELETE FROM sends WHERE job_id = ?", (job_id,))
 
+    @_locked
+    def step_pressed(self, job_id: int, by: str, now: float) -> None:
+        """A step's button that may be what sends autopilot's job is about to be pressed, by autopilot or the person: it
+        counts as a Submit's press does until a further step shows (step_over). One whose Submit was pressed keeps its
+        row."""
+        with self._writing():
+            row = self._send(job_id) or self._new_send(job_id)
+            if row["state"] in ("taken", "step"):
+                row.update({"by": by, "sent_at": _stamp(now), "state": "step"})
+                if by == "autopilot":
+                    row.update(auto_at=row["sent_at"], auto_state="step")
+                self._put_send(row)
+
+    @_locked
+    def step_over(self, job_id: int, sent: bool) -> None:
+        """What came of that press: a further step showed, so it sent nothing and no longer counts; or (`sent`) none
+        did, and it may have gone in with no confirmation."""
+        with self._writing():
+            row = self._send(job_id)
+            if row is None or row["state"] != "step":
+                return
+            if sent:
+                if row["auto_state"]:
+                    self._put_send({**row, "auto_state": "unconfirmed"})
+            elif row["taken_at"]:
+                self._put_send({**row, "by": "autopilot", "sent_at": "", "state": "taken", "auto_at": "",
+                                "auto_state": ""})
+            else:
+                self.conn.execute("DELETE FROM sends WHERE job_id = ?", (job_id,))
+
     def _held(self, job_id: int, was: dict[str, Any] | None, cap: int, per_employer: int, now: float) -> str:
-        """Why autopilot may not press this job's Submit now, or "" (may_press)."""
+        """Why autopilot may not press this job's Submit now, or "" (may_press). A step's press of its own
+        (step_pressed) says nothing of it: the one application counts once."""
         job = self.conn.execute("SELECT company, status, applied_at FROM jobs WHERE id = ?", (job_id,)).fetchone()
-        if (was is not None and was["state"] != "taken") or (job and (job["applied_at"]
-                                                                      or job["status"] in SENT_STATUSES)) \
+        if (was is not None and was["state"] not in ("taken", "step")) \
+                or (job and (job["applied_at"] or job["status"] in SENT_STATUSES)) \
                 or self.conn.execute(f"SELECT 1 FROM events WHERE job_id = ? AND {_PRESSED_NOTE}",
                                      (job_id, ONLY_A_STEP)).fetchone():
             return "pressed_before"
         moment = datetime.fromtimestamp(now, timezone.utc)
-        sent = self._own_presses()
-        if self._unsure(moment) >= UNCONFIRMED_MOST:
+        sent = [(r, at) for r, at in self._own_presses() if r["job_id"] != job_id]
+        if self._unsure(moment, job_id) >= UNCONFIRMED_MOST:
             return "unconfirmed"
         today = moment.astimezone().date()
         if sum(1 for _, at in sent if at >= moment or at.astimezone().date() == today) >= cap:
@@ -1342,17 +1374,20 @@ class Tracker:
         return ""
 
     def _own_presses(self) -> builtins.list[tuple[dict[str, Any], datetime]]:
-        """Autopilot's own presses of Submit kept in sends, each with when (auto_at, auto_state)."""
+        """Autopilot's own presses kept in sends, of Submit or of a step that may have sent it, each with when (auto_at,
+        auto_state)."""
         own = [dict(r) for r in self.conn.execute(
             "SELECT job_id, auto_at, auto_state FROM sends WHERE auto_state != ''")]
         return [(r, t) for r in own if (t := _moment(r["auto_at"])) is not None]
 
-    def _unsure(self, moment: datetime) -> int:
-        """Autopilot's presses of the last day that showed no confirmation, whose jobs the person hasn't settled. A
-        clock set back never frees one: a time later than now counts as now's."""
+    def _unsure(self, moment: datetime, but: int | None = None) -> int:
+        """Autopilot's presses of the last day that showed no confirmation, whose jobs the person hasn't settled (`but`:
+        never this one). A clock set back never frees one: a time later than now counts as now's. Not a step's while
+        the desk is still at the page after it."""
         unsure = 0
         for row, at in self._own_presses():
-            if row["auto_state"] != "confirmed" and at >= moment - UNCONFIRMED_WITHIN:
+            if (row["job_id"] != but and row["auto_state"] not in ("confirmed", "step")
+                    and at >= moment - UNCONFIRMED_WITHIN):
                 there = self._the_job(job_id=row["job_id"])
                 unsure += there is None or there["status"] not in (*SENT_STATUSES, "skipped")
         return unsure
@@ -1406,7 +1441,7 @@ class Tracker:
         return {name: len(jobs) for name, jobs in counted.items()}
 
     def _marks(self) -> builtins.list[tuple[int, str, str]]:
-        """Every send by anyone, as (job, employer as named, when): a press of Submit kept in sends, a job marked
+        """Every send by anyone, as (job, employer as named, when): a press kept in sends, a job marked
         applied (sent_jobs), and one whose history says Submit was pressed (so that a week begun before sends was kept
         counts too)."""
         marks = [(r["job_id"], str(r["employer"] or ""), r["sent_at"]) for r in self.conn.execute(

@@ -184,7 +184,7 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   While the user types or clicks in the application, on any page of it, the desk waits until they have been still for 5
   seconds, then looks the page over again before it goes on or sends; where they press the page's button themselves
   (Continue or Submit), the desk doesn't press it too, and if it may have sent it, the card asks them to check.
-  Where a step's button may have sent the application, whoever pressed it, the desk never presses another job's Apply on
+  Where a step's button, or a Submit that showed no confirmation, may have sent the application, whoever pressed it, the desk never presses another job's Apply on
   the page after it, nor fills in another job's form it led to: the card asks the user to check whether it went in. If
   it didn't, they open this job's form in the desk's browser window and press Carry on; its Submit is then theirs.
 - **May never have reached the employer** (a notice on Home, and `may_never_have_reached_them` in `list_jobs`): versions
@@ -556,7 +556,7 @@ on), and only an application the look before a send found nothing on. Until that
 any step's button that may itself send the application (the page doesn't say whether another step follows), and after
 it whenever it couldn't send that one just then (Submit for me off, the queue paused, a limit reached, a job filled
 again after a restart): the job's card says so, and their Submit there presses it. It never takes a LinkedIn or Indeed opening or
-one the user added, never gets past a bot check, and stops sending after 3 sends in a day with no confirmation. While two days' worth of its
+one the user added, never gets past a bot check, and stops sending after 3 sends in a day with no confirmation (an application a step's button may have sent counts as one, in the limits too). While two days' worth of its
 jobs wait for the user, it picks no more. A job marked skipped, or applied to, with `update_job` is not sent. After a
 restart it goes on with the jobs it had begun (5 at most; the others wait on their cards), but one that may have gone in already (a step's button was pressed, by the desk or
 by the user in its window, and no further step showed) is never filled again by itself: its card asks the user to check.

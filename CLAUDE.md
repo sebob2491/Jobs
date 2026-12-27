@@ -351,9 +351,9 @@ this file says otherwise, it wins.
   page as it lands: one that waited while a step was saved, its button the Submit by then or another
   step of the application there (`formjs.STEP_JS`: one the desk hasn't looked at), is taken back
   (`browser._press_as_it_was`), and the page is looked at again.
-  - After a step's press that may have sent the application (until a further step of it shows: `Run.maybe_sent`, one
-    mark whoever's job it is and whoever pressed: the desk, the person themselves where the desk hears it, below, or
-    their Submit on the card of a step left to them), an Apply that the page says is another job's is never pressed, as
+  - After a press that may have sent the application, a step's or a Submit that showed no confirmation (until a further
+    step of it shows: `Run.maybe_sent`, one mark whoever's job it is and whoever pressed: the desk, the person
+    themselves where the desk hears it, below, or their Submit on its card), an Apply that the page says is another job's is never pressed, as
     a way on or as a Submit (`browser.OTHER_JOBS_JS`, `Applier._other_jobs`). The page says so where the Apply stands
     under a heading over other jobs ("Similar jobs", "You may also like"), or in a card with another name than this
     job's title: once the page thanks for applying or says it went in, by that alone (its heading or link saying nothing
@@ -365,7 +365,8 @@ this file says otherwise, it wins.
     page headed by a job the page before listed as another, and, once a page has thanked for applying, where it leads
     back to the first step (or, once an earlier page has listed other jobs so, whatever its thanks, to that step with
     other boxes beside its own two or more), or, once one has said it was received, sent, submitted or complete, to the
-    posting (`_led_off`). A form their Carry on finds in the tab after that is their word to go on there (never one the desk
+    posting (`_led_off`). Before any such press, another job's Apply beside the application's own Submit is told apart the
+    same way and never taken for it (`Browser.other_applies`). A form their Carry on finds in the tab after that is their word to go on there (never one the desk
     took up again by itself); its Submit is theirs, and in autopilot's job so is any step's button that may be what
     sends it (`Run.led_off`), whatever a first one checked allows.
 
@@ -440,8 +441,9 @@ this file says otherwise, it wins.
   nothing but the person fills that job again, after a restart, a closed browser or a site's error (`Run.maybe_sent`,
   `may_have_sent`; the person's own press of a step's button or a Submit in the desk's window counts the same from the
   moment it's heard, kept in the queue file then: `Applier._their_send`), nor is that button pressed a second time in
-  the same pass where the site took what the first press sent (`Applier._still_at_it`; while the site hasn't answered, for the person's own job too). The limits are asked at
-  the press itself, as the person has them then. Left alone, it doesn't pile up: with two days' worth of its jobs
+  the same pass where the site took what the first press sent (`Applier._still_at_it`; while the site hasn't answered,
+  for the person's own job too). Such a press counts in the limits as a Submit's does, once for a job whatever is
+  pressed after it, until a further step shows (`Tracker.step_pressed`, `step_over`). The limits are asked at the press itself, as the person has them then. Left alone, it doesn't pile up: with two days' worth of its jobs
   waiting for the person it picks no more (`autopilot.PILE_DAYS`), and a restart fills at most 5 begun ones again by
   itself (`pipeline.FILL_AGAIN_MOST`; the others keep a card).
   Turning it off takes what it queued and hasn't begun out of the

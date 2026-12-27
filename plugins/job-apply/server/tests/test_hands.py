@@ -67,7 +67,7 @@ class Site:
         return [body for path, body in self.posts if path == "/sent"]
 
 
-def goes(srv, home, site: Site, who: str, meanwhile=None):
+def goes(srv, home, site: Site, who: str, meanwhile=None, then=None):
     one = srv.add_job(url=f"{site.at}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
     a = sending(srv, home).applier
 
@@ -79,6 +79,10 @@ def goes(srv, home, site: Site, who: str, meanwhile=None):
             r = a.enqueue(one, submit=True, by=who)
             await until(lambda: r.status not in ("queued", "running") and r.job_id not in a._slots, timeout=100,
                         about=state(r))
+            if then is not None:  # (what the person presses on its card)
+                then(a, r)
+                await until(lambda: r.status not in ("queued", "running") and r.job_id not in a._slots, timeout=100,
+                            about=state(r))
             return r
         finally:
             if hand is not None:
@@ -182,6 +186,7 @@ def test_their_own_press_there_goes_once(srv, job_apply_home, monkeypatch, how, 
     assert len(site.sent()) == 1, (site.posts, r.log)
     assert (r.status, r.need, r.pressed_before) == ("needs_you", "check_submit", True), (r.reason, r.log)
     assert "You pressed its \u201cSubmit Application\u201d yourself" in r.reason, r.reason
+    assert next_start(srv).runs[r.job_id].reason == pipeline.RESTART_YOURS
 
 
 @needs_browser
@@ -558,9 +563,11 @@ def test_their_press_is_kept_the_moment_its_heard(srv, job_apply_home, monkeypat
     finally:
         site.server.shutdown()
     pipeline.queue_path().write_text(kept, encoding="utf-8")
-    after = next_start(srv)
-    assert not after.tasks and (after.runs[one].need, after.runs[one].reason) == ("check_submit",
-                                                                                   pipeline.RESTART_MAYBE)
+    for _ in range(2):  # (whatever the button reads, its card says that they pressed it; and at the next start too)
+        after = next_start(srv)
+        assert not after.tasks and (after.runs[one].need, after.runs[one].reason) == ("check_submit",
+                                                                                      pipeline.RESTART_YOURS)
+        after._save_queue()
     assert len(site.sent()) == 1
     assert begun[0]["state"] == "under_way" and "submit" not in begun[0]  # (before any press of theirs, too)
 

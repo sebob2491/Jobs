@@ -325,7 +325,7 @@ It sends nothing until you have checked one it filled and pressed **Submit, and 
 also turns on **Submit for me**. Until then, where a page doesn't say whether its **Continue** goes on to another step
 or sends the application, it leaves that button to you: press **Submit** on the job's card. From then on it sends the ones it is sure of and the rest wait for you
 (and while it can't send, because **Submit for me** is off, you paused the queue or a limit is reached, such a **Continue** waits for you too). It never takes
-a LinkedIn or Indeed opening or one you added, sends at most 2 applications to one employer in 7 days (yours count),
+a LinkedIn or Indeed opening or one you added, sends at most 2 applications to one employer in 7 days (yours count, and so does one that a **Continue** may have sent),
 and slows down or stops where a site pushes back. While two days' worth of its applications wait for you, it picks no more. After a restart it goes on with the applications it had begun, and
 those then wait for your Submit (at most 5 at a time: the others wait on their cards). One that may have gone in already is never filled again by itself: its card asks you to
 check. On Windows, the installed desk can also **Start the Job Desk when I sign in**.

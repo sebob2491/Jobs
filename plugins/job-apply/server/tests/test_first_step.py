@@ -213,3 +213,118 @@ def test_the_one_more_try_brings_no_submit_of_theirs_with_it(srv, job_apply_home
     r.status, r.again_at, r.step_theirs = "failed", 1.0, True
     a._again_due()
     assert r.status == "queued" and not r.step_theirs and a._left_to_them(r)[0]
+
+
+NO_WORD = "<html><body><h1>All done, Sam</h1><p>See you soon.</p></body></html>"
+
+
+def another(srv, a, n: int, company: str) -> str:
+    """Why autopilot may not send another job, of this employer, just now; "" where it may."""
+    job = srv.tracker().upsert({"url": f"https://careers.example.com/other/{n}", "title": f"Technician {n}",
+                                "company": company})[0]["id"]
+    return srv.tracker().held(job, a.daily_cap, a.per_employer_week, a.clock())
+
+
+def limits(a, cap: int = 9, per_employer: int = 9) -> None:
+    a.daily_cap, a.per_employer_week = cap, per_employer
+
+
+@needs_browser
+@pytest.mark.parametrize("ends", [THANKED, NO_WORD])
+def test_a_step_that_may_have_sent_it_counts_once_as_a_submit_does(srv, job_apply_home, monkeypatch, ends):
+    """In the day's limit, the employer's, and the stop after 3 sends with no confirmation; over a restart too, until
+    the person says what came of it."""
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    a, posts, t = sending(srv, job_apply_home).applier, [], srv.tracker()
+    r = one_pass(srv, a, the_pages(second=ends), posts, lambda: a.enqueue(one, submit=True, by="autopilot"))
+    assert posts == [f"{STEP}/posted"] and r.status == "needs_you", (r.reason, r.log)
+    for desk in (a, next_start(srv), next_start(srv)):
+        assert desk.runs[one].need == "check_submit" or ends is NO_WORD and desk is a, desk.runs[one].reason
+        assert [s["job_id"] for s in t.sends()] == [one] and t.unsure(a.clock()) == 1
+        limits(desk, cap=1)
+        assert another(srv, desk, 1, "Fab 1") == "day_full"
+        limits(desk, cap=2, per_employer=1)
+        assert another(srv, desk, 1, "Fab 1") == "" and another(srv, desk, 2, "Acme Fab") == "employer_week"
+        limits(desk, cap=2, per_employer=2)
+        assert another(srv, desk, 2, "Acme Fab") == ""
+    _sent_today(srv, a, "unconfirmed", "Fab 2")  # (two more)
+    limits(a)
+    assert another(srv, a, 1, "Fab 1") == "unconfirmed"
+    srv.update_job(one, status="applied")  # (they checked: it went in)
+    assert another(srv, a, 1, "Fab 1") == ""
+
+
+@needs_browser
+@pytest.mark.parametrize("last", ["Submit Application", "Submit"])
+def test_a_step_that_sent_nothing_counts_for_nothing_and_a_submit_after_it_once(srv, job_apply_home, monkeypatch,
+                                                                                last):
+    """With one application a day allowed, a two-step one still goes, and counts once; while it is only waiting on a
+    question at its second step, it doesn't count."""
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    desk, posts, t = sending(srv, job_apply_home), [], srv.tracker()
+    a = desk.applier
+    limits(a, cap=1, per_employer=1)
+    seen, real = [], t.may_press
+
+    def may_press(*args):
+        seen.append([s["state"] for s in t.sends()])
+        return real(*args)
+
+    monkeypatch.setattr(t, "may_press", may_press)
+    pages = the_pages(second=step_two("What is your favorite tool here", button=last))
+    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, submit=True, by="autopilot"))
+    assert posts == [f"{STEP}/posted"] and r.need == "questions", (r.reason, r.log)
+    assert t.unsure(a.clock()) == 0
+    if last != "Submit":  # (its page says nothing of which one it is: in doubt it holds its place)
+        assert another(srv, a, 1, "Fab 1") == ""
+
+    def answered():
+        desk.answer(one, [{"label": q["label"], "value": "A torque wrench", "remember": False} for q in r.questions])
+        return r
+
+    r = one_pass(srv, a, pages, posts, answered)
+    assert posts == [f"{STEP}/posted", f"{STEP}/sent"] and r.status == "submitted", (r.reason, r.log)
+    (row,) = t.sends()
+    assert (row["state"], row["auto_state"]) == ("confirmed", "confirmed") and seen[0] in (["taken"], ["step"]), seen
+    assert t.unsure(a.clock()) == 0 and another(srv, a, 1, "Fab 1") == "day_full"
+
+
+@needs_browser
+def test_the_persons_own_press_of_a_step_counts_as_theirs(srv, job_apply_home):
+    """At the employer in its 7 days, and in no limit of autopilot's own sends, as their Submit does."""
+    from test_hands import Site, as_its_filled, goes, page
+
+    site = Site({"/apply/1": page().replace("Submit Application", "Continue"), "POST /sent": NO_WORD}, {"/sent": 1})
+    kept = []
+
+    async def person(srv, a):
+        kept.append(a)
+        tab = await as_its_filled(srv)
+        await tab.click("#s", no_wait_after=True)
+
+    r = goes(srv, job_apply_home, site, "autopilot", person)
+    assert len(site.sent()) == 1 and r.status == "needs_you", (r.reason, r.log)
+    a, (row,) = kept[0], srv.tracker().sends()
+    assert (row["by"], row["state"], row["auto_state"]) == ("person", "step", "")
+    limits(a, cap=1, per_employer=1)
+    assert another(srv, a, 1, "Fab 1") == "" and another(srv, a, 2, "Acme Fab") == "employer_week"
+
+
+def test_a_step_not_kept_in_the_ledger_is_not_pressed(srv, job_apply_home, monkeypatch):
+    import sqlite3
+
+    from job_apply.tracker import Tracker
+
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+    r = a.enqueue(one, submit=True, by="autopilot")
+
+    def locked(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(Tracker, "step_pressed", locked)
+    with pytest.raises(pipeline._NotKept):
+        a._may_send(r, {"url": f"{STEP}/apply/1", "fields": [], "headings": []}, "Continue")
+    assert not r.maybe_sent

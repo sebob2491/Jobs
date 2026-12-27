@@ -594,7 +594,8 @@ class Autopilot:
         waiting their turn, and those that wait for the person now, whenever they were taken."""
         sent = 0
         for row in self.desk.srv.tracker().sends():
-            if row["taken_at"] and row["state"] in ("confirmed", "unconfirmed"):
+            if row["taken_at"] and (row["state"] in ("confirmed", "unconfirmed")
+                                    or row["state"] == "step" and row["auto_state"] == "unconfirmed"):
                 with contextlib.suppress(ValueError, TypeError, OverflowError, OSError):
                     sent += self._day(datetime.fromisoformat(row["sent_at"]).timestamp()) >= self._day()
         mine = [r for r in self.desk.applier.runs.values() if r.by == "autopilot"]
