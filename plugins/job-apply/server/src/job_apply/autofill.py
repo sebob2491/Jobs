@@ -3008,9 +3008,11 @@ def _export_choice(field: dict, prof: Profile, label: str) -> str | None:
     if citizen and len(other) == 1 and same_country(prof.get("work_authorization.citizenship") or "United States",
                                                     "United States") \
             and re.search(r"\bcitizenship\b", label) \
-            and re.search(r"\bnot (?:listed|in (?:the|this) list)\b.{0,30}\b(?:choose|select) (?:the )?other\b", label) \
+            and re.search(r"\bnot (?:listed|in (?:the|this) list)\b.{0,30}\b(?:choose|select) (?:the )?other\b",
+                          label) \
             and not field.get("search") and not (field.get("paged") and len(field["options"]) >= PAGED_LIST_PAGE) \
-            and not any(same_country(o, "United States") or re.search(r"\b(?:united states|u s a?|usa)\b", norm(o))
+            and not any(same_country(o, "United States")
+                        or re.search(r"\b(?:united states|u s a?|usa)\b", norm(o))
                         for o in options):
         return other[0]
     return None
@@ -3651,10 +3653,11 @@ def _reads_question(getter: Getter) -> bool:
     return getter in _READS_QUESTION or bool(getattr(getter, "reads_question", False))
 
 
-_READS_QUESTION = {_citizenship, _contracted_here, _no_relatives_named, _relatives, _government, _travel, _previously_employed,
-                   _currently_employed, _no_sponsorship, _sponsorship, _UNDER_18, _OVER_18, _phone, _masked_phone,
-                   _local_or_relocate, _lives_in, _veteran, _has_degree, _citizenship_proof, _clearance_held,
-                   _clearance_said, _us_service, _military, _work_proof, _dod_employee}
+_READS_QUESTION = {
+    _citizenship, _contracted_here, _no_relatives_named, _relatives, _government, _travel, _previously_employed,
+    _currently_employed, _no_sponsorship, _sponsorship, _UNDER_18, _OVER_18, _phone, _masked_phone,
+    _local_or_relocate, _lives_in, _veteran, _has_degree, _citizenship_proof, _clearance_held, _clearance_said,
+    _us_service, _military, _work_proof, _dod_employee}
 
 HOW_HEARD = (r"(how|where) did you (first )?(hear|find|learn (about|of|that))|"
              r"\bhow you (first )?(heard|found out|learned|learnt) (about|of) (us|(this|the|our) (job|position|"

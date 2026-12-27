@@ -65,9 +65,8 @@ from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (LAST_LOOKS, LookedOver, OwnPress, SendingMixin, _asks, _asks_the_same, begun_before,
                                boxes_as_shown, its_submit, lines_said, looks_said, step_numbers, own_press, things_said)
 from .review_check import (ABOUT_WHOLE, Look, Put, box_agrees, from_the_box_before, goes_on_by, going_on_agrees,
-                           going_on_said, names_agreement, signatures_in, takes_it_for_them, waiver_above, window_agrees,
-                           words_above,
-                           yes_agrees)
+                           going_on_said, names_agreement, signatures_in, takes_it_for_them, waiver_above,
+                           window_agrees, words_above, yes_agrees)
 
 
 # The tracker's note after a Submit that the page then showed had only gone on to a further step (Applier._nothing_sent)

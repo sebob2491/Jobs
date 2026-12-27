@@ -34,7 +34,8 @@ def test_the_employers_own_site_is_the_profiles_company_website(shown):
 
 
 @pytest.mark.parametrize("shown, employer", [
-    ("Association Career Site", "HonorHealth"), ("Capital One Event", "Capital One"), ("Health Website", "Banner Health"),
+    ("Association Career Site", "HonorHealth"), ("Capital One Event", "Capital One"),
+    ("Health Website", "Banner Health"),
     ("Banner Health Website", "HonorHealth"), ("Indeed Website", "HonorHealth"), ("Indeed", "HonorHealth"),
     ("HonorHealth Job Board", "HonorHealth"), ("HonorHealth Website referral", "HonorHealth")])
 def test_any_other_source_is_still_looked_at(shown, employer):

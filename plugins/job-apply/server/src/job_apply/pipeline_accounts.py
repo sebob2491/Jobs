@@ -499,7 +499,8 @@ class AccountsMixin:
                                         f"on {site}", code="no_step_button")
         if view == "consent":
             agrees = pipeline._consent_boxes(data)
-            ticked = await self._said_terms(agrees, in_window=True)  # (read with the words it answers to, as any account's terms box)
+            # (read with the words it answers to, as any account's terms box)
+            ticked = await self._said_terms(agrees, in_window=True)
             if len(ticked) < len(agrees):
                 other = next(f for f in agrees if str(f["id"]) not in {str(t["id"]) for t in ticked})
                 return await self._account_theirs(run, data, f"{pipeline._cap(site)} has no account for your email "
