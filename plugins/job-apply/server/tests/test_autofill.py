@@ -8381,6 +8381,30 @@ def _answered(label, company="Linde", kind="radio_group", answers=(), profile=No
     ("Do you have any relatives who work for Linde franchisees?", "Linde"),
     ("Do you have any relatives employed at Linde or one of its dealers?", "Linde"),
     ("Do you have any relatives who work for Linde or its contractors?", "Linde"),
+    # (who a relative is, how related, or whom they'd supervise, and then somebody else)
+    ("Do you have any relatives employed by Linde, including spouse or children, or Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde, including a parent or a sibling at Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde, including Praxair or Airgas?", "Linde"),
+    ("Are you related to anyone employed by Linde by marriage or by Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde or by Blood Centers of Arizona?", "Linde"),
+    ("Do you have a relative employed at Linde that you would supervise, or Praxair?", "Linde"),
+    ("Do you have a relative employed at Linde that you know of, or Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde or a significant other's company?", "Linde"),
+    ("Do you have any relatives employed by Linde or a significant other at Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde or Family Dollar?", "Linde"),
+    ("Do you have any relatives employed by Warner Brothers or Praxair?", "Warner Brothers"),
+    ("Do you have any relatives employed at any Linde store or a Praxair distribution center?", "Linde"),
+    ("Do you have any relatives employed at Linde or a warehouse nearby?", "Linde"),
+    ("Do you have any relatives employed at Linde or distribution centers of Praxair?", "Linde"),
+    ("Do you have any relatives employed at Linde or any of its plants or dealers?", "Linde"),
+    ("Do you have any relatives employed at Linde or its warehouse contractors?", "Linde"),
+    ("Do you have any relatives employed at this property or another property?", "Linde"),
+    ("Do you have any relatives employed at this hotel or casinos nearby?", "The Venetian Resort"),
+    ("Do you have any relatives employed by Linde, Praxair, or any potential conflict of interest?", "Linde"),
+    ("Do you have any relatives employed by Linde or any conflict of interest with Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde, Praxair or a significant other?", "Linde"),
+    ("Do You Have Any Relatives Employed By Linde, Praxair, Or A Significant Other?", "Linde"),
+    ("Do you have any relatives employed by Linde or the warehouse next door?", "Linde"),
 ])
 def test_a_relative_at_another_company_is_never_answered_from_relatives_at_employer(label, company):
     assert _answered(label, company) is None
@@ -8426,6 +8450,27 @@ def test_a_relative_at_another_company_is_never_answered_from_relatives_at_emplo
     ("Do you have any relatives employed by Goodwill of Central and Northern Arizona?",
      "Goodwill of Central and Northern Arizona"),
     ("Do you have any relatives employed by Example Distributors?", "Example Distributors"),
+    # (who counts as a relative, how they're related, whom they'd supervise)
+    ("Do you have any relatives employed by Linde, including spouse, parents, children, or in-laws?", "Linde"),
+    ("Do you have any relatives employed by Linde, including a parent or sibling?", "Linde"),
+    ("Do You Have Any Relatives Employed By Linde, Including Spouse, Parents, Or In-Laws?", "Linde"),
+    ("Do you have any relatives employed by Linde, including your Spouse/Partner, Parents, Children or In-Laws?",
+     "Linde"),
+    ("Do you have any relatives employed by Warner Brothers, including a brother or sister?", "Warner Brothers"),
+    ("Are you related to anyone employed by Linde, by blood or by marriage?", "Linde"),
+    ("Are you related to anyone employed by Linde, either by blood, marriage or adoption?", "Linde"),
+    ("Are you related to anyone who works at Linde through blood or marriage?", "Linde"),
+    ("Do you have a relative employed at Linde that you would supervise or be supervised by?", "Linde"),
+    ("Do you have a family member employed at Linde whom you would supervise or report to?", "Linde"),
+    ("Do you have any relatives employed by Linde or a significant other?", "Linde"),
+    ("Do you have any relatives employed by Linde or close friends?", "Linde"),
+    # (more of its own places, and a conflict that names nobody)
+    ("Do you have relatives employed at any Linde store or distribution center?", "Linde"),
+    ("Do you have any relatives employed by Linde or any of its warehouses?", "Linde"),
+    ("Do you have any relatives employed by Linde or any of its plants?", "Linde"),
+    ("Do you have any relatives employed by Linde or any of its clubs?", "Linde"),
+    ("Do you have any relatives employed at this hotel or casino?", "The Venetian Resort"),
+    ("Do you have any relatives employed by Linde or any potential conflict of interest?", "Linde"),
 ])
 def test_a_relative_at_this_employer_is_still_no(label, company):
     assert _answered(label, company) == "No"
@@ -8458,6 +8503,18 @@ _NDA_ASM = ("Do you have any agreement with your current employer or any other e
     "Have you signed a non-solicitation or confidentiality agreement that limits use of proprietary information in "
     "your employment?",
     "Have you signed an agreement that restricts the use of trade secrets in your work?",
+    # (nor is what may not be told, posted, kept or taken away, whatever the verb and whatever job it is of)
+    "Do you have a non-compete or an NDA that bars you from sharing details of your job?",
+    "Do you have a non-compete or an NDA that keeps you from telling others about your role?",
+    "Do you have a non-compete or an NDA that keeps you from talking about the duties of the position?",
+    "Do you have a non-compete or an NDA that bars you from posting about your job?",
+    "Do you have a non-compete or an NDA that requires you to keep information from your work confidential?",
+    "Do you have a non-compete or an NDA that prohibits you from taking files from a job?",
+    "Do you have a non-compete or an NDA that prohibits you from taking the job files?",
+    "Do you have a non-compete or an NDA that bars you from removing documents from your job?",
+    "Do you have a non-compete or an NDA that hinders the use of trade secrets in your role?",
+    "Do you have a non-compete or an NDA that conflicts with the disclosure of your job duties?",
+    "Do you have a non-compete or confidentiality agreement? A yes will not conflict with your candidacy.",
     # (somebody else's agreement)
     "Would your spouse\u2019s non-compete prevent you from working here?",
     "Are you affected by your spouse's non-compete agreement?",
@@ -8468,6 +8525,30 @@ def test_a_competitor_or_a_confidentiality_agreement_is_asked(label):
     # (asked even where the person answered the common question: "non-compete or similar" says nothing of either)
     assert _answered(label, answers={"non_compete": "No"}) is None
     assert _answered(label) is None
+
+
+# (more verbs that limit the work, and more of what they limit: the common answer's too)
+_LIMITED = (
+    "Do you have any non-compete, non-solicitation or confidentiality agreements that could conflict with your "
+    "employment with Matheson?",
+    "Are you subject to a non-compete, NDA, or any other agreement that would conflict with employment at Matheson?",
+    "Do you have any non-compete or non-disclosure agreements that would hinder your ability to work for Matheson?",
+    "Have you signed a non-compete or confidentiality agreement that could impair your ability to do this job?",
+    "Do you have a non-compete or non-disclosure agreement that would bar you from working here?",
+    "Are you subject to a non-compete or confidentiality agreement that would keep you from working for Matheson?",
+    "Are you subject to any non-compete or non-disclosure agreements that would impact your job at Matheson?",
+    "Are you subject to any non-compete or non-disclosure agreements that may impact your role at Matheson?",
+    "Are you subject to any non-compete or non-disclosure agreements that would affect your candidacy?",
+    "Are you subject to any non-compete or non-disclosure agreements that would interfere with your job duties?",
+    "Are you subject to any non-compete or non-disclosure agreements that would interfere with the duties of this "
+    "position?",
+    "Are there any agreements (non-compete, NDA) that prohibit you from doing the job you are applying for?",
+    "Are there any agreements (non-compete, NDA) that would restrict or prevent you from taking this job?",
+    "Are you subject to any non-compete or non-disclosure agreements that would restrict you from taking a position "
+    "with Matheson?",
+    "Are you subject to any non-compete or non-disclosure agreements that would preclude you from assuming this "
+    "position?",
+)
 
 
 @pytest.mark.parametrize("label", [
@@ -8495,6 +8576,7 @@ def test_a_competitor_or_a_confidentiality_agreement_is_asked(label):
     "Do you have a non-compete, trade secret or confidentiality agreement that limits your ability to use your skills "
     "at Matheson?",
     "Are you bound by a non-compete with a former business partner or the Example family of companies?",
+    *_LIMITED,
 ])
 def test_an_agreement_that_limits_the_work_is_still_no(label):
     assert _answered(label, "Matheson") == "No"
@@ -8510,6 +8592,7 @@ def test_an_agreement_that_limits_the_work_is_still_no(label):
     "duties of this position?",
     "Are you currently subject to any non-compete or non-disclosure agreements which would restrict you from being "
     "hired?",
+    *_LIMITED,
 ])
 def test_the_common_answer_is_given_where_the_agreement_limits_the_work(label):
     unsaid = {"background": {}}  # (the person's own answer alone, never the background's)
@@ -8578,6 +8661,7 @@ def test_the_plain_salary_is_still_answered():
     "Desired Salary (hourly or annual)", "Salary Expectations (Hourly/Annual)",
     "What are your salary expectations (hourly or yearly)?", "Salary requirement (please specify hourly or annual)",
     "Desired compensation (annual or hourly)", "Annual salary desired (for hourly roles, multiply by 2080)",
+    "Salary/Hourly expectations", "Salary/Hourly Expectations *", "What are your salary/hourly expectations?",
 ])
 def test_a_salary_box_that_takes_either_unit_gets_the_yearly_one(label):
     assert _answered(label, kind="text") == "$70,000"

@@ -1854,9 +1854,9 @@ _AROUND_IT = r"(?:(?:sub ?)?contractor|dealer(?:ship)?|distributor|franchise(?:e
 _NOBODY_ELSE = (
     r"(?:(?:in|within|over|during) the (?:past|last)|in any (?:capacity|way|role|position)|(?:at|on) (?:any|this|the) "
     r"(?:time|board)|at present|now|currently|presently|previously|formerly|recently|ever|as|full|part|temporar\w*|not|"
-    r"(?:the )?board|(?:an? |any )?(?:member|director|officer|friend|relative|famil(?:y|ies)|(?:former|current|past) "
-    r"(?:employee|associate|team member))s?|who|whom|whose|that|which|how|has|have|had|is|are|was|were|do|does|did|"
-    r"will|would|if|so|whether|when|what|please|list|provide|their|his|her|"
+    r"(?:the )?board|(?:an? |any )?(?:member|director|officer|friend|relative|famil(?:y|ies)(?! dollar\b)|"
+    r"(?:former|current|past) (?:employee|associate|team member))s?|who|whom|whose|that|which|how|has|have|had|is|are|"
+    r"was|were|do|does|did|will|would|if|so|whether|when|what|please|list|provide|their|his|her|"
     r"your (?:relationship|relatives?|spouse|family)|married|living|live|related|anyone|someone|applied|"
     r"applying|seeking)\b")
 # - another place, division or company of its own ("its affiliates", "any other Linde location", "our hotels"): a
@@ -1865,10 +1865,30 @@ _ITS_PLACE = (r"(?:locations?|facilit(?:y|ies)|stores?|sites?|branch(?:es)?|offi
               r"subsidiar(?:y|ies)|affiliates?|affiliated|parent|related|sister|predecessors?|successors?)\b")
 _ITS_COMPANY = (r"(?:compan(?:y|ies)|organi[sz]ations?|firms?|business(?:es)?|entit(?:y|ies)|brands?|restaurants?|"
                 r"hotels?|resorts?|propert(?:y|ies)|employer)\b")
+#   a warehouse or the like with its owner said ("any of its plants"), or bare at the end ("any Linde store or
+#   distribution center", "this hotel or casino"), never "a warehouse nearby"
+_ITS_SITE = (r"(?:(?:distribution|fulfillment) cent(?:er|re)s?|warehouses?|plants?|clubs?|casinos?|clinics?|"
+             r"hospitals?)\b")
 # The rest of its name before the "or" ("Linde Gas and Equipment Inc or ..."), never words of the question's own
 _REST_OF_ITS_NAME = (r"(?: (?!(?:or|and|as|in|at|on|by|for|with|within|full|part|now|today|currently|presently|either|"
                      r"working|who|if|do|does|are|is|have|has|yes|no|policy|employees?|staff|please|note|required)\b)"
                      r"[a-z0-9]+){0,4}?")
+# What may follow this employer's name and names nobody, taken out before the "or"s after it are read: who counts as a
+# relative ("including spouse, parents or in-laws", "or a significant other"), how they're related ("by blood or by
+# marriage"), whom they'd supervise, or a conflict of interest. Only whole, up to the end or an "or" ("... or a sibling
+# at Praxair" stays)
+_KIN = (r"(?:(?:(?:a|an|any|your|other|immediate|close|personal) )*(?:spouses?|husbands?|wife|wives|"
+        r"significant others?|(?:domestic|life) partners?|parents?|mothers?|fathers?|child(?:ren)?|sons?|daughters?|"
+        r"step ?(?:parents?|child(?:ren)?|relatives?)|grand ?(?:parents?|child(?:ren)?)|siblings?|brothers?|sisters?|"
+        r"aunts?|uncles?|cousins?|nieces?|nephews?|in laws?|relatives?|family members?|friends?)\b)")
+_BOND = r"(?:blood|birth|marriage|adoption)\b"
+_NAMES_NOBODY = re.compile(
+    rf"(?:(?: or)? (?:including|such as)(?: (?:(?:or|and) )*(?:{_KIN}|(?:your )?partners?\b))+|"
+    rf"(?: (?:or|and)(?: or)? {_KIN})+|"
+    rf"(?: either)? (?:by|through) {_BOND}(?:(?: (?:or|and))?(?: (?:by|through))? {_BOND})*|"
+    r" (?:that|whom?)(?: (?:you|would|will|may|might|could|be|directly|indirectly|either|or|and|to|by|"
+    r"supervis(?:e|ed|ing)|manag(?:e|ed|ing)|reports?|reporting)\b)+|"
+    r" (?:or|and)(?: (?:a|any|other))*(?: (?:potential|possible))? conflicts? of interest)(?=$| (?:or|and)\b)")
 
 
 def _background(key: str, *, unless: str | None = None) -> Getter:
@@ -1893,17 +1913,21 @@ _CONFIDENTIALITY = re.compile(r"\b(?:non ?disclosure|confidentiality|nda|trade s
 # Somebody else's agreement ("your spouse's non-compete"), never "the Linde family of companies" or a business partner
 _ANOTHERS_AGREEMENT = re.compile(r"\b(?:spous\w*|husband|wife|fianc\w*|(?:domestic|life|your) partner|"
                                  r"famil(?:y|ies)(?! of\b)|household|relatives?)\b")
-# (never what it limits the telling or the use of: "...prevents you from discussing your work", "...restricts the use of
-# trade secrets in your work"; nor "will not affect your ..."). The common question non_compete
-# (data/question_bank.yaml) has the same words, and _ANOTHERS_AGREEMENT's
+# (never what it limits the telling, the keeping or the use of: "...prevents you from discussing your work",
+# "...restricts the use of trade secrets in your work", "...from taking files from a job"; nor "will not affect your
+# ..."). The common question non_compete (data/question_bank.yaml) has the same words, and _ANOTHERS_AGREEMENT's
 _LIMITS_THE_WORK = re.compile(
     r"(?<!not )(?<!n t )\b(?:impact|interfere|impede|restrict(?!ive\b)|limit(?!ed to\b)|prevent|prohibit|affect|"
+    r"preclude|hinder|impair|conflict(?=(?:s|ed|ing)? with\b)|bar(?=(?:s|red|ring)? (?:you|your|employment)\b)|"
     # (the job by itself right after the verb: "...that would impact this role", "...restrict you in this position")
-    r"preclude)\w*\b(?:(?: with)?(?: you (?:in|for|from))? (?:this|the) (?:position|role|job)\b|"
-    r"(?:(?!\b(?:disclos|discuss|shar(?:e|ing)|reveal|divulg|say|tell|talk|speak|us(?:e|ing)\b)).){0,80}?\b"
-    r"(?:your (?:ability|eligibility|employment|work|duties|performance|activities)\b|"
+    r"keep(?=(?:s|ing)? you from\b))\w*\b(?:(?: with)?(?: you (?:in|for|from))? (?:this|the) (?:position|role|job)\b|"
+    r"(?:(?!\b(?:disclos|discuss|shar(?:e|ing)|reveal|divulg|say|tell|talk|speak|us(?:e|ing)\b|communicat|publish|"
+    r"posting\b|files?\b|documents?\b|information\b|secrets?\b)).){0,80}?\b"
+    r"(?:your (?:ability|eligibility|employment|work|job|role|candidacy|duties|performance|activities)\b|"
     r"you (?:from )?(?:being )?(?:work|perform|join|accept|start|provid|employed|hired|fulfil)\w*|"
-    r"performance of (?:the|this) (?:position|role|job)\b|(?:employment|work) (?:with|for|at|here)\b))")
+    r"you from (?:doing|taking|assuming) (?:on )?(?:this|the|an?|any|another) (?:job|position|role)\b"
+    r"(?! (?:file|document|information|secret))|(?:performance|duties) of (?:the|this) (?:position|role|job)\b|"
+    r"(?:employment|work) (?:with|for|at|here)\b))")
 
 
 # What binds a person, by the names that are no other thing's
@@ -1935,7 +1959,9 @@ def _and_somebody_else(label: str, company: str, names: str, ours: str) -> bool:
     whose = r"(?:(?:any|one|some|all|an?|other|another|of) )*"
     its = rf"(?:its|our|their|the|this|these|(?:{names})(?: s)?)"
     nobody = (rf"{_NOBODY_ELSE}|(?:(?:by|for|at|with|in|of|within) )?(?:{whose}(?:{its} (?:other )?)?{_ITS_PLACE}|"
-              rf"(?:{whose}{its} (?:other )?)?{_ITS_COMPANY}|{ours}(?!(?: s)? (?:[a-z]+ )?{_AROUND_IT}))")
+              rf"(?:{whose}{its} (?:other )?)?{_ITS_COMPANY}|"
+              rf"{whose}(?!the ){its} (?:other )?{_ITS_SITE}|(?:the )?{_ITS_SITE}(?=$| (?:or|and)\b)|"
+              rf"{ours}(?!(?: s)? (?:[a-z]+ )?{_AROUND_IT}))")
     around = rf"(?:(?!(?:as|and|or|{_ITS_PLACE})\b)[a-z]+ ){{0,3}}?({_AROUND_IT})"
 
     def another(rest: str) -> bool:  # (`rest`: what follows an "or", or this employer's name)
@@ -1944,12 +1970,12 @@ def _and_somebody_else(label: str, company: str, names: str, ours: str) -> bool:
     # (an "&" is a name's own; a slash, and a comma in a list of names, is the "or" it stands for: "Linde, Praxair or
     # Airgas", never "Linde, Inc.")
     said = re.sub(r"\band\s*/\s*or\b", "or", label.replace("&", " "), flags=re.I)
-    said = re.sub(r"\s*/\s*(?:or\b)?|,(?!\s+(?:Inc|LLC|Ltd|Corp|Co|LP|LLP|PLC)\b)(?=\s+[A-Z][^?.;]*\b(?:or|and)\b)",
+    said = re.sub(r"\s*/\s*(?:or\b)?|,(?!\s+(?:Inc|LLC|Ltd|Corp|Co|LP|LLP|PLC)\b)(?=\s+[A-Z][^?.;]*\b(?i:or|and)\b)",
                   " or ", said)
     for part in re.split(r"[?;!)]|\((?!\s*(?:or|and)\b)|\.\s+(?=[A-Z])", said):
         asked = norm(part)
         for m in re.finditer(rf"\b(?:by|for|at|with|of) {ours}", asked):
-            rest = asked[m.end():]
+            rest = after = _NAMES_NOBODY.sub("", asked[m.end():])
             if (who := re.match(rf"(?: s)?(?: (?:authori[sz]ed|independent|approved|certified|licensed|third party))? "
                                 rf"({_AROUND_IT})", rest)) and who[1] not in own:
                 return True
@@ -1963,7 +1989,7 @@ def _and_somebody_else(label: str, company: str, names: str, ours: str) -> bool:
             # (past other words: "Linde in any capacity or for the union", "... full time or at another company")
             further = (rf"\b(?:or|and) (?:(?:by|for|at) |(?=(?:another|any other) (?:[a-z]+ )?{_ITS_COMPANY}|"
                        r"elsewhere\b))")
-            if any(another(asked[o.end():]) for o in re.finditer(further, asked) if o.start() >= m.end()):
+            if any(another(after[o.end():]) for o in re.finditer(further, after)):
                 return True
     return False
 
@@ -3984,9 +4010,11 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # A salary or compensation question that says the job is by the hour (Carvana's "This is an HOURLY position. What is
     # your desired compensation"): never the yearly desired_salary; the common question's pay only where that answer is
     # itself by the hour (resolve_field, _by_the_hour). One that takes either unit, "Desired Salary (hourly or annual)",
-    # is the yearly one's
+    # and a "Salary/Hourly expectations", is the yearly one's
     ("hourly_salary", rf"(?!(?=.*\d).*\b(?:are|do|did|have|will|would|can|could) you\b)"
-                      rf"(?=.*\b{_HOURLY}\b)(?=^(?!.*\b(?:(?:annual|yearly)(?! (?:bonus|review|raise|increase))|"
+                      rf"(?=.*\b{_HOURLY}\b)"
+                      r"(?=^(?!(?:(?:what are )?your )?(?:desired )?salary (?:or |and )?hourly expectations?$)"
+                      r"(?!.*\b(?:(?:annual|yearly)(?! (?:bonus|review|raise|increase))|"
                       r"annually|(?<!times )(?:per|a) year)\b).*\b(?:salary|compensation)\b)",
      lambda p, j: None, None, None),
     # The hours a week the person wants (`hours_per_week`), asked as how many or as a desired figure: not the hours of

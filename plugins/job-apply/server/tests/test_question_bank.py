@@ -66,6 +66,12 @@ def test_each_common_question_covers_the_wordings_employers_asked(bank_id, label
     assert hits == [bank_id], (label, hits)
 
 
+def test_the_non_compete_question_has_the_rules_own_words_for_an_agreement_that_limits_the_work():
+    """autofill._LIMITS_THE_WORK reads norm()'s words, the entry's pattern the label as written: the same words else."""
+    words = autofill._LIMITS_THE_WORK.pattern.replace("(?<!n t )", "(?<!n['\u2019]t )")
+    assert words.replace(")).){0,80}", r"))[\s\S]){0,80}") in BANK["non_compete"]["match"]
+
+
 @pytest.mark.parametrize("label", [
     "Start Date",  # a past job's
     # (questions91: a confidentiality agreement with no word that it limits the work, which most people have signed,
