@@ -100,7 +100,9 @@ FUZZ_WORDS = ["Master's", "PhD", "Doctorate", "MBA", "Bachelor's", "Associate", 
               # (someone else's question, and the person's turned round: each opens its label, as a form words it)
               "is your spouse", "does your spouse have", "is anyone in your household", "are you, your partner or",
               "are you not", "aren't you", "I am not", "would you be unable to",
-              "is there anything preventing you from"]
+              "is there anything preventing you from",
+              # (who works there, what binds them, what they are: the words of the questions91 rules)
+              "relatives", "contractor of", "non-compete", "confidentiality agreement", "US person", "please select"]
 LEVELS = ["High School", "Some College", "Associate's Degree", "Bachelor's Degree", "Master's Degree", "Doctorate",
           "MBA"]
 YES_NO = ["Yes", "No"]
@@ -288,7 +290,9 @@ def test_resolve_field_never_claims_more_than_the_profile_says():
     answered, wrong = _fuzz(oracle, profile)
     took = time.process_time() - start
     assert not wrong, "\n".join(map(repr, wrong[:20]))
-    assert answered > FUZZ_LABELS // 10  # (the fuzz reaches the rules: about one label in six is answered)
+    # (the fuzz reaches the rules: about one label in ten is answered, 381 of 4,000 with the words of questions91, most
+    # of which make a label the person's own to answer)
+    assert answered > FUZZ_LABELS // 12
     # (A rule gone slow, such as a pattern that backtracks on some label, is this process's own work: its CPU time,
     # never the wall clock, which also counts the time the suite's other workers had the cores. It took 5.2 s by the
     # wall clock on a Windows runner with 8 workers on 4 cores, Dec 14; about 1.2 s of CPU on a Linux session. 10 s

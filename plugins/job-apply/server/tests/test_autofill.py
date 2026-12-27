@@ -4,7 +4,7 @@ import re
 import pytest
 import yaml
 
-from job_apply import autofill
+from job_apply import autofill, config
 
 from job_apply.autofill import (
     choose_option,
@@ -8318,3 +8318,881 @@ def test_a_sponsor_is_no_other_person(label, rule):
     prof = Profile({**_ADULT, "work_authorization": {"authorized_to_work": True, "requires_sponsorship": False}})
     ans = resolve_field(f(label, kind="select", options=["Yes", "No"]), prof)
     assert ans is not None and ans.rule == rule
+
+
+# ---- answers that said more than the profile does: each is asked now (questions91, point 10)
+
+_SAYS = {"background": {k: False for k in ("relatives_at_employer", "restrictive_agreement")},
+         "preferences": {"willing_to_relocate": True, "willing_to_travel": True, "desired_salary": "$70,000"},
+         "personal": {"first_name": "Sam", "last_name": "Rivera", "email": "sam@example.com",
+                      "phone": "480-555-0100"}}
+
+
+def _answered(label, company="Linde", kind="radio_group", answers=(), profile=None, **field):
+    entries = [{"match": q["match"], "bank": q["id"], "answer": dict(answers)[q["id"]]}
+               for q in config.question_bank() if q["id"] in dict(answers)]
+    options = ["Yes", "No"] if kind in ("radio_group", "select", "listbox") else []
+    ans = resolve_field(f(label, kind, options=options, **field),
+                        Profile({**_SAYS, **(profile or {}), "answers": entries}),
+                        {"company": company, "title": "Technician", "location": "Tempe, AZ"})
+    return None if ans is None else ans.value
+
+
+@pytest.mark.parametrize("label, company", [
+    ("Close family ties to a Deloitte employee could also impair Deloitte\u2019s independence as Chewy\u2019s auditor "
+     "should you become employed by Chewy. Do you have a close family member (spouse or equivalent, parent, "
+     "dependent, non-dependent child, and/or sibling) that currently works for Deloitte?", "Chewy"),
+    ("Do you have any relatives employed by a competitor of Linde?", "Linde"),
+    ("Do you have a relative who works for a supplier of Linde?", "Linde"),
+    ("Are any of your relatives employed at Linde or by one of its vendors?", "Linde"),
+    ("Do you have a family member who works for a Linde customer?", "Linde"),
+    ("Do you have relatives who work at Linde or work full time for Praxair?", "Linde"),
+    ("Do you have any relatives or close acquaintances that work at Swift/Knight Transportation?",
+     "Knight-Swift Transportation"),
+    # (two verbs or prepositions in a row still end at a name, and "this ..." can be someone else)
+    ("Do you have any relatives employed by or working at Praxair?", "Linde"),
+    ("Do you have any relatives working for/at Praxair, a Linde company?", "Linde"),
+    ("Do you have a relative who works for a distributor of Linde?", "Linde"),
+    ("Do you have any relatives employed at this or any other company, Linde included?", "Linde"),
+    ("Do you have relatives employed by this competing company, not Linde?", "Linde"),
+    ("Do you have any relatives employed by this agency?", "Linde"),
+    ("Do you have relatives who work with relatives of a Praxair employee or work for Praxair?", "Linde"),
+    # (this employer, and somebody else after it)
+    ("Do you have any relatives employed at Linde or another company?", "Linde"),
+    ("Do you have any relatives employed by Linde or any other gas company?", "Linde"),
+    ("Do you have any relatives employed at Linde or elsewhere?", "Linde"),
+    ("Do you have any relatives employed by Linde or by Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde or Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde and/or Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde/Praxair?", "Linde"),
+    ("Do you have any relatives employed at Linde, Praxair or Airgas?", "Linde"),
+    ("Do you have any relatives employed by Linde Gas & Equipment, Inc. or Praxair?", "Linde"),
+    ("Do you have any relatives employed by our company or by the union?", "Linde"),
+    ("Do you have any relatives who work for Linde or for the union?", "Linde"),
+    ("Do you have any relatives employed by Linde or one of its affiliates or by Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde in any capacity or for the union?", "Linde"),
+    ("Do you have any relatives employed at Linde or a Praxair company?", "Linde"),
+    ("Do you have any relatives who work for Linde contractors?", "Linde"),
+    ("Do you have any relatives who work for Linde or Linde contractors?", "Linde"),
+    ("Do you have any relatives employed by Bank of the West or the union?", "Bank of the West"),
+    ("Do you have any relatives who work for a Linde contractor?", "Linde"),
+    ("Do you have any relatives who work for Linde\u2019s dealers?", "Linde"),
+    ("Do you have any relatives who work for Linde authorized distributors?", "Linde"),
+    ("Do you have any relatives who work for Linde franchisees?", "Linde"),
+    ("Do you have any relatives employed at Linde or one of its dealers?", "Linde"),
+    ("Do you have any relatives who work for Linde or its contractors?", "Linde"),
+    # (who a relative is, how related, or whom they'd supervise, and then somebody else)
+    ("Do you have any relatives employed by Linde, including spouse or children, or Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde, including a parent or a sibling at Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde, including Praxair or Airgas?", "Linde"),
+    ("Are you related to anyone employed by Linde by marriage or by Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde or by Blood Centers of Arizona?", "Linde"),
+    ("Do you have a relative employed at Linde that you would supervise, or Praxair?", "Linde"),
+    ("Do you have a relative employed at Linde that you know of, or Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde or a significant other's company?", "Linde"),
+    ("Do you have any relatives employed by Linde or a significant other at Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde or Family Dollar?", "Linde"),
+    ("Do you have any relatives employed by Warner Brothers or Praxair?", "Warner Brothers"),
+    ("Do you have any relatives employed at any Linde store or a Praxair distribution center?", "Linde"),
+    ("Do you have any relatives employed at Linde or a warehouse nearby?", "Linde"),
+    ("Do you have any relatives employed at Linde or distribution centers of Praxair?", "Linde"),
+    ("Do you have any relatives employed at Linde or any of its plants or dealers?", "Linde"),
+    ("Do you have any relatives employed at Linde or its warehouse contractors?", "Linde"),
+    ("Do you have any relatives employed at this property or another property?", "Linde"),
+    ("Do you have any relatives employed at this hotel or casinos nearby?", "The Venetian Resort"),
+    ("Do you have any relatives employed by Linde, Praxair, or any potential conflict of interest?", "Linde"),
+    ("Do you have any relatives employed by Linde or any conflict of interest with Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde, Praxair or a significant other?", "Linde"),
+    ("Do You Have Any Relatives Employed By Linde, Praxair, Or A Significant Other?", "Linde"),
+    ("Do you have any relatives employed by Linde or the warehouse next door?", "Linde"),
+    # (somebody else through one of its own sites, and a conflict of interest: "no relatives here" says nothing of it)
+    ("Do you have any relatives employed by Linde or its warehouse operator Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde or its distribution center operator, Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde or any of its plants run by Praxair?", "Linde"),
+    ("Do you have any relatives employed by Linde or its warehouse staffing agency?", "Linde"),
+    ("Do you have any relatives employed by Linde or its warehouse carriers?", "Linde"),
+    ("Do You Have Any Relatives Employed By Walmart Or Its Warehouse Carriers?", "Walmart"),
+    ("Do you have any relatives employed by The Venetian or its casino operator?", "The Venetian Resort"),
+    ("Do you have any relatives employed by Banner Health or its hospital foundation?", "Banner Health"),
+    ("Do you have any relatives employed by Linde or any potential conflict of interest?", "Linde"),
+    ("Do you have any relatives employed by Linde or any potential conflicts of interest?", "Linde"),
+    ("Do you have any relatives employed by Linde or any other conflict of interest?", "Linde"),
+    ("Do you have any relatives employed by Linde or any other conflicts of interest?", "Linde"),
+])
+def test_a_relative_at_another_company_is_never_answered_from_relatives_at_employer(label, company):
+    assert _answered(label, company) is None
+
+
+@pytest.mark.parametrize("label, company", [
+    ("Do you have any friends/relatives presently employed by Example Fab?", "Example Fab"),
+    ("Is your spouse or partner employed by Acme?", "Acme"),
+    ("4. Is any member of your immediate family currently employed at Kforce or a member of the Board of Directors? "
+     ". Required", "Kforce"),
+    ("Are any of your relatives currently employed with Edward Jones?", "Edward Jones"),
+    ("Do you have a relative that works for the company?", "Matheson"),
+    ("Do you have any relatives employed by The Venetian Resort Las Vegas?", "The Venetian Resort"),
+    ("Do you have relatives working at any of our locations?", "Linde"),
+    # (two ways of saying it before the one name, a word for the place, a policy's sentence after the question)
+    ("Do you have any relatives working for/at Linde?", "Linde"),
+    ("Do you have relatives employed by/at Linde?", "Linde"),
+    ("Do you have any relatives employed by or working at Linde?", "Linde"),
+    ("Do any of your relatives work at or for Linde?", "Linde"),
+    ("Do you have any relatives employed by, or affiliated with, Linde?", "Linde"),
+    ("Do you have relatives currently employed by, or contracting for, Linde?", "Linde"),
+    ("Do you have any relatives employed at this restaurant?", "Texas Roadhouse"),
+    ("Do you have any relatives employed at this hotel?", "The Venetian Resort"),
+    ("Do you have any relatives employed by this corporation?", "Linde"),
+    ("Do you have any relatives currently employed by Linde? Employees may not work with relatives in the same "
+     "department.", "Linde"),
+    ("Do you have any relatives employed at Linde? Linde policy prohibits relatives from working with one another.",
+     "Linde"),
+    # (an "or" that names nobody else: when, how, where or what else there, or another question)
+    ("Do you have any relatives employed by Linde, Inc.?", "Linde"),
+    ("Do you have any relatives employed at Linde or this facility?", "Linde"),
+    ("Do you have any relatives employed at Linde or any of its subsidiaries or affiliates?", "Linde"),
+    ("Do you have any relatives employed at Linde (yes or no)?", "Linde"),
+    ("Do you have any relatives employed at this restaurant or any other Texas Roadhouse location?", "Texas Roadhouse"),
+    ("Do you have any relatives working at Linde now or in the past?", "Linde"),
+    ("Do you have any relatives working at Linde full or part time?", "Linde"),
+    ("Do you have any relatives working for Linde as an employee or contractor?", "Linde"),
+    ("Do you have any relatives employed by Linde or are you living with an employee?", "Linde"),
+    ("Do you have any relatives employed by Linde and, if so, what is their name?", "Linde"),
+    ("Do you have any relatives employed by Linde? If yes, list their name and/or department.", "Linde"),
+    ("Do you have any relatives employed at Light & Wonder?", "Light & Wonder"),
+    ("Do you have any relatives employed at Desert Financial Credit Union?", "Desert Financial Credit Union"),
+    ("Do you have any relatives employed by Goodwill of Central and Northern Arizona?",
+     "Goodwill of Central and Northern Arizona"),
+    ("Do you have any relatives employed by Example Distributors?", "Example Distributors"),
+    # (who counts as a relative, how they're related, whom they'd supervise)
+    ("Do you have any relatives employed by Linde, including spouse, parents, children, or in-laws?", "Linde"),
+    ("Do you have any relatives employed by Linde, including a parent or sibling?", "Linde"),
+    ("Do You Have Any Relatives Employed By Linde, Including Spouse, Parents, Or In-Laws?", "Linde"),
+    ("Do you have any relatives employed by Linde, including your Spouse/Partner, Parents, Children or In-Laws?",
+     "Linde"),
+    ("Do you have any relatives employed by Warner Brothers, including a brother or sister?", "Warner Brothers"),
+    ("Are you related to anyone employed by Linde, by blood or by marriage?", "Linde"),
+    ("Are you related to anyone employed by Linde, either by blood, marriage or adoption?", "Linde"),
+    ("Are you related to anyone who works at Linde through blood or marriage?", "Linde"),
+    ("Do you have a relative employed at Linde that you would supervise or be supervised by?", "Linde"),
+    ("Do you have a family member employed at Linde whom you would supervise or report to?", "Linde"),
+    ("Do you have any relatives employed by Linde or a significant other?", "Linde"),
+    ("Do you have any relatives employed by Linde or close friends?", "Linde"),
+    # (more of its own places)
+    ("Do you have relatives employed at any Linde store or distribution center?", "Linde"),
+    ("Do you have any relatives employed by Linde or any of its warehouses?", "Linde"),
+    ("Do you have any relatives employed by Linde or any of its plants?", "Linde"),
+    ("Do you have any relatives employed by Linde or any of its clubs?", "Linde"),
+    ("Do you have any relatives employed by Banner Health or any of its hospitals or clinics?", "Banner Health"),
+    ("Do you have any relatives employed at this hotel or casino?", "The Venetian Resort"),
+])
+def test_a_relative_at_this_employer_is_still_no(label, company):
+    assert _answered(label, company) == "No"
+
+
+_SIGNED = "Have you signed a non-compete or confidentiality agreement with a current or former employer? "
+_NDA_ASM = ("Do you have any agreement with your current employer or any other employer that you had in the past 2 "
+            "years (such as any non-solicit, non-competition, or non-disclosure/confidentiality agreement)?*")
+
+
+@pytest.mark.parametrize("label", [
+    "Do you currently work for a competitor of Linde or any of its affiliates and/or are you subject to any "
+    "post-employment restrictions, such as a noncompete or other agreement, that could impact your ability to "
+    "provide services to Linde?*",
+    "Are you bound by a non-compete with any of our competitors?",
+    _NDA_ASM,
+    "Are you subject to a non-compete or confidentiality agreement?",
+    "Have you signed a restrictive covenant or nondisclosure agreement?",
+    "Are you bound by a non-solicitation agreement or an NDA, including but not limited to one that prohibits you from "
+    "disclosing your employer's information?",
+    # (what may not be told is no limit on the work, whatever job it is told of)
+    "Are you subject to a non-compete, or an NDA that prevents you from discussing the duties of your position?",
+    "Have you signed a non-solicitation or confidentiality agreement that restricts sharing details of the job?",
+    "Do you have a non-compete or an NDA that prohibits you from telling others about the job?",
+    "Are you bound by a non-compete or an NDA that prohibits retaining documents from the job?",
+    "Do you have a non-compete or confidentiality agreement? Answering yes will not affect your eligibility for this "
+    "job.",
+    # (what may not be used is no limit on where they work either)
+    "Do you have a non-compete or an NDA that restricts the use of trade secrets in your work?",
+    "Are you subject to a non-compete or an NDA that prohibits you from using trade secrets in your work?",
+    "Have you signed a non-solicitation or confidentiality agreement that limits use of proprietary information in "
+    "your employment?",
+    "Have you signed an agreement that restricts the use of trade secrets in your work?",
+    # (nor is what may not be told, posted, kept or taken away, whatever the verb and whatever job it is of)
+    "Do you have a non-compete or an NDA that bars you from sharing details of your job?",
+    "Do you have a non-compete or an NDA that keeps you from telling others about your role?",
+    "Do you have a non-compete or an NDA that keeps you from talking about the duties of the position?",
+    "Do you have a non-compete or an NDA that bars you from posting about your job?",
+    "Do you have a non-compete or an NDA that requires you to keep information from your work confidential?",
+    "Do you have a non-compete or an NDA that prohibits you from taking files from a job?",
+    "Do you have a non-compete or an NDA that prohibits you from taking the job files?",
+    "Do you have a non-compete or an NDA that bars you from removing documents from your job?",
+    "Do you have a non-compete or an NDA that hinders the use of trade secrets in your role?",
+    "Do you have a non-compete or an NDA that conflicts with the disclosure of your job duties?",
+    "Do you have a non-compete or confidentiality agreement? A yes will not conflict with your candidacy.",
+    # (nor is a sentence beside the question, about the answer and not the agreement)
+    _SIGNED + "Answering yes will not automatically affect your candidacy.",
+    _SIGNED + "(A yes answer will not necessarily affect your candidacy.)",
+    _SIGNED + "Your answer will in no way affect your candidacy.",
+    _SIGNED + "Failure to disclose may affect your candidacy.",
+    _SIGNED + "Answering yes will not automatically affect your employment.",
+    _SIGNED + "If yes, please provide a copy so we can determine whether it may conflict with your employment.",
+    "Your answer will in no way affect your candidacy. " + _SIGNED,
+    "Have you signed a non-compete or an NDA that restricts contact with customers? If yes, what was your role there?",
+    # (somebody else's agreement)
+    "Would your spouse\u2019s non-compete prevent you from working here?",
+    "Are you affected by your spouse's non-compete agreement?",
+    "Have you or your spouse signed a non-compete that restricts your employment?",
+    "Are you, or is a family member, bound by a non-compete agreement?",
+])
+def test_a_competitor_or_a_confidentiality_agreement_is_asked(label):
+    # (asked even where the person answered the common question: "non-compete or similar" says nothing of either)
+    assert _answered(label, answers={"non_compete": "No"}) is None
+    assert _answered(label) is None
+
+
+# (more verbs that limit the work, and more of what they limit: the common answer's too)
+_LIMITED = (
+    "Do you have any non-compete, non-solicitation or confidentiality agreements that could conflict with your "
+    "employment with Matheson?",
+    "Are you subject to a non-compete, NDA, or any other agreement that would conflict with employment at Matheson?",
+    "Do you have any non-compete or non-disclosure agreements that would hinder your ability to work for Matheson?",
+    "Have you signed a non-compete or confidentiality agreement that could impair your ability to do this job?",
+    "Do you have a non-compete or non-disclosure agreement that would bar you from working here?",
+    "Are you subject to a non-compete or confidentiality agreement that would keep you from working for Matheson?",
+    "Are you subject to any non-compete or non-disclosure agreements that would impact your job at Matheson?",
+    "Are you subject to any non-compete or non-disclosure agreements that may impact your role at Matheson?",
+    "Are you subject to any non-compete or non-disclosure agreements that would affect your candidacy?",
+    "Are you subject to any non-compete or non-disclosure agreements that would interfere with your job duties?",
+    "Are you subject to any non-compete or non-disclosure agreements that would interfere with the duties of this "
+    "position?",
+    "Are there any agreements (non-compete, NDA) that prohibit you from doing the job you are applying for?",
+    "Are there any agreements (non-compete, NDA) that would restrict or prevent you from taking this job?",
+    "Are you subject to any non-compete or non-disclosure agreements that would restrict you from taking a position "
+    "with Matheson?",
+    "Are you subject to any non-compete or non-disclosure agreements that would preclude you from assuming this "
+    "position?",
+    # (the sentence that names the agreement, whatever stands beside it)
+    "Do you have a non-compete or confidentiality agreement that would prevent you from working here? If yes, please "
+    "attach a copy.",
+    "Please answer every question. Do you have a non-compete or confidentiality agreement that would affect your "
+    "employment with Matheson?",
+)
+
+
+@pytest.mark.parametrize("label", [
+    "To the best of your knowledge and belief, are you aware of a contract or agreement with your current employer (or "
+    "other company), such as a non-competition, non-disclosure, or non-solicitation agreement, that impact or "
+    "interfere with your ability to work for the Company?",
+    "Are you currently subject to a non-compete or employment agreement with another employer?",
+    "Have you entered into any restrictive covenant, non-compete agreement, or nondisclosure agreement entered into "
+    "with your current or any former employer that would restrict you from performing any duties of position(s) for "
+    "which you are applying with Matheson Tri-Gas?",
+    # (the other usual ways of saying what it limits)
+    "Do you have any contractual obligation (e.g., non-compete, non-solicitation, confidentiality) that could "
+    "interfere with the performance of your duties?",
+    "Do you have any non-compete or confidentiality agreement that would prevent you from being employed by Matheson?",
+    "Are you a party to any non-compete, non-solicitation, or confidentiality agreement that would restrict or "
+    "prohibit employment with Matheson?",
+    "Do you have a non-compete, non-solicit or non-disclosure agreement that would prevent you from fulfilling the "
+    "duties of this position?",
+    "Are you currently subject to any non-compete or non-disclosure agreements which would restrict you from being "
+    "hired?",
+    "Are you subject to any non-compete or confidentiality agreement that could limit or restrict your activities at "
+    "Matheson?",
+    "Do you have a non-compete or confidentiality agreement which would impact this role?",
+    "Are you subject to a restrictive covenant (non-compete, NDA) that could affect your eligibility for this job?",
+    "Do you have a non-compete, trade secret or confidentiality agreement that limits your ability to use your skills "
+    "at Matheson?",
+    "Are you bound by a non-compete with a former business partner or the Example family of companies?",
+    "Do you have any agreement that could limit your ability to work here (e.g., a non-compete, a confidentiality "
+    "agreement)?",
+    *_LIMITED,
+])
+def test_an_agreement_that_limits_the_work_is_still_no(label):
+    assert _answered(label, "Matheson") == "No"
+
+
+@pytest.mark.parametrize("label", [
+    "Do you have any contractual obligation (e.g., non-compete, non-solicitation, confidentiality) that could "
+    "interfere with the performance of your duties?",
+    "Do you have any non-compete or confidentiality agreement that would prevent you from being employed by Linde?",
+    "Are you a party to any non-compete, non-solicitation, or confidentiality agreement that would restrict or "
+    "prohibit employment with Linde?",
+    "Do you have a non-compete, non-solicit or non-disclosure agreement that would prevent you from fulfilling the "
+    "duties of this position?",
+    "Are you currently subject to any non-compete or non-disclosure agreements which would restrict you from being "
+    "hired?",
+    *_LIMITED,
+])
+def test_the_common_answer_is_given_where_the_agreement_limits_the_work(label):
+    unsaid = {"background": {}}  # (the person's own answer alone, never the background's)
+    assert _answered(label, kind="text", answers={"non_compete": "No"}, profile=unsaid) == "No"
+
+
+@pytest.mark.parametrize("label", [
+    "Do you require relocation?", "Will you need to relocate for this position?", "Do you need to relocate?",
+    "Would you require relocation if hired?", "Will relocation be required?", "Will you be relocating for this role?",
+])
+def test_being_willing_to_relocate_is_not_needing_to(label):
+    for kind in ("radio_group", "select", "textarea"):
+        assert _answered(label, kind=kind, answers={"relocate": "Yes"}) is None
+
+
+@pytest.mark.parametrize("label", ["Are you willing to relocate?", "Are you willing to relocate if required?",
+                                   "This position requires relocation. Are you willing to relocate?"])
+def test_willing_to_relocate_is_still_answered(label):
+    assert _answered(label) == "Yes"
+
+
+def test_a_section_named_in_camel_case_is_still_someone_elses():
+    for label in ("Name*", "Phone*"):
+        assert _answered(label, kind="text", section="relativesEmployed") is None
+        assert _answered(label, kind="text", section="emergencyContact") is None
+    assert _answered("Name*", kind="text", section="usaEEO") == "Sam Rivera"
+
+
+@pytest.mark.parametrize("label", [
+    "Desired wages per week? *", "What weekly pay are you expecting? Desired pay per week",
+    "Desired salary per month",
+    "This is an hourly position. What is your desired compensation per week?",
+])
+def test_a_weekly_or_monthly_figure_is_the_persons(label):
+    assert _answered(label, kind="text") is None
+    assert _answered(label, kind="text", answers={"desired_pay": "$28 per hour"}) is None
+
+
+@pytest.mark.parametrize("label", [
+    "This is an HOURLY position. What is your desired compensation for this position? *",
+    "This is an hourly position with an annual bonus. What is your desired compensation?",
+    "This is an hourly position, paid 26 times a year. What is your desired compensation?",
+])
+def test_an_hourly_salary_question_takes_only_a_common_answer_by_the_hour(label):
+    assert _answered(label, kind="text") is None  # (never the profile's yearly salary)
+    for hourly in ("$28 per hour", "$28/hr", "28.50 an hour", "$26 - $30 hourly"):
+        assert _answered(label, kind="text", answers={"desired_pay": hourly}) == hourly
+    for other in ("$60,000 per year", "$60,000", "28", "$28 per hour or $58,000 per year", "$28/hr (58k)",
+                  "$1,120 per week at 40 hours", "Negotiable", "$60,000 a year, paid hourly"):
+        assert _answered(label, kind="text", answers={"desired_pay": other}) is None
+    # (a number box takes the figure alone, never a range)
+    assert _answered(label, kind="text", numeric=True, answers={"desired_pay": "$28 per hour"}) == "28"
+    assert _answered(label, kind="text", numeric=True, answers={"desired_pay": "$26 - $30 hourly"}) is None
+
+
+@pytest.mark.parametrize("label", ["Maximum desired hourly rate", "Desired hourly rate for night shift"])
+def test_another_hourly_figure_stays_the_persons(label):
+    assert _answered(label, kind="text", answers={"desired_pay": "$28 per hour"}) is None
+
+
+def test_the_plain_salary_is_still_answered():
+    assert _answered("What is your desired salary?", kind="text") == "$70,000"
+
+
+@pytest.mark.parametrize("label", [
+    "Desired Salary (hourly or annual)", "Salary Expectations (Hourly/Annual)",
+    "What are your salary expectations (hourly or yearly)?", "Salary requirement (please specify hourly or annual)",
+    "Desired compensation (annual or hourly)", "Annual salary desired (for hourly roles, multiply by 2080)",
+    "Salary/Hourly expectations", "Salary/Hourly Expectations *", "What are your salary/hourly expectations?",
+    "Salary / Hourly Expectations", "Salary or Hourly Expectations", "Desired salary and hourly expectations",
+])
+def test_a_salary_box_that_takes_either_unit_gets_the_yearly_one(label):
+    assert _answered(label, kind="text") == "$70,000"
+
+
+@pytest.mark.parametrize("label", [
+    "Salary (Hourly) Expectations", "Salary - Hourly Expectations", "Desired Salary: Hourly Expectations",
+    "Salary, Hourly Expectations", "Salary Hourly Expectations",
+])
+def test_a_salary_by_the_hour_is_never_the_yearly_one(label):
+    """Only "Salary/Hourly", "salary or hourly" or "salary and hourly" takes either unit."""
+    assert _answered(label, kind="text") is None
+    assert _answered(label, kind="text", answers={"desired_pay": "$70,000"}) is None
+
+
+@pytest.mark.parametrize("label", [
+    "What's your email and phone?", "Email address and phone number", "Phone number & email",
+    "Date available for work travel", "What date are you available to travel?",
+])
+def test_two_things_asked_at_once_or_a_date_to_travel_is_the_persons(label):
+    assert _answered(label, kind="text") is None
+
+
+@pytest.mark.parametrize("kind", ["textarea", "checkbox"])
+def test_a_read_carefully_before_signing_box_never_takes_a_salary(kind):
+    label = ("READ CAREFULLY BEFORE SIGNING AS THESE ITEMS REPRESENT SIGNIFICANT MATTERS IN CONNECTION WITH YOUR "
+             "APPLICATION It is unlawful in Massachusetts and Maryland to require or administer a lie detector test as "
+             "a condition of employment or continued employment. An employer who violates this law shall be subject to "
+             "criminal penalties and civil liability. I certify that the statements and information furnished by me in "
+             "this application are true and correct. I acknowledge that my employment and compensation can be "
+             "terminated, with or without cause, at any time. I understand that my wages, benefits and conditions of "
+             "employment can be changed by the Company at any time in its sole discretion. MY SIGNATURE CERTIFIES "
+             "THAT I HAVE READ AND AGREE WITH THE ABOVE STATEMENTS.*")
+    assert _answered(label, "TJX", kind, answers={"desired_pay": "$70,000"}) is None
+
+
+# ---- the U.S. person's question with its definition in brackets (questions91, point 1)
+
+_US_DEF = ('(A US Person is a U.S. citizen or national, lawful permanent resident ("green card" holder), asylee or '
+           'refugee)')
+_US_NOTE = ('Are you a U.S. person? (A U.S. person is a U.S. citizen or national, lawful permanent resident ("green '
+            'card" holder), asylee, or refugee. Note: Select No if you hold a temporary visa status or have a pending '
+            'application for lawful permanent residence, or asylum status.)*')
+_US_LISTED = ("Are you one of the following: Citizen or National of the United States, Lawful Permanent Resident, "
+              "Refugee, Asylee, or Temporary Resident (does not include nonimmigrant visas such as F-1, J-1, H-1, "
+              "etc.)?")
+
+
+def _persons(citizen, person) -> Profile:
+    return Profile({"work_authorization": {"authorized_to_work": True, "requires_sponsorship": False,
+                                           "us_citizen": citizen, "us_person": person}})
+
+
+def _person_said(label, p):
+    return _answer(label, p, "select", {"company": "Qorvo"},
+                   options=["No Selection", "Yes, I am a U.S. person", "No, I am not a U.S. person"])
+
+
+def test_the_us_persons_question_with_its_definition_in_brackets_is_answered():
+    yes = "Yes, I am a U.S. person"
+    citizen, holder, unsaid = _persons(True, True), _persons(False, True), _persons(None, None)
+    for label in ("Are you a US Person? " + _US_DEF,
+                  "Are you a US Person? " + _US_DEF.replace('"green card"', "\u201cgreen card\u201d"),
+                  "Are you a US Person? " + _US_DEF.replace('"green card"', "green card"), _US_NOTE, _US_LISTED):
+        assert _person_said(label, citizen) == yes, label
+        assert _person_said(label, unsaid) is None, label
+    assert _person_said("Are you a US Person? " + _US_DEF, holder) == yes
+    assert _person_said(_US_LISTED, holder) == yes
+    # (a refugee is a U.S. person and may have such an application pending: the note is a citizen's alone)
+    assert _person_said(_US_NOTE, holder) is None
+    assert _person_said(_US_LISTED, _persons(False, False)) is None  # (a temporary resident isn't in the profile)
+
+
+@pytest.mark.parametrize("label", [
+    "Are you a U.S. person? (A U.S. person is a U.S. citizen or national, lawful permanent resident (",
+    "Are you a US Person? " + _US_DEF[:-1] + ", and do you hold an active clearance?)",
+    "Are you a US Person? (A US Person is a U.S. citizen who holds a passport)",
+    "Are you a US Person? " + _US_DEF + " If you hold dual citizenship, select No.",
+    "Is your spouse a US Person? " + _US_DEF, "Are you not a US Person? " + _US_DEF,
+    _US_NOTE.replace("Select No if you hold", "Select No unless you hold"),
+    'Are you a US Person? (A US Person is a U.S. citizen or lawful permanent resident ("green card" holder, '
+    "with a clearance))",
+    _US_LISTED.replace("Citizen or National of the United States, ", ""),
+    _US_LISTED.replace("etc.)?", "etc. and do you hold a clearance)?"),
+    _US_LISTED + " Do you hold an active clearance?",
+    "Are you one of the following: Lawful Permanent Resident, Refugee, Asylee, or Temporary Resident?",
+])
+def test_a_us_persons_wording_that_asks_more_stays_asked(label):
+    for p in (_persons(True, True), _persons(False, True)):
+        assert _person_said(label, p) is None, label
+
+
+# ---- service in the U.S. armed forces, in two employers' words (questions91, point 3)
+
+_4212_LINDE = (
+    "In addition to our obligations under Section 4212, our company values all forms of military service. If you do "
+    "not meet the criteria of one or more of the Section 4212 veteran categories described above, but would otherwise "
+    "like to disclose your status as a member of the U.S. Armed Forces, you may do so below. Providing this "
+    "information is completely voluntary. I am either currently serving, or have served, in the Armed Forces of the "
+    "United States of America (including the Reserves and the National Guard):")
+_4212_SYSCO = (
+    "In addition to our affirmative action obligations under Section 4212, our company values all forms of military "
+    "service. If you are not a protected veteran but would like to disclose your status as a member of the Armed "
+    "Forces, you may do so below. Are you currently serving, or have you served in the Armed Forces of the United "
+    "States of America (including Reserves and National Guard)?*")
+_TJX_SERVED = "Please indicate if you currently or have ever served in the United States Armed Services:*"
+_TJX_LIST = ["Select One", "Active Military", "No Military Service", "Other Military", "Retired Military",
+             "Prefer Not To Disclose"]
+_NOT_PV = "I am not a protected veteran"
+
+
+def _served(label, options, veteran="Decline to self-identify", history=False, background=None):
+    p = Profile({"eeo": {"veteran": veteran}, "history": {"us_military": history},
+                 "background": {} if background is None else {"military": background}})
+    return _answer(label, p, "listbox", {"company": "TJX"}, options=options)
+
+
+def test_the_section_4212_disclosure_declines_as_the_profiles_veteran_answer_does():
+    linde, sysco = ["I do not want to answer", "Yes", "No"], ["Select One", "Yes", "No", "Wish Not To Disclose"]
+    for label, options, declined in ((_4212_LINDE, linde, "I do not want to answer"),
+                                     (_4212_SYSCO, sysco, "Wish Not To Disclose")):
+        assert _served(label, options) == declined
+        assert _served(label, options, _NOT_PV) == "No"
+        assert _served(label, options, _NOT_PV, True) == "Yes"
+        assert _served(label, options, _NOT_PV, None) is None
+        # (another country's forces aren't these)
+        assert _served(label, options, _NOT_PV, False, True) == "No"
+
+
+def test_the_section_4212_disclosure_with_no_decline_is_asked_where_the_veteran_question_is_declined():
+    for label in (_4212_LINDE, _4212_SYSCO):
+        for options in (["Yes", "No"], ["Select One", "Yes", "No"]):
+            for history in (True, False, None):
+                for background in (True, False, None):
+                    assert _served(label, options, history=history, background=background) is None
+        # (nor the common question's answer, given to the plain question)
+        assert _answered(label, kind="listbox", answers={"military_service": "No"},
+                         profile={"eeo": {"veteran": "Decline to self-identify"}, "background": {"military": False},
+                                  "history": {"us_military": False}}) is None
+
+
+def test_a_declined_veteran_question_declines_the_disclosure_rather_than_say_no():
+    # (the background's "no military" answered No before: the decline says less)
+    assert _served(_4212_LINDE, ["I do not want to answer", "Yes", "No"], background=False) \
+        == "I do not want to answer"
+
+
+def test_tjxs_served_list_takes_no_military_service():
+    assert _served(_TJX_SERVED, _TJX_LIST) == "No Military Service"
+    # (which kind of service is theirs; a history that doesn't say; another country's forces)
+    assert _served(_TJX_SERVED, _TJX_LIST, history=True) is None
+    assert _served(_TJX_SERVED, _TJX_LIST, history=None) is None
+    assert _served(_TJX_SERVED, _TJX_LIST, background=True) is None
+
+
+@pytest.mark.parametrize("label", [
+    _4212_LINDE.replace("I am either currently serving", "My spouse is either currently serving"),
+    _4212_LINDE.replace("Armed Forces of the United States of America", "Armed Forces of the United Kingdom"),
+    _4212_LINDE + " If yes, list your branch",
+    _4212_LINDE.replace("or have served,", "or was discharged after I served,"),
+    "Please indicate if you currently serve in the United States Armed Services",
+    "Please indicate if your spouse has ever served in the United States Armed Services",
+    "Please indicate if you have ever served in the armed forces of another country",
+    "Please indicate your branch of service in the United States Armed Services",
+    "Please indicate if you currently or have ever served in the United States Armed Services and were discharged",
+])
+def test_a_service_question_about_anything_else_stays_asked(label):
+    for history in (False, True):
+        assert _served(label, _TJX_LIST, _NOT_PV, history) is None
+    assert _served(label, ["I do not want to answer", "Yes", "No"]) is None
+
+
+# ---- a protected veteran's list under a bare "Please select" (questions91, point 2)
+
+_VET_EMD = ["Please Select", "I am not a protected veteran",
+            "I identify as one or more of the classifications of protected veteran's listed above",
+            "I do not wish to disclose"]
+_VET_ROGERS = ["No Selection", "I IDENTIFY AS ONE OR MORE OF THE CLASSIFICATIONS OF PROTECTED VETERAN LISTED ABOVE",
+               "I AM NOT A PROTECTED VETERAN", "I PREFER NOT TO ANSWER"]
+
+
+def _vet(label, options, veteran="Decline to self-identify", kind="select", **field):
+    return _answer(label, Profile({"eeo": {"veteran": veteran}}), kind, {"company": "Rogers"}, options=options, **field)
+
+
+def test_a_protected_veteran_list_under_a_bare_please_select_is_the_profiles():
+    assert _vet("Please select*", _VET_EMD, section="usaEEO") == "I do not wish to disclose"
+    assert _vet("Please select one of the options", _VET_ROGERS, kind="combobox") == "I PREFER NOT TO ANSWER"
+    assert _vet("Please select*", _VET_EMD, "I am not a protected veteran") == "I am not a protected veteran"
+    assert _vet("Please select*", _VET_EMD, None) is None
+
+
+@pytest.mark.parametrize("label, options, section", [
+    ("Please select", ["Yes, I need an accommodation due to a disability",
+                       "No, I do not need an accommodation for a disability"], None),
+    ("Please select", ["I am a veteran", "I am not a veteran", "I prefer not to answer"], None),
+    ("Please select", ["Yes, I have a disability", "No, I do not have a disability", "I do not want to answer"], None),
+    ("Please select", ["I am not a protected veteran", "I identify as a protected veteran", "Other"], None),
+    ("Please select", ["Yes, I am a protected veteran", "No, I am not a protected veteran"], None),
+    ("Please select", _VET_ROGERS + ["I am a veteran but not a protected veteran"], None),
+    ("", _VET_ROGERS, None),
+    ("Please select your status with the company", _VET_ROGERS, None),
+    ("Please select", _VET_ROGERS, "Spouse"),
+    ("Please select", _VET_ROGERS, "Emergency Contact"),
+    ("Please select", _VET_ROGERS, "spouseInformation"),
+])
+def test_a_bare_please_select_over_anything_else_stays_asked(label, options, section):
+    assert _vet(label, options, section=section) is None
+    assert _vet(label, options, "I am not a protected veteran", section=section) is None
+
+
+def test_boxes_to_tick_under_a_bare_please_select_stay_asked():
+    assert _vet("Please select*", _VET_EMD, kind="checkbox_group") is None
+
+
+# ---- "If you selected No above, please enter N/A here" (questions91, point 4)
+
+_NA = ["Name (If you selected No above, please enter N/A here)*",
+       "Job Title (If you selected No above, please enter N/A here)*",
+       "Relationship (If you selected No above, please select N/A here)*"]
+
+
+def _na_plan(labels=_NA, shown="", said=False, options=("Please Select", "Yes", "No"), section="relativesEmployed",
+             of_boxes=None, **box):
+    fields = [{"id": "q", "kind": "select", "value": shown, "options": list(options), "section": section,
+               "required": True, "label": "Do you have any relatives employed by The Venetian Resort Las Vegas?*"}]
+    fields += [{"id": f"b{i}", "label": label, "kind": "text", "value": "", "section": of_boxes or section,
+                "required": True, **box} for i, label in enumerate(labels)]
+    plan = plan_autofill(fields, Profile({"background": {} if said is None else {"relatives_at_employer": said},
+                                          "personal": {"first_name": "Sam", "last_name": "Rivera"}}),
+                         {"company": "The Venetian Resort"})
+    return {x["id"]: x["value"] for x in plan["to_fill"] if x["id"] != "q"}
+
+
+def test_boxes_that_say_to_enter_na_after_a_no_get_na():
+    na = {"b0": "N/A", "b1": "N/A", "b2": "N/A"}
+    assert _na_plan(said=False) == na  # (the question about to be filled with No)
+    assert _na_plan(shown="No", said=None) == na  # (standing at No)
+
+
+@pytest.mark.parametrize("case", [
+    {"shown": "Yes"}, {"said": None}, {"said": True},
+    {"shown": "No", "of_boxes": "other"},
+    {"shown": "No", "options": ("Yes", "No", "Unsure")},
+    {"shown": "No", "labels": ["Name*", "Manager's name*"]},
+    {"shown": "No", "labels": ["Name (If you selected Yes above, please enter N/A here)*"]},
+    {"shown": "No", "labels": ["If you selected No above, please enter N/A here. If Yes, list them.*"]},
+    {"shown": "No", "required": False},
+])
+def test_na_is_entered_nowhere_else(case):
+    assert _na_plan(**case) == {}
+
+
+# ---- ever a contractor of this employer, and "What is your major?" in a text area (questions91, points 5 and 6)
+
+def _worker(**extra) -> Profile:
+    base = {"work_history": [{"title": "Technician", "company": "Example Fab", "start": "2020-01", "end": "present"}],
+            "history": {"all_employers_listed": True, "agency_or_contract_work": False},
+            "education_history": [{"school": "Mesa Community College", "degree": "Associate", "major": "Electronics",
+                                   "start": 2016, "end": 2018}]}
+    return Profile({**base, **extra})
+
+
+def _contractor(label, company="Rogers Corporation", profile=None):
+    return _answer(label, profile or _worker(), "combobox", {"company": company},
+                   options=["No Selection", "No", "Yes"])
+
+
+_CONTRACTED = "Are you now or have you ever been a contractor of Rogers Corporation?"
+
+
+def test_ever_a_contractor_of_this_employer_is_no_only_where_the_history_rules_it_out():
+    for label in (_CONTRACTED, "Have you ever been a contractor for Rogers Corporation?"):
+        assert _contractor(label) == "No", label
+    assert _contractor(_CONTRACTED, profile=_worker(history={"all_employers_listed": True})) is None
+    assert _contractor(_CONTRACTED, profile=_worker(history={"all_employers_listed": True,
+                                                             "agency_or_contract_work": True})) is None
+    # (never Yes: an employee there wasn't a contractor)
+    past = [{"title": "Technician", "company": "Rogers Corporation", "start": "2019-01", "end": "2020-01"}]
+    assert _contractor(_CONTRACTED, profile=_worker(work_history=past)) is None
+
+
+@pytest.mark.parametrize("label", [
+    "Have you ever been a contractor of a competitor of Rogers Corporation?",
+    "Have you ever been a contractor for a customer of Rogers Corporation?",
+    "Have you ever been a contractor of Rogers Corporation or its subsidiaries?",
+    "Are you now or have you ever been a contractor or supplier of Rogers Corporation?",
+    "Have you ever been a contractor of Example Semi?",
+    "Are you now or have you ever been a contractor of the U.S. Government?",
+    "Have you ever been a contractor?", "Has a relative ever been a contractor of Rogers Corporation?",
+])
+def test_any_other_contractor_question_stays_asked(label):
+    assert _contractor(label) is None
+
+
+def _major(label, profile=None, **field):
+    return _answer(label, profile or _worker(), "textarea", {"company": "Qorvo"}, **field)
+
+
+def test_what_is_your_major_in_a_text_area_is_the_profiles():
+    assert _major("What is your major?") == "Electronics"
+    assert _major("What was your field of study?*") == "Electronics"
+    assert _major("What is your major?", _worker(education_history=[{"school": "X", "start": 2016, "end": 2018}])) \
+        is None
+
+
+@pytest.mark.parametrize("label", [
+    "What is your major accomplishment?", "What is your major weakness?", "What is your major and why did you choose "
+    "it?", "What is your major and GPA?", "What is your spouse's major?", "What is your intended major?",
+    "What is your minor?", "Major projects",
+])
+def test_no_other_major_goes_into_a_text_area(label):
+    assert _major(label) is None
+
+
+def test_anothers_major_stays_asked():
+    assert _major("What is your major?", section="Emergency contact") is None
+
+
+# ---- currently enrolled, and the employer's own site by another name (questions91, points 7 and 8)
+
+_ENROLLED = "Are you currently enrolled in an accredited degree program (Bachelor's, Master's or PhD)?"
+
+
+def _schooled(label, end=2018, degree="Associate"):
+    p = _worker(education_history=[{"school": "Mesa CC", "degree": degree, "major": "Electronics", "start": 2016,
+                                    "end": end}])
+    return _answer(label, p, "radio_group", {"company": "Qorvo"}, options=["Yes", "No"])
+
+
+def test_currently_enrolled_is_no_only_where_every_school_has_ended():
+    assert _schooled(_ENROLLED) == "No"
+    assert _schooled(_ENROLLED + "*") == "No"
+    for end in ("present", None, 2040):
+        assert _schooled(_ENROLLED, end) is None, end
+    assert _answer(_ENROLLED, _worker(education_history=[]), "radio_group", options=["Yes", "No"]) is None
+
+
+@pytest.mark.parametrize("label", [
+    "Are you currently enrolled in an accredited degree program, or have you graduated in the last 12 months?",
+    "Are you currently enrolled in or planning to enroll in an accredited degree program?",
+    "Are you currently enrolled in an apprenticeship program?", "Are you currently enrolled in Medicare?",
+    "Is your spouse currently enrolled in an accredited degree program?",
+    "Are you not currently enrolled in an accredited degree program?",
+    "Have you ever been enrolled in an accredited degree program?", "Are you currently a student?",
+    "Please select the degree program you're in:",
+])
+def test_any_other_question_of_enrolment_stays_asked(label):
+    assert _schooled(label) is None
+
+
+def _heard(options, company="Linde", value="Company Website"):
+    return _answer("How did you hear about us?", Profile({"preferences": {"how_did_you_hear": value}}), "select",
+                   {"company": company}, options=options)
+
+
+def test_the_employers_homepage_or_corporate_website_is_company_website():
+    assert _heard(["Indeed", "Linde homepage", "Linde intranet"]) == "Linde homepage"
+    assert _heard(["Indeed", "The Linde Home Page"]) == "The Linde Home Page"
+    assert _heard(["Linde homepage", "Linde website"]) == "Linde website"
+    uct = ["Indeed", "Corporate Website", "Website - Semiconductor Engineering"]
+    assert _heard(uct, "Ultra Clean Holdings (UCT)") == "Corporate Website"
+    assert _heard(["Indeed", "Company Careers Page", "Website - Trade press"], "UCT") == "Company Careers Page"
+
+
+@pytest.mark.parametrize("options, company", [
+    (["Homepage", "Indeed"], "Linde"), (["Indeed homepage", "Other"], "Linde"),
+    (["Your personal homepage", "Other"], "Linde"), (["Parent company homepage", "Indeed"], "The Linde Company"),
+    (["Linde intranet", "Indeed"], "Linde"),
+    (["Not from Linde homepage", "Indeed"], "Linde"), (["Homepage of Linde's distributor", "Indeed"], "Linde"),
+    (["Indeed home page", "Other"], "The Home Depot"), (["Homepage of a friend", "Other"], "Goodwill of Arizona"),
+    (["Website - Semiconductor Engineering", "Website - Trade press"], "UCT"),
+])
+def test_another_page_is_never_the_employers_website(options, company):
+    assert _heard(options, company) is None
+
+
+# ---- single wordings (questions91, point 9)
+
+_AGE_NOTE = (" Note: Five Below requires you to be at least 16 years old to work at any of our locations. Applicants "
+             "between the ages of 16-18 are considered minors and must provide state required paperwork to work at "
+             "Five Below.*")
+
+
+def _aged(label, over=True):
+    return _answer(label, Profile({"work_authorization": {"over_18": over}}), "select", {"company": "Five Below"},
+                   options=["Please Select", "No", "Yes"])
+
+
+def test_an_age_question_is_answered_past_the_note_about_minors():
+    assert _aged("Are you at least 16 years old?" + _AGE_NOTE) == "Yes"
+    assert _aged("Are you at least 18 years old?" + _AGE_NOTE) == "Yes"
+    assert _aged("Are you at least 18 years old?" + _AGE_NOTE, False) == "No"
+    for label in ("Are you between 16 and 18 years old?", "Are you at least 21 years old?",
+                  "Are you at least 18 years old and able to work nights?"):
+        assert _aged(label + _AGE_NOTE) is None, label
+    assert _aged("Are you at least 18 years old? Note: Select No if you can't work nights.") is None
+    assert _aged("Are you at least 18 years old?" + _AGE_NOTE.replace("*", " Select No if you can't work nights.")) \
+        is None
+    for label in ("Are you at least 16 years old?", "Are you at least 18 years old?"):
+        assert _aged(label + _AGE_NOTE, None) is None
+
+
+_UCT_KIN = ("Do you have any relatives currently employed, whether full-time, temporary, or a contractor at UCT? If "
+            "so, please provide their name and your relationship to the employee.")
+_DESERT_KIN = ("To ensure compliance with our company policies, please disclose whether you have any immediate family "
+               "members currently employed within our organization, along with their names.")
+
+
+def _kin(label, said=False, company="Ultra Clean Holdings (UCT)", **field):
+    return _answer(label, Profile({"background": {} if said is None else {"relatives_at_employer": said}}),
+                   "textarea", {"company": company}, **field)
+
+
+def test_no_relatives_is_said_in_two_employers_text_areas():
+    assert _kin(_UCT_KIN) == "No" and _kin(_DESERT_KIN, company="Desert Financial Credit Union") == "No"
+    for label in (_UCT_KIN, _DESERT_KIN):
+        assert _kin(label, True) is None and _kin(label, None) is None
+        assert _kin(label, section="References") is None
+
+
+@pytest.mark.parametrize("label", [
+    _UCT_KIN.replace("UCT", "PwC"), "If yes, list the names of relatives employed here",
+    "Please list the names of your relatives", "Names of relatives employed at UCT",
+    "Do you have any relatives currently employed by a competitor of UCT? If so, please provide their name.",
+    _UCT_KIN.replace("relatives", "relatives or business partners"),
+    _UCT_KIN.replace("at UCT?", "at UCT or by the government?"),
+    _DESERT_KIN.replace("along with their names", "or by our auditor, along with their names"),
+])
+def test_any_other_relatives_text_area_stays_asked(label):
+    assert _kin(label) is None
+
+
+@pytest.mark.parametrize("label", [
+    "Have you or a relative ever worked at {}?", "Have you or any relative been employed by {}?",
+    "Do you have any relatives employed by {0}, or have you previously worked for {0}?",
+    "Are you related to anyone who works at {} or have you worked here before?",
+])
+@pytest.mark.parametrize("name, company", [
+    ("UCT", "Ultra Clean Holdings (UCT)"), ("TEL", "Tokyo Electron (TEL)"), ("Linde", "Linde")])
+def test_a_question_about_them_and_their_relatives_is_asked_of_someone_who_worked_there(label, name, company):
+    def said(past):
+        p = Profile({"background": {"relatives_at_employer": False}, "work_history": [{"company": past}]})
+        return _answer(label.format(name), p, "radio_group", {"company": company}, options=["Yes", "No"])
+    assert said(company) is None and said("Example Fab") == "No"
+
+
+def _typed(label, kind="text", **field):
+    p = Profile({"personal": {"email": "sam@example.com"}, "preferences": {"earliest_start": "2 weeks after offer"}})
+    return _answer(label, p, kind, {"company": "Dollar General"}, **field)
+
+
+def test_whats_your_email_and_date_available_for_work_are_the_profiles():
+    assert _typed("What's your email?") == "sam@example.com"
+    assert _typed("What is your email address?") == "sam@example.com"
+    assert _typed("Date available for work:*") == "2 weeks after offer"
+    # (a box that takes a calendar date alone: no day is made up)
+    assert _typed("Date available for work:*", input_type="date") is None
+
+
+@pytest.mark.parametrize("label", [
+    "What's your manager's email?", "What's your email password?", "What's your email and phone?",
+    "What's your preferred email client?", "What's your reference's email?", "Date available for interview",
+    "Date available for work travel", "Date last available for work", "Dates available for overtime",
+    "Date available for a second shift",
+])
+def test_another_email_or_date_stays_asked(label):
+    assert _typed(label) is None
+    assert _typed("What's your email?", section="References") is None
+
+
+_WORKED_DUTCH = "Do you currently or have you previously worked for Dutch Bros Coffee?"
+_NEITHER = ["I currently work for Dutch Bros Coffee.", "I previously worked at Dutch Bros Coffee.", "Neither."]
+
+
+def _dutch(options):
+    return _answer(_WORKED_DUTCH, _worker(), "radio_group", {"company": "Dutch Bros"}, options=options)
+
+
+def test_never_having_worked_there_is_neither():
+    assert _dutch(_NEITHER) == "Neither."
+
+
+@pytest.mark.parametrize("options", [
+    [_NEITHER[0], "I have a relative at Dutch Bros.", "Neither."], _NEITHER[:2] + ["I applied before.", "Neither."],
+    ["Yes", "Neither"],
+])
+def test_neither_of_anything_else_stays_asked(options):
+    assert _dutch(options) is None
+
+
+def _lift(label):
+    entry = next(q for q in config.question_bank() if q["id"] == "lift_50")
+    p = Profile({"answers": [{"match": entry["match"], "bank": "lift_50", "answer": "Yes"}]})
+    return _answer(label, p, "radio_group", options=["Yes", "No"])
+
+
+def test_a_star_before_and_a_colon_after_dont_hide_a_common_question():
+    assert _lift("* Are you able to lift up to 35 pounds?:") == "Yes"
+    for label in ("* Are you able to lift up to 75 pounds?:", "* Are you able to lift up to 35 pounds overhead?:",
+                  "* Are you able to lift up to 35 pounds? Please explain:",
+                  "* Is your spouse able to lift up to 35 pounds?:"):
+        assert _lift(label) is None, label
