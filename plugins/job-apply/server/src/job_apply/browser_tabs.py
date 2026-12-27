@@ -8,10 +8,11 @@ import contextlib
 import re
 import time
 from typing import TYPE_CHECKING, Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from playwright.async_api import BrowserContext, Error as PlaywrightError, Frame, Page
 
+from . import config
 from .ats import shared_system
 
 if TYPE_CHECKING:
@@ -235,7 +236,7 @@ def _sent(tab: Any) -> list[list[Any]]:
 
 def _note_sent(tab: Page, request: Any) -> None:
     """Something sent to the page's own site or a job system (a form, or a call from inside the page that isn't a plain
-    read), kept for sent_since. Another site's only where it takes a form or an email address (an employer's own
+    read), kept for sent_since. Another site's only where it takes a form or the person's email (an employer's own
     server elsewhere), never what counts visits there at every press; nor a beacon."""
     if request.method not in ("POST", "PUT", "PATCH") or request.resource_type in ("ping", "beacon"):
         return
@@ -249,13 +250,15 @@ def _note_sent(tab: Page, request: Any) -> None:
 
 
 def _takes_a_form(request: Any) -> bool:
-    """Does this request carry a form with its files, or an email address, as an application does? (Its body isn't
-    always the browser's to read: then its kind says it.)"""
+    """Does this request carry a form with its files, or the person's own email address, as an application does? A body
+    that can't be read as text (a visit recorder's, compressed) and is no such form carries neither."""
     with contextlib.suppress(Exception):
         if "multipart/form-data" in str((request.headers or {}).get("content-type") or "").lower():
             return True
-        body = request.post_data_buffer or b""
-        return b"@" in body or b"%40" in body
+        said = unquote((request.post_data_buffer or b"").decode("utf-8")).casefold()
+        if "@" in said:
+            mine = str(config.Profile.load().get("personal.email") or "").strip().casefold()
+            return "@" in mine and mine in said
     return False
 
 
