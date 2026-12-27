@@ -9126,6 +9126,20 @@ def test_any_other_relatives_text_area_stays_asked(label):
     assert _kin(label) is None
 
 
+@pytest.mark.parametrize("label", [
+    "Have you or a relative ever worked at {}?", "Have you or any relative been employed by {}?",
+    "Do you have any relatives employed by {0}, or have you previously worked for {0}?",
+    "Are you related to anyone who works at {} or have you worked here before?",
+])
+@pytest.mark.parametrize("name, company", [
+    ("UCT", "Ultra Clean Holdings (UCT)"), ("TEL", "Tokyo Electron (TEL)"), ("Linde", "Linde")])
+def test_a_question_about_them_and_their_relatives_is_asked_of_someone_who_worked_there(label, name, company):
+    def said(past):
+        p = Profile({"background": {"relatives_at_employer": False}, "work_history": [{"company": past}]})
+        return _answer(label.format(name), p, "radio_group", {"company": company}, options=["Yes", "No"])
+    assert said(company) is None and said("Example Fab") == "No"
+
+
 def _typed(label, kind="text", **field):
     p = Profile({"personal": {"email": "sam@example.com"}, "preferences": {"earliest_start": "2 weeks after offer"}})
     return _answer(label, p, kind, {"company": "Dollar General"}, **field)

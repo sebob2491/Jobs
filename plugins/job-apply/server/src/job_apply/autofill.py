@@ -1998,6 +1998,13 @@ def _and_somebody_else(label: str, company: str, names: str, ours: str) -> bool:
     return False
 
 
+# (the person's own work there beside a relative's: "Have you or a relative ever worked at ...?")
+_THEIR_OWN_WORK = re.compile(
+    r"\byou (?:(?:ever|previously|formerly|currently|presently|now) )*"
+    r"(?:(?:or|and) (?:(?!(?:have|has|had|know|related|live|who|that)\b)[a-z]+ ){1,12}?)?"
+    r"(?:(?:ever|previously|formerly|currently|presently|now) )*(?:been )?(?:work(?:ed|ing)?|employed)\b")
+
+
 def _relatives(prof: Profile, job: dict, label: str = "") -> Any:
     """"Do you have any friends or relatives currently employed by <the employer>?" Never one
     about another organization ("an immediate family member of a partner at <a firm>") or a
@@ -2020,6 +2027,8 @@ def _relatives(prof: Profile, job: dict, label: str = "") -> Any:
     named = _ELSEWHERE.search(asked)
     if named and not (names and re.search(rf"\b(at|by|of|with|for) (the )?(?:{names})\b", asked)):
         return None
+    if _THEIR_OWN_WORK.search(asked) and _worked_here(prof, job) != "No":
+        return None  # ("Have you or a relative ever worked at Linde?", of someone who did)
     return "No" if _said_no(prof, "relatives_at_employer") else None
 
 
