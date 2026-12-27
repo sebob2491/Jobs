@@ -333,6 +333,7 @@ def test_their_press_on_the_page_the_desks_continue_led_to_goes_once(srv, job_ap
     assert "You pressed its \u201cSubmit Application\u201d yourself" in r.reason, r.reason
 
 
+@pytest.mark.slow
 @needs_browser
 @pytest.mark.real_waits
 @pytest.mark.parametrize("who", ["autopilot", "person"])
@@ -397,6 +398,7 @@ RICH_JS = {
 }
 
 
+@pytest.mark.slow
 @needs_browser
 @pytest.mark.real_waits
 @pytest.mark.parametrize("gap", [0.7, 2.0])
