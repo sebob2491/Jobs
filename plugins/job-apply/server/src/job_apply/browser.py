@@ -2752,14 +2752,19 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 raise SubmitBlocked(f"{info.get('label')!r} isn't a submit button; look at the page again")
             before = await self._page_text(page)
             if sure is not None:
-                try:  # (may it be pressed at all, before it's asked: a click would wait for what's over it to go)
+                # (may it be pressed at all, before it's asked: a click would wait for what's over it to go. The trial's
+                # events are never the person's: browser_hands)
+                page._ja_trial = {"pointerdown": "", "click": action_id}  # type: ignore[attr-defined]
+                words = None
+                try:
                     await button.click(trial=True, timeout=8000)
+                    with contextlib.suppress(PlaywrightError, _Hung):
+                        words = await self._every_word(page, EVERY_WORD)
                 except (PlaywrightError, PlaywrightTimeout):
                     raise SubmitBlocked("Something on the page is over its Submit button, so the desk didn't press "
                                         "it") from None
-                words = None
-                with contextlib.suppress(PlaywrightError, _Hung):
-                    words = await self._every_word(page, EVERY_WORD)
+                finally:
+                    page._ja_trial = {}  # type: ignore[attr-defined]
                 if why := sure(await self._extract(page), words):
                     raise SubmitBlocked(why)
             pressed_in = page
