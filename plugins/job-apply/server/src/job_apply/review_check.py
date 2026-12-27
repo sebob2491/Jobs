@@ -19,10 +19,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _degree_words, _employer_key, _entry_slot, _may_be_employer,
-                       _partial_study, _with_context, another_persons, anothers_section, choose_option, clean_label,
-                       degree_key, entry_date, entry_dates, is_empty_value, is_present, month_and_year,
-                       named_by_its_choices, norm, plain_letters, polarity, profile_entries, resolve_field,
+from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _asks_how_heard, _degree_words, _employer_key, _entry_slot,
+                       _may_be_employer, _partial_study, _with_context, another_persons, anothers_section, choose_option,
+                       clean_label, degree_key, entry_date, entry_dates, is_decline, is_empty_value, is_present,
+                       month_and_year, named_by_its_choices, norm, plain_letters, polarity, profile_entries, resolve_field,
                        said_the_same, same_date, shows_the_profiles, still_held, still_to_come, typed_id, unset_choice)
 from .config import Profile
 from .formjs import Unopened
@@ -825,6 +825,33 @@ def _by_its_heading(f: dict[str, Any], label: str, where: str) -> Look:
     return Look("check_file", label, section=where)
 
 
+_LISTS = ("select", "listbox", "combobox")
+
+
+def _names_the_site(i: int, fields: list[dict[str, Any]], mine: Mapping[str, Put | None],
+                    theirs: Collection[str]) -> bool:
+    """Is this a "Please specify" list right after the how-heard list of its section, holding that one's answer with
+    nothing but "career(s)", "page" or "(web)site" added to it (EMD's "Company Website Career Page")? Only where the
+    how-heard answer is the desk's or the person's."""
+    f, before = fields[i], fields[i - 1] if i else None
+    if before is None or norm(clean_label(f.get("label") or "")) != "please specify" or f.get("kind") not in _LISTS \
+            or before.get("kind") not in _LISTS or f.get("section") != before.get("section") \
+            or not _asks_how_heard(clean_label(before.get("label") or ""), listed=True) \
+            or not _accounted(before, mine, theirs):
+        return False
+    said, shows = norm(_words(before.get("value"))).split(), norm(_words(f.get("value"))).split()
+    return bool(said) and shows[:len(said)] == said and set(shows[len(said):]) <= {"career", "careers", "page", "site",
+                                                                                 "website"}
+
+
+def _the_forms_language(f: dict[str, Any], fields: list[dict[str, Any]]) -> bool:
+    """Is this the "Language" list of a disability self-identification form, known by the form's own choices beside it
+    (Workday's)? It picks the words the form is shown in: nothing about the person."""
+    return norm(clean_label(f.get("label") or "")) == "language" and f.get("kind") in _LISTS and any(
+        sum(bool(re.search(r"\bdisabilit", norm(o))) for o in other.get("options") or []) >= 2
+        and any(is_decline(str(o)) for o in other.get("options") or []) for other in fields)
+
+
 def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mine: Mapping[str, Put | None],
           theirs: Collection[str] = (), attests: Callable[[dict[str, Any]], bool] = lambda f: False,
           agreed_only: bool = False) -> Iterator[tuple[str, Look]]:
@@ -930,7 +957,8 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
         elif i in placed and _a_degree_not_theirs(placed[i], prof):
             yield fid, Look("degree", label, shows, section=where)
         elif f.get("required") and not (f.get("readonly") and f.get("kind") in ("text", "textarea")) \
-                and not _DRAWN_FROM_THE_ZIP.fullmatch(norm(label)) and not attests(f):
+                and not _DRAWN_FROM_THE_ZIP.fullmatch(norm(label)) and not attests(f) \
+                and not _names_the_site(i, fields, mine, theirs) and not _the_forms_language(f, fields):
             yield fid, Look("no_source", label, shows, section=where)
 
 

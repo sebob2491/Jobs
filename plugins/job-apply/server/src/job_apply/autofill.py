@@ -7498,6 +7498,35 @@ def _by_its_first_words(f: dict, held: list[str], prof: Profile, job: dict | Non
         and norm(plain_letters(held[0])) == norm(plain_letters(str(ans.value)))
 
 
+# "Which position are you interested in", "Position applied for": the whole label, asking for the job applied to
+_THE_POSITION = re.compile(r"(?:(?:which|what) (?:position|job|role) (?:are you (?:interested in|applying (?:for|to))|"
+                           r"did you apply (?:for|to))|(?:position|job|role) (?:applied for|applying for|of interest))")
+# (a block of the person's past: its "Position of interest" is that one's)
+_OF_THEIR_PAST = re.compile(r"\b(?:work|employ\w*|experience|history|job \d+|reference\w*|education|previous|prior|"
+                            r"past)\b")
+
+
+def _names_the_job(f: dict, held: list[str], job: dict | None, blocks: set[str]) -> bool:
+    """Does a box that asks which position is applied for hold this job's own title, the whole of it? A posting's link
+    fills it so (Dignity Health's). Never in a row of the person's jobs, and never a near title."""
+    section = str(f.get("section") or "")
+    title = norm(str((job or {}).get("title") or ""))
+    return bool(title) and len(held) == 1 and norm(held[0]) == title and section not in blocks \
+        and not _OF_THEIR_PAST.search(norm(section)) \
+        and _THE_POSITION.fullmatch(norm(clean_label(f.get("label") or ""))) is not None
+
+
+def _says_the_employers_site(shown: str, given: str, job: dict | None) -> bool:
+    """Is what a how-heard box shows the employer's own site, as the profile's "Company Website" says it: the employer's
+    whole name and "website", "site", "career site" or "careers page" ("HonorHealth Website"), nothing more?"""
+    if not re.search(r"\b(company|employer|career|careers|corporate)\b.*\b(web ?site|site|page)\b", given, re.I):
+        return False
+    name = norm(re.sub(r"\([^)]*\)", " ", str((job or {}).get("company") or "")))
+    name = re.sub(r"^the | (?:inc|corp|corporation|co|ltd|llc)$", "", name)
+    return bool(name) and bool(re.fullmatch(rf"(?:the )?{re.escape(name)} (?:web ?site|site|career site|careers page)",
+                                            norm(shown)))
+
+
 def shows_the_profiles(f: dict, prof: Profile, job: dict | None, file_inputs: int, blocks: set[str]) -> bool | None:
     """Does a box that shows an answer show the profile's: True where it does, however it's written there (_differs's
     tests: a number, a place, a date or an address written another way, the choice the answer picks), False where it
@@ -7517,6 +7546,8 @@ def shows_the_profiles(f: dict, prof: Profile, job: dict | None, file_inputs: in
     if str(f.get("section") or "") in blocks and (dated := entry_date(f, prof)) is not None and dated[0] is not None:
         return dated[0]
     if ans is None and _by_its_first_words(f, held, prof, job, file_inputs):
+        return True
+    if _names_the_job(f, held, job, blocks):
         return True
     if ans is None or ans.value in (None, "", SKIP):
         return None
@@ -7538,7 +7569,10 @@ def shows_the_profiles(f: dict, prof: Profile, job: dict | None, file_inputs: in
     if is_eeo_rule(ans.rule) or is_how_heard(ans.rule, clean_label(f.get("label") or "")) \
             or f.get("kind") not in _REFRESHED_KINDS or f.get("search") or f.get("multiple"):
         # (never put right by the desk, or held with others: the profile's answer among what it shows, or nothing said)
-        return True if choose_option(given, held, major=major) is not None else None
+        if choose_option(given, held, major=major) is not None:
+            return True
+        return True if len(held) == 1 and is_how_heard(ans.rule, clean_label(f.get("label") or "")) \
+            and _says_the_employers_site(held[0], given, job) else None
     if re.fullmatch(r"\+\s?\d{1,3}", held[0].strip()) and same_country(given, "United States"):
         return re.sub(r"\D", "", held[0]) == "1"  # (its dial code alone: a phone's country list, Greenhouse's)
     said = polarity(given)
