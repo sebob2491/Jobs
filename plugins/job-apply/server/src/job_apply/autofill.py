@@ -5237,6 +5237,32 @@ def entry_list_unloaded(field: dict, prof: Profile) -> bool:
     return 0 < n <= len(entries) and bool(str(entries[n - 1].get(attr) or "").strip())
 
 
+# A list's own choice for a school it doesn't name
+_UNLISTED_SCHOOL = {"other", "not listed", "school not listed", "other school", "other not listed", "not on the list",
+                    "my school is not listed"}
+_A_COLLEGE = re.compile(r"\b(?:college|university|institute|academy|seminary)\b", re.I)
+
+
+def school_not_listed(field: dict, prof: Profile) -> str | None:
+    """What to say of a school's list that doesn't name the profile's school (Five Guys' "School Name"):
+    the list's own "Other" or "Not listed" where it has one (never a near name), else, for a high school, that the list
+    is of colleges. None for any other box, a school the list does name, and a list that says neither."""
+    slot = _entry_slot(field, prof)
+    if slot is None or slot[0] != "education_history" or slot[3] != "school":
+        return None
+    _, n, entries, _ = slot
+    options = [str(o) for o in field.get("options") or [] if not is_empty_value(o)]
+    school = str(entries[n - 1].get("school") or "").strip() if 0 < n <= len(entries) else ""
+    if not school or not options or choose_option(school, options, names=True) is not None:
+        return None
+    other = next((o for o in options if norm(o) in _UNLISTED_SCHOOL), None)
+    if other is not None:
+        return f"its list has \u201c{other}\u201d for a school it doesn't name: choose that, never a near name"
+    if re.search(r"\bhigh school\b", school, re.I) and all(_A_COLLEGE.search(o) for o in options):
+        return "its list is of colleges and universities alone"
+    return None
+
+
 def degree_not_listed(field: dict, prof: Profile) -> str | None:
     """The profile's degree for a school whose Degree list has no choice for it (a Workday site's list was
     Certificate, Foundation, Associate, Bachelor ... Some College, No degree, with no high school or GED:

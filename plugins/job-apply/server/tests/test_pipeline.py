@@ -22209,3 +22209,27 @@ def test_a_job_whose_submit_was_pressed_is_never_told_nothing_was_sent(srv, monk
     assert "Nothing was sent" not in r.reason, r.reason
     assert r.reason.startswith("Submit was pressed for this job before and no confirmation showed, so it may have "
                                "gone through: check your email or the site first. "), r.reason
+
+
+@pytest.mark.parametrize("school, options, says", [
+    ("Example High School", ["Abilene Christian University", "Academy of Art College", "Other"],
+     "its list has “Other” for a school"),
+    ("Example High School", ["Abilene Christian University", "Academy of Art College"],
+     "its list is of colleges and universities alone"),
+    ("Example High School", ["Abilene Christian University", "Example Trade School"], None),
+    ("Example State University", ["Abilene Christian University", "Academy of Art College"], None),
+    ("Example High School", ["Example High School", "Other"], None)])
+def test_a_school_a_sites_list_doesnt_name_says_what_the_list_offers(srv, job_apply_home, school, options, says):
+    """Five Guys (the probe of 0.4.89): the profile's school isn't on its School Name list. The list's own "Other" is
+    named where it has one, never a near name."""
+    (job_apply_home / "profile.yaml").write_text(json.dumps({"education_history": [{"school": school}]}),
+                                                 encoding="utf-8")
+    box = {"id": "a", "label": "School Name*", "section": "Education 1", "required": True, "kind": "combobox",
+           "options": options, "error": "it didn't take it"}
+    said, _, code = Applier(srv)._entry_gaps(Run(1, "Crew Member", "Example Burgers"),
+                                             {"url": "https://careers.example.com/x", "fields": [box]}, [box])
+    assert code == "box_refused_answer"
+    if says:
+        assert f"For {school} in Education 1, {says}" in said, said
+    else:
+        assert f"For {school} in Education 1" not in said, said

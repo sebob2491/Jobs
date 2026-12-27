@@ -12,10 +12,10 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from . import config
-from .autofill import (SIGN_UP_DECLINED, asked_with, classes_only, clean_label, degree_kinds_listed,
-                       degree_not_listed, entry_named, entry_of, held_job_of, held_jobs_end, is_empty_value,
-                       month_missing, no_choice_for_no_degree, norm, parse_month_year, past_places, profile_entries,
-                       site_default, typed_id, unset_choice)
+from .autofill import (SIGN_UP_DECLINED, asked_with, classes_only, clean_label, degree_kinds_listed, degree_not_listed,
+                       entry_named, entry_of, held_job_of, held_jobs_end, is_empty_value, month_missing,
+                       no_choice_for_no_degree, norm, parse_month_year, past_places, profile_entries,
+                       school_not_listed, site_default, typed_id, unset_choice)
 from .browser import final_text
 from .browser_blocks import card_dates, shows_end
 
@@ -756,6 +756,7 @@ class FillingMixin:
         unloaded: dict[str, list[str]] = {}  # a school's lists with their placeholder alone: not loaded
         empty_lists = pipeline._unloaded_lists(pending, data, prof)
         boxes = {f.get("id"): f for f in data.get("fields") or []}
+        lists_say: dict[str, str] = {}  # what a school's list says of the school it doesn't name
         years_only: set[str] = set()  # the lists with a date the profile gives a year of, in a box that takes its month
         rest = []
         for q in pending:
@@ -787,6 +788,8 @@ class FillingMixin:
                 what = f"the month of {what}"
                 years_only.add(kind)
             into = refused if q.get("error") or entry_named(q, prof) else missing[kind]
+            if into is refused and (said_of := school_not_listed(boxes.get(q.get("id"), q), prof)):
+                lists_say[name] = said_of
             if what not in into.setdefault(name, []):
                 into[name].append(what)
 
@@ -833,6 +836,7 @@ class FillingMixin:
             said.append(f"{pipeline._cap(site)} didn't take your profile's answer for: {listed(refused)}. Fill those "
                 f"in the desk's "
                         "browser window (in a list, the closest choice), then press Carry on.")
+            said += [f"For {name}, {what}." for name, what in lists_say.items()]
         if no_choice:
             # "Some college (no degree)" in the profile can't go there, and coursework is never a degree
             said.append(f"The Degree list for {'; '.join(no_choice)} has no choice for classes without a degree, so "
