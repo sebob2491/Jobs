@@ -1837,7 +1837,15 @@ _ELSEWHERE = re.compile(r"\b(at|by|of|with|for) (?!(us|this|our|"
 
 # A business beside the employer, whose people the profile's "no relatives at this employer" says nothing of
 _ANOTHER_BUSINESS = re.compile(r"\b(?:competitor|supplier|vendor|customer|client|auditor|acquaintance)s?\b")
-_WORKS_FOR = re.compile(r"\b(?:work\w*|employed)(?: (?:full|part) time| currently| presently)? (?:for|by|at|with) ")
+# Each "works for", up to the name after it: two joined before one name are one ("working for/at", "employed by or
+# working at", "employed by, or affiliated with,"); a policy's "may not work with relatives" names nobody's employer
+_WORKS_FOR = re.compile(r"\b(?:work\w*|employed)(?: (?:full|part) time| currently| presently)? (?:for|by|at|with)"
+                        r"(?:(?: (?:or|and))?(?: (?:currently|presently))?"
+                        r"(?: (?:work\w*|employed|contract\w*|affiliated|associated))? (?:for|by|at|with))* "
+                        r"(?!(?<=with )(?:(?:a|any|other|another|your|their) )?"
+                        r"(?:relatives?|family members?|one another|each other)\b)")
+# "This restaurant", "this hotel", "this corporation" is the employer, whatever word it uses, but for these
+_NOT_THIS_ONE = r"(?:or|and|other|agency|union|outside|third|parent|contractor|compet\w*)"
 
 
 def _background(key: str, *, unless: str | None = None) -> Getter:
@@ -1859,9 +1867,16 @@ _RESTRICTIVE_SAID = _background("restrictive_agreement", unless=r"\b(willing|sig
 # A confidentiality agreement, which most people have signed and the profile's "no" (an agreement that limits where they
 # work) says nothing of, and the words that say the agreement asked about limits the person's work
 _CONFIDENTIALITY = re.compile(r"\b(?:non ?disclosure|confidentiality|nda)\b")
-_LIMITS_THE_WORK = re.compile(r"\b(?:impact|interfere|impede|restrict(?!ive\b)|limit(?!ed to\b)|prevent|prohibit|"
-                              r"affect|preclude)\w*\b.{0,80}?\b(?:your (?:ability|employment|work)\b|you (?:from )?"
-                              r"(?:work|perform|join|accept|provid)\w*)")
+# (never what it limits the telling of: "...prevents you from discussing your work"; nor "will not affect your ...").
+# The common question non_compete (data/question_bank.yaml) has the same words
+_LIMITS_THE_WORK = re.compile(
+    r"(?<!not )(?<!n t )\b(?:impact|interfere|impede|restrict(?!ive\b)|limit(?!ed to\b)|prevent|prohibit|affect|"
+    # (the job by itself right after the verb: "...that would impact this role", "...restrict you in this position")
+    r"preclude)\w*\b(?:(?: with)?(?: you (?:in|for|from))? (?:this|the) (?:position|role|job)\b|"
+    r"(?:(?!\b(?:disclos|discuss|shar(?:e|ing)|reveal|divulg|say|tell|talk|speak)).){0,80}?\b"
+    r"(?:your (?:ability|eligibility|employment|work|duties|performance|activities)\b|"
+    r"you (?:from )?(?:being )?(?:work|perform|join|accept|start|provid|employed|hired|fulfil)\w*|"
+    r"performance of (?:the|this) (?:position|role|job)\b|(?:employment|work) (?:with|for|at|here)\b))")
 
 
 def _restrictive(prof: Profile, job: dict, label: str = "") -> Any:
@@ -1882,14 +1897,15 @@ def _relatives(prof: Profile, job: dict, label: str = "") -> Any:
     about another organization ("an immediate family member of a partner at <a firm>") or a
     government official; nor one that takes in another business (a competitor, a supplier, a customer, an auditor) or
     an acquaintance, who is neither a relative nor a friend; nor one where any "work for" or "employed by" names
-    someone else, though another part names this employer."""
+    someone else, though another part names this employer (_WORKS_FOR)."""
     asked = norm(label)
     company = re.sub(r"^\s*the\s+", "", str(job.get("company") or ""), flags=re.I)  # ("The Venetian": "venetian")
     names = "|".join(re.escape(n) for n in _employer_names({"company": company}))
     if re.search(r"government|official|public office|politic", asked) or _ANOTHER_BUSINESS.search(asked):
         return None
     ours = (rf"(?:(?:any|one) of )?(?:(?:(?:the|an?|any) )?(?:{names or '(?!)'})\b|(?:us|our)\b|(?:this|the) "
-            r"(?:company|organi[sz]ation|firm|business|employer|location|facility|store|site)\b)")
+            rf"(?:company|organi[sz]ation|firm|business|employer|location|facility|store|site)\b|"
+            rf"this (?!{_NOT_THIS_ONE}\b)[a-z]+\b)")
     if any(not re.match(ours, asked[m.end():]) for m in _WORKS_FOR.finditer(asked)):
         return None
     named = _ELSEWHERE.search(asked)
@@ -3884,7 +3900,10 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # (not a figure said beside a question of another kind, "Pay rate is $16 an hour. Are you willing to relocate?":
     # that question keeps its own answer, as before these rules)
     ("hourly_other", rf"(?!(?=.*\d).*\b(?:are|do|did|have|will|would|can|could) you\b)"
-                     rf"(?=.*\b{_HOURLY}\b)(?=.*\b(?:rates?|wages?|pay|earnings|salary|compensation)\b)",
+                     # (a salary box that takes either unit, "Desired Salary (hourly or annual)", is the yearly one's)
+                     rf"(?=.*\b{_HOURLY}\b)(?=.*\b(?:rates?|wages?|pay|earnings)\b"
+                     r"|^(?!.*\b(?:(?:annual|yearly)(?! (?:bonus|review|raise|increase))|annually|"
+                     r"(?<!times )(?:per|a) year)\b).*\b(?:salary|compensation)\b)",
      lambda p, j: None, None, None),
     # The hours a week the person wants (`hours_per_week`), asked as how many or as a desired figure: not the hours of
     # a past job ("How many hours per week did you work there?", a bare "Hours per week"), nor a yes or no about the
@@ -6328,9 +6347,14 @@ def _own_website(value: Any, options: list[str], job: dict) -> str | None:
     if not re.search(r"\b(company|employer|career|careers|corporate)\b.*\b(web ?site|site|page)\b", str(value), re.I):
         return None
     employer = set(norm(job.get("company") or "").split()) - {"inc", "corp", "corporation", "co", "ltd", "llc"}
-    # (a "homepage" only where it names the employer: "Linde homepage", never "Indeed homepage")
-    sites = [o for o in options if _WEBSITE.search(o) or re.search(r"\bhome ?page\b", o, re.I)
-             and (employer - {"the", "company", "group"}) & set(norm(o).split())]
+    sites = [o for o in options if _WEBSITE.search(o)]
+    if not any(employer & set(norm(o).split()) for o in sites):
+        # ("Linde homepage": the employer's name and "homepage", nothing more. Never "Indeed homepage", nor "Homepage of
+        # a friend" at Goodwill of Arizona)
+        company = re.sub(r"^the ", "", norm(job.get("company")))
+        names = "|".join(re.escape(n) for n in [company, *_employer_names({"company": company})]
+                         if n and n not in _EVERYDAY_NAMES)
+        sites += [o for o in options if names and re.fullmatch(rf"(?:the )?(?:{names})(?: s)? home ?page", norm(o))]
     if len(sites) > 1:  # "ONTO Website" over "Other Website": the one naming the employer
         # ... or the one that says no more than the employer's own ("Corporate Website", beside a trade site)
         sites = [o for o in sites if employer & set(norm(o).split())] \
