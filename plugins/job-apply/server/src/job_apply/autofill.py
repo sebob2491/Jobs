@@ -1400,6 +1400,19 @@ def _previously_employed(prof: Profile, job: dict, label: str = "") -> str | Non
     return "No"
 
 
+def _contracted_here(prof: Profile, job: dict, label: str = "") -> Any:
+    """"Are you now or have you ever been a contractor of <this employer>?", the whole question, the employer by its
+    full name or a short name its entry gives it: No where the profile's history rules it out (_previously_employed,
+    agency and contract work too), never Yes (a past employee there wasn't a contractor)."""
+    company = str(job.get("company") or "")
+    names = [n for n in (norm(re.sub(r"\([^)]*\)", " ", company)), norm(company), *employer_aliases(company)) if n]
+    asked = (r"(?:are you (?:now|currently|presently) or )?have you ever been a contractor (?:of|for) (?:the )?(?:"
+             + "|".join(map(re.escape, names)) + ")")
+    if not names or not re.fullmatch(asked, norm(clean_label(label))):
+        return _NOT_ASKED
+    return "No" if _previously_employed(prof, job, label) == "No" else None
+
+
 def _no_is_unsaid(prof: Profile, job: dict, label: str, asked: str) -> bool:
     """Is a No to "Have you worked for <this employer> before?" more than the profile says, though no employer of the
     person's is this one? A No is a claim about every job the person ever had, so the desk gives it only where it
@@ -3434,8 +3447,8 @@ def _reads_question(getter: Getter) -> bool:
     return getter in _READS_QUESTION or bool(getattr(getter, "reads_question", False))
 
 
-_READS_QUESTION = {_relatives, _government, _travel, _previously_employed, _currently_employed, _no_sponsorship,
-                   _sponsorship, _UNDER_18, _OVER_18, _phone, _masked_phone,
+_READS_QUESTION = {_contracted_here, _relatives, _government, _travel, _previously_employed, _currently_employed,
+                   _no_sponsorship, _sponsorship, _UNDER_18, _OVER_18, _phone, _masked_phone,
                    _local_or_relocate, _lives_in, _veteran, _has_degree, _citizenship_proof, _clearance_held,
                    _clearance_said, _us_service, _military, _work_proof, _dod_employee}
 
@@ -3529,6 +3542,10 @@ def _availability_grid(value: Any) -> dict[str, set[str]] | None:
             return None
         grid[day] = set(times)
     return grid if any(grid.values()) else None
+
+
+# "What is your major?", and nothing more
+_YOUR_MAJOR = r"^what (?:is|was) your (?:college )?(?:major|field of study)$"
 
 
 # (rule name, label regex, getter, max label length or None, allowed kinds or None)
@@ -3647,7 +3664,8 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
      r"location|country|year|date|address|"
      r"zip|postal|phone|e ?mail|fax|code)\b)",
      _edu("school", "school"), 45, None),
-    ("major", r"^(major|field of study|discipline|area of study)", _edu("major", "major"), 45, None),
+    # (and the whole question "What is your major?", Qorvo's text area: _fits_box)
+    ("major", rf"^(major|field of study|discipline|area of study)|{_YOUR_MAJOR}", _edu("major", "major"), 45, None),
     ("gpa", r"^gpa|grade point", _edu("gpa", "gpa"), 45, None),
     # "What is your expected graduation date:" (American Express): one done with school isn't attending
     ("expected_grad",
@@ -3918,6 +3936,7 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # person, never this employer's ID nor another rule's answer)
     ("employee_id", r"\b(employee|worker|associate|staff|badge) ?(id|number|no\b|#)|\bwwid\b", _no_answer,
      160, {"text"}),
+    ("contracted_here", r"\bhave you ever been a contractor (?:of|for) ", _contracted_here, None, _YES_NO_KINDS),
     ("previous_employee", r"(previously|ever|formerly) (been )?(employed|worked)|former employee|"
      r"have you (ever )?worked (for|at)|worked .{0,40} before|have you (ever )?been hired\b",
      _previously_employed, None, None),  # (only about this employer: see _previously_employed)
@@ -5935,6 +5954,8 @@ def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, r
                     and not (name == "citizenship" and re.search(r"citizenship|country of citizen|which country",
                                                                  label)):
                 continue  # more than citizenship asked: the next rule's (the country, where it's asked), or theirs
+            if name == "major" and someone_else and kind == "textarea":
+                return True, None  # (someone else's, under a section of theirs)
             if name == "phone" and _other_kind_of_phone(label, prof):
                 return True, None  # a Work Phone for a mobile: the profile's number isn't that kind's
             if name == "signature" and (_SIGNING_DATE_NAMED.search(label) or _DATE_TO_ENTER.search(raw_label)):
@@ -5972,6 +5993,7 @@ def _fits_box(ans: Answer, kind: str, label: str) -> bool:
         r"(in )?(what|which) (city|state) do you(?!.*\b(and|why|explain|describe|tell)\b)", label))
     if (kind == "textarea" and not ans.rule.startswith("answers[")
             and ans.rule not in {"linkedin", "salary", "start_date", "auth_status"}
+            and not (ans.rule == "major" and re.search(_YOUR_MAJOR, label))
             and not yes_no_box and not home_box):
         return False
     return True

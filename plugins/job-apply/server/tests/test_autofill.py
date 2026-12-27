@@ -8662,3 +8662,69 @@ def test_boxes_that_say_to_enter_na_after_a_no_get_na():
 ])
 def test_na_is_entered_nowhere_else(case):
     assert _na_plan(**case) == {}
+
+
+# ---- ever a contractor of this employer, and "What is your major?" in a text area (questions91, points 5 and 6)
+
+def _worker(**extra) -> Profile:
+    base = {"work_history": [{"title": "Technician", "company": "Example Fab", "start": "2020-01", "end": "present"}],
+            "history": {"all_employers_listed": True, "agency_or_contract_work": False},
+            "education_history": [{"school": "Mesa Community College", "degree": "Associate", "major": "Electronics",
+                                   "start": 2016, "end": 2018}]}
+    return Profile({**base, **extra})
+
+
+def _contractor(label, company="Rogers Corporation", profile=None):
+    return _answer(label, profile or _worker(), "combobox", {"company": company},
+                   options=["No Selection", "No", "Yes"])
+
+
+_CONTRACTED = "Are you now or have you ever been a contractor of Rogers Corporation?"
+
+
+def test_ever_a_contractor_of_this_employer_is_no_only_where_the_history_rules_it_out():
+    for label in (_CONTRACTED, "Have you ever been a contractor for Rogers Corporation?"):
+        assert _contractor(label) == "No", label
+    assert _contractor(_CONTRACTED, profile=_worker(history={"all_employers_listed": True})) is None
+    assert _contractor(_CONTRACTED, profile=_worker(history={"all_employers_listed": True,
+                                                             "agency_or_contract_work": True})) is None
+    # (never Yes: an employee there wasn't a contractor)
+    past = [{"title": "Technician", "company": "Rogers Corporation", "start": "2019-01", "end": "2020-01"}]
+    assert _contractor(_CONTRACTED, profile=_worker(work_history=past)) is None
+
+
+@pytest.mark.parametrize("label", [
+    "Have you ever been a contractor of a competitor of Rogers Corporation?",
+    "Have you ever been a contractor for a customer of Rogers Corporation?",
+    "Have you ever been a contractor of Rogers Corporation or its subsidiaries?",
+    "Are you now or have you ever been a contractor or supplier of Rogers Corporation?",
+    "Have you ever been a contractor of Example Semi?",
+    "Are you now or have you ever been a contractor of the U.S. Government?",
+    "Have you ever been a contractor?", "Has a relative ever been a contractor of Rogers Corporation?",
+])
+def test_any_other_contractor_question_stays_asked(label):
+    assert _contractor(label) is None
+
+
+def _major(label, profile=None, **field):
+    return _answer(label, profile or _worker(), "textarea", {"company": "Qorvo"}, **field)
+
+
+def test_what_is_your_major_in_a_text_area_is_the_profiles():
+    assert _major("What is your major?") == "Electronics"
+    assert _major("What was your field of study?*") == "Electronics"
+    assert _major("What is your major?", _worker(education_history=[{"school": "X", "start": 2016, "end": 2018}])) \
+        is None
+
+
+@pytest.mark.parametrize("label", [
+    "What is your major accomplishment?", "What is your major weakness?", "What is your major and why did you choose "
+    "it?", "What is your major and GPA?", "What is your spouse's major?", "What is your intended major?",
+    "What is your minor?", "Major projects",
+])
+def test_no_other_major_goes_into_a_text_area(label):
+    assert _major(label) is None
+
+
+def test_anothers_major_stays_asked():
+    assert _major("What is your major?", section="Emergency contact") is None
