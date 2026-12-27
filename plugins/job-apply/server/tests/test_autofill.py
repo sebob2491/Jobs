@@ -8728,3 +8728,171 @@ def test_no_other_major_goes_into_a_text_area(label):
 
 def test_anothers_major_stays_asked():
     assert _major("What is your major?", section="Emergency contact") is None
+
+
+# ---- currently enrolled, and the employer's own site by another name (questions91, points 7 and 8)
+
+_ENROLLED = "Are you currently enrolled in an accredited degree program (Bachelor's, Master's or PhD)?"
+
+
+def _schooled(label, end=2018, degree="Associate"):
+    p = _worker(education_history=[{"school": "Mesa CC", "degree": degree, "major": "Electronics", "start": 2016,
+                                    "end": end}])
+    return _answer(label, p, "radio_group", {"company": "Qorvo"}, options=["Yes", "No"])
+
+
+def test_currently_enrolled_is_no_only_where_every_school_has_ended():
+    assert _schooled(_ENROLLED) == "No"
+    assert _schooled(_ENROLLED + "*") == "No"
+    for end in ("present", None, 2040):
+        assert _schooled(_ENROLLED, end) is None, end
+    assert _answer(_ENROLLED, _worker(education_history=[]), "radio_group", options=["Yes", "No"]) is None
+
+
+@pytest.mark.parametrize("label", [
+    "Are you currently enrolled in an accredited degree program, or have you graduated in the last 12 months?",
+    "Are you currently enrolled in or planning to enroll in an accredited degree program?",
+    "Are you currently enrolled in an apprenticeship program?", "Are you currently enrolled in Medicare?",
+    "Is your spouse currently enrolled in an accredited degree program?",
+    "Are you not currently enrolled in an accredited degree program?",
+    "Have you ever been enrolled in an accredited degree program?", "Are you currently a student?",
+    "Please select the degree program you're in:",
+])
+def test_any_other_question_of_enrolment_stays_asked(label):
+    assert _schooled(label) is None
+
+
+def _heard(options, company="Linde", value="Company Website"):
+    return _answer("How did you hear about us?", Profile({"preferences": {"how_did_you_hear": value}}), "select",
+                   {"company": company}, options=options)
+
+
+def test_the_employers_homepage_or_corporate_website_is_company_website():
+    assert _heard(["Indeed", "Linde homepage", "Linde intranet"]) == "Linde homepage"
+    uct = ["Indeed", "Corporate Website", "Website - Semiconductor Engineering"]
+    assert _heard(uct, "Ultra Clean Holdings (UCT)") == "Corporate Website"
+    assert _heard(["Indeed", "Company Careers Page", "Website - Trade press"], "UCT") == "Company Careers Page"
+
+
+@pytest.mark.parametrize("options, company", [
+    (["Homepage", "Indeed"], "Linde"), (["Indeed homepage", "Other"], "Linde"),
+    (["Your personal homepage", "Other"], "Linde"), (["Parent company homepage", "Indeed"], "The Linde Company"),
+    (["Linde intranet", "Indeed"], "Linde"),
+    (["Website - Semiconductor Engineering", "Website - Trade press"], "UCT"),
+])
+def test_another_page_is_never_the_employers_website(options, company):
+    assert _heard(options, company) is None
+
+
+# ---- single wordings (questions91, point 9)
+
+_AGE_NOTE = (" Note: Five Below requires you to be at least 16 years old to work at any of our locations. Applicants "
+             "between the ages of 16-18 are considered minors and must provide state required paperwork to work at "
+             "Five Below.*")
+
+
+def _aged(label, over=True):
+    return _answer(label, Profile({"work_authorization": {"over_18": over}}), "select", {"company": "Five Below"},
+                   options=["Please Select", "No", "Yes"])
+
+
+def test_an_age_question_is_answered_past_the_note_about_minors():
+    assert _aged("Are you at least 16 years old?" + _AGE_NOTE) == "Yes"
+    assert _aged("Are you at least 18 years old?" + _AGE_NOTE) == "Yes"
+    assert _aged("Are you at least 18 years old?" + _AGE_NOTE, False) == "No"
+    for label in ("Are you between 16 and 18 years old?", "Are you at least 21 years old?",
+                  "Are you at least 18 years old and able to work nights?"):
+        assert _aged(label + _AGE_NOTE) is None, label
+    assert _aged("Are you at least 18 years old? Note: Select No if you can't work nights.") is None
+    assert _aged("Are you at least 18 years old?" + _AGE_NOTE.replace("*", " Select No if you can't work nights.")) \
+        is None
+    for label in ("Are you at least 16 years old?", "Are you at least 18 years old?"):
+        assert _aged(label + _AGE_NOTE, None) is None
+
+
+_UCT_KIN = ("Do you have any relatives currently employed, whether full-time, temporary, or a contractor at UCT? If "
+            "so, please provide their name and your relationship to the employee.")
+_DESERT_KIN = ("To ensure compliance with our company policies, please disclose whether you have any immediate family "
+               "members currently employed within our organization, along with their names.")
+
+
+def _kin(label, said=False, company="Ultra Clean Holdings (UCT)", **field):
+    return _answer(label, Profile({"background": {} if said is None else {"relatives_at_employer": said}}),
+                   "textarea", {"company": company}, **field)
+
+
+def test_no_relatives_is_said_in_two_employers_text_areas():
+    assert _kin(_UCT_KIN) == "No" and _kin(_DESERT_KIN, company="Desert Financial Credit Union") == "No"
+    for label in (_UCT_KIN, _DESERT_KIN):
+        assert _kin(label, True) is None and _kin(label, None) is None
+        assert _kin(label, section="References") is None
+
+
+@pytest.mark.parametrize("label", [
+    _UCT_KIN.replace("UCT", "PwC"), "If yes, list the names of relatives employed here",
+    "Please list the names of your relatives", "Names of relatives employed at UCT",
+    "Do you have any relatives currently employed by a competitor of UCT? If so, please provide their name.",
+    _UCT_KIN.replace("relatives", "relatives or business partners"),
+    _UCT_KIN.replace("at UCT?", "at UCT or by the government?"),
+    _DESERT_KIN.replace("along with their names", "or by our auditor, along with their names"),
+])
+def test_any_other_relatives_text_area_stays_asked(label):
+    assert _kin(label) is None
+
+
+def _typed(label, kind="text", **field):
+    p = Profile({"personal": {"email": "sam@example.com"}, "preferences": {"earliest_start": "2 weeks after offer"}})
+    return _answer(label, p, kind, {"company": "Dollar General"}, **field)
+
+
+def test_whats_your_email_and_date_available_for_work_are_the_profiles():
+    assert _typed("What's your email?") == "sam@example.com"
+    assert _typed("What is your email address?") == "sam@example.com"
+    assert _typed("Date available for work:*") == "2 weeks after offer"
+    # (a box that takes a calendar date alone: no day is made up)
+    assert _typed("Date available for work:*", input_type="date") is None
+
+
+@pytest.mark.parametrize("label", [
+    "What's your manager's email?", "What's your email password?", "What's your email and phone?",
+    "What's your preferred email client?", "What's your reference's email?", "Date available for interview",
+    "Date available for work travel", "Date last available for work", "Dates available for overtime",
+    "Date available for a second shift",
+])
+def test_another_email_or_date_stays_asked(label):
+    assert _typed(label) is None
+    assert _typed("What's your email?", section="References") is None
+
+
+_WORKED_DUTCH = "Do you currently or have you previously worked for Dutch Bros Coffee?"
+_NEITHER = ["I currently work for Dutch Bros Coffee.", "I previously worked at Dutch Bros Coffee.", "Neither."]
+
+
+def _dutch(options):
+    return _answer(_WORKED_DUTCH, _worker(), "radio_group", {"company": "Dutch Bros"}, options=options)
+
+
+def test_never_having_worked_there_is_neither():
+    assert _dutch(_NEITHER) == "Neither."
+
+
+@pytest.mark.parametrize("options", [
+    [_NEITHER[0], "I have a relative at Dutch Bros.", "Neither."], _NEITHER[:2] + ["I applied before.", "Neither."],
+    ["Yes", "Neither"],
+])
+def test_neither_of_anything_else_stays_asked(options):
+    assert _dutch(options) is None
+
+
+def _lift(label):
+    entry = next(q for q in config.question_bank() if q["id"] == "lift_50")
+    p = Profile({"answers": [{"match": entry["match"], "bank": "lift_50", "answer": "Yes"}]})
+    return _answer(label, p, "radio_group", options=["Yes", "No"])
+
+
+def test_a_star_before_and_a_colon_after_dont_hide_a_common_question():
+    assert _lift("* Are you able to lift up to 35 pounds?:") == "Yes"
+    for label in ("* Are you able to lift up to 75 pounds?:", "* Are you able to lift up to 35 pounds overhead?:",
+                  "* Are you able to lift up to 35 pounds? Please explain:",
+                  "* Is your spouse able to lift up to 35 pounds?:"):
+        assert _lift(label) is None, label

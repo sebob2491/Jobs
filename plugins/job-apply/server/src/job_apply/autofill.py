@@ -1898,6 +1898,22 @@ def _relatives(prof: Profile, job: dict, label: str = "") -> Any:
     return "No" if _said_no(prof, "relatives_at_employer") else None
 
 
+def _no_relatives_named(prof: Profile, job: dict, label: str = "") -> Any:
+    """Two employers' own text areas (UCT's, Desert Financial's): "Do you have any relatives currently employed ... at
+    <them>? If so, please provide their name ..." and "... disclose whether you have any immediate family members
+    currently employed within our organization, along with their names." "No" alone, where the background says so;
+    a name is the person's to give."""
+    names = "|".join(re.escape(n) for n in _employer_names(job))
+    asked = norm(clean_label(label))
+    whole = (rf"do you have any relatives currently employed (?:whether full time temporary or a contractor )?at "
+             rf"(?:{names or '(?!)'}) if so please provide their name and your relationship to the employee",
+             r"(?:to ensure compliance with our company policies )?please disclose whether you have any immediate "
+             r"family members currently employed within our organization along with their names")
+    if not any(re.fullmatch(pattern, asked) for pattern in whole):
+        return _NOT_ASKED
+    return "No" if _said_no(prof, "relatives_at_employer") else None
+
+
 def _government(prof: Profile, job: dict, label: str = "") -> Any:
     """A government employee now or lately (federal, state or local; the military counted in
     some): "No" only where the profile says neither. Never where the profile's history says the person worked for the
@@ -2752,6 +2768,12 @@ def degree_major(rule: str, prof: Profile) -> str:
     return " ".join(m for m in majors if m)
 
 
+def _enrolled(prof: Profile, job: dict) -> Any:
+    """Currently enrolled in a degree program? No where every school the profile lists has ended
+    (_expected_graduation's "not attending"). Never Yes: classes under way aren't a degree program."""
+    return "No" if _expected_graduation(prof, job) == NOT_ATTENDING else None
+
+
 def _expected_graduation(prof: Profile, job: dict) -> Any:
     """When the person expects to graduate: the year of a school still under way, or, when
     every school the profile lists has ended, that they aren't attending (a list's "I am
@@ -3447,8 +3469,8 @@ def _reads_question(getter: Getter) -> bool:
     return getter in _READS_QUESTION or bool(getattr(getter, "reads_question", False))
 
 
-_READS_QUESTION = {_contracted_here, _relatives, _government, _travel, _previously_employed, _currently_employed,
-                   _no_sponsorship, _sponsorship, _UNDER_18, _OVER_18, _phone, _masked_phone,
+_READS_QUESTION = {_contracted_here, _no_relatives_named, _relatives, _government, _travel, _previously_employed,
+                   _currently_employed, _no_sponsorship, _sponsorship, _UNDER_18, _OVER_18, _phone, _masked_phone,
                    _local_or_relocate, _lives_in, _veteran, _has_degree, _citizenship_proof, _clearance_held,
                    _clearance_said, _us_service, _military, _work_proof, _dod_employee}
 
@@ -3559,7 +3581,7 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # contact details: short labels only, so long questions that merely mention
     # "state" or "name" don't match
     ("email", r"^(confirm |re ?enter |re ?type |verify )?e ?mail( address)?( again)?$|"
-              r"^(your )?email\b|^enter (your )?e ?mail\b",
+              r"^(your )?email\b|^enter (your )?e ?mail\b|^what(?: is| s) your e ?mail(?: address)?$",
      _p("personal.email"), 45, None),  # "Enter email to start application process" (Qorvo)
     # ("Enter your first name": Dutch Bros' Phenom quick apply, read by its placeholders, live Dec 15; the whole label)
     ("first_name", r"^(legal )?(first|given)( name)?$|^(legal )?first name|^given name|^forename|"
@@ -3668,6 +3690,8 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     ("major", rf"^(major|field of study|discipline|area of study)|{_YOUR_MAJOR}", _edu("major", "major"), 45, None),
     ("gpa", r"^gpa|grade point", _edu("gpa", "gpa"), 45, None),
     # "What is your expected graduation date:" (American Express): one done with school isn't attending
+    ("enrolled", r"^are you currently enrolled in an accredited degree program(?: bachelor s master s or phd)?$",
+     _enrolled, 100, _YES_NO_KINDS),
     ("expected_grad",
      r"(expected|anticipated|projected) (graduation|completion)|graduation date.{0,20}(expected|anticipated)",
      _expected_graduation, 80, None),
@@ -3895,7 +3919,8 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
      lambda p, j: next(iter(_listed(p.get("preferences.locations"))), None), 120, None),
     ("salary", r"salary|compensation|pay (expectation|requirement)|desired pay|expected pay",
      _p("preferences.desired_salary"), None, None),
-    ("start_date", r"start date|available to start|earliest (date|start)|when can you start|notice period|"
+    ("start_date", r"^date available for work$|start date|available to start|earliest (date|start)|when can you start|"
+                   r"notice period|"
                    # to start work, not for an interview
                    r"when (would|could|will) you be available( to (start|begin)| for (work|"
                    r"employment)| if .{0,10}offer\b.*)?$|"
@@ -3911,6 +3936,8 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
      r"\b(are|were|have) you\b.{0,80}\b(government|federal|state or local|public sector)\b.{0,60}"
      r"\b(employee|employed|official|worker)|\b(employ\w*|work\w*) (by|for) (a |the |any )?(u s |us |federal |state |"
      r"local |city |county )?(government|public agency)\b", _government, None, _YES_NO_KINDS),
+    ("relatives_named", r"\brelatives? currently employed\b|\bfamily members currently employed\b",
+     _no_relatives_named, None, {"text", "textarea"}),
     ("relatives", r"\b(relatives?|related|(immediate )?family members?|members? of your (immediate )?family|"
      r"immediate family|friends?|spouse|in laws?)\b.{0,80}\b(employ\w*|work\w*)\b|"
      r"\b(employ\w*|work\w*)\b.{0,60}\b(relatives?|family members?)\b", _relatives, None, _YES_NO_KINDS),
@@ -5291,6 +5318,13 @@ _EMPLOYER_SPONSORSHIP = re.compile(r"\bsponsor\w* (is |be )?(available|offered|p
 _YOUR_NEED = re.compile(r"\byou\b.{0,40}\b(require|need)|\b(require|need)\w*\b.{0,60}\bfor you\b")
 
 
+# Five Below's note after its age questions, whole: who is a minor and the paperwork they bring, nothing asked
+_AGE_NOTE = re.compile(
+    r"(?<=\?)\s*note:\s*[\w' ]{1,40} requires you to be at least 16 years old to work at any of our locations\.\s*"
+    r"applicants between the ages of 16\s*-\s*18 are considered minors and must provide (?:state )?required paperwork "
+    r"to work at [\w' ]{1,40}\.?\s*\*?\s*$", re.I)
+
+
 def _without_notes(label: str) -> str:
     """The question without the employer's notes in it, which say what the employer offers, or
     an aside ("Do you currently reside in the United States? (Please note, your answer ...)")."""
@@ -5388,7 +5422,9 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
             and not _not_theirs_to_say("", re.sub(r"\bthat you .*", " ", norm(label))):
         # (nor under another person's section: a reference's "Best time to call" isn't the person's own, the review of
         # 0.4.55; nor a question about someone else, or turned round)
-        ans = _dated(field, _answer_bank(prof, _without_notes(label), job, common=True, field=field))
+        # (a star before and a colon after, SCREEN's "* Are you able to lift up to 35 pounds?:", are marks, not words)
+        common = re.sub(r"^\s*\*\s+|\s*:\s*\*?\s*$", "", _without_notes(label))
+        ans = _dated(field, _answer_bank(prof, common, job, common=True, field=field))
         if ans is not None and _plain_entry(ans.rule):
             # (a `plain` common question's: never where a note was read out of the label, and in a list only the
             # choice that is the answer itself)
@@ -5464,7 +5500,7 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
                    unmatched: list[Answer] | None = None) -> Answer | None:
     job = job or {}
     kind = field.get("kind", "text")
-    asked = field.get("label") or field.get("name") or ""
+    asked = _AGE_NOTE.sub("", field.get("label") or field.get("name") or "")
     raw_label = _without_notes(asked)
     label = norm(clean_label(raw_label))
     if kind == "password":
@@ -5844,7 +5880,7 @@ _ANOTHERS_QUESTION = re.compile(
     rf"\b{_AUXILIARY} (?:the |a |any )?(?:person|people|persons|someone|somebody) (?:you|who|that)\b|"
     r"\b(?:of|for) (?:you(?:rself)? (?:and|or) )?(?:your|the) (?:spouse|husband|wife|partner|child(?:ren)?|parents?|"
     r"dependents?|relatives?|family)\b")
-_ABOUT_OTHERS = {"relatives", "how_heard"}
+_ABOUT_OTHERS = {"relatives", "relatives_named", "how_heard"}
 # Turned round, so that the profile's Yes would say the opposite ("Are you not a U.S. citizen ...?", "Aren't you ...?",
 # "Are you unable to ...?", "I am not authorized to work ..."): asked, as even a flipped answer is a guess at what the
 # site takes a No for. A few rules read their question's own "not"
@@ -5954,7 +5990,8 @@ def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, r
                     and not (name == "citizenship" and re.search(r"citizenship|country of citizen|which country",
                                                                  label)):
                 continue  # more than citizenship asked: the next rule's (the country, where it's asked), or theirs
-            if name == "major" and someone_else and kind == "textarea":
+            if name == "major" and someone_else and kind == "textarea" or name == "relatives_named" \
+                    and re.search(r"\b(?:referen\w*|emergency|spouse)\b", _section_words(field.get("section"))):
                 return True, None  # (someone else's, under a section of theirs)
             if name == "phone" and _other_kind_of_phone(label, prof):
                 return True, None  # a Work Phone for a mobile: the profile's number isn't that kind's
@@ -5993,7 +6030,7 @@ def _fits_box(ans: Answer, kind: str, label: str) -> bool:
         r"(in )?(what|which) (city|state) do you(?!.*\b(and|why|explain|describe|tell)\b)", label))
     if (kind == "textarea" and not ans.rule.startswith("answers[")
             and ans.rule not in {"linkedin", "salary", "start_date", "auth_status"}
-            and not (ans.rule == "major" and re.search(_YOUR_MAJOR, label))
+            and not (ans.rule == "major" and re.search(_YOUR_MAJOR, label)) and ans.rule != "relatives_named"
             and not yes_no_box and not home_box):
         return False
     return True
@@ -6039,6 +6076,8 @@ def _choose_from_options(field: dict, prof: Profile, job: dict, ans: Answer, kin
                                    major=degree_major(ans.rule, prof)))
         if chosen is None and is_how_heard(ans.rule, label):
             chosen = _own_website(ans.value, options, job)
+        if chosen is None and ans.rule == "previous_employee" and ans.value == "No":
+            chosen = _neither(options)
         if ans.rule == "us_service" and chosen is not None and _fact(prof, "background.military") is True \
                 and re.fullmatch(r"no (?:(?:prior|previous|u s) )?military service", norm(chosen)):
             return None  # (one who served in another country's forces picks the kind of service themselves: TJX's list)
@@ -6240,6 +6279,9 @@ def is_eeo_rule(rule: str) -> bool:
 _WEBSITE = re.compile(r"\b(web ?site|careers? (site|page|portal)|company site)\b", re.I)
 
 
+_OWN_SITE = re.compile(r"(?:company|corporate|employer) (?:(?:web ?site|site|page)|careers (?:site|page))")
+
+
 _US = re.compile(r"(the )?(united states( of america)?|usa?)")
 _WAIT = re.compile(r"\b(\d+|one|two|three|four|six|eight)[ -]?(day|week|month)s?\b")
 _WORD_NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "six": 6, "eight": 8}
@@ -6270,15 +6312,29 @@ def _same_wait(value: Any, options: list[str]) -> str | None:
     return same[0] if len(same) == 1 else None
 
 
+def _neither(options: list[str]) -> str | None:
+    """Dutch Bros' "Neither.", the one choice beside exactly "I currently work ..." and "I previously worked ...": the
+    No of "Do you currently or have you previously worked for us?"."""
+    real = [o for o in options if not is_empty_value(o)]
+    none = [o for o in real if norm(o) == "neither"]
+    matched = (re.match(r"i (currently work|previously worked) (?:for|at) ", norm(o)) for o in real)
+    said = sorted(m.group(1) for m in matched if m)
+    return none[0] if len(real) == 3 and len(none) == 1 and said == ["currently work", "previously worked"] else None
+
+
 def _own_website(value: Any, options: list[str], job: dict) -> str | None:
     """"Company Website" (how the person heard of the job) is the employer's own site, which
     a form may call "ONTO Website" or "Careers Site"."""
     if not re.search(r"\b(company|employer|career|careers|corporate)\b.*\b(web ?site|site|page)\b", str(value), re.I):
         return None
-    sites = [o for o in options if _WEBSITE.search(o)]
     employer = set(norm(job.get("company") or "").split()) - {"inc", "corp", "corporation", "co", "ltd", "llc"}
+    # (a "homepage" only where it names the employer: "Linde homepage", never "Indeed homepage")
+    sites = [o for o in options if _WEBSITE.search(o) or re.search(r"\bhome ?page\b", o, re.I)
+             and (employer - {"the", "company", "group"}) & set(norm(o).split())]
     if len(sites) > 1:  # "ONTO Website" over "Other Website": the one naming the employer
-        sites = [o for o in sites if employer & set(norm(o).split())] or sites
+        # ... or the one that says no more than the employer's own ("Corporate Website", beside a trade site)
+        sites = [o for o in sites if employer & set(norm(o).split())] \
+            or [o for o in sites if _OWN_SITE.fullmatch(norm(o))] or sites
     if not sites:  # no website among them, but the employer itself (ASML's "ASML", nightly live check Oct 11)
         # (its whole name, never a word of it: "Texas" isn't Texas Instruments)
         sites = [o for o in options if norm(o) and set(norm(o).split()) == employer]
