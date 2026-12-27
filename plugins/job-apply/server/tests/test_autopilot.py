@@ -3210,7 +3210,7 @@ def test_what_a_press_sent_the_site(url, frame, method, kind, answer, says):
     # (an "@" alone is no application: a script's address, another's email; nor is what can't be read)
     ("application/json", b'{"src":"https://cdn.example/npm/lib@3.1/x.js","event":"click"}', False),
     ("application/json", b'{"contact":"help@counter.example"}', False),
-    ("application/json", b'\x1f\x8b\x08\x00@sam.rivera@example.com\xff\xfe', False)])
+    ("application/json", b'\x1f\x8b\x08\x00@ sam.rivera@example.com\xff\xfe', False)])
 def test_a_form_sent_to_another_sites_server_counts_and_a_counter_doesnt(job_apply_home, kind, body, counts):
     from types import SimpleNamespace
 
