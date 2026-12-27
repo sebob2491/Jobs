@@ -70,6 +70,8 @@ SAID = {
               "read what the site took from your resume before you send",
     "loading": "a window saying the page was loading stayed over it, so the site may have changed its answers",
     "unseen": "{why}",
+    "stand_in": "the page says its application system is down and this form only stands in for it, so it may not be "
+                "your application: \u201c{why}\u201d",
     "profile": "{label} shows {shows}, from before you changed it; your answer is now {yours}",
     "forgotten": "{label} shows {shows}, which you've since taken out of your profile or the desk's remembered answers",
     "old_file": "{label} holds {shows}, as it was before you changed that file",
@@ -1604,6 +1606,31 @@ def _terms_say(words: str, own: Collection[str], rights: bool = False) -> list[s
     return found
 
 
+# An account box ("I agree to creating this account ...") and what the page says making the account does
+_ACCOUNT_BOX = re.compile(r"\b(?:creat\w*|open\w*|regist\w*)\b.{0,40}\baccount\b", re.I)
+_BY_MAKING_IT = re.compile(r"\bby\s+(?:creating|registering|opening|clicking|pressing|selecting)\b[^.!?\n]{0,40}?"
+                           r"\b(?:account|register)\b", re.I)
+# (an invitation to make one, right under a line that signs the person up)
+_MAKE_ONE_TO = re.compile(r"\s*create (?:your|an|a new) account to\b", re.I)
+_MADE_SIGNS_UP = PRECISE | {FUTURE_ROLES, EMAILS}
+
+
+def _making_it_signs_up(above: str) -> str:
+    """The words above an account box that say making the account signs the person up for what the desk never agrees
+    to (job alerts, a talent community, a newsletter): what follows "By creating this account ..." down to the box, its
+    lines and list items as one, or a line that signs up, right over "Create your account to ...". "" where none."""
+    found = _BY_MAKING_IT.search(above)
+    if found is not None:
+        said = " ".join(above[found.start():].split())[:ABOUT_WHOLE]
+        if _never_for_them(said, only=_MADE_SIGNS_UP):
+            return said
+    lines = [line.strip() for line in above.splitlines() if line.strip()]
+    for before, line in zip(lines, lines[1:]):
+        if _MAKE_ONE_TO.match(line) and _never_for_them(before, only=_MADE_SIGNS_UP):
+            return before
+    return ""
+
+
 def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any], apart: Collection[str] = ()) -> str:
     """What ticking a box, or picking its agreement, would agree to that the desk never agrees to for the person: a
     sentence of the page (a waiver first), or "" where none does. The words above the box are read as they would be with
@@ -1614,6 +1641,8 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
     where it says so or they come right after, and in the frames, shadow roots, read-only boxes, folded sections and
     unopened windows (`apart`), which can't be placed on the page. A right given up counts past the boxes between."""
     at = _box_at(text, box)
+    if _ACCOUNT_BOX.search(clean_label(box.get("label") or "")) and (said := _making_it_signs_up(text[:at])):
+        return said[:ABOUT_WHOLE]
     others = [f for f in fields if isinstance(f, dict) and f.get("id") != box.get("id")]
     ticked = {**box, "kind": "checkbox", "value": True}
     on = list(_agreements(text, [*others, ticked], signed_to=at))
@@ -2556,6 +2585,18 @@ _FOLDED = re.compile(r"\b(\d{1,3})(?: \d{1,3})? total item(?:\(s\)|s)?\b[^.]{0,1
 def folded_from_resume(text: str) -> int:
     """How many things a page says it took from the resume into a part folded away unread; 0 for none."""
     return max((int(m[1]) for m in _FOLDED.finditer(" ".join(text.split()))), default=0)
+
+
+# A form that stands in while the site's application system is down (Dignity Health's, its iCIMS out): both said
+_STAND_IN = re.compile(r"\b(?:application|applicant|recruiting|careers?) (?:software|system|site|portal) (?:is )?"
+                       r"(?:currently |temporarily )?(?:experiencing an outage|unavailable|down)\b[^.!?]{0,40}[.!?]\s+"
+                       r"in the meantime\b[^.!?]{0,120}\b(?:fill (?:out|in)|complete) this form\b[^.!?]{0,200}", re.I)
+
+
+def stand_in(words: str) -> str:
+    """What a page says where its form only stands in for the application while the site's own system is down, or ""."""
+    found = _STAND_IN.search(" ".join((words or "").split()))
+    return found[0][:ABOUT_WHOLE] if found else ""
 
 
 def kept_resume(text: str) -> str:

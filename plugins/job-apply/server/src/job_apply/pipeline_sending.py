@@ -27,7 +27,7 @@ from .browser import EVERY_WORD
 from .never import _never_for_them
 from .review_check import (Look, Put, applying_agrees, box_names, boxes, changed_since, folded_from_resume, its_file,
                            kept_resume, named, other_files, own_files, page_findings, profile_values, resume_asked,
-                           sending_certifies, _shows)
+                           sending_certifies, stand_in, _shows)
 
 if TYPE_CHECKING:
     from .pipeline import Run
@@ -605,6 +605,8 @@ class SendingMixin:
                 looks += await self._agreement_held(run, data)
             words = " ".join(shown.split())
             looks += [Look("review_page", why=why) for why in page_findings(words, profile_values(prof.data))]
+            if said_down := stand_in(words):
+                looks.append(Look("stand_in", why=said_down))
             bar = await self.srv.browser.steps_bar()
             if unseen := _unseen(over, bar):
                 looks.append(Look("unseen", why=unseen))
