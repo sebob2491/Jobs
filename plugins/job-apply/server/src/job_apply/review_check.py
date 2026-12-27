@@ -646,8 +646,23 @@ def _rows(raw: list[dict[str, Any]], fields: list[dict[str, Any]], prof: Profile
             if box in ("Company", "School") and not _nothing_in(f):
                 row.named = i
     for row in rows:
-        row.boxes |= _as_from_and_to(row.dates, raw)
+        row.boxes |= _from_says(row.boxes, raw) if row.numbered else _as_from_and_to(row.dates, raw)
     return rows
+
+
+def _from_says(boxes: dict[int, dict[str, Any]], raw: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """A numbered block's bare "Month" and the "Year" right after it that says "From year" (UKG's first step), as its
+    From. Nothing else of a numbered block is guessed at."""
+    out: dict[int, dict[str, Any]] = {}
+    for i, f in boxes.items():
+        year = boxes.get(i + 1)
+        if norm(clean_label(f.get("label") or "")) != "month" or norm(f.get("sublabel")) or year is None \
+                or norm(year.get("sublabel")) != "from year" \
+                or not norm(clean_label(year.get("label") or "")).startswith("year"):
+            continue
+        out[i] = {**raw[i], "label": "From", "sublabel": "Month", "bare_month": True}
+        out[i + 1] = {**raw[i + 1], "label": "From", "sublabel": "Year"}
+    return out
 
 
 def _as_from_and_to(dates: list[tuple[int, str, str]], raw: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:

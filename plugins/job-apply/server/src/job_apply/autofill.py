@@ -7467,8 +7467,8 @@ def entry_date(f: dict, prof: Profile) -> tuple[bool | None, str] | None:
         to_come = slot[0] == "education_history" and (said[1] is None or still_to_come(said[0], said[1]))
         return None if said == (None, None) or to_come else False, "present"
     month, year = month_and_year(entry_dates(entry)[slot[3] == "end"])
-    if year is None:
-        return None, ""
+    if year is None or month is None and f.get("bare_month"):
+        return None, ""  # (a month the site shows where the profile gives only a year: it may have made it up)
     due = {"month": _MONTH_NAMES[month - 1].capitalize() if month else "", "year": str(year), "day": ""}.get(
         part, f"{month:02d}/{year}" if month else str(year))
     if said == (None, None):

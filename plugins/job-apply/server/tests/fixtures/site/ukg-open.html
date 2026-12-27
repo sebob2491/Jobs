@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Apply - Field Service Technician</title></head>
+<body>
+<!-- A UKG Pro application's first step, where a job the site read from the resume stands open in numbered boxes, as
+     Nikon's, UCT's and Desert Financial's did (run 5176): "To month" and "To year" hold this month for a job still held.
+     ?title= and ?company= what the site wrote there. Made-up values. -->
+<h1>Field Service Technician</h1>
+<form id="apply" onsubmit="return false">
+  <fieldset>
+    <legend>Work Experience 1</legend>
+    <label for="t">Job Title *</label><input id="t" required>
+    <label for="c">Company / Organization *</label><input id="c" required>
+    <label for="m">Month *</label><select id="m" required></select>
+    <label for="y">Year (YYYY) *</label><input id="y" aria-label="From year" required value="2021">
+    <label for="tm">To month</label><select id="tm"></select>
+    <label for="ty">To year</label><input id="ty">
+  </fieldset>
+</form>
+<script>
+  const q = new URLSearchParams(location.search);
+  const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
+  for (const id of ['m', 'tm']) {
+    document.getElementById(id).innerHTML = '<option value="">Choose...</option>'
+      + months.map((m, i) => '<option value="' + (i + 1) + '">' + m + '</option>').join('');
+  }
+  const now = new Date();
+  document.getElementById('t').value = q.get('title') || 'Equipment Technician, Example Fab';
+  document.getElementById('c').value = q.get('company') || 'Example Fab';
+  document.getElementById('m').value = '3';
+  document.getElementById('tm').value = q.get('tomonth') || String(now.getMonth() + 1);
+  document.getElementById('ty').value = q.get('toyear') || String(now.getFullYear());
+</script>
+</body></html>

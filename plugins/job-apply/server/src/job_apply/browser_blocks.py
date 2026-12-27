@@ -259,6 +259,26 @@ class BlocksMixin:
                                  if c.pop("visible"))
             return cards
 
+    async def end_open_job(self, month: str, year: str, title_box: str, title: str) -> bool:
+        """Takes the end date off a job that stands open in its own boxes (UKG Pro's first step), by their ids: the To
+        month set to its empty choice, the To year emptied, and the title box given `title` ("" leaves it). True once
+        both end boxes are read back empty."""
+        async with self._lock:
+            page = await self.page()
+            wait = browser.CARD_EDIT_WAIT
+            to_month, to_year = self._locator(page, month), self._locator(page, year)
+            try:
+                await to_month.select_option(value="", timeout=wait)
+                await to_year.fill("", timeout=wait)
+                await to_year.blur()  # (the site's record takes a box's words on its change)
+                if title:
+                    name = self._locator(page, title_box)
+                    await name.fill(title, timeout=wait)
+                    await name.blur()
+                return not await to_month.input_value(timeout=wait) and not await to_year.input_value(timeout=wait)
+            except PlaywrightError:
+                return False
+
     async def end_job_card(self, card: dict[str, Any], title: str) -> bool:
         """Takes the end date off one saved job card (job_cards') with the card's own editor: its pencil, the To month
         set to its empty choice, the To year emptied, the title put right where it isn't `title` ("" leaves it), and

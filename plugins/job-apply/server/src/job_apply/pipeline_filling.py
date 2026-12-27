@@ -371,6 +371,57 @@ class FillingMixin:
                           "resume: check it before you press Submit")
             cards = await self.srv.browser.job_cards()
 
+    async def _end_open_jobs(self, run: Run, data: dict[str, Any]) -> bool:
+        """_end_held_jobs for a job that stands open in numbered boxes (UKG Pro's first step, before its cards are
+        saved): the same end date taken off, and the profile's title put in, under the same guards. The job is found by
+        its employer, its start, its title and its end, never by its place. Nor where the person may have typed in the
+        tab, or answered one of these boxes: what stays is held by the look over the page. True when a box was
+        changed."""
+        if (pipeline.detect_ats(str(data.get("url") or "")) != "ukg" or run.draft or run.hands_on
+                or run.in_their_hands or run.begun_before or run.cards_by_hand):
+            return False
+        prof = config.Profile.load()
+        read = {(f"{day.month:02d}", str(day.year)) for day in (date.today(), date.today() - timedelta(days=1))}
+        blocks: dict[str, list[dict[str, Any]]] = {}
+        for f in data.get("fields") or []:
+            if isinstance(f, dict) and re.search(r"\bwork experience \d+$", norm(f.get("section"))):
+                blocks.setdefault(norm(f.get("section")), []).append(f)
+        changed = False
+        for boxes in blocks.values():
+            named = {norm(clean_label(f.get("label") or "")): f for f in boxes}
+            title, company = named.get("job title"), named.get("company organization") or named.get("company")
+            month, year = named.get("month"), named.get("year yyyy") or named.get("year")
+            to_month, to_year = named.get("to month"), named.get("to year")
+            if not (title and company and month and year and to_month and to_year) \
+                    or norm(year.get("sublabel")) != "from year":
+                continue
+            if any(pipeline.once_key(run.once, f) in run.once for f in (title, company, month, year, to_month,
+                                                                        to_year)):
+                continue
+            employer = str(company.get("value") or "")
+            start = f"{month.get('value') or ''} {year.get('value') or ''}"
+            entry, _ = held_job_of(prof, employer, start)
+            if entry is None or parse_month_year(f"{to_month.get('value') or ''} {to_year.get('value') or ''}") \
+                    not in read:
+                continue
+            own = str(entry.get("title") or "").strip()
+            read_as = {norm(f"{own}, {name}") for name in (employer, str(entry.get("company") or ""))}
+            shown = norm(title.get("value"))
+            if not own or shown not in read_as | {norm(own)}:
+                continue
+            once = f"open job {norm(employer)} {parse_month_year(start)}"
+            if once in run.ends_looked:  # (put back since: the person's, or the site's own again)
+                continue
+            run.ends_looked.add(once)
+            if await self.srv.browser.end_open_job(to_month["id"], to_year["id"], title["id"],
+                                                   own if shown in read_as else ""):
+                self._log(run, "took the end date off the job you still hold, which the site had read from your resume")
+            else:
+                self._log(run, "couldn't take the end date off a job you still hold, which the site had read from your "
+                          "resume: check it before you press Submit")
+            changed = True
+        return changed
+
     def _said_declined(self, run: Run, result: dict[str, Any]) -> None:
         """The No the desk said for the person to a sign-up a site wouldn't go on without an answer to
         (settings.decline_sign_ups: autofill.SIGN_UP_DECLINED), each said once in the job's log with its question."""

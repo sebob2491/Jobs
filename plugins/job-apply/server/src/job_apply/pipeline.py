@@ -6461,7 +6461,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         _went_in(run, result["filled"], before, lap.data, shown=lap.data)  # (and on the job's "What went in" panel)
         _put_in(run, lap.data, ticked)
         _went_left(run, result, before, lap.data)
-        if await self._end_held_jobs(run, lap.data):
+        opened = await self._end_held_jobs(run, lap.data)
+        if await self._end_open_jobs(run, lap.data) or opened:
             lap.data, lap.text = await self._look()
         if ps.back_from is not None and (result["filled"] or attested or _values(before) != _values(lap.data)):
             # something went in on the way back (the profile's, the person's own answers put back, an agreement):
