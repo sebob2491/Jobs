@@ -66,6 +66,7 @@ def test_the_persons_submit_on_its_card_presses_that_step_once(srv, job_apply_ho
         assert r.status == "submitted", r.reason
         return
     assert r.code == "not_submitted" and "nothing was sent" in r.reason, r.reason
+    assert r.public()["went_on"] is True  # (nothing is stuck: the card waits, it isn't "Stuck")
     r = one_pass(srv, a, pages, posts, lambda: (a.resume(one), r)[1])
     assert posts == [f"{STEP}/posted"] and r.status == "ready" and SAID not in r.reason, (r.reason, r.log)
 

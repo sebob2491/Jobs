@@ -150,7 +150,7 @@ def test_what_they_are_typing_is_never_sent_half_way(srv, job_apply_home, who, g
     r = goes(srv, job_apply_home, site, who, person)
     assert all(said.replace(" ", "+") in body for body in site.sent()), (site.sent(), r.log)
     assert r.status == "submitted" and len(site.sent()) == 1, (r.status, r.reason, r.look_at, r.log)
-    assert any("typing in the page, so I'm waiting" in line for line in r.log), r.log
+    assert any("at work in the page, so I'm waiting" in line for line in r.log), r.log
 
 
 PRESSED = {

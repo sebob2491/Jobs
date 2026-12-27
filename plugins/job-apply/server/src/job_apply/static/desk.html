@@ -2218,7 +2218,8 @@ const NEED_PILL = {
   maybe_duplicate: "Already begun?", cover_letter: "Cover letter to check", posting_changed: "Posting changed",
 };
 const needPill = (r) => stopMark(r) ? [stopMark(r), "warn"]
-  : [NEED_PILL[r.need] || "Waiting for you", STUCK_NEEDS.has(r.need) ? "bad" : "warn"];
+  : r.went_on ? ["Waiting for you", "warn"]
+  : [NEED_PILL[r.need] || "Waiting for you", isStuck(r) ? "bad" : "warn"];
 
 // The Status groups (under More filters), in their order: where each opening stands; and one more, New (first saved
 // since your last visit, of any of the others). The ones marked Not interested are in none: they have their own tab
@@ -2235,6 +2236,8 @@ const STOPS = [
 ];
 const NI_WORDS = {title: "Title", company: "Company", location: "Location", pay: "Pay", other: "Other"};
 const STUCK_NEEDS = new Set(["stuck", "submit_failed"]);
+// (one whose step's button only went on to the next step isn't stuck: it waits for Carry on)
+const isStuck = (r) => STUCK_NEEDS.has(r.need) && !r.went_on;
 function stopOf(row) {
   const r = row.run;
   if (!r) return DONE.has(row.status) ? "done" : row.status === "ready_to_submit" ? "ready" : "new";
@@ -2244,7 +2247,7 @@ function stopOf(row) {
   if (r.status === "needs_you") {
     if (reading(r)) return "working";
     if (r.need === "bot_check") return "bot";  // (a CAPTCHA on the review page is part of the Submit: Ready)
-    if (STUCK_NEEDS.has(r.need)) return "stuck";
+    if (isStuck(r)) return "stuck";
     return SEND_NEEDS.has(r.need) ? "ready" : "you";
   }
   return "done";  // submitted, skipped
@@ -3861,7 +3864,7 @@ function renderTiles(runs, needs, done, waiting) {
     tile("tile-ready", "Ready to submit", done.length, !done.length ? "Nothing yet"
       : auto ? "Left for you to look at" : "Filled in, waiting for your OK", "i-checkc", "green"),
     tile("tile-sent", "Sent this week", apps.filter((j) => week.has(localDay(j.applied_at))).length,
-      `${apps.length} sent in all`, "i-send", "gray"),
+      `${apps.filter((j) => j.applied_at).length} sent in all`, "i-send", "gray"),
   ].join("");
   if ($("tiles").dataset.html !== html) { $("tiles").innerHTML = html; $("tiles").dataset.html = html; }
 }

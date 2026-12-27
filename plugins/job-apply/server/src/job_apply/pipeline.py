@@ -1459,6 +1459,10 @@ _BY_ITSELF_PAUSED = " The queue is paused, so the desk won't carry on by itself 
 _NOT_ONTO_A_SUBMIT = (" The page there now offers its Submit, so the desk no longer carries on by itself from this "
                       "stop: press Carry on when you're ready.")
 # Said where the desk carries on by itself and then sends nothing by itself (Run.carried_held)
+# the card of a job whose button, pressed by the person's Submit, only went on to a step (Run.public's "went_on")
+WENT_ON_SAYS = "That button went on to another step"
+# and why a step's button is left to the person before a first application is checked: dropped once one is
+FIRST_CHECK_SAYS = "Autopilot leaves such a button to you until you have checked a first application."
 _SETTINGS_WAIT = ("The desk couldn't read its settings file just now, so it wasn't sent by itself: press Submit to "
                   "send it.")
 _CARRIED_HELD_SAYS = ("The desk carried on by itself after what you did in the desk's browser window, so Submit is "
@@ -2065,6 +2069,8 @@ class Run:
                 "form_check": self.form_check if self.status == "needs_you" else None,
                 # (it waits on a step whose button may send it, not on its review page: no first one to check there)
                 "at_a_step": self.at_a_step(),
+                # (the person's Submit only went on to a step: nothing is stuck)
+                "went_on": self.status == "needs_you" and self.reason.startswith(WENT_ON_SAYS),
                 # (what to look at before it goes, on the cards that wait for its Submit)
                 "look_at": list(self.look_at) if self.status == "ready" or self.status == "needs_you"
                 and self.need in ("your_submit", "captcha") else [],
@@ -2517,6 +2523,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # The person pressed Pause queue: no new job starts until Resume queue (in memory, like the queue it holds),
         # but those they pressed Resume on, or answered on their card (pressed)
         self.paused = False
+        # (the pause is one the person pressed, here or as the kept queue says: never read off "paused" alone, which an
+        # older version wrote for a restart's pause too)
+        self.paused_by_you = False
         self.pressed: set[int] = set()
         self._letting_go: set[asyncio.Task] = set()  # (DevTools sessions being let go: _let_go_mark)
         # the jobs whose Carry on the person pressed, their changes being read for offers (corrections): never carried
@@ -2865,6 +2874,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         when they get there, where nothing holds them. One already waiting there is never sent by this, nor one whose
         Submit may have gone before."""
         for job_id, run in self.runs.items():
+            run.reason = run.reason.replace(f" {FIRST_CHECK_SAYS}", "")
             if job_id != checked and run.by == "autopilot" and run.first_wait and not run.pressed_before and (
                     run.status in ("queued", "running")
                     or run.status == "needs_you" and run.need not in ("captcha", "your_submit", "check_submit",
@@ -2876,18 +2886,23 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """Look again now (a tailored resume was just written)."""
         self._wake.set()
 
-    def pause_queue(self) -> None:
+    def paused_said(self) -> str:
+        """The pause over the whole queue, in words: the person's only where that is known."""
+        return "You paused the queue" if self.paused_by_you else "The queue is paused"
+
+    def pause_queue(self, by_you: bool = True) -> None:
         """The person pressed Pause queue: the job under way finishes its pass, and none starts after it
         until Resume queue (issue #112, note 36: a queue of about 90 had no way to stop but quitting Claude
         Code, which broke the job in progress). A Submit they press still goes, and the tabs left waiting
-        are still watched. Kept with the queue: a restarted desk is still paused."""
+        are still watched. Kept with the queue: a restarted desk is still paused. `by_you` False: an update's pause."""
         self.paused = True
+        self.paused_by_you = self.paused_by_you or by_you
         self._restore_held = False  # (the person's own pause now)
         self._say_watches()  # (a watched card says it won't carry on by itself now)
         self._save_queue()
 
     def resume_queue(self) -> None:
-        self.paused = self._restore_held = False
+        self.paused = self._restore_held = self.paused_by_you = False
         self._say_watches()  # (a watched card says again that it carries on by itself)
         self._restored_ids.clear()  # (the jobs back from before a restart go on: said no more)
         self._letters_next()  # (and their cover letters are written now)
@@ -4377,8 +4392,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
     def _paused_said(self, rest: dict[str, Any]) -> dict[str, Any]:
         """The kept queue's "paused", and "restart_hold" where only a restart paused it (never the person's pause)."""
-        return {"paused": self.paused, **({"restart_hold": True} if self.paused and self._restore_held else {}),
-                **rest}
+        said = "restart_hold" if self._restore_held else "paused_by_you" if self.paused_by_you else ""
+        return {"paused": self.paused, **({said: True} if self.paused and said else {}), **rest}
 
     def _save_queue(self) -> bool:
         """Keep the queue (QUEUE_FILE) as it is now, whole or not at all, if this desk keeps it (only once it's been
@@ -4420,6 +4435,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # (paused by the person, here or before the restart: autopilot's jobs wait for them too)
         self._person_paused = bool(self.paused and not self._restore_held
                                    or saved["paused"] and not saved.get("restart_hold"))
+        self.paused_by_you = self.paused_by_you or saved["paused_by_you"]
         self._restoring = True  # (the kept queue isn't written over until it's all back)
         try:
             try:
@@ -5611,7 +5627,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return "can't read its settings just now", ""
         if not self.first_checked():
             return ("sends nothing before you have checked a first application",
-                    "Autopilot leaves such a button to you until you have checked a first application.")
+                    FIRST_CHECK_SAYS)
         if run.led_off:
             return "leaves what may send this one a second time to you", ""
         if (run.pressed_before or run.retry_held or run.carried_held or run.entries_short or run.draft_changed
@@ -5787,7 +5803,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if hands is None or _pressed_on(hands) is None:
             return False
         now = data if data is not None else (await self._look(text=False))[0]
-        return (_step_page(now), bool(_app_fields(now))) != ps.at
+        if (_step_page(now), bool(_app_fields(now))) == ps.at:
+            return False
+        run.went_in.over.they_went_on = True  # (a page the desk hadn't looked over yet: NEVER_ASKED's words)
+        return True
 
     @staticmethod
     def _who_pressed(run: Run) -> str:
@@ -9628,7 +9647,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if not self.taken_sends() or not self.auto_submit or self.hold_submits:
             return "Sending by itself was turned off, so it waits for your Submit."
         if self.paused and not self._restore_held:
-            return "You paused the queue, so it waits for your Submit."
+            return f"{self.paused_said()}, so it waits for your Submit."
         return ""
 
     async def _went_to_a_step(self, before: dict[str, Any]) -> bool:
@@ -9869,8 +9888,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 ps.pressed.append(("submit",))
                 if await self._led_off(run, ps, *await self._look()):
                     return
-            return self._pause(run, "stuck", "That button went on to another step of the application, so nothing was "
-                               "sent yet. Press Carry on and the desk fills it.", code="not_submitted")
+            return self._pause(run, "stuck", f"{WENT_ON_SAYS} of the application, so nothing was sent yet. Press "
+                               "Carry on and the desk fills it.", code="not_submitted")
         elif result.get("submitted"):
             still = False
             with contextlib.suppress(Exception):
@@ -10586,7 +10605,8 @@ def _read_queue() -> dict[str, Any] | None:
     since = kept.get("since")
     if not isinstance(since, (int, float)) or isinstance(since, bool) or since > time.time():
         since = mtime  # (a queue kept without it: as old as its file)
-    return {"paused": kept.get("paused") is True, "restart_hold": kept.get("restart_hold") is True, "jobs": jobs,
+    return {"paused": kept.get("paused") is True, "restart_hold": kept.get("restart_hold") is True,
+            "paused_by_you": kept.get("paused_by_you") is True, "jobs": jobs,
             "since": float(since)}
 
 

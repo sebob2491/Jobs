@@ -55,7 +55,7 @@ ANSWER_WAIT = 30
 # Why a send waits for them (OwnPress.held), as the desk says it
 HANDS_SAY = {
     "theirs": "you pressed its Submit yourself",
-    "typing": "you were typing in the page",
+    "typing": "you were at work in the page",
     "sending": "the site was still working on something you did in the page",
 }
 
@@ -220,6 +220,7 @@ class LookedOver:
     noted: bool = False  # FOUND_FILE says something was found
     named: bool = False  # the person's name was on it
     asked_who: bool = False  # and a page of it asked for their name, or how to reach them
+    they_went_on: bool = False  # their own press took it on from a page before it was looked over (_took_it_on)
     resume_asked: bool = False
     resume_in: bool = False
     by_heading: str = ""  # a resume box one of its pages had only as a heading, by its label (_by_its_heading)
@@ -648,7 +649,7 @@ class SendingMixin:
             if unseen := _unseen(over, bar):
                 looks.append(Look("unseen", why=unseen))
             elif over.named and not over.asked_who and not bar and not run.account_in and not run.account_made:
-                looks.append(Look("unseen", why=NEVER_ASKED))
+                looks.append(Look("unseen", why=THEY_WENT_ON if over.they_went_on else NEVER_ASKED))
             # (its posting's words, as the search or the link's own page gave them: one may draw them after its Apply)
             job = self.srv.tracker().get(run.job_id) or {}
             said_there = applying_agrees("\n".join(line for line in str(job.get("description") or "").splitlines()
@@ -701,6 +702,9 @@ class SendingMixin:
 # (an application the person began earlier, which the site went on with by itself where they were signed in)
 NEVER_ASKED = ("it shows your name, though no page the desk went through asked for it or for how to reach you, so "
                "there may be pages before them that the desk hasn't looked at")
+# (nor this: pages the desk filled, gone on from by the person's own press)
+THEY_WENT_ON = ("you went on from pages of it before the desk had looked them over, so look through those before "
+                "it's sent")
 
 
 def _as_its_sent(data: dict[str, Any], text: str) -> list[Look]:

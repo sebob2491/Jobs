@@ -482,6 +482,7 @@ class Desk:
         self._settings_seen: dict[str, Any] = {}  # desk.json as last read or written (refresh_settings)
         # the settings set here that desk.json doesn't hold yet, as it couldn't be read; and whether it couldn't be
         self._unsaved: set[str] = set()
+        self._pressed: set[str] = set()  # (of those, the ones the person pressed)
         self._settings_unread = False
         self._settings_damaged = False  # it held no settings, and was put aside: the page says so
         self._settings_unloaded = False  # it couldn't be read as the desk started: read whole once it can be (_take_up)
@@ -632,6 +633,7 @@ class Desk:
         config.ensure_home()
         mine = self._settings_now()
         self._unsaved |= set(pressed) & mine.keys()
+        self._pressed |= set(pressed) & mine.keys()
         try:
             there = self._read_settings()
             if there is None:  # (switches a damaged one turned off among them)
@@ -658,7 +660,7 @@ class Desk:
             self._unsaved |= {k for k, v in mine.items() if v != self._settings_seen.get(k)}
             raise
         self._settings_seen = mine
-        self._unsaved, self._settings_unread = set(), False
+        self._unsaved, self._pressed, self._settings_unread = set(), set(), False
 
     def _settings_now(self) -> dict[str, Any]:
         """desk.json as this desk holds it (through json, so it compares with what is read back)."""
@@ -1166,7 +1168,7 @@ class Desk:
         # (paused by an earlier restart alone, never the person's own Pause: it stays that, so the new desk neither says
         # the person paused it nor holds autopilot's jobs for it)
         restarts = was and a._restore_held
-        a.pause_queue()
+        a.pause_queue(by_you=False)
         if restarts:
             a.hold_as_restarted()
         a.updating = True
@@ -1356,7 +1358,7 @@ class Desk:
                 try:
                     (a.approve_letter if action == "letter_ok" else a.letters_off_for)(job_id)
                 finally:
-                    self._save_settings()
+                    self._save_settings(pressed=("cover_letters", "cover_letters_approved"))
             elif action == "apply_anyway":  # a job that may be one begun or applied to on another site: it isn't
                 a.apply_anyway(job_id)
             elif action == "applied":
@@ -1437,7 +1439,7 @@ class Desk:
         a.auto_submit = True
         self.autopilot.check(job_id)
         a.send_the_next(job_id)
-        self._save_settings()
+        self._save_settings(pressed=("auto_submit", "autopilot_checked"))
 
     async def _remember_fix(self, job_id: int, body: dict[str, Any]) -> Response:
         """Yes or No to an offer on a job's card to remember an answer the person fixed in the desk's browser
@@ -3552,7 +3554,7 @@ class Desk:
             "update": self.updates.state(self.standalone),
             "data_pack": self.datapack.state(),
             "answers_problem": config.answers_problem(),
-            "settings_problem": _SETTINGS_UNSAVED if self._unsaved and self._settings_unread else
+            "settings_problem": _SETTINGS_UNSAVED if self._pressed & self._unsaved and self._settings_unread else
                                 _SETTINGS_UNREAD if self._settings_unread else
                                 _SETTINGS_DAMAGED if self._settings_damaged else None,
             "search": self.search,

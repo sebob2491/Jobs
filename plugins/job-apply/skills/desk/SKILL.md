@@ -181,8 +181,9 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   jobs, schools, dates and degrees its review page shows are the profile's, it agrees to nothing the desk never agrees
   to, and the desk saw every page of it; any other, and one begun before the desk restarted, waits for the user's own
   Submit, with what to look at listed on its card.
-  While the user types or clicks in the application, on any page of it, the desk waits until they have been still for 5
-  seconds, then looks the page over again before it goes on or sends; where they press the page's button themselves
+  Where the user types in the application, clicks in one of its boxes, or clicks anywhere on a page once the desk has
+  filled it, the desk waits until they have been still for 5 seconds, then looks the page over again before it goes on or
+  sends (a click elsewhere while it is still filling isn't waited for); where they press the page's button themselves
   (Continue or Submit), the desk doesn't press it too, and if it may have sent it, the card asks them to check.
   Where a step's button, or a Submit that showed no confirmation, may have sent the application, whoever pressed it, the desk never presses another job's Apply on
   the page after it, nor fills in another job's form it led to: the card asks the user to check whether it went in. If
@@ -555,7 +556,8 @@ itself only after the user checked one it filled and pressed **Submit, and send 
 on), and only an application the look before a send found nothing on. Until that first check it also leaves the user
 any step's button that may itself send the application (the page doesn't say whether another step follows), and after
 it whenever it couldn't send that one just then (Submit for me off, the queue paused, a limit reached, a job filled
-again after a restart): the job's card says so, and their Submit there presses it. It never takes a LinkedIn or Indeed opening or
+again after a restart): the job's card says so, and their Submit there presses it. Where that only goes on to the next
+step, the card waits for them again, and **Carry on** has the desk fill that step. It never takes a LinkedIn or Indeed opening or
 one the user added, never gets past a bot check, and stops sending after 3 sends in a day with no confirmation (an application a step's button may have sent counts as one, in the limits too). While two days' worth of its
 jobs wait for the user, it picks no more. A job marked skipped, or applied to, with `update_job` is not sent. After a
 restart it goes on with the jobs it had begun (5 at most; the others wait on their cards), but one that may have gone in already (a step's button was pressed, by the desk or

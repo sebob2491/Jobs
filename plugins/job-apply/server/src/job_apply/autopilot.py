@@ -67,9 +67,9 @@ def setting_problem(name: str, value: Any) -> str | None:
     if name == "autopilot_at" and not (isinstance(value, str) and _AT.fullmatch(value)):
         return "autopilot_at should be a time such as 09:00"
     if name == "daily_cap" and not (type(value) is int and 1 <= value <= CAP_MOST):
-        return f"daily_cap should be a number from 1 to {CAP_MOST}"
+        return f"Type a number from 1 to {CAP_MOST}."
     if name == "per_employer_week" and not (type(value) is int and 1 <= value <= WEEK_MOST):
-        return f"per_employer_week should be a number from 1 to {WEEK_MOST}"
+        return f"Type a number from 1 to {WEEK_MOST}."
     if name == "autopilot_checked" and value is not None:  # (set only by the person's press on a card)
         return "autopilot_checked can only be cleared (null)"
     return None
@@ -183,7 +183,7 @@ class Autopilot:
         if a.updating:
             return "updating", "The desk is updating. Autopilot starts again after the update."
         if a.paused and not a._restore_held:
-            return "paused", "You paused the queue. Press Carry on with the queue to let autopilot work."
+            return "paused", f"{a.paused_said()}. Press Carry on with the queue to let autopilot work."
         if prof is None or problem:
             return "unreadable", f"Your profile can't be read. Fix it, then autopilot goes on. ({problem})"
         if missing := self.desk._missing(prof):
@@ -214,7 +214,7 @@ class Autopilot:
     def _practice(self, prof: config.Profile | None) -> str:
         if (config.never_submit() or prof is not None and (
                 prof.settings.dry_run or config.live_test_identity(prof.get("personal.email")))):
-            return "Practice mode is on, so autopilot does nothing. Turn practice mode off in your profile."
+            return "Practice mode is on, so autopilot does nothing. Turn practice mode off in Settings, Applying."
         return ""
 
     def may_go_on(self) -> bool:

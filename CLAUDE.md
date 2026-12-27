@@ -399,7 +399,8 @@ this file says otherwise, it wins.
   on the page it leads to counts from the moment that page shows. Not heard: anything before that first form, or in a
   frame the desk can't listen to, nor what they type in a box the desk fills itself, while it is still filling the page
   (its filling moves the cursor on: what they type meanwhile may be lost).
-  - A key or a press: it waits until the page has been still for 5 seconds (`pipeline_sending.HANDS_STILL`), then looks
+  - A key, a press in a box, or a press anywhere once the desk has filled the page (not a press outside the boxes
+    while it is still filling): it waits until the page has been still for 5 seconds (`pipeline_sending.HANDS_STILL`), then looks
     the page over again, a step before its button is pressed (`Applier._theirs_first`) as the last page before the send;
     still at work after 2 minutes on the last page, the job waits for their Submit.
   - Something the site sent right after an act of theirs, with no answer yet: it waits up to 30 seconds

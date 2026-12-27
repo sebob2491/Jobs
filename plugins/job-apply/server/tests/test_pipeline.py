@@ -8227,7 +8227,8 @@ def test_clear_the_queue_keeps_the_persons_own_pause_and_the_kept_queue_without_
     assert [e["id"] for e in json.loads(pipeline.queue_path().read_text(encoding="utf-8"))["jobs"]] == ids
     assert a.clear_queue() == ids
     assert a.paused and not a.tasks and not a.runs  # (their own pause)
-    assert json.loads(pipeline.queue_path().read_text(encoding="utf-8")) == {"paused": True, "jobs": []}
+    kept = json.loads(pipeline.queue_path().read_text(encoding="utf-8"))
+    assert kept == {"paused": True, "paused_by_you": True, "jobs": []}
     assert a.enqueue(ids[0]).status == "queued" and list(a.tasks) == [("apply", ids[0])]
 
     # a restart's jobs back, paused by the restart alone: cleared, the queue goes on
