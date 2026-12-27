@@ -79,6 +79,40 @@ def test_a_box_showing_another_answer_than_the_profiles_is_said_required_or_not(
     assert look.said() == f"\u201c{look.label}\u201d showed \u201c{value}\u201d; {whose} is \u201c{look.yours}\u201d"
 
 
+# Five Below's own label, live, Dec 25 2026: the words of two boxes run together by the site
+CITY = ('City: Enter the name of your city or town only. ", "apply.label.countryFields.state": "State: Select your '
+        'state from the list.')
+
+
+@pytest.mark.parametrize("label, value, kind", [
+    (CITY, "Chandler", "text"), (CITY, "CHANDLER", "text"),
+    ("Address Line 1 (Street Address): Enter your house number and street name only. Don't include your city, state, "
+     "or ZIP code.", "100 W Main St", "text"),
+    ("State: Select your state from the list, or the province you live in if you are outside the country.", "Arizona",
+     "select"),
+    ("Postal Code: Enter your 5-digit ZIP code. Your state decides which jobs you see.", "85225", "text")])
+def test_a_box_whose_first_words_ask_for_what_it_shows_has_a_source(label, value, kind):
+    assert looks(box(label, value, kind, section="You are applying for -")) == []
+
+
+@pytest.mark.parametrize("label, value", [
+    (CITY, "Tempe"), (CITY, "Chandler Heights"),
+    ("City: where your last employer was, and its state.", "Chandler"),
+    ("City: the city or town and state you were born in.", "Chandler"),
+    ("City: your emergency contact's city, state and ZIP code.", "Chandler"),
+    ("City: the city and state your parent or guardian lives in.", "Chandler"),
+    ("City: the city and state a witness or a friend of yours lives in.", "Chandler"),
+    ("City: the city, state and county of the store you want to work at.", "Chandler"),
+    ("City: the city and state of the plant you are applying to.", "Chandler"),
+    ("City: the city and state on your driver's license.", "Chandler"),
+    ("City: Enter the city, state where the incident happened.", "Chandler"),
+    ("State: Select the state that issued your license, and its city.", "Arizona"),
+    ("Hometown trivia: which city and state made the first microchip?", "Chandler")])
+def test_a_box_that_shows_another_or_goes_on_to_ask_of_another_has_none(label, value):
+    """(Never the profile's by its first words where the rest asks for another person's, or another thing's.)"""
+    assert codes(box(label, value)) != []
+
+
 @pytest.mark.parametrize("shown", ["+1", "US +1", "United States (+1)", "United States of America (+1)",
                                    "\U0001f1fa\U0001f1f8 (+1) United States of America"])
 def test_a_phones_dial_code_list_on_the_code_of_the_persons_own_number_is_right(shown):
@@ -502,6 +536,9 @@ def test_the_persons_number_under_another_countrys_code_is_said():
     assert codes(box("Phone", "+44 480 555 0123"), prof=mexican) == ["other_answer"]
 
 
+OFF = {"required": False}  # (optional: only an answer that isn't the profile's is said)
+
+
 def rows(*boxes):
     """A form's boxes as they come, each (label, value) with its kind, its section and the like in a dict after them."""
     return [box(label, value, id=f"r{n}", **{"required": label.endswith("*"), **(more[0] if more else {})})
@@ -574,6 +611,21 @@ def test_the_rows_a_site_read_from_the_resume_are_right_where_they_are_the_profi
     assert looks(*page) == []
 
 
+@pytest.mark.parametrize("section", ["Employment History", ""])
+@pytest.mark.parametrize("theirs", ["Supervisor", "Immediate Supervisor Information", "Current Manager"])
+def test_a_supervisors_part_within_a_row_doesnt_end_the_row(section, theirs):
+    """The form reader gives a supervisor's name and phone among a job's own boxes a part of their own: the row's dates
+    after them are still that job's."""
+    at, them = {"section": section}, {"section": theirs, **OFF}
+    page = [("Job Title*", "Technician", at), ("Company*", "Acme Devices", at), ("Name", "", them), ("Phone", "", them),
+            ("Start Date*", "03/2021", at)]
+    assert looks(*rows(*page)) == []
+    [look] = looks(*rows(*page[:-1], ("Start Date*", "03/2019", at)))
+    assert (look.code, look.shows, look.yours) == ("other_answer", "03/2019", "03/2021")
+    # (a reference's part is no job's: what comes after it is in no row)
+    assert codes(*rows(*page[:2], ("Name", "", {**them, "section": "References"}), page[-1])) == ["no_source"]
+
+
 def test_a_row_the_site_got_wrong_is_said_by_the_box_that_is_wrong():
     [look] = looks(*phenom(ACME, ("Assembler", "Beta Works", "", "03/2021", "02/2021")))
     # (its own job's start, not the start of the job in the row before, which it shows)
@@ -587,9 +639,6 @@ def test_a_row_the_site_got_wrong_is_said_by_the_box_that_is_wrong():
     wrong = phenom(ACME, schools=[(MESA[0], "Bachelor's Degree (\u00b1 16 years)", *MESA[2:])])
     [look] = looks(*wrong)
     assert look.code == "other_answer" and look.shows.startswith("Bachelor's")
-
-
-OFF = {"required": False}  # (optional: only an answer that isn't the profile's is said)
 
 
 @pytest.mark.parametrize("ends, said", [

@@ -492,6 +492,12 @@ def test_no_offer_under_a_section_or_heading_about_another_person_a_signature_or
 
     _, r = fix(srv, NEW + under, both, tmp=tmp_path / "both")
     assert labels(r) == ["Years of experience with vacuum pumps"]
+    # (another person's part by a heading alone: the form reader gives every box of it that part)
+    for n, whose in enumerate(["Next of kin", "Witness", "Dependents", "Spouse"]):
+        part = f'<h3>{whose}</h3><label for="n">Name</label><input id="n"><label for="p">Phone</label><input id="p">' \
+               '<label for="e">Years of experience with vacuum pumps</label><input id="e" type="text">'
+        _, r = fix(srv, part, lambda tab: type_in(tab, "#e", "5"), tmp=tmp_path / f"w{n}")
+        assert labels(r) == [], whose
     eeo = ('<fieldset><legend>Voluntary self-identification (EEO)</legend><label for="e">Are you willing to work '
            'weekends?</label><select id="e"><option></option><option>Yes</option><option>No</option></select>'
            '</fieldset>')

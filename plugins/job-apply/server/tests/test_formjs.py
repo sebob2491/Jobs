@@ -1,12 +1,14 @@
 """How the page script reads forms: labels, required marks, groups, blocks and ids."""
 
+import itertools
 import re
+from html import unescape
 
 import pytest
 from conftest import browser_available, fixture_url, run
 
 from job_apply import config, pipeline
-from job_apply.autofill import anothers_section, is_empty_value, resolve_field
+from job_apply.autofill import anothers_section, is_empty_value, plan_autofill, resolve_field
 
 pytestmark = pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
 
@@ -1909,3 +1911,302 @@ def test_a_box_that_isnt_a_references_is_still_the_persons(srv, tmp_path, before
     got = fields_of(srv, tmp_path, before + box + after)
     [own] = [f for f in got if f["label"] == "Full Name*"]
     assert (resolve_field(own, config.Profile.load()) or None) is not None, own
+
+
+# ---- whose boxes: a grid of a part's name x how it's drawn x where it stands x what stands under it
+
+NUMBERS = itertools.count()
+OWN = ("First Name*", "Last Name*", "Email*", "Phone*")
+FULL = ("Full Name*", "Email*", "Phone*")
+THEIRS = ("Name*", "Phone*")
+ADDRESS = ("Street Address*", "City*", "Zip Code*")
+RESUME = '<p><label for="cv">Resume*</label> <input type="file" id="cv" required></p>'
+
+
+def boxes(*labels: str) -> str:
+    """The boxes of these labels, each under a label of its own (a "Phone*" twice on a page is two boxes)."""
+    return "".join(f'<p><label for="b{(n := next(NUMBERS))}">{label}</label> <input id="b{n}"'
+                   f'{" required" * label.endswith("*")}></p>' for label in labels)
+
+
+def ticks(question: str) -> str:
+    n = next(NUMBERS)
+    return f"<fieldset><legend>{question}</legend>" + "".join(
+        f'<label><input type="radio" name="t{n}" value="{o}"> {o}</label>' for o in ("Yes", "No")) + "</fieldset>"
+
+
+def outlined(label: str) -> str:
+    """Material UI's outlined text box: its frame is a fieldset with a legend of its own."""
+    n = next(NUMBERS)
+    return (f'<div><label for="b{n}">{label}</label><div><input id="b{n}">'
+            f'<fieldset aria-hidden="true"><legend><span>{label}</span></legend></fieldset></div></div>')
+
+
+def filled(srv, tmp_path, body: str, title: str = "Careers") -> tuple[list[str], list[dict]]:
+    """The labels of the boxes the profile fills, in the page's order, and the page's boxes."""
+    page = tmp_path / "form.html"
+    page.write_text(f"<!doctype html><html><head><title>{title}</title></head><body><form>{body}</form></body></html>",
+                    encoding="utf-8")
+    run(srv.browser.goto(page.resolve().as_uri()))
+    got = run(srv.browser.inspect(include_dropdown_options=False))["fields"]
+    given = {t["id"] for t in plan_autofill(got, config.Profile.load())["to_fill"]}
+    return [f["label"] for f in got if f["id"] in given], got
+
+
+SURE = ["References", "Professional Reference 1", "Emergency Contact", "In Case of Emergency", "Next of Kin",
+        "Spouse/Partner", "Parent or Guardian", "Guardian's Information",
+        "Emergency Contact &amp; Medical Information", "Witness", "Beneficiary", "Dependents",
+        "Relatives Employed Here"]
+OTHERS = ["Recruiter", "Hiring Manager", "Current Supervisor", "Contact Person", "Household Members", "Relatives",
+          "Staffing Agency", "Friends", "Physician", "Employee Referral", "Referred By"]
+STYLES = {
+    "h1": "<h1>{}</h1>{}", "h2": "<h2>{}</h2>{}", "h6": "<h6>{}</h6>{}", "bold": "<p><b>{}</b></p>{}",
+    "legend": "<fieldset><legend>{}</legend>{}</fieldset>", "plain": '<div class="head">{}</div>{}',
+    "label": "<label>{}</label>{}",
+    "card": '<div class="card"><div class="title">{}</div><div>{}</div></div>',
+    "header": '<div class="card"><div class="title"><h3>{}</h3></div><div>{}</div></div>',
+    "cell": '<table><tr><td colspan="2">{}</td></tr><tr><td>{}</td></tr></table>',
+    "group": '<div role="group" aria-label="{}">{}</div>',
+    "accordion": '<h2><button type="button" aria-expanded="true">{}</button></h2><div>{}</div>',
+    "link": '<div><a href="#" role="button" aria-expanded="true">{}</a><div>{}</div></div>',
+    "table": "<table><caption>{}</caption><tr><td>{}</td></tr></table>",
+    "section": '<section aria-label="{}">{}</section>',
+    "summary": "<details open><summary>{}</summary>{}</details>",
+}
+# (none of these ends a part, right under its name or among its boxes)
+UNDER = {
+    "nothing": lambda: "", "a note": lambda: "<p>We call them only after an offer.</p>",
+    "a bold note": lambda: "<p><strong>This will not affect your application.</strong></p>",
+    "a bold line": lambda: "<p><b>Required for all applicants</b></p>",
+    "a consent": lambda: "<p>I authorize Example Fab to contact the persons listed.</p>",
+    "a question of its own": lambda: ticks("May we contact them?"),
+    "a box no list knows": lambda: boxes("Relationship", "Language Spoken"),
+    "a framed box": lambda: outlined("Company"),
+}
+
+
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize("under", UNDER)
+def test_a_part_that_is_someone_elses_for_sure_takes_nothing_of_the_applicants(srv, tmp_path, style, under):
+    """On a step of its own, after the applicant's boxes and before them; and theirs are still filled."""
+    def part(name: str, *labels: str) -> str:
+        return STYLES[style].format(name, UNDER[under]() + boxes(*labels))
+
+    own = STYLES[style].format("Applicant Information", boxes(*OWN))
+    for name in SURE[:3] if under != "nothing" else SURE:
+        for page, given in ((part(name, *THEIRS), []), (own + part(name, *THEIRS, "Email"), [*OWN]),
+                            (part(name, *THEIRS) + own, [*OWN])):
+            said, got = filled(srv, tmp_path, page)
+            assert said == given, (name, page, got)
+        theirs = [f for f in got if f["label"] in THEIRS][:2]
+        assert {f["section"] for f in theirs} == {unescape(name)}, got  # (whole, and never a note's)
+        assert all(anothers_section(f["section"]) for f in theirs), got
+
+
+@pytest.mark.parametrize("style", ["h2", "bold", "legend", "plain"])
+@pytest.mark.parametrize("name", OTHERS)
+def test_any_other_word_for_people_counts_only_once_the_applicant_was_asked(srv, tmp_path, style, name):
+    part = STYLES[style].format(name, boxes(*THEIRS, "Email*"))
+    said, got = filled(srv, tmp_path, boxes(*OWN) + part)
+    assert said == [*OWN], got
+    assert {f["section"] for f in got[4:]} == {f"Another person: {name}"}, got
+    # ... or beside a box that says so
+    said, got = filled(srv, tmp_path, STYLES[style].format(name, boxes("Name*", "Relationship*", "Phone*")))
+    assert said == [], got
+    # (before it, over the application, it's the posting's; a legend is its fieldset's own, as ever)
+    if style != "legend":
+        said, got = filled(srv, tmp_path, STYLES[style].format(name, boxes(*OWN) + RESUME))
+        assert said == [*OWN, "Resume*"], got
+
+
+JOBS = ["Employee Relations Manager", "Employee Relations Business Partner", "Employee Relations - Senior Specialist",
+        "Emergency Manager", "Household Manager", "Parent Partner", "Parent - Child Therapist", "Physician",
+        "Emergency (ER) Registered Nurse", "Guest Relations Associate", "Emergency Contact Center Agent",
+        "Reference Librarian", "Smith &amp; Sons", "Garcia Brothers Construction", "Friends &amp; Family Manager"]
+
+
+@pytest.mark.parametrize("job", JOBS)
+def test_a_jobs_title_or_an_employers_name_names_no_one(srv, tmp_path, job):
+    alerts = '</form><form><label for="al">Email</label><input id="al"></form><form>'
+    for over in ("<h1>{}</h1><p>Phoenix, AZ</p>", "<h2>{}</h2><p>Keep the line running.</p><h3>Apply now</h3>",
+                 "<p><b>{}</b></p>", alerts + "<h1>{}</h1>", alerts + "<h2>{}</h2>"):
+        for title in (f"{job} | Example Fab Careers", "Apply"):
+            said, got = filled(srv, tmp_path, over.format(job) + boxes(*OWN) + RESUME, title)
+            assert said[-5:] == [*OWN, "Resume*"], (over, title, got)
+    # (nor after the applicant's own boxes, by the page's title)
+    said, got = filled(srv, tmp_path, boxes("Email*") + f"<h2>{job}</h2>" + boxes("First Name*", "City*"),
+                       f"{job} | Example Fab Careers")
+    assert said == ["Email*", "First Name*", "City*"], got
+
+
+@pytest.mark.parametrize("card", [
+    "<h3>Share this job with a friend</h3><p>Facebook LinkedIn Email</p>",
+    "<h3>Employee Referrals</h3><p>Earn $500 for each hire.</p>",
+    "<h3>Contact person</h3><p>Dr. Jane van der Berg</p>", "<h3>Your recruiter: Jane Doe</h3>",
+    "<h3>Your manager</h3><p>You report to the shift lead.</p>", "<p><b>Parent Company: Example Holdings</b></p>",
+    "<p><b>References</b></p><p>We will ask for references after an interview.</p>",
+    "<aside><h3>Contact person</h3><p>Jane Doe</p><p>+1 602 555 0100</p></aside>",
+    "<dl><dt>Recruiter</dt><dd>Jane Doe</dd></dl>",
+    "<div><div>Contact</div><div>Employment</div><div>References</div><div>Finish</div></div>",
+    "<div><span>Personal</span> <span>Work</span> <span>References</span></div>", "<p>Next: References</p>",
+    "<p>If you are under 18, a parent or guardian must complete a consent form.</p>",
+])
+@pytest.mark.parametrize("over", ["", "<p><b>Apply now</b></p>", "<p>Fill out the form below to apply.</p>"])
+def test_a_postings_card_over_the_application_stops_none_of_it(srv, tmp_path, card, over):
+    said, got = filled(srv, tmp_path, f"<h1>Technician</h1><div>{card}</div>{over}" + boxes(*OWN) + RESUME)
+    assert said == [*OWN, "Resume*"], got
+
+
+@pytest.mark.parametrize("name", [
+    "References \u2013 by submitting this form you agree we may call them",
+    "References \u2013 I understand these will be called",
+    "References - have you ever worked with them? Supervisors only",
+    "References - I authorize Example Fab to contact the persons below",
+    "References. We will contact them after an interview", "References, will be contacted only for finalists",
+    "Emergency Contact Information - required for all employees", "Step 4: References",
+    "Employment Application: References", "Three References Required",
+    "References (we will contact these after an interview)", "Reference 1 \u2013 Former Employer"])
+@pytest.mark.parametrize("style", ["h1", "h2", "h6", "bold", "legend"])
+def test_the_name_before_a_note_is_enough_whatever_the_note_says(srv, tmp_path, style, name):
+    """On a step of its own each took the applicant's own name, phone and email, and "Submit for me" sent them."""
+    said, got = filled(srv, tmp_path, STYLES[style].format(name, boxes("Name*", "Phone*", "Email*")))
+    assert said == [], got
+    assert {f["section"] for f in got} == {name}, got
+    assert all(anothers_section(f["section"]) for f in got), got
+
+
+@pytest.mark.parametrize("page, own", [
+    # (a part ends with its container, and at a line of the applicant's own)
+    ("<fieldset><legend>Next of kin</legend>" + boxes(*THEIRS) + "</fieldset>" + boxes(*OWN), [*OWN]),
+    ("<div><b>Emergency Contact</b>" + boxes(*THEIRS) + "</div><div>" + boxes(*OWN) + "</div>", [*OWN]),
+    ("<h3>References</h3>" + boxes(*THEIRS) + "<p><b>Applicant Information</b></p>" + boxes(*OWN), [*OWN]),
+    ("<h3>References</h3>" + boxes(*THEIRS) + "<fieldset><legend>Your Information</legend>" + boxes(*OWN)
+     + "</fieldset>", [*OWN]),
+    ("<p><b>References</b></p>" + boxes(*THEIRS) + "<p><b>Tell us about yourself.</b></p>" + boxes(*OWN), [*OWN]),
+    ("<div>References</div>" + boxes(*THEIRS) + "<div>Certification</div><p>The above is true.</p>"
+     + boxes("Full Name*"), ["Full Name*"]),
+    (boxes(*OWN) + "<div>Parent or Guardian</div>" + boxes(*THEIRS) + "<div>Address</div>" + boxes("Address*", "City*"),
+     [*OWN, "Address*", "City*"]),
+    (boxes(*OWN) + "<p><b>Referral</b></p>" + ticks("Were you referred?") + "<p><b>Address</b></p>" + boxes(*ADDRESS),
+     [*OWN, *ADDRESS]),
+    (boxes("Full Name*") + "<h3>Referral</h3>" + boxes("Referred by") + boxes("Email*", "Phone*"),
+     ["Full Name*", "Email*", "Phone*"]),
+    # (rows of one part, each in a box like the next's)
+    (boxes(*OWN) + "".join(f'<div class="row">{r}</div>' for r in (
+        "<b>Emergency Contact</b>" + boxes("Name*", "Relationship"), boxes("Phone*", "Email*"))), [*OWN]),
+    # (a job's supervisor, among its boxes)
+    (boxes("Company", "Job Title") + "<h4>Supervisor</h4>" + boxes(*THEIRS), []),
+    # (a plain line ends nowhere the page shows: a question after it is the applicant's)
+    (boxes(*OWN) + "<div>Emergency Contact</div>" + boxes(*THEIRS) + boxes("LinkedIn*"), [*OWN, "LinkedIn*"]),
+    ("<h3>References</h3>" + boxes("Name*", "LinkedIn*"), []),
+])
+def test_where_another_persons_part_ends(srv, tmp_path, page, own):
+    said, got = filled(srv, tmp_path, page)
+    assert said == own, got
+
+
+@pytest.mark.parametrize("labels", [
+    ("Emergency Contact Name*", "Phone Number*", "Relationship*"), ("Emergency Contact*", "Phone*"),
+    ("Reference 1 Name*", "Company", "Phone*", "Email*"), ("Supervisor's Name", "Phone"),
+    ("Who should we contact in an emergency?*", "Phone number*"), ("Emergency Contact First Name*", "Last Name*")])
+def test_what_the_applicant_was_asked_is_theirs_when_asked_again_after_a_box_named_for_them(srv, tmp_path, labels):
+    said, got = filled(srv, tmp_path, boxes(*OWN, *labels, *ADDRESS))
+    assert said == [*OWN, *ADDRESS], got
+    # (what they weren't asked yet is still theirs to give)
+    said, got = filled(srv, tmp_path, boxes("First Name*", "Last Name*", "Parent/Guardian Name", "Email*", "Phone*"))
+    assert said == [*OWN], got
+
+
+# (how forms draw a choice's words beside its tick; "mui" is Material UI, "cf7" Contact Form 7)
+CHOSEN = {
+    "in a label": '<li><label><input type="radio" name="t{n}" value="{o}"><span>{o}</span></label></li>',
+    "beside it": '<div><input type="radio" name="t{n}" value="{o}"><span>{o}</span></div>',
+    "ticks": '<li><label><input type="checkbox" name="t{n}" value="{o}"><span>{o}</span></label></li>',
+    "mui": '<label class="MuiFormControlLabel-root"><span class="MuiRadio-root"><input type="radio" name="t{n}" '
+           'value="{o}"></span><span class="MuiTypography-root">{o}</span></label>',
+    "cf7": '<span class="wpcf7-list-item"><label><input type="radio" name="t{n}" value="{o}"><span '
+           'class="wpcf7-list-item-label">{o}</span></label></span>',
+}
+
+
+@pytest.mark.parametrize("drawn", CHOSEN)
+@pytest.mark.parametrize("question, choices", [
+    ("How did you hear about us?*", ("Indeed", "Recruiter", "Employee Referral", "Friend")),
+    ("Marital Status", ("Single", "Married", "Domestic Partner")),
+    ("Military affiliation", ("Veteran", "Active duty", "Spouse"))])
+def test_the_words_of_a_choice_begin_no_part(srv, tmp_path, drawn, question, choices):
+    """ "Friend" beside its tick was read as a heading over the applicant's own boxes after it."""
+    n = next(NUMBERS)
+    ask = f"<div><p>{question}</p>" + "".join(CHOSEN[drawn].format(n=n, o=o) for o in choices) + "</div>"
+    after = ("Legal First Name*", "Preferred Name*", *ADDRESS)
+    said, got = filled(srv, tmp_path, boxes(*OWN) + ask + boxes(*after))
+    assert said == [*OWN, *after], got
+
+
+def test_a_chosen_value_in_a_dropdown_begins_no_part(srv, tmp_path):
+    chosen = ('<label id="hl">How did you hear about us?</label><div role="combobox" aria-labelledby="hl" tabindex="0" '
+              'aria-expanded="false"><div><span>Friend</span></div></div>')
+    said, got = filled(srv, tmp_path, boxes(*OWN) + chosen + boxes(*ADDRESS))
+    assert [x for x in said if "hear" not in x] == [*OWN, *ADDRESS], got
+
+
+@pytest.mark.parametrize("line", [
+    "Job reference: JR-20431", "Reference: 12345", "Job Reference (JR-20431)", "Reference: ENG/45",
+    "Vacancy reference"])
+@pytest.mark.parametrize("style", [
+    "<p>{}</p>", "<div>Phoenix, AZ</div><div>{}</div>", "<h3>{}</h3>", "<p><b>{}</b></p>"])
+def test_a_jobs_number_names_no_one(srv, tmp_path, line, style):
+    head = "<h1>Process Technician</h1>" + style.format(line)
+    for more in ("", "<p>Phoenix, AZ</p><p>Fill in the form below to apply.</p>"):
+        said, got = filled(srv, tmp_path, head + more + boxes(*OWN))
+        assert said == [*OWN], got
+
+
+@pytest.mark.parametrize("head", [
+    "<h1>Guardian</h1><h2>Process Technician</h2>", "<h1>Process Technician</h1><h2>Guardian</h2>",
+    "<h1>Process Technician</h1><div>at Guardian</div>", "<h1>Guardian - Full Time</h1><p>Phoenix, AZ</p>",
+    "<h1>Professional Guardian</h1>"])
+def test_an_employer_or_a_job_called_guardian_names_no_one(srv, tmp_path, head):
+    said, got = filled(srv, tmp_path, head + boxes(*OWN))
+    assert said == [*OWN], got
+    # (a minor's guardian, once the applicant was asked, and a parent or guardian anywhere)
+    for part in ("<h3>Guardian</h3>", "<h3>Parent/Guardian</h3>"):
+        said, got = filled(srv, tmp_path, head + boxes(*OWN) + part + boxes(*THEIRS))
+        assert said == [*OWN], got
+
+
+@pytest.mark.parametrize("over", ["In Case of Emergency", "Next of Kin / Spouse", "Emergency Contact"])
+@pytest.mark.parametrize("line", ["<p>Home address</p>", "<h5>Home address</h5>"])
+def test_a_headings_part_ends_past_its_own_section(srv, tmp_path, over, line):
+    page = (boxes(*OWN) + f"<section><h3>{over}</h3>" + boxes(*THEIRS) + f"</section><section>{line}"
+            + boxes(*ADDRESS) + "</section>")
+    said, got = filled(srv, tmp_path, page)
+    assert said == [*OWN, *ADDRESS], got
+    said, got = filled(srv, tmp_path, boxes("City*") + page.replace("City*", "County"))  # (a part of it asked before)
+    assert said[:6] == ["City*", *OWN, "Street Address*"] and said[-1] == "Zip Code*", got
+    # (another card of theirs isn't the applicant's, on a step of its own too)
+    for own in ("", boxes(*OWN)):
+        said, got = filled(srv, tmp_path, own + f"<section><h3>{over}</h3>" + boxes(*THEIRS)
+                           + "</section><section><p>Colleague</p>" + boxes(*THEIRS) + "</section>")
+        assert said == [*OWN] * bool(own), got
+
+
+@pytest.mark.parametrize("signature", ["Signature*", "Electronic Signature*"])
+@pytest.mark.parametrize("name", ["Reference", "Emergency Contact"])
+def test_a_signature_after_someone_elses_part_is_the_applicants(srv, tmp_path, name, signature):
+    parts = "".join(f"<h4>{name} {n}</h4>" + boxes("Name", "Phone", "Relationship") for n in (1, 2))
+    said, got = filled(srv, tmp_path, boxes(*OWN) + parts + "<p>I certify that the information in this application is "
+                       "true and complete.</p>" + boxes(signature))
+    assert said == [*OWN, signature], got
+    said, got = filled(srv, tmp_path, boxes(*OWN) + "<fieldset><legend>Witness</legend>" + boxes("Name", signature)
+                       + "</fieldset>")
+    assert said == [*OWN], got  # (a witness's own)
+
+
+def test_two_parts_named_nearly_alike_are_two(srv, tmp_path):
+    """The section an answer is kept under is the part's own name, whole: cut or shared, one part's answer went into
+    the other's box."""
+    names = ["Reference - former supervisor", "Reference - personal", "Emergency Contact", "Emergency Contact"]
+    page = "".join(f"<h3>{name}</h3>" + boxes(*THEIRS) for name in names)
+    _, got = filled(srv, tmp_path, page)
+    assert [f["section"] for f in got[::2]] == [*names[:3], "Emergency Contact 2"], got

@@ -219,6 +219,174 @@ PHFF_JS = r"""
   };
 """
 
+# Whose details a box asks for: the applicant's own unless the page says for sure whose else, in one of two ways.
+#   - A heading, a legend or a bold or plain line whose name (what stands before its first bracket, colon, dash, full
+#     stop or comma) is one of SURE's, whatever its note says: "References: list 3 persons not related to you". A line
+#     that is no heading counts, before the applicant's own name was asked, only right over the boxes or over one that
+#     asks how they know the applicant, never in a posting's words over an application that takes a resume.
+#   - One that is only about any other person (PEOPLE: "Recruiter", "Current Supervisor"), or a box named for someone
+#     else ("Emergency Contact Name"), only once the form has asked the applicant's own of the same (or, of a heading,
+#     beside a "Relationship"): before that it is the posting's, a job's title or an employer's name.
+# Never the words of a choice beside its tick ("Friend"), nor a job's own number ("Job reference: JR-20431").
+# A part ends at the heading of another, a line that is the applicant's part by name, a statement to sign or the end of
+# its container (a heading's own section: at a line after it over what the applicant hasn't been asked yet); never at a
+# note, a sentence or a box no list knows. One begun by a line that is no heading takes only
+# the boxes of someone's details, and ends as well at a line over what the applicant hasn't been asked yet, once it had
+# its phone or email. A box's `section` then is the part's own name, whole (autofill.another_persons reads both kinds).
+SURE = (r"references?(?! (?:numbers?|codes?|ids?|no)\b)|(?:medical )?emergency contacts?(?: (?:and )?medical)?|"
+        r"in (?:the )?(?:case|event) of (?:an )?emergency|"
+        r"(?:person to )?(?:notify|contact|call) in (?:an )?emergency|emergency (?:information|info|details|notification)|"
+        r"person to (?:notify|contact|call)|next of kin|spouses?(?: (?:or )?partners?)?|domestic partners?|"
+        r"parents? (?:or )?(?:legal )?guardians?|legal guardians?|"
+        r"guardians?(?= (?:s )?(?:contact )?(?:info|information|details?|name)\b)|"
+        r"witness(?:es)?|beneficiar(?:y|ies)|depend[ae]nts?(?! (?:up)?on\b)|"
+        r"relatives (?:who (?:are )?)?(?:currently )?(?:employed|work(?:ing)?)")
+PEOPLE = (SURE + r"|parents?|guardians?|mothers?|fathers?|husbands?|wife|referees?|referr\w+|recommenders?|kin|"
+          r"emergency|sons?|daughters?|siblings?|brothers?|sisters?|friends?|relatives?|relations?|households?|"
+          r"co ?applicants?|co ?signers?|colleagues?|co ?workers?|"
+          r"landlords?|neighbou?rs?|roommates?|acquaintances?|someone|somebody|anyone|another person|other (?:person|people)|"
+          r"contact person|(?:alternat(?:e|ive)|secondary|backup|other|additional) contacts?"
+          r"(?! (?:info(?:rmation)?|details?|numbers?)\b)|supervisors?|managers?|boss(?:es)?|partners?|child(?:ren)?|"
+          r"physicians?|doctors?|dentists?|recruiters?|agenc(?:y|ies)|agents?|interviewers?|"
+          r"family(?! (?:or )?(?:last ?name|surname|name)s?\b)|representatives?|attorneys?|lawyers?|"
+          r"translators?|preparers?|mentors?|teachers?|professors?|caregivers?|contacts")
+# (the only words that may stand beside theirs in such a name)
+FILLER = ("a an the of or and to in for by at is are who whom with this that your my our their his her please list "
+          "provide give enter add name names full first last phone telephone number numbers email address info "
+          "information detail details contact contacts person persons people section part one two three four five second "
+          "third primary secondary alternate additional current present former previous prior past most recent immediate "
+          "direct professional personal work working employment business character academic job legal domestic minor under "
+          "18 notify call relationship employed employee employees here us we will can should after offer least last hiring "
+          "staffing members if any only required optional applicant applicants candidate form data new hire")
+# (a job's own number, which is nobody's: "Reference: 12345", "Job Reference (JR-20431)")
+NUMBERED = (r"\b(?:(?:job|vacancy|position|posting|requisition|req) reference\b|"
+            r"reference\b\W*(?:no\W+|number\W+|id\W+|code\W+)?(?:[a-z]{0,5}[-_#/]?\d{3,}|[a-z]{1,5}[-_/]\d))")
+WHOSE_JS = r"""
+  {
+  const words = (t) => ` ${t.toLowerCase().replace(/['\u2019]s?\b/g, ' ').replace(/[^a-z\d]+/g, ' ').trim()} `;
+  const FILLER = new Set(`/*FILLER*/`.split(' '));
+  const SURE = / (?:/*SURE*/)(?= )/, PEOPLE = / (?:/*PEOPLE*/)(?= )/;
+  // a part's name: past its number ("Step 4: References"), and before its note
+  const nameOf = (t) => t.replace(/^\W*(?:(?:step|section|part|page)\s+\w+(?: of \d+)?|(?:employment |job )?application|\d+)\s*[.:)\u2013\u2014-]\s*/i, '')
+    .split(/\s+-|-\s+|\s*[([:;.,\u2013\u2014]/)[0].trim();
+  const NUMBERED = /(?:/*NUMBERED*/)/i;
+  const about = (t, whom) => {
+    if (NUMBERED.test(t)) return false;
+    const name = words(nameOf(t)), rest = whom ? name.replace(new RegExp(whom, 'g'), ' ') : name;
+    return name.length <= 82 && (!whom || rest.length < name.length) && rest.split(' ').every((w) => !w || FILLER.has(w) || /^(?:\d{1,2}(?:st|nd|rd|th)?|[a-z])$/.test(w));
+  };
+  const LISTS_THEM = /^(?:please )?(?:list|provide|give|enter|name)\b.{0,60}\breferences?\b/i;
+  const KNOWS_THEM = /\brelationship\b|\byears? known\b|\bhow (?:long|do you know)\b/i;
+  const THEIR_OWN = /\b(?:your (?:own|details|information|name)|applicant|candidate|signature|certif|acknowledge?ment|agreement|attestation|disclosure|voluntary|equal|education|employment|experience|questions?|questionnaire|resume)/i;
+  const THEIRS_AGAIN = /\bsignature\b|\bi (?:hereby |also )?(?:certify|attest|agree|acknowledge|declare)\b|\b(?:is|are) true\b|\bavailable (?:up)?on request\b|\bhave you ever\b|\bare you (?:legally|authori[sz]ed|at least|willing|able|an? |18|currently)/i;
+  const OWN_PART = /^\W*(?:applicant|candidate|terms|disclaimer|authori[sz]ation|declaration|certification|signature|(?:(?:your|my|the) )?(?:(?:applicant|candidate)(?:['\u2019]?s)?|personal|your|my) (?:(?:own|personal|contact|home|mailing|current) )*(?:information|info|details|data|address|statement|signature|certification))\W*$/i;
+  const A_NOTE = /[.!]\W*$|^\W*(?:please|required|optional|all|note)\b/i;
+  const JUST_A_NUMBER = /^\W*(?:(?:contact|person|name) )?#?\d*\W*$/i;
+  // which of someone's details a box asks for, by its own label; '' for any other box
+  const detailOf = (label) => {
+    const l = label.replace(/\([^)]*\)/g, ' ');
+    if (l.length > 60 || /\b(?:compan(?:y|ies)|employer|school|college|university|business|user ?name|file|job|position|title|date|type)\b/i.test(l)) return '';
+    return /\be-?mail\b/i.test(l) ? 'email' : /\bphone|\bmobile\b|\bcell|\btelephone|\b(?:contact|home|work) number\b/i.test(l) ? 'phone'
+      : /\bname\b|^\W*(?:first|last|middle|surname)\W*$/i.test(l) ? 'name'
+      : /\baddress\b|\bstreet\b|^\W*(?:city|state|zip|postal|county|country|province)\b/i.test(l) ? 'address' : '';
+  };
+  // the words between two elements, each text apart ("<b>Terms</b>I certify")
+  const between = (a, b) => {
+    const r = document.createRange(), said = []; a.contains(b) ? r.setStart(a, 0) : r.setStartAfter(a); r.setEndBefore(b);
+    for (const w = document.createTreeWalker(r.commonAncestorContainer, NodeFilter.SHOW_TEXT); w.nextNode();) if (r.intersectsNode(w.currentNode)) said.push(w.currentNode.data);
+    return clean(said.join(' '));
+  };
+  const whoseBoxes = () => {
+    if (!new RegExp(PEOPLE.source.slice(1, -5).replace(/ /g, '\\W'), 'i').test(document.body.innerHTML)) return;
+    const follows = (a, b) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const boxes = fields.filter((f) => fieldEls.get(f)).map((f) => ({ f, el: fieldEls.get(f), label: clean(f.label || ''), detail: detailOf(clean(f.label || '')), form: fieldEls.get(f).closest('form') }))
+      .sort((a, b) => (follows(a.el, b.el) ? -1 : 1));
+    // (a choice's own words, wherever its tick, its box or its list stands: "Friend", "Domestic Partner")
+    const choices = new Set(fields.flatMap((f) => [...f.options || [], f.value, /^(?:checkbox|radio)$/.test(f.kind) ? f.label : ''])
+      .filter((o) => typeof o === 'string' && o).map(bare));
+    // the page's lines, in order: its headings and legends, and whatever else holds one line alone
+    const lines = [], HEAD = 'h1, h2, h3, h4, h5, h6, [role="heading"]', GROUP = ':is(section, [role="group"], [role="region"])[aria-label]';
+    const inside = new Map(), controls = (el) => inside.get(el) || inside.set(el, [...el.querySelectorAll(CONTROL)]).get(el);  // (each asked once)
+    for (const el of document.querySelectorAll(`${HEAD}, legend, p, div, span, strong, b, u, label, td, th, dt, summary, caption, mat-card-title, :is(a, button)[aria-expanded="true"], ${GROUP}`)) {
+      const real = el.matches(HEAD), group = !real && el.matches(GROUP), legend = group || el.tagName === 'LEGEND', last = lines[lines.length - 1];
+      if (!real && !group && (!legend && el.closest('legend') || el.childElementCount > 1 || el.textContent.length > 400 || el.htmlFor || el.querySelector(`a, legend, ${HEAD}, ${CONTROL}`)) || last && last.el.contains(el) && last.within !== last.el) continue;
+      const t = group ? clean(el.getAttribute('aria-label')) : txt(el);
+      if (!t || !real && !legend && !el.matches('b, strong') && !el.querySelector('b, strong') && choices.has(bare(t)) || !visible(el)) continue;
+      // (never a list of the form's steps, nor a link)
+      const li = el.closest('li'), round = el.parentElement;
+      if (el.closest('nav, a:not([aria-expanded="true"]), [role="tablist"], [role="navigation"]') || el.parentElement.closest('button') || li && !li.querySelector(CONTROL) && !(real && li.parentElement.querySelector(CONTROL))) continue;
+      let holds = group ? el : el.closest(legend ? 'fieldset' : el.localName === 'caption' ? 'table' : 'fieldset, section, details, [role="group"], [role="region"], [role="tabpanel"]');
+      const asks = holds ? controls(holds).filter((c) => c.type !== 'radio' && c.type !== 'checkbox').length : 0;
+      if (legend && !asks) continue;  // (the frame Material UI draws round a box, or a question with its ticks)
+      if (!real && !(holds && controls(holds).length)) {
+        // (or the plain box round it and its boxes, but for a row of several like it)
+        for (holds = round; holds && !controls(holds).length; holds = holds.parentElement);
+        const next = holds && holds.nextElementSibling, its = holds ? controls(holds) : [];
+        if (!holds || holds.matches('form, body') || its.length < 2 || !follows(el, its[0]) || next && holds.className && next.className === holds.className) holds = null;
+      }
+      lines.push({ el, t, rank: real ? +(/^H([1-6])$/.exec(el.tagName) || [])[1] || +el.getAttribute('aria-level') || 7 : legend ? 0 : 8,
+        // (one of several of a posting's, or of a card's: not right over the boxes)
+        apart: !real && !legend && !round.querySelector(CONTROL) && round.childElementCount > 1,
+        bold: legend || el.matches('b, strong') || !!el.querySelector('b, strong'), one: legend && asks < 2, within: real ? null : holds, block: real && asks ? holds : null });
+    }
+    // (a box's label is no line of its own: the one it has, or the last of its words before it, and never an "Address"
+    // over the label "Address*")
+    const said = new Map();
+    for (const x of lines) if (x.rank === 8) said.set(bare(x.t), [...said.get(bare(x.t)) || [], x]);
+    for (const b of boxes) {
+      const l = labelEl(b.el), its = (said.get(bare(b.label)) || []).filter((x) => !x.label && (l ? l.contains(x.el) || x.el.contains(l) : follows(x.el, b.el))).pop();
+      if (its) its.label = true;
+    }
+    const title = words(document.title || ''), asked = new Map(), own = new Set(), times = {};  // (what the applicant was asked, by form; and their boxes' labels)
+    const has = (b, detail) => (asked.get(b.form) || '').includes(detail);
+    let part = null, named = null, k = 0;
+    const starts = (l, i) => {
+      const sure = about(l.t, SURE), next = boxes.slice(i, i + 8), own = has(boxes[i], 'name') || has(boxes[i], 'job') && /supervisor|manager|employer/i.test(l.t);
+      if (l.t.length > 200 || !sure && !LISTS_THEM.test(l.t) && (l.rank === 1 || !about(l.t, PEOPLE) || title.includes(words(nameOf(l.t))))) return false;
+      if (sure && l.rank < 8) return true;
+      const known = next.some((b) => KNOWS_THEM.test(b.label) && b.form === next[0].form);
+      return own || known || sure && !l.apart && !boxes.slice(i).some((b) => b.f.kind === 'file');
+    };
+    boxes.forEach((b, i) => {
+      while (part && part.within && !part.within.contains(b.el)) part = part.sure && part.outer;
+      for (; k < lines.length && follows(lines[k].el, b.el); k++) {
+        if (lines[k].label) continue;
+        const l = lines[k], sure = about(l.t, SURE) || LISTS_THEM.test(l.t);
+        if ((sure || !part || !part.sure) && starts(l, i)) {
+          part = { ...l, sure, had: new Set(), outer: l.within && part };
+        } else if (part && !JUST_A_NUMBER.test(l.t)) {
+          const past = part.block && !part.block.contains(l.el) && b.detail && !own.has(bare(b.label))
+            && !part.had.has(b.detail === 'email' ? 'phone' : b.detail) && !A_NOTE.test(l.t);
+          if (past || (l.one ? OWN_PART.test(l.t) : l.rank && l.rank < 8 ? l.rank <= part.rank || THEIR_OWN.test(l.t) && !A_NOTE.test(l.t) && !PEOPLE.test(words(l.t))
+            : OWN_PART.test(l.t) && (part.had.size || part.rank === 8)
+              || part.rank === 8 && (b.detail && !has(b, b.detail) && (l.bold || !A_NOTE.test(l.t)) && (part.had.size ? part.had.has('phone') : b.detail !== 'name')
+                || part.had.size && THEIR_OWN.test(l.t) && !A_NOTE.test(l.t) && !PEOPLE.test(words(l.t)) && l.t.length <= 60))) part = null;
+        }
+        if (l.rank < 8 || OWN_PART.test(l.t)) named = null;
+      }
+      if (part && THEIRS_AGAIN.test(between(part.el, b.el))) part = null;
+      const { f, label, detail } = b, its = /\b(?:your|applicant|candidate)\b/i.test(label) || THEIRS_AGAIN.test(label);
+      if (f.row || f.other_row || ['radio_group', 'checkbox_group', 'checkbox', 'radio', 'file'].includes(f.kind)) return;
+      const theirs = !its && part && (part.sure ? part.rank < 8 || detail || KNOWS_THEM.test(label) : detail && (detail === 'name' || has(b, detail) || part.had.has('name')));
+      if (!theirs && part && !part.sure && detail) part = null;  // (their own address, asked for the first time)
+      if (theirs) part.had.add(detail === 'email' ? 'phone' : detail);
+      if (!its && !part && about(label, PEOPLE)) { if (detail === 'name' || !detail) named = { t: nameOf(label) }; return; }
+      const next = !its && !part && named && detail && about(label) && has(b, detail) && (detail !== 'name' || /\b(?:last|middle)\b/i.test(label));
+      if (/\b(?:company|employer|job title)\b/i.test(label)) asked.set(b.form, `${asked.get(b.form) || ''} job`);
+      if (!theirs && !next) { if (detail) asked.set(b.form, `${asked.get(b.form) || ''} ${detail}`); if (detail) { named = null; own.add(bare(label)); } return; }
+      if (about(f.section || '', SURE)) return;  // (its own part says whose)
+      // (the second to ask the same under one name is the next one's: an answer for the first is never its)
+      const over = theirs ? part : named, said = (over.sure ? '' : 'Another person: ') + (over.t.length > 80 ? about(over.t, SURE) ? nameOf(over.t) : 'References' : over.t);
+      const key = `${said} | ${label.toLowerCase()}`, n = times[key] = (times[key] || 0) + 1;
+      const section = n > 1 ? `${said.replace(/[\s:]+$/, '')} ${n}` : said;
+      if (section !== label) f.section = section;
+    });
+  };
+  whoseBoxes();
+  }
+""".replace("/*PEOPLE*/", PEOPLE).replace("/*SURE*/", SURE).replace("/*FILLER*/", FILLER).replace(
+    "/*NUMBERED*/", NUMBERED)
+
 # A job's or school's row known by the box only one of each row has (ENTRIES_JS, add_entries, and the form reader's rows):
 # Phenom's rows have no numbered heading, and their remove buttons read "-" or "Delete" (Michaels, Five Below and the
 # Venetian, live Dec 23: none or half counted, and a row added on every pass). Whole labels alone, star and colon dropped
@@ -757,51 +925,6 @@ EXTRACT_JS = r"""
       if (container || /\b\d+\s*$/.test(t)) return t;
     }
     return '';
-  };
-  // The heading that says a block is of other people ("References", "Emergency Contact 1"), where no fieldset or group
-  // says it (sectionOf's): the boxes under it are theirs, "Name*" too, up to a heading as high as it, one of the
-  // person's own part, or a question or statement that is the person's. Words that are no heading (a bold line) count
-  // only over boxes that ask how the person knows them, and never a list of the form's steps
-  const OF_OTHERS = new RegExp('^(?:(?:professional|personal|work|employment|business|character|your|my|list|of|please|provide|'
-    + 'enter|add|at|least|one|two|three|first|second|third|the|other|contact|\\d+) )*(?:references?|emergency contacts?(?: person)?|'
-    + 'next of kin|person to notify)(?: (?:information|details|contacts?|list|section|one|two|three|#? ?\\d+))*\\s*(?:[(:\u2013\u2014-].*)?$', 'i');
-  const THEIR_OWN = /\b(?:your (?:own|details|information|name)|applicant|candidate|signature|certif|acknowledge?ment|agreement|attestation|disclosure|voluntary|equal|education|employment|experience|questions?|questionnaire|resume)/i;
-  const THEIRS_AGAIN = /\bsignature\b|\bi (?:hereby |also )?(?:certify|attest|agree|acknowledge|declare)\b|\bhave you ever\b|\bare you (?:legally|authori[sz]ed|at least|willing|able|an? |18|currently)/i;
-  const LISTS_THEM = /^(?:please )?(?:list|provide|give|enter|name)\b.{0,60}\breferences?\b/i;
-  const KNOWS_THEM = /\brelationship\b|\byears? known\b|\bhow (?:long|do you know)\b/i;
-  const between = (a, b) => { const r = document.createRange(); r.setStartAfter(a); r.setEndBefore(b); return clean(r.toString()); };
-  let peoplesHeads = null;
-  const peopleHeads = () => peoplesHeads || (peoplesHeads = (() => {
-    const level = (h) => +(/^H([1-6])$/.exec(h.tagName) || [])[1] || +h.getAttribute('aria-level') || 7;
-    const all = Array.from(document.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]')).filter(visible)
-      .map((el) => ({ el, t: txt(el), level: level(el) }));
-    const step = (el) => !!el.closest('nav, a, button, [role="tablist"], [role="navigation"]')
-      || !!el.closest('li') && !el.closest('li').querySelector('input, select, textarea');
-    const of = all.filter((h) => h.t.length <= 120 && OF_OTHERS.test(h.t) && !step(h.el));
-    if (/references?|emergency contact|next of kin/i.test(document.body.textContent)) {
-      for (const el of document.querySelectorAll('p, div, span, strong, b, label, td, th')) {
-        const t = el.childElementCount > 1 || el.textContent.length > 400 ? '' : clean(el.textContent);
-        if (!t || t.length > 160 || !OF_OTHERS.test(t) && !LISTS_THEM.test(t) || el.htmlFor || !visible(el) || step(el)
-            || el.closest('h1, h2, h3, h4, h5, h6, [role="heading"]') || of.some((h) => h.el.contains(el))) continue;
-        const next = Array.from(document.querySelectorAll('input:not([type="hidden"]), select, textarea'))
-          .filter((x) => x.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING);
-        if (next.length && KNOWS_THEM.test(between(el, next[Math.min(next.length, 8) - 1]))) of.push({ el, t, level: 8 });
-      }
-    }
-    return of.map((h) => ({ ...h, asked: [], end: all.find((x) => x.el !== h.el && h.el.compareDocumentPosition(x.el) & Node.DOCUMENT_POSITION_FOLLOWING
-      && !h.el.contains(x.el) && !OF_OTHERS.test(x.t) && !/^\W*(?:(?:contact|person|name) )?#?\d*\W*$/i.test(x.t)
-      && (x.level <= h.level || THEIR_OWN.test(x.t))) }));
-  })());
-  const sectionOver = (el, own, section) => {
-    if (!peopleHeads().length || /\b(?:your|applicant|candidate)\b/i.test(own || '')) return section;
-    const before = (a) => !!(a.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const head = peopleHeads().filter((h) => before(h.el) && !(h.end && before(h.end.el))).pop();
-    if (!head || /\b(?:reference|emergency contact|next of kin)/i.test(section) || THEIRS_AGAIN.test(own || '') || THEIRS_AGAIN.test(between(head.el, el))) return section;
-    // (the second to ask the same under one heading is the next one's: an answer for the first is never its)
-    const said = head.t.length > 80 ? 'References' : head.t;
-    const asks = (own || '').toLowerCase(), had = head.asked.filter((l) => l === asks).length;
-    head.asked.push(asks);
-    return had ? `${said.replace(/[\s:]+$/, '')} ${had + 1}` : said;
   };
   // The block Workday's ids name ("workExperience-16--location", data-fkit-id
   // "workExperience-16--startDate"): what ties a box to the block of its neighbours
@@ -1602,13 +1725,7 @@ EXTRACT_JS = r"""
   rowsOf('education', rowSchools, (n) => within(n, rowSchools).length === 1
     && rowFields.some((f) => n.contains(fieldEls.get(f)) && /degree|major|field of study|graduat/i.test(rowLabel(f))));
 
-  // (the boxes under a heading of other people, but for a row's, which says more: of a job's, or of another's by name)
-  for (const f of peopleHeads().length ? fields : []) {
-    if (f.row || f.other_row || ['radio_group', 'checkbox_group', 'checkbox', 'radio', 'file'].includes(f.kind) || !fieldEls.get(f)) continue;
-    const section = sectionOver(fieldEls.get(f), f.label, f.section || '');
-    if (section && section !== f.label) f.section = section;
-  }
-
+  /*WHOSE*/
   const SUBMIT = /\bsubmit\b|send (my )?application|finish (my )?application|complete (my )?application/i;
   // browser.FINALISH_RE and final_text: a form's own "Apply for this job", "Apply Now ›" sends it
   const FINALISH = /^(apply( now| online)?( for (this|the) (job|position|role|opening))?|apply to (this |the )?(job|position|role|opening)|send( now| (my )?application)?|finish|complete( (my )?application)?|confirm( and send)?)$/i;
@@ -2256,7 +2373,8 @@ EXTRACT_JS = r"""
 }
 """.replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS).replace("/*OPEN_DIALOGS*/", OPEN_DIALOGS_JS).replace(
     "/*PILL_ON*/", PILL_ON_JS).replace("/*PHENOM*/", PHENOM_JS + NOT_TAKEN_JS).replace(
-    "/*PHFF*/", PHFF_JS).replace("/*ROW_WORDS*/", ROW_WORDS_JS).replace("/*STEP*/", STEP_JS)
+    "/*PHFF*/", PHFF_JS).replace("/*ROW_WORDS*/", ROW_WORDS_JS).replace("/*WHOSE*/", WHOSE_JS).replace(
+    "/*STEP*/", STEP_JS)
 
 # Is a dialog open over the page that the box with this id isn't in (OPEN_DIALOGS_JS)? Its heading
 # (or "a dialog"), else null. Nothing is filled behind one. A cookie banner has its own rule.

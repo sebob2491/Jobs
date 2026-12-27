@@ -7895,7 +7895,9 @@ def test_a_placeholder_that_asks_for_more_than_the_name_is_not_the_name(label):
 
 
 @pytest.mark.parametrize("section", ["Parent/Guardian information", "Parent or Guardian", "Dependent", "Beneficiary",
-                                     "Recruiter", "Co-applicant", "Mother", "Witness"])
+                                     "Recruiter", "Co-applicant", "Mother", "Witness",
+                                     "Reference 2 - Former Employer", "In case of emergency, notify",
+                                     "Another person: Landlord's information"])
 @pytest.mark.parametrize("label", ["First name", "Last name", "Phone", "Email", "Enter your first name"])
 def test_the_persons_own_details_never_go_under_another_persons_section(section, label):
     """The review of 0.4.64: "First name" under "Parent/Guardian information", "Dependent", "Beneficiary" or
@@ -7904,7 +7906,10 @@ def test_the_persons_own_details_never_go_under_another_persons_section(section,
     assert resolve_field(f(label, section=section), Profile(_ADULT)) is None, (section, label)
 
 
-@pytest.mark.parametrize("section", ["My Information", "Contact Information", "Personal Details", "Your details"])
+@pytest.mark.parametrize("section", ["My Information", "Contact Information", "Personal Details", "Your details",
+                                     # (the job's title or the employer's name, over the whole application)
+                                     "Guest Relations Associate", "Employee Relations Specialist", "Smith & Sons",
+                                     "Household Goods Mover", "Garcia Brothers Construction"])
 def test_the_persons_own_sections_still_take_their_details(section):
     ans = resolve_field(f("First name", section=section), Profile(_ADULT))
     assert ans is not None and ans.value == "Alex"
@@ -8185,3 +8190,131 @@ def test_the_only_choice_left_of_another_kind_is_asked(tmp_path, degree, major, 
 ])
 def test_an_ordinary_word_in_a_level_names_no_field(tmp_path, degree, major, choice):
     assert _degree_given(_graduate(tmp_path, degree, major), ["High School", choice]) == choice
+
+
+# ---- a yes or no about someone else, or turned round, is never the person's own
+
+FACTS = {"background": {k: False for k in ("relatives_at_employer", "government_employee", "restrictive_agreement",
+                                           "military", "outside_work")},
+         "preferences": {"willing_to_relocate": True, "willing_to_travel": True, "flexible_schedule": True}}
+
+
+def _said(label: str, **extra):
+    return _answer(label, _person(**{**FACTS, **extra}), "radio_group", {"company": "Intel"}, options=["Yes", "No"])
+
+
+@pytest.mark.parametrize("label", [
+    "Is your spouse a U.S. citizen or authorized to work in the United States?",
+    "Is your spouse authorized to work in the United States?", "Does your spouse require sponsorship?",
+    "Are you and your spouse authorized to work in the United States?",
+    "Will you or your dependents require sponsorship?",
+    "Is anyone in your household a U.S. citizen?", "Spouse's citizenship", "Is he or she a U.S. citizen?",
+    "Are your dependents at least 18 years of age?", "Is your current supervisor willing to relocate?",
+    "Is the hiring manager aware that you require sponsorship?",
+    "Do you or your spouse work for the government?",
+    "Do you or any of your relatives have a non-compete agreement?",
+    "Can your spouse provide proof of U.S. citizenship?",
+    "Will you in the future require sponsorship for you or your family?",
+    "Does the person you live with require sponsorship?",
+    "Has your recruiter confirmed you are authorized to work in the United States?",
+    "Do you, your spouse or your partner require sponsorship?",
+    "Will you, your spouse or your children require visa sponsorship?",
+    "Are you, your spouse, or any member of your immediate family employed by the federal government?",
+    "Do you live with anyone under the age of 18?", "Will you supervise anyone under 18?",
+    "Is everyone in your home authorized to work in the United States?",
+    "Are your employees authorized to work in the United States?",
+    "Is your fianc\u00e9 authorized to work in the United States?",
+    "Is your girlfriend authorized to work in the United States?",
+    # (about the authorization's end, not whether there is one)
+    "Is your work authorization dependent on a spouse's visa?",
+    "Is your work authorization in the United States time limited?",
+    "Will your work authorization expire within the next 12 months?",
+    "Does your work authorization have an expiration date?",
+])
+def test_a_yes_or_no_about_someone_else_is_asked(label):
+    assert _said(label) is None
+
+
+@pytest.mark.parametrize("label", [
+    "Are you not a U.S. citizen or authorized to work in the United States?", "Are you not a U.S. citizen?",
+    "Aren't you authorized to work in the United States?", "Are you currently not authorized to work in the U.S.?",
+    "I am not authorized to work in the United States", "Is it true that you are not a U.S. citizen?",
+    "Is there any reason you are not authorized to work in the U.S.?", "Are you a non-U.S. citizen?",
+    "Are you unable to work nights and weekends?", "Are you unwilling to travel?", "Are you not willing to relocate?",
+    "Are you not at least 18 years of age?", "Are you not related to anyone employed by Intel?",
+    "Are you not authorized to work in the United States without sponsorship?",
+    "Aren't you authorized to work in the US without any visa sponsorship?",
+    "I'm not authorized to work in the U.S.",
+    "Is there anything that would prevent you from being authorized to work in the U.S.?",
+    "Will you be unable to provide proof of your right to work in the United States?",
+    "Would you be unable to relocate?", "Would you be unable to work weekends?",
+    "Would you have any objection to relocating?", "Are you opposed to relocating?",
+    "Do you have any problem working rotating shifts?", "Would it be a problem for you to travel?",
+    "Would you have any issues with traveling?", "Do you have any concerns about relocating?",
+    "Is there anything preventing you from relocating?",
+    "Do you certify you are not subject to any non-compete agreement?",
+    "Are you, at this time, not authorized to work in the United States?",
+    "Have you ever been denied work authorization in the United States?", "Do you refuse to relocate?",
+])
+def test_a_yes_or_no_turned_round_is_asked(label):
+    assert _said(label) is None
+
+
+@pytest.mark.parametrize("label, answer", [
+    ("Are you a U.S. citizen or authorized to work in the United States?", "Yes"),
+    ("Are you authorized to work in the United States?", "Yes"),
+    ("I am authorized to work in the United States and do not require sponsorship", "Yes"),
+    ("Will you not require sponsorship now or in the future?", "Yes"),
+    ("Are you related to anyone employed by Intel?", "No"),
+    ("Is a member of your family employed by Intel?", "No"),
+    ("Have you or your spouse ever been employed by Intel?", "No"),
+    ("Are you, or have you ever been, a government employee?", "No"),
+    ("Are you willing to travel to our agency partners?", "Yes"),
+    ("Are you willing to relocate with your family?", "Yes"),
+    ("Are you authorized to work in the U.S. for any employer (not just the current employer)?", "Yes"),
+    ("Are you at least 18 years of age? If you are not, a parent or guardian must sign.", "Yes"),
+    ("Are you someone who is at least 18 years of age?", "Yes"),
+    ("Are you authorized to work in the U.S. without restriction?", "Yes"),
+    ("Do you have a non-compete agreement that would prevent you from working here?", "No"),
+    ("Are you able to travel without any problem?", "Yes"),
+])
+def test_the_persons_own_yes_or_no_is_still_given(label, answer):
+    assert _said(label) == answer
+
+
+def test_a_common_questions_answer_is_never_given_about_someone_else_or_turned_round():
+    kept = {"answers": [{"match": "authorized to operate a crane", "answer": "Yes", "bank": True}]}
+    assert _said("Are you authorized to operate a crane?", **kept) == "Yes"
+    for label in ("Is your spouse authorized to operate a crane?", "Are you not authorized to operate a crane?"):
+        assert _said(label, **kept) is None, label
+
+
+@pytest.mark.parametrize("label", ["Doctor's Phone", "Landlord Phone", "Wife's phone number", "Full Name of Parent",
+                                   "Phone Number of Person to Notify", "Full name of witness", "City (guardian)",
+                                   "Parent/Guardian Signature", "Witness Signature"])
+def test_a_box_named_for_someone_else_never_takes_the_persons_details(label):
+    assert _answer(label) is None
+
+
+@pytest.mark.parametrize("label, answer", [
+    ("Family Name (Last Name)", "Rivera"), ("Phone (a recruiter may call you)", "480-555-0100"),
+    ("Applicant Signature", "Sam Rivera")])
+def test_a_box_of_the_persons_own_that_mentions_someone_is_still_filled(label, answer):
+    assert _answer(label) == answer
+
+
+def test_a_section_that_is_the_jobs_own_title_names_no_one():
+    """A nurse's posting over its own form ("Emergency Room Nurse") left the applicant's phone and email asked."""
+    title = "Emergency Room Nurse"
+    for label in ("Phone", "Email"):
+        assert resolve_field(f(label, section=title), Profile(_ADULT), {"title": title}) is not None
+        assert resolve_field(f(label, section="Emergency Contact"), Profile(_ADULT), {"title": title}) is None
+
+
+@pytest.mark.parametrize("label, rule", [
+    ("Will a sponsor be required for you to work in the U.S.?", "sponsorship"),
+    ("Do you have the legal right to work in the U.S. that is not dependent on sponsorship?", "authorized")])
+def test_a_sponsor_is_no_other_person(label, rule):
+    prof = Profile({**_ADULT, "work_authorization": {"authorized_to_work": True, "requires_sponsorship": False}})
+    ans = resolve_field(f(label, kind="select", options=["Yes", "No"]), prof)
+    assert ans is not None and ans.rule == rule

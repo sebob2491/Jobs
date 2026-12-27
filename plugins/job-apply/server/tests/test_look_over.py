@@ -91,6 +91,22 @@ def test_one_thing_to_look_at_leaves_the_application_for_the_persons_submit(srv,
     assert "1729" not in line and "\u201c12\u201d" not in line, line
 
 
+@pytest.mark.parametrize("words, asked", [("emergency", ["Name *", "Phone *"]), ("consent", ["Name *", "Phone *"]),
+                                          ("accordion", ["Name *", "Phone *"]), ("named", ["Phone *"]),
+                                          ("asides", ["Phone Number *"]), ("plain", ["Phone *"]),
+                                          ("theirs", ["LinkedIn *"])])
+def test_who_to_ring_in_an_emergency_is_asked_and_never_the_applicant(srv, words, asked):
+    """The applicant's own name and phone went in there, and out with Submit for me: they're the profile's."""
+    first, r, sent = look_over_run(srv, words)
+    assert (first["status"], first["code"], sent) == ("needs_you", "questions", 0), (first, r.log)
+    assert [q["label"] for q in r.questions] == asked, r.questions
+
+
+def test_the_applicants_own_name_after_plain_references_is_still_filled_and_sent(srv):
+    first, r, sent = look_over_run(srv, "closing")
+    assert (first["status"], sent) == ("submitted", 1), (first, r.log, r.questions)
+
+
 def test_the_answers_it_says_stay_on_the_card(srv, job_apply_home):
     """What a box shows and what the profile says stand on the card alone: not in the job's log, the desk's history, a
     problem report, a note for the public issue, nor a phone alert with details."""

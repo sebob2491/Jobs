@@ -167,6 +167,19 @@ def test_a_search_that_answered_and_found_nothing_anywhere_is_empty():
     assert [(c.employer, c.before, c.after) for c in changes] == [("USAA", "works", "empty")]
 
 
+def test_an_employer_with_openings_of_other_work_alone_has_a_search_that_works():
+    """The check asks once more with no title where its role's titles found nothing (search_untitled): openings then say
+    that the search reads the site. Never where that request was turned away, nor where it found none either."""
+    def outcome(count, error=None):
+        return lc.search_outcome(search_rec("USAA", az=0, any_=0, search_untitled={
+            "count": count, "error": error, "sample": []}))
+
+    assert outcome(3).outcome == "works" and "none for this role" in outcome(3).detail
+    assert outcome(0) == Result("empty", "none in AZ, none anywhere")
+    assert outcome(0, "HTTP 429 from Workday").outcome == lc.SITE_DOWN
+    assert outcome(0, "KeyError: 'jobs'").outcome == "empty"
+
+
 def test_search_outcome_errors():
     assert lc.search_outcome(search_rec("Wells Fargo", az=0, error="HTTP 503 from Workday")) == \
         Result("error", "HTTP 503 from Workday")
