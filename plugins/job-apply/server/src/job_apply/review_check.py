@@ -1606,6 +1606,26 @@ def _terms_say(words: str, own: Collection[str], rights: bool = False) -> list[s
     return found
 
 
+# A box whose words name terms that a window holds
+_NAMES_TERMS = re.compile(r"\b(?:terms|conditions|agreement|policy|notice)\b", re.I)
+
+
+def window_agrees(fields: Collection[dict[str, Any]], box: dict[str, Any], apart: Collection[str]) -> str:
+    """What the window a box's link opens has the person agree to (Edward Jones': "you agree to receive text
+    messages"), for the box's card: the sentences of the page's unopened windows that say what the desk never agrees
+    to, where this is the page's only box that names terms (with two, whose window is whose isn't known). "" for
+    none."""
+    def names(f: dict[str, Any]) -> bool:
+        return f.get("kind") == "checkbox" and bool(_NAMES_TERMS.search(clean_label(f.get("label") or "")))
+
+    if not names(box) or any(names(f) for f in fields if f.get("id") != box.get("id")):
+        return ""
+    found = [s for part in apart if isinstance(part, Unopened) for s in _sentences(part)
+             if not s.rstrip().endswith("?")
+             and _never_for_them(_NOT_AGREEING.sub(" ", s), only=_AGREEMENT_KINDS | {"texts or calls"})]
+    return " \u2026 ".join(dict.fromkeys(found))[:ABOUT_WHOLE]
+
+
 # An account box ("I agree to creating this account ...") and what the page says making the account does
 _ACCOUNT_BOX = re.compile(r"\b(?:creat\w*|open\w*|regist\w*)\b.{0,40}\baccount\b", re.I)
 _BY_MAKING_IT = re.compile(r"\bby\s+(?:creating|registering|opening|clicking|pressing|selecting)\b[^.!?\n]{0,40}?"

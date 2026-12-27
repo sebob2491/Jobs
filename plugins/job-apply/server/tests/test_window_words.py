@@ -39,3 +39,13 @@ def test_the_windows_own_sign_up_still_leaves_the_box_to_the_person(srv):
 
 def test_a_dialog_that_is_not_modal_is_read_with_the_whole_page(srv):
     assert ticked(srv, not_modal=True, behind=TALENT) == []
+
+
+def test_the_card_of_a_box_whose_terms_are_in_a_window_says_what_they_agree_to(srv):
+    """Edward Jones' run 51866097635: the Yes was asked with nothing said of the window's words."""
+    run(srv.browser.goto(fixture_url("site/oracle-terms-window.html")))
+    data = run(srv.browser.inspect(include_dropdown_options=False))
+    [box] = [f for f in data["fields"] if f["kind"] == "checkbox"]
+    question = {"id": box["id"], "kind": "checkbox", "label": box["label"], "required": True}
+    [asked] = run(Applier(srv)._said_above([question]))
+    assert asked["about"].startswith("Its terms say: ") and "receive text messages" in asked["about"], asked

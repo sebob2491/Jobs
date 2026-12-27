@@ -1,0 +1,22 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Job application form</title></head>
+<body>
+<!-- an Oracle site's first step (Edward Jones', made up): a required box greyed out, whose label's link opens a window
+     of the page that holds what agreeing agrees to -->
+<h1>Job application form</h1>
+<form onsubmit="return false">
+<label for="em">Email Address *</label> <input id="em" type="email" required>
+<label for="legal-disclaimer-checkbox">
+  <input type="checkbox" id="legal-disclaimer-checkbox" required disabled>
+  I agree with the terms and conditions You must review and agree to the
+  <a href="#" aria-haspopup="dialog">Terms and Conditions</a> before continuing.
+</label>
+<button type="button">NEXT</button>
+</form>
+<div role="dialog" aria-label="Terms and Conditions" style="display: none">
+  <h2>Terms and Conditions</h2>
+  <p>Welcome to our careers site.</p>
+  <p>By continuing you agree to receive text messages from Example Jones about your application.</p>
+  <button type="button">Agree</button>
+</div>
+</body></html>

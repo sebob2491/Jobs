@@ -65,7 +65,8 @@ from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (LAST_LOOKS, LookedOver, OwnPress, SendingMixin, _asks, _asks_the_same, begun_before,
                                boxes_as_shown, its_submit, lines_said, looks_said, step_numbers, own_press, things_said)
 from .review_check import (ABOUT_WHOLE, Look, Put, box_agrees, from_the_box_before, goes_on_by, going_on_agrees,
-                           going_on_said, names_agreement, signatures_in, takes_it_for_them, waiver_above, words_above,
+                           going_on_said, names_agreement, signatures_in, takes_it_for_them, waiver_above, window_agrees,
+                           words_above,
                            yes_agrees)
 
 
@@ -8549,6 +8550,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         # (the sentence, and beside it the words just above the box, which it may not be among)
                         near = q.get("about") or ""
                         q = {**q, "about": near if said in near else f"{said} \u2026 {near}" if near else said}
+            elif q.get("kind") == "checkbox" and q.get("id") and not q.get("about") and looks < ABOUT_LOOKS:
+                # (its terms are in a window its link opens, on no page the person has seen: what they agree to)
+                looks += 1
+                with contextlib.suppress(Exception):  # (gone, or not read: the card as it was)
+                    page = page or await self._box_page()
+                    box = page[1].get(str(q["id"]))
+                    if box is not None and (said := window_agrees(list(page[1].values()), box, page[2])):
+                        q = {**q, "about": f"Its terms say: {said}"}
             out.append(q)
         return out
 
