@@ -5213,12 +5213,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if not run.maybe_sent:
             return False
         heads, page = [str(h) for h in data.get("headings") or []], _steady_url(data.get("url"))
-        first = bool(run.first_step) and _back_at(run.first_step, _step_asks(data), bool(run.listed[1]))
+        # (a page before this one listed other jobs: not its own foot, which every step of a form may have)
+        listed = bool(run.listed[1]) and page != run.listed[0]
+        first = bool(run.first_step) and _back_at(run.first_step, _step_asks(data), listed)
         said, where = _says_it_is_in(text), ""
         if page != run.listed[0] and (other := next((h for h in heads if norm(_FOR_A_JOB.sub("", h)) in run.listed[1]),
                                                     "")) and not any(_its_title(h, run.title) for h in heads):
             where = f"another job's page (\u201c{_short(other)}\u201d)"
-        elif first and (run.said_in or run.listed[1] and len(run.first_step[2]) > 1):
+        elif first and (run.said_in or listed and len(run.first_step[2]) > 1):
             where = "this application's first step"
         elif run.said_in and not _ONLY_THANKS.match(run.said_in) and not said and self._its_posting(run, ps, data):
             where = "this job's posting"

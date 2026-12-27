@@ -2277,3 +2277,15 @@ def test_a_plain_line_whose_note_asks_how_they_know_them_is_other_peoples(srv, t
         said, got = filled(srv, tmp_path, line + "<p>Please give the name, relationship and phone of one person.</p>"
                            + boxes(*THEIRS) + more)
         assert said == ["Resume*"] * bool(more), got
+
+
+@pytest.mark.parametrize("asks", ["Are you able to share a second one?", "Have you ever reported to this person?",
+                                  "I agree that you may contact them"])
+@pytest.mark.parametrize("name", ["Reference 1", "Emergency Contact"])
+def test_a_question_inside_their_part_never_ends_it_where_tags_stand_close(srv, tmp_path, name, asks):
+    """A form drawn with no space between its tags (React's): 0.4.89 saw no new start in "Phone*Are you able"."""
+    page = f"<h3>{name}</h3>" + "".join(
+        f"<div><label for='b{i}'>{label}</label><input id='b{i}'></div>"
+        for i, label in enumerate(("Name*", "Phone*", asks, "Email Address*", "City*", "Zip Code*")))
+    said, got = filled(srv, tmp_path, page)
+    assert said == [], got

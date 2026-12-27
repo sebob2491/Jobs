@@ -351,7 +351,7 @@ this file says otherwise, it wins.
     whose name the page ties to no other job, is gone on with (many sites write this job's title otherwise there).
     The desk stops for the person to check, filling in nothing there, where nothing else goes on, where the way on opens
     a page headed by a job the page before listed as another, and, once a page has thanked for applying, where it leads
-    back to the first step (or, once a page has listed other jobs so, whatever its thanks, to that step with other boxes
+    back to the first step (or, once an earlier page has listed other jobs so, whatever its thanks, to that step with other boxes
     beside its own two or more), or, once one has said it was received, sent, submitted or complete, to the posting
     (`_led_off`). A form their Carry on finds in the tab after that is their word to go on there; its Submit is theirs.
 

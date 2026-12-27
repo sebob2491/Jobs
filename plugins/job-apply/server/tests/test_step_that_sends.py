@@ -495,6 +495,14 @@ def walks() -> dict[str, tuple]:
             f"Apply: {TITLE}", "/review", "Email", "First Name", "Last Name", "Phone")],
         "/after": page(f"<main><h1>{TITLE}</h1><p>Keep the line running.</p>{link('Apply now', '/apply/9001')}</main>"
                        f"<section>{SIMILAR}</section>")}, sent)
+    # (other jobs at the foot of every step: the last step asks the first's boxes again, and is no way back)
+    def footed(to: str, *labels: str, button: str = "Next") -> str:
+        top, foot = link("Apply now", "/apply/9001"), "<section><h2>Similar jobs</h2><h3><a href='/jobs/2'>Process Tech"
+        return step(TITLE, to, *labels, button=button).replace("<h1>", f"<header>{top}</header><h1>").replace(
+            "</form>", f"</form>{foot}</a></h3></section>")
+    add("similar jobs at the foot of each step, the last with the name again", {
+        "/apply/9001": footed("/two", "First Name", "Last Name"), "/two": footed("/three", "Phone"),
+        "/three": footed("/sent", "First Name", "Last Name", "Phone", button="Submit application")}, sent)
     add("thanks, then another job's under the same long number", {
         "/c/10442/apply/12": FULL, "/after": page(more + go_to("Continue", "/c/10442/apply/15")),
         "/c/10442/apply/15": others("Your details")}, theirs, start="/c/10442/apply/12")

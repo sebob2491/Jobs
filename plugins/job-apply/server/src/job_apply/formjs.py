@@ -292,11 +292,11 @@ WHOSE_JS = r"""
       : /\bname\b|^\W*(?:first|last|middle|surname)\W*$/i.test(l) ? 'name'
       : /\baddress\b|\bstreet\b|^\W*(?:city|state|zip|postal|county|country|province)\b/i.test(l) ? 'address' : '';
   };
-  // the words between two elements, each text apart ("<b>Terms</b>I certify")
-  const between = (a, b) => {
+  // the words between two elements, each text apart ("<b>Terms</b>I certify"), or as they stand (`apart` '')
+  const between = (a, b, apart = ' ') => {
     const r = document.createRange(), said = []; a.contains(b) ? r.setStart(a, 0) : r.setStartAfter(a); r.setEndBefore(b);
     for (const w = document.createTreeWalker(r.commonAncestorContainer, NodeFilter.SHOW_TEXT); w.nextNode();) if (r.intersectsNode(w.currentNode)) said.push(w.currentNode.data);
-    return clean(said.join(' '));
+    return clean(said.join(apart));
   };
   // 0.4.89's reading of references, emergency contacts and next of kin, kept as a floor under whoseBoxes: a box it gave
   // to one of them is never filled as the applicant's by what the rest makes of the page. A heading's boxes, or those
@@ -329,7 +329,7 @@ WHOSE_JS = r"""
   const partOver = (parts, el, label, section) => {
     const head = parts.filter((h) => follows(h.el, el) && !h.ends.some((x) => follows(x.el, el))).pop();
     if (!head || /\b(?:your|applicant|candidate)\b/i.test(label) || /\b(?:reference|emergency contact|next of kin)/i.test(section)
-        || THEIRS_AGAIN.test(label) || THEIRS_AGAIN.test(between(head.el, el))) return '';
+        || THEIRS_AGAIN.test(label) || THEIRS_AGAIN.test(between(head.el, el, ''))) return '';  // (as 0.4.89 read them)
     const said = head.t.length > 80 ? 'References' : head.t, had = head.asked.filter((l) => l === label.toLowerCase()).length;
     head.asked.push(label.toLowerCase());
     return had ? `${said.replace(/[\s:]+$/, '')} ${had + 1}` : said;
