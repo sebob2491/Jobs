@@ -376,7 +376,8 @@ this file says otherwise, it wins.
   on it hears the person's keys and presses out of the page's reach (`browser_hands.py`: that there was one, in which
   box, on which button; never what is typed). What was heard is over only as the desk's own press lands, so what they do
   on the page it leads to counts from the moment that page shows. Not heard: anything before that first form, or in a
-  frame the desk can't listen to, nor what they type in a box the desk fills itself, while it is still filling the page.
+  frame the desk can't listen to, nor what they type in a box the desk fills itself, while it is still filling the page
+  (its filling moves the cursor on: what they type meanwhile may be lost).
   - A key or a press: it waits until the page has been still for 5 seconds (`pipeline_sending.HANDS_STILL`), then looks
     the page over again, a step before its button is pressed (`Applier._theirs_first`) as the last page before the send;
     still at work after 2 minutes on the last page, the job waits for their Submit.
