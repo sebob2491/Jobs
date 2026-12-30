@@ -20,6 +20,7 @@ import json
 import random
 import re
 import zlib
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -42,6 +43,8 @@ TECH_WORK = ["Field Service Technician", "Equipment Technician", "Customer Engin
              "Accountant", "Software Engineer", "Process Engineer", "Project Manager", "Data Analyst",
              "Maintenance Technician", "Medical Assistant", "Buyer"]
 POSTING = "Made-up posting text. " * 40
+# (five days ago, as when the budget was measured: a fixed day grows old, and the ranking then reads other postings)
+POSTED = (date.today() - timedelta(days=5)).isoformat()
 BROWSER_PAGE = 6.0  # seconds, then it fails
 WORKDAY_LIMIT = 40  # requests per 2 minutes per data centre before a 429 (assumed, only with `limiter`)
 
@@ -160,7 +163,7 @@ class MockSites:
         placed, radius = "selectedLocationsFacet" in said, "radius" in said
         count = (120 if radius else 90 if placed else 3000) if by_place else 150
         r = _seeded(url)
-        reqs = [{"Id": f"{r.randint(0, 5000)}", "Title": self.title(r), "PostedDate": "2026-12-20",
+        reqs = [{"Id": f"{r.randint(0, 5000)}", "Title": self.title(r), "PostedDate": POSTED,
                  "PrimaryLocation": (r.choice(PLACES) + ", AZ" if placed or radius or r.random() < .15
                                      else "Austin, TX") + ", United States"}
                 for _ in range(max(0, min(limit, count - offset)))]
@@ -175,7 +178,7 @@ class MockSites:
         total = 120 if not body["keywords"] else 25
         r = _seeded(f"{host}{body['from']}{body['keywords']}")
         jobs = [{"title": self.title(r), "jobId": str(r.randint(0, 9999)),
-                 "multi_location": [r.choice(PLACES) + ", Arizona, United States"], "postedDate": "2026-12-20"}
+                 "multi_location": [r.choice(PLACES) + ", Arizona, United States"], "postedDate": POSTED}
                 for _ in range(max(0, min(body["size"], total - body["from"])))]
         return {"refineSearch": {"status": 200, "totalHits": total, "data": {"jobs": jobs}}}
 
