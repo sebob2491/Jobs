@@ -5026,7 +5026,7 @@ def test_the_kept_queue_holds_job_numbers_and_where_they_were_and_nothing_else(s
     desk.applier.pause_queue()  # (written as the queue changes)
     text = (job_apply_home / "desk-queue.json").read_text(encoding="utf-8")
     kept = json.loads(text)
-    assert set(kept) == {"paused", "jobs", "since"} and kept["paused"] is True
+    assert set(kept) == {"paused", "paused_by_you", "jobs", "since"} and kept["paused"] is True
     assert [e["id"] for e in kept["jobs"]] == [asked, answered]
     assert all(set(e) <= {"id", "state", "submit", "pressed", "may_have_gone"} for e in kept["jobs"]), kept
     for said in (password, "Clearance", "clearance", "Because-Example", "Maiden", "Session-Example", "employer0",

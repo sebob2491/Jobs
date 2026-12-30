@@ -2873,14 +2873,19 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """The person checked a first application (`checked`): autopilot's jobs not yet at their review page are sent
         when they get there, where nothing holds them. One already waiting there is never sent by this, nor one whose
         Submit may have gone before."""
+        self.drop_first_check_said()
         for job_id, run in self.runs.items():
-            run.reason = run.reason.replace(f" {FIRST_CHECK_SAYS}", "")
             if job_id != checked and run.by == "autopilot" and run.first_wait and not run.pressed_before and (
                     run.status in ("queued", "running")
                     or run.status == "needs_you" and run.need not in ("captcha", "your_submit", "check_submit",
                                                                      "submit_failed")):
                 run.submit = True
         self._save_queue()
+
+    def drop_first_check_said(self) -> None:
+        """A first application is checked: no waiting card says any more that one isn't."""
+        for run in self.runs.values():
+            run.reason = run.reason.replace(f" {FIRST_CHECK_SAYS}", "")
 
     def wake(self) -> None:
         """Look again now (a tailored resume was just written)."""
@@ -5805,7 +5810,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         now = data if data is not None else (await self._look(text=False))[0]
         if (_step_page(now), bool(_app_fields(now))) == ps.at:
             return False
-        run.went_in.over.they_went_on = True  # (a page the desk hadn't looked over yet: NEVER_ASKED's words)
+        if data is not None:  # (called with the page as just filled, before its look-over: without it, that's done)
+            run.went_in.over.they_went_on = True
         return True
 
     @staticmethod

@@ -723,6 +723,8 @@ class Desk:
                 self.search.update(at=None)
         if changed.keys() & set(autopilot.SETTINGS):
             self.autopilot.load({**self.autopilot.saved(), **changed})
+            if self.autopilot.checked is not None:  # (checked on another open desk)
+                self.applier.drop_first_check_said()
         if self._unsaved:
             self._save_settings_quietly()
         return True
