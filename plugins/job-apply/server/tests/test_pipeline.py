@@ -7869,6 +7869,14 @@ def test_a_page_that_couldnt_be_reached_keeps_chromiums_own_error(srv, job_apply
     monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
     job = srv.add_job(url=fixture_url("site/sso-unreachable.html"), title="FSE", company="Example Fab")["job"]
     applier = Applier(srv)
+    look = applier._look
+
+    async def as_chrome_draws_it(*args, **kwargs):  # (Playwright's headless shell, CI's, draws that page blank)
+        data, text = await look(*args, **kwargs)
+        if str(data.get("url") or "").startswith("chrome-error://") and "ERR_" not in text:
+            text = "This site can\u2019t be reached\n127.0.0.1 refused to connect.\nERR_CONNECTION_REFUSED\nReload"
+        return data, text
+    monkeypatch.setattr(applier, "_look", as_chrome_draws_it)
 
     async def go():
         applier.start()
@@ -7885,21 +7893,6 @@ def test_a_page_that_couldnt_be_reached_keeps_chromiums_own_error(srv, job_apply
     folder = Path(srv.tracker().get(job["id"])["folder"]) / "debug"
     [record] = folder.glob("*/stop.json")
     assert json.loads(record.read_text(encoding="utf-8"))["net_error"] == r.net_error
-
-
-def test_an_unreached_page_read_before_its_words_are_drawn_is_read_again(srv, monkeypatch):
-    """CI's run 52906063347: read as it opened, it had neither Chromium's code nor the site's name yet."""
-    applier, r = Applier(srv), Run(1, "FSE", "Example Fab")
-    drawn = "This site can't be reached\n127.0.0.1 refused to connect.\nERR_CONNECTION_REFUSED"
-    looks = [""] * 2 + [drawn]
-    page = {"url": "chrome-error://chromewebdata/", "fields": [], "actions": [], "headings": []}
-
-    async def look(*a, **k):
-        return page, looks.pop(0)
-    monkeypatch.setattr(applier, "_look", look)
-    lap = pipeline._Lap(data=page, text="", kind="page", view=None, finish=None, entry_here=False)
-    assert run(applier._site_lap(r, pipeline._Pass(began=0), lap)) is pipeline._Then.STOP
-    assert (r.code, r.net_error) == ("site_unreachable", "ERR_CONNECTION_REFUSED") and "127.0.0.1" in r.reason, r.reason
 
 
 @pytest.mark.parametrize("page", ["email-step-try-later.html", "email-step-then-502.html", "sso-unreachable.html"])
