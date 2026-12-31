@@ -3001,14 +3001,17 @@ def _citizenship(prof: Profile, job: dict, label: str = "") -> Any:
         and _WHICH_COUNTRY.fullmatch(norm(clean_label(label))) else None
 
 
-# The one question of citizenship "Other" may answer: the applicant's own country of it now, and nothing else beside it
-_OWN_CITIZENSHIP = re.compile(
-    r"\byour (?:(?:most recent|current|present) (?:and )?)*country(?: region)? of citizenship\b")
-_NOT_JUST_THAT = re.compile(
-    r"\b(?:other than|another|other (?:country|citizenship|nationalit\w+)|any other|dual|second\w*|addition\w*|"
-    r"besides|multiple|prior|previous\w*|former\w*|past|birth|born|(?:are|is|am) not(?! listed| in)|aren t|not an?|"
-    r"non|if you (?:hold|have|are)|any of|each|all countr\w+|spouse\w*|husband|wife|partner|parents?|father|mother|"
-    r"child\w*|famil\w*|dependents?|relat\w*|household)\b")
+# The one question of citizenship "Other" may answer, whole (Lam's): the applicant's own country of it now, and that a
+# country not listed is Other. Any other word in it ("excluding", "for foreign nationals", "at birth") and it's asked
+_ASKS_FOR_OTHER = re.compile(
+    r"(?:for (?:the (?:sole )?purposes? of )?(?:determining )?export (?:control|licens(?:e|ing))(?: requirements?)?"
+    r"(?: purposes?)?(?: only)? |export control )?"
+    r"(?:please )?(?:provide|select|choose|indicate|list|enter|what is) your (?:(?:most recent|current|present) )?"
+    r"country(?: region)? of citizenship(?: or (?:(?:legal|lawful) )?permanent residen(?:ce|cy))? "
+    r"if (?:your country(?: region)?(?: of citizenship)?|it) is not (?:listed|in (?:the|this) list) (?:please )?"
+    r"(?:choose|select) (?:the )?other")
+_OF_THE_FAMILY = re.compile(r"\b(?:father|mother|parents?|guardians?|siblings?|brothers?|sisters?|spouse|husband|wife|"
+                            r"partner|child\w*|famil\w*|relat\w*)\b")
 
 
 def _export_choice(field: dict, prof: Profile, label: str) -> str | None:
@@ -3032,10 +3035,8 @@ def _export_choice(field: dict, prof: Profile, label: str) -> str | None:
     other = [o for o in options if norm(o) == "other"]
     if citizen and len(other) == 1 and same_country(prof.get("work_authorization.citizenship") or "United States",
                                                     "United States") \
-            and _OWN_CITIZENSHIP.search(label) and not _NOT_JUST_THAT.search(label) \
+            and _ASKS_FOR_OTHER.fullmatch(re.sub(r" (?:required|optional)$", "", label)) \
             and not another_persons(field.get("section")) \
-            and re.search(r"\bnot (?:listed|in (?:the|this) list)\b.{0,30}\b(?:choose|select) (?:the )?other\b",
-                          label) \
             and not field.get("search") and not (field.get("paged") and len(field["options"]) >= PAGED_LIST_PAGE) \
             and not any(same_country(o, "United States")
                         or re.search(r"\b(?:united states|u s a?|usa|america|none|n a|not applicable)\b", norm(o))
@@ -6206,6 +6207,7 @@ def _not_theirs_to_say(name: str, label: str, self_identification: bool = False)
 def _a_list_of_degrees(label: str, field: dict) -> bool:
     """A list labelled "Education" and no more, whose choices are degrees (Knight-Swift's): the highest degree asked."""
     return label == "education" and not another_persons(field.get("section")) \
+        and not _OF_THE_FAMILY.search(norm(field.get("section"))) \
         and field.get("kind") in ("select", "listbox", "combobox") \
         and sum(degree_key(str(o)) is not None for o in field.get("options") or []) >= 2
 

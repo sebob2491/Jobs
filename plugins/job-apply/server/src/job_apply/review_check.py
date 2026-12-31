@@ -1626,13 +1626,16 @@ _NAMES_TERMS = re.compile(r"\b(?:terms|conditions|agreement|policy|notice)\b", r
 def window_agrees(fields: Collection[dict[str, Any]], box: dict[str, Any], apart: Collection[str]) -> str:
     """What the window a box's link opens has the person agree to (Edward Jones': "you agree to receive text
     messages"), for the box's card: the sentences of the page's unopened windows that say what the desk never agrees
-    to, where this is the page's only box that names terms and its links open one window alone (with two of either,
-    whose window is whose isn't known). "" for none."""
+    to, where this is the page's only box that names terms, its links open one window alone (with two of either, whose
+    window is whose isn't known), and the window's own heading is in the box's words. "" for none."""
     def names(f: dict[str, Any]) -> bool:
         return f.get("kind") == "checkbox" and bool(_NAMES_TERMS.search(clean_label(f.get("label") or "")))
 
     windows = [part for part in apart if isinstance(part, Unopened)]
     if not names(box) or len(windows) != 1 or any(names(f) for f in fields if f.get("id") != box.get("id")):
+        return ""
+    heading = norm(next((line for line in windows[0].splitlines() if line.strip()), ""))
+    if len(heading) < 5 or f" {heading} " not in f" {norm(clean_label(box.get('label') or ''))} ":
         return ""
     found = [s for part in windows for s in _sentences(part)
              if not s.rstrip().endswith("?")

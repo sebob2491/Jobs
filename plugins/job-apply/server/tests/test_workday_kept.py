@@ -50,46 +50,82 @@ def test_elsewhere_than_workday_nothing_changes(srv):
     assert not r.draft and dates == ["12", "2026"], r.log
 
 
-def test_what_the_person_types_there_stays_theirs(srv):
-    """The review of 0.4.93: the profile's year was put back over the one just typed."""
+async def _kept(srv, job, act, pick="", hears=False):
+    """The desk's look at the kept page, `act` done in it after what the desk read; `pick` first, on a page before it
+    (and seen again after). The page's year and the pick, as they end."""
+    page = await srv.browser.page()
+    applier, r = Applier(srv), Run(job, "Equipment Technician", "Example Fab")
+    if hears:
+        hands = applier._hears[r.job_id] = Hands(page)
+        await hands.listen()
+
+    async def look():
+        data = await srv.inspect_form(include_dropdown_options=True)
+        return {**data, "url": URL}
+    kept = await page.content()
+    if pick:
+        for value in ("", pick):
+            await page.set_content(QUESTIONS)
+            await page.select_option("#q", value)
+            await applier._autofill(r, await look())
+        await page.set_content(kept)
+    data = await look()
+    if act:
+        await act(page)
+        await asyncio.sleep(0.2)
+    if hears:
+        data = await look()
+    await applier._autofill(r, data)
+    year = await page.input_value('[aria-label="Year"]')
+    if pick:
+        await page.set_content(QUESTIONS)
+        await page.select_option("#q", pick)
+        await applier._autofill(r, await look())
+        return r, year, await page.input_value("#q")
+    return r, year, ""
+
+
+QUESTIONS = """<h2>Application Questions</h2>
+<label for="q">Will you now or in the future require sponsorship?*</label>
+<select id="q" required><option value="">Select One</option><option>Yes</option><option>No</option></select>
+<button type="button">Save and Continue</button>"""
+
+
+def _opened(srv):
     job = srv.add_job(url=fixture_url("site/workday-kept.html"), title="Equipment Technician",
                       company="Example Fab")["job"]
     run(srv.open_application(job_id=job["id"]))
-    applier, r = Applier(srv), Run(job["id"], "Equipment Technician", "Example Fab")
+    return job["id"]
 
-    async def go():
-        page = await srv.browser.page()
-        hands = applier._hears[r.job_id] = Hands(page)
-        await hands.listen()
+
+def test_an_answer_that_is_no_job_or_school_is_never_changed_there(srv):
+    """The reviews of 0.4.93: a pick of the person's on a page before My Experience, or on it, was set to the
+    profile's once the job was taken for a kept draft."""
+    job = _opened(srv)
+    r, year, picked = run(_kept(srv, job, None, pick="Yes"))
+    assert r.draft and year == "2021" and picked == "Yes", r.log
+
+
+@pytest.mark.parametrize("hears", [False, True])
+def test_what_changed_in_the_page_since_the_look_is_left(srv, hears):
+    """(whether the desk hears the tab or not: only a job "Submit for me" may send is listened to)"""
+    job = _opened(srv)
+
+    async def types(page):
         await page.click('[aria-label="Year"]')
         await page.keyboard.type("2019")
-        await asyncio.sleep(0.3)
-        data = await srv.inspect_form(include_dropdown_options=False)
-        await applier._autofill(r, {**data, "url": URL})
-        return [await page.input_value(f'[aria-label="{part}"]') for part in ("Month", "Year")]
-
-    assert run(go()) == ["03", "2019"], r.log
+    r, year, _ = run(_kept(srv, job, types, hears=hears))
+    assert year == "2019", r.log
 
 
-def test_a_page_looked_at_before_is_never_taken_as_kept_from_before(srv):
-    """The review of 0.4.93: a pick of the person's on a page before My Experience was set to the profile's on the
-    desk's next look at it."""
-    job = srv.add_job(url=fixture_url("site/workday-kept.html") + "?empty", title="Equipment Technician",
-                      company="Example Fab")["job"]
-    run(srv.open_application(job_id=job["id"]))
-    applier, r = Applier(srv), Run(job["id"], "Equipment Technician", "Example Fab")
+def test_a_press_in_that_page_leaves_its_jobs_as_they_are(srv):
+    """A list the person picked in says only that there was a press, never where: none of the page is changed."""
+    job = _opened(srv)
 
-    async def go():
-        page = await srv.browser.page()
-        await page.evaluate("""() => { document.body.innerHTML = `<h2>Application Questions</h2>
-          <label for="q">Will you now or in the future require sponsorship?*</label>
-          <select id="q" required><option value="">Select One</option><option>Yes</option><option>No</option></select>
-          <button type="button">Save and Continue</button>`; }""")
-        for pick in ("", "Yes"):
-            if pick:
-                await page.select_option("#q", pick)
-            data = await srv.inspect_form(include_dropdown_options=True)
-            await applier._autofill(r, {**data, "url": URL})
-        return await page.input_value("#q")
-
-    assert run(go()) == "Yes" and not r.draft, r.log
+    async def presses(page):
+        await page.evaluate("""() => document.querySelector("#block").insertAdjacentHTML("beforeend",
+          '<label for="kind">Job type</label><select id="kind"><option></option><option>Yes</option></select>')""")
+        await page.focus("#kind")
+        await page.keyboard.press("y")
+    r, year, _ = run(_kept(srv, job, presses, hears=True))
+    assert year == "2026" and not r.draft, r.log

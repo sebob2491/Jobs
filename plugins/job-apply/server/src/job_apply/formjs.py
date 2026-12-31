@@ -616,7 +616,7 @@ TWINS_JS = r"""
         if (!alike) return '';
         const named = inside[i].find((o) => o !== f && (o.kind === 'text' || o.kind === 'textarea') && !o.date
           && !o.numeric && !o.id_number && !fieldEls.get(o).hasAttribute('data-ja-secret')
-          && !/\b(answers?|secret|security|response|pin|code|password)\b/i.test(`${o.label || ''} ${o.section || ''}`)
+          && !/\b(answers?|secret|pin|password|security questions?)\b/i.test(`${o.label || ''} ${o.section || ''}`)
           && keyOf(o) !== keyOf(f) && /\p{L}/u.test(o.value || ''));
         return clean(named ? named.value : ownWords(rows[i])).slice(0, 80);
       });

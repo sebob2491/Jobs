@@ -152,6 +152,19 @@ def test_a_citizen_takes_other_only_where_the_united_states_is_left_out_and_the_
     "Export control: if you are not a U.S. citizen, select your country of citizenship. If not listed choose Other",
     "Export control: what is your spouse's country of citizenship? If not listed, select Other",
     "Export control: your country of citizenship and that of each household member. If not listed, select Other",
+    *(f"Export control: {said} If your country is not listed, select Other" for said in (
+        "excluding the United States, select your country of citizenship.",
+        "apart from the U.S., your country of citizenship.",
+        "if your country of citizenship isn't the U.S., select your country of citizenship.",
+        "for foreign nationals only: your country of citizenship.",
+        "for visa holders, select your country of citizenship.",
+        "if a foreign person, please provide your most recent country/region of citizenship or legal permanent "
+        "residence.",
+        "select your country of citizenship before you became a U.S. citizen.",
+        "select your country of citizenship when you entered the United States.",
+        "select your country of citizenship or national origin.",
+        "select your country of citizenship and any countries where you have held permanent residence.",
+        "select your country of citizenship and your manager's.")),
 ])
 def test_other_is_never_said_of_another_citizenship_a_birth_or_another_person(asked):
     """The review of 0.4.93: each of these was answered "Other" for a U.S. citizen."""
@@ -163,7 +176,7 @@ def test_other_is_not_taken_where_another_choice_may_be_the_persons(extra):
     assert country(Profile(PROFILE), options=[*COUNTRIES, extra]) is None
 
 
-@pytest.mark.parametrize("whose", ["Reference 1", "Spouse", "Emergency Contact", "Dependents"])
+@pytest.mark.parametrize("whose", ["Reference 1", "Spouse", "Emergency Contact", "Dependents", "Father"])
 def test_a_bare_education_list_of_another_person_is_asked(whose):
     assert answer("Education*", "select", DEGREES) is not None
     assert answer("Education*", "select", DEGREES, section=whose) is None
@@ -175,3 +188,11 @@ def test_a_bare_education_list_of_another_person_is_asked(whose):
     ("School Specialty", "Are you a current school employee?")])
 def test_a_first_word_that_says_a_kind_of_worker_is_not_the_employer(company, asked):
     assert answer(asked, company=company) is None
+
+
+@pytest.mark.parametrize("asked", [
+    LAM, LAM + " *", "For export control purposes, please select your country of citizenship. If your country is not "
+    "listed, please select Other."])
+def test_other_is_said_to_the_whole_question_alone(asked):
+    assert country(Profile(PROFILE), label=asked) == "Other"
+    assert country(Profile(PROFILE), label=asked.replace("Other", "Other and explain")) is None

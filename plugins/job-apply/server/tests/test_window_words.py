@@ -79,3 +79,13 @@ def test_many_plain_boxes_never_keep_a_releases_words_off_the_card(srv, tmp_path
       waive any right to a jury trial.</p>
       <div><input type="checkbox" id="z" required><label for="z">Acknowledgment *</label></div>""")
     assert "release Example Fab" in said[-1], said
+
+
+def test_a_terms_box_whose_link_leads_elsewhere_never_quotes_the_one_window_here(srv, tmp_path):
+    said = _about(srv, tmp_path, """
+      <input type="checkbox" id="b" required><label for="b">I agree to the
+        <a href="https://example.com/terms">Terms and Conditions</a></label>
+      <input type="checkbox" id="c"><label for="c">Send me <a href="#w3">job alerts</a></label>
+      <div id="w3" role="dialog" style="display:none"><h2>job alerts</h2>
+        <p>By joining you agree to receive marketing text messages.</p></div>""")
+    assert not any("marketing" in about for about in said), said

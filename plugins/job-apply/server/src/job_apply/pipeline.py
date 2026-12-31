@@ -1863,8 +1863,6 @@ class Run:
     # (kept_answers, with draft: Applier._autofill), or, where the person had worked in its tab before, left as they
     # are and never sent by Submit for me (kept_unchecked: _finish)
     kept_looked: bool = False
-    # Workday's pages the desk has begun on: what a page shows on a later look may be the person's (_autofill)
-    kept_pages: set[tuple[Any, ...]] = field(default_factory=set)
     kept_answers: bool = False
     kept_unchecked: bool = False
     # Saved job cards (UKG Pro's, made from the resume: Applier._end_held_jobs) whose end date the desk has been to
@@ -2049,7 +2047,7 @@ class Run:
                                 "account_answers", "past_places", "ends_looked", "form_at", "left_wrong",
                                 "employer_mail", "others_mail", "went_in", "left_page", "begun_before",
                                 "cards_open", "cards_by_hand",
-                                "agreed", "draft_pages", "kept_pages",
+                                "agreed", "draft_pages",
                                 "submit_pressed",
                                 "sending", "cut_short", "started", "pass_steps", "rounds", "resumes", "marked",
                                 "maybe_shown", "kept_replaced", "once_left", "opened_tabs", "letter_tried",

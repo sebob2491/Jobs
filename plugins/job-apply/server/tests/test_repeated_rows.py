@@ -119,3 +119,15 @@ def test_two_alike_security_questions_stay_in_the_browser_and_no_answer_names_a_
     data = _read(srv)
     assert not any("SAMPLE" in str(f.get("row_text")) for f in data["fields"])
     assert pipeline._account_card_boxes(data["fields"], ["Security questions"]) == []
+
+
+@pytest.mark.parametrize("first", ["Skill", "Skill Code", "Response area"])
+def test_a_rows_words_come_from_any_box_that_holds_no_secret(srv, tmp_path, first):
+    rows = "".join(f'<div><label for="s{n}">{first}*</label><input id="s{n}" required value="{word}">'
+                   f'<label for="t{n}">Type*</label><select id="t{n}" required><option value=""></option>'
+                   "<option>A</option></select></div>" for n, word in enumerate(("Welding", "Forklift")))
+    (tmp_path / "r.html").write_text(f"<!doctype html><html><body><h1>Skills</h1><form>{rows}</form></body></html>",
+                                     encoding="utf-8")
+    run(srv.open_application(url=(tmp_path / "r.html").as_uri()))
+    said = [str(f.get("row_text")) for f in _boxes(_read(srv), "Type*")]
+    assert "Welding" in said[0] and "Forklift" in said[1], said

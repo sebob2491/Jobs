@@ -199,23 +199,20 @@ class FillingMixin:
         places = pipeline._places_of(run, data)
         hands = self._hears.get(run.job_id)
         typed = {fid for fid in (hands.wrote if hands is not None else ()) if places.get(fid) not in run.went_in.put_in}
-        begun = ats == "workday" and page in run.kept_pages  # (looked at before: a pick since may be the person's)
-        if ats == "workday":
-            run.kept_pages.add(page)
-        if (not run.kept_looked and not run.draft and not run.draft_off and not begun
-                and ats in ("oracle_hcm", "workday")
-                and (jobs_page or any(isinstance(f, dict) and f.get("kind") in _KEPT_KINDS
-                                      for f in data.get("fields") or []))):
+        if (not run.kept_looked and not run.draft and not run.draft_off
+                and (jobs_page or ats == "oracle_hcm" and any(isinstance(f, dict) and f.get("kind") in _KEPT_KINDS
+                                                              for f in data.get("fields") or []))):
             # an Oracle application, on the first of its pages with a list or choices: one that shows answers there
             # the desk didn't give (the site's, kept from the person's earlier applications once its emailed code
             # signed them in: NV Energy's, the accounts check's runs 176 and 177, "No" to being over 18 among them, and
             # the page taken as ready) has them checked against the profile as a saved draft's are. Where the person
             # had worked in its tab before (a Resume, a tab the queue went on with), they may be theirs: left as they
             # are, and never sent by Submit for me (the review of 0.3.244)
-            # (Workday reopens a draft it kept with no "Continue Application" button: looked for on each page until
-            # one with the person's jobs or schools has been, as it shows its own lists empty before them)
-            run.kept_looked = ats == "oracle_hcm" or jobs_page
-            shown = [f for f in data.get("fields") or [] if isinstance(f, dict) and f.get("kind") in _KEPT_KINDS
+            # (Workday reopens a draft it kept with no "Continue Application" button: its jobs and schools alone are
+            # looked at, the first time they're seen. Any other answer it shows stays, held by the look over the page)
+            run.kept_looked = True
+            shown = [f for f in data.get("fields") or [] if ats == "oracle_hcm" and isinstance(f, dict)
+                     and f.get("kind") in _KEPT_KINDS
                      and str(f.get("id")) not in (own or set()) and not is_empty_value(f.get("value"))
                      and not unset_choice(f) and not site_default(f)
                      and not _PRESET_FOR_ANYONE.search(norm(clean_label(f.get("label") or "")))]
@@ -225,8 +222,7 @@ class FillingMixin:
             if ats == "workday":  # (never what the desk itself put in on an earlier look at this page)
                 shown = [f for f in shown if places.get(str(f.get("id"))) not in run.went_in.put_in]
             shown = [f for f in shown if str(f.get("id")) not in typed]
-            if shown and (run.hands_on or run.in_their_hands):
-                run.kept_looked = True
+            if shown and (run.hands_on or run.in_their_hands or ats == "workday" and hands is not None and hands.acts):
                 # (on Workday a Resume pressed for a bot check is no sign the person typed there: each box that isn't
                 # the profile's, or has no source, is held by the look over the page all the same)
                 run.kept_unchecked = ats == "oracle_hcm"
@@ -262,6 +258,12 @@ class FillingMixin:
         run.draft_pages.add(page)
         keep = [str(f["id"]) for f in data.get("fields") or [] if f.get("id") is not None
                 and (pipeline.once_key(run.once, f) in run.once or str(f["id"]) in typed)]
+        if ats == "workday" and run.kept_answers:
+            # (its jobs and schools alone, and none that has changed since the look: someone is at work there)
+            own_ids, now = {str(f.get("id")) for f in blocks}, (await self._look(text=False))[0].get("fields") or []
+            shows = {str(f.get("id")): f.get("value") for f in now if isinstance(f, dict)}
+            keep = [fid for fid, f in before.items() if fid not in own_ids or fid in keep
+                    or shows.get(fid) != f.get("value")]
         result = await self._profile_fill(run, ends, refresh=True, keep=keep)
         run.did("", result.get("filled"), data)
         changed = [f for f in result.get("filled") or [] if f.get("refreshed")]
