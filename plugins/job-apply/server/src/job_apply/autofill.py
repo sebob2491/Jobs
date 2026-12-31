@@ -5650,6 +5650,29 @@ def _yes_to_what_the_desk_never_agrees_to(label: str, ans: Answer) -> bool:
         and bool(_ASKS_CONSENT.search(label)) and bool(_never_for_them(label))
 
 
+def listed_names(prof: Profile, *keys: str) -> list[str]:
+    """The names under these keys of the profile (`skills`, `certifications`): a list, each entry a name or a mapping
+    with a `name`, or one line of names with commas."""
+    names: list[str] = []
+    for key in keys:
+        value = prof.get(key)
+        for item in value.split(",") if isinstance(value, str) else value if isinstance(value, list) else []:
+            name = item.get("name") if isinstance(item, dict) else item
+            if isinstance(name, str) and norm(name):
+                names.append(name)
+    return names
+
+
+def _skill_type(field: dict, prof: Profile, skill: str) -> Answer | None:
+    """The "Type" of one row of a skills and certifications table (formjs's `skill_row`): a certification of the
+    profile's, named word for word, is one. A skill's level is the person's to say, for this application alone: never
+    guessed, which could overstate it, and never an answer remembered for another box called "Type"."""
+    if norm(skill) not in {norm(n) for n in listed_names(prof, "certifications")}:
+        return None
+    choice = next((o for o in field.get("options") or [] if re.match(r"certification\b", norm(o))), None)
+    return Answer(choice, "certifications") if choice else None
+
+
 def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inputs_on_page: int = 1,
                   unmatched: list[Answer] | None = None) -> Answer | None:
     """The answer for a field, or None. A self-identification answer the profile gives but the
@@ -5658,6 +5681,8 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
     else answers, and never in a block about a past job or a school."""
     if field.get("whose"):
         return None  # (a row showing a job or school the profile doesn't have: left as it is)
+    if skill := field.get("skill_row"):
+        return _skill_type(field, prof, str(skill))
     if field.get("heading"):
         return _renamed_ticks(field, prof, job, unmatched)
     if (title := norm((job or {}).get("title"))) and norm(field.get("section")) == title \
@@ -8225,9 +8250,12 @@ def _none_above(fields: list[dict], to_fill: list[dict], needs_input: list[dict]
 
 def _asked(f: dict) -> dict:
     # (and a date's part's role: the desk's card asks one for its own box, "spinbutton"; a file box drawn nowhere,
-    # "unseen", that the desk never stops for)
+    # "unseen", that the desk never stops for. And what tells one box of several with the same words from another,
+    # "twin" and "row_text": without them the card asked "Type*" three times over, and no answer given there ever
+    # found its box again)
     return asked_with(f, ("id", "kind", "label", "section", "sublabel", "required", "options", "role", "unseen",
-                          "around", "above", *(("heading", "named_by") if f.get("phenom") else ())))
+                          "twin", "row_text", "skill_row", "around", "above",
+                          *(("heading", "named_by") if f.get("phenom") else ())))
 
 
 _SCHOOL_FROM_ENTRY = re.compile(r"education_history\[(\d+)\]\.school")

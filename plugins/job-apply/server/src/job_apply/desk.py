@@ -49,7 +49,7 @@ from .desk_open import window_address as window_address
 from .review_check import agrees_to
 from .systems import SYSTEMS
 from .pipeline import (_CLOSED_IF, _KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, FINISHED, MAIL_WATCH_MAX, OFFERS_GONE,
-                       QUEUE_NO_LOCK, Applier, _closed_notice, _maintenance_page, _may_accept_notices,
+                       QUEUE_NO_LOCK, TAKE_OUT, Applier, _closed_notice, _maintenance_page, _may_accept_notices,
                        _may_manage_accounts, _secret, _test_identity, once_key, own_key, password_for, placed_key,
                        question_key)
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board
@@ -3280,6 +3280,13 @@ class Desk:
                 if said and said not in (problem or ""):
                     problem = f"{problem} {said}" if problem else said
                 continue
+            if value == TAKE_OUT and its is not None:
+                # (the person's word for this application alone: never an answer, never kept)
+                run.take_out[own_key(its)] = str(its["skill_row"])
+                run.once.pop(own_key(its), None)
+                continue
+            if its is not None and its.get("skill_row"):
+                run.take_out.pop(own_key(its), None)
             if a.get("remember", True) and " | " not in label:  # (one box's own answer is never remembered)
                 # an ID at this employer (a text box's) is remembered as it was given, for this employer alone
                 # (answers.yaml's `at`): it's never another's (with no employer named, it's for this application
@@ -3361,13 +3368,27 @@ class Desk:
         different ones are never put one over the other, nor one given for one box put in the rest. Refused, saying
         so, before anything is taken."""
         boxes: dict[str, list[str]] = {}
+        alike: dict[str, int] = {}  # (and how many boxes of the page each stands for, asked or not)
         for q in run.questions:
             if q.get("twin"):
-                boxes.setdefault(placed_key(q), []).append(str(q.get("label") or ""))
+                key = placed_key(q)
+                boxes.setdefault(key, []).append(str(q.get("label") or ""))
+                alike[key] = max(alike.get(key, 0), int(q.get("alike") or 0))
+        # (words alone never say which box of a row's: an answer sent so would go to them all, or be remembered)
+        bare = {question_key(q.get("label") or "") for q in run.questions if q.get("twin")} - {
+            question_key(q.get("label") or "") for q in run.questions if not q.get("twin")} - set(boxes)
+        offered = {placed_key(q) for q in run.questions if q.get("take_out")}
+        for a in answers:
+            key = question_key(str(a.get("label") or ""))
+            if a.get("value") not in (None, "") and key in bare \
+                    or a.get("value") == TAKE_OUT and key not in offered:
+                raise ValueError(f'The desk can\'t tell which row "{a.get("label")}" is for, so nothing was taken. '
+                                 "Answer it in the desk's browser window, then Carry on.")
         for key, labels in boxes.items():
             given = [str(a.get("value")) for a in answers
                      if question_key(str(a.get("label") or "")) == key and a.get("value") not in (None, "")]
-            if len(labels) > 1 and given and (len(given) < len(labels) or len(set(given)) > 1):
+            total = max(len(labels), alike[key])
+            if total > 1 and given and (len(labels) < total or len(given) < total or len(set(given)) > 1):
                 raise ValueError(f'The form asks "{labels[0]}" in more than one row and the desk can\'t tell those '
                                  "rows apart, so nothing was taken. Answer them in the desk's browser window, then "
                                  "Carry on.")
@@ -3394,12 +3415,13 @@ class Desk:
         application, or one just remembered: `kept`), or by autofill.resolve_field, the very function the fill uses,
         with an answer the box's own choices have (a tick box: one that says yes or no)? Fills nothing."""
         label = q.get("label") or ""
-        if {once_key(run.once, q), own_key(q)} & set(run.once) \
+        if {once_key(run.once, q), own_key(q)} & set(run.once) or own_key(q) in run.take_out \
                 or kept and not autofill.one_entrys(q) and question_key(label) in kept:
             return True
         # (with what the page says over and round it, which may be why the fill gives it no remembered answer)
         field = {k: q[k] for k in ("id", "label", "kind", "options", "section", "sublabel", "role", "group", "around",
-                                   "above", "heading", "named_by", *(autofill.PHENOMS if q.get("phenom") else ()))
+                                   "above", "heading", "named_by", "skill_row",
+                                   *(autofill.PHENOMS if q.get("phenom") else ()))
                  if k in q}
         try:
             ans = autofill.resolve_field(field, prof, job)

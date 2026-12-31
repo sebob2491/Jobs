@@ -134,11 +134,7 @@ def not_the_application(check: str, records: dict[str, dict[str, Any]], folder: 
     """The pages called a review page that show no sign of being the application's, one line each: nothing was pressed
     to get there, and the applicant's name is nowhere on them (nor in their frames) or only a sign-up's few boxes were
     filled. Seven postings whose job-alerts box was filled and called ready, every night for weeks (found Dec 23)."""
-    return [said for _, said in not_applications(check, records, folder)]
-
-
-def not_applications(check: str, records: dict[str, dict[str, Any]], folder: Path) -> Iterator[tuple[str, str]]:
-    """not_the_application's lines, each with the employer it is about."""
+    out: list[str] = []
     for name, rec, page in review_pages(records, folder):
         log = [str(line) for rnd in rec.get("rounds") or [] for line in rnd.get("log") or []]
         if any(_WENT_ON.match(line) for line in log):
@@ -150,9 +146,10 @@ def not_applications(check: str, records: dict[str, dict[str, Any]], folder: Pat
         named = not words or any(re.search(rf"\b{re.escape(w)}\b", shown, re.I) for w in words)
         if not named or filled <= FEW_BOXES:
             unnamed = "" if named else ", and the applicant's name nowhere on the page"
-            boxes = "box" if filled == 1 else "boxes"
-            yield name, (f"{check}/{name}: called ready with nothing pressed to get there and {filled} {boxes} "
-                         f"filled{unnamed}: is it the posting's own page, a sign-up box filled?")
+            out.append(f"{check}/{name}: called ready with nothing pressed to get there and {filled} "
+                       f"{'box' if filled == 1 else 'boxes'} filled{unnamed}: is it the posting's own page, a sign-up "
+                       "box filled?")
+    return out
 
 
 def consent_given(line: str) -> bool:

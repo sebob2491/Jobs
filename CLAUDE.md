@@ -94,8 +94,6 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     0.4.81 made on a posting's own page: Home's notice, "Apply again" and "It went in");
   - `report.py`: problem reports;
   - `history.py`: the desk's run history (`runs.jsonl`, the This week window);
-  - `tally.py`: where a pass's time goes, in seconds by part (the history line's and the live check's `parts`;
-    `nightly_summary.py --timing`);
   - `render.py`: a resume or cover letter as a PDF;
   - `resume_local.py`: what a resume states, read on this computer (PDF with pypdf, Word's own XML; no network, no
     log of a word of it) into the setup window's empty boxes; what it isn't sure of stays empty, and it never says
@@ -675,6 +673,10 @@ words stored again after a wait of more than 5 minutes. No test, check or review
   - A yes or no of the profile's answers only a question put to the person: one about someone else ("Is your spouse a
     U.S. citizen?"), turned round ("Are you not a U.S. citizen?", "Would you have any objection to relocating?") or
     about their authorization's end is asked (`autofill._not_theirs_to_say`).
+  - A skill row a site added by itself (Cornerstone's, guessed from the resume) is never taken out by the desk of its
+    own accord. The card that asks for its level names the skill and offers "Not one of my skills: take it out"; on that
+    word the desk presses that row's own delete once, never while the person is at work in the page, and the choice is
+    never kept as an answer (`Applier._take_out_row`, `formjs.ROWDEL_JS`).
 - **Remembered answers** (an answer given on a card, kept in the person's `answers.yaml`) stay where they were given:
   - one from another person's or thing's section (an emergency contact, a reference, a past employer, a school) only
     under that same section, and none from elsewhere under one; one about one employer's place or one posting's terms

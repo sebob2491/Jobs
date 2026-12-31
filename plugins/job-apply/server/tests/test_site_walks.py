@@ -595,45 +595,6 @@ def test_greenhouse_walk(srv, fake_ats, job_apply_home):
     no_submit(fake_ats, srv, r)
 
 
-@pytest.mark.slow
-@pytest.mark.real_waits
-def test_a_walks_history_line_says_where_its_time_went(srv, fake_ats, job_apply_home):
-    """Each pass's line in the desk's history holds its seconds by part (tally.py), which add up to the pass: within
-    15% of it, with the desk's own waits."""
-    from job_apply import history, tally
-
-    settings(job_apply_home, submit_mode="dry_run")
-    job = srv.add_job(url=GREENHOUSE + "/examplelitho/jobs/3003", title="Field Service Technician",
-                      company="Northwind Litho")["job"]
-    desk = Desk(srv)
-    applier = desk.applier
-
-    async def go():
-        await fake_ats.serve(srv, GREENHOUSE, [(r"/embed/job_app", "greenhouse-walk-form.html")])
-        applier.start()
-        try:
-            r = applier.enqueue(job["id"])
-            await until_stopped(r)
-            desk.answer(job["id"], [{"label": q["label"], "value": "Yes", "remember": False} for q in r.questions])
-            await until_stopped(r)
-            await until(lambda: job["id"] not in applier._slots)
-            return r
-        finally:
-            await applier.stop()
-
-    r = run(go())
-    assert r.status == "ready", (r.status, r.reason, r.log)
-    lines = [e for e in history.read() if e["job_id"] == job["id"]]
-    assert len(lines) == 2, lines
-    for line in lines:
-        parts = line["parts"]
-        assert set(parts) <= {"all", "newtab", *tally.PARTS}, parts
-        counted = sum(v for k, v in parts.items() if k in tally.PARTS)
-        assert abs(counted - parts["all"]) <= 0.15 * parts["all"], (counted, parts)
-    assert any(line["parts"].get("fill") and line["parts"].get("open") for line in lines), lines
-    assert r.parts == lines[-1]["parts"]
-
-
 # ---------------------------------------------------------------------------------------- SuccessFactors
 SF = "https://career4.successfactors.com"
 SF_PAGES = [(r"/career\?.*career_ns=job_listing.*", "sf-walk-posting.html"),

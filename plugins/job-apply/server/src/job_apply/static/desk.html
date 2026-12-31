@@ -3211,7 +3211,9 @@ function question(jobId, q, i, repeated = false, company = "") {
     input = `<input type="text" list="${list}" data-q="${esc(key)}" autocomplete="off" placeholder="Type or pick">
       <datalist id="${list}">${opts.map((o) => `<option value="${esc(o)}"></option>`).join("")}</datalist>`;
   } else if (opts.length) {
-    input = `<select data-q="${esc(key)}"><option value=""></option>${opts.map((o) => `<option>${esc(o)}</option>`).join("")}</select>`;
+    // (and, for a skill row with a delete of its own, the person's one word the site's list doesn't have)
+    const all = q.take_out ? [...opts, "Not one of my skills: take it out"] : opts;
+    input = `<select data-q="${esc(key)}"><option value=""></option>${all.map((o) => `<option>${esc(o)}</option>`).join("")}</select>`;
   } else {
     // (a date's box says how to write one; a date's part, Workday's Month, takes its number alone)
     const dated = (q.date || q.input_type === "date" || q.input_type === "month")
@@ -3224,7 +3226,8 @@ function question(jobId, q, i, repeated = false, company = "") {
   // country picked)
   const place = q.whose || q.section;  // (the past job's name, where the form shows one the profile doesn't have)
   const where = `${place ? `${esc(place)}: ` : ""}${esc(q.label)}${q.sublabel ? ` (${esc(q.sublabel)})` : ""}`
-    + (q.group ? ` (for ${esc(q.group)})` : "") + (q.row_text ? ` (in the row “${esc(q.row_text)}”)` : "");
+    + (q.group ? ` (for ${esc(q.group)})` : "")
+    + (q.skill_row ? ` (your level at “${esc(q.skill_row)}”)` : q.row_text ? ` (in the row “${esc(q.row_text)}”)` : "");
   // and, for one whose words say little, the site's words above it (what it agrees to or certifies)
   // (and, for an account form's security questions, that the answers go nowhere else)
   // (and, for an optional box asking their ID at this employer: that it can be left empty; on a questions card
