@@ -12,7 +12,7 @@ What reads what: a module (src/job_apply/X.py; the browser_*.py and pipeline_*.p
 pipeline.py) to the tests that import it; scripts/X.py to tests/test_X.py and the tests that import it or name X.py;
 a test file to itself and the tests that import it; the desk's page (static/) to the tests that open it or name
 desk.html; data/ to the tests that read the plugin's data; any other file of the plugin's (a fixture, a template, a
-skill) to the tests that name it.
+skill) to the tests that name it. Any change also runs ALWAYS: the two that read every file in the repository.
 tests/conftest.py, pyproject.toml and uv.lock run everything. Files outside the plugin run nothing.
 """
 
@@ -29,6 +29,8 @@ PLUGIN = SERVER.parent
 
 # What runs the whole suite (paths from the plugin's folder)
 EVERYTHING = {"server/tests/conftest.py", "server/pyproject.toml", "server/uv.lock"}
+# What any change can fail, whichever file it's in (seconds): something personal in it, a text without its encoding
+ALWAYS = ("tests/test_no_personal_data.py", "tests/test_sources.py")
 # The desk's page has no import: the tests that open it (conftest's open_desk) or name its file
 PAGE_WORDS = re.compile(r"\bopen_desk\b|\bdesk\.html\b|\bdesk\.PAGE\b")
 # A test that reads the plugin's data (data/companies.yaml, data/lists/, question_bank.yaml, desk_handled.yaml)
@@ -170,6 +172,8 @@ def main(argv: list[str] | None = None) -> int:
             modules[key] = modules.get(key, "") + text
         modules |= {p.stem: text for p, text in _read(SERVER / "scripts", "*.py").items()}
         targets = tests_for(changed, tests, modules, deep=args.deep)
+        if changed and targets is not None:
+            targets = sorted({*targets, *ALWAYS})
         print("Changed: " + (", ".join(changed) or "nothing"))
     if targets is None:
         print("Tests: the whole suite")
