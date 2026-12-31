@@ -95,6 +95,9 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `report.py`: problem reports;
   - `history.py`: the desk's run history (`runs.jsonl`, the This week window);
   - `render.py`: a resume or cover letter as a PDF;
+  - `resume_local.py`: what a resume states, read on this computer (PDF with pypdf, Word's own XML; no network, no
+    log of a word of it) into the setup window's empty boxes; what it isn't sure of stays empty, and it never says
+    whether a degree was finished;
   - `doctor.py`: the setup check (`job-apply-doctor`, the `doctor` tool);
   - `startup.py`: "Start the Job Desk when I sign in" (Windows, the installed copy: the person's own Run key);
   - `updates.py`: whether a newer version is out, and the desk's Update button (the installed copy's download, checksum

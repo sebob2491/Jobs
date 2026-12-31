@@ -249,9 +249,9 @@ Off: the desk stops at every review page, and you press Submit. On: an applicati
 Practice mode (nothing is sent)
 The desk fills everything in and sends nothing. It makes no accounts and agrees to nothing while this is on. Good for a first try.
 Make my accounts
-The desk creates your account at each employer with that job system's password, ticking only the site's terms. When a site refuses your password, it resets it through the site's own Forgot password email.
+The desk makes your account at each employer with that job system's password, and agrees in your name to the site's terms, and to being considered for other open positions where the site requires it, and nothing else. Never job alerts or a newsletter. When a site refuses your password, it resets it through the site's own Forgot password email. Security questions and picture codes are left to you.
 Agree to required notices and statements for me
-The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true. Each one is written in the job's log.
+The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment.
 Cookie banners
 Declined wherever the site lets you. A banner with no way to decline waits for you, unless you choose to accept those.
 Decline

@@ -191,7 +191,7 @@ def test_start_stays_reachable_under_a_profile_that_lacks_something(srv, job_app
                 await page.inner_text("#waits .waiting"))
 
     said, starts, strip = run(_on_chain_page(desk, body))
-    assert said.startswith("Your profile is missing 1 thing.") and starts == 1, (said, starts, strip)
+    assert said == "Your profile needs phone." and starts == 1, (said, starts, strip)
     assert strip.split("\n")[0].startswith(
         "Technician at Example Ready needs you, about 1 minute: 1 to submit."), strip
 

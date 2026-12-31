@@ -186,6 +186,8 @@ class Autopilot:
             return "paused", f"{a.paused_said()}. Press Carry on with the queue to let autopilot work."
         if prof is None or problem:
             return "unreadable", f"Your profile can't be read. Fix it, then autopilot goes on. ({problem})"
+        if self.desk.setup_due():
+            return "setup", "Setting up isn't finished, so autopilot waits. It asks what the desk may do for you."
         if missing := self.desk._missing(prof):
             names = ", ".join(_MISSING.get(m.split(" ")[0], m) for m in missing)
             return "missing", f"Your profile is missing: {names}. Add it in Settings."

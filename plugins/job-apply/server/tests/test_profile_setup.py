@@ -405,13 +405,16 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 page = await browser.new_page()
                 await page.goto(desk.url)
                 await page.wait_for_selector("#setup[open]")
-                assert await page.inner_text("#setup-next") == "Set up, about 5 minutes"
+                assert await page.inner_text("#setup-next") == "I don't have one"
                 await page.click("#setup-next")
+                await page.wait_for_function("!window.setupBusy")
                 await page.check("[data-sw-path=technician]")
                 await page.click("[data-setup-idea='Equipment Technician']")
                 await page.click("#setup-next")
+                await page.wait_for_function("!window.setupBusy")
                 await page.fill("#setup-town", "Chandler, AZ")
                 await page.click("#setup-next")
+                await page.wait_for_function("!window.setupBusy")
                 await page.wait_for_function("!window.setupBusy")  # (the desk reads the town first)
                 assert "Step 3 of 6" in await page.inner_text("#setup-steps")
                 await page.set_input_files("#setup-file", str(resume))
@@ -419,28 +422,28 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 assert (template_home / "resume.pdf").read_bytes() == PDF
                 await page.click("#setup [data-act=setup-read]")
                 await page.wait_for_selector("#setup-filled:not([hidden])")
-                said = await page.inner_text("#setup-filled")
+                assert await page.inner_text("#setup-filled") == "Filled in from your resume. Check each one."
+                said = await page.inner_text("#setup-resume-now")
                 assert "your first name" in said and "your schools" in said, said
                 assert await page.input_value("[data-sf=last_name]") == "Rivera"
                 assert await page.input_value("[data-sw=town]") == "Chandler, AZ"
                 # nothing preset: each work authorization question unanswered until picked
                 assert await page.locator("#setup-auth input:checked").count() == 0
                 assert await page.locator("#setup-age input:checked").count() == 0
-                for key, answer in (("authorized_to_work", "yes"), ("requires_sponsorship", "no"),
-                                    ("us_citizen", "yes"), ("us_person", "yes")):
-                    await page.check(f"[data-sf-auth={key}][value={answer}]")
+                await page.check("[data-sf-right][value=citizen]")
                 await page.check("[data-sf-age][value='21']")
                 await page.click("#setup-next")
+                await page.wait_for_function("!window.setupBusy")
                 assert await page.locator("#setup-schools .setup-row").count() == 2
                 assert await page.locator("#setup-schools input:checked").count() == 0
-                # Save with the schools' Yes or No unanswered: the window goes back to their step and says why
-                await page.click("#setup-next")  # (what the desk may do)
-                await page.click("#setup-next")  # (emailed codes, the last screen)
-                await page.click("#setup-save")
+                # Next with the schools' Yes or No unanswered: the window stays on their step and says why, under it
+                await page.click("#setup-next")
+                await page.wait_for_function("!window.setupBusy")
                 await page.wait_for_selector("#setup-error:not([hidden])")
                 assert "Step 4 of 6" in await page.inner_text("#setup-steps")
                 said = await page.inner_text("#setup-error")
-                assert said.startswith("Your jobs and schools:") and "finished it" in said, said
+                assert "finished it" in said, said
+                assert await page.get_attribute("[data-k=finished][data-i='0'][value=yes]", "aria-invalid") == "true"
                 await page.check("[data-k=finished][data-i='0'][value=yes]")
                 await page.check("[data-k=finished][data-i='1'][value=no]")
                 # (a Bachelor's not finished: what it was, college, and the words it's saved as, never a degree)
@@ -452,11 +455,13 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 await page.click("[data-setup-drop=jobs][data-i='1']")  # (a job they'd leave out)
                 assert await page.locator("#setup-jobs .setup-row").count() == 1
                 await page.click("#setup-next")
+                await page.wait_for_function("!window.setupBusy")
                 assert await page.is_checked("[data-sf-consent=manage_accounts]")
                 assert not await page.is_checked("[data-sf-consent=accept_cookies]")
                 consents = await page.inner_text("#setup-consents")
-                assert "(default: off)" in consents and consents.count("(default: on)") == 2
+                assert "terms of use" in consents and "background check" in consents
                 await page.click("#setup-next")
+                await page.wait_for_function("!window.setupBusy")
                 await page.click("#setup-save")
                 await page.wait_for_function("!document.querySelector('#setup').open")
                 assert not await page.locator("#area").evaluate("d => d.open")
@@ -475,6 +480,94 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
     assert data["education_history"][1]["degree"] == "Some college (no degree)"
     assert data["education"]["highest_degree"] == "Associate's Degree"
     assert config.Profile.load().missing_required() == []
+
+
+# ------------------------------------------------------------------ the resume read on this computer (resume_local.py)
+def _real_resume() -> bytes:
+    """A Word resume this computer can read: a name, contact lines, one job and an unfinished degree."""
+    said = ["Sam Rivera", "Chandler, AZ 85225 | 480-555-0123 | sam.rivera@example.com", "12 E Sample St", "EXPERIENCE",
+            "Equipment Technician, Example Fab, March 2021 - Present", "EDUCATION", "Example State University",
+            "Bachelor of Science (in progress)"]
+    body = "".join(f"<w:p><w:r><w:t>{x}</w:t></w:r></w:p>" for x in said)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/'
+                                        f'2006/main"><w:body>{body}</w:body></w:document>')
+    return out.getvalue()
+
+
+def test_the_resume_picked_is_read_at_once_into_the_empty_boxes_only(srv, template_home, caplog):
+    """No API key: the desk reads it itself. What the person typed stays; nothing of it is written to the profile (but
+    the file it now names), the page's state or a log."""
+    data = base64.b64encode(_real_resume()).decode()
+
+    async def drive(c, h):
+        form = (await c.get("/api/profile/form", headers=h)).json()["form"]
+        form["personal"]["first_name"] = "Samuel"
+        r = await c.post("/api/profile/resume", headers=h, json={"name": "cv.docx", "data": data, "form": form})
+        assert r.status_code == 200 and r.headers["cache-control"] == "no-store", r.text
+        state = (await c.get("/api/state", headers=h)).text
+        broken = await c.post("/api/profile/resume", headers=h,
+                              json={"name": "cv.pdf", "data": base64.b64encode(PDF).decode(), "form": form})
+        return r.json(), state, broken.json()
+
+    with caplog.at_level("DEBUG"):
+        out, state, broken = _with_desk(srv, drive)
+    form = out["read"]["form"]
+    assert form["personal"]["first_name"] == "Samuel" and form["personal"]["last_name"] == "Rivera"
+    assert form["personal"]["line1"] == "12 E Sample St" and "line1" in out["read"]["boxes"]
+    assert "first_name" not in out["read"]["boxes"] and "jobs" in out["read"]["boxes"]
+    assert form["schools"][0]["finished"] is None and form["schools"][0]["level"] == ""
+    assert "Example Fab" not in state and "Example Fab" not in caplog.text
+    assert _data()["personal"]["last_name"] is None and _data()["work_history"] == []
+    assert "read" not in broken and "Type your details" in broken["read_problem"] and broken["resume"]["found"]
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_the_first_screen_reads_the_resume_and_marks_what_it_filled(srv, template_home, tmp_path):
+    """The first run starts with the resume. The boxes it filled say "from resume" until the person changes them,
+    and what they typed is never written over."""
+    resume = tmp_path / "cv.docx"
+    resume.write_bytes(_real_resume())
+    desk = Desk(srv)
+    desk.applier.start = lambda: None
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await page.goto(desk.url)
+                await page.wait_for_selector("#setup[open]")
+                assert await page.inner_text("#setup-h") == "Start with your resume"
+                await page.set_input_files("#setup-file-first", str(resume))
+                await page.wait_for_function(
+                    "document.querySelector('#setup-first-now').textContent.includes('check what it filled in')")
+                assert await page.inner_text("#setup-next") == "Next"
+                assert await page.locator("#setup [data-act=setup-read]").count() == 0  # (no API key)
+                await page.click("#setup-next")
+                await page.wait_for_function("!window.setupBusy")
+                await page.check("[data-sw-path=technician]")
+                await page.click("[data-setup-idea='Equipment Technician']")
+                await page.click("#setup-next")
+                await page.wait_for_function("!window.setupBusy")
+                assert await page.input_value("#setup-town") == "Chandler, AZ"
+                assert "from resume" in await page.inner_text("label:has(#setup-town)")
+                await page.click("#setup-next")
+                await page.wait_for_function("!window.setupBusy")
+                await page.wait_for_selector("[data-sf=first_name]")
+                assert await page.inner_text("#setup-filled") == "Filled in from your resume. Check each one."
+                first = "label:has([data-sf=first_name])"
+                assert "from resume" in await page.inner_text(first)
+                await page.fill("[data-sf=first_name]", "Samantha")
+                assert "from resume" not in await page.inner_text(first)
+                assert "from resume" in await page.inner_text("label:has([data-sf=email])")
+                assert await page.evaluate("document.activeElement.dataset.sf") == "first_name"
+                await browser.close()
+        finally:
+            await desk.stop()
+
+    run(go())
 
 
 # ------------------------------------------------------------------ the review of the window (Nov 2)
@@ -670,7 +763,7 @@ def test_a_profile_changed_since_the_window_opened_is_never_saved_over(job_apply
     form["personal"]["city"] = "Tempe"
     config.profile_path().write_text(_text() + "# a note of my own\n", encoding="utf-8")
     before = _text()
-    with pytest.raises(profile_setup.FormError, match="changed since this window opened"):
+    with pytest.raises(profile_setup.FormError, match="changed meanwhile"):
         profile_setup.save_form(form)
     assert _text() == before
     form = profile_setup.form_of(config.Profile.load())
@@ -744,3 +837,72 @@ def test_set_up_your_profile_never_opens_over_a_window_opened_meanwhile(srv, tem
             await desk.stop()
 
     run(go())
+
+
+def test_a_resume_picked_never_hides_a_change_made_since_the_window_opened(srv, job_apply_home):
+    """The file is saved, but the window goes on from the version it had: its next save is refused as any stale one."""
+    _write({"personal": {"first_name": "Sam", "last_name": "Rivera"}})
+
+    async def drive(c, h):
+        form = (await c.get("/api/profile/form", headers=h)).json()["form"]
+        changed = _profile()
+        changed["personal"]["email"] = "newer@example.com"
+        changed["work_history"] = [{"title": "Technician", "company": "Example Fab", "start_date": "2021-03",
+                                    "end_date": "present", "description": "Written meanwhile"}]
+        _write(changed)
+        picked = await c.post("/api/profile/resume", headers=h, json={
+            "name": "cv.docx", "data": base64.b64encode(_real_resume()).decode(), "form": form})
+        got = picked.json()
+        after = {**got["read"]["form"], "version": got["version"]}
+        return form, got, await c.post("/api/profile/save", headers=h, json={"form": after})
+
+    form, got, saved = _with_desk(srv, drive)
+    assert got["version"] == form["version"] and _profile()["documents"]["resume"], got["version"]
+    assert saved.status_code == 400 and "changed meanwhile" in saved.json()["error"], saved.text
+    assert _profile()["work_history"][0]["description"] == "Written meanwhile"
+    assert _profile()["personal"]["email"] == "newer@example.com"
+
+
+def test_a_resume_picked_on_a_window_that_is_up_to_date_goes_on_from_the_new_version(srv, job_apply_home):
+    _write({"personal": {"first_name": "Sam", "last_name": "Rivera"}})
+
+    async def drive(c, h):
+        form = (await c.get("/api/profile/form", headers=h)).json()["form"]
+        got = (await c.post("/api/profile/resume", headers=h, json={
+            "name": "cv.docx", "data": base64.b64encode(_real_resume()).decode(), "form": form})).json()
+        after = {**got["read"]["form"], "version": got["version"]}
+        after["schools"][0].update(finished=False, level="college")
+        return await c.post("/api/profile/save", headers=h, json={"form": after})
+
+    saved = _with_desk(srv, drive)
+    assert saved.status_code == 200, saved.text
+
+
+_RESUMES = {"line1": "12 E Main St", "city": "Yuma", "state": "AZ", "postal_code": "85364"}
+
+
+@pytest.mark.parametrize("had, filled", [
+    ({"city": "Phoenix", "state": "AZ"}, False), ({"postal_code": "85004"}, False), ({"line1": "9 W Oak Ave"}, False),
+    ({}, True), ({"city": "yuma", "state": "Arizona"}, True), ({"postal_code": "85364-1234"}, True)])
+def test_a_resumes_address_is_never_mixed_with_another(had, filled):
+    draft = profile_setup.clean_draft({**_RESUMES, "first_name": "Sam"})
+    out = profile_setup.fill_empty({"personal": had, "jobs": [], "schools": []}, draft)
+    got = {k: v for k, v in out["form"]["personal"].items() if k in _RESUMES}
+    assert got == ({**_RESUMES, **had} if filled else had) and out["form"]["personal"]["first_name"] == "Sam", got
+
+
+@pytest.mark.parametrize("had", ["American", "the United States", "U.S. Citizen", "United States", "USA"])
+def test_a_us_citizenship_in_any_words_goes_when_another_choice_is_picked(job_apply_home, had):
+    _write({"work_authorization": {"citizenship": had, "us_citizen": True}})
+    form = profile_setup.form_of(config.Profile.load())
+    form["work_authorization"].update(citizenship="", us_citizen=False)
+    profile_setup.save_form(form)
+    assert not _profile()["work_authorization"].get("citizenship"), _profile()
+
+
+def test_another_countrys_citizenship_stays_with_any_other_choice(job_apply_home):
+    _write({"work_authorization": {"citizenship": "Mexico"}})
+    form = profile_setup.form_of(config.Profile.load())
+    form["work_authorization"].update(citizenship="", us_citizen=False)
+    profile_setup.save_form(form)
+    assert _profile()["work_authorization"]["citizenship"] == "Mexico"

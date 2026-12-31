@@ -3,13 +3,13 @@ stage asks in the chat (skills/setup/SKILL.md, Stage 1): the resume, contact det
 jobs and schools (each school's "Did you finish this degree?" asked, never assumed), and the three consents. What and
 where to search is the desk's What and where window, opened after it.
 
-The resume is saved as ~/.job-apply/resume.pdf (or .docx) and documents.resume set to it. With an Anthropic API key
-(the one letters use: letters.api_key), Claude reads it through the same request letters make (letters._ask_api) and
-writes down only what it states, as JSON (structured outputs): a draft that fills only the form's empty boxes, which
-the page names for the person to check. Nothing of it is written until the person saves the form, and then only what
-the form changed, with config.set_yaml_value (every other line and comment of profile.yaml kept). The resume's words,
-the form's values and the key never go into a log or a problem report: they pass between the page and this module
-alone."""
+The resume is saved as ~/.job-apply/resume.pdf (or .docx) and documents.resume set to it, and read on this computer
+(resume_local). With an Anthropic API key (the one letters use: letters.api_key), Claude can read it too, through the
+same request letters make (letters._ask_api), and writes down only what it states, as JSON (structured outputs).
+Either reading is a draft that fills only the form's empty boxes, which the page marks for the person to check.
+Nothing of it is written until the person saves the form, and then only what the form changed, with
+config.set_yaml_value (every other line and comment of profile.yaml kept). The resume's words, the form's values and
+the key never go into a log or a problem report: they pass between the page and these modules alone."""
 
 from __future__ import annotations
 
@@ -28,10 +28,11 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from . import config, letters
+from . import config, letters, pay
 from .autofill import _END_KEYS, _NOT_THAT_DEGREE, _PARTIAL_STUDY, _START_KEYS, degree_key, entry_dates, is_present, \
     norm, parse_month_year
 from .autofill import _UNFINISHED as _NOT_FINISHED
+from .autofill import _US_CITIZENSHIP, US_STATES
 
 RESUME_MOST = 10 * 1024 * 1024  # bytes: the most a resume picked on the page may be
 RESUME_KINDS = (".pdf", ".docx")
@@ -52,6 +53,8 @@ PERSONAL: dict[str, tuple[tuple[str, ...], str, int, bool]] = {
     "postal_code": (("personal", "address", "postal_code"), "your ZIP code", 12, False),
     "country": (("personal", "address", "country"), "your country", 60, True),
 }
+# The answers of one person's right to work, which belong together (with their citizenship)
+RIGHT_TO_WORK = ("authorized_to_work", "requires_sponsorship", "us_citizen", "us_person")
 # The work authorization questions, Yes or No, each with no answer until the person gives one
 AUTHORIZATION = {
     "authorized_to_work": "Are you legally authorized to work in the US?",
@@ -62,6 +65,19 @@ AUTHORIZATION = {
     "over_21": "Are you 21 or older?",
 }
 CONSENTS = ("accept_cookies", "manage_accounts", "accept_notices")
+# Voluntary self-identification (the template's eeo section), as text: nothing is chosen until the person picks it
+EEO = {"gender": "your gender", "hispanic_latino": "your Hispanic or Latino answer", "race": "your race",
+       "veteran": "your veteran status", "disability": "your disability answer",
+       "sexual_orientation": "your sexual orientation"}
+# The other boxes the desk already has rules for: each its place in profile.yaml and how the page says it
+MORE_YES_NO = {"drivers_license": (("personal", "drivers_license"), "a driver's license"),
+               "transportation": (("preferences", "transportation"), "reliable transportation")}
+MORE_TEXT = {"linkedin_url": (("personal", "linkedin_url"), "your LinkedIn address"),
+             "desired_hourly": (("preferences", "desired_hourly"), "the hourly pay you would take"),
+             "desired_salary": (("preferences", "desired_salary"), "the yearly pay you would take")}
+_LINKEDIN = re.compile(r"^(https?://)?([a-z]{2,3}\.)?(www\.)?linkedin\.com/\S+$", re.I)
+# US citizenship as a person writes it (norm()'s text): "United States", "American", "U.S. Citizen", "the USA"
+_US = re.compile(rf"(?:{_US_CITIZENSHIP.pattern})(?: citizen(?:ship)?)?|citizen of (?:{_US_CITIZENSHIP.pattern})")
 # A finished school's level, as education.degrees_earned writes it (the template's), and education.highest_degree's
 # words for each (as setup writes them: autofill's _DEGREE_NAMES reads them). "other": a certificate, a JD, an MD or a
 # PharmD, never counted as a degree (setup's Stage 1 leaves them out of degrees_earned)
@@ -130,11 +146,30 @@ def read_rules() -> str:
 # ------------------------------------------------------------------ the form, as the profile has it
 class FormError(ValueError):
     """A value the form can't save, with the window's step it's on (2: details, 3: jobs and schools, 4: consents; None:
-    the whole form), for the page to go back to."""
+    the whole form), for the page to go back to, and the box it's about ("email", "jobs.0.start"; "" for none)."""
 
-    def __init__(self, said: str, step: int | None = None):
+    def __init__(self, said: str, step: int | None = None, box: str = ""):
         super().__init__(said)
         self.step = step
+        self.box = box
+
+
+class _BoxError(ValueError):
+    """A value one box holds that can't be saved."""
+
+    def __init__(self, said: str, box: str):
+        super().__init__(said)
+        self.box = box
+
+
+def _at(box: str, work: Callable[[], Any]) -> Any:
+    """`work`, a check of one box's value: its refusal says which box."""
+    try:
+        return work()
+    except _BoxError:
+        raise
+    except ValueError as e:
+        raise _BoxError(str(e), box) from None
 
 
 def profile_version() -> str:
@@ -234,7 +269,7 @@ def form_of(prof: config.Profile) -> dict[str, Any]:
     carries `from`, its place in the profile's list, so its other keys stay with it when it's saved; and the form
     carries the profile's version, so a save over a profile changed since is refused."""
     personal = {k: _shown(_raw(prof, keys)) for k, (keys, _, _, _) in PERSONAL.items()}
-    authorization = {k: v if isinstance(v := _raw(prof, ("work_authorization", k)), bool) else None
+    authorization: dict[str, Any] = {k: v if isinstance(v := _raw(prof, ("work_authorization", k)), bool) else None
                      for k in AUTHORIZATION}
     if authorization["authorized_to_work"] is None:
         authorization["over_18"] = authorization["over_21"] = None
@@ -248,10 +283,16 @@ def form_of(prof: config.Profile) -> dict[str, Any]:
     earned = [_earned_key(d) for d in listed_dicts(_raw(prof, ("education", "degrees_earned")))]
     schools = [_school_row(e, i, earned) for i, e in enumerate(_entries(prof, "education_history"))
                if isinstance(e, dict)]
+    authorization["citizenship"] = _shown(_raw(prof, ("work_authorization", "citizenship"))) or None
+    eeo = {k: _shown(_raw(prof, ("eeo", k))) for k in EEO}
+    more: dict[str, Any] = {k: v if isinstance(v := _raw(prof, keys), bool) else None
+                            for k, (keys, _) in MORE_YES_NO.items()}
+    more.update({k: _shown(_raw(prof, keys)) for k, (keys, _) in MORE_TEXT.items()})
     settings = prof.settings
     named = _raw(prof, ("documents", "resume"))
     resume = config.expand(named.strip()) if isinstance(named, str) and named.strip() else None
-    return {"personal": personal, "work_authorization": authorization, "jobs": jobs, "schools": schools,
+    return {"personal": personal, "work_authorization": authorization, "eeo": eeo, "more": more,
+            "jobs": jobs, "schools": schools,
             "settings": {k: bool(getattr(settings, k)) for k in CONSENTS},
             "resume": {"path": str(resume) if resume else "", "found": bool(resume and resume.is_file())},
             "version": profile_version()}
@@ -306,43 +347,50 @@ def _from(row: dict[str, Any], entries: list[Any]) -> int | None:
 
 
 def _job(row: dict[str, Any], n: int, entries: list[Any]) -> dict[str, Any]:
-    title = _text(row.get("title"), 120, f"job {n}'s title")
-    company = _text(row.get("company"), 120, f"job {n}'s company")
+    box = f"jobs.{n - 1}."
+    title = _at(box + "title", lambda: _text(row.get("title"), 120, f"job {n}'s title"))
+    company = _at(box + "company", lambda: _text(row.get("company"), 120, f"job {n}'s company"))
     if not title or not company:
-        raise ValueError(f"Job {n}: fill in its title and its company, or remove it")
+        raise _BoxError(f"Job {n}: fill in its title and its company, or remove it",
+                        box + ("company" if title else "title"))
     named = f"{title} at {company}"
-    return {"title": title, "company": company, "location": _text(row.get("location"), 120, f"{named}'s place"),
-            "start": _date(row.get("start"), f"{named}'s start"), "end": _date(row.get("end"), f"{named}'s end"),
+    return {"title": title, "company": company,
+            "location": _at(box + "location", lambda: _text(row.get("location"), 120, f"{named}'s place")),
+            "start": _at(box + "start", lambda: _date(row.get("start"), f"{named}'s start")),
+            "end": _at(box + "end", lambda: _date(row.get("end"), f"{named}'s end")),
             "from": _from(row, entries)}
 
 
 def _school(row: dict[str, Any], n: int, entries: list[Any]) -> dict[str, Any]:
-    school = _text(row.get("school"), 150, f"school {n}'s name")
+    box = f"schools.{n - 1}."
+    school = _at(box + "school", lambda: _text(row.get("school"), 150, f"school {n}'s name"))
     if not school:
-        raise ValueError(f"School {n}: fill in its name, or remove it")
+        raise _BoxError(f"School {n}: fill in its name, or remove it", box + "school")
     finished = row.get("finished")
     if not isinstance(finished, bool):
-        raise ValueError(f"{school}: say whether you finished it (Yes or No)")
+        raise _BoxError(f"{school}: say whether you finished it (Yes or No)", box + "finished")
     level = row.get("level") or ""
     if level not in (*LEVELS, COLLEGE, OTHER, ""):
-        raise ValueError(f"{school}: pick what you studied for there from the list")
-    degree = _text(row.get("degree"), 120, f"{school}'s degree")
-    end = _date(row.get("end"), f"{school}'s end")
+        raise _BoxError(f"{school}: pick what you studied for there from the list", box + "level")
+    degree = _at(box + "degree", lambda: _text(row.get("degree"), 120, f"{school}'s degree"))
+    end = _at(box + "end", lambda: _date(row.get("end"), f"{school}'s end"))
     if finished:
         if level not in (*LEVELS, OTHER):
-            raise ValueError(f"{school}: pick the degree or diploma you finished there")
+            raise _BoxError(f"{school}: pick the degree or diploma you finished there", box + "level")
         if level == OTHER and not degree:
-            raise ValueError(f"{school}: name the certificate or degree you finished there")
+            raise _BoxError(f"{school}: name the certificate or degree you finished there", box + "degree")
         if end and _not_ended(end):
-            raise ValueError(f"{school}: it ends {end}, so it isn't finished yet. Answer No, or correct its end")
+            raise _BoxError(f"{school}: it ends {end}, so it isn't finished yet. Answer No, or correct its end",
+                            box + "end")
     else:
         if not level:
-            raise ValueError(f"{school}: pick what it was (high school, college or university, or a trade or other "
-                             "program)")
+            raise _BoxError(f"{school}: pick what it was (high school, college or university, or a trade or other "
+                            "program)", box + "level")
         level = _kind(level)  # (what it was of: a degree not finished is never one)
-    return {"school": school, "degree": degree, "field": _text(row.get("field"), 120, f"{school}'s field of study"),
-            "start": _date(row.get("start"), f"{school}'s start"), "end": end, "finished": finished, "level": level,
-            "from": _from(row, entries)}
+    return {"school": school, "degree": degree,
+            "field": _at(box + "field", lambda: _text(row.get("field"), 120, f"{school}'s field of study")),
+            "start": _at(box + "start", lambda: _date(row.get("start"), f"{school}'s start")), "end": end,
+            "finished": finished, "level": level, "from": _from(row, entries)}
 
 
 def _kept(entries: list[Any], at: int | None, form_keys: set[str]) -> dict[str, Any]:
@@ -427,20 +475,23 @@ def _personal_writes(form: dict[str, Any], prof: config.Profile, before: dict[st
     for k, (keys, what, most, needed) in PERSONAL.items():
         if k not in personal:
             continue
-        said = _text(personal[k], most, what)
+        try:
+            said = _text(personal[k], most, what)
+        except ValueError as e:
+            raise _BoxError(str(e), k) from None
         if said == before["personal"][k]:
             continue
         if not said:
             if needed:
-                raise ValueError(f"Fill in {what}: the desk needs it")
+                raise _BoxError(f"Fill in {what}: the desk needs it", k)
             writes.append((keys, None))
             continue
         if k == "email" and not _EMAIL.match(said):
-            raise ValueError("Your email should look like name@example.com")
+            raise _BoxError("Your email should look like name@example.com", k)
         if k == "phone" and (not _PHONE.match(said) or not 7 <= len(re.sub(r"\D", "", said)) <= 18):
-            raise ValueError("Your phone number should be its digits, such as 480-555-0123")
+            raise _BoxError("Your phone number should be its digits, such as 480-555-0123", k)
         if k == "postal_code" and not _POSTAL.match(said):
-            raise ValueError("Your ZIP code should be its digits, such as 85225")
+            raise _BoxError("Your ZIP code should be its digits, such as 85225", k)
         writes.append((keys, said))
     for k, asked in AUTHORIZATION.items():
         answer = _section(form, "work_authorization").get(k)
@@ -452,6 +503,20 @@ def _personal_writes(form: dict[str, Any], prof: config.Profile, before: dict[st
         if not (isinstance(had, bool) and had == answer):
             writes.append((("work_authorization", k), answer))
     given = _section(form, "work_authorization")
+    # ("I'm not allowed to work in the US", picked in the window's one question: a yes to being a citizen or a US
+    # person, or a no to sponsorship, saved before that can't be true beside it, and goes back to unanswered)
+    if given.get("not_allowed") is True and given.get("authorized_to_work") is False:
+        for k, contrary in (("us_citizen", True), ("us_person", True), ("requires_sponsorship", False)):
+            if _raw(prof, ("work_authorization", k)) is contrary:
+                writes.append((("work_authorization", k), None))
+    # (the person's own right to work kept over another written meanwhile: theirs whole, with none of the other's
+    # answers left beside it where they gave none)
+    if form.get("right_whole") is True:
+        cleared = {keys for keys, value in writes if value is None}
+        for k in RIGHT_TO_WORK:
+            keys = ("work_authorization", k)
+            if given.get(k) is None and _raw(prof, keys) is not None and keys not in cleared:
+                writes.append((keys, None))
     # (a save that first gives the work authorization, or the first name, of a profile still the template's: an age
     # the person didn't give is never kept, the template's `over_18: true` included. A profile that has them already
     # is never touched here)
@@ -462,6 +527,71 @@ def _personal_writes(form: dict[str, Any], prof: config.Profile, before: dict[st
         for k in ("over_18", "over_21"):
             if given.get(k) is None and _raw(prof, ("work_authorization", k)) is not None:
                 writes.append((("work_authorization", k), None))
+    return writes
+
+
+def _citizenship_writes(form: dict[str, Any], prof: config.Profile) -> Writes:
+    """work_authorization.citizenship: the window writes "United States" where the person picks that they are a US
+    citizen (over another country's too: it is their newer word), and clears a US one where they pick another choice.
+    Another country's stays with any other choice."""
+    said = _section(form, "work_authorization").get("citizenship")
+    had = _shown(_raw(prof, ("work_authorization", "citizenship")))
+    if form.get("right_whole") is True:  # (the person's own kept whole over another written meanwhile)
+        said = _text(said or "", 80, "your citizenship")
+        return [(("work_authorization", "citizenship"), said or None)] if said != had else []
+    if said is None:
+        return []
+    if said == had:
+        return []
+    if said == "United States" and not _US.fullmatch(norm(had)):
+        return [(("work_authorization", "citizenship"), "United States")]
+    if said == "" and _US.fullmatch(norm(had)):
+        return [(("work_authorization", "citizenship"), None)]
+    return []
+
+
+def _eeo_writes(form: dict[str, Any], prof: config.Profile, before: dict[str, Any]) -> Writes:
+    writes: Writes = []
+    given = _section(form, "eeo")
+    for k, what in EEO.items():
+        if k not in given:
+            continue
+        try:
+            said = _text(given[k], 120, what)
+        except ValueError as e:
+            raise _BoxError(str(e), f"eeo.{k}") from None
+        if said != before["eeo"][k]:
+            writes.append((("eeo", k), said or None))
+    return writes
+
+
+def _more_writes(form: dict[str, Any], prof: config.Profile, before: dict[str, Any]) -> Writes:
+    writes: Writes = []
+    given = _section(form, "more")
+    for k, (keys, what) in MORE_YES_NO.items():
+        answer = given.get(k)
+        if answer is None:
+            continue
+        if not isinstance(answer, bool):
+            raise _BoxError(f"Answer Yes or No about {what}", k)
+        if before["more"][k] is not answer:
+            writes.append((keys, answer))
+    for k, (keys, what) in MORE_TEXT.items():
+        if k not in given:
+            continue
+        try:
+            said = _text(given[k], 200, what)
+        except ValueError as e:
+            raise _BoxError(str(e), k) from None
+        if said == before["more"][k]:
+            continue
+        if said and k == "linkedin_url" and not _LINKEDIN.match(said):
+            raise _BoxError("Your LinkedIn address should look like linkedin.com/in/yourname", k)
+        if said and k == "desired_hourly" and pay.desired_hourly(said) is None:
+            raise _BoxError("Write the hourly pay as a number, such as 18 or 18.50", k)
+        if said and k == "desired_salary" and pay.desired_yearly(said) is None:
+            raise _BoxError("Write the yearly pay as a number, such as 45,000", k)
+        writes.append((keys, said or None))
     return writes
 
 
@@ -530,7 +660,7 @@ def _in_step(step: int, work: Callable[[], Writes]) -> Writes:
     except FormError:
         raise
     except ValueError as e:
-        raise FormError(str(e), step) from None
+        raise FormError(str(e), step, getattr(e, "box", "")) from None
 
 
 def changes(form: Any, prof: config.Profile) -> Writes:
@@ -541,10 +671,12 @@ def changes(form: Any, prof: config.Profile) -> Writes:
     if not isinstance(form, dict):
         raise FormError("The form should be a set of answers")
     if "version" in form and form["version"] != profile_version():
-        raise FormError("Your profile changed since this window opened (in another window, or by hand). Close this "
-                        "window and open it again.")
+        raise FormError("Your profile changed meanwhile, in another window or by hand. Nothing you typed is lost. "
+                        "Press the button again to save.")
     before = form_of(prof)
     writes = _in_step(2, lambda: _personal_writes(form, prof, before))
+    writes += _in_step(2, lambda: _citizenship_writes(form, prof) + _eeo_writes(form, prof, before)
+                       + _more_writes(form, prof, before))
     if "jobs" in form:
         writes += _in_step(3, lambda: _job_writes(form, prof, before))
     if "schools" in form:
@@ -597,6 +729,17 @@ def save_resume(name: Any, data: Any) -> Path:
     resume.docx, with documents.resume set to it. A file that isn't a PDF or a Word document inside, or is bigger than
     RESUME_MOST, is a ValueError, and nothing is saved."""
     return _save_document("resume", "resume", name, data)
+
+
+def save_resume_for(form: Any, name: Any, data: Any) -> tuple[Path, str]:
+    """save_resume, for the window whose form (as the page has it) goes on after it: where the file is, and the version
+    the form goes on from. The profile's new one; but where the profile was changed since the form was made (by hand,
+    or by Claude), the form's own, so that its next save is refused and can't write over that change."""
+    had = form.get("version") if isinstance(form, dict) else None
+    with config.PROFILE_LOCK:  # (looked at and written as one)
+        stale = had is not None and had != profile_version()
+        saved = save_resume(name, data)
+        return saved, str(had) if stale else profile_version()
 
 
 def save_cover_letter(name: Any, data: Any) -> Path:
@@ -804,35 +947,72 @@ def clean_draft(said: Any) -> dict[str, Any]:
         return shown if _DATE.match(shown.lower()) else ""
 
     personal = {k: text(said.get(k), PERSONAL[k][2]) for k in
-                ("first_name", "last_name", "email", "phone", "city", "state", "postal_code")}
-    jobs = [{"title": text(j.get("title"), 120), "company": text(j.get("company"), 120), "location": "",
+                ("first_name", "last_name", "email", "phone", "line1", "city", "state", "postal_code")}
+    jobs = [{"title": text(j.get("title"), 120), "company": text(j.get("company"), 120),
+             "location": text(j.get("location"), 120),
              "start": date(j.get("start")), "end": date(j.get("end"))}
             for j in listed_dicts(said.get("jobs"))[:JOBS_MOST]]
-    schools = [{"school": text(s.get("school"), 150), "degree": text(s.get("degree"), 120),
-                "field": text(s.get("field"), 120), "start": date(s.get("start")), "end": date(s.get("end")),
-                "finished": None, "level": ""} for s in listed_dicts(said.get("schools"))[:SCHOOLS_MOST]]
-    for s in schools:  # (the level its words name, for the person to check; never whether it was finished)
-        s["level"] = _level_of(str(s["degree"] or ""))
-    return {"personal": personal, "jobs": [j for j in jobs if j["title"] or j["company"]],
+    schools = []
+    for s in listed_dicts(said.get("schools"))[:SCHOOLS_MOST]:
+        end = date(s.get("end"))
+        # (the level its words name, for the person to check; never whether it was finished. From every word said, so a
+        # long line cut to the box's length can't lose its "in progress"; none where its end is still to come)
+        whole = " ".join(str(s.get("degree") or "").split())
+        level = "" if s.get("unfinished") is True or _not_ended(end) else _level_of(whole)
+        schools.append({"school": text(s.get("school"), 150), "degree": text(s.get("degree"), 120),
+                        "field": text(s.get("field"), 120), "start": date(s.get("start")), "end": end,
+                        "finished": None, "level": level})
+    return {"personal": personal, "jobs": [j for j in jobs if j["title"] or j["company"] or j["start"]],
             "schools": [s for s in schools if s["school"]]}
+
+
+_ADDRESS = ("line1", "city", "state", "postal_code")
+
+
+def _same_place(key: str, one: str, other: str) -> bool:
+    """Whether two boxes of an address say the same: a state in its letters or its name, a ZIP code by its five."""
+    if key == "state":
+        names = {code.casefold(): norm(name) for code, name in US_STATES.items()}
+        one, other = (names.get(x.strip().casefold(), norm(x)) for x in (one, other))
+        return one == other
+    return norm(one)[:5] == norm(other)[:5] if key == "postal_code" else norm(one) == norm(other)
+
+
+def _address_fits(personal: dict[str, Any], draft: dict[str, str]) -> bool:
+    """Whether the draft's address may fill what the form's leaves empty: only where every part the form has is the
+    draft's too, so that no street of one town ever stands beside another town."""
+    return all(_same_place(k, said, str(draft.get(k) or "")) for k in _ADDRESS
+               if (said := str(personal.get(k) or "").strip()))
 
 
 def fill_empty(form: Any, draft: dict[str, Any]) -> dict[str, Any]:
     """The form with the draft in its empty boxes only (a box the person or their profile filled stays as it is; the
-    jobs and the schools only when the form has none), and the boxes it filled, in words, for the person to check."""
+    address only where what the form has of one is the same address; the jobs and the schools only when the form has
+    none), and the boxes it filled, in words ("filled") and by name ("boxes"), for the person to check."""
     form = dict(form) if isinstance(form, dict) else {}
     personal = dict(form.get("personal")) if isinstance(form.get("personal"), dict) else {}
-    filled = []
+    filled, boxes = [], []
+    fits = _address_fits(personal, draft["personal"])
     for k, value in draft["personal"].items():
-        if value and not str(personal.get(k) or "").strip():
+        if value and not str(personal.get(k) or "").strip() and (fits or k not in _ADDRESS):
             personal[k] = value
             filled.append(PERSONAL[k][1])
+            boxes.append(k)
     form["personal"] = personal
     for k, words in (("jobs", "your jobs"), ("schools", "your schools")):
         if draft[k] and not (isinstance(form.get(k), list) and form[k]):
             form[k] = draft[k]
             filled.append(words)
-    return {"form": form, "filled": filled}
+            boxes.append(k)
+    return {"form": form, "filled": filled, "boxes": boxes}
+
+
+def read_here(path: Path, form: Any) -> dict[str, Any]:
+    """The resume at `path` read on this computer (resume_local, no key and no network) into the form's empty boxes
+    (fill_empty). A ValueError in the person's words, never the resume's, when it can't be read."""
+    from . import resume_local  # (it takes its draft's shape from here)
+
+    return fill_empty(form, resume_local.read(path))
 
 
 async def read_resume(form: Any) -> dict[str, Any]:

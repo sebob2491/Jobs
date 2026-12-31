@@ -12,6 +12,7 @@ dependencies = [
     "markdown>=3.5",
     "anthropic>=1.17,<2",
     "keyring>=25.0",
+    "pypdf>=6.0,<8",  # (a resume read on this computer: resume_local.py; pure Python)
 ]
 
 [project.optional-dependencies]

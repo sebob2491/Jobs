@@ -92,9 +92,9 @@ def test_a_first_visits_welcome_is_the_one_set_up_button_on_home(srv, job_apply_
 
 def test_a_profile_missing_things_says_finish_it(srv, job_apply_home, monkeypatch):
     state = _desk_state([{"status": "ready"}])
-    state["profile"].update(missing=["phone"])
+    state["profile"].update(missing=["personal.phone"])
     seen = _next(srv, monkeypatch, state)
-    assert seen["said"] == "Your profile is missing 1 thing. Finish it so the desk can fill applications.", seen
+    assert seen["said"] == "Your profile needs your phone number.", seen
     assert seen["buttons"] == [["Finish your profile", "setup"]], seen
 
 
