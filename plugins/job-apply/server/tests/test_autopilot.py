@@ -3178,6 +3178,10 @@ SAVED = "const a=await send();"
     # taken by the site, and nothing shown since: it may have gone in, so the person is asked
     ("autopilot", SAVED, {}, 1, "check_submit"),
     ("autopilot", SAVED, {"error": "Please enter your last name"}, 1, "check_submit"),
+    # the person's own job too (the owner's call, Dec 31; it was pressed three times), a site's own error included
+    ("person", SAVED, {}, 1, "check_submit"),
+    ("person", SAVED + "if(n>1)go()", {}, 1, "check_submit"),
+    ("person", SAVED, {"answers": [500]}, 1, "check_submit"),
     # the site is still at it: not pressed again under it, whoever's job it is
     ("autopilot", "await send();", {"answers": [None]}, 1, "check_submit"),
     ("person", "await send();", {"answers": [None]}, 1, "check_submit"),
@@ -3188,6 +3192,9 @@ SAVED = "const a=await send();"
     ("autopilot", "if(n>1){await send();go()}", {}, 1, "questions"),
     ("autopilot", SAVED + "if(a.ok)go()", {"answers": [422, 200]}, 2, "questions"),
     ("autopilot", SAVED + "if(n>1)go()", {"heading": "Current step 1 of 3"}, 2, "questions"),
+    ("person", "if(n>1){await send();go()}", {}, 1, "questions"),
+    ("person", SAVED + "if(a.ok)go()", {"answers": [422, 200]}, 2, "questions"),
+    ("person", SAVED + "if(n>1)go()", {"heading": "Current step 1 of 3"}, 2, "questions"),
 ])
 def test_a_step_the_site_took_is_not_pressed_again_while_nothing_shows(srv, job_apply_home, monkeypatch, who, moves,
                                                                       more, posted, ends):
@@ -3217,6 +3224,38 @@ def test_a_step_the_site_took_is_not_pressed_again_while_nothing_shows(srv, job_
         assert not after.tasks and after.runs[one].need == "check_submit"
     else:
         assert not r.maybe_sent
+
+
+@needs_browser
+@pytest.mark.parametrize("who", ["autopilot", "person"])
+def test_their_press_that_takes_the_page_on_as_the_desk_would_press_isnt_followed_by_the_desks(
+        srv, job_apply_home, monkeypatch, who):
+    """The person presses Continue at the instant the desk reads that button for its own press, and the site shows the
+    same form again: the desk forgot their press with its own that never came, and pressed that form's Continue (the
+    review of 0.4.93)."""
+    from playwright.async_api import Error as PlaywrightError
+
+    from job_apply.browser import BrowserSession
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+    form = _form("Acme Fab", button="Continue").replace("/posted", "/apply/1")
+    pages, posts, theirs, real = {f"{STEP}/apply/1": form, ("POST", f"{STEP}/apply/1"): form}, [], [], \
+        BrowserSession._clickable
+
+    async def read(self, page, loc, *args, **kwargs):
+        if not theirs and page.url == f"{STEP}/apply/1" and "Continue" in (await loc.inner_text(timeout=1000)):
+            theirs.append(1)
+            async with page.expect_navigation():
+                await page.get_by_role("button", name="Continue").click()
+            raise PlaywrightError("Locator.evaluate: Execution context was destroyed, most likely because of a "
+                                  "navigation")
+        return await real(self, page, loc, *args, **kwargs)
+
+    monkeypatch.setattr(BrowserSession, "_clickable", read)
+    r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, submit=True, by=who))
+    assert theirs and len(posts) == 1 and r.need == "check_submit", (posts, r.reason, r.log)
+    assert "You pressed \u201cContinue\u201d yourself" in r.reason, r.reason
 
 
 @pytest.mark.parametrize("url, frame, method, kind, answer, says", [

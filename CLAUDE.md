@@ -449,9 +449,10 @@ this file says otherwise, it wins.
   up to what may send it, a step's button too, and that is theirs to press, whoever's job it is: `Run.filled_again`,
   `Applier._step_held`; the person's own press of a step's button or a Submit in the desk's window counts the same
   from the moment it's heard, kept in the queue file then: `Applier._their_send`), nor is that button pressed a second
-  time in the same pass where the site took what the first press sent (`Applier._still_at_it`; while the site hasn't
-  answered, for the person's own job too). Such a press counts in the limits as a Submit's does, once for a job
-  whatever is pressed after it, until a further step shows (`Tracker.step_pressed`, `step_over`); one on a page that
+  time in the same pass where the site took what the first press sent, or hasn't answered it (`Applier._still_at_it`;
+  the person's own job too, on a page that doesn't say another step follows: the owner's call, Dec 31).
+  Such a press counts in the limits as a Submit's does, once for a job whatever is pressed after it, until a
+  further step shows (`Tracker.step_pressed`, `step_over`); one on a page that
   says another step follows counts as no send, nor as one with no confirmation. The limits, the switches, the person's
   Pause and whether they turned the job down are asked at the press itself, as they are then
   (`Applier._at_the_press`). Left alone, it doesn't pile up: with two days' worth of its jobs waiting for the person

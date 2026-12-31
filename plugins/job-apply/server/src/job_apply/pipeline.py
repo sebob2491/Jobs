@@ -5774,10 +5774,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
     async def _still_at_it(self, run: Run, data: dict[str, Any]) -> _Then:
         """A step's button about to be pressed on the step it was pressed on already, the page showing nothing since
         (a slow last step was sent two to four times so). Where that press sent the site something, the page is given
-        time to go on: AGAIN once it changes. Still as it was, STOP, the person asked whether it went in: for
-        autopilot's job, and for anyone's while the site hasn't answered. ON where nothing was sent (a press the page
-        lost, or one the site turned down), on a step its page says isn't the last, one that only asks for an email,
-        after the person's own Carry on, and for the person's job once the site has answered: pressed again, as ever."""
+        time to go on: AGAIN once it changes. Still as it was, STOP, the person asked whether it went in, whoever's
+        job it is (the owner's call, Dec 31: the person's own was pressed again once the site had answered). ON where
+        nothing was sent (a press the page lost, or one the site turned down), on a step its page says isn't the last,
+        for the person's job where its page said that another step follows, once the site has answered, on one that only
+        asks for an email, and after the person's own Carry on."""
         place = _step_place(data)
         if (not run.maybe_sent or run.maybe_email or run.maybe_theirs or not run.maybe_from
                 or (place[0], place[2]) != (run.maybe_from[0], run.maybe_from[2])
@@ -5795,7 +5796,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if await self._until(max(run.maybe_at + STEP_SAVE_WAIT - time.monotonic(), 0), WAIT_STEP, gone_on):
             return _Then.AGAIN
         went = sent_since(run.page, run.maybe_at)
-        if went == "waiting" or went and run.by == "autopilot":
+        if went and (went == "waiting" or run.by == "autopilot" or run.may_resend):
             await self._bring_forward(run)
             self._said_maybe_sent(run)
             return _Then.STOP
@@ -7898,7 +7899,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             clicked = await self._click_as_read(
                 run, lap.data if lap.kind == "form" or run.seen_form else {}, lap.action["id"])
         except KeyError:  # the page changed between looking and clicking (a tab opened): look again
+            asked = run.maybe_at
             self._sent_nothing(run, before)
+            hands = self._hears.get(run.job_id)
+            if (hands is not None and (words := self._their_send(run)) and (lap.kind == "form" or run.seen_form)
+                    and any(p.at >= asked for p in hands.buttons if p not in hands.over)):
+                # (their own press took the page on just then: it may have sent it, until a further step shows)
+                self._may_send(run, lap.data, words, yours=True, follows=follows)
+                run.maybe_at = asked
             ps.taken_back[lap.key] += 1
             if ps.taken_back[lap.key] <= TAKEN_BACK_MOST:
                 ps.pressed.pop()
