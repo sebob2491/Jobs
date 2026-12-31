@@ -391,3 +391,50 @@ def test_enter_in_a_cards_one_line_box_reloads_nothing(srv, job_apply_home):
         return posts, moved, await page.input_value("#needs [data-q]")
 
     assert run(_on_chain_page(desk, body)) == ([], [], "two")
+
+
+def test_what_the_person_is_typing_never_presses_a_button_of_the_job_the_pass_moves_to(srv, job_apply_home):
+    """A job the others wait for takes the pass over while an answer is being typed: the card stays open under the
+    cursor, and the rest of the answer, its spaces and Enter, goes in its box."""
+    desk, jobs, seen = _chain_desk(srv, {"Example A": dict(_CARDS["questions"]), "Example B": dict(status="running")})
+
+    async def body(page, submits):
+        await page.click("[data-act=start-all]")
+        await page.wait_for_selector("#needs > .task.now [data-q]")
+        await page.focus("#needs [data-q]")
+        await page.keyboard.type("two y")
+        held = desk.applier.runs[jobs["Example B"]]
+        held.status, held.need, held.blocking = "needs_you", "sign_in", True
+        await page.wait_for_function("(id) => document.querySelector('#needs > .task.now')?.dataset.task === id",
+                                     arg=str(jobs["Example B"]))
+        await page.wait_for_timeout(300)
+        posts = _posts(page)
+        await page.keyboard.type("ears of it")
+        await page.keyboard.press("Enter")
+        await page.wait_for_timeout(400)
+        return posts, await page.input_value("#needs [data-q]"), await page.is_visible("#needs [data-q]")
+
+    assert run(_on_chain_page(desk, body)) == ([], "two years of it", True)
+
+
+def test_a_card_the_person_is_in_stays_open_when_the_pass_moves(srv, job_apply_home):
+    desk, jobs, seen = _chain_desk(srv, {"Example A": dict(_CARDS["stuck"]), "Example B": dict(_CARDS["stuck"]),
+                                         "Example C": dict(_CARDS["questions"])})
+
+    async def body(page, submits):
+        await page.click("[data-act=start-all]")
+        on = int(await page.get_attribute("#needs > .task.now", "data-task"))
+        order = await page.evaluate("() => turns().map((t) => t.job)")
+        theirs = f'#needs .task[data-task="{order[-1]}"]'  # (the last in turn: the pass goes to the one before it)
+        if not await page.is_visible(f"{theirs} [data-body]"):
+            await page.click(f"{theirs} [data-open]")
+        await page.wait_for_selector(f"{theirs} [data-body] button")
+        await page.focus(f"{theirs} [data-body] button")
+        gone = desk.applier.runs[on]
+        gone.status, gone.need = "running", ""
+        await page.wait_for_function("(id) => { const n = document.querySelector('#needs > .task.now');"
+                                     " return n && n.dataset.task !== id; }", arg=str(on))
+        await page.wait_for_timeout(300)
+        return await page.evaluate("(sel) => !!document.activeElement.closest(sel)", theirs)
+
+    assert run(_on_chain_page(desk, body))

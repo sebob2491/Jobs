@@ -5162,15 +5162,27 @@ function passStep(needs, going = []) {
   passWas = passOn.at;
   passOn.at = now.job;
   if (startRun) startRun.ids.add(now.job);
-  for (const r of needs) cardOpen.set(String(r.job_id), r.job_id === now.job);  // (its card open, the others closed)
+  // (its card open, the others closed, but the one the person is in: what they are typing, or its button, stays)
+  const theirs = document.activeElement?.closest?.("#needs .task")?.dataset.task;
+  for (const r of needs) {
+    const id = String(r.job_id);
+    if (id !== theirs || r.job_id === passWas && !typingIn($("needs"))) cardOpen.set(id, r.job_id === now.job);
+  }
+  cardOpen.set(String(now.job), true);
   return now.r;
+}
+// Whether the person's cursor is in a box to type or choose in, in `el`
+function typingIn(el) {
+  const f = document.activeElement;
+  return !!f && el.contains(f) && f.matches("input, textarea, select, [contenteditable]");
 }
 // The keyboard goes by itself to a card's Show in browser or to the button that only opens it (Answer, Decide, Read
 // it), else to its chevron: any other button does something, and a second Enter would do it. From the body, the strip,
 // Next, the pass's header, the card itself or the card the pass was on (`was`): never from a box or button the person
-// is on elsewhere, nor out of a window that is open
+// is on elsewhere, nor from a box of the card the pass was on (the rest of an answer would press the next card's
+// button), nor out of a window that is open
 function passMayTake(card, was) {
-  if (document.querySelector("dialog[open]")) return false;
+  if (document.querySelector("dialog[open]") || was && was !== card && typingIn(was)) return false;
   const f = document.activeElement;
   return !f || f === document.body || [card, was, $("waits"), $("next"), $("needs-pass")].some((el) => el && el.contains(f));
 }
