@@ -1394,7 +1394,7 @@ body.stopped > :not(#stopped) { display: none; }
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-accounts-name">Make my accounts</p>
-                  <p class="s" id="set-accounts-said">The desk makes your account at each employer with that job system's password, and agrees in your name to the site's terms, and to being considered for other open positions where the site requires it. Never job alerts or a newsletter. When a site refuses your password, it resets it through the site's own Forgot password email. Security questions and picture codes are left to you.</p></div>
+                  <p class="s" id="set-accounts-said">The desk makes your account at each employer with that job system's password, and agrees in your name to the site's terms, and to being considered for other open positions where the site requires it, and nothing else. Never job alerts or a newsletter. When a site refuses your password, it resets it through the site's own Forgot password email. Security questions and picture codes are left to you.</p></div>
                 <input type="checkbox" class="switch" id="set-accounts" data-setting="manage_accounts" data-state="manage_accounts_setting" aria-labelledby="set-accounts-name" aria-describedby="set-accounts-said">
               </div>
               <div class="setrow">
@@ -2792,8 +2792,9 @@ function askPreflight(lines) {
 let applying = false;  // an Apply under way (its pre-flight asked, or its window open): another press waits for it
 async function applyTicked(urls, auto) {
   // (a first setup whose consents the person hasn't passed: those first, and Apply is theirs to press after)
-  const p = state.profile || {};
-  if (p.first_run || (p.setup_left || []).includes(7)) { await openSetup(false, "consents"); return; }
+  const due = () => (state.profile || {}).first_run || ((state.profile || {}).setup_left || []).includes(7);
+  if (due()) await refresh();  // (finished on another open desk since, perhaps)
+  if (due()) { await openSetup(false, "consents"); return; }
   const pre = await api("/api/preflight", {urls});
   // (the common questions line is said once a visit: after the person goes ahead with it shown, it's left out)
   const lines = (pre.lines || []).filter((l) => !(questionsSeen && /common question/i.test(l)));
@@ -6196,7 +6197,7 @@ const SETUP_CONSENTS = [
    "The desk declines cookie banners. One that can't be declined waits for you, unless you tick this."],
   ["manage_accounts", "Make my accounts on job sites",
    "With a password saved in Settings, the desk makes your accounts and agrees in your name to each site's terms, and to "
-   + "being considered for other open positions where the site requires it. Never job alerts or a newsletter. If a site "
+   + "being considered for other open positions where the site requires it, and nothing else. Never job alerts or a newsletter. If a site "
    + "refuses your saved password, the desk resets it through the site's Forgot password email. Security questions and picture codes are "
    + "left to you. Off: you finish Create Account."],
   ["accept_notices", "Agree to required notices and statements for me",
@@ -6288,14 +6289,14 @@ async function openSetup(byItself = false, how = "walk", kept = false) {
   const town = setupTownOf(out.form);
   setupWork = {path, kinds: [...saved.kinds], titles: [...saved.titles], milesSaved: miles,
                miles: first && !where && path ? setupDefaultMiles(path) : miles,
-               lists: [...saved.lists], first, orig: saved, town, town0: town,
+               lists: [...saved.lists], first, orig: saved, town, town0: town, townWas: town,
                bracket: "", bracketSaved: "", listsTouched: where,
                pathPicked: false, pathSaved: p.setup_path || "", read: null,
                ageAsked: mode !== "fix" && out.form.work_authorization.over_18 === null,
                basic: {}, basicWas: {}, sw: {}, swWas: {},
                // what the resume filled and the person hasn't changed since (marked "from resume"), the town it gives,
                // whether it was read in this window, and the reading under way
-               marks: new Set(), resumeTown: "", resumeRead: false, reading: false, resumeSaid: "",
+               marks: new Set(), resumeTown: "", resumeRead: false, reading: false, resumeSaid: "", resumeNext: "",
                // the screens typed on and not saved, the form as the profile has it, the places saved, and the towns
                // whose place follows the town; whether it saved anything, has to search again, has started a search
                mode, typed: new Set(), base: setupCopy(out.form), places: [...(area.places || [])], wasTowns: town ? [town] : [],
@@ -6447,7 +6448,7 @@ function renderSetup() {
 function renderSetupFirst() {
   const r = setupForm.resume || {}, picked = !!$("setup-file-first").files.length;  // (the box itself names one picked)
   $("setup-first-now").innerHTML = setupWork.reading ? `<span class="spin"></span> Reading your resume…`
-    : esc([r.found && !picked ? `Your resume: ${setupResumeName()}.` : "", setupWork.resumeSaid].filter(Boolean).join(" "));
+    : esc([r.found && !picked ? `Your resume: ${setupResumeName()}.` : "", setupWork.resumeSaid || setupWork.resumeNext].filter(Boolean).join(" "));
   $("setup-read-first").innerHTML = setupReadAgain() + setupClaudeRead();
 }
 const setupResumeName = () => String((setupForm.resume || {}).path || "").split(/[\\/]/).pop();
@@ -6886,7 +6887,7 @@ async function setupReading(ask, takes) {
   const w = setupWork;
   let said = "";
   w.reading = true;
-  w.resumeSaid = "";
+  w.resumeSaid = w.resumeNext = "";
   setupSay("");
   setupRedraw();
   try {
@@ -6896,8 +6897,10 @@ async function setupReading(ask, takes) {
     else {
       if (setupTown()) await setupRead();
       if (!setupForm || setupWork !== w) return;
-      w.resumeSaid = setupTake(out, takes).length ? (setupStep === 1 ? "You'll check what it filled in on the next screens." : "")
-        : "The desk found nothing more to fill in.";
+      const took = setupTake(out, takes).length;
+      w.resumeSaid = took ? "" : "The desk found nothing more to fill in.";
+      // (said on the first screen alone)
+      w.resumeNext = took ? "You'll check what it filled in on the next screens." : "";
     }
     w.resumeRead = true;
   } catch (err) { said = err.status ? err.message : "The desk didn't answer. Try again."; }
@@ -7020,40 +7023,107 @@ function setupTile(t) {
 const setupBare = (rows) => JSON.stringify(rows.map(({from, ...row}) => row));
 // Something changed here and somewhere else too (Claude, or by hand): said once, with both ways offered, before its screen
 // saves over it. `take` puts the other's in (from w.base, the newest read)
-function setupClash(step, box, called, theirs, take) {
+// `steps`: the screens that would save over it
+function setupClash(steps, box, called, theirs, take) {
   const w = setupWork, had = w.clash.find((c) => c.called === called);
   w.clash = [...w.clash.filter((c) => c !== had),
-             {step, box, called, theirs: String(theirs || ""), takes: [...(had ? had.takes : []), take]}];
+             {steps, box, called, theirs: String(theirs || ""), takes: [...(had ? had.takes : []), take]}];
 }
-// The form as the profile now has it, compared three ways, box by box: what the window started from (w.base), what it
+// The answers that make one person's right to work go as one, whichever side is taken: a US citizen's citizenship never
+// stands beside another's "not a citizen"
+const SETUP_RIGHT = ["authorized_to_work", "requires_sponsorship", "us_citizen", "us_person"];
+function setupSyncRight(got) {
+  const w = setupWork, f = setupForm.work_authorization, base = w.base.work_authorization, all = [...SETUP_RIGHT, "citizenship"];
+  const differ = (x, y) => all.some((k) => (x[k] === "" ? null : x[k]) !== (y[k] === "" ? null : y[k]));
+  const mine = differ(f, base), there = differ(got, base);
+  const take = () => {
+    for (const k of all) f[k] = base[k];
+    delete f.not_allowed;
+    w.rightKept = false;
+  };
+  for (const k of all) base[k] = got[k];
+  if (!mine) take();
+  else if (there) {
+    if (SETUP_RIGHT.every((k) => f[k] === got[k])) {  // (the same answers: their citizenship as those have it)
+      f.citizenship = f.us_citizen === true ? f.citizenship || got.citizenship : usName(got.citizenship) ? "" : got.citizenship;
+      return;
+    }
+    w.rightKept = true;  // (saved whole, if it's kept)
+    const now = (SETUP_RIGHTS.find(([v]) => v === setupRightOf(got)) || [])[1];
+    setupClash([4], setupAsksOne() ? "right" : `auth:${SETUP_RIGHT.find((k) => f[k] !== got[k])}`, "your right to work",
+      now ? `\u201c${now}\u201d` : "", take);
+  }
+}
+// Their age: one answer, though it's kept as three
+function setupSyncAge(got) {
+  const w = setupWork, f = setupForm, a = f.work_authorization, base = w.base.work_authorization, now = got.work_authorization;
+  const there = base.over_18 !== now.over_18 || base.over_21 !== now.over_21 || w.base.age_16 !== got.age_16;
+  const mine = !!w.bracket && w.bracket !== w.bracketSaved, theirs = ageOf(now, got.age_16);
+  const take = () => {
+    a.over_18 = base.over_18;
+    a.over_21 = base.over_21;
+    f.age_16 = w.base.age_16;
+    w.bracket = w.bracketSaved = "";
+  };
+  base.over_18 = now.over_18;
+  base.over_21 = now.over_21;
+  w.base.age_16 = got.age_16;
+  if (there && !mine) take();
+  else if (there && theirs !== w.bracket) {
+    setupClash([4], "age", "your age", (SETUP_AGES.find(([v]) => v === theirs) || [])[1] || "empty", take);
+  }
+}
+// Their address: the street, the town and the ZIP code are of one place, so all of it is one side's
+function setupSyncAddress(got) {
+  const w = setupWork, f = setupForm.personal, base = w.base.personal, town = setupTownOf(got), parts = ["line1", "postal_code"];
+  const there = town !== w.town0 || parts.some((k) => got.personal[k] !== base[k]);
+  const mine = [...parts.filter((k) => f[k] !== base[k]), ...(w.town !== w.town0 ? ["town"] : [])];
+  const same = setupSame(w.town, town) && parts.every((k) => setupSame(f[k], got.personal[k]));
+  const take = () => {
+    for (const k of parts) f[k] = base[k];
+    for (const k of [...parts, "town"]) w.marks.delete(k);
+    if (w.town !== w.town0) w.read = null;
+    w.town = w.town0;
+    w.resumeTown = "";
+    w.addressKept = false;
+  };
+  for (const k of parts) base[k] = got.personal[k];
+  w.town0 = town;
+  // (a place that is a town the profile has, or had, follows the town)
+  if (town && !w.wasTowns.some((t) => setupSame(t, town))) w.wasTowns.push(town);
+  // (what only the resume filled in gives way)
+  if (there && (same || mine.every((k) => w.marks.has(k)))) take();
+  else if (there) {
+    w.addressKept = true;
+    setupClash([3, 4], mine.includes("town") || setupStep === 3 ? "town" : mine[0], "your address",
+      [got.personal.line1, town, got.personal.postal_code].filter(Boolean).join(", ") || "empty", take);
+  }
+}
+// The form as the profile now has it, compared three ways, box by box (and by the parts that go as one, above): what the window started from (w.base), what it
 // holds, and what the profile holds now. Changed only there: the profile's. Changed only here: kept. Changed in both:
 // the profile's over what only the resume filled in, and over what the person typed, theirs to choose (setupClash).
 // `saved`: the parts just saved, taken whole; "town": the city and state the town wrote
 function setupSync(got, saved) {
   const f = setupForm, w = setupWork, base = w.base, townSaved = saved.includes("town"), town = setupTownOf(got);
-  // (an address goes as one: a part of it changed there, and none of the resume's stays beside it)
-  const address = ["line1", "postal_code", "town"];
-  if (!townSaved && !saved.includes("personal") && address.some((k) => w.marks.has(k))
-      && (town !== w.town0 || got.personal.line1 !== base.personal.line1 || got.personal.postal_code !== base.personal.postal_code)) {
-    for (const k of address) {
-      if (!w.marks.delete(k)) continue;
-      if (k === "town") w.town = w.town0; else f.personal[k] = base.personal[k];
-    }
-    w.resumeTown = "";
+  if (saved.includes("work_authorization")) {
+    f.work_authorization = {...got.work_authorization};
+    base.work_authorization = {...got.work_authorization};
+    f.age_16 = base.age_16 = got.age_16;
+    w.rightKept = false;
+  } else {
+    setupSyncRight(got.work_authorization);
+    setupSyncAge(got);
   }
-  for (const part of ["personal", "work_authorization", "eeo", "more", "settings"]) {
+  if (!townSaved && !saved.includes("personal")) setupSyncAddress(got);
+  for (const part of ["personal", "eeo", "more", "settings"]) {
     for (const k of Object.keys(got[part])) {
       const now = got[part][k], mine = f[part][k] !== base[part][k], there = now !== base[part][k];
       if (saved.includes(part) || !mine || k === "city" || k === "state"
           || part === "personal" && there && w.marks.delete(k)) f[part][k] = now;
       else if (there && now !== f[part][k] && part !== "settings") {
-        const take = () => {
-          f[part][k] = base[part][k];
-          if (part === "work_authorization") w.bracket = w.bracketSaved = "";
-        };
-        if (part === "work_authorization") setupClash(4, setupAsksOne() ? "right" : `auth:${k}`, "your right to work or age", "", take);
-        else if (part === "eeo") setupClash(4, `eeo.${k}`, "your self-identification", "", take);
-        else setupClash(part === "more" && !["linkedin_url", "desired_salary"].includes(k) ? 5 : 4, k, SETUP_CALLED[k] || k,
+        const take = () => { f[part][k] = base[part][k]; };
+        if (part === "eeo") setupClash([4], `eeo.${k}`, "your self-identification", "", take);
+        else setupClash([part === "more" && !["linkedin_url", "desired_salary"].includes(k) ? 5 : 4], k, SETUP_CALLED[k] || k,
           now === true ? "Yes" : now === false ? "No" : now || "empty", take);
       }
       base[part][k] = now;
@@ -7076,38 +7146,54 @@ function setupSync(got, saved) {
     base[part] = setupCopy(got[part]);
     if (!mine || there && w.rowsRead[part] === setupBare(f[part])) take();
     else if (there && setupBare(got[part]) !== setupBare(f[part])) {
-      setupClash(6, "", SETUP_CALLED[part], got[part].map((x) => part === "schools" ? x.school : [x.title, x.company].filter(Boolean).join(" at "))
+      setupClash([6], "", SETUP_CALLED[part], got[part].map((x) => part === "schools" ? x.school : [x.title, x.company].filter(Boolean).join(" at "))
         .join("; ") || "none", take);
     }
   }
   if (!setupDiffers(f.jobs, base.jobs) && !setupDiffers(f.schools, base.schools)) w.typed.delete(6);
-  f.age_16 = got.age_16;
   f.resume = got.resume;
-  if (townSaved || w.town === w.town0) { w.town = town; w.read = null; }
-  else if (town !== w.town0 && !setupSame(town, w.town)) {
-    setupClash(w.typed.has(3) ? 3 : 4, "town", "your town", town || "empty", () => { w.town = w.town0; w.read = null; });
+  if (townSaved) { w.town = w.town0 = town; w.read = null; w.addressKept = false; }
+  else if (saved.includes("personal")) {
+    if (w.town === w.town0) w.town = town;
+    w.town0 = town;
+    w.addressKept = false;
   }
-  w.town0 = town;
   f.version = got.version;
 }
 // The search (job titles, kinds of work, employer lists, places) the same three ways: it's saved without the profile's
 // version, so it's read again right before its screens save
 const setupAreaOf = (area) => setupCopy({titles: area.titles || [], kinds: area.kinds || [], lists: area.lists || []});
 async function setupAreaSync(w) {
-  const area = (await api("/api/state")).area || {}, now = setupAreaOf(area), was = w.areaWas;
+  const got = await api("/api/state"), area = got.area || {}, now = setupAreaOf(area), was = w.areaWas;
   for (const [k, step, called] of [["titles", 2, "your job titles"], ["kinds", 2, "your kinds of work"], ["lists", 3, "your employer lists"]]) {
-    if (!setupDiffers(now[k], was[k])) continue;
-    const mine = setupDiffers(w[k], w.orig[k]), take = () => { w[k] = [...w.orig[k]]; };
+    const differ = (x, y) => setupDiffers(...[x, y].map((z) => k === "titles" ? z : [...z].sort()));
+    if (!differ(now[k], was[k])) continue;
+    // (lists the desk ticked by itself to fit the work are no choice of the person's)
+    const mine = differ(w[k], w.orig[k]) && (k !== "lists" || w.listsTouched);
+    const take = () => { w[k] = [...w.orig[k]]; if (k === "lists") w.listsTouched = true; };
     w.orig[k] = [...now[k]];
     if (!mine) take();
-    else if (setupDiffers(w[k], now[k])) {
+    else if (differ(w[k], now[k])) {
       const names = k === "titles" ? now[k] : ((k === "lists" ? area.choices : area.kind_choices) || [])
         .filter((c) => now[k].includes(k === "lists" ? c.name : c.id)).map((c) => c.label);
-      setupClash(step, "", called, names.join("; ") || "none", take);
+      setupClash([step], "", called, names.join("; ") || "none", take);
     }
   }
   w.areaWas = now;
   w.places = [...(area.places || [])];
+  setupSwitchSync(got.settings);
+}
+// The switches under the first three consents as they are now, where the person hasn't changed them here
+function setupSwitchSync(settings) {
+  const w = setupWork;
+  for (const [key] of SETUP_SWITCHES) {
+    const now = !!(settings || {})[key], mine = w.sw[key] !== w.swWas[key];
+    w.swWas[key] = now;
+    if (mine) continue;
+    w.sw[key] = now;
+    const box = document.querySelector(`#setup [data-sw-switch="${key}"]`);
+    if (box) box.checked = now;
+  }
 }
 function setupClashSaid(list) {
   return `Changed somewhere else meanwhile: ${inWords(list.map((c) => c.called + (c.theirs ? ` (now ${c.theirs})` : "")))}. `
@@ -7147,7 +7233,8 @@ async function setupBegin(w) {
 function setupPlaces(w, at) {
   if (!at) return null;
   const next = [];
-  for (const p of w.places.length ? w.places : [at]) {
+  // (none at all is the person's own choice, once set up: a town never becomes a place by saving another box beside it)
+  for (const p of w.places.length ? w.places : w.first || setupStep === 3 && w.town !== w.townWas ? [at] : []) {
     const now = !setupSame(p, at) && w.wasTowns.some((t) => setupSame(p, t)) ? at : p;
     if (!next.some((x) => setupSame(x, now))) next.push(now);
   }
@@ -7187,8 +7274,9 @@ const SETUP_SAVES = {
     const read = await setupRead(), at = read.ok ? `${read.city}, ${read.state}` : "";
     if (!setupTownKept()) {  // (a town as it was saved is left as it was: never rewritten, never refused)
       // (and a saved street or ZIP code of the resume's own town, cleared with it)
-      const gone = ["line1", "postal_code"].filter((k) => w.resumeTown && !setupForm.personal[k] && w.base.personal[k]);
-      await setupProfile({personal: Object.fromEntries(gone.map((k) => [k, ""]))}, ["town"], {town: setupTown()});
+      // (and theirs, kept over another address written meanwhile: whole)
+      const go = ["line1", "postal_code"].filter((k) => w.addressKept || w.resumeTown && !setupForm.personal[k] && w.base.personal[k]);
+      await setupProfile({personal: Object.fromEntries(go.map((k) => [k, setupForm.personal[k] || ""]))}, ["town"], {town: setupTown()});
     }
     await setupArea(w, at, setupDiffers([...w.lists].sort(), [...w.orig.lists].sort()) ? {lists: [...w.lists]} : {});
     if (w.miles !== w.milesSaved) {
@@ -7210,7 +7298,7 @@ const SETUP_SAVES = {
     if (w.bracket) extra.age_bracket = w.bracket;
     if (path) extra.path = w.path;
     await setupProfile({personal: f.personal, work_authorization: f.work_authorization, eeo: f.eeo, more: f.more,
-      clear_unasked_age: w.first}, [...parts, ...(town ? ["town"] : [])], extra);
+      clear_unasked_age: w.first, right_whole: !!w.rightKept}, [...parts, ...(town ? ["town"] : [])], extra);
     w.bracketSaved = w.bracket;
     if (path) w.pathSaved = w.path;
     await setupArea(w, at);
@@ -7223,7 +7311,7 @@ const SETUP_SAVES = {
       if (said && said !== w.basicWas[id]) { await setupPost("/api/bank", {id, answer: said}); w.basicWas[id] = said; }
     }
     await setupFresh();
-    if (w.clash.some((c) => c.step === 5)) return;  // (said first)
+    if (w.clash.some((c) => c.steps.includes(5))) return;  // (said first)
     if (setupHasBasic() && setupDiffers(setupForm.more, w.base.more)) await setupProfile({more: setupForm.more}, ["more"]);
   },
   6: async (w) => {
@@ -7246,19 +7334,23 @@ const SETUP_SAVES = {
 // (null: saved, or nothing to save; else what refused it, to say: {text, box})
 async function setupSaveScreen(step) {
   const w = setupWork, save = SETUP_SAVES[step];
-  const changed = () => {  // (what was changed elsewhere too, said once: the next press saves over it)
-    const list = w.clash.filter((c) => c.step === step);
-    w.clash = w.clash.filter((c) => c.step !== step);
+  // (what was changed elsewhere too, said once: the next press saves over it. Where the press is refused anyway, `all`
+  // of it is said together, another screen's too, so that one change asks for one more press and not two)
+  const changed = (all = false) => {
+    const here = w.clash.filter((c) => c.steps.includes(step)), list = all ? w.clash : here;
+    w.clash = w.clash.filter((c) => !list.includes(c));
     w.offer = list;
-    return list.length ? {text: setupClashSaid(list), box: list[0].box, theirs: true} : null;
+    return list.length ? {text: setupClashSaid(list), box: here.length ? here[0].box : "", theirs: true} : null;
   };
   const first = changed();
   if (first) return first;
   try {
-    if (step >= 2 && step <= 4) {
+    if (step >= 2 && step <= 7) {
       await setupAreaSync(w);
-      const there = changed();
-      if (there) return there;
+      if (w.clash.some((c) => c.steps.includes(step))) {
+        await setupFresh();  // (the profile's part of the same change with it)
+        return changed(true);
+      }
     }
     if (step > 1) await setupBegin(w);
     if (save) await save(w);
@@ -7270,7 +7362,7 @@ async function setupSaveScreen(step) {
     const data = err.data || {}, said = {text: setupWords(err), box: data.where ? "town" : data.box || ""};
     // (what did save before the refusal is in the profile: the window goes on from it)
     try { await setupFresh(); } catch { return said; }
-    return changed() || said;
+    return changed(true) || said;
   }
   return null;
 }
@@ -7500,6 +7592,7 @@ function render() {
   renderPasswords();
   announce();
   renderSetupLooking();
+  if (setupForm && !setupBusy) setupSwitchSync(state.settings);
   // (a first run: Set up your profile, once a visit, over no other window; later, Home says what is missing)
   if (!setupOffered && (state.profile || {}).first_run && !state.profile_problem && !document.querySelector("dialog[open]")) {
     setupOffered = true;

@@ -651,3 +651,157 @@ def test_a_word_that_says_something_by_itself_is_no_label():
                  "Mesa High School", "Diploma", "2015", "Example University", "Bachelor of Arts, 2018", "Attended")
     assert jobs(out) == [("Manager", "Example Market", "2019", "2020")]
     assert schools(out)[0][1] == "Diploma" and out["schools"][1]["level"] == "", out["schools"]
+
+
+# ------------------------------------------------------------------ headlines between a name and the details
+HEADLINES = [
+    "Line Cook", "Licensed Practical Nurse", "Journeyman Electrician", "HVAC Technician, EPA 608 Certified",
+    "Bilingual Customer Service Rep", "Medical Assistant (CMA)", "Entry-Level Accountant",
+    "Accounting Student at Mesa Community College", "Barista & Shift Lead", "Certified Forklift Operator",
+    "Class B Driver with Passenger Endorsement", "Administrative Assistant | Office Coordinator",
+    "Dental Hygienist, RDH", "Early Childhood Educator", "Paralegal", "Security Officer - Guard Card",
+    "Welding Certificate, AWS D1.1", "High School Senior", "College Junior, Business Major",
+    "Mechanical Engineering Graduate", "Software Developer", "Data Analyst / SQL / Excel", "Project Manager, PMP",
+    "Semiconductor Equipment Technician", "Clean Room Experience", "Looking for full-time work",
+    "Seeking a position in retail", "Available immediately", "Available nights and weekends", "Willing to relocate",
+    "U.S. Citizen", "Authorized to work in the United States", "Security Clearance: Secret", "Army Veteran",
+    "Honorably Discharged, U.S. Navy", "Caregiver / Home Health Aide", "Truck Driver",
+    "Landscaping and Grounds Maintenance", "Painter", "Auto Mechanic, ASE Certified",
+    "Hair Stylist, Licensed Cosmetologist", "Teacher", "Substitute Teacher K-8", "Sales Associate",
+    "Assistant Store Manager", "Warehouse Supervisor", "Human Resources Generalist", "Graphic Designer",
+    "Food Service Worker", "Dishwasher, Prep Cook", "Pharmacy Technician, CPhT", "Hospitality Professional",
+    "Results-driven operations leader", "10 Years of Experience in Construction", "Curriculum Vitae",
+    "Updated January 2026", "Portfolio: taylorsample.example.com", "He/Him", "CPR and First Aid Certified",
+    "Bachelor of Science in Nursing", "Registered Nurse, BSN", "Recent Graduate", "CDL Class A",
+    "Class A CDL Driver", "Retail Professional / Team Leader", "Warehouse / Retail / Customer Service",
+    "Forklift Certified", "Marketing Manager", "Housekeeping", "Food Handler Card", "Computer Science Student",
+    "Electrical Engineer, EIT", "Open to remote work", "Work Authorization: US Citizen", "December 2026",
+]
+
+
+@pytest.mark.parametrize("own", ["taylor.sample@example.com", "desertfox22@example.com", ""])
+def test_a_headline_between_a_name_and_the_details_leaves_them_theirs(own):
+    def kept(*top):
+        said = _draft(*top, "Experience", "Cashier, Example Market, 2019 - 2020")["personal"]
+        return (said["first_name"], said["last_name"], said["phone"], said["email"], said["city"]) == (
+            "Taylor", "Sample", "602-555-0101", own, "Mesa")
+
+    details = [x for x in ("602-555-0101", own, "Mesa, AZ 85201") if x]
+    assert [h for h in HEADLINES if not kept("Taylor Sample", h, *details)] == []
+    assert [h for h in HEADLINES if not kept("Taylor Sample", h, " | ".join(details))] == []
+    assert [h for h in HEADLINES if not kept(f"Taylor Sample | {h}", *details)] == []
+
+
+@pytest.mark.parametrize("label", [
+    "Phone Number:", "Phone No.:", "Ph:", "Contact Number", "Telephone Number", "Mobile No.", "Tel. No.", "C:",
+    "WhatsApp:", "Voice:", "Message:", "Best Number:"])
+def test_every_ordinary_label_of_a_phone_is_known(label):
+    said = _draft("Taylor Sample", f"{label} 602-555-0101", "Mesa, AZ 85201")["personal"]
+    assert (said["first_name"], said["phone"], said["city"]) == ("Taylor", "602-555-0101", "Mesa"), said
+
+
+@pytest.mark.parametrize("line", [
+    "Zesty about fine pastry", "Fully vaccinated",
+    "Example Alcohol Awareness Card", "Client-focused and calm under pressure"])
+def test_an_email_of_the_persons_name_says_the_contact_lines_beside_it_are_theirs(line):
+    under = [line, "602-555-0101", "Mesa, AZ 85201"]
+    if not line.startswith("Zesty"):  # (a first word the desk doesn't know may be a name)
+        assert _draft("Taylor Sample", *under, "taylor.sample@example.com")["personal"]["phone"] == "602-555-0101"
+    for said in (_draft("Taylor Sample", *under), _draft("Taylor Sample", "taylor.sample@example.com", *under)):
+        assert said["personal"]["phone"] == said["personal"]["city"] == "", said["personal"]
+
+
+@pytest.mark.parametrize("line", [
+    "Jordan", "Jordan Example, Registered Nurse", "Kim Assistant", "Case Manager", "Jordan Cook",
+    "Roommate",
+    "My sister has this phone",
+    "Kim's cell", "Ask for Jordan", "Certified by Jordan Example", "Veteran Kim Jordan", "Card: Jordan Example",
+    "Vectra Micro", "Sonoran Health", "Medical Staffing Services", "Advanced Auto", "Human Resources", "Front Desk",
+    "Office", "Warehouse", "Dental Care", "Senior Care", "Probation Officer", "Job Coach", "Employment Specialist",
+    "Legal Assistant", "Student Services", "Mesa Community College", "Employer", "Fax", "55 Jordan Example"])
+def test_a_line_that_may_be_somebody_elses_still_ends_the_persons_details(line):
+    phone, mail, own = "602-555-0110", "jordan@example.com", "lee.sample@example.com"
+    for top in ([line, phone, mail], [line, phone, own], [own, line, phone], ["Cashier", line, phone],
+                ["Mesa, AZ", f"{line} {phone}"], ["Mesa, AZ", f"{line} | {phone}"], ["Contact", line, phone, mail]):
+        said = _draft("Lee Sample", *top)["personal"]
+        assert said["phone"] == "" and said["email"] != mail, (top, said)
+
+
+def test_friendly_is_no_friend_and_a_friend_is_one():
+    details = ("602-555-0101", "taylor.sample@example.com", "Mesa, AZ 85201")
+    assert _draft("Taylor Sample", "Friendly front-of-house worker", *details)["personal"]["phone"] == "602-555-0101"
+    assert _draft("Taylor Sample", "Drywall Installer", *details[::2])["personal"]["phone"] == "602-555-0101"
+    assert _draft("Taylor Sample", "A friend of mine", *details)["personal"]["phone"] == ""
+
+
+def test_a_contact_under_a_candidates_label_needs_their_name():
+    top = ("Candidate: Lee Sample", "Mesa, AZ", "Contact", "602-555-0110")
+    assert _draft(*top)["personal"]["phone"] == ""
+    assert _draft(*top, "lee.sample@example.com")["personal"]["phone"] == "602-555-0110"
+
+
+# ------------------------------------------------------------------ an application form's own tables
+def test_a_reason_for_leaving_is_no_part_of_a_job(read):
+    rows = [["Employer", "Job Title", "From", "To", "Reason for Leaving"],
+            ["Canyon Hall Events", "Banquet Server", "2020", "2022", "Better pay"],
+            ["Fresh Fields Market", "Cashier", "2018", "2020", "Laid off"]]
+    said = [("Banquet Server", "Canyon Hall Events", "2020", "2022"),
+            ("Cashier", "Fresh Fields Market", "2018", "2020")]
+    assert jobs(read(docx(_p("Lee Sample"), _p("Work History"), _table(*[[[c] for c in r] for r in rows])))) == said
+    assert jobs(read(pdf(["Lee Sample", "Work History", *(" | ".join(r) for r in rows)]), "r.pdf")) == said
+
+
+def test_a_forms_heading_row_over_schools_is_no_school(read):
+    rows = [["School Name", "Years Attended", "Did you graduate?", "Diploma"],
+            ["Mesa High School", "2010 - 2014", "Yes", "High School Diploma"],
+            ["Rio Salado College", "2014 - 2015", "No", "AA"]]
+    out = read(docx(_p("Lee Sample"), _p("Education"), _table(*[[[c] for c in r] for r in rows])))
+    assert [(s["school"], s["level"]) for s in out["schools"]] == [
+        ("Mesa High School", "high_school"), ("Rio Salado College", "")]
+
+
+@pytest.mark.parametrize("line", ["BS Biology, applied", "BS Biology applied, 2015"])
+def test_a_degree_applied_for_has_no_level(line):
+    assert _draft("Lee Sample", "Education", "Example University", line)["schools"][0]["level"] == ""
+    plain = _draft("Lee Sample", "Education", "Example University", "BS Applied Physics")["schools"][0]
+    assert plain["level"] == "bachelor"
+
+
+@pytest.mark.parametrize("label, said", [
+    ("Reason for Leaving", "Did not finish"), ("Description", "Incomplete"), ("Hours", "30"),
+    ("Tasks", "Coursework only"),
+    ("Duties", "left early"), ("Graduated", "No")])
+def test_a_schools_row_that_says_it_wasnt_finished_has_no_level(read, label, said):
+    """What stands under such a column is about a job elsewhere; at a school it may be all that says so."""
+    rows = [["School", "Degree", label], ["Mesa Community College", "AAS Electronics", said]]
+    word = docx(_p("Lee Sample"), _p("Education"), _table(*[[[c] for c in r] for r in rows]))
+    page = pdf(["Lee Sample", "Education", *(" | ".join(r) for r in rows)])
+    for out in (read(word), read(page, "r.pdf"), _draft("Lee Sample", "Education", *("\t".join(r) for r in rows))):
+        assert [(s["school"], s["level"]) for s in out["schools"]] == [("Mesa Community College", "")]
+        assert said in out["schools"][0]["degree"]
+
+
+@pytest.mark.parametrize("line", [
+    "Degree or major completed: No", "Graduated from school, degree: no", "Date degree completed: no",
+    "Attended college, no degree", "Did you graduate from school? Degree? No"])
+def test_a_line_that_ends_in_no_is_no_heading_row(line):
+    school = _draft("Lee Sample", "Education", "Mesa Community College", "AAS Electronics", line)["schools"][0]
+    assert school["level"] == "" and "no" in school["degree"].lower()
+
+
+_LEFT = ["Dropped out of college", "Left college early", "Withdrew from college in 2016", "Still in school",
+         "College on hold", "University work incomplete", "Unable to finish college", "Haven't finished college",
+         "Attended college, no degree"]
+
+
+@pytest.mark.parametrize("line", _LEFT)
+def test_a_line_that_says_college_was_left_counts_against_the_degree_over_it(line):
+    school = _draft("Lee Sample", "Education", "Mesa Community College", "AAS Electronics, 2015", line)["schools"][0]
+    assert school["level"] == ""
+
+
+@pytest.mark.parametrize("line", [x for x in _LEFT if "college" in x.lower()] + ["Some college, no degree"])
+@pytest.mark.parametrize("over, level", [
+    (["Mesa High School", "High School Diploma, 2015"], "high_school"), (["GED, Rio Salado College, 2015"], "ged")])
+def test_a_college_left_takes_nothing_from_a_high_school_finished_before_it(over, level, line):
+    assert _draft("Lee Sample", "Education", *over, line)["schools"][0]["level"] == level

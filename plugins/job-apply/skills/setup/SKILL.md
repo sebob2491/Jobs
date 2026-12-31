@@ -140,7 +140,7 @@ The page's setup does not make or ask for site passwords (at Apply the desk says
      them (`settings.accept_cookies: true`); leave it off unless they say yes.
    - Accounts on job sites (default: on): tell them the desk creates their accounts itself
      (agreeing to each site's terms in their name, and to being considered for other open
-     positions where a site won't make the account without that, never job alerts or a
+     positions where a site won't make the account without that, and nothing else, never job alerts or a
      newsletter; a form's security questions come up on the desk's card for them, never
      remembered; a picture code stays theirs) and, when a site refuses their saved password,
      asks that site for a password reset and sets the saved password as the new one (reading

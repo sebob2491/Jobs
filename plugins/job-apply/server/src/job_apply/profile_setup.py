@@ -53,6 +53,8 @@ PERSONAL: dict[str, tuple[tuple[str, ...], str, int, bool]] = {
     "postal_code": (("personal", "address", "postal_code"), "your ZIP code", 12, False),
     "country": (("personal", "address", "country"), "your country", 60, True),
 }
+# The answers of one person's right to work, which belong together (with their citizenship)
+RIGHT_TO_WORK = ("authorized_to_work", "requires_sponsorship", "us_citizen", "us_person")
 # The work authorization questions, Yes or No, each with no answer until the person gives one
 AUTHORIZATION = {
     "authorized_to_work": "Are you legally authorized to work in the US?",
@@ -507,6 +509,14 @@ def _personal_writes(form: dict[str, Any], prof: config.Profile, before: dict[st
         for k, contrary in (("us_citizen", True), ("us_person", True), ("requires_sponsorship", False)):
             if _raw(prof, ("work_authorization", k)) is contrary:
                 writes.append((("work_authorization", k), None))
+    # (the person's own right to work kept over another written meanwhile: theirs whole, with none of the other's
+    # answers left beside it where they gave none)
+    if form.get("right_whole") is True:
+        cleared = {keys for keys, value in writes if value is None}
+        for k in RIGHT_TO_WORK:
+            keys = ("work_authorization", k)
+            if given.get(k) is None and _raw(prof, keys) is not None and keys not in cleared:
+                writes.append((keys, None))
     # (a save that first gives the work authorization, or the first name, of a profile still the template's: an age
     # the person didn't give is never kept, the template's `over_18: true` included. A profile that has them already
     # is never touched here)
@@ -525,9 +535,12 @@ def _citizenship_writes(form: dict[str, Any], prof: config.Profile) -> Writes:
     citizen (over another country's too: it is their newer word), and clears a US one where they pick another choice.
     Another country's stays with any other choice."""
     said = _section(form, "work_authorization").get("citizenship")
+    had = _shown(_raw(prof, ("work_authorization", "citizenship")))
+    if form.get("right_whole") is True:  # (the person's own kept whole over another written meanwhile)
+        said = _text(said or "", 80, "your citizenship")
+        return [(("work_authorization", "citizenship"), said or None)] if said != had else []
     if said is None:
         return []
-    had = _shown(_raw(prof, ("work_authorization", "citizenship")))
     if said == had:
         return []
     if said == "United States" and not _US.fullmatch(norm(had)):

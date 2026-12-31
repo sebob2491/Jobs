@@ -483,8 +483,9 @@ _NAME = re.compile(rf"{_NAME_WORD}(?: {_NAME_WORD})*")
 _INITIALS = re.compile(r"(?:[A-Z]\.?-?){1,3}")
 # A word for somebody else: a phone, an email or a town there, or after it, isn't the person's
 _SOMEBODY = re.compile(
-    r"\b(?:references?|referred|referral|referee|recommend\w{0,8}|emergency|next of kin|contact person|spouse|husband|"
-    r"wife|partner|mother|father|mom|dad|parents?|guardian|brother|sister|son|daughter|friend|neighbou?r|relative|"
+    r"\b(?:references?|referred|referral|referee|recommend\w{0,8}|emergency|next of kin|contact person|"
+    r"(?:spouse|husband|wife|partner|mother|father|mom|dad|parent|guardian|brother|sister|son|daughter|friend|"
+    r"neighbou?r|relative)s?\b|"
     r"in case of|supervised by|report(?:s|ed|ing) to|c/o|on behalf of|"
     r"(?:supervisor|manager|boss|foreman|teacher|coach|pastor|counselor|instructor|lead|director|owner|landlord|"
     r"employer|company|store|school|agency|recruiter|agent|office)\s{0,3}(?:name|phone|number|contact|email)?\s{0,3}:)",
@@ -548,7 +549,8 @@ def _name(parts: list[list[str]], email: str) -> tuple[str, str]:
     local = email.split("@")[0].lower()
     vouched = [w for w in read if all(len(x) > 1 and x.lower().strip(".") in local for x in (w[0], w[-1]))]
     if len(vouched) != 1:
-        vouched = [w for w in read if not _ROLE.search(" ".join(w)) and not _COMPANY_WORD.search(" ".join(w))]
+        vouched = [w for w in read if not _ROLE.search(" ".join(w)) and not _COMPANY_WORD.search(" ".join(w))
+                   and not _names_nobody(" ".join(w), True)]
     if len(vouched) != 1:
         return "", ""
     first, *between, last = vouched[0]
@@ -571,7 +573,7 @@ def _own(lines: list[str], until_work: bool) -> list[str]:
     out: list[str] = []
     for line in lines[:TOP_MOST]:
         if _SOMEBODY.search(line) or until_work and (_span(line) or _SCHOOL_WORD.search(line)
-                                                     and not _STREET.search(line)):
+                                                     and not (_STREET.search(line) or _OF_A_STUDENT.search(line))):
             break
         out.append(line)
     return out
@@ -582,7 +584,8 @@ _CONTACT_WORDS = frozenset("""phone cell cellular mobile telephone tel email e m
     mailing city state zip code postal name linkedin github website web portfolio personal primary secondary preferred
     main text texts call calls or best evenings mornings anytime voicemail reach at only po box unit apt apartment
     suite ste usa us united states pronouns he him his she her hers they them theirs contact me info information
-    details resume curriculum vitae cv page updated permanent current fax profile link http https www com""".split())
+    details resume curriculum vitae cv page updated permanent current fax profile link http https www com
+    number numbers no ph whatsapp voice message messages landline mob cel""".split())
 # ...and in a line of its own near them, saying how things stand with the person
 _STATUS_WORDS = frozenset("""open available availability immediately now full part time any shift shifts day days
     night nights weekend weekends bilingual english spanish french citizen veteran army navy marine corps air force
@@ -591,15 +594,92 @@ _STATUS_WORDS = frozenset("""open available availability immediately now full pa
 _HEADLINE_WORDS = frozenset("""professional registered experienced dedicated reliable motivated senior junior entry
     level lead head general customer guest service client retail sales warehouse production patient health home care
     food kitchen restaurant line prep night day shift team crew field machine forklift truck delivery security safety
+    marketing operations auto hair graphic web substitute elementary preschool math journeyman banquet catering
+    landscaping grounds plumbing roofing concrete assembly packaging hospitality culinary heavy cdl
     quality data information it help desk support systems network computer software hardware mechanical electrical
     electronics electronic industrial manufacturing maintenance equipment process test semiconductor wafer fab hvac
     solar automotive diesel welding construction medical dental nursing pharmacy veterinary administrative office
     executive accounting accounts payable receivable payroll human resources project program store floor stock
     inventory shipping receiving personal child early childhood special education teaching social licensed practical
     nurse and of ii iii iv""".split())
-_HEADLINE_ENDS = re.compile(r"(?:professional|worker|student|graduate|generalist)", re.I)
+_HEADLINE_ENDS = re.compile(r"(?:professional|worker|student|graduate|generalist|leader|hygienist|educator|paralegal|"
+                            r"stylist|cosmetologist|barber|esthetician|optician|dietitian|pharmacist|paramedic|"
+                            r"firefighter|machinist|millwright|pipefitter|ironworker|mason|landscaper|translator|"
+                            r"librarian|biller|coder|surveyor|drafter|estimator|warehouseman|loadmaster|sous)", re.I)
+# Words of a headline with no job in it: a trade or a subject, a licence, a card or a degree, how far along someone is,
+# what they look for ("CDL Class A", "Computer Science Student", "Open to remote work"). A line of these names nobody.
+# The parts of an employer or an agency that are named with them are in _A_PLACE_OF_WORK
+_NOBODYS_WORDS = _HEADLINE_WORDS | _STATUS_WORDS | frozenset("""science sciences art engineering technology
+    technician business administration management accounting finance economics communications computers
+    mathematics physics chemistry authorization authorized biology biotechnology environmental mechatronics
+    industrial civil chemical aerospace aviation automation robotics materials microelectronics machining
+    refrigeration carpentry healthcare medicine psychology sociology history literature journalism photography
+    nutrition kinesiology criminal justice cosmetology phlebotomy billing coding logistics leadership
+    maintenance major minor degree degrees diploma ged bachelor bachelors master masters associate associates
+    arts college high school senior junior sophomore freshman student graduate grad recent new class endorsement
+    endorsements passenger hazmat tanker doubles triples certificate certificates certification certifications
+    cert card cards handler handling medication swing notary public seasonal scanner rf armed unarmed license
+    licence drivers driver's guard cpr first aid bls acls osha epa aws ase nate servsafe tips universal clean
+    room cleanroom experience experienced years year months yrs over more than with of on up by remote hybrid
+    onsite travel local clearance secret top active visa status u s coast national honorably honorable
+    discharged discharge retired disabled reserve excel word powerpoint sql python java javascript html css cad
+    autocad solidworks plc microsoft office quickbooks hardworking friendly dependable punctual fast learner
+    team player detail oriented results driven strong valid own transportation housekeeping languages language
+    fluent native intermediate advanced basic beginner proficient mandarin tagalog vietnamese arabic portuguese
+    korean russian hindi german cantonese summary objective skills title headline background trained training
+    qualified dba self employed freelance only no not required needed sponsorship eligible us usa start starting
+    asap soon""".split())
+# ("Advanced Auto", "Universal Logistics": an employer's name may begin so, unless a job or something held follows)
+_BRAND_LIKE = re.compile(r"^\W{0,3}(?:Advanced|Universal|Fast|Strong|Clean|Local|National|Top|Reserve|Valid|General|"
+                         r"Special|Custom|Basic|Active|Native|Coast)\s(?!room|learner|driving)", re.I)
+# ...and what a person looks for, where the line begins by saying so ("Seeking a position in retail")
+_LOOKS_FOR = re.compile(r"^\W{0,3}(?:actively |currently )?(?:seeking|looking for|interested in|open to|"
+                        r"available for)\b", re.I)
+_LOOKED_FOR = frozenset("""seeking looking interested position positions job jobs opportunity opportunities employment
+    career role roles work internship apprenticeship temporary permanent seasonal contract actively
+    currently""".split())
+_CREDENTIAL = re.compile(r"(?:rn|lpn|lvn|bsn|msn|adn|cna|cma|rma|ccma|rdh|rda|cpht|emt|eit|pe|pmp|cpa|mba|phd|jd|dds|"
+                         r"dvm|np|pa|crna|rrt|cst|cssbb|shrm|phr|sphr|nasm|ccna|mcsa|a\+|bs|ba|ms|ma|aa|as|aas|bba|"
+                         r"[a-z]?\d{1,3}[a-z]?|\d{1,2}(?:st|nd|rd|th))", re.I)
+# A line of trade words that may still be an employer's part or an agency: whose phone follows isn't said
+_A_PLACE_OF_WORK = re.compile(
+    r"\b(?:office|offices|store|stores|shop|desk|human resources|hr|payroll|accounts|services|support|solutions|"
+    r"systems|group|supply|staffing|agency|center|centre|clinic|hospital|reception|dispatch|department|dept|care|"
+    r"repair|company|home health|partners|associates|division|team)$|"
+    r"^\W{0,3}(?:warehouse|pharmacy|restaurant|kitchen|hotel|security|dental|medical|maintenance|shipping|receiving|"
+    r"operations|management|administration|sales|accounting|finance|marketing|production|store|retail|home|work|"
+    r"nursing|health|food|delivery|technology|engineering|logistics|business|school|high school|college|education|"
+    r"data|information|quality|service|customer|field|"
+    r"(?:current )?employer|fax|leader|lead|assistant|representative|general|personal|human|social|national|"
+    r"local|new|staff)\W{0,3}$", re.I)
+_OF_A_STUDENT = re.compile(r"\b(?:student|graduate|senior|junior|sophomore|freshman|major)(?!\w)", re.I)
+_AT_A_SCHOOL = re.compile(r"(?<=\b(?:student))(?: at| of| from) [^|,\t]{2,60}|"
+                          r"(?<=\b(?:graduate))(?: of| from) [^|,\t]{2,60}", re.I)  # ("Student at Example College")
+# A line the desk doesn't know, that still names nobody: a sentence of small words, or one that says what is held
+_HELD = re.compile(r"\b(?:certified|certificates?|certifications?|licen[sc]ed?|card|endorsements?|degree|diploma|"
+                   r"bachelor(?:['’]?s)?|student|graduate|major|experience|veteran|clearance|bilingual)\b", re.I)
+_ENDS_HELD = re.compile(r"\b(?:certificate|certification|licen[sc]e|card|endorsement|degree|diploma|student|graduate|"
+                        r"certified|belt)(?: #?\d{1,12})?$", re.I)
+_SOMEBODYS = re.compile(
+    r"['’]s\b(?<!driver['’]s)(?<!bachelor['’]s)(?<!master['’]s)(?<!associate['’]s)|"
+    r"\b(?:roommates?|sister|brother|mom|dad|mother|father|cousin|aunt|uncle|family|neighbou?r|friend|emergencia|"
+    r"contacto|call|calls|ask|reach(?! truck)|reached|resume|leave|message|messages|text|phone|phones|cell|number|"
+    r"contact|voice|voicemail|email|via|through|care of|case|account|job|career|"
+    r"employment|placement|recruit\w{0,5}|hiring|talent|"
+    r"counselor|parole|probation|union|legal|landlord|pastor|guardian|sponsor|interpreter|"
+    r"is|has|will|he|she|they|who|whose)\b", re.I)
+_SAID_OF_SELF = re.compile(r"(?:(?:Fully|Highly|Newly|Recently|Currently|Eager|Ready|Quick|Proud|Happy|Able)\b|"
+                           r"[A-Za-z]{2,20}[-–][A-Za-z]{2,20}|[A-Z][a-z]{3,20}(?:ing|ed|ful|ous|able|ible|ate))")
+_THEIR_LINE = re.compile(r"(?:current )?employer|fax|work|office|leader", re.I)  # (whose number comes next)
+_THEIR_HELPER = re.compile(r"(?:assistant|representative|(?:team )?lead)", re.I)  # (their own only under their name)
+_FAX = re.compile(r"\bfax\b", re.I)
+_OWN_SITE = re.compile(r"(?<![\w@.])(?:[\w\-]{1,63}\.){1,4}[a-z]{2,10}(?:/[\w\-./]{0,80})?(?![\w@])", re.I)
+_A_STREET_WORD = re.compile(r"^\d{1,6} (?:[NSEW]\.? |(?:north|south|east|west|camino|calle|via|el|la|las|los|"
+                            r"avenida|paseo|county|state|highway|hwy|route|rural)\b|"
+                            r"(?:broadway|esplanade|alameda|the strand)$)|"
+                            r"\d(?:st|nd|rd|th)\b| (?:apt|unit|ste|suite|lot|spc)\b", re.I)
 _SURNAMES = frozenset("baker cook butcher painter porter carpenter gardener steward church chandler".split())
-_NUMBER_AND_STREET = re.compile(r"^\d{1,6} [A-Z0-9][\w.'’\- ]{2,50}$")  # ("1200 Broadway", over its town's line)
+_NUMBER_AND_STREET = re.compile(r"^\d{1,6} [A-Z0-9][\w.'’\- ]{2,50}$")  # (over its town's line)
 _FROM_ANOTHER = re.compile(r"\b(?:submitted|presented|represented|provided|prepared|staffing|agency)\b", re.I)
 _NICKNAME = re.compile(r"\s[\"“][A-Za-z.'’\-]{1,20}[\"”](?=\s)")  # (Robert "Bob" Sample)
 _LAST_FIRST = re.compile(r"([A-Z][\w'’\-]{1,30}),\s{0,3}([A-Z][\w'’\-]{1,30})(?: [A-Z]\.?)?")  # ("Sample, Mary")
@@ -638,6 +718,83 @@ def _name_here(piece: str, line: str, vouching: list[str]) -> tuple[str, ...]:
                               and words[0].casefold() not in _HEADLINE_WORDS or _vouched(name, vouching, True)) else ()
 
 
+# An occupation at a line's end ("Dog Groomer", "Night Auditor"). Not one somebody else may be to the person ("Housing
+# Specialist"), nor one that is as often a surname ("Jordan Cook"), unless the desk knows every word before it
+_AN_OCCUPATION = re.compile(
+    r"[a-z]{3,20}(?:ician|ologist|grapher|therapist)|technologist|therapist|auditor|preparer|groomer|adjuster|"
+    r"underwriter|appraiser|florist|jeweler|locksmith|glazier|rigger|logger|grower|brewer|roaster|decorator|animator|"
+    r"illustrator|copywriter|marketer|lineman|deckhand|boilermaker|toolmaker|caster|handyman|estimator|drafter|finisher|midwife|"
+    r"builder|cutter|polisher|grinder|pilot", re.I)
+# (of the jobs' own words, _ROLE)
+_NOT_THEIRS_FOR_SURE = frozenset("""manager associate specialist assistant supervisor lead representative rep
+    agent member worker officer nurse aide teacher tutor coordinator administrator director consultant secretary
+    owner president chief partner fellow instructor advisor adviser teammate expert ambassador trainee counselor
+    superintendent coach volunteer foreman hand recruiter buyer controller sergeant corporal attendant intern
+    host""".split()) | _SURNAMES
+_WITH_AN_OCCUPATION = frozenset("""medication swing graveyard overnight tax pet dog cat nail event wedding
+    floral respiratory speech physical occupational massage yoga fitness radiologic ultrasound surgical mri ct
+    lab laboratory optical bus shuttle taxi transit school pastry sushi grill fry short order mail postal route
+    cable telecom fiber tower wind cnc mig tig structural sheet metal tile carpet cabinet glass window pool pest
+    control lawn tree irrigation small engine marine motorcycle tire parts collision body video audio sound
+    lighting stage photo content copy technical ui ux product brand digital seo media loss prevention claims
+    audit compliance credit armed unarmed seasonal commercial residential notary public behavioral behavior
+    autism sterile water wastewater tractor trailer box van pallet jack reach""".split())
+
+
+def _an_occupation(said: str, any_words: bool) -> bool:
+    """Whether a piece of a line is an occupation with what kind before it, in words the desk knows or, with
+    `any_words`, in any (five at most, an occupation last)."""
+    words = [w.casefold() for w in _WORDS.findall(said)]
+    if not 1 <= len(words) <= 5 or not (_AN_OCCUPATION.fullmatch(words[-1]) or _ROLE.fullmatch(words[-1])
+                                        and words[-1] not in _NOT_THEIRS_FOR_SURE):
+        return False
+    return any_words and not _SOMEBODYS.search(said) or all(
+        w in _NOBODYS_WORDS or w in _WITH_AN_OCCUPATION or _AN_OCCUPATION.fullmatch(w) or _ROLE.fullmatch(w)
+        or len(w) == 1 for w in words)
+
+
+def _names_nobody(said: str, beside_name: bool = False) -> bool:
+    """Whether a piece of a line is a headline made of a trade's, a licence's, a degree's or a subject's words, which
+    names nobody ("CDL Class A", "Forklift Certified", "Open to remote work"). Not one that may be an employer's part
+    ("Human Resources", "Office"), nor a job somebody else may do for them ("Manager"), unless the name is beside it."""
+    words = [w.casefold().replace("’", "'") for w in _WORDS.findall(said)]
+    looks = bool(_LOOKS_FOR.match(said))
+    if not words or _A_PLACE_OF_WORK.search(said.strip(" .")) or _FROM_ANOTHER.search(said) \
+            or _THEIR_ROLE.search(said) and not (looks or beside_name) \
+            or _BRAND_LIKE.match(said) and not (_HELD.search(said) or _ROLE.search(said)):
+        return False
+    if _an_occupation(said, beside_name):  # (right under the name, or beside it, "Drywall Installer" is the person)
+        return True
+    return all(w in _NOBODYS_WORDS or looks and w in _LOOKED_FOR or len(w) == 1 or w.isdigit() and len(w) < 5
+               or _CREDENTIAL.fullmatch(w) or _ROLE.fullmatch(w) or _HEADLINE_ENDS.fullmatch(w) for w in words)
+
+
+def _passes_for_nobody(line: str) -> bool:
+    """Whether a line the desk doesn't know still can't be another person's or an employer's: every piece of it is a
+    headline it knows or an occupation ("Reptile Groomer"), ends in what is held ("Alcohol Awareness Card"), or is
+    said in small words ("Results-driven leader"). A capital word it doesn't know ("Jordan", "Quartzline") may be a
+    name, and is one here."""
+    if _SOMEBODY.search(line) or _SOMEBODYS.search(line) or _THEIR_ROLE.search(line) or _FROM_ANOTHER.search(line) \
+            or _A_PLACE_OF_WORK.search(line.strip(" .")) or _bare(line) != line:
+        return False
+    for piece in [p.strip() for x in _APART.split(line) for p in x.split(",") if p.strip()]:
+        if _names_nobody(piece) or _ENDS_HELD.search(piece) or _an_occupation(piece, True):
+            continue
+        words = _WORDS.findall(piece)
+        unknown = [w for w in words if w.casefold() not in _NOBODYS_WORDS | _WITH_AN_OCCUPATION
+                   and not _CREDENTIAL.fullmatch(w) and not _ROLE.fullmatch(w)]
+        if _BRAND_LIKE.match(piece) and not _ROLE.search(piece):
+            return False
+        if not unknown:
+            continue
+        of_self = bool(_SAID_OF_SELF.match(piece))
+        if len(words) < 3 and not (of_self and words[-1].islower()) \
+                or any(w[0].isupper() for w in unknown if w != words[0]) \
+                or words[0] in unknown and words[0][0].isupper() and not of_self:
+            return False
+    return True
+
+
 def _without_places(line: str) -> str:
     """A line without its streets and its towns the desk knows (or with a ZIP code or a street beside them)."""
     text = _STREET.sub("\t", line)
@@ -659,8 +816,16 @@ def _theirs_alone(line: str, name: tuple[str, ...], under_name: bool, before_pla
     with a label for them, how things stand with them, or a headline of a job's words. And the name on it, if any. A
     word the desk doesn't know, or another person's name, and it isn't."""
     marked = _PHONE.sub(_A_WAY, _LINK.sub(_A_WAY, _EMAIL.sub(_A_WAY, line)))
-    rest = _without_places(_NAME_LABEL.sub("", marked))
-    if before_place and _NUMBER_AND_STREET.match(rest) and not _COMPANY_WORD.search(rest) and not _ROLE.search(rest):
+    if surname := name[-1] if name else (_name_said(line) or [""])[-1].casefold():  # ("taylorsample.example.com")
+        marked = _OWN_SITE.sub(lambda m: _A_WAY if surname in m.group().casefold() else m.group(), marked)
+    marked = _AT_A_SCHOOL.sub(
+        lambda m: "" if _SCHOOL_WORD.search(m.group()) and _A_WAY not in m.group() else m.group(), marked)
+    rest = _SINGLE.sub(" ", _without_places(_NAME_LABEL.sub("", marked)))
+    begins = _APART.split(rest.strip())[0].strip(" .:")
+    if _THEIR_LINE.fullmatch(begins) or not under_name and _THEIR_HELPER.fullmatch(begins):
+        return False, ()
+    if before_place and _NUMBER_AND_STREET.match(rest) and _A_STREET_WORD.search(rest) \
+            and not _COMPANY_WORD.search(rest) and not _ROLE.search(rest):
         return True, ()
     on_it: tuple[str, ...] = ()
     if not name and (turned := _LAST_FIRST.fullmatch(rest.strip())):
@@ -670,11 +835,20 @@ def _theirs_alone(line: str, name: tuple[str, ...], under_name: bool, before_pla
         on_it = ()
     whole = rest
     for piece in [p for x in _APART.split(rest) for p in x.split(",")]:
-        label, colon, _after = piece.partition(":")
-        if colon and any(w.casefold() not in _CONTACT_WORDS for w in _WORDS.findall(label)):
-            return False, ()
+        label, colon, after = piece.partition(":")
         way = _A_WAY in piece
+        named = all(w.casefold() in _CONTACT_WORDS or w in "CPMHTEcpmhte" for w in _WORDS.findall(label))
+        if colon and not named and (way or not after.strip() or not _names_nobody(label)):  # ("Clearance: Secret")
+            return False, ()
         piece = piece.replace(_A_WAY, " ").replace(":", " ")
+        # (a label's words, "Telephone Number", and a headline's, "Hair Stylist", make no name)
+        if (name or on_it) and all(w.casefold() in _CONTACT_WORDS for w in _WORDS.findall(piece)):
+            continue
+        headline = bool(name or on_it) and not way and (
+            _A_WAY not in marked or bool(on_it) or _vouched(name, [line], True)) \
+            and _names_nobody(piece, under_name or bool(on_it))
+        if headline and not _alike(tuple(piece.casefold().split() or ("",)), name or on_it):
+            continue
         if found := _name_here(_NAME_LABEL.sub("", piece.strip()), whole, vouching):
             if name and not _alike(found, name) or on_it and not _alike(found, on_it):
                 return False, found
@@ -697,7 +871,7 @@ def _theirs_alone(line: str, name: tuple[str, ...], under_name: bool, before_pla
         a_job = any(_ROLE.fullmatch(w) for w in words) or bool(_HEADLINE_ENDS.fullmatch(words[-1]))
         if a_job and all(_ROLE.fullmatch(w) or w in _HEADLINE_WORDS or w in _STATUS_WORDS
                          or _HEADLINE_ENDS.fullmatch(w) for w in words) \
-                and (under_name or not _THEIR_ROLE.search(piece)):  # ("Store Manager" right under the name alone)
+                and (under_name or on_it or not _THEIR_ROLE.search(piece)):  # ("Store Manager" right under it)
             continue
         return False, ()
     return True, on_it
@@ -705,14 +879,21 @@ def _theirs_alone(line: str, name: tuple[str, ...], under_name: bool, before_pla
 
 def _reach(lines: list[str], name: tuple[str, ...]) -> tuple[list[str], tuple[str, ...]]:
     """The lines a part begins with that are all known to be the applicant's own (whose name is `name`, where it is
-    already read), and their name. The first line that isn't ends them: a phone after it may be anyone's."""
+    already read), and their name. The first line that isn't ends them: a phone after it may be anyone's. But where it
+    can't be anyone else's line, and the contact lines under it hold an email made of the person's whole name, or that
+    name again, that whole run is theirs."""
     out: list[str] = []
+    run: list[str] | None = None  # (the lines after one the desk doesn't know, until one of them says whose they are)
     under = False
     for n, line in enumerate(lines[:TOP_MOST]):
-        if _SOMEBODY.search(line) or _span(line) or _SCHOOL_WORD.search(line) and not _STREET.search(line):
+        if _SOMEBODY.search(line) or _span(line) or _SCHOOL_WORD.search(line) and not (
+                _STREET.search(line) or _OF_A_STUDENT.search(line) or name and _names_nobody(line)):
             break
         next_is_place = n + 1 < len(lines) and bool(_PLACE.search(lines[n + 1]))
         theirs, found = _theirs_alone(line, name, under, next_is_place, lines[:TOP_MOST])
+        if not theirs and name and out and _passes_for_nobody(line):
+            run, under = [], False
+            continue
         if not theirs:
             # (another name, or no name yet above a line the desk doesn't know: nothing says whose the lines are)
             if out and (not name or found and not _vouched(name, out)):
@@ -720,7 +901,13 @@ def _reach(lines: list[str], name: tuple[str, ...]) -> tuple[list[str], tuple[st
             break
         name = name or found
         under = bool(found)
-        out.append(line)
+        if run is None:
+            out.append(line)
+            continue
+        run.append(line)
+        if found or _vouched(name, [line], True):
+            out += run
+            run = None
     return out, name
 
 
@@ -799,12 +986,16 @@ def _person(heads: list[str], top: list[str], contacts: list[tuple[bool, list[st
                 (n := _name_said(x.split(",")[0])) and name and not _alike(tuple(w.casefold() for w in n), name)
                 for x in part[:TOP_MOST]):
             continue  # (somebody else's name stands in it)
-        if not late and not agency or name and any(
+        if not late and not agency and labelled is None or name and any(
                 _vouched(name, [x]) or name[0] in x.casefold() and name[-1] in x.casefold() for x in own):
             theirs += own
             name = name or found
     # (a line that names what somebody does, "Shift manager 602-555-0110", or a fax number: no phone or email of it)
-    reach = [x for x in theirs if not _THEIR_ROLE.search(x)]
+    def beside(line: str) -> bool:  # ("Lee Sample | Store Manager | 602-555-0101")
+        return bool(name) and not _FAX.search(line) and any(
+            _alike(tuple(w.casefold() for w in said), name) for p in _APART.split(line) if (said := _name_said(p)))
+
+    reach = [x for x in theirs if not _THEIR_ROLE.search(x) or beside(x)]
     emails = [m.group() for x in reach for m in _EMAIL.finditer(x)]
     if _one([x.lower() for x in emails]):
         out["email"] = emails[0]
@@ -1004,7 +1195,8 @@ _COLUMN_WORDS = frozenset("""when where date dates from to start started end end
     employed relationship occupation""".split())
 # ...and those that say something by themselves ("Manager", "Diploma", "Attended"), labels only beside two of the others
 _COLUMN_WORDS_BESIDE = frozenset("""manager supervisor business department diploma certificate qualification program
-    study attended completed graduated graduation leaving""".split())
+    study attended completed graduated graduation leaving did you graduate received earned last""".split())
+# (never "yes" or "no": "Degree completed: No" is an answer, and may be all that says it wasn't finished)
 _TITLE_COLUMN = re.compile(r"\b(?:position|title|role|job|occupation)s?\b", re.I)
 _EMPLOYER_COLUMN = re.compile(r"\b(?:employer|company|organi[sz]ation|business)\b", re.I)
 _COLUMN_JOINS = frozenset("and of for per the or".split())
@@ -1019,12 +1211,54 @@ def _columns(line: str) -> bool:
         w in _COLUMN_WORDS or w in _COLUMN_JOINS or labels > 1 and w in _COLUMN_WORDS_BESIDE for w in words)
 
 
+_CELLS = re.compile(r"\s{0,3}\|\s{0,3}|\t{1,9}")
+_JOB_COLUMN = re.compile(r"\b(?:position|job title|title|role|employer|company)\b", re.I)
+_BEGINS_COLUMN = re.compile(r"\W{0,3}(?:date )?(?:from|start(?:ed)?)(?: date)?\W{0,3}", re.I)
+_ENDS_COLUMN = re.compile(r"\W{0,3}(?:date )?(?:to|end(?:ed)?)(?: date)?\W{0,3}", re.I)
+_SCHOOL_COLUMN = re.compile(r"\b(?:school|institution|college|university|degrees?|diploma|certificate|major|field|"
+                            r"program|study|qualification)\b", re.I)
+_GRADUATED_COLUMN = re.compile(r"\bgraduated?\b", re.I)
+_ASKED_COLUMN = re.compile(r"\b(?:reason|leaving|supervisor|manager|phone|telephone|salary|wage|pay|hours|duties|"
+                           r"responsibilities|description|tasks)\b", re.I)
+_YES = re.compile(r"\W{0,3}(?:yes|y)\W{0,3}", re.I)
+
+
+def _under_columns(lines: list[str], wanted: re.Pattern[str]) -> list[str]:
+    """The lines without their heading rows, and each row under one, where it has a cell for each label, without the
+    cells about something else (the reason for leaving, a supervisor): their words are no title or employer. A
+    school's row keeps every cell but a plain Yes to having graduated: "Did not finish" may stand under any label."""
+    out: list[str] = []
+    labels: list[str] = []
+    run = [_columns(x) for x in lines]
+    last = ""
+    for i, line in enumerate(lines):  # (a form's heading row, a cell a line: "School Name", "Did you graduate?")
+        near = [x for x in lines[max(0, i - 2):i + 3] if _columns(f"Name Name {x}")]
+        beside = any(run[max(0, i - 2):i]) and any(run[i + 1:i + 3]) or sum(run[max(0, i - 2):i]) > 1
+        cells = [c for c in _CELLS.split(line) if c.strip()]
+        if run[i] or beside and len(near) > 2 and _columns(f"Name Name {line}"):
+            labels = cells if len(cells) > 1 else []
+            continue
+        if labels and len(cells) == len(labels):
+            kept: list[str] = []
+            for label, cell in zip(labels, cells, strict=True):
+                if _ENDS_COLUMN.fullmatch(label) and kept and _BEGINS_COLUMN.fullmatch(last):
+                    kept[-1] = f"{kept[-1]} - {cell}"
+                elif _GRADUATED_COLUMN.search(label) and _YES.fullmatch(cell):
+                    pass
+                elif wanted is _SCHOOL_COLUMN or wanted.search(label) or not _ASKED_COLUMN.search(label):
+                    kept.append(cell)
+                last = label
+            line = "\t".join(kept)
+        out.append(line)
+    return out
+
+
 def _jobs(lines: list[str]) -> list[dict[str, str]]:
     # (a heading row on one line, its columns run together, "Position Employer": so are the rows under it, and which of
     # a row's words are the title and which the employer isn't said)
     run_together = any(_columns(x) and len(_parts(x)) == 1 and _TITLE_COLUMN.search(x) and _EMPLOYER_COLUMN.search(x)
                        for x in lines)
-    lines = [x for x in lines if not _columns(x)]
+    lines = _under_columns(lines, _JOB_COLUMN)
     if any((m := _LABEL.match(x)) and m[1].lower() in ("employer", "position", "job title") for x in lines):
         return _labelled(lines, _LABEL)
     if any(map(_TITLE_LABEL.match, lines)) and any(map(_EMPLOYER_LABEL.match, lines)):
@@ -1049,7 +1283,7 @@ def _jobs(lines: list[str]) -> list[dict[str, str]]:
         placed = _last_piece(parts) if town else ""
         title, company = own_title, own_company = _title_company(parts, placed)
         inline = bool(title and company)
-        if run_together and len(parts) < 2:
+        if run_together:
             jobs.append({"title": "", "company": "", "location": town, "start": start, "end": end})
             continue
 
@@ -1181,7 +1415,7 @@ _FIELD = frozenset("""science sciences arts art engineering technology technolog
     wildlife natural resource urban planning rural community family consumer textile printing publishing broadcasting
     linguistics speech pathology audiology epidemiology biostatistics neuroscience genetics zoology botany""".split())
 # ...and those of them that may say something else beside a degree ("Working on", "left early")
-_FIELD_UNSURE = frozenset("studies work early process project special general teaching".split())
+_FIELD_UNSURE = frozenset("applied studies work early process project special general teaching".split())
 _FIELD_JOINS = frozenset("and of in the & / with".split())
 _FIELD_STARTS = re.compile(r"\s{0,3}[,:(]\s{0,3}(?:major(?:ed)?(?: in)?:?\s{1,3})?|\s{1,3}[–—\-]\s{1,3}|"
                            r"\s{1,3}(?:in|of)\s{1,3}(?:the\s)?|\s{1,3}", re.I)
@@ -1209,6 +1443,9 @@ _NOT_DONE = re.compile(r"\b(in[\s-]pro(?:gress|cess(?! \w))|expected|anticipated
                        r"partial(?:ly)?|program(?:me)?|left|early|short|transfer\w{0,4}|hold|paused?|classes|"
                        r"working on|student|freshman|sophomore|junior|senior|before|until|stopped|break|leave|"
                        r"years?|semesters?|quarters?|terms?|remaining|away|will|soon)\b", re.I)
+_SAYS_NO = re.compile(r"\b(?:no|not|never|cannot|\w{2,6}n[’']t|unable|left|quit|dropped|withdr[ae]w|stopped|failed|"
+                      r"discontinued|incomplete|unfinished|on hold|transferred|lacked|short|still in|ran out)\b", re.I)
+_A_COLLEGE = re.compile(r"\b(?:college|university)\b", re.I)
 _ASIDE = re.compile(r"^\s{0,3}(?:relevant |related )?(?:coursework|courses|classes|activities|clubs?|projects?|"
                     r"sports)\b\s{0,3}(?:included?|taken)?\s{0,3}:", re.I)
 _COURSES = re.compile(r"(?:relevant |related )?course ?work\b", re.I)
@@ -1281,6 +1518,9 @@ def _field_at(text: str) -> tuple[str, int]:
         elif said == "process" and (not last or last in _FIELD_JOINS) and (
                 n + 1 == len(found) or text[at:found[n + 1].start()].strip()
                 or found[n + 1].group().lower() not in _FIELD - {"program"}):
+            break
+        elif said == "applied" and last and last not in _FIELD_JOINS and (
+                n + 1 == len(found) or text[at:found[n + 1].start()].strip()):  # ("BS Biology applied": for it?)
             break
         elif all(w in _FIELD for w in said.split("-")) and (said != "studies" or last in _FIELD):
             end = at
@@ -1398,13 +1638,23 @@ def _without_spans(line: str) -> str:
 
 
 def _schools(lines: list[str]) -> list[dict[str, Any]]:
-    lines = _in_order(_joined([x for x in lines if not _columns(x)]))
+    lines = _in_order(_joined(_under_columns(lines, _SCHOOL_COLUMN)))
     named = {i: name for i, x in enumerate(lines) if not _ASIDE.match(x) and (name := _school_name(x))}
     if not named:
         return []
     order = sorted(named)
+
+    def says_no(i: int) -> bool:
+        """Whether a line ("Attended college, no degree") may be about the school over it, and counts there: never
+        one about a college against a high school's diploma, or a GED, over it."""
+        over = lines[max((j for j in named if j < i), default=i):i]
+        return bool(_SAYS_NO.search(lines[i])) and not (
+            _A_COLLEGE.search(lines[i]) and any(map(_HIGH_SCHOOL.search, over))
+            and not any(map(_UNIVERSITY_DEGREE.search, over)))
+
     # (a line about a school the desk can't name for sure: whatever it says, it isn't the school before or after)
-    foreign = {i for i, x in enumerate(lines) if i not in named and not _ASIDE.match(x) and _a_school(x)}
+    foreign = {i for i, x in enumerate(lines) if i not in named and not _ASIDE.match(x) and _a_school(x)
+               and not says_no(i)}
     bare = [_beside_school(x, named.get(i, "")) for i, x in enumerate(lines)]
     read = [_degree_and_field(_undated(x)) for x in bare]
     degreed = [bool(r[0]) and i not in foreign for i, r in enumerate(read)]

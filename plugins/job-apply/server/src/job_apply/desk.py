@@ -118,6 +118,10 @@ SETUP_FIRST = ("Finish setting up first: it asks what the desk may do for you. P
                "Home page.")
 
 
+class SettingsUnread(ValueError):
+    """Nothing is queued: desk.json couldn't be read as the desk started, and still can't be."""
+
+
 def _setup_left(said: Any) -> list[int]:
     """desk.json's setup_left as the desk keeps it: the screens of an unfinished first setup not passed yet, in their
     order. Empty (nothing left to ask) for anything else there, as for a file from before it was kept."""
@@ -1371,13 +1375,17 @@ class Desk:
         except ValueError as e:
             return self._bad(e)
         self.refresh_settings()  # (setup finished on another open desk)
-        if self.setup_due():
+        # (nor for a first run that never saved a screen, so has no mark: it hasn't been asked either)
+        if self.setup_due() or self._first_run(*self._profile()):
             return JSONResponse({"error": SETUP_FIRST, "setup": True}, status_code=409)
         # (never Submit for me while troubleshooting: a job queued now could go once it's off)
         notes: dict[str, Any] = {}
-        queued, refused = self.apply(urls=urls, job_ids=job_ids,
-                                     submit=body.get("submit") is True and not self.troubleshoot,
-                                     notes=notes)
+        try:
+            queued, refused = self.apply(urls=urls, job_ids=job_ids,
+                                         submit=body.get("submit") is True and not self.troubleshoot,
+                                         notes=notes)
+        except SettingsUnread as e:
+            return JSONResponse({"error": str(e)}, status_code=503)
         return JSONResponse({"queued": queued, "already_applied": refused,
                              **({"indeed": notes["indeed"],
                                  "indeed_said": "Openings tagged On Indeed are yours to open and apply to on Indeed: "
@@ -2957,7 +2965,10 @@ class Desk:
         way first (likely_order; `notes["ordered"]` when that changed their order); one alone keeps its place, after
         those queued before it. `by` is who queues them: "person" (their Apply), or "autopilot", which leaves
         out a job the desk has or took before. A ValueError, with nothing queued, while a first setup's consents
-        haven't been passed (setup_due), whoever asks."""
+        haven't been passed (setup_due), whoever asks; nor while desk.json hasn't been readable since the desk started
+        (SettingsUnread), as whether they were is in it."""
+        if self._settings_unloaded and not self.refresh_settings():
+            raise SettingsUnread(_SETTINGS_UNREAD)
         if self.setup_due():
             raise ValueError(SETUP_FIRST)
         t = self.srv.tracker()
@@ -3476,7 +3487,9 @@ class Desk:
             return config.Profile({}), _first_line(e)
 
     def state(self) -> dict[str, Any]:
-        if self._settings_unloaded:  # (the page's filters and switches are only defaults until desk.json is read)
+        # (the page's filters and switches are only defaults until desk.json is read; and a first setup under way here
+        # may have been finished on another open desk)
+        if self._settings_unloaded or self.setup_left:
             self.refresh_settings()
         prof, profile_problem = self._profile()
         try:

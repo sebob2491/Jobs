@@ -662,7 +662,8 @@ def test_a_screen_reader_hears_the_search_start_and_end_and_not_each_count(srv, 
 SAID = {
     "accept_cookies": ("declines cookie banners", "can't be declined waits for you", "unless you tick this"),
     "manage_accounts": ("password saved in Settings", "makes your accounts", "in your name", "each site's terms",
-                        "considered for other open positions", "Never job alerts or a newsletter",
+                        "considered for other open positions",
+                        "where the site requires it, and nothing else", "Never job alerts or a newsletter",
                         "resets it through the site's Forgot password email", "Security questions", "picture codes",
                         "left to you",
                         "Off: you finish Create Account"),
@@ -685,7 +686,9 @@ def test_each_consent_says_all_it_agrees_to_in_the_open(srv, fresh):
     for key, words in SAID.items():
         assert all(w in shown[key] for w in words), (key, shown[key])
     assert folds == 0
-    for word in ("site's terms", "other open positions", "Never job alerts or a newsletter", "Security questions"):
+    for word in ("site's terms", "other open positions",
+                 "where the site requires it, and nothing else", "Never job alerts or a newsletter",
+                 "Security questions"):
         assert word in settings["manage_accounts"], word
     for word in ("AI screening", "true and complete", "background check", "legal waiver", "terms of your employment"):
         assert word in settings["accept_notices"], word
