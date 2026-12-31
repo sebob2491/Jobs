@@ -8,7 +8,7 @@ import contextlib
 import re
 from typing import TYPE_CHECKING, Any
 
-from playwright.async_api import Error as PlaywrightError, Frame, Page, TimeoutError as PlaywrightTimeout
+from playwright.async_api import Error as PlaywrightError, Frame, Locator, Page, TimeoutError as PlaywrightTimeout
 
 from .formjs import ADDED_BLOCKS_JS, ADDED_ROW_JS, ADD_UNWATCH_JS, ADD_WATCH_JS, ENTRIES_JS
 
@@ -50,6 +50,8 @@ class BlocksMixin:
         async def page(self) -> Page: ...
 
         def _frame_prefix(self, frame: Frame, page: Page) -> str: ...
+
+        def _locator(self, page: Page, element_id: str) -> Locator: ...
 
         async def _settle(self, page: Page, timeout: int = 6000) -> None: ...
 
@@ -258,6 +260,33 @@ class BlocksMixin:
                                  for i, c in enumerate(await frame.locator(_JOB_CARDS).evaluate_all(_CARDS_JS))
                                  if c.pop("visible"))
             return cards
+
+    async def end_open_job(self, month: str, year: str, title_box: str, title: str,
+                           was: tuple[str, str, str] | None = None) -> bool | None:
+        """Takes the end date off a job that stands open in its own boxes (UKG Pro's first step), by their ids: the To
+        month set to its empty choice, the To year emptied, and the title box given `title` ("" leaves it). True once
+        both end boxes are read back empty. None, and nothing written, where a box no longer shows what it did at the
+        last look (`was`: the month, the year and the title): someone is at work in it."""
+        async with self._lock:
+            page = await self.page()
+            wait = browser.CARD_EDIT_WAIT
+            to_month, to_year = self._locator(page, month), self._locator(page, year)
+            try:
+                for box, had in zip((to_month, to_year, self._locator(page, title_box)), was or ()):
+                    now = await box.evaluate("(el) => [el.value, el.selectedOptions?.[0]?.textContent || '']",
+                                             timeout=wait)
+                    if had.strip() not in [str(said).strip() for said in now]:
+                        return None
+                await to_month.select_option(value="", timeout=wait)
+                await to_year.fill("", timeout=wait)
+                await to_year.blur()  # (the site's record takes a box's words on its change)
+                if title:
+                    name = self._locator(page, title_box)
+                    await name.fill(title, timeout=wait)
+                    await name.blur()
+                return not await to_month.input_value(timeout=wait) and not await to_year.input_value(timeout=wait)
+            except PlaywrightError:
+                return False
 
     async def end_job_card(self, card: dict[str, Any], title: str) -> bool:
         """Takes the end date off one saved job card (job_cards') with the card's own editor: its pencil, the To month

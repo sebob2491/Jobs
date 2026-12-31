@@ -1,0 +1,30 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>My Experience</title></head>
+<body>
+<!-- A Workday application the site reopened by itself, with no "Continue Application" button: My Experience holds the
+     job an earlier visit left there, started on another month than the profile's. ?empty: a new applicant's. -->
+<h2>My Experience</h2>
+<div role="group" aria-labelledby="we">
+  <h3 id="we">Work Experience</h3>
+  <div role="group" aria-labelledby="we-1" id="block">
+    <h4 id="we-1">Work Experience 1</h4>
+    <div data-automation-id="formField-jobTitle"><label for="jt">Job Title<abbr title="required">*</abbr></label><input id="jt" value="Equipment Technician"></div>
+    <div data-automation-id="formField-companyName"><label for="co">Company<abbr title="required">*</abbr></label><input id="co" value="Intel"></div>
+    <div data-automation-id="formField-currentlyWorkHere"><input type="checkbox" id="here" checked><label for="here">I currently work here</label></div>
+    <div data-automation-id="formField-startDate"><label id="fr">From<abbr title="required">*</abbr></label>
+      <div data-automation-id="dateInputWrapper" role="group" aria-labelledby="fr">
+        <input type="text" role="spinbutton" data-automation-id="dateSectionMonth-input" aria-label="Month" maxlength="2" value="12">
+        <input type="text" role="spinbutton" data-automation-id="dateSectionYear-input" aria-label="Year" maxlength="4" value="2026">
+      </div>
+    </div>
+  </div>
+</div>
+<button type="button" data-automation-id="pageFooterNextButton">Save and Continue</button>
+<script>
+  // (a part typed into starts over, as Workday's does)
+  for (const part of document.querySelectorAll('[role="spinbutton"]')) part.addEventListener('focus', () => part.select());
+  if (location.search.includes('empty')) document.getElementById('block').remove();
+</script>
+</body>
+</html>

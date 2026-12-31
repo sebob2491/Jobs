@@ -67,9 +67,9 @@ from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
                                SendingMixin, _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit,
                                lines_said, looks_said, step_numbers, own_press, things_said)
-from .review_check import (ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, box_agrees, from_the_box_before, goes_on_by,
-                           going_on_agrees, going_on_said, names_agreement, signatures_in, takes_it_for_them,
-                           waiver_above, words_above, yes_agrees)
+from .review_check import (_NAMES_TERMS, ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, box_agrees, from_the_box_before,
+                           goes_on_by, going_on_agrees, going_on_said, names_agreement, signatures_in,
+                           takes_it_for_them, waiver_above, window_agrees, words_above, yes_agrees)
 
 # ---------------------------------------------------------- timings and limits
 TAKEN_BACK_MOST = 3  # presses on one step taken back as they landed that count as none (_Pass.taken_back)
@@ -1682,6 +1682,7 @@ class Run:
     # emailed code, a sign-in, a bot check: _DRAFT_GOES_ON), after which what they change in the tab is theirs.
     # draft_changed: a box the draft had filled holds another answer since (never sent by Submit for me: _finish)
     draft: bool = False
+    net_error: str = ""  # Chromium's error code on the last page that couldn't be reached
     draft_off: bool = False
     draft_changed: bool = False
     draft_pages: set[tuple] = field(default_factory=set)
@@ -6791,6 +6792,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if str(lap.data.get("url") or "").startswith("chrome-error://"):
             host = unreached_host(lap.data, lap.text)
             where = f"{host}, which" if host else "a page that"
+            # (Chromium's own code on that page, for the log and the stop's record: a reset, an address in use, ...)
+            code = re.search(r"\bERR_[A-Z0-9_]+\b", lap.text or "")
+            run.net_error = code[0] if code else ""
+            if run.net_error:
+                self._log(run, f"the browser said {run.net_error}")
             gone = (f" I had just pressed \u201c{_short(run.maybe_sent)}\u201d, so it may have gone in: check your "
                     "email or the site first." if run.maybe_sent else "")
             self._pause(run, "stuck", f"The application went on to {where} couldn't be reached, so the page "
@@ -7323,7 +7329,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         _went_left(run, result, before, lap.data)
         if await self._took_it_on(run, ps, lap.data):
             return _Then.AGAIN
-        if await self._end_held_jobs(run, lap.data):
+        opened = await self._end_held_jobs(run, lap.data)
+        if await self._end_open_jobs(run, lap.data) or opened:
             self._put_all(run)
             lap.data, lap.text = await self._look()
         if ps.back_from is not None and (result["filled"] or attested or _values(before) != _values(lap.data)):
@@ -9053,13 +9060,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
         await self._until(ACCOUNT_DRAW_WAIT, WAIT_STEP, drawn)
 
-    async def _said_terms(self, boxes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False) -> list[dict[str, Any]]:
         """A Create Account form's terms boxes, less a bare one ("I agree", "I consent") or one agreeing to "the
         documents above" (Air Liquide's) whose words just above it say what it agrees to and that's more than the
         site's terms: job alerts, a talent network, texts, marketing (the safety audit of Oct 12). Those are the
         person's (_terms_above); and so is any whose page has it agree to what the desk never agrees to, read as an
         application's own box is (review_check.box_agrees: a jury trial given up, or autodialed calls taken, in the
-        words above "I agree to the Terms and Conditions"), or whose page can't be read."""
+        words above "I agree to the Terms and Conditions"), or whose page can't be read. `in_window`: a box in a modal
+        window is read with that window's words alone (an email-first site's agreement step)."""
         if not boxes:
             return []
         kept = []
@@ -9070,6 +9078,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             now = there.get(str(box.get("id")))
             if not words or now is None:
                 continue
+            window = await self.srv.browser.window_words(box["id"]) if in_window else None
+            said = window if window is not None and len(window) < PAGE_WORDS else words
             if _BARE_AGREE.match(label) or _READ_ABOVE.search(label) or _READ_UNDERSTOOD.match(label):
                 # (gone, or not read: not ticked; agreed to, or read and understood, anything else: the person's)
                 above = await self.srv.browser.words_before(box["id"]) or ""
@@ -9078,15 +9088,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 # (from the last box above it, a bare "I agree" too; one of two boxes of the same words can't be told
                 # from the other in the page's, and is read in those just above it)
                 twins = sum(norm(f.get("label") or "") == norm(label) for f in others) > 1
-                near = f"{above}\n{label}" if twins else from_the_box_before(words, now, others)
+                near = f"{above}\n{label}" if twins else from_the_box_before(said, now, others)
                 own = max(near.rfind(label), 0)
                 last = max((m.end() for m in _BARE_AGREE_LINE.finditer(near, 0, own)), default=0)
                 if box_agrees(near[last:], [now] if twins else others, now, apart):
                     continue
             else:
-                if box_agrees(words, others, now, apart):
+                if box_agrees(said, others, now, apart):
                     continue
-                above = words_above(words, now, AGREED_WORDS, apart)
+                above = words_above(said, now, AGREED_WORDS, apart)
             kept.append({**box, "words_above": above})  # (what it agrees to, kept with the agreement: Run.agreed)
         return kept
 
@@ -9477,6 +9487,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         # (the sentence, and beside it the words just above the box, which it may not be among)
                         near = q.get("about") or ""
                         q = {**q, "about": near if said in near else f"{said} \u2026 {near}" if near else said}
+            elif q.get("kind") == "checkbox" and q.get("id") and not q.get("about") and _NAMES_TERMS.search(label):
+                # (its terms are in a window its link opens, on no page the person has seen: what they agree to. The
+                # page is read once for all of these: none of the looks is used up)
+                with contextlib.suppress(Exception):  # (gone, or not read: the card as it was)
+                    page = page or await self._box_page()
+                    box = page[1].get(str(q["id"]))
+                    if box is not None and (said := window_agrees(list(page[1].values()), box, page[2])):
+                        q = {**q, "about": f"Its terms say: {said}"}
             out.append(q)
         return out
 
@@ -10891,7 +10909,8 @@ def _account_card_boxes(fields: list[dict[str, Any]], headings: list[str] | None
     asks = [f for f in boxes if re.search(r"\bquestions?\b", f.get("label") or "", re.I)
             and not re.search(r"\banswers?\b", f.get("label") or "", re.I)]
     answers = [f for f in boxes if f not in asks]
-    if len({placed_key(f) for f in boxes}) < len(boxes):
+    # (nor two rows of the same labels: what tells them apart is what's typed beside them, an answer maybe)
+    if len({placed_key(f) for f in boxes}) < len(boxes) or any(f.get("twin") for f in boxes):
         return []
     # (an answer for each question: one the label patterns miss, "Your response", leaves the form to the browser)
     return boxes if asks and len(answers) >= len(asks) else []
@@ -13476,15 +13495,17 @@ def _rowed(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # What a box read on the page is asked with on the card
-_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "role")
+_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "role", "twin", "row_text")
 
 
 def placed_key(field: dict[str, Any]) -> str:
     """The key of an answer given for one box: the desk sends "section | label | sub-label" (in a job's or school's row
     the profile doesn't have, whose row it is in the section's place, so its answer stays its own as rows come and
-    go)."""
+    go). A box another on the page shares all of those with (`twin`: a skills table's "Type*") has its row's own words
+    after them (`row_text`), never its place."""
     where = field.get("whose") or field.get("section") or ""
-    return question_key(f"{where} | {field.get('label') or ''} | {field.get('sublabel') or ''}")
+    row = f" | {field.get('row_text') or ''}" if field.get("twin") else ""
+    return question_key(f"{where} | {field.get('label') or ''} | {field.get('sublabel') or ''}{row}")
 
 
 def own_key(field: dict[str, Any]) -> str:
@@ -13498,9 +13519,12 @@ def own_key(field: dict[str, Any]) -> str:
 
 def once_key(once: Collection[str], field: dict[str, Any]) -> str:
     """The key this box's answer for this application is under (`once`: Run.once): its own (own_key), else its label's;
-    one job's or school's box only by its own (one_entrys): an "Available Start Date" is never a past job's."""
+    one job's or school's box only by its own (one_entrys): an "Available Start Date" is never a past job's, and one
+    of several boxes with the same words (`twin`) only by its own, or one answer would go in every row."""
     placed = own_key(field)
-    return placed if placed in once or one_entrys(field) else question_key(field.get("label") or "")
+    if placed in once or one_entrys(field) or field.get("twin"):
+        return placed
+    return question_key(field.get("label") or "")
 
 
 def _past_places(run: Run) -> set[str]:

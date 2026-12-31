@@ -373,15 +373,19 @@ def test_their_press_of_a_continue_that_sends_goes_once(srv, job_apply_home, ste
     last = page(script=AS_ITS_SENT).replace("Submit Application", "Continue")
     pages = {"/apply/1": last} if steps == 1 else {**CONT, "POST /posted": last}
     site = Site({**pages, "POST /sent": THANKED}, {"/sent": 6})
+    late = []
 
     async def person(srv, a):
         tab = await as_its_filled(srv) if steps == 1 else await the_tab(
             srv, "() => !!(fn.value && ln.value) && document.body.innerHTML.includes('f.onsubmit')")
         await asyncio.sleep(after)
+        # (on a slow machine the desk's press may have reached the site by now: theirs is then a second one, their own,
+        # on a page that still shows the button. The desk's is one all the same)
+        late.extend(site.sent())
         await tab.click("#s", no_wait_after=True)
 
     r = goes(srv, job_apply_home, site, who, person)
-    assert len(site.sent()) == 1, (site.posts, r.log)
+    assert 1 <= len(site.sent()) <= 1 + len(late), (site.posts, r.log)
     assert (r.status == "submitted" and r.marked and "says" in r.reason
             or r.need == "check_submit" and r.reason.startswith("You pressed")), (r.reason, r.log)
     # (heard as the desk's own where it landed inside the desk's press: the card says whose it was all the same)

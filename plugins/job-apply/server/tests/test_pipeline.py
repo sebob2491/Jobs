@@ -5701,6 +5701,30 @@ def test_a_job_at_its_review_page_has_that_pages_address(srv, monkeypatch):
     assert r.status == "ready" and r.url.endswith("review.html"), (r.url, r.reason, r.log)
 
 
+def test_a_page_that_goes_on_as_its_button_is_read_is_looked_at_again(srv, monkeypatch):
+    """CI's run 52910652787 (and 2 of 24 on a busy machine): a slow step went on just as the desk was about to press its
+    button again, and the job stopped on "Execution context was destroyed", with nothing pressed."""
+    from job_apply import browser as b
+    monkeypatch.setattr(b, "ELEMENT_INFO_JS", """async (el) => {
+      if (el.id === 'save') { location.href = 'review.html'; await new Promise(() => {}); }
+      return (""" + b.ELEMENT_INFO_JS + ")(el); }")
+    job = srv.add_job(url=fixture_url("site/ukg-prefill.html"), title="Field Service Engineer",
+                      company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert r.status == "ready" and not r.maybe_sent and r.url.endswith("review.html"), (r.status, r.reason, r.log)
+
+
 def test_a_resume_parse_notice_is_not_an_error(srv, monkeypatch):
     """Nikon's UKG Pro (live run 16, Oct 11): its Skills step took a moment to save, with the resume parse's
     notice ("... has been used to pre-fill part of your application. Please verify that all of your information
@@ -7862,6 +7886,37 @@ def test_a_try_held_for_the_persons_submit_holds_every_send_but_theirs(srv, job_
     assert r.status == "ready" and r.reason.endswith(pipeline._RETRY_HELD_SAYS), r.reason
     applier.submit_now(job["id"])
     assert not r.retry_held and list(applier.tasks) == [("submit", job["id"])]
+
+
+def test_a_page_that_couldnt_be_reached_keeps_chromiums_own_error(srv, job_apply_home, monkeypatch):
+    """The Windows run of 3701c61 met a chrome-error page, and neither the job's log nor the stop's record said why."""
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    job = srv.add_job(url=fixture_url("site/sso-unreachable.html"), title="FSE", company="Example Fab")["job"]
+    applier = Applier(srv)
+    look = applier._look
+
+    async def as_chrome_draws_it(*args, **kwargs):  # (Playwright's headless shell, CI's, draws that page blank)
+        data, text = await look(*args, **kwargs)
+        if str(data.get("url") or "").startswith("chrome-error://") and "ERR_" not in text:
+            text = "This site can\u2019t be reached\n127.0.0.1 refused to connect.\nERR_CONNECTION_REFUSED\nReload"
+        return data, text
+    monkeypatch.setattr(applier, "_look", as_chrome_draws_it)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status == "needs_you" and r.job_id not in applier._slots, about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert r.code == "site_unreachable" and r.net_error.startswith("ERR_"), (r.code, r.log)
+    assert f"the browser said {r.net_error}" in r.log, r.log
+    folder = Path(srv.tracker().get(job["id"])["folder"]) / "debug"
+    [record] = folder.glob("*/stop.json")
+    assert json.loads(record.read_text(encoding="utf-8"))["net_error"] == r.net_error
 
 
 @pytest.mark.parametrize("page", ["email-step-try-later.html", "email-step-then-502.html", "sso-unreachable.html"])
@@ -22217,3 +22272,27 @@ def test_a_job_whose_submit_was_pressed_is_never_told_nothing_was_sent(srv, monk
     assert "Nothing was sent" not in r.reason, r.reason
     assert r.reason.startswith("Submit was pressed for this job before and no confirmation showed, so it may have "
                                "gone through: check your email or the site first. "), r.reason
+
+
+@pytest.mark.parametrize("school, options, says", [
+    ("Example High School", ["Abilene Christian University", "Academy of Art College", "Other"],
+     "its list has “Other” for a school"),
+    ("Example High School", ["Abilene Christian University", "Academy of Art College"],
+     "its list is of colleges and universities alone"),
+    ("Example High School", ["Abilene Christian University", "Example Trade School"], None),
+    ("Example State University", ["Abilene Christian University", "Academy of Art College"], None),
+    ("Example High School", ["Example High School", "Other"], None)])
+def test_a_school_a_sites_list_doesnt_name_says_what_the_list_offers(srv, job_apply_home, school, options, says):
+    """Five Guys (the probe of 0.4.89): the profile's school isn't on its School Name list. The list's own "Other" is
+    named where it has one, never a near name."""
+    (job_apply_home / "profile.yaml").write_text(json.dumps({"education_history": [{"school": school}]}),
+                                                 encoding="utf-8")
+    box = {"id": "a", "label": "School Name*", "section": "Education 1", "required": True, "kind": "combobox",
+           "options": options, "error": "it didn't take it"}
+    said, _, code = Applier(srv)._entry_gaps(Run(1, "Crew Member", "Example Burgers"),
+                                             {"url": "https://careers.example.com/x", "fields": [box]}, [box])
+    assert code == "box_refused_answer"
+    if says:
+        assert f"For {school} in Education 1, {says}" in said, said
+    else:
+        assert f"For {school} in Education 1" not in said, said

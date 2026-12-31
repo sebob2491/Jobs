@@ -310,6 +310,8 @@ ADD_TRIES, ADD_PRESS_TIMEOUT, ADD_COVER_WAIT = 3, 3000, 1500
 # How long a click may wait for its button to become clickable, in ms.
 CLICK_TIMEOUT = 8000
 PRESSED_WAIT = 3  # seconds the page is given, after a click, to say whether the press was taken back (_press_as_it_was)
+# Playwright's words for a page that went on to another while a script ran in it
+_PAGE_WENT_ON = re.compile(r"Execution context was destroyed")
 CHANGED_AS_PRESSED = ("The button or the page's step became another one just as it was to be pressed, so nothing was "
                       "pressed. Look at the page again (inspect_form).")
 # The reading of the page (its "reading") that the press the desk is making was decided on; 0 for none (Claude's tools)
@@ -2569,7 +2571,14 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 loc, text = self._named(page, target)
                 button = target if loc is not None else ""  # (named by its id)
                 steps = self._steps_read.get(decided_on.get()) or await self._steps_now(page)
-                loc, info = await self._clickable(page, loc, text, allow_submit, target, agreement)
+                try:
+                    loc, info = await self._clickable(page, loc, text, allow_submit, target, agreement)
+                except PlaywrightError as e:
+                    # (the page went on to another as the button was read: nothing is pressed yet, so it's looked at
+                    # again. Only here: once a press may have landed, such an error says nothing of what it did)
+                    if isinstance(e, PlaywrightTimeout) or not _PAGE_WENT_ON.search(str(e)):
+                        raise
+                    raise KeyError(CHANGED_AS_PRESSED) from None
                 before, note = page.url, None
                 # (a new tab from now on is this press's: set under the lock, so a click waiting for it never claims
                 # another's tab, the review of Oct 15)
@@ -2799,6 +2808,19 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     "el => el.closest('[role=\"dialog\"], [role=\"alertdialog\"], dialog[open], [aria-modal=\"true\"]')"
                     "?.innerText || ''", timeout=3000))[:EVERY_WORD]
             return ""
+
+    async def window_words(self, element_id: str) -> str | None:
+        """The words of the modal window a box stands in (aria-modal, or a dialog shown modally), or None where it
+        stands in none, or once it's gone: what stands behind that window says nothing of the box."""
+        async with self._lock:
+            page = await self.page()
+            try:
+                said = await self._locator(page, element_id).evaluate(
+                    "(el) => { const d = el.closest('[aria-modal=\"true\"], dialog:modal'); "
+                    "return d ? d.innerText || '' : null; }")
+            except PlaywrightError:
+                return None
+            return str(said) if said else None
 
     async def words_before(self, element_id: str) -> str | None:
         """The words just before a box: the nearest text before it, its own label's aside, within the blocks around

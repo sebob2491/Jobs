@@ -19,11 +19,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _degree_words, _employer_key, _entry_slot, _may_be_employer,
-                       _partial_study, _with_context, another_persons, anothers_section, choose_option, clean_label,
-                       degree_key, entry_date, entry_dates, is_empty_value, is_present, month_and_year,
-                       named_by_its_choices, norm, plain_letters, polarity, profile_entries, resolve_field,
-                       said_the_same, same_date, shows_the_profiles, still_held, still_to_come, typed_id, unset_choice)
+from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _asks_how_heard, _degree_words, _employer_key, _entry_slot,
+                       _may_be_employer, _partial_study, _with_context, another_persons, anothers_section,
+                       choose_option, clean_label, degree_key, entry_date, entry_dates, held_job_of,
+                       is_decline, is_empty_value,
+                       is_present, month_and_year, named_by_its_choices, norm, plain_letters, polarity,
+                       profile_entries, resolve_field, said_the_same, same_date, shows_the_profiles, still_held,
+                       still_to_come, typed_id, unset_choice)
 from .config import Profile
 from .formjs import Unopened
 from .never import (_RESTRICTS, BEYOND_CHECK, EMAILS, FUTURE_ROLES, JOB_NEWS, MAIL, PARAGRAPH_WORDS, PRECISE,
@@ -73,6 +75,8 @@ SAID = {
               "read what the site took from your resume before you send",
     "loading": "a window saying the page was loading stayed over it, so the site may have changed its answers",
     "unseen": "{why}",
+    "stand_in": "the page says its application system is down and this form only stands in for it, so it may not be "
+                "your application: \u201c{why}\u201d",
     "profile": "{label} shows {shows}, from before you changed it; your answer is now {yours}",
     "forgotten": "{label} shows {shows}, which you've since taken out of your profile or the desk's remembered answers",
     "old_file": "{label} holds {shows}, as it was before you changed that file",
@@ -649,8 +653,31 @@ def _rows(raw: list[dict[str, Any]], fields: list[dict[str, Any]], prof: Profile
             if box in ("Company", "School") and not _nothing_in(f):
                 row.named = i
     for row in rows:
-        row.boxes |= _as_from_and_to(row.dates, raw)
+        row.boxes |= _from_says(row.boxes, raw, prof) if row.numbered else _as_from_and_to(row.dates, raw)
     return rows
+
+
+def _from_says(boxes: dict[int, dict[str, Any]], raw: list[dict[str, Any]],
+               prof: Profile) -> dict[int, dict[str, Any]]:
+    """A numbered block's bare "Month" and the "Year" right after it that says "From year" (UKG's first step), as its
+    From. Nothing else of a numbered block is guessed at."""
+    out: dict[int, dict[str, Any]] = {}
+    for i, f in boxes.items():
+        year = boxes.get(i + 1)
+        if norm(clean_label(f.get("label") or "")) != "month" or norm(f.get("sublabel")) or year is None \
+                or norm(year.get("sublabel")) != "from year" \
+                or not norm(clean_label(year.get("label") or "")).startswith("year"):
+            continue
+        # (both its end boxes empty on a job the profile doesn't say is still held: it would go in as one that is)
+        ends = [b for b in boxes.values() if norm(clean_label(b.get("label") or "")) in ("to month", "to year")]
+        if ends and all(_nothing_in(b) for b in ends):
+            company = next((str(b.get("value") or "") for b in boxes.values() if norm(clean_label(
+                b.get("label") or "")) in ("company", "company organization")), "")
+            if held_job_of(prof, company, f"{f.get('value') or ''} {year.get('value') or ''}")[0] is None:
+                continue
+        out[i] = {**raw[i], "label": "From", "sublabel": "Month", "bare_month": True}
+        out[i + 1] = {**raw[i + 1], "label": "From", "sublabel": "Year"}
+    return out
 
 
 def _as_from_and_to(dates: list[tuple[int, str, str]], raw: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
@@ -813,6 +840,33 @@ def _by_its_heading(f: dict[str, Any], label: str, where: str) -> Look:
     return Look("check_file", label, section=where)
 
 
+_LISTS = ("select", "listbox", "combobox")
+
+
+def _names_the_site(i: int, fields: list[dict[str, Any]], mine: Mapping[str, Put | None],
+                    theirs: Collection[str]) -> bool:
+    """Is this a "Please specify" list right after the how-heard list of its section, holding that one's answer with
+    nothing but "career(s)", "page" or "(web)site" added to it (EMD's "Company Website Career Page")? Only where the
+    how-heard answer is the desk's or the person's."""
+    f, before = fields[i], fields[i - 1] if i else None
+    if before is None or norm(clean_label(f.get("label") or "")) != "please specify" or f.get("kind") not in _LISTS \
+            or before.get("kind") not in _LISTS or f.get("section") != before.get("section") \
+            or not _asks_how_heard(clean_label(before.get("label") or ""), listed=True) \
+            or not _accounted(before, mine, theirs):
+        return False
+    said, shows = norm(_words(before.get("value"))).split(), norm(_words(f.get("value"))).split()
+    return bool(said) and shows[:len(said)] == said and set(shows[len(said):]) <= {"career", "careers", "page", "site",
+                                                                                 "website"}
+
+
+def _the_forms_language(f: dict[str, Any], fields: list[dict[str, Any]]) -> bool:
+    """Is this the "Language" list of a disability self-identification form, known by the form's own choices beside it
+    (Workday's)? It picks the words the form is shown in: nothing about the person."""
+    return norm(clean_label(f.get("label") or "")) == "language" and f.get("kind") in _LISTS and any(
+        sum(bool(re.search(r"\bdisabilit", norm(o))) for o in other.get("options") or []) >= 2
+        and any(is_decline(str(o)) for o in other.get("options") or []) for other in fields)
+
+
 def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mine: Mapping[str, Put | None],
           theirs: Collection[str] = (), attests: Callable[[dict[str, Any]], bool] = lambda f: False,
           agreed_only: bool = False) -> Iterator[tuple[str, Look]]:
@@ -918,7 +972,8 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
         elif i in placed and _a_degree_not_theirs(placed[i], prof):
             yield fid, Look("degree", label, shows, section=where)
         elif f.get("required") and not (f.get("readonly") and f.get("kind") in ("text", "textarea")) \
-                and not _DRAWN_FROM_THE_ZIP.fullmatch(norm(label)) and not attests(f):
+                and not _DRAWN_FROM_THE_ZIP.fullmatch(norm(label)) and not attests(f) \
+                and not _names_the_site(i, fields, mine, theirs) and not _the_forms_language(f, fields):
             yield fid, Look("no_source", label, shows, section=where)
 
 
@@ -1564,6 +1619,55 @@ def _terms_say(words: str, own: Collection[str], rights: bool = False) -> list[s
     return found
 
 
+# A box whose words name terms that a window holds
+_NAMES_TERMS = re.compile(r"\b(?:terms|conditions|agreement|policy|notice)\b", re.I)
+
+
+def window_agrees(fields: Collection[dict[str, Any]], box: dict[str, Any], apart: Collection[str]) -> str:
+    """What the window a box's link opens has the person agree to (Edward Jones': "you agree to receive text
+    messages"), for the box's card: the sentences of the page's unopened windows that say what the desk never agrees
+    to, where this is the page's only box that names terms, its links open one window alone (with two of either, whose
+    window is whose isn't known), and the window's own heading is in the box's words. "" for none."""
+    def names(f: dict[str, Any]) -> bool:
+        return f.get("kind") == "checkbox" and bool(_NAMES_TERMS.search(clean_label(f.get("label") or "")))
+
+    windows = [part for part in apart if isinstance(part, Unopened)]
+    if not names(box) or len(windows) != 1 or any(names(f) for f in fields if f.get("id") != box.get("id")):
+        return ""
+    heading = norm(next((line for line in windows[0].splitlines() if line.strip()), ""))
+    if len(heading) < 5 or f" {heading} " not in f" {norm(clean_label(box.get('label') or ''))} ":
+        return ""
+    found = [s for part in windows for s in _sentences(part)
+             if not s.rstrip().endswith("?")
+             and _never_for_them(_NOT_AGREEING.sub(" ", s), only=_AGREEMENT_KINDS | {"texts or calls"})]
+    return " \u2026 ".join(dict.fromkeys(found))[:ABOUT_WHOLE]
+
+
+# An account box ("I agree to creating this account ...") and what the page says making the account does
+_ACCOUNT_BOX = re.compile(r"\b(?:creat\w*|open\w*|regist\w*)\b.{0,40}\baccount\b", re.I)
+_BY_MAKING_IT = re.compile(r"\bby\s+(?:creating|registering|opening|clicking|pressing|selecting)\b[^.!?\n]{0,40}?"
+                           r"\b(?:account|register)\b", re.I)
+# (an invitation to make one, right under a line that signs the person up)
+_MAKE_ONE_TO = re.compile(r"\s*create (?:your|an|a new) account to\b", re.I)
+_MADE_SIGNS_UP = PRECISE | {FUTURE_ROLES, EMAILS}
+
+
+def _making_it_signs_up(above: str) -> str:
+    """The words above an account box that say making the account signs the person up for what the desk never agrees
+    to (job alerts, a talent community, a newsletter): what follows "By creating this account ..." down to the box, its
+    lines and list items as one, or a line that signs up, right over "Create your account to ...". "" where none."""
+    found = _BY_MAKING_IT.search(above)
+    if found is not None:
+        said = " ".join(above[found.start():].split())[:ABOUT_WHOLE]
+        if _never_for_them(said, only=_MADE_SIGNS_UP):
+            return said
+    lines = [line.strip() for line in above.splitlines() if line.strip()]
+    for before, line in zip(lines, lines[1:]):
+        if _MAKE_ONE_TO.match(line) and _never_for_them(before, only=_MADE_SIGNS_UP):
+            return before
+    return ""
+
+
 def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any], apart: Collection[str] = ()) -> str:
     """What ticking a box, or picking its agreement, would agree to that the desk never agrees to for the person: a
     sentence of the page (a waiver first), or "" where none does. The words above the box are read as they would be with
@@ -1574,6 +1678,8 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
     where it says so or they come right after, and in the frames, shadow roots, read-only boxes, folded sections and
     unopened windows (`apart`), which can't be placed on the page. A right given up counts past the boxes between."""
     at = _box_at(text, box)
+    if _ACCOUNT_BOX.search(clean_label(box.get("label") or "")) and (said := _making_it_signs_up(text[:at])):
+        return said[:ABOUT_WHOLE]
     others = [f for f in fields if isinstance(f, dict) and f.get("id") != box.get("id")]
     ticked = {**box, "kind": "checkbox", "value": True}
     on = list(_agreements(text, [*others, ticked], signed_to=at))
@@ -2275,12 +2381,16 @@ def going_on_agrees(text: str, fields: Collection[dict[str, Any]], button: str, 
         # (one only named isn't what a privacy policy's own words take: Randstad's "waiver" heading, live)
         takes = [s for s in takes if there and (not _A_POLICY.search(s) or _MORE_THAN_IT.search(_A_POLICY.sub(" ", s)))]
     if takes:
-        return takes[0][:ABOUT_WHOLE]
+        # (the release or waiver itself, where the page's words hold it: above "by clicking below you are signing")
+        right = next((s for s in _lines_of_a_right(text, own) if _THEY_RELEASE.search(s) and _gives_a_right(s)), "")
+        return (right or takes[0])[:ABOUT_WHOLE]
     # (nor a posting's Apply: what stands beside it is the posting and its site's terms, Henderson's NEOGOV, saved)
     taken = any(_takes_it(f) for f in fields if isinstance(f, dict))
     return "" if taken or _ENTERS.match(button) and not sends else (binds or named)[:ABOUT_WHOLE]
 
 
+_THEY_RELEASE = re.compile(r"\bhereby (?:release|discharge|waive)s?\b|"
+                           r"\b(?:i|you|applicant|undersigned)\b[^.]{0,60}?\b(?:release|discharge|waive)s?\b", re.I)
 # (the applicant speaks, never a posting of the work: "You waive late fees and resolve customer claims")
 _THEY_SAY = re.compile(r"\b(?:i|undersigned|hereby|the applicant)\b|\byou (?:\w+ )?agree\b", re.I)
 # (and what a posting over a one-page form says of the job's own agreement, taken with an offer, or of its work)
@@ -2516,6 +2626,18 @@ _FOLDED = re.compile(r"\b(\d{1,3})(?: \d{1,3})? total item(?:\(s\)|s)?\b[^.]{0,1
 def folded_from_resume(text: str) -> int:
     """How many things a page says it took from the resume into a part folded away unread; 0 for none."""
     return max((int(m[1]) for m in _FOLDED.finditer(" ".join(text.split()))), default=0)
+
+
+# A form that stands in while the site's application system is down (Dignity Health's, its iCIMS out): both said
+_STAND_IN = re.compile(r"\b(?:application|applicant|recruiting|careers?) (?:software|system|site|portal) (?:is )?"
+                       r"(?:currently |temporarily )?(?:experiencing an outage|unavailable|down)\b[^.!?]{0,40}[.!?]\s+"
+                       r"in the meantime\b[^.!?]{0,120}\b(?:fill (?:out|in)|complete) this form\b[^.!?]{0,200}", re.I)
+
+
+def stand_in(words: str) -> str:
+    """What a page says where its form only stands in for the application while the site's own system is down, or ""."""
+    found = _STAND_IN.search(" ".join((words or "").split()))
+    return found[0][:ABOUT_WHOLE] if found else ""
 
 
 def kept_resume(text: str) -> str:

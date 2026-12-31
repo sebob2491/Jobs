@@ -1185,3 +1185,13 @@ def test_no_tool_types_in_a_box_that_signs_one_away(srv):
     assert [f["label"] for f in auto["theirs_to_sign"]] == [name["label"]], auto
     assert name["id"] not in {f["id"] for f in [*auto["filled"], *auto["needs_input"]]}, auto
     assert after == "By my own hand"
+
+
+@pytest.mark.parametrize("release", [
+    "I hereby authorize Example Fab to check this, and I release Example Fab from all claims and liabilities arising "
+    "from it.",
+    "I authorize Example Fab to ask my prior employers about me and hereby release them from all liability."])
+def test_the_card_quotes_the_release_itself_not_a_line_about_clicking(release):
+    """Onto Innovation's and Panera's cards (run 52093724087) quoted a harmless line about clicking buttons."""
+    words = f"{release}\n(BY CLICKING NEXT BELOW YOU ARE ELECTRONICALLY SIGNING THIS FORM)"
+    assert going_on_agrees(words, [], "Next") == release
