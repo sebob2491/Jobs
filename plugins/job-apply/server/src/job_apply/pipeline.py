@@ -8150,6 +8150,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         "again later), then press Carry on.", code="blank_page")
             return _Then.STOP
         if blank:
+            if run.maybe_in:  # (as above)
+                self._said_maybe_sent(run)
+                return _Then.STOP
             self._pause(run, "stuck", "The page stayed blank: the site may be slow or down. Reload it in the desk's "
                         "browser window, then press Carry on.", code="blank_page")
             return _Then.STOP

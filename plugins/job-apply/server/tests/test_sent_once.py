@@ -125,6 +125,18 @@ def test_what_a_press_that_may_have_sent_it_led_to_is_never_loaded_again(srv, jo
 
 
 @needs_browser
+@pytest.mark.parametrize("who", ["autopilot", "person"])
+def test_the_other_blank_page_stop_asks_whether_it_went_in_too(srv, job_apply_home, monkeypatch, who):
+    """CI on Windows, Dec 31: the browser closed as their press went, the tab opened after it was blank with nothing
+    pressed on that pass, and its card said to reload it first (the stop for a page not read as one a press led to)."""
+    monkeypatch.setattr(pipeline, "BLANK_PAGE_WAIT", 1)
+    monkeypatch.setattr(pipeline, "_nothing_drawn", lambda *args: False)
+    site = Site({ONE: button("Continue"), "POST /sent": BLANK, "/sent": BLANK}, {})
+    r = goes(srv, job_apply_home, site, who)
+    assert len(site.sent()) == 1 and r.need == "check_submit" and "eload" not in r.reason, (r.reason, r.log)
+
+
+@needs_browser
 def test_a_page_that_says_another_step_follows_is_still_loaded_again(srv, job_apply_home, monkeypatch):
     """Workday's say which step they are: a press there sent nothing, and "please refresh the page" is done."""
     monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
