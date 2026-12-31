@@ -211,6 +211,36 @@ def test_their_press_as_soon_as_the_boxes_are_full_goes_once(srv, job_apply_home
 
 
 @needs_browser
+@pytest.mark.parametrize("who", ["autopilot", "person"])
+def test_what_they_did_before_the_desk_was_done_filling_is_waited_for_too(srv, job_apply_home, monkeypatch, who):
+    """The person fills an optional box and leaves it while the desk is still at its own: the site is still saving that
+    when the desk is done, and it was sent all the same, as what went before then was never counted (a busy machine)."""
+    monkeypatch.setattr(pipeline, "ANSWER_WAIT", 2)
+    theirs, done = asyncio.Event(), browser_hands.Hands.desk_done
+
+    async def late(self, *args):
+        await theirs.wait()
+        await done(self, *args)
+
+    monkeypatch.setattr(browser_hands.Hands, "desk_done", late)
+
+    async def person(srv, a):
+        tab = await as_its_filled(srv)
+        await tab.focus("#more")
+        await tab.keyboard.type("ab")
+        await tab.keyboard.press("Tab")
+        while not any(path == "/bg" for path, _ in site.posts):
+            await asyncio.sleep(0.02)
+        theirs.set()
+
+    site = Site({"/apply/1": page(BOXES + MORE, f'more.addEventListener("change",()=>{BG})'), "POST /sent": THANKED},
+                {"/bg": 60})
+    r = goes(srv, job_apply_home, site, who, person)
+    assert not site.sent() and r.status == "ready", (r.reason, r.log)
+    assert "the site was still working on something you did" in " ".join(r.look_at), r.look_at
+
+
+@needs_browser
 def test_a_box_of_theirs_the_site_never_answers_is_said_in_true_words(srv, job_apply_home, monkeypatch):
     """What the person put in is still being saved by the site after the longest wait: it's left to them."""
     from job_apply import pipeline
