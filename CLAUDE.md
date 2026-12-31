@@ -94,7 +94,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     0.4.81 made on a posting's own page: Home's notice, "Apply again" and "It went in");
   - `report.py`: problem reports;
   - `history.py`: the desk's run history (`runs.jsonl`, the This week window);
-  - `render.py`: a resume or cover letter as a PDF;
+  - `render.py`: a resume or cover letter as a PDF, and the simple resume the desk makes for someone who has none
+    (`simple_resume_html`), with one mark a file of what it was made of (`made-resume/<sha256>.json`);
   - `resume_local.py`: what a resume states, read on this computer (PDF with pypdf, Word's own XML; no network, no
     log of a word of it) into the setup window's empty boxes; what it isn't sure of stays empty, and it never says
     whether a degree was finished;
@@ -673,6 +674,11 @@ words stored again after a wait of more than 5 minutes. No test, check or review
   - A yes or no of the profile's answers only a question put to the person: one about someone else ("Is your spouse a
     U.S. citizen?"), turned round ("Are you not a U.S. citizen?", "Would you have any objection to relocating?") or
     about their authorization's end is asked (`autofill._not_theirs_to_say`).
+  - A resume the desk makes (`render.py`) says only what the person entered in setup, never that a school was finished
+    where they didn't say so. It is shown first and kept on their press alone, and never takes the place of a file of
+    theirs, in the folder or in the profile. Only one the desk made is made again by itself when the profile changes,
+    right before an upload; where that can't be done the job stops (`resume_not_remade`), and a page that holds an older
+    one is never sent by the desk itself (`Applier._made_before`).
 - **Remembered answers** (an answer given on a card, kept in the person's `answers.yaml`) stay where they were given:
   - one from another person's or thing's section (an emergency contact, a reference, a past employer, a school) only
     under that same section, and none from elsewhere under one; one about one employer's place or one posting's terms

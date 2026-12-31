@@ -828,6 +828,7 @@ button.pickbtn[aria-pressed=true] { border-color: var(--accent); background: var
 button.pickbtn { max-width: 100%; }
 button.pickbtn .small { display: block; font-weight: 400; max-width: 100%; white-space: normal; }
 #setup .consent { margin: 12px 0; display: block; }
+#setup iframe.resume-shown { width: 100%; height: 420px; border: 1px solid var(--control-line); background: #fff; }
 #setup .consent label { display: flex; gap: 8px; align-items: baseline; }
 #setup details.meaning { margin: 4px 0 0 26px; }
 #setup details.meaning summary { cursor: pointer; color: var(--accent); }
@@ -1889,6 +1890,7 @@ body.stopped > :not(#stopped) { display: none; }
       <p class="small">High school counts too. Say if you finished: classes alone are never written as a degree.</p>
       <div id="setup-schools"></div>
       <button type="button" data-act="setup-add-school">Add a school</button>
+      <div id="setup-make"></div>
     </section>
     <section data-step="7" hidden>
       <p class="small" id="setup-keeps"></p>
@@ -6429,6 +6431,7 @@ async function openSetup(byItself = false, how = "walk", kept = false) {
                // the screens of a first setup not passed yet, and why the window opened; what was changed elsewhere
                // while the person changed it here; a Close pressed during a save, and the box they were in
                left: [...left], begun: left.length > 0, why: how === "consents" && !!left.length, clash: [], offer: [], closing: false,
+               preview: null,  // (the simple resume shown, before it's kept)
                // the rows as the resume gave them, and the search as it was when last read (setupSync, setupAreaSync)
                rowsRead: {}, areaWas: setupAreaOf(area),
                shut: false, lastBox: null, said: null};
@@ -6892,6 +6895,57 @@ const setupLevelBox = (s, i) => `<label class="q"><span>${s.finished === false ?
     .map(([v, words]) => `<option value="${v}" ${s.level === v ? "selected" : ""}>${esc(words)}</option>`).join("")}</select></label>`;
 const setupLevelSaid = (s, i) => s.finished === false && unfinishedSaved(s) ? `<p class="small" data-saved-as="${i}">Saved as
   “${esc(unfinishedSaved(s))}”: what you studied there, never counted as a degree.</p>` : "";
+// A simple resume for someone who has none, made from their jobs and schools: offered under them, shown before it's
+// kept (the preview is drawn with no script, and its words are never in the state)
+function renderSetupMake() {
+  const r = setupForm.resume || {}, w = setupWork, box = $("setup-make");
+  if (w.preview) {
+    box.innerHTML = `<h3>Your resume, as it would be</h3>
+      <iframe class="resume-shown" sandbox="" title="Your resume, as it would be made"></iframe>
+      <p class="pw-row"><button type="button" class="primary" data-act="setup-make-keep">Use this resume</button>
+      <button type="button" data-act="setup-make-close">Not now</button></p>`;
+    box.querySelector("iframe").srcdoc = w.preview.html;
+  } else if (r.made) {
+    box.innerHTML = `<p class="small">Your resume: ${esc(setupResumeName())}. The desk made it from your jobs and schools, and makes it
+      again when you change them. It goes to employers whose form asks for a resume.</p>`;
+  } else if (r.can_make) {
+    box.innerHTML = `<p class="small">No resume? The desk can make a simple one from your name, contact details, jobs and schools,
+      as you entered them. It goes to employers whose form asks for a resume. You see it before it is kept.</p>
+      <p class="pw-row"><button type="button" data-act="setup-make">Make a simple one from what I entered</button></p>`;
+  } else box.innerHTML = "";
+}
+// Shown (`keep` false) or kept (true): the screen is saved first, so that it's made of what is there
+async function setupMake(keep) {
+  const w = setupWork;
+  if (!setupForm || setupBusy || w.reading) return;
+  const seen = keep && w.preview ? w.preview.seen : "";
+  let said = null, kept = false;
+  setupFreeze(true);
+  try {
+    said = await setupSaveScreen(6);
+    changes += 1;
+    if (!said) {
+      w.typed.delete(6);
+      if (keep) { await setupPost("/api/profile/simple-resume", {keep: seen}); kept = true; await setupFresh(); w.preview = null; }
+      else w.preview = await api("/api/profile/simple-resume", {});
+    }
+  } catch (err) {
+    said = {text: setupWords(err), box: ""};
+    if ((err.data || {}).changed) {
+      try { w.preview = await api("/api/profile/simple-resume", {}); } catch { w.preview = null; }
+    }
+  }
+  setupFreeze(false);
+  if (!setupForm || setupWork !== w) return;
+  if (w.shut) { setupEnd(false, setupLost()); return; }
+  setupRedraw();
+  if (said) { setupSay(said.text, said.box); $("setup-theirs").hidden = !said.theirs; }
+  // (only where the person hasn't gone elsewhere meanwhile: a slow answer never takes the keyboard)
+  const to = w.preview ? $("setup-make").querySelector("[data-act=setup-make-keep]") : kept ? $("setup-h") : null;
+  if (to && (document.activeElement === document.body || $("setup-make").contains(document.activeElement))) to.focus();
+  if (kept) toast("That is your resume now.");
+  if (w.closing) { w.closing = false; setupTryClose(); }
+}
 // (drawn again when a row is added or removed; never as the person types or picks)
 function renderSetupRows() {
   setupHomeError();
@@ -6913,12 +6967,15 @@ function renderSetupRows() {
     <div class="wide" data-level-said="${i}">${setupLevelSaid(s, i)}</div>
     <p class="wide"><button type="button" class="link" data-setup-drop="schools" data-i="${i}">Remove this school</button></p>
     </div>`).join("") || `<p class="small">None yet.</p>`;
+  renderSetupMake();
 }
 function setupInput(e) {
   const t = e.target, screen = t.closest("[data-step]");
   if (!setupForm || !screen || t.type === "file") return;
   // (a text box's `change` comes as it is left, or hidden, with nothing new in it)
   if (e.type === "input" || t.type !== "text") setupTyped(Number(screen.dataset.step));
+  // (a preview of the resume is of what was there: a change to a job or school takes it away)
+  if (t.dataset.sfRow && e.type === "input" && setupWork.preview) { setupWork.preview = null; renderSetupMake(); }
   // (an error goes as its box is changed, or, of no box, as anything is)
   if (setupWork.said && (t.getAttribute("aria-invalid") || !document.querySelector("#setup [aria-invalid]"))) setupSay("");
   const box = t.dataset.sf || (t.dataset.sw === "town" ? "town" : "")
@@ -8313,6 +8370,7 @@ document.addEventListener("click", (e) => {
   }
   if (t.dataset.setupDrop && setupForm) {  // Remove this job, Remove this school, in Set up your profile
     const kind = t.dataset.setupDrop, gone = Number(t.dataset.i);
+    setupWork.preview = null;
     setupForm[kind].splice(gone, 1);
     // (the rows below move up, their "from your resume" with them)
     setupWork.marks = new Set([...setupWork.marks].flatMap((k) => {
@@ -8487,6 +8545,9 @@ document.addEventListener("click", (e) => {
   if (a === "setup-title-add" && setupForm) { setupTyped(); setupAddTitle(); }
   if (a === "setup-read" && setupForm) readResume(t);
   if (a === "setup-read-again" && setupForm && !setupWork.reading) setupReading(() => api("/api/setup/resume", {form: setupBlank()}));
+  if (a === "setup-make" && setupForm) setupMake(false);
+  if (a === "setup-make-keep" && setupForm) setupMake(true);
+  if (a === "setup-make-close" && setupForm) { setupWork.preview = null; renderSetupMake(); $("setup-make").querySelector("button")?.focus(); }
   if (a === "setup-add-job" && setupForm) {
     setupTyped();
     setupForm.jobs.push({title: "", company: "", location: "", start: "", end: ""});

@@ -227,6 +227,7 @@ CODE_WHY: dict[str, tuple[str, str]] = {
     "box_refused_answer": ("A box refused the profile's answer", "Being looked into"),
     "box_not_filled": ("A box the desk couldn't fill", "Being looked into"),
     "upload_not_kept": ("An upload the page didn't keep", "Being looked into"),
+    "resume_not_remade": ("The resume the desk made couldn't be made again", "Close the file, press Carry on"),
     "step_not_saved": ("Step not saved", "Being looked into"),
     "no_step_button": ("No step button found", "Being looked into"),
     "button_greyed": ("Step button greyed out", "Being looked into"),

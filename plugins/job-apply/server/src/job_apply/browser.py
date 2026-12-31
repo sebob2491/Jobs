@@ -920,6 +920,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         self._files_refused: dict[Page, dict[str, str]] = {}
         # and the label of such a box each tab has shown: a site may take the box away once it has a file
         self.resume_headings: dict[Page, str] = {}
+        # What the resume the desk made, last put in on each tab, was made of (render.made_of)
+        self.made_resumes: dict[Page, str] = {}
         # the tabs whose boxes the person changes are heard (mark_touches): the DevTools session, the main frame's id
         # and each marked frame's isolated world
         self._touch_marks: dict[Page, tuple[Any, str, dict[str, int]]] = {}
@@ -2386,6 +2388,14 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 if _desk_file(path):
                     raise PermissionError(f"{path.name} is one of the desk's own files (settings, passwords, "
                                           "answers), not a document to upload")
+                from . import render  # (render imports this module)
+
+                # a resume the desk made goes out as the profile says now, or not at all
+                path = await render.up_to_date(path)
+                if path is None:
+                    raise render.NoResume("your profile no longer names the resume the desk made, so it wasn't sent")
+                if (source := render.made_of(path)) is not None:  # (right before it goes: it may be made again after)
+                    self.made_resumes[page] = source
                 paths.append(path)
             if not paths:
                 raise FileNotFoundError("No file to upload")

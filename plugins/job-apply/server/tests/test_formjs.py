@@ -15,7 +15,8 @@ pytestmark = pytest.mark.skipif(not browser_available(), reason="no Playwright C
 
 def fields_of(srv, tmp_path, body: str) -> list[dict]:
     page = tmp_path / "form.html"
-    page.write_text(f"<!doctype html><html><body>{body}</body></html>", encoding="utf-8")
+    # (its encoding said: else Chromium guesses one, now and then the wrong one)
+    page.write_text(f"<!doctype html><meta charset=utf-8><html><body>{body}</body></html>", encoding="utf-8")
     run(srv.browser.goto(page.resolve().as_uri()))
     return run(srv.browser.inspect(include_dropdown_options=False))["fields"]
 
@@ -110,7 +111,7 @@ def test_a_please_wait_on_show_is_busy(srv, tmp_path):
         assert bool(run(srv.browser.inspect(include_dropdown_options=False)).get("busy")) is busy, html
     # never an error either, whatever its box says it is (the review of run 147's fixes: "Redirecting you...")
     for said in ("Please wait...", "Redirecting you...", "Redirecting…"):
-        page.write_text(f'<!doctype html><html><body><div role="alert">{said}</div></body></html>', encoding="utf-8")
+        page.write_text(f'<!doctype html><meta charset=utf-8><div role="alert">{said}</div>', encoding="utf-8")
         run(srv.browser.goto(page.resolve().as_uri()))
         assert run(srv.browser.inspect(include_dropdown_options=False))["errors"] == [], said
 

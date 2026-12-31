@@ -330,6 +330,14 @@ def fast_waits(request, monkeypatch):
         monkeypatch.setattr(browser, name, value)
 
 
+@pytest.fixture(autouse=True)
+def time_to_read(monkeypatch):
+    """A resume's reading gets as long as a crowded machine needs (one of GitHub's Windows ones took over the desk's
+    5 seconds): how long the desk gives it is test_a_reading_that_takes_too_long_is_given_up's to check."""
+    from job_apply import resume_local
+    monkeypatch.setattr(resume_local, "SECONDS_MOST", 60.0)
+
+
 # ---------------------------------------------------------------- one browser per worker
 # Each test used to start a Playwright and a Chromium of its own: about 1.2 s a test, for some 500 tests (the code
 # review of Oct 16). Now each xdist worker (or a run without xdist) starts them once, on an event loop its tests share

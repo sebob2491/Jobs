@@ -130,6 +130,8 @@ class Look:
             quoted["shows"] = f"set to {quoted['shows']}" if self.shows else "ticked"
         elif self.code == "other_answer":
             why = why or "your profile's answer is"
+        elif self.code == "old_file" and why:  # (the resume the desk made: no file of theirs changed)
+            said = "{label} holds {why}"
         elif self.code == "resume" and not self.shows:
             said = "{label} holds a file the site kept from before"
         elif self.code == "review_page":

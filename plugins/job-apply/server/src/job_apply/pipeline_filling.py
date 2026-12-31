@@ -328,7 +328,19 @@ class FillingMixin:
         asked = {pipeline.once_key((), q) for q in run.questions or [] if isinstance(q, dict)}
         answered = {*(run.ends_looked - set(ends)), *run.once, *run.asked_once, *run.asked_once.values(), *asked} - {""}
         self._keep_heading(run)  # (before the resume goes in: a tab or a desk that ends midway forgets nothing)
-        result = await self.srv.autofill(job_id=run.job_id, answered=sorted(answered), **how)
+        made, over, result = self.srv.browser.made_resumes, run.went_in.over, dict[str, Any]()
+        made.pop(run.page, None)
+        try:
+            result = await self.srv.autofill(job_id=run.job_id, answered=sorted(answered), **how)
+        finally:
+            # (one the page held already goes by what it was made of when it went in; so does one that may have gone in
+            # as the fill failed)
+            rows = [f for f in result.get("filled") or [] if f.get("from") == "documents.resume"]
+            if any(f.get("uploaded") for f in rows):
+                over.made_of = made.get(run.page, "")
+            elif made.get(run.page):
+                # (one there before the desk came, under the made one's name: kept by the site, from no one knows when)
+                over.made_of = over.made_of or ("kept" if rows else made[run.page])
         pipeline._note_left_wrong(run, result.get("failed") or [], result.get("failed") or [])
         self._said_uploads(run, result)
         self._said_declined(run, result)
