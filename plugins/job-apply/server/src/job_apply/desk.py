@@ -468,6 +468,8 @@ class Desk:
         # summary last went is kept in desk.json
         self.phone = phone.PhoneAlerts(self.applier, self.srv.tracker, saved=self._save_settings_quietly)
         self.phone.answered = self._card_answered
+        self.phone.attention = self.attention
+        self._day: tuple[Any, float, str] = (None, 0.0, "")  # (day_line's words, with what they said and when)
         self._phone_task: asyncio.Task | None = None
         # The day the desk made each job system's password that is of its own making (/api/password/make), by the
         # password's name ("workday_password": "2026-11-10"), kept in desk.json: a day, never a password. One typed over
@@ -1433,6 +1435,14 @@ class Desk:
         if self._attention is None or self._attention[0] != size:
             self._attention = (size, history.attention(history.read(), time.time()) if any(size) else {})
         return self._attention[1]
+
+    def day_line(self) -> str:
+        """The words the phone's daily summary would send now, made again when a job's state changes, or after
+        DAY_LINE_KEPT seconds: the page asks for its state every second or two."""
+        of = [(r.job_id, r.status, r.need, r.code) for r in self.applier.runs.values()]
+        if self._day[0] != of or not 0 <= time.time() - self._day[1] < DAY_LINE_KEPT:
+            self._day = (of, time.time(), self.phone.summary(time.time()))
+        return self._day[2]
 
     def never_reached(self, t: Any) -> list[dict[str, Any]]:
         """The applications that may never have reached the employer (never_reached.py), for Home: looked for in
@@ -3620,7 +3630,7 @@ class Desk:
                          "phone_alerts_server": settings.phone_alerts_server},
             # (`day`: with it on, the words the phone's daily summary would send now, Home's first line's tooltip)
             "autopilot": {**self.autopilot.state(prof, profile_problem),
-                          **({"day": self.phone.summary(time.time()), "left_out": self.autopilot.left_out()}
+                          **({"day": self.day_line(), "left_out": self.autopilot.left_out()}
                              if self.autopilot.on else {})},
             "startup": {"can": startup.can(), "on": startup.is_on()},
             "tailoring": len(self.applier.tailoring()),
@@ -4075,6 +4085,7 @@ def document_names(prof: config.Profile) -> dict[str, Any]:
     return names
 
 
+DAY_LINE_KEPT = 15.0  # seconds the day's words are kept for the page (Desk.day_line)
 LET_GO_LISTED = 30  # days a job autopilot let go stays listed with Put it back
 PICTURE_ON_ITS_OWN = ("The picture of what was sent is shown only on a Job Desk opened on its own, not inside Claude: "
                       "it may show an ID number.")

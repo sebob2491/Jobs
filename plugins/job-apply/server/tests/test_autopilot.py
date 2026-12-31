@@ -2400,7 +2400,7 @@ def test_jobs_held_since_a_restart_are_said_apart(auto):
 
     said, button, tile = on_the_page(auto, 1280, "home", steps)
     assert said == "The desk is filling 1 application. 2 of yours are held since the restart."
-    assert button == "Carry on with the queue" and "2 held since the restart" in tile
+    assert button == "Carry on with the queue\nSee the jobs" and "2 held since the restart" in tile
 
 
 def test_the_queue_pauses_again_once_only_the_held_are_left(srv):

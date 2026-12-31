@@ -136,6 +136,8 @@ class PhoneAlerts:
         # (the desk's autopilot, for the day's words with it on; and whether a card's question is answered already)
         self.autopilot: Any = None
         self.answered: Callable[[Any, dict[str, Any]], bool] = lambda run, question: False
+        # (the person's middle seconds for each kind of stop: the desk keeps them, the history read once for them)
+        self.attention: Callable[[], dict[str, float]] = lambda: history.attention(history.read(), time.time())
         self.transport: httpx.AsyncBaseTransport | None = None
         self.announced: set[str] | None = None  # the stops already seen (None until the first look)
         self.pending: dict[str, tuple[float, dict[str, Any]]] = {}  # new stops waiting to go: when first seen, what
@@ -237,10 +239,11 @@ class PhoneAlerts:
     def _autopilot_day(self, label: str, day: dict[str, int], midnight: datetime, now: float) -> str:
         """"Today: 4 sent, 3 waiting for you (about 6 minutes), 1 reply.", with how many were let go and that sending
         stopped, only where so. Waiting and minutes are Home's own count of the person's turns (desk.html's turns)."""
-        waiting = [r for r in list(self.applier.runs.values()) if r.status in ("ready", "failed")
-                   or r.status == "needs_you" and not (r.retry_at or r.retry_on_start)
+        # (not one the desk tries again by itself, nor one Claude is writing a resume for)
+        waiting = [r for r in list(self.applier.runs.values()) if r.status in ("ready", "failed") and not r.again_at
+                   or r.status == "needs_you" and not (r.retry_at or r.retry_on_start or r.need == "tailor")
                    and not (r.need == "email_code" and self._reading(r))]
-        attention = history.attention(history.read(), now) if waiting else {}
+        attention = self.attention() if waiting else {}
         seconds = 0.0
         for r in waiting:
             entry = {"outcome": r.status, "need": r.need, "code": r.code}

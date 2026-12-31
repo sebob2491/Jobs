@@ -116,3 +116,68 @@ def test_one_press_ticks_the_batch_says_how_long_and_applies_to_nothing(srv, job
     assert first == "Apply to the best 10" and chose == ("Apply to the best 25", "11 selected")
     assert ten == ("11 selected", "11 jobs, about 9 minutes to fill. You look each one over before it is sent."), ten
     assert kept == "Apply to all that fit" and posted == [], (kept, json.dumps(posted))
+
+
+def _on_openings(srv, home, body, **settings):
+    async def go():
+        desk = _desk(srv, home)
+        desk.listings = [listing(n, f"Firm{n} Fab") for n in range(1, 31)]
+        for name, value in settings.items():
+            setattr(desk, name, value)
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await page.goto(f"{desk.url}#openings")
+                await page.wait_for_selector("#rows li.row input[data-pick]")
+                out = await body(page)
+                await browser.close()
+                return out
+        finally:
+            await desk.stop()
+    return run(go())
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_a_tick_of_the_persons_own_outlasts_the_next_batch(srv, job_apply_home):
+    """Even on an opening an earlier batch, cleared since, had ticked; and it is no batch, so nothing is said of one."""
+    theirs = f"input[data-pick='{listing(21, 'Firm21 Fab')['url']}']"
+
+    async def body(page):
+        await page.click("[data-best='25']")
+        await page.click("#best")
+        await page.wait_for_function(_SELECTED, arg="25 selected")
+        await page.click("[data-act=select-none]")
+        await page.check(theirs)
+        alone = await page.inner_text("#apply-hint")
+        await page.click("[data-best='10']")
+        await page.click("#best")
+        await page.wait_for_function(_SELECTED, arg="11 selected")
+        return alone, await page.is_checked(theirs)
+
+    assert _on_openings(srv, job_apply_home, body) == ("", True)
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_a_slow_answer_never_takes_the_keyboard_from_the_search_box(srv, job_apply_home):
+    async def body(page):
+        async def late(route):
+            await page.wait_for_timeout(700)
+            await route.continue_()
+        await page.route("**/api/pick", late)
+        await page.click("#best")
+        await page.focus("#q")
+        await page.wait_for_function(_SELECTED, arg="10 selected")
+        return await page.evaluate("document.activeElement.id")
+
+    assert _on_openings(srv, job_apply_home, body) == "q"
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_with_troubleshooting_on_the_batch_says_nothing_is_sent(srv, job_apply_home):
+    async def body(page):
+        await page.click("#best")
+        await page.wait_for_function("() => document.querySelector('#apply-hint').textContent.startsWith('10 jobs')")
+        return await page.inner_text("#apply-hint")
+
+    assert _on_openings(srv, job_apply_home, body, troubleshoot=True).endswith("Nothing is sent.")

@@ -167,7 +167,9 @@ def test_nothing_waiting_says_so(srv, job_apply_home, monkeypatch):
         return (await page.inner_text("#next-said"), await page.locator("#next button").count(),
                 await page.is_hidden("#home-cols"))
 
-    assert _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body) == ("Nothing needs you.", 0, True)
+    said, buttons, hidden = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body)
+    # (jobs done with are still there to see, an Undo among them)
+    assert said == "Nothing needs you." and hidden and buttons <= 1, (said, buttons)
 
 
 def _done_state() -> dict:
@@ -215,9 +217,9 @@ def test_what_was_sent_what_came_back_and_what_was_not_applied_to(srv, job_apply
     assert len(seen["sent"]) == 5 and seen["sent"][0].startswith("Technician 0 at Sent 0, Tempe, AZ"), seen
     assert "by autopilot" in seen["sent"][0] and seen["all"] == "All 7 applications", seen
     assert len(seen["replies"]) == 1 and seen["replies"][0].startswith("Sent 1: interview"), seen
-    total = "6 openings: too far (3), pays under $45,000 a year (2), posting not read (1)."
+    total = "6 openings: too far (3), pays less than you asked for (2), posting not read (1)."
     assert seen["total"].startswith(total), seen
-    assert seen["reasons"] == ["Too far (3)", "Pays under $45,000 a year (2)", "Posting not read (1)"], seen
+    assert seen["reasons"] == ["Too far (3)", "Pays less than you asked for (2)", "Posting not read (1)"], seen
     assert (seen["open"], seen["miles"], seen["pay"], seen["back"]) == (3, "true", "45,000", "Put it back"), seen
     assert seen["row"] == "app901", seen
 
@@ -328,3 +330,98 @@ def test_left_out_is_todays_pass_alone_and_applications_say_who_sent_them(srv, j
         t.update(job_id, status="applied")
     by = {a["id"]: a.get("by") for a in desk.state()["applications"]}
     assert by == {ids[0]: "autopilot", ids[1]: None}, by
+
+
+# ------------------------------------------------- what the review of 0.4.96 found
+@needs_browser
+@pytest.mark.parametrize("trouble", ["note", "piled", "stopped"])
+def test_a_problem_leaves_what_autopilot_does_and_its_pause_on_show(srv, job_apply_home, monkeypatch, trouble):
+    """One stale warning took Pause, Run now and why nothing is sent off Home, for as long as it stood."""
+    state = _on(sending="first one to check", cap_why="It takes 5 a day just now.")
+    state["mail_problem"] = "Inbox trouble"
+    if trouble == "piled":
+        state["autopilot"].update(_why("piled", "25 wait for you, so it picks no more."))
+    elif trouble == "stopped":
+        state["autopilot"]["sending"] = "stopped: 3 sends had no confirmation"
+
+    async def body(page):
+        await page.wait_for_selector("#ap-line:not([hidden])")
+        return (await page.inner_text("#ap-said"), await page.inner_text("#ap-note"),
+                await page.locator("#ap-acts button").all_inner_texts())
+
+    said, note, acts = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body)
+    assert "It takes 5 a day just now." in note, note
+    if trouble == "piled":
+        assert "25 wait for you" in note, note
+    else:
+        assert "Autopilot is on." in note and acts == ["Pause", "Run now"], (note, acts)
+    assert ("until you have checked a first one" in note) == (trouble != "stopped"), note
+    assert ("stopped sending" in said) == (trouble == "stopped") and "stopped sending" not in note, (said, note)
+
+
+@needs_browser
+@pytest.mark.parametrize("shape", [{"status": "skipped"}, {"status": "running"},
+                                   {"status": "needs_you", "need": "stuck", "retry_at": 4e9}])
+def test_a_job_that_needs_nothing_can_still_be_seen(srv, job_apply_home, monkeypatch, shape):
+    """One just skipped (its Undo), one being filled, one the desk tries again by itself (its Try now)."""
+    state = _on()
+    state["current"], state["queued"], state["others"] = None, [], []
+    state["listings"] = [r for r in state["listings"] if r.get("run")][:1]
+    state["listings"][0]["run"].update({"blocking": False, "retry_at": 0, "questions": [], **shape})
+
+    async def body(page):
+        said = await page.inner_text("#next-said")
+        await page.click("#next [data-act=ap-see]")
+        await page.wait_for_selector("#home-cols", state="visible")
+        await page.click("#ap-sent-h")
+        await page.wait_for_timeout(1700)  # (a refresh, the keyboard elsewhere)
+        return said, await page.is_visible("#home-cols")
+
+    assert _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body) == ("Nothing needs you.", True)
+
+
+@needs_browser
+def test_a_reason_opened_and_a_figure_half_typed_outlast_the_refresh(srv, job_apply_home, monkeypatch):
+    state = _done_state()
+
+    async def body(page):
+        await page.focus("[data-reason-head=min_pay]")
+        await page.keyboard.press("Enter")
+        await page.keyboard.press("Tab")
+        on = await page.evaluate("document.activeElement.dataset.left")
+        await page.wait_for_timeout(1700)
+        still = await page.evaluate("document.activeElement.dataset.left")
+        await page.focus("#ap-min-pay")
+        await page.keyboard.press("Control+a")
+        await page.keyboard.type("38")
+        # (its openings change meanwhile, and another reason's list is opened)
+        state["autopilot"]["left_out"] = [r for r in state["autopilot"]["left_out"] if r["url"][-8:] != "min_pay1"]
+        await page.wait_for_function("document.querySelector('[data-reason-head=min_pay]').innerText.includes('(1)')")
+        await page.keyboard.type("000")
+        return on, still, await page.input_value("#ap-min-pay"), await page.locator("details[open]").count()
+
+    on, still, pay, shown = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body)
+    assert on and still == on and pay == "38000" and shown == 1, (on, still, pay, shown)
+
+
+@needs_browser
+def test_put_it_back_leaves_the_keyboard_somewhere(srv, job_apply_home, monkeypatch):
+    state = _done_state()
+    state["let_go"].append({**state["let_go"][0], "job_id": 56, "title": "Picker"})
+    desk = _canned_desk(srv, monkeypatch, state)
+
+    async def back(job_id):
+        state["let_go"] = [j for j in state["let_go"] if j["job_id"] != job_id]
+    monkeypatch.setattr(desk.applier, "unskip", back)
+
+    async def body(page):
+        seen = []
+        for job_id in (55, 56):
+            await page.focus(f"#ap-reasons [data-job='{job_id}']")
+            await page.keyboard.press("Enter")
+            await page.wait_for_selector(f"#ap-reasons [data-job='{job_id}']", state="detached")
+            await page.wait_for_timeout(100)
+            seen.append(await page.evaluate("document.activeElement.dataset.job || document.activeElement.id"))
+        return seen
+
+    assert _on_canned_page(desk, "home", body) == ["56", "ap-not-h"]

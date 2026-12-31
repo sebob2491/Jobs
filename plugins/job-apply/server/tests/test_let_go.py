@@ -2,21 +2,28 @@
 card back without filling it by itself. Never the person's own, never one that may have gone in, never while the person
 is at work. Made-up employers only."""
 
+import asyncio
 import json
 import time
 
 import pytest
-from conftest import run
-from test_autopilot import DAY, NOON, Clock, wanted
+from conftest import browser_available, run
+from test_autopilot import DAY, NOON, Clock, sending, state, until, wanted
+from test_hands import BOXES, MORE, THANKED, Site, page
 
 from job_apply import history
 from job_apply.desk import Desk
-from job_apply.pipeline import LET_GO, Run
+from job_apply.pipeline import LET_GO, Applier, Run
 
 
 @pytest.fixture
-def desk(srv, job_apply_home):
+def desk(srv, job_apply_home, monkeypatch):
+    """(Its jobs have no tabs: each is taken to stand as the desk left it, but where a test says otherwise.)"""
     wanted(job_apply_home)
+
+    async def as_left(applier, run_):
+        return True
+    monkeypatch.setattr(Applier, "_as_left", as_left)
     desk = Desk(srv)
     desk.clock = Clock(NOON)
     desk.autopilot.now = desk.clock
@@ -188,3 +195,98 @@ def test_this_weeks_history_counts_it_as_skipped(desk):
     _days_on(desk, 8)
     run(desk.applier.let_go_one())
     assert [e["outcome"] for e in history.read() if e["job_id"] == r.job_id] == ["skipped"]
+
+
+# ------------------------------------------------- what the person did in the tab, which no stop hears
+async def _sends(tab) -> None:
+    if await tab.locator("#q").count():
+        await tab.fill("#q", "Brand")
+    await tab.click("#s", no_wait_after=True)
+
+
+_ACTS = {
+    "nothing": None,
+    "types in a box": lambda tab: tab.fill("#more", "I am writing here"),
+    "sends it there": _sends,
+    "goes on to another page": lambda tab: tab.goto(tab.url.replace("/apply/1", "/other")),
+    "opens another tab from it": lambda tab: tab.evaluate("() => { window.open(location.href) }"),
+    "closes it": lambda tab: tab.close(),
+}
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+@pytest.mark.parametrize("what", list(_ACTS))
+@pytest.mark.parametrize("stop", ["ready", "questions"])
+def test_a_job_whose_tab_the_person_has_been_at_is_never_let_go(srv, job_apply_home, what, stop):
+    """Sent, or gone on with, in the desk's window with nothing pressed on the desk's page: let go it would be told as
+    skipped, and its tab closed over what they typed."""
+    asks = '<label for="q">What is your favourite forklift brand? *</label><input id="q" name="q" required>'
+    site = Site({"/apply/1": page(BOXES + (asks if stop == "questions" else "") + MORE), "/other": page("<p>Hello</p>"),
+                 "POST /sent": THANKED}, {})
+    job_id = srv.add_job(url=f"{site.at}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+    a.auto_submit = False
+    act = _ACTS[what]
+
+    async def go():
+        await srv.browser.page()
+        a.start()
+        try:
+            r = a.enqueue(job_id, submit=False, by="autopilot")
+            await until(lambda: r.status not in ("queued", "running") and job_id not in a._slots, timeout=60,
+                        about=state(r))
+            assert (r.status if stop == "ready" else r.need) == stop, state(r)
+            await a.let_go_one()
+            r.idle_since = r.paused_at = r.active_at = time.time() - 8 * DAY
+            if act is not None:
+                await act(r.page)
+                await asyncio.sleep(0.5)
+            return await a.let_go_one(), r.status
+        finally:
+            await a.stop()
+
+    try:
+        gone, status = run(go())
+    finally:
+        site.server.shutdown()
+    waits = "ready" if stop == "ready" else "needs_you"
+    assert (gone, status) == ((job_id, "skipped") if act is None else (None, waits))
+
+
+@pytest.mark.parametrize("shape", [{}, {"left_at_restart": True, "need": "restarted"}])
+def test_one_whose_tab_went_with_a_restart_is_kept(desk, monkeypatch, shape):
+    """What the person did there before it isn't known."""
+    monkeypatch.undo()
+    r = _waiting(desk, **shape)
+    r.idle_since = NOON - 30 * DAY
+    assert run(desk.applier.let_go_one()) is None and r.status == "needs_you"
+
+
+def test_a_press_as_its_tab_is_read_keeps_it(desk, monkeypatch):
+    r = _waiting(desk)
+    _days_on(desk, 8)
+
+    async def pressed(run_):
+        desk.applier.attended(r.job_id)
+        return True
+    monkeypatch.setattr(desk.applier, "_as_left", pressed)
+    assert run(desk.applier.let_go_one()) is None and r.status == "needs_you"
+
+
+def test_their_carry_on_with_the_queue_starts_the_days_again(desk):
+    r = _waiting(desk)
+    _days_on(desk, 0)
+    desk.applier.pause_queue()
+    desk.clock.at += 10 * DAY
+    desk.applier.resume_queue()
+    assert run(desk.applier.let_go_one()) is None and r.status == "needs_you"
+
+
+def test_put_it_back_lifts_a_not_interested_mark_made_since(desk):
+    r = _waiting(desk)
+    _days_on(desk, 8)
+    assert run(desk.applier.let_go_one()) == r.job_id
+    t = desk.srv.tracker()
+    t.set_not_interested("https://example.com/1", job_id=r.job_id)
+    run(desk.applier.unskip(r.job_id))
+    assert t.marked_not_interested(job_id=r.job_id) is None

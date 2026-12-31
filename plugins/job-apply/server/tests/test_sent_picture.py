@@ -10,6 +10,7 @@ from conftest import browser_available, person_browser, run
 from starlette.testclient import TestClient
 from test_autopilot import review_page
 
+from job_apply.browser import SubmitBlocked
 from job_apply.desk import Desk
 
 _JPEG = b"\xff\xd8\xff\xe0 the page as sent, with 000-00-0000 on it \xff\xd9"
@@ -171,6 +172,8 @@ def test_the_applications_row_opens_it_in_the_pages_own_window_and_focus_goes_ba
                 await page.keyboard.press("Escape")
                 await page.wait_for_selector("#sent", state="hidden")
                 back = await page.evaluate("() => document.activeElement.getAttribute('aria-label')")
+                # (let go of as the window's close is heard, a moment after it is out of sight)
+                await page.wait_for_function("() => !document.querySelector('#sent-img').hasAttribute('src')")
                 left = await page.get_attribute("#sent-img", "src")
                 await page.get_by_role("button", name="See what was sent: Technician at Site Fab").click()
                 await page.wait_for_function("() => document.querySelector('#sent-said').textContent"
@@ -186,3 +189,20 @@ def test_the_applications_row_opens_it_in_the_pages_own_window_and_focus_goes_ba
     assert said == "Sent by the desk." and title.startswith("Technician at Example Fab, "), (said, title)
     assert back == "See what was sent: Technician at Example Fab" and left is None, (back, left)
     assert none == ("No picture: this one was sent on the site itself.", False), (none, job)
+
+
+@pytest.mark.parametrize("had", [b"the page the first press sent", None])
+def test_a_press_that_is_not_made_leaves_the_earlier_ones_picture(srv, job_apply_home, monkeypatch, had):
+    """The page of a Submit that was held back was never sent, so it is never what "See what was sent" shows."""
+    job = _sent_job(srv, status="saved", picture=had, record={"confirmed": False, "sent_by": "desk"})
+
+    async def blocked(*a, **k):
+        raise SubmitBlocked("not pressed")
+
+    async def shot(full_page=True, save_to=None):
+        save_to.write_bytes(b"a page never sent")
+    review_page(srv, monkeypatch, job["id"], press_submit=blocked)
+    monkeypatch.setattr(srv.browser, "screenshot", shot)
+    out = run(srv.submit_application(job_id=job["id"], user_confirmed=True))
+    picture = Path(job["folder"]) / "before-submit.jpg"
+    assert out["submitted"] is False and (picture.read_bytes() if picture.exists() else None) == had, out

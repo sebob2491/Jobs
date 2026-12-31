@@ -459,7 +459,8 @@ this file says otherwise, it wins.
   it picks no more (`autopilot.PILE_DAYS`), and a restart fills at most 5 begun ones again by itself
   (`pipeline.FILL_AGAIN_MOST`; the others keep a card). One of its jobs that has waited 7 days for the person with no
   press of theirs is let go, as a Skip lets one go (`Applier.let_go_one`): never the person's own job, nor one that may
-  have gone in, nor while a round is on or they are at work in its tab. Home lists it with "Put it back", which fills
+  have gone in, nor while a round is on, nor one whose tab isn't just as the desk left it (changed in any way, closed,
+  or gone with a restart: `Applier._as_left`; a bot check still standing is). Home lists it with "Put it back", which fills
   nothing until their Carry on, and autopilot never takes it again.
   Turning it off takes what it queued and hasn't begun out of the
   queue. It keeps every other rule here as any pass does, never tries another way past a bot check or a refusal (it

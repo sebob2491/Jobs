@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS events (
     status TEXT DEFAULT '',
     note TEXT DEFAULT ''
 );
+CREATE INDEX IF NOT EXISTS events_job ON events(job_id);
 -- a job's other addresses: a job board's (Indeed's) for a job kept at the employer's own site (Tracker.upsert)
 CREATE TABLE IF NOT EXISTS aliases (
     url TEXT PRIMARY KEY,

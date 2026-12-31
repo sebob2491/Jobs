@@ -61,6 +61,25 @@ def test_it_says_what_was_let_go_and_that_sending_stopped_only_then(srv, job_app
         "Autopilot stopped sending: 3 sends had no confirmation.")
 
 
+def test_what_the_desk_or_claude_does_next_is_not_waiting_for_you(srv, job_apply_home):
+    desk = _desk(srv, job_apply_home)
+    _day(desk)
+    desk.applier.runs[90] = Run(90, "T", "Example", by="autopilot", status="failed", again_at=time.time() + 60)
+    desk.applier.runs[91] = Run(91, "T", "Example", by="autopilot", status="needs_you", need="tailor", code="tailor")
+    assert desk.phone.summary(time.time()) == _WORDS
+
+
+def test_the_page_asking_again_and_again_makes_the_words_once(srv, job_apply_home, monkeypatch):
+    """The page asks for its state every second or two: the words are made again only as a job's state changes."""
+    desk = _desk(srv, job_apply_home)
+    _day(desk)
+    made = []
+    monkeypatch.setattr(desk.phone, "summary", lambda now: made.append(now) or f"words {len(made)}")
+    assert [desk.state()["autopilot"]["day"] for _ in range(3)] == ["words 1"] * 3
+    desk.applier.runs[3].status = "skipped"
+    assert desk.state()["autopilot"]["day"] == "words 2"
+
+
 def test_with_autopilot_off_the_words_are_as_before(srv, job_apply_home):
     desk = _desk(srv, job_apply_home, on=False)
     _day(desk)

@@ -2201,11 +2201,21 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
     folder = Path(job["folder"])
     # a keepsake of the page as sent, when Chrome can take one (CI, Oct 12: "Unable to capture screenshot"
     # stopped a Submit the person had pressed)
-    # (one an earlier press left goes first: it is never shown as what this one sent)
+    # (one an earlier press left goes first: it is never shown as what this one sent. It is put back where this press
+    # isn't made: nor is this page, then, ever shown as what was sent)
+    picture, earlier_picture = folder / "before-submit.jpg", None
     with contextlib.suppress(OSError):
-        (folder / "before-submit.jpg").unlink(missing_ok=True)
+        earlier_picture = picture.read_bytes()
+
+    def not_pressed(answer: dict[str, Any]) -> dict[str, Any]:
+        with contextlib.suppress(OSError):
+            picture.unlink(missing_ok=True) if earlier_picture is None else picture.write_bytes(earlier_picture)
+        return answer
+
+    with contextlib.suppress(OSError):
+        picture.unlink(missing_ok=True)
     with contextlib.suppress(Exception):
-        await browser.screenshot(full_page=True, save_to=folder / "before-submit.jpg")
+        await browser.screenshot(full_page=True, save_to=picture)
     # A record of the press, written before it: with no confirmation (or a page that closes itself
     # as it sends) the application may still have gone, and the Job Desk reads this, after a
     # restart too, so as never to press Submit again by itself
@@ -2215,15 +2225,15 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
     # on a job the tracker said was applied already goes on as before
     now = (tracker().get(job["id"], with_description=False) or {}).get("status")
     if now != was and now in _SUBMIT_GONE:
-        return {"submitted": False, "already": True,
-                "reason": "Not pressed: the job was marked as applied (or skipped) while its page was checked."}
+        return not_pressed({"submitted": False, "already": True, "reason": "Not pressed: the job was marked as applied "
+                            "(or skipped) while its page was checked."})
     # who presses, kept for autopilot's limits (tracker.may_press): asked here, at the press, so that nothing comes
     # between the check and it. Only autopilot is ever refused; the person's press goes on even if it can't be kept
     press = PRESSING.get()
     # (autopilot's: a switch turned off while the page was looked over is obeyed, with nothing awaited between this and
     # the press)
     if press.by == "autopilot" and (stopped := press.stopped()):
-        return {"submitted": False, "held": "stopped", "reason": stopped}
+        return not_pressed({"submitted": False, "held": "stopped", "reason": stopped})
     cap, per_employer = press.limits()
     try:
         refused = tracker().may_press(job["id"], press.by, cap, per_employer, press.clock())
@@ -2231,7 +2241,7 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
         _log.warning("couldn't keep job %s's press", job["id"], exc_info=True)
         refused = "" if press.by == "person" else "unread"
     if refused:
-        return {"submitted": False, "held": refused, "reason": held_says(refused, cap, per_employer)}
+        return not_pressed({"submitted": False, "held": refused, "reason": held_says(refused, cap, per_employer)})
     try:
         earlier: str | None = record.read_text(encoding="utf-8")
     except OSError:
@@ -2257,7 +2267,7 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
         with contextlib.suppress(OSError):
             record.write_text(earlier, encoding="utf-8") if earlier is not None else record.unlink(missing_ok=True)
         _pressed(job["id"], "")
-        return {"submitted": False, "reason": str(e)}
+        return not_pressed({"submitted": False, "reason": str(e)})
     except Exception:
         tracker().update(job["id"], note="pressed Submit; it didn't finish, so it may or may not have gone")
         _pressed(job["id"], "unconfirmed")

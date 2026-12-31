@@ -581,6 +581,7 @@ button.score:hover { box-shadow: 0 0 0 2px var(--control-line); }
 .ap-line[hidden] { display: none; }
 .ap-words { flex: 1 1 240px; min-width: 0; }
 .ap-words p { margin: 0; }
+.ap-words p.bad, #ap-more { color: var(--bad); }
 .ap-words .notice-details { margin-top: 4px; }
 #ap-more { flex: 1 1 100%; }
 #ap-more p, #ap-more div { margin: 4px 0; }
@@ -597,7 +598,8 @@ body.aphome:not(.see)[data-page="home"] #home-cols { display: none; }
 .ap-list { list-style: none; margin: 0; padding: 0; }
 .ap-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 18px;
   border-top: 1px solid var(--line); overflow-wrap: anywhere; }
-.ap-list > li:first-child { border-top: 0; }
+.ap-list > li:first-child, .ap-list > li.set { border-top: 0; }
+.ap-list > li.set { padding-top: 0; }
 .ap-list .what { flex: 1 1 260px; min-width: 0; }
 .ap-list .seg { flex-wrap: wrap; }
 .ap-list details { flex: 1 1 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -1038,7 +1040,7 @@ body.stopped > :not(#stopped) { display: none; }
         </div>
         <!-- Next: the one thing most worth doing now (renderNext reads the state; its button only shows a card or presses one the page has) -->
         <section class="card next" id="next" aria-labelledby="next-h" hidden>
-          <div class="next-body"><h2 id="next-h">Next</h2><p id="next-said"></p><span class="grow"></span><span id="next-act"></span></div>
+          <div class="next-body"><h2 id="next-h" tabindex="-1">Next</h2><p id="next-said"></p><span class="grow"></span><span id="next-act"></span></div>
           <p class="next-more small" id="next-common" hidden></p>
         </section>
         <div class="welcome" role="region" aria-label="Welcome" hidden>
@@ -1093,7 +1095,7 @@ body.stopped > :not(#stopped) { display: none; }
             <ul class="ap-list" id="ap-replies"></ul>
           </section>
           <section id="ap-not" aria-labelledby="ap-not-h" hidden>
-            <div class="card-head"><h2 id="ap-not-h">Not applied to today</h2></div>
+            <div class="card-head"><h2 id="ap-not-h" tabindex="-1">Not applied to today</h2></div>
             <p class="small ap-total" id="ap-total"></p>
             <ul class="ap-list" id="ap-reasons"></ul>
           </section>
@@ -1991,6 +1993,7 @@ let deskWindow = params.get("w") || "";
 try { if (deskWindow) sessionStorage.setItem("desk-window", deskWindow); else deskWindow = sessionStorage.getItem("desk-window") || ""; } catch (e) {}
 
 const selected = new Set();
+const clearPicked = () => { selected.clear(); batch.urls.clear(); };
 let filter = "recommended";
 // Where each opening stands, for the bar over the list (kept in this browser only): every one, or one group
 const STOP_KEY = "desk-stop-filter";
@@ -2482,20 +2485,22 @@ const SENT_BY = {desk: "Sent by the desk.", you: "You pressed Submit.", unsaid: 
   "desk-unconfirmed": "The desk pressed Submit and no confirmation showed after it. This is the page just before that press.",
   "you-unconfirmed": "You pressed Submit and no confirmation showed after it. This is the page just before that press.",
   "unsaid-unconfirmed": "Submit was pressed from the desk and no confirmation showed. This is the page just before that press."};
-let sentAsked = null, sentAddress = "";
+let sentAsked = 0, sentAddress = "";  // (which press is being answered: a later one, or a close, ends it)
 async function showSent(job) {
   const j = (state.applications || []).find((x) => x.id === job) || {};
   const when = j.applied_at ? `, ${localDay(j.applied_at) || shownDay(j.applied_at)}${atTime(j.applied_at)}` : "";
   sentLetGo();
-  sentAsked = job;
+  const asked = sentAsked;
   $("sent-h").textContent = `${j.title || "Untitled job"} at ${j.company || "the employer"}${when}`;
   $("sent-said").textContent = "Loading the picture…";
   if (!$("sent").open) $("sent").showModal();
-  let res = null;
-  try { res = await fetch(`/api/sent/${job}/picture`, {headers: {"x-desk-token": token}, cache: "no-store"}); } catch (e) {}
-  const picture = res && res.ok ? await res.blob() : null;
+  let res = null, picture = null;
+  try {
+    res = await fetch(`/api/sent/${job}/picture`, {headers: {"x-desk-token": token}, cache: "no-store"});
+    if (res.ok) picture = await res.blob();
+  } catch (e) { /* cut off: said below */ }
   const why = res && !res.ok ? (await res.json().catch(() => ({}))).error : "";
-  if (sentAsked !== job || !$("sent").open) return;  // (closed, or another asked, meanwhile)
+  if (sentAsked !== asked || !$("sent").open) return;  // (closed, or another asked, meanwhile)
   if (!picture) {
     $("sent-said").textContent = why || "The desk couldn't get the picture. Try again in a moment.";
     return;
@@ -2510,7 +2515,7 @@ async function showSent(job) {
 const atTime = (said) => String(said).includes("T")
   ? ` at ${new Date(Date.parse(/[Z+]/.test(said.slice(10)) ? said : said + "Z")).toLocaleTimeString([], {hour: "numeric", minute: "2-digit"})}` : "";
 function sentLetGo() {
-  sentAsked = null;
+  sentAsked += 1;
   $("sent-shot").hidden = true;
   $("sent-img").removeAttribute("src");
   if (sentAddress) URL.revokeObjectURL(sentAddress);
@@ -2768,7 +2773,7 @@ async function applyTicked(urls, auto) {
     if (lines.some((l) => /common question/i.test(l))) questionsSeen = true;
   }
   const out = await api("/api/apply", {urls, submit: auto});
-  selected.clear();
+  clearPicked();
   // (two or more queued together go the likeliest to go all the way first: said once, here)
   if (out.ordered) toast(`Queued ${out.queued.length}, the ones likely to go all the way first.`);
   if ((out.already_applied || []).length) alert("Already applied or skipped, so not queued: " + out.already_applied.join(", ")
@@ -3429,6 +3434,7 @@ const AP_DO = {
   places: `<button class="btn sm" data-act="area">What and where</button>`,
   troubleshoot: `<button class="btn sm" data-act="troubleshoot-off">Turn Troubleshooting off</button>`,
   practice: `<a class="btn sm" href="#settings/applying">Open Settings</a>`,
+  unreadable: `<a class="btn sm" href="#settings/profile">Open Settings</a>`,
 };
 function autopilotLine() {
   const s = state.settings || {}, ap = state.autopilot || {}, p = state.profile || {};
@@ -3443,13 +3449,13 @@ function autopilotLine() {
   // (why nothing goes by itself, as only Settings said it)
   const held = ap.sending === "first one to check" ? "It sends none by itself until you have checked a first one it filled."
     : ap.sending === "Submit for me is off" ? "Submit for me is off, so every one waits for your Submit." : "";
-  const note = [ap.cap_why, held || stopped].filter(Boolean).join(" ");
-  if (ap.why_not) return {said: `Autopilot is on, but not running. ${ap.why_not}`, note, acts: AP_DO[ap.why_code] || ""};
+  const note = [ap.cap_why, held || stopped].filter(Boolean).join(" "), kept = [ap.cap_why, held].filter(Boolean).join(" ");
+  if (ap.why_not) return {said: `Autopilot is on, but not running. ${ap.why_not}`, note, held: kept, acts: AP_DO[ap.why_code] || ""};
   const t = ap.today || {sent: 0, filling: 0, queued: 0, waiting: 0};
   const next = ap.running ? "It is looking for openings now." : ap.waits || (ap.next ? `Next: ${whenSaid(ap.next)}.` : "");
   // (what was sent, is being filled and waits is in the numbers under the line: only the queue is said here)
   return {said: ["Autopilot is on.", next, t.queued ? `${t.queued} in the queue.` : ""].filter(Boolean).join(" "),
-    note, acts: `<button class="btn sm" data-act="pause" title="Pauses the whole queue, the ones you picked too">Pause</button>${ap.running ? "" : ` <button class="btn sm" data-act="ap-run">Run now</button>`}`};
+    note, held: kept, acts: `<button class="btn sm" data-act="pause" title="Pauses the whole queue, the ones you picked too">Pause</button>${ap.running ? "" : ` <button class="btn sm" data-act="ap-run">Run now</button>`}`};
 }
 function apSendingSaid() {
   const s = state.settings || {}, ap = state.autopilot || {};
@@ -3491,9 +3497,14 @@ function renderAutopilot() {
   $("ap-more").hidden = !apMoreOpen;
   patch($("ap-more"), troubles.slice(1).map((p) => ({key: p.k + p.html, html: `<div>${p.html} ${p.acts || ""}</div>`})));
   $("ap-said").title = (line && (state.autopilot || {}).day) || "";
-  set($("ap-note"), line && !troubles.length ? line.note : "");
-  $("ap-note").hidden = !(line && line.note && !troubles.length);
-  const acts = troubles.length ? troubles[0].acts || "" : line ? line.acts : "";
+  // (under a problem, still what autopilot does next, why it slows down or sends none, and Pause and Run now; but where
+  // the problem is why it isn't running, or that it stopped sending, that isn't said twice)
+  const auto = state.autopilot || {}, off = !!auto.why_not && auto.why_code !== "piled";
+  const note = !line ? "" : !troubles.length ? line.note : [off ? "" : line.said, line.held].filter(Boolean).join(" ");
+  set($("ap-note"), note);
+  $("ap-note").hidden = !note;
+  const acts = !troubles.length ? (line ? line.acts : "") : [troubles[0].acts, line && !off ? line.acts : ""].filter(Boolean).join(" ");
+  $("ap-said").classList.toggle("bad", !!troubles.length && !["restored", "queue"].includes(troubles[0].k));
   if ($("ap-acts").dataset.html !== acts) {
     const had = $("ap-acts").contains(document.activeElement);
     $("ap-acts").innerHTML = acts; $("ap-acts").dataset.html = acts;
@@ -3529,7 +3540,7 @@ const apHome = () => !!(state && (state.autopilot || {}).on);
 let apSeeing = false, apMoreOpen = false, apProblems = [];
 function apHomeSync() {
   const on = apHome();
-  if (!on || !turns().length) apSeeing = false;
+  if (!on || !allRuns().length) apSeeing = false;
   const see = on && (apSeeing || walking() || $("home-cols").contains(document.activeElement));
   document.body.classList.toggle("aphome", on);
   document.body.classList.toggle("see", !!see);
@@ -3556,8 +3567,8 @@ const sameDay = (t) => localDay(t) === dayKey(new Date());
 const REPLY_DAYS = 14, SENT_SHOWN = 5;
 // Why openings weren't applied to today, by the reason's code (picks.py's, and its filters')
 const LEFT_WORDS = {
-  within_miles: () => "too far", min_pay: (s) => `pays under $${Number(s.min_pay || 0).toLocaleString("en-US")} a year`,
-  posted_within: (s) => `posted more than ${s.posted_within} days ago`, requirements: () => "asks for what you ruled out",
+  within_miles: () => "too far", min_pay: () => "pays less than you asked for",
+  posted_within: () => "posted too long ago", requirements: () => "asks for what you ruled out",
   workplace: () => "not the workplace you chose", job_types: () => "not the job type you chose",
   systems: () => "not a job system you chose", companies: () => "not an employer you chose",
   not_handled: () => "the desk may not get all the way there", handled: () => "the desk already gets all the way there",
@@ -3578,6 +3589,7 @@ function leftControl(code, s) {
   return "";
 }
 const leftOpen = new Set();
+let apBack = null;  // (the let-go job whose Put it back was pressed on Home, and when)
 document.addEventListener("toggle", (e) => {
   const code = e.target.dataset && e.target.dataset.reason;
   if (code) { if (e.target.open) leftOpen.add(code); else leftOpen.delete(code); }
@@ -3615,19 +3627,36 @@ function renderApHome() {
   const by = new Map();
   for (const r of left) { if (!by.has(r.code)) by.set(r.code, []); by.get(r.code).push(r); }
   const reasons = [...by].sort((a, b) => b[1].length - a[1].length);
-  const word = (code) => (LEFT_WORDS[code] || (() => "left for you"))(s);
+  const word = (code) => (LEFT_WORDS[code] || (() => "left for you"))();
   $("ap-not").hidden = !reasons.length && !gone.length;
   $("ap-total").textContent = left.length ? `${left.length} opening${left.length === 1 ? "" : "s"}: ${
     reasons.map(([code, these]) => `${word(code)} (${these.length})`).join(", ")}. A change here counts from the next search.` : "";
   $("ap-total").hidden = !left.length;
-  const entries = reasons.map(([code, these]) => ({key: code, html: `<li><details data-reason="${esc(code)}"${leftOpen.has(code) ? " open" : ""}>
-    <summary data-reason-head="${esc(code)}">${esc(word(code)[0].toUpperCase() + word(code).slice(1))} (${these.length})</summary>
-    <ul>${these.map((r) => `<li>${link(r.url, esc(r.title || "A job"))} at ${esc(r.company || "an employer")}</li>`).join("")}</ul></details>${
-    leftControl(code, s)}</li>`}));
+  // (a reason's list and its setting are drawn apart, and neither says whether the list is open: opening one, or its
+  // openings changing, takes neither the keyboard nor a figure half typed. The box typed in isn't drawn again)
+  const entries = reasons.flatMap(([code, these]) => {
+    const control = leftControl(code, s), key = "set-" + code;
+    const typing = document.activeElement?.closest("#ap-reasons > li")?.dataset.key === key && document.activeElement.matches("input");
+    return [{key: code, html: `<li><details data-reason="${esc(code)}"><summary data-reason-head="${esc(code)}">${
+      esc(word(code)[0].toUpperCase() + word(code).slice(1))} (${these.length})</summary>
+      <ul>${these.map((r) => `<li>${link(r.url, esc(r.title || "A job")).replace("<a ", `<a data-left="${esc(r.url)}" `)} at ${esc(r.company || "an employer")}</li>`).join("")}</ul></details></li>`},
+    ...(control ? [{key, html: typing ? document.activeElement.closest("li").dataset.html : `<li class="set">${control}</li>`}] : [])];
+  });
   for (const j of gone) entries.push({key: "gone" + j.job_id, html: `<li data-job-name="${esc(jobName(j.title, j.company))}"><span class="what">${
     link(j.url, esc(j.title || "A job"))} at ${esc(j.company || "an employer")}<span class="small"> · let go after 7 days waiting</span></span>
     <button data-job="${j.job_id}" data-job-act="unskip">Put it back</button></li>`});
+  for (const d of $("ap-reasons").querySelectorAll("details")) if (d.open) leftOpen.add(d.dataset.reason);
+  const readingAt = document.activeElement?.closest("#ap-reasons details") ? document.activeElement.getAttribute("data-left") : null;
   patch($("ap-reasons"), entries);
+  for (const d of $("ap-reasons").querySelectorAll("details")) if (d.open !== leftOpen.has(d.dataset.reason)) d.open = !d.open;
+  if (readingAt && document.activeElement === document.body) $("ap-reasons").querySelector(`[data-left="${CSS.escape(readingAt)}"]`)?.focus({preventScroll: true});
+  // (its Put it back pressed, and its row gone: the keyboard goes to the next one, or else to a heading)
+  if (apBack && !gone.some((j) => String(j.job_id) === apBack.job)) {
+    if (document.activeElement === document.body && Date.now() - apBack.at < 15000) {
+      ($("ap-reasons").querySelector('[data-job-act="unskip"]') || ($("ap-not").hidden ? $("next-h") : $("ap-not-h"))).focus({preventScroll: true});
+    }
+    apBack = null;
+  }
   for (const id of ["ap-sent", "ap-replies", "ap-reasons"]) nameButtons($(id));
 }
 
@@ -4443,7 +4472,7 @@ function renderNext() {
   const act = (!n.button ? "" : n.href ? `<a class="btn primary" href="${n.href}">${esc(n.button)}</a>`
     : `<button class="btn primary" data-act="${n.act}"${n.job ? ` data-next="${n.job}"` : ""}>${esc(n.button)}</button>`)
     + (n.alerts && !alertsOn() && "Notification" in window ? ` <button class="link" data-act="alerts">Alert me when one comes up</button>` : "")
-    + (n.see ? ` <button class="btn" data-act="ap-see" aria-controls="home-cols" aria-expanded="${apSeeing}">${apSeeing ? "Hide them" : "See them"}</button>` : "");
+    + (n.see ? ` <button class="btn" data-act="ap-see" aria-controls="home-cols" aria-expanded="${apSeeing}">${apSeeing ? "Hide" : "See"} ${n.all ? "the jobs" : "them"}</button>` : "");
   if ($("next-said").textContent !== n.said) $("next-said").textContent = n.said;
   // (the buttons are drawn again only when they change, apart from the words: a count or a minute changing takes
   // neither the keyboard nor a press in flight off Start)
@@ -4461,7 +4490,8 @@ function yourPart() {
   const list = turns();
   if (!list.length) {  // (jobs held until their Carry on on the queue are theirs to let go: said as ever)
     const n = nextStep();
-    return n.act === "resume" ? n : {said: "Nothing needs you."};
+    // (one being filled, one the desk tries again by itself, one just skipped with its Undo: "See them" has them)
+    return {...(n.act === "resume" ? n : {said: "Nothing needs you."}), see: allRuns().length > 0, all: true};
   }
   const start = walked(list).length && !walking();
   return {said: turnsSaid(list), see: true, ...(start ? {button: "Start", act: "start-all"} : {}),
@@ -6955,8 +6985,9 @@ async function pickBest() {
     batch = {urls: new Set(urls.filter((url) => !selected.has(url))), each: out.minutes_each || null, atOnce: out.at_once || 1};
     urls.forEach((url) => selected.add(url));
     renderRows();
-    if (urls.length) $("apply-count").focus();
-    else toast("Nothing fits to apply to just now. Press All to look at every opening.");
+    if (urls.length) {  // (never from where the person has gone on to meanwhile)
+      if (document.activeElement === $("best") || document.activeElement === document.body) $("apply-count").focus();
+    } else toast("Nothing fits to apply to just now. Press All to look at every opening.");
   } finally { picking = false; }
 }
 // What the apply bar says of a batch, while any of it is ticked: how long, and whether the person sees each one first
@@ -6965,8 +6996,8 @@ function batchSaid(n) {
   const minutes = batch.each ? Math.max(1, Math.round(n * batch.each / batch.atOnce)) : 0;
   const s = state.settings || {};
   const jobs = `${n} job${n === 1 ? "" : "s"}${minutes ? `, about ${minutes} minute${minutes === 1 ? "" : "s"} to fill` : ""}.`;
-  return s.auto_submit && !s.dry_run && !s.troubleshoot ? jobs
-    : `${jobs} You look each one over before it is sent.`;
+  if (s.dry_run || s.troubleshoot) return `${jobs} Nothing is sent.`;
+  return s.auto_submit ? jobs : `${jobs} You look each one over before it is sent.`;
 }
 
 function selectable(url) {
@@ -7215,6 +7246,7 @@ document.addEventListener("click", (e) => {
     $("ni").close();
     if (!url) return;
     const r = (state.listings || []).find((x) => x.url === url);
+    batch.urls.delete(url);
     selected.delete(url);  // (never applied to, ticked before or not)
     act(async () => {
       await api("/api/not_interested/mark", {url, reason});
@@ -7506,9 +7538,9 @@ document.addEventListener("click", (e) => {
   if (a === "sent-picture" && state) showSent(Number(t.dataset.sent));
   if (a === "best" && state) act(pickBest, false);
   if (t.dataset.best && state) chooseBest(t.dataset.best);
-  if (a === "select-none") { selected.clear(); renderRows(); }
+  if (a === "select-none") { clearPicked(); renderRows(); }
   if (a === "troubleshoot-off") {  // (the hint's and the notice's button: as the switch on the Settings page, turned off)
-    selected.clear();
+    clearPicked();
     $("troubleshoot").checked = false;
     act(() => api("/api/settings", {troubleshoot: false}));
   }
@@ -7547,6 +7579,7 @@ document.addEventListener("click", (e) => {
   } else if (jobAct === "report") {
     makeReport(job);
   } else if (jobAct === "unskip") {  // back where it was: queued again, or in the list unticked
+    if (t.closest("#ap-reasons")) apBack = {job, at: Date.now()};
     (state.listings || []).filter((r) => String(r.job_id) === job).forEach((r) => selected.delete(r.url));
     act(() => api(`/api/job/${job}/unskip`, {}));
   } else if (jobAct === "send_next") {
@@ -7735,9 +7768,9 @@ document.addEventListener("input", (e) => {
 document.addEventListener("change", (e) => {
   const t = e.target;
   if (t.id === "company-add" && state) addCompany(t);
-  if (t.dataset.pick) { t.checked ? selected.add(t.dataset.pick) : selected.delete(t.dataset.pick); renderRows(); }
+  if (t.dataset.pick) { batch.urls.delete(t.dataset.pick); t.checked ? selected.add(t.dataset.pick) : selected.delete(t.dataset.pick); renderRows(); }
   if (t.id === "pick-all" && state) {  // (the header's box: unticked, as Select recommended; otherwise, as Clear)
-    if ([...selected].some(selectable)) { selected.clear(); renderRows(); } else selectRecommended();
+    if ([...selected].some(selectable)) { clearPicked(); renderRows(); } else selectRecommended();
   }
   if (t.id === "auto" || t.id === "set-auto") {  // (Submit for me, the apply bar's or its twin in Settings: either asks)
     if (t.checked && !confirm("Submit applications without asking you first? The desk sends one only when every required answer on it is your profile's or yours and nothing else on it needs a look. You can turn this off any time.")) { t.checked = false; return; }
@@ -7837,7 +7870,7 @@ document.addEventListener("change", (e) => {
     act(() => api("/api/settings", {handled_only: t.checked}));
   }
   if (t.id === "troubleshoot") {
-    selected.clear();  // (the openings are searched again the other way: none picked carries over)
+    clearPicked();  // (the openings are searched again the other way: none picked carries over)
     if (t.checked) $("handled-only").checked = false;
     const on = t.checked;
     saveRow(t, () => api("/api/settings", {troubleshoot: on}), () => { t.checked = !on; });
