@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from playwright.async_api import Error as PlaywrightError, Frame, Locator, Page, TimeoutError as PlaywrightTimeout
 
+from . import tally
 from .autofill import choose_option, is_empty_value, norm
 from .formjs import (FIELD_OPTIONS_JS, MARK_OPTIONS_JS, OPEN_MENU_JS, OPEN_PICKERS_JS, OUTSIDE_CLICK_JS, SHOWN_VALUE_JS,
                      WORKDAY_CHOSEN_JS)
@@ -37,6 +38,7 @@ class MenusMixin:
         await loc.focus(timeout=browser.FOCUS_TIMEOUT)
         await loc.press("ArrowDown", timeout=browser.FOCUS_TIMEOUT)
 
+    @tally.timed("list")
     async def _field_options(self, page: Page, field_id: str, loc: Locator, wait_ms: int,
                              placeholder_ms: int = 0) -> list[str]:
         """This field's menu options, polling while the menu renders (and while it shows only its placeholder:
@@ -82,6 +84,7 @@ class MenusMixin:
         await self._frame_for(page, field_id).evaluate(MARK_OPTIONS_JS)
         await self._activate(loc)
 
+    @tally.timed("list")
     async def _read_listbox_options(self, page: Page, field: dict) -> list[str]:
         loc = self._locator(page, field["id"])
         # (search pickers often show nothing until typed into)
@@ -100,6 +103,7 @@ class MenusMixin:
             await self._close_menus(page)
         return options
 
+    @tally.timed("list")
     async def _close_menus(self, page: Page) -> None:
         """Close a dropdown menu left open. An open menu catches the next field's clicks,
         covers the buttons under it, and on Eightfold keeps its field looking empty (the
@@ -115,15 +119,22 @@ class MenusMixin:
                     continue
                 await frame.evaluate("() => { const a = document.activeElement; "
                                      "if (a && a !== document.body) a.blur(); }")
-                await page.wait_for_timeout(150)
-                if not await frame.evaluate(OPEN_MENU_JS):
+                if not await self._menu_still_open(page, frame):
                     continue
                 await page.keyboard.press("Escape")
-                await page.wait_for_timeout(150)
-                if await frame.evaluate(OPEN_MENU_JS):
+                if await self._menu_still_open(page, frame):
                     await frame.evaluate(OUTSIDE_CLICK_JS)
             except PlaywrightError:
                 continue
+
+    async def _menu_still_open(self, page: Page, frame: Frame) -> bool:
+        """Is a menu of the frame's still open after as long as it takes one to close (150 ms)? Looked at every 25 ms,
+        and done with as soon as it reads closed."""
+        for _ in range(6):
+            await page.wait_for_timeout(25)
+            if not await frame.evaluate(OPEN_MENU_JS):
+                return False
+        return True
 
     def _own_frames(self, page: Page, element_id: str) -> list[Frame]:
         """The frame a box is in, and the page itself (where a framed form's pop-ups may be drawn)."""
@@ -198,6 +209,7 @@ class MenusMixin:
                 except PlaywrightError:
                     pass
 
+    @tally.timed("list")
     async def _pick_from_listbox(self, page: Page, loc: Locator, field: dict, value: Any) -> str:
         names, major = bool(field.get("names")), str(field.get("major") or "")
         if await loc.evaluate(browser.TWIN_TICKED_JS) is not None:
@@ -239,6 +251,7 @@ class MenusMixin:
             return f"selected {choice}"
         raise AssertionError("unreachable")
 
+    @tally.timed("list")
     async def _tick_in_multiselect(self, page: Page, loc: Locator, field: dict, value: Any) -> str:
         """A jQuery UI multiselect (BrassRing's "Please check each applicable box", Edward Jones' run 87): its button
         reads "Choose..." whatever is ticked, and a click on a choice ticks it or unticks it. The choice is clicked
@@ -327,11 +340,17 @@ class MenusMixin:
         except (PlaywrightError, PlaywrightTimeout):
             return False
 
+    @tally.timed("list")
     async def _confirm_choice(self, page: Page, loc: Locator, choice: str) -> None:
         """After picking from a menu, the field must show that choice (else the click
         landed in some other menu, or the widget refused it)."""
-        await page.wait_for_timeout(150)
-        pills = await loc.evaluate(WORKDAY_CHOSEN_JS)
+        # (150 ms for the widget to take it, or turn it down. A Workday prompt's pill for this very choice says it
+        # took it, as soon as it's drawn; another widget may show the words typed to search, so it's given the whole)
+        for _ in range(6):
+            await page.wait_for_timeout(25)
+            pills = await loc.evaluate(WORKDAY_CHOSEN_JS)
+            if pills and any(norm(choice) == norm(p) for p in pills):
+                return
         if pills is not None:
             # A Workday prompt shows what it took as a pill, so a missing one is a miss for sure
             # (the entry was a group that opened its own list, or the pick hadn't landed yet).
@@ -385,6 +404,7 @@ class MenusMixin:
             pass
         await self._close_menus(page)  # after: emptying the box can bring its menu back
 
+    @tally.timed("list")
     async def _type_and_pick(self, page: Page, loc: Locator, field: dict, value: Any) -> str:
         text, names = str(value), bool(field.get("names"))
         await self._open(page, field["id"], loc)

@@ -36,7 +36,7 @@ from playwright.async_api import (
     async_playwright,
 )
 
-from . import config
+from . import config, tally
 from .ats import detect_ats
 from .autofill import (asks_citizenship_status, choose_option, choose_place, date_form, is_empty_value, names_a_status,
                        norm, parse_date, polarity, row_says, still_says)
@@ -302,6 +302,9 @@ LOST_FILL_WAIT = 0.5  # seconds after filling for a page to mark the boxes whose
 LOST_FILL_TRIES = 3  # times a box is typed again on a page, at most (one the page refuses stays marked)
 BLOCK_DRAW_WAIT = 6000  # ms for blocks just added (Workday's Education 2) to draw their boxes, at most
 SAVED_DRAW_WAIT = 2500  # ms an experience page is given to draw its saved blocks before any is added
+# when the desk first read the page it is adding blocks to (time.monotonic()), from which SAVED_DRAW_WAIT is counted:
+# once for the work blocks and the education ones. 0.0 (Claude's tools): from the add itself
+page_read: contextvars.ContextVar[float] = contextvars.ContextVar("job_apply_page_read", default=0.0)
 CARD_EDIT_WAIT = 8000  # ms a saved job card's editor is given to open, and to save and close (end_job_card), at most
 # A section's Add button that a click can't reach (a toast or a re-render drawn over it for a moment, Workday's My
 # Experience, issue #112, note 32): pressed up to this many times, each for this many ms, and between them
@@ -1124,6 +1127,12 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 summary["navigation_error"] = failure
             return summary
 
+    async def settle(self) -> None:
+        """Wait, as after a press, for the page in the tools' tab to stop drawing."""
+        async with self._lock:
+            await self._settle(await self.page())
+
+    @tally.timed("settle")
     async def _settle(self, page: Page, timeout: int = 6000) -> None:
         try:
             await page.wait_for_load_state(SETTLE_STATE, timeout=timeout)
@@ -1982,6 +1991,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 break  # two boxes with its label: waiting won't tell them apart
         raise KeyError(f"{field.get('label')!r} was drawn again and can't be told apart; call inspect_form")
 
+    @tally.timed("fill")
     async def fill(self, values: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Fill fields by id. Each item: {"id": ..., "value": ...}. A file box that sends its form as the file is given
         (and so loads its page again: iCIMS's resume) goes first, the rest into the form as it is after it; every other
@@ -2230,6 +2240,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if not again:
                 return
 
+    @tally.timed("fill")
     async def retype(self, field_ids: list[str], settle: float = 0) -> list[str]:
         """Type again, key by key, what text boxes show: emptied first (a framework ignores a box set to the value
         it already shows), then blurred (`settle` seconds after the last key: a page that takes a change a moment
@@ -2308,6 +2319,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 "el => el.value !== undefined ? String(el.value) : (el.innerText || '')", timeout=FOCUS_TIMEOUT)
                 for field_id in field_ids]
 
+    @tally.timed("fill")
     async def fill_secret(self, field_id: str, secret: str, site_ok: Callable[[str], bool] | None = None) -> None:
         """Type a secret into a password box, on a page `site_ok` accepts (by its frame's
         address): never into a text box, where the next inspect_form would read it back."""
@@ -2558,6 +2570,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     return str(info.get("text") or info.get("label") or "").strip()
         return ""
 
+    @tally.timed("answer")
     async def click(self, target: str, allow_submit: bool = False, *, agreement: bool = False) -> dict[str, Any]:
         """Click an action/field by id, or the first visible button/link with that text.
 

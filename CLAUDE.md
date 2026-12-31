@@ -94,6 +94,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     0.4.81 made on a posting's own page: Home's notice, "Apply again" and "It went in");
   - `report.py`: problem reports;
   - `history.py`: the desk's run history (`runs.jsonl`, the This week window);
+  - `tally.py`: where a pass's time goes, in seconds by part (the history line's and the live check's `parts`;
+    `nightly_summary.py --timing`);
   - `render.py`: a resume or cover letter as a PDF;
   - `resume_local.py`: what a resume states, read on this computer (PDF with pypdf, Word's own XML; no network, no
     log of a word of it) into the setup window's empty boxes; what it isn't sure of stays empty, and it never says

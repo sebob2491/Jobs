@@ -22322,3 +22322,70 @@ def test_a_school_a_sites_list_doesnt_name_says_what_the_list_offers(srv, job_ap
         assert f"For {school} in Education 1, {says}" in said, said
     else:
         assert f"For {school} in Education 1" not in said, said
+
+
+# ------------------------------------------------------------------- a press's wait ends as the next step is drawn
+def _pressed_through(srv, query: str, timeout: int = 150):
+    """The slow-step mock (its Save and Continue shows nothing while it saves) filled by the desk: the run, and the
+    presses of each step's button, and when each step's button was pressed and its first box typed in (ms)."""
+    job = srv.add_job(url=fixture_url("site/slow-step.html") + query, title="FSE", company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), timeout=timeout, about=state(r))
+            return r, await r.page.evaluate("() => [window.presses, window.pressedAt, window.typedAt]")
+        finally:
+            await applier.stop()
+
+    return run(go())
+
+
+@pytest.mark.real_waits
+def test_a_step_that_changes_a_second_after_its_press_is_left_at_once(srv, job_apply_home):
+    """A save that draws nothing for a second: the next step is filled within 2.5 s of the press, not after the whole
+    wait for a tab opened late, and the button is pressed once."""
+    r, (presses, pressed, typed) = _pressed_through(srv, "?ms=1000")
+    assert r.status == "ready", (r.status, r.reason, r.log)
+    assert presses == [1, 1], (presses, r.log)
+    assert typed[1] - pressed[0] < 2500, (typed[1] - pressed[0], r.log)
+    assert r.parts.get("newtab") == 1, r.parts  # (the step to the review page alone waited it out)
+
+
+@pytest.mark.real_waits
+@pytest.mark.parametrize("mode", ["toast", "saving", "url", "half", "dialog"])
+def test_something_drawn_over_a_step_still_saving_never_gets_it_pressed_again(srv, job_apply_home, mode):
+    """A note, a "Saving" screen, the next step's address or heading over the old boxes, a step half drawn or a window
+    with a box of its own, 1.5 s after the press, while the save takes 3.5 s: none ends the press's wait, so the
+    step's button is pressed once."""
+    r, (presses, _, _) = _pressed_through(srv, f"?ms=3500&mode={mode}")
+    assert r.status == "ready", (r.status, r.reason, r.log)
+    assert presses == [1, 1], (presses, r.log)
+
+
+@pytest.mark.real_waits
+def test_a_step_slower_than_the_wait_is_handled_as_before(srv, job_apply_home):
+    """A save of 5 s, past the wait: the desk presses again, as it did (the mock takes the first press alone)."""
+    r, (presses, _, _) = _pressed_through(srv, "?ms=5000&steps=1")
+    assert r.status == "ready", (r.status, r.reason, r.log)
+    assert presses == [2], (presses, r.log)
+
+
+@pytest.mark.real_waits
+def test_an_error_drawn_while_a_press_is_waited_on_is_read_as_before(srv, job_apply_home):
+    """An error a second after the press, the step the same: the press's whole wait, then the desk's usual handling of
+    a step that didn't move, said with the page's words."""
+    r, (presses, _, _) = _pressed_through(srv, "?ms=1000&mode=error&steps=1")
+    assert (r.status, r.need) == ("needs_you", "stuck") and "your phone is required" in r.reason, (r.reason, r.log)
+    assert presses == [2], (presses, r.log)
+    assert r.parts.get("newtab", 0) >= 2, r.parts
+
+
+@pytest.mark.real_waits
+@pytest.mark.slow
+def test_ten_slow_saves_in_a_row_are_never_pressed_again_and_again(srv, job_apply_home):
+    r, (presses, _, _) = _pressed_through(srv, "?ms=1000&steps=11", timeout=200)
+    assert r.status == "ready", (r.status, r.reason, r.log)
+    assert presses == [1] * 11, (presses, r.log)
