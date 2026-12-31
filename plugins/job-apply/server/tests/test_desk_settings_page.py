@@ -251,6 +251,45 @@ def test_the_state_says_make_my_accounts_as_the_profile_writes_it(srv, job_apply
     assert (settings["manage_accounts"], settings["manage_accounts_setting"]) == (False, False), settings
 
 
+def test_a_row_saved_stays_as_saved_while_the_next_state_is_awaited(srv, job_apply_home):
+    """CI, Dec 31: on a busy machine a switch saved, then another panel opened before the desk's next state was in, was
+    drawn as it had been (the profile held the new one). And no state is asked for that is out of date already."""
+    _with_settings(job_apply_home, submit_mode="review", manage_accounts=True, learn_from_responses=False)
+    desk = _idle_desk(srv)
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page(viewport={"width": 1280, "height": 900})
+                await open_desk(page, desk, "settings/search")
+                await page.wait_for_timeout(300)
+                held, asked = asyncio.Event(), []
+
+                async def slow(route):
+                    asked.append(route.request.url)
+                    await held.wait()
+                    await route.continue_()
+                await page.route("**/api/state*", slow)
+                await _press(page, "settings/search", "#set-learn")
+                await _press(page, "settings/applying", "#set-accounts")
+                await _press(page, "settings/applying", "#set-notices")
+                await _on_panel(page, "settings/search")
+                shown = "() => ['set-learn', 'set-accounts'].map((id) => document.getElementById(id).checked)"
+                seen = [await page.evaluate(shown)]
+                held.set()
+                await page.wait_for_timeout(600)
+                seen.append(await page.evaluate(shown))
+                await page.unroute("**/api/state*", slow)
+                return seen, len(asked)
+        finally:
+            await desk.stop()
+
+    seen, asked = run(go())
+    assert seen == [[True, False], [True, False]]
+    assert asked <= 3, asked  # (the one under way, and the newest: not one a press)
+
+
 def test_each_settings_row_shows_the_state_saves_on_a_press_and_goes_back_after_a_refused_save(srv, job_apply_home,
                                                                                               monkeypatch):
     """The design's D7, test 3, for the rows of Job search, Applying, Phone alerts and Updates and about. Each control

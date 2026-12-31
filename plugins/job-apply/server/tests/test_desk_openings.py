@@ -643,6 +643,37 @@ _FOCUS = """() => { const f = document.activeElement, d = f && f.closest('detail
   return [f.tagName, d ? d.dataset.menu : null, ...(f.dataset.status ? [f.dataset.status] : [])]; }"""
 
 
+def test_a_refresh_as_a_menu_opens_or_closes_leaves_it_as_it_is(srv, monkeypatch):
+    """CI, Dec 31: the browser says that a menu opened a moment after it did, and a refresh in between drew it shut (or
+    one just closed open again)."""
+    from test_desk import _after_submit_jobs
+
+    quiet = _after_submit_jobs(srv, monkeypatch)["Quiet Fab"]
+    desk = _idle_desk(srv)
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page(viewport={"width": 1440, "height": 900})
+                await open_desk(page, desk, "applications")
+                await page.wait_for_selector("#app-rows li.row >> nth=9")
+                seen = []
+                for _ in range(2):
+                    seen.append(await page.evaluate("""async (id) => {
+                      const menu = () => document.querySelector(`#app-rows details[data-menu='${id}']`);
+                      menu().querySelector('summary').click();
+                      renderApps();
+                      const at = menu().open;
+                      await new Promise((r) => setTimeout(r, 200));
+                      return [at, menu().open]; }""", quiet))
+                return seen
+        finally:
+            await desk.stop()
+
+    assert run(go()) == [[True, True], [False, False]]
+
+
 def test_change_status_sets_each_of_the_five_through_the_route_and_closes_as_the_drop_downs_do(
         srv, job_apply_home, monkeypatch):
     """C8 through the page. Each application sent in or further along has, in its row's last cell, the i-more button
