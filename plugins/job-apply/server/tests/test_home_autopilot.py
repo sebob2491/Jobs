@@ -58,7 +58,7 @@ def _missing(state):
 
 
 def _setting_up(state):
-    state["profile"]["setup_left"] = [7, 8]
+    state["profile"]["setup_left"] = [7]
     state["autopilot"].update(_why("setup", "Setting up isn't finished, so autopilot waits. It asks what the desk may "
                                             "do for you."))
 

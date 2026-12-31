@@ -2,6 +2,7 @@
 town, and nothing is applied to before the consents were passed. Made-up people only."""
 
 import json
+import re
 
 import pytest
 import yaml
@@ -346,7 +347,7 @@ def test_a_first_setup_left_early_is_asked_for_on_home_and_before_apply(srv, fre
         return out
 
     out = _on_page(srv, body)
-    assert out["before"] == [] and out["left"] == [5, 6, 7, 8] and out["open"] is False, out
+    assert out["before"] == [] and out["left"] == [5, 6, 7] and out["open"] is False, out
     assert out["said"] == ("Finish setting up, so the desk can apply for you.", "Finish setting up"), out
     assert out["refused"] == [409, SETUP_FIRST] and out["queued"] == 0, out
     assert out["pressed"] == "What the desk may do for you" and out["why"], out
@@ -361,7 +362,6 @@ def test_the_consents_passed_from_apply_free_it_and_the_screens_before_them_stil
         await _closed(page)
         await page.evaluate("applyTicked(['https://example.com/1'], false)")
         held = desk.setup_due()
-        await _next(page)
         await page.click("#setup-save")
         await _closed(page)
         said = await page.inner_text("#toast"), await page.inner_text("#next-act button")
@@ -383,9 +383,9 @@ def test_no_mark_or_a_damaged_file_asks_nobody(srv, job_apply_home, saved):
 
 def test_autopilot_and_whoever_else_queues_wait_for_the_consents(srv, job_apply_home):
     _own_profile()
-    (config.home() / "desk.json").write_text('{"setup_left": [6, 7, 8], "autopilot": true}', encoding="utf-8")
+    (config.home() / "desk.json").write_text('{"setup_left": [6, 7], "autopilot": true}', encoding="utf-8")
     desk = Desk(srv)
-    assert desk.setup_left == [6, 7, 8] and desk.autopilot.on
+    assert desk.setup_left == [6, 7] and desk.autopilot.on
     assert desk.autopilot.why()[0] == "setup"
     for by in ("person", "autopilot"):
         with pytest.raises(ValueError, match="Finish setting up first"):
@@ -406,7 +406,7 @@ def test_only_a_first_run_is_marked(srv, job_apply_home):
         return said, desk.setup_left
 
     assert _open_by_hand(srv, body) == ({"setup_left": []}, [])
-    assert list(SETUP_SCREENS) == [2, 3, 4, 5, 6, 7, 8]
+    assert list(SETUP_SCREENS) == [2, 3, 4, 5, 6, 7]
 
 
 # ------------------------------------------------------------------ 6, 7, 8: nothing typed goes without a word
@@ -659,33 +659,42 @@ def test_a_screen_reader_hears_the_search_start_and_end_and_not_each_count(srv, 
 
 
 # ------------------------------------------------------------------ the consents' words
-SAID = {
+SAID = {  # (in view) and FOLDED (under What this means): every thing agreed to is in view
     "accept_cookies": ("declines cookie banners", "can't be declined waits for you", "unless you tick this"),
-    "manage_accounts": ("password saved in Settings", "makes your accounts", "in your name", "each site's terms",
-                        "considered for other open positions",
-                        "where the site requires it, and nothing else", "Never job alerts or a newsletter",
-                        "resets it through the site's Forgot password email", "Security questions", "picture codes",
-                        "left to you",
-                        "Off: you finish Create Account"),
+    "manage_accounts": ("makes a strong password for each job system on this computer", "in your name",
+                        "each site's terms", "considered for other open positions",
+                        "where the site requires it, and nothing else", "save its password in Settings first",
+                        "or the desk resets it by email"),
     "accept_notices": ("in your name", "AI screening notice", "privacy notice", "terms of use", "true and complete",
-                       "background check that comes with applying", "from your profile or from you", "job's log",
+                       "background check that comes with applying"),
+}
+FOLDED = {
+    "accept_cookies": ("no way to decline",),
+    "manage_accounts": ("Never job alerts or a newsletter", "only for a job system that has none",
+                        "Forgot password email", "Security questions", "picture codes", "left to you",
+                        "Off: you finish Create Account"),
+    "accept_notices": ("from your profile or from you", "job's log",
                        "Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver",
                        "terms of your employment", "Off: it stops at each one for you"),
 }
 
 
-def test_each_consent_says_all_it_agrees_to_in_the_open(srv, fresh):
+def test_each_consent_says_all_it_agrees_to_in_view_and_the_rest_under_what_this_means(srv, fresh):
     async def body(page, desk):
         await page.evaluate("setupStep = 7; renderSetup()")
-        shown = {k: await page.inner_text(f".consent:has([data-sf-consent={k}])") for k in SAID}
+        shown = {k: await page.inner_text(f"#setup-says-{k}") for k in SAID}
+        folded = {k: await page.locator(f".consent:has([data-sf-consent={k}]) details p").text_content() for k in SAID}
+        open_ = await page.locator(".consent:has([data-sf-consent]) details[open]").count()
         settings = {k: await page.evaluate(f"document.getElementById('{i}').textContent")
                     for k, i in (("manage_accounts", "set-accounts-said"), ("accept_notices", "set-notices-said"))}
-        return shown, settings, await page.locator(".consent:has([data-sf-consent]) details").count()
+        return shown, folded, settings, open_
 
-    shown, settings, folds = _on_page(srv, body)
+    shown, folded, settings, open_ = _on_page(srv, body)
     for key, words in SAID.items():
         assert all(w in shown[key] for w in words), (key, shown[key])
-    assert folds == 0
+        assert all(w in folded[key] for w in FOLDED[key]), (key, folded[key])
+        assert len(re.findall(r"\.(?: |$)", shown[key])) <= 2, (key, shown[key])  # (one or two sentences)
+    assert open_ == 0
     for word in ("site's terms", "other open positions",
                  "where the site requires it, and nothing else", "Never job alerts or a newsletter",
                  "Security questions"):

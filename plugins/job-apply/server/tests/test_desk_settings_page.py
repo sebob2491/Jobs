@@ -994,6 +994,7 @@ def test_the_note_about_accounts_names_the_switch_and_keep_it_on_saves_it(srv, j
     prof["settings"].pop("manage_accounts")
     path.write_text(yaml.safe_dump(prof), encoding="utf-8")
     desk = _idle_desk(srv)
+    desk.makes_passwords = False  # (asked about passwords before: that question is shown in this note's place)
 
     async def go():
         await desk.start(port=0, open_browser=False)

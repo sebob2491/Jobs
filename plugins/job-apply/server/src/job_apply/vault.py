@@ -159,11 +159,16 @@ def _run(what: str, fn: Callable[..., Any], *args: Any) -> dict[str, Any]:
     return answer
 
 
-def _detail(answer: dict[str, Any]) -> str:
+def _detail(answer: dict[str, Any], what: str = "read") -> str:
+    """Why a call to the vault failed, for the log and the page: its error's kind, and its words where they can't hold
+    a password (not a write's, whose error may quote what it was given, nor any that hold one the vault has had)."""
     error = answer.get("error")
     if error is None:
         return f"no answer within {VAULT_WAIT:.0f} seconds"
-    return f"{type(error).__name__}: {str(error)[:120]}"
+    words = str(error)
+    if what == "write" or any(secret in words for secret in _seen):
+        return type(error).__name__
+    return f"{type(error).__name__}: {words[:120]}"
 
 
 def _call(what: str, fn: Callable[..., Any], *args: Any) -> Any:
@@ -176,7 +181,7 @@ def _call(what: str, fn: Callable[..., Any], *args: Any) -> Any:
         return answer["value"]
     if isinstance(answer.get("error"), keyring.errors.PasswordDeleteError):
         raise answer["error"]
-    _out_of_use(_detail(answer))
+    _out_of_use(_detail(answer, what))
     raise _Down(what)
 
 

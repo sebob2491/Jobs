@@ -15,6 +15,21 @@
 # the desk doesn't ask a question the person's profile already answers (tried with that wording).
 # `plain: true`: an entry whose answer goes only to the plain question: never to a label the desk read a note out of,
 # and in a list only to a choice that is the answer itself ("Yes", never "Yes, every weekend"); else it's asked.
+#
+# An answer worked out from another of the person's own (autofill._implied), when the question is met and never written
+# down, so it goes when the answer it came from changes; their own answer to the entry always wins.
+# `no_from`: facts of the profile (config.PROFILE_FACTS): a No to the fact is a No to the entry, never a Yes. Only where
+# every honest No to the fact is a No to every wording the entry takes. Of several, the first the profile says anything
+# about decides (the narrower fact first).
+# `yes_from`: entries whose Yes is a Yes to this one (an older age is a younger one too), never a No. Not where the
+# profile, or their own answer to an age between the two, says otherwise.
+# `all_of`: a question that asks several entries' at once: Yes only where every one was answered Yes, No where any was
+# answered No, else asked. Never asked by itself.
+# `hourly_only: true`: asked only for hourly work (the setup's path). `job_held_only: true`: asked and answered only
+# while the profile says a job is still held. `numeric: true`: a number typed (the hours a week): a box to type in gets
+# the number, a list of ranges the one range that holds it, and is asked where none or two do.
+# `minors_only: true`: asked only of someone who hasn't said they are 18 or older, anywhere the desk asks the common
+# questions; an application that asks one of them is answered as before.
 
 questions:
   - id: heard_about
@@ -62,10 +77,13 @@ questions:
 
   - id: adult
     example: "Are you 18 years of age or older?"
+    yes_from: [adult_21]
     ask: Are you 18 or older?
-    # (nor a count of 18 credits or units, or 18 years of experience or work: the review of 0.3.175; nor an age range or
+    # (nor "less than", a minor before the question's end, "aged 16" or "currently 16" with no "or older" after it,
+    # "16 or 17", "for at least 16 years" or a second question;
+    # nor a count of 18 credits or units, or 18 years of experience or work: the review of 0.3.175; nor an age range or
     # an age and something more, as adult_21: the review of 0.3.244)
-    match: "^(?!.*\\b(?:under|hours?|shifts?|months?|days?|weeks?|credits?|units?|experience|work(?:ed|ing)?|and(?! (?:older|over|above|up)\\b)|but|not|nor|between|younger|lbs?|pounds?|kg|lift\\w*|vehicles?|cars?|trucks?|household|drivers?|spouse|child\\w*|dependents?|family|anyone|someone)\\b)(?!.*\\b18\\s*(?:-|to)\\s*\\d).*(?:\\b(?:at least|aged?)\\s+18\\b|\\b18 (?:years|or older|or over|\\+))"
+    match: "^(?!.*\\b(?:less|exactly)\\b)(?![^?(]*\\bminors?\\b)(?!(?:(?!\\bat\\s+least\\b|\\bor\\s+(?:older|over|above)\\b).)*\\bminors?\\b)(?!.*\\b(?:currently|aged)\\s+(?:16|18|21)\\b(?!(?:\\s*years?(?:\\s+of\\s+age|\\s+old)?)?\\s*(?:or|and)\\s+(?:older|over|above)\\b))(?!.*\\bfor\\s+(?:at\\s+least\\s+|over\\s+|more\\s+than\\s+)?\\d+\\s+years?\\b)(?!.*\\b\\d\\d(?:\\s*years?(?:\\s+of\\s+age|\\s+old)?)?\\s+or\\s+\\d\\d\\b)(?!.*\\?[\\s\\S]*\\?)(?!.*\\b(?:under|hours?|shifts?|months?|days?|weeks?|credits?|units?|experience|work(?:ed|ing)?|and(?! (?:older|over|above|up)\\b)|but|not|nor|between|younger|lbs?|pounds?|kg|lift\\w*|vehicles?|cars?|trucks?|household|drivers?|spouse|child\\w*|dependents?|family|anyone|someone)\\b)(?!.*\\b18\\s*(?:-|to)\\s*\\d).*(?:\\b(?:at least|aged?)\\s+18\\b|\\b18 (?:years|or older|or over|\\+))"
     kind: choice
     choices: ["Yes", "No"]
     seen: 3
@@ -75,17 +93,19 @@ questions:
     ask: Are you 21 or older? (Casinos and bars ask.)
     # (run 177; as `adult`, never a count of 21 credits, hours or years of experience; nor an age range, an age and
     # something more ("and a CDL"), a weight, a vehicle's or someone else's: the review of 0.3.244)
-    match: "^(?!.*\\b(?:under|hours?|shifts?|months?|days?|weeks?|credits?|units?|experience|work(?:ed|ing)?|and(?! (?:older|over|above|up)\\b)|but|not|nor|between|younger|lbs?|pounds?|kg|lift\\w*|vehicles?|cars?|trucks?|household|drivers?|spouse|child\\w*|dependents?|family|anyone|someone)\\b)(?!.*\\b21\\s*(?:-|to)\\s*\\d).*(?:\\b(?:at least|aged?)\\s+21\\b|\\b21 (?:years|or older|or over|\\+))"
+    match: "^(?!.*\\b(?:less|exactly)\\b)(?![^?(]*\\bminors?\\b)(?!(?:(?!\\bat\\s+least\\b|\\bor\\s+(?:older|over|above)\\b).)*\\bminors?\\b)(?!.*\\b(?:currently|aged)\\s+(?:16|18|21)\\b(?!(?:\\s*years?(?:\\s+of\\s+age|\\s+old)?)?\\s*(?:or|and)\\s+(?:older|over|above)\\b))(?!.*\\bfor\\s+(?:at\\s+least\\s+|over\\s+|more\\s+than\\s+)?\\d+\\s+years?\\b)(?!.*\\b\\d\\d(?:\\s*years?(?:\\s+of\\s+age|\\s+old)?)?\\s+or\\s+\\d\\d\\b)(?!.*\\?[\\s\\S]*\\?)(?!.*\\b(?:under|hours?|shifts?|months?|days?|weeks?|credits?|units?|experience|work(?:ed|ing)?|and(?! (?:older|over|above|up)\\b)|but|not|nor|between|younger|lbs?|pounds?|kg|lift\\w*|vehicles?|cars?|trucks?|household|drivers?|spouse|child\\w*|dependents?|family|anyone|someone)\\b)(?!.*\\b21\\s*(?:-|to)\\s*\\d).*(?:\\b(?:at least|aged?)\\s+21\\b|\\b21 (?:years|or older|or over|\\+))"
     kind: choice
     choices: ["Yes", "No"]
     seen: 1
 
   - id: age_16
     example: "Are you at least 16 years old?"
+    yes_from: [adult_21, adult]
     ask: Are you 16 or older?
+    # (the last part: Michaels' bracket, which only says the same age again (Dec 23); any other bracket is asked)
     # (run 177's Circle K; as `adult`, never a count of 16 credits, hours or years of experience; nor an age range, an
     # age and something more ("and a CDL"), a weight, a vehicle's or someone else's: the review of 0.3.244)
-    match: "^(?!.*\\b(?:under|hours?|shifts?|months?|days?|weeks?|credits?|units?|experience|work(?:ed|ing)?|and(?! (?:older|over|above|up)\\b)|but|not|nor|between|younger|lbs?|pounds?|kg|lift\\w*|vehicles?|cars?|trucks?|household|drivers?|spouse|child\\w*|dependents?|family|anyone|someone)\\b)(?!.*\\b16\\s*(?:-|to)\\s*\\d).*(?:\\b(?:at least|aged?)\\s+16\\b|\\b16 (?:years|or older|or over|\\+))"
+    match: "(?:^(?!.*\\b(?:less|exactly)\\b)(?![^?(]*\\bminors?\\b)(?!(?:(?!\\bat\\s+least\\b|\\bor\\s+(?:older|over|above)\\b).)*\\bminors?\\b)(?!.*\\b(?:currently|aged)\\s+(?:16|18|21)\\b(?!(?:\\s*years?(?:\\s+of\\s+age|\\s+old)?)?\\s*(?:or|and)\\s+(?:older|over|above)\\b))(?!.*\\bfor\\s+(?:at\\s+least\\s+|over\\s+|more\\s+than\\s+)?\\d+\\s+years?\\b)(?!.*\\b\\d\\d(?:\\s*years?(?:\\s+of\\s+age|\\s+old)?)?\\s+or\\s+\\d\\d\\b)(?!.*\\?[\\s\\S]*\\?)(?!.*\\b(?:under|hours?|shifts?|months?|days?|weeks?|credits?|units?|experience|work(?:ed|ing)?|and(?! (?:older|over|above|up)\\b)|but|not|nor|between|younger|lbs?|pounds?|kg|lift\\w*|vehicles?|cars?|trucks?|household|drivers?|spouse|child\\w*|dependents?|family|anyone|someone)\\b)(?!.*\\b16\\s*(?:-|to)\\s*\\d).*(?:\\b(?:at least|aged?)\\s+16\\b|\\b16 (?:years|or older|or over|\\+)))|^\\s*are\\s+you\\s+(?:at\\s+least\\s+)?16\\s+years(?:\\s+of\\s+age|\\s+old)?(?:\\s+or\\s+(?:older|over))?\\s*\\??\\s*\\(\\s*(?:applicants|candidates)\\s+under\\s+(?:the\\s+)?(?:age\\s+(?:of\\s+)?)?16(?:\\s+years(?:\\s+of\\s+age|\\s+old)?)?\\s+(?:are\\s+not\\s+eligible(?:\\s+for\\s+(?:hire|employment)|\\s+to\\s+be\\s+hired)?|cannot\\s+be\\s+hired|will\\s+not\\s+be\\s+(?:hired|considered))\\s*\\.?\\s*\\)\\s*\\*?\\s*$"
     kind: choice
     choices: ["Yes", "No"]
     seen: 1
@@ -120,8 +140,8 @@ questions:
   - id: schedule_type
     example: "What is your desired schedule type?"
     ask: Are you looking for full-time or part-time work?
-    # (and "What type of employment are you looking for", run 0455's; never the bare "Schedule" or "Employment Type")
-    match: "desired (?:schedule|employment|work) type|(?:seeking|looking for|want) (?:full|part)[- ]time|^\\s*what\\s+type\\s+of\\s+employment\\s+(?:are\\s+you|do\\s+you)\\s+(?:looking\\s+for|seeking|interested\\s+in|want)\\s*\\??\\s*\\*?\\s*$"
+    # (and "What type of employment are you looking for", run 0455's; never the bare "Schedule" or "Employment Type"; and Dec 23's "Type of Employment Desired")
+    match: "desired (?:schedule|employment|work) type|(?:seeking|looking for|want) (?:full|part)[- ]time|^\\s*what\\s+type\\s+of\\s+employment\\s+(?:are\\s+you|do\\s+you)\\s+(?:looking\\s+for|seeking|interested\\s+in|want)\\s*\\??\\s*\\*?\\s*$|^\\s*type\\s+of\\s+employment\\s+desired\\s*\\??\\s*:?\\s*\\*?\\s*$"
     kind: choice
     choices: [Full Time, Part Time, Either]
     seen: 1
@@ -180,8 +200,77 @@ questions:
     plain: true
     seen: 0
 
+  - id: background_and_drug
+    example: "Are you willing to submit to a post-offer, pre-employment background check and drug test"
+    ask: Would you agree to a background check and take a drug test if offered a job?
+    all_of: [background_check, drug_test]
+    # (Dec 23's; the two together and nothing else, anchored: never a credit check, a driving record or a physical in the
+    # same words; "background and/or drug test" too)
+    match: "^\\s*(?:are\\s+you|would\\s+you\\s+be|will\\s+you\\s+be)\\s+(?:willing|able)\\s+to\\s+(?:submit\\s+to|undergo|take|complete)\\s+(?:(?:a|an)\\s+)?(?:(?:post-?\\s?offer|pre-?\\s?employment),?\\s+){0,2}background(?:\\s+(?:check|screening|investigation))?\\s+(?:and|and/or)\\s+(?:(?:a|an)\\s+)?(?:pre-?\\s?employment\\s+)?drug\\s+(?:test|screen|screening)\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    seen: 1
+
+  - id: other_name
+    example: "Have you used any other name other than those listed? (For identification purposes only)"
+    ask: Have you ever used another name, such as a maiden or former name? (Many applications ask, to identify you.)
+    # (Dec 23's; the plain question only, anchored: never a nickname or preferred name, a name used at one employer, or
+    # a bare "Other name" box. A Yes leaves the names themselves to be asked on that application)
+    match: "^\\s*have\\s+you\\s+(?:ever\\s+)?(?:used|been\\s+known\\s+by)\\s+(?:any\\s+other|another|any\\s+different|a\\s+different)\\s+names?(?:\\s+other\\s+than\\s+(?:those|the\\s+names?)\\s+(?:listed|given|provided)(?:\\s+above)?)?\\s*\\??(?:\\s*\\(\\s*for\\s+identification\\s+purposes(?:\\s+only)?\\s*\\.?\\s*\\))?\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["No", "Yes"]
+    plain: true
+    seen: 1
+
+  - id: restaurant_experience
+    example: "Have you ever worked in the restaurant business before"
+    ask: Have you ever worked in a restaurant business before?
+    hourly_only: true
+    # (Dec 23's; never "at one of our restaurants", never with a number of years or a job there)
+    match: "^\\s*have\\s+you\\s+(?:ever\\s+)?worked\\s+(?:in|within)\\s+(?:the|a)\\s+restaurant\\s+(?:business|industry)(?:\\s+before)?\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["Yes", "No"]
+    plain: true
+    seen: 1
+
+  - id: second_job
+    example: "Do you have a second job, outside business, or other employment that you will continue"
+    ask: Do you have a second job, outside business or other work that you would keep if hired?
+    no_from: [background.outside_work]
+    # (Dec 23's; the whole question: never a second job held now with no word of keeping it, nor one of a relative's)
+    match: "^\\s*do\\s+you\\s+have\\s+(?:a\\s+)?second\\s+job,?\\s+(?:an?\\s+)?outside\\s+business,?\\s+or\\s+(?:any\\s+)?other\\s+employment\\s+that\\s+you\\s+will\\s+continue(?:\\s+(?:if\\s+(?:you\\s+are\\s+)?hired|after\\s+(?:being\\s+)?hired))?\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: ["No", "Yes"]
+    plain: true
+    seen: 1
+
+  - id: notice_period
+    example: "If hired, how much time do you need to give notice for your current position"
+    ask: How much notice would you need to give at your current job?
+    job_held_only: true
+    # (Dec 23's; the notice owed to the job held now only, never a date to start; `plain`: a list only takes the very
+    # choice, else it's asked)
+    match: "^\\s*(?:if\\s+hired,?\\s+)?how\\s+(?:(?:much\\s+notice|many\\s+weeks(?:['’]|\\s+of)?\\s+notice)\\s+do\\s+you\\s+need(?:\\s+to\\s+(?:give|provide))?|much\\s+time\\s+do\\s+you\\s+need\\s+to\\s+(?:give(?:\\s+notice|(?!\\s+to\\b))|provide\\s+notice))(?:\\s+(?:for|to|at))?\\s+your\\s+current\\s+(?:position|job|employer)\\s*\\??\\s*\\*?\\s*$"
+    kind: choice
+    choices: [None, Less than two weeks, Two weeks, More than two weeks]
+    plain: true
+    seen: 1
+
+  - id: hours_per_week
+    example: "How many hours per week are you available"
+    ask: What is the most hours a week you want to work? Type a number.
+    numeric: true
+    from_profile: preferences.hours_per_week
+    # (Dec 23's; the hours the person can or wants to work from now: never a past job's, a second job's, the least, or
+    # a yes or no about a number)
+    match: "^\\s*(?:how\\s+many\\s+hours\\s+(?:per|a|each)\\s+week\\s+are\\s+you\\s+(?:available|able)(?:\\s+to\\s+work)?|how\\s+many\\s+hours\\s+are\\s+you\\s+(?:available|able)\\s+to\\s+work\\s+(?:per|a|each)\\s+week|what(?:\\s+is|\\s*['’]s)\\s+the\\s+maximum\\s+number\\s+of\\s+hours\\s+you(?:\\s+are|\\s*['’]re)\\s+(?:looking|wanting|available|able)\\s+to\\s+work\\s+(?:each|per|a)\\s+week)\\s*\\??\\s*\\*?\\s*$"
+    kind: text
+    seen: 1
+
   - id: military_service
     example: "Have you ever served in the U.S. military?"
+    no_from: [history.us_military, background.military]
     ask: "Have you ever served in the U.S. military (Armed Forces)?"
     # (run 0455's; `plain`: in a list only a choice that is the answer itself, so "No Military Service", "Yes - Discharged -
     # Over 12 months" and the like are asked. Never a protected veteran's wording (the profile's, EEO), a military spouse
@@ -194,6 +283,7 @@ questions:
 
   - id: government_employee
     example: "In the last 5 years, have you been an employee of a U.S. federal, state, or local government?"
+    no_from: [background.government_employee]
     ask: "In the last 5 years, have you worked for a federal, state or local government?"
     # (run 0455's; the whole question, anchored: never a government official's relative, a government contractor, a security
     # clearance, or only one level of government; five years only, the span the person was asked about; `plain`)
@@ -205,6 +295,7 @@ questions:
 
   - id: board_of_directors
     example: "Are you currently serving on the board of directors of any for-profit company?"
+    no_from: [background.board_member]
     ask: "Are you serving on the board of directors of a for-profit company now?"
     # (run 0455's; never "do you have any plans to join a board ..." (another question), a non-profit's or a competitor's)
     match: "^\\s*(?:are\\s+you\\s+currently\\s+serving|are\\s+you\\s+serving|do\\s+you\\s+currently\\s+serve|do\\s+you\\s+serve)\\s+on\\s+the\\s+board\\s+of\\s+directors\\s+of\\s+(?:any|a|an)\\s+for[- ]profit\\s+(?:compan(?:y|ies)|corporations?|entit(?:y|ies))\\s*\\??\\s*\\*?\\s*$"
@@ -226,6 +317,7 @@ questions:
 
   - id: work_permit
     example: "If under age 18, can you furnish a work permit?"
+    minors_only: true
     ask: "If you were under 18, could you show a work permit if hired?"
     # (Dec 14's run; the plain question, anchored: never one about another document or a second question; `plain`)
     match: "^\\s*(?:if\\s+(?:you\\s+are\\s+)?under\\s+(?:the\\s+)?(?:age\\s+(?:of\\s+)?)?18(?:\\s+years(?:\\s+of\\s+age|\\s+old)?)?,?\\s+)(?:can|could|will)\\s+you\\s+(?:furnish|provide|show|present|obtain)\\s+(?:a\\s+)?work\\s+permit\\s*\\??\\s*\\*?\\s*$"

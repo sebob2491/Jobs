@@ -61,7 +61,7 @@ def test_a_refusal_stays_on_the_screen_under_its_box_with_the_keyboard_in_it(srv
         return out
 
     out = _on_page(srv, body)
-    assert out["step"] == "Step 3 of 6" and "name@example.com" in out["under"], out
+    assert out["step"] == "Step 3 of 5" and "name@example.com" in out["under"], out
     assert out["focus"] == "email" and out["attrs"] == ["true", "setup-error"], out
     assert out["cleared"] == (True, None), out
     assert not _data()["personal"].get("email")
@@ -150,8 +150,7 @@ def test_settings_opens_a_short_list_of_screens_that_each_save_and_close(srv, jo
         return names, heading, await page.inner_text("#toast")
 
     names, heading, toast = _open_by_hand(srv, body)
-    assert names == ["Kind of work", "Where", "About you", "Jobs and schools", "What the desk may do for you",
-                     "Emailed codes"], names
+    assert names == ["Kind of work", "Where", "About you", "Jobs and schools", "What the desk may do for you"], names
     assert heading == "About you" and toast == "Saved.", (heading, toast)
     assert _data()["personal"]["phone"] == "480-555-0188"
 
@@ -373,7 +372,7 @@ def test_a_visa_is_asked_about_sponsorship_under_it_and_must_answer(srv, fresh):
         return refused
 
     said, step = _on_page(srv, body)
-    assert "sponsorship" in said and step == "Step 3 of 6", (said, step)
+    assert "sponsorship" in said and step == "Step 3 of 5", (said, step)
     auth = _data()["work_authorization"]
     assert (auth["requires_sponsorship"], auth["us_person"], auth["us_citizen"]) == (True, False, False)
 

@@ -102,7 +102,10 @@ FUZZ_WORDS = ["Master's", "PhD", "Doctorate", "MBA", "Bachelor's", "Associate", 
               "are you not", "aren't you", "I am not", "would you be unable to",
               "is there anything preventing you from",
               # (who works there, what binds them, what they are: the words of the questions91 rules)
-              "relatives", "contractor of", "non-compete", "confidentiality agreement", "US person", "please select"]
+              "relatives", "contractor of", "non-compete", "confidentiality agreement", "US person", "please select",
+              # (the common questions worked out from other answers, and Dec 23's)
+              "background check and drug test", "outside business", "another name", "restaurant", "notice",
+              "hours per week", "type of employment desired"]
 LEVELS = ["High School", "Some College", "Associate's Degree", "Bachelor's Degree", "Master's Degree", "Doctorate",
           "MBA"]
 YES_NO = ["Yes", "No"]

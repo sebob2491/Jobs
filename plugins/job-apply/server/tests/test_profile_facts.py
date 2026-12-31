@@ -128,7 +128,7 @@ def test_apply_counts_the_banks_questions_and_the_facts_together(srv, job_apply_
     _from_template(job_apply_home)
     bank = autofill.common_questions(config.Profile.load())
     for q in bank[2:]:
-        config.save_bank_answer(q["id"], (q.get("choices") or ["Yes"])[0] if q.get("kind") == "choice" else "Ask me")
+        config.save_bank_answer(q["id"], (q.get("choices") or ["Yes"])[0] if q.get("kind") == "choice" else "30")
     for fact in config.profile_facts(config.Profile.load())[3:]:
         config.save_profile_fact(fact["key"], "No")
     desk = Desk(srv)
@@ -151,7 +151,7 @@ def test_apply_counts_the_banks_questions_and_the_facts_together(srv, job_apply_
     config.save_profile_fact("background.government_employee", "No")
     config.save_profile_fact("background.military", "No")
     for q in bank[:2]:
-        config.save_bank_answer(q["id"], (q.get("choices") or ["Yes"])[0] if q.get("kind") == "choice" else "Ask me")
+        config.save_bank_answer(q["id"], (q.get("choices") or ["Yes"])[0] if q.get("kind") == "choice" else "30")
     assert desk.preflight([url]) == [] and desk.questions_left() == 0
     config.save_profile_fact("background.board_member", "")
     assert desk.preflight([url]) == ["Answer 1 common question first? Each is one stop fewer."]

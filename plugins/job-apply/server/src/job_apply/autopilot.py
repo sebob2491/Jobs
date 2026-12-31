@@ -521,11 +521,19 @@ class Autopilot:
         prof = None
         with contextlib.suppress(Exception):  # (read once for them all; a press asks it again)
             prof = config.Profile.load()
+        no_password = ""  # (why a password couldn't be made: asked of a vault once a pass, not once a job)
         for row in chosen:
             # (paused, switched off, the openings cleared, or searched for again, or the filters changed or not to be
-            # read: the next look goes on)
-            if (not self.desk.refresh_settings() or self.why_not(prof) or self.desk._searches != searches
-                    or self._searching() or self.desk.filters() != filters):
+            # read: the next look goes on; asked again after the password, which can take a while to save)
+            def stopped() -> bool:
+                return bool(not self.desk.refresh_settings() or self.why_not(prof) or self.desk._searches != searches
+                            or self._searching() or self.desk.filters() != filters)
+
+            if stopped():
+                return
+            if not no_password:
+                no_password = await self.desk.ready_passwords([row["url"]], [])
+            if stopped():
                 return
             submit = self.desk.applier.auto_submit and self.checked is not None
             notes: dict[str, Any] = {}
@@ -542,7 +550,7 @@ class Autopilot:
         said = (f"Autopilot picked {count} opening{'s' if count != 1 else ''}." if count > 0 else
                 f"Today's {cap} are taken already." if full else
                 "It picked no more: enough are being filled or wait for you." if pile <= 0 else "Nothing new fits.")
-        record.update(ended=self.now(), how=how, said=said)
+        record.update(ended=self.now(), how=how, said=f"{said} {no_password}".rstrip())
         self._write(record)
 
     def judged(self, rows: list[dict[str, Any]], tracker: Any) -> dict[str, Any]:

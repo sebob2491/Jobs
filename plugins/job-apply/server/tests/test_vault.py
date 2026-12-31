@@ -587,3 +587,27 @@ def test_the_phone_topic_moves_into_the_vault_and_is_scrubbed_like_a_password(jo
     (job_apply_home / vault.INDEX_FILE).unlink()
     vault.reset()
     assert config.NTFY_TOPIC_NAME in vault.names() and TOPIC in pipeline._secret_values()
+
+
+@pytest.mark.parametrize("fails", ["write", "read"])
+def test_a_vaults_error_that_repeats_a_password_never_reaches_the_log_or_the_page(job_apply_home, memory_vault,
+                                                                                  monkeypatch, caplog, fails):
+    """A vault's own words are its maker's: one that quotes what it was given must not put a password in the log."""
+    if fails == "write":
+        kept = memory_vault.set_password
+
+        def set_password(service, name, value):
+            if name == "workday_password":
+                raise RuntimeError(f"cannot store {value!r} for {name}")
+            kept(service, name, value)
+        monkeypatch.setattr(memory_vault, "set_password", set_password)
+        assert vault.put("workday_password", "Made-up-secret-9") is False
+    else:
+        assert vault.put("workday_password", "Made-up-secret-9")
+
+        def get_password(service, name):
+            raise RuntimeError("bad entry: Made-up-secret-9")
+        monkeypatch.setattr(memory_vault, "get_password", get_password)
+        assert vault.get("workday_password", fresh=True) is None
+    assert vault.problem() and "RuntimeError" in vault.problem()
+    assert "Made-up-secret-9" not in caplog.text + str(vault.problem())
