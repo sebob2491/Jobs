@@ -11,10 +11,12 @@ import logging
 import re
 import sqlite3
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextvars import ContextVar
 from typing import Any, NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -121,6 +123,21 @@ CREATE TABLE IF NOT EXISTS not_interested (
     at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS not_interested_job ON not_interested(job_id);
+-- who took and who sent what, one row a job (autopilot's caps: Tracker.take, may_press, pressed). `by` is who queued it
+-- or pressed its Submit last ("autopilot" or "person"); `state` how far it got (SEND_STATES). auto_at and auto_state
+-- are autopilot's own press, which the person's later press never clears (the day's cap and the unconfirmed stop are
+-- counted from them). (No reference to jobs:
+-- what was sent is remembered. A job merged into another passes its row on, _fold)
+CREATE TABLE IF NOT EXISTS sends (
+    job_id INTEGER PRIMARY KEY,
+    employer TEXT DEFAULT '',
+    taken_at TEXT DEFAULT '',
+    sent_at TEXT DEFAULT '',
+    "by" TEXT DEFAULT 'person',
+    state TEXT DEFAULT 'taken',
+    auto_at TEXT DEFAULT '',
+    auto_state TEXT DEFAULT ''
+);
 """  # noqa: E501
 # The reasons the desk's Not interested offers (each optional)
 NOT_INTERESTED_REASONS = ("title", "company", "location", "pay", "other")
@@ -150,6 +167,125 @@ class NotInterested:
             return self.by_job[job["id"]]
         addresses = [url, *((job.get("url"), job.get("apply_url")) if job is not None else ()), *aliases]
         return next((self.by_url[u] for u in {normalize_url(a) for a in addresses if a} if u in self.by_url), None)
+
+# A send's states, each further on than the one before: autopilot queued the job; a step's button that may be what sends
+# it was pressed and no further step has shown since (step_pressed); its Submit is being pressed (and, left so by a
+# crash, may have gone); pressed with no confirmation; confirmed
+SEND_STATES = ("taken", "step", "pressing", "unconfirmed", "confirmed")
+# how long an employer's sends count against its limit, and how many of autopilot's own sends in a day may show no
+# confirmation before it stops sending
+SEND_WEEK = timedelta(days=7)
+UNCONFIRMED_WITHIN = timedelta(days=1)
+UNCONFIRMED_MOST = 3
+
+
+# an abbreviation or a note in brackets at a listed name's end: "Tokyo Electron (TEL)"
+_BRACKETED_END = re.compile(r"\s*\([^()]*\)\s*$")
+# how long the table of the lists' names is used before their files are looked at again
+LISTED_CHECK = 30.0
+# (the folder it was read for, when the files were last looked at, what they were then, the table)
+_LISTED: tuple[str, float, tuple[tuple[str, int], ...], dict[str, str]] | None = None
+
+
+def _listed_names(fresh: bool = False) -> dict[str, str]:
+    """Every name the employer lists (and the person's own file) know an employer by, by company_key, each to the key
+    of that employer: its name without a bracketed end, its `aliases`, and the names of the organizations its entry
+    says it's part of or came from (`related`: TSMC for TSMC Arizona), which autopilot's week counts as the one
+    employer (whether a job at one of those was a job there stays the person's to say: autofill). Kept in memory, the
+    files looked at again LISTED_CHECK seconds on (`fresh`: now), as the queue and the day's pass ask for a name
+    thousands of times and listing them each time froze the desk. Read again when a file changed."""
+    global _LISTED
+    home, now = str(config.home()), time.monotonic()
+    kept = _LISTED if _LISTED is not None and _LISTED[0] == home else None
+    if kept is not None and not fresh and now - kept[1] < LISTED_CHECK:
+        return kept[3]
+    from .search import _companies_in, employer_lists, own_companies_path  # (search reads this module)
+
+    try:
+        files = [own_companies_path(), *employer_lists().values()]
+        stamp = tuple((str(p), p.stat().st_mtime_ns if p.exists() else 0) for p in files)
+        if kept is not None and kept[2] == stamp:
+            got = kept[3]
+        else:
+            listed = [c for p in files if p.exists() for c in _companies_in(p)[0]]
+            got = {}
+            for c in listed:
+                canon = company_key(_BRACKETED_END.sub("", str(c["name"])))
+                got[company_key(str(c["name"]))] = got[canon] = canon
+            for field in ("aliases", "related"):  # (neither ever takes over another employer's own name)
+                for c in listed:
+                    for other in c.get(field) or []:
+                        got.setdefault(company_key(str(other)), company_key(_BRACKETED_END.sub("", str(c["name"]))))
+    except (OSError, ValueError, TypeError):
+        # (one held by another program just now, or written oddly: the names as last read, else each name its own)
+        _LISTED = (home, now, (), kept[3] if kept is not None else {})
+        return _LISTED[3]
+    _LISTED = (home, now, stamp, got)
+    return got
+
+
+def week_key(name: str, listed: dict[str, str] | None = None) -> str:
+    """The employer as autopilot's week and rest count it: the listed employer a name, its alias or its name without a
+    bracketed end stands for, else the name without one (company_key). `listed`: _listed_names, where the caller has
+    it for a loop of names."""
+    said = " ".join(str(name or "").split())
+    listed = _listed_names() if listed is None else listed
+    key = company_key(_BRACKETED_END.sub("", said))
+    return listed.get(key) or listed.get(company_key(said)) or key
+
+
+# The note after a Submit that the page then showed had only gone on to a further step (pipeline's
+# Applier._nothing_sent): it answers the "pressed Submit; ..." right before it, which then counts as none
+ONLY_A_STEP = "nothing was sent: that button only went on to another step of the application"
+_PRESSED_NOTE = ("events.note LIKE 'pressed Submit;%' AND COALESCE((SELECT later.note FROM events later WHERE "
+                 "later.job_id = events.job_id AND later.id > events.id ORDER BY later.id LIMIT 1), '') != ?")
+
+
+class Press(NamedTuple):
+    """Who is pressing Submit (server.submit_application, which asks Tracker.may_press at the press), and autopilot's
+    limits: the most it sends a day, and to one employer in 7 days. Asked at the press too, so one the person lowered
+    while the page was looked over counts."""
+    by: str = "person"
+    limits: Callable[[], tuple[int, int]] = lambda: (0, 0)
+    clock: Callable[[], float] = time.time  # (the desk's, so a press is stamped by the clock its limits are counted by)
+    # (autopilot's: why it may not go any more, asked at the press; "" while it may)
+    stopped: Callable[[], str] = lambda: ""
+
+
+# (the desk's pass says who presses; a call with nothing said, Claude's tool among them, is the person's)
+_THE_PERSONS = Press()
+PRESSING: ContextVar[Press] = ContextVar("pressing", default=_THE_PERSONS)
+
+
+@contextlib.contextmanager
+def pressed_by(by: str, limits: Callable[[], tuple[int, int]], clock: Callable[[], float] = time.time,
+               stopped: Callable[[], str] = lambda: "") -> Iterator[None]:
+    """Within it, a press of Submit is `by`'s ("autopilot" or "person"), under these limits (Press)."""
+    token = PRESSING.set(Press(by, limits, clock, stopped))
+    try:
+        yield
+    finally:
+        PRESSING.reset(token)
+
+
+def held_says(code: str, cap: int, per_employer: int) -> str:
+    """Why autopilot's press was refused (Tracker.may_press's code), in words for the job's card."""
+    return {
+        "day_full": f"Today's limit of {cap} is reached, so this one waits for your Submit.",
+        "employer_week": (f"{per_employer} went to this employer in the last 7 days, so this one waits for your "
+                          "Submit."),
+        "unconfirmed": (f"{UNCONFIRMED_MOST} sends in the last day showed no confirmation, so the desk has stopped "
+                        "sending. Check those first. This one waits for your Submit."),
+        "pressed_before": ("Submit was pressed for this one before, so the desk won't press it again. Check whether it "
+                           "went in."),
+        "unread": "The desk couldn't check its limits just now, so this one waits for your Submit.",
+    }[code]
+
+
+def _stamp(now: float) -> str:
+    """A time (time.time()'s) as the tables keep one."""
+    return datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds")
+
 
 # What an employer email means for the application's status.
 EMAIL_CATEGORIES = {
@@ -554,6 +690,9 @@ class Tracker:
         self.path = path or config.db_path()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        # each job's send row as it was before the press under way, to go back to if nothing was pressed (pressed)
+        self._unpressed: dict[int, dict[str, Any] | None] = {}
+        self._before_press: dict[int, dict[str, Any] | None] = {}  # (the same, of a press that's over: only_a_step)
         # (two processes may share the tracker, Claude's tools and a second session's: one waits out the other's write
         # instead of failing at once with "database is locked", the review of Oct 15. The journal stays SQLite's own,
         # not WAL: a home on a network drive or a synced folder (JOB_APPLY_HOME) can't hold WAL's shared memory, and a
@@ -672,6 +811,12 @@ class Tracker:
         self.conn.execute("UPDATE OR IGNORE maybe_same SET job_id = ? WHERE job_id = ?", (keep, drop))
         self.conn.execute("UPDATE OR IGNORE maybe_same SET other_id = ? WHERE other_id = ?", (keep, drop))
         self.conn.execute("DELETE FROM maybe_same WHERE job_id = other_id")
+        sends = [dict(r) for r in self.conn.execute("SELECT * FROM sends WHERE job_id IN (?, ?)", (keep, drop))]
+        if any(r["job_id"] == drop for r in sends):  # (the row furthest along is the kept job's)
+            best = max(sends, key=lambda r: (SEND_STATES.index(r["state"]), r["sent_at"] or r["taken_at"] or ""))
+            own = max(sends, key=lambda r: (bool(r["auto_state"]), r["auto_at"]))  # (autopilot's press stays)
+            self.conn.execute("DELETE FROM sends WHERE job_id IN (?, ?)", (keep, drop))
+            self._put_send({**best, "job_id": keep, "auto_at": own["auto_at"], "auto_state": own["auto_state"]})
         self.conn.execute("UPDATE merged SET into_id = ? WHERE into_id = ?", (keep, drop))
         self.conn.execute("INSERT OR REPLACE INTO merged (id, into_id) VALUES (?, ?)", (drop, keep))
 
@@ -1067,6 +1212,252 @@ class Tracker:
         return [dict(r) for r in self.conn.execute(
             "SELECT id, url, company, title, location, employment_type, status, applied_at FROM jobs "
             f"WHERE status IN ({marks}) AND applied_at != ''", SENT_STATUSES)]
+
+    def _put_send(self, row: dict[str, Any]) -> None:
+        """A send's row written as given, in place of any the job has."""
+        self.conn.execute('INSERT OR REPLACE INTO sends (job_id, employer, taken_at, sent_at, "by", state, auto_at, '
+                          "auto_state) VALUES (:job_id, :employer, :taken_at, :sent_at, :by, :state, :auto_at, "
+                          ":auto_state)", row)
+
+    def _send(self, job_id: int) -> dict[str, Any] | None:
+        row = self.conn.execute("SELECT * FROM sends WHERE job_id = ?", (job_id,)).fetchone()
+        return dict(row) if row else None
+
+    def _new_send(self, job_id: int) -> dict[str, Any]:
+        """A row for a job that has none, not yet written."""
+        job = self.conn.execute("SELECT company FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        return {"job_id": job_id, "employer": week_key(str((job["company"] if job else "") or "")), "taken_at": "",
+                "sent_at": "", "by": "person", "state": "taken", "auto_at": "", "auto_state": ""}
+
+    @contextlib.contextmanager
+    def _writing(self) -> Iterator[None]:
+        """One transaction under the file's write lock from its first read, so that another process can't change what
+        was read before what follows from it is written."""
+        self.conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            self.conn.commit()
+        except BaseException:
+            self.conn.rollback()
+            raise
+
+    @_locked
+    def take(self, job_id: int, now: float) -> None:
+        """Autopilot queued this job. One already pressed keeps its row."""
+        with self._writing():
+            row = self._send(job_id) or self._new_send(job_id)
+            if row["state"] == "taken":
+                self._put_send({**row, "by": "autopilot", "taken_at": _stamp(now)})
+
+    @_locked
+    def untake(self, job_id: int) -> None:
+        """Autopilot was turned off before it began this job, or its posting was gone at its turn: it is no longer
+        counted as taken."""
+        with self._writing():
+            row = self._send(job_id)
+            if row is not None and row["state"] == "taken" and not row["auto_state"]:
+                self.conn.execute("DELETE FROM sends WHERE job_id = ?", (job_id,))
+
+    @_locked
+    def mend_clock(self, now: float, ahead: float) -> None:
+        """A time more than `ahead` seconds past now was stamped by a wrong clock: now, so it counts once and runs
+        out."""
+        with self._writing():
+            late = _stamp(now + ahead)
+            for column in ("taken_at", "sent_at", "auto_at"):
+                self.conn.execute(f"UPDATE sends SET {column} = ? WHERE {column} > ?", (_stamp(now), late))
+
+    @_locked
+    def may_press(self, job_id: int, by: str, cap: int, per_employer: int, now: float) -> str:
+        """Asked at the press: "" and the job's row says its Submit is being pressed, or the code of why autopilot may
+        not press it, all in one transaction. Only autopilot is ever refused; the person's press is recorded."""
+        with self._writing():
+            was = self._send(job_id)
+            if by == "autopilot" and (held := self._held(job_id, was, cap, per_employer, now)):
+                return held
+            row = {**(was or self._new_send(job_id)), "by": by, "sent_at": _stamp(now), "state": "pressing"}
+            if by == "autopilot":
+                row.update(auto_at=row["sent_at"], auto_state="pressing")
+            self._put_send(row)
+        self._unpressed[job_id] = was
+        return ""
+
+    @_locked
+    def held(self, job_id: int, cap: int, per_employer: int, now: float) -> str:
+        """The code of why autopilot may not press this job's Submit now, "" while it may: read alone, nothing kept."""
+        return self._held(job_id, self._send(job_id), cap, per_employer, now)
+
+    @_locked
+    def pressed(self, job_id: int, state: str) -> None:
+        """The press may_press allowed is over: "confirmed" or "unconfirmed" after it; "" when nothing was pressed, and
+        the row goes back to what it was."""
+        with self._writing():
+            was = self._unpressed.pop(job_id, None)
+            row = self._send(job_id)
+            if row is None or row["state"] != "pressing":
+                return
+            self._before_press[job_id] = was
+            if state:
+                # (autopilot's own press ends as this one did; a person's later one clears it only with a confirmation)
+                if row["auto_state"] and (row["by"] == "autopilot" or state == "confirmed"):
+                    row["auto_state"] = state
+                self._put_send({**row, "state": state})
+            elif was is not None:
+                self._put_send(was)
+            else:
+                self.conn.execute("DELETE FROM sends WHERE job_id = ?", (job_id,))
+
+    @_locked
+    def only_a_step(self, job_id: int) -> None:
+        """The press that just ended with no confirmation only went on to a step of the application, as its page then
+        showed (pipeline's Applier._nothing_sent): the job's row goes back to what it was before it."""
+        with self._writing():
+            row = self._send(job_id)
+            if row is None or row["state"] != "unconfirmed" or job_id not in self._before_press:
+                return
+            was = self._before_press.pop(job_id)
+            if was is not None:
+                self._put_send(was)
+            else:
+                self.conn.execute("DELETE FROM sends WHERE job_id = ?", (job_id,))
+
+    @_locked
+    def step_pressed(self, job_id: int, by: str, now: float) -> None:
+        """A step's button that may be what sends autopilot's job is about to be pressed, by autopilot or the person: it
+        counts as a Submit's press does until a further step shows (step_over). One whose Submit was pressed keeps its
+        row."""
+        with self._writing():
+            row = self._send(job_id) or self._new_send(job_id)
+            if row["state"] in ("taken", "step"):
+                row.update({"by": by, "sent_at": _stamp(now), "state": "step"})
+                if by == "autopilot":
+                    row.update(auto_at=row["sent_at"], auto_state="step")
+                self._put_send(row)
+
+    @_locked
+    def step_over(self, job_id: int, sent: bool) -> None:
+        """What came of that press: a further step showed, so it sent nothing and no longer counts; or (`sent`) none
+        did, and it may have gone in with no confirmation."""
+        with self._writing():
+            row = self._send(job_id)
+            if row is None or row["state"] != "step":
+                return
+            if sent:
+                if row["auto_state"]:
+                    self._put_send({**row, "auto_state": "unconfirmed"})
+            elif row["taken_at"]:
+                self._put_send({**row, "by": "autopilot", "sent_at": "", "state": "taken", "auto_at": "",
+                                "auto_state": ""})
+            else:
+                self.conn.execute("DELETE FROM sends WHERE job_id = ?", (job_id,))
+
+    def _held(self, job_id: int, was: dict[str, Any] | None, cap: int, per_employer: int, now: float) -> str:
+        """Why autopilot may not press this job's Submit now, or "" (may_press). A step's press of its own
+        (step_pressed) says nothing of it: the one application counts once."""
+        job = self.conn.execute("SELECT company, status, applied_at FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if (was is not None and was["state"] not in ("taken", "step")) \
+                or (job and (job["applied_at"] or job["status"] in SENT_STATUSES)) \
+                or self.conn.execute(f"SELECT 1 FROM events WHERE job_id = ? AND {_PRESSED_NOTE}",
+                                     (job_id, ONLY_A_STEP)).fetchone():
+            return "pressed_before"
+        moment = datetime.fromtimestamp(now, timezone.utc)
+        sent = [(r, at) for r, at in self._own_presses() if r["job_id"] != job_id]
+        if self._unsure(moment, job_id) >= UNCONFIRMED_MOST:
+            return "unconfirmed"
+        today = moment.astimezone().date()
+        if sum(1 for _, at in sent if at >= moment or at.astimezone().date() == today) >= cap:
+            return "day_full"
+        listed = _listed_names(fresh=True)
+        employer = week_key(str((job["company"] if job else "") or ""), listed)
+        if len(self._sent_to(employer, moment - SEND_WEEK, listed) - {job_id}) >= per_employer:
+            return "employer_week"
+        return ""
+
+    def _own_presses(self) -> builtins.list[tuple[dict[str, Any], datetime]]:
+        """Autopilot's own presses kept in sends, of Submit or of a step that may have sent it, each with when (auto_at,
+        auto_state)."""
+        own = [dict(r) for r in self.conn.execute(
+            "SELECT job_id, auto_at, auto_state FROM sends WHERE auto_state != ''")]
+        return [(r, t) for r in own if (t := _moment(r["auto_at"])) is not None]
+
+    def _unsure(self, moment: datetime, but: int | None = None) -> int:
+        """Autopilot's presses of the last day that showed no confirmation, whose jobs the person hasn't settled (`but`:
+        never this one). A clock set back never frees one: a time later than now counts as now's. Not a step's while
+        the desk is still at the page after it."""
+        unsure = 0
+        for row, at in self._own_presses():
+            if (row["job_id"] != but and row["auto_state"] not in ("confirmed", "step")
+                    and at >= moment - UNCONFIRMED_WITHIN):
+                there = self._the_job(job_id=row["job_id"])
+                unsure += there is None or there["status"] not in (*SENT_STATUSES, "skipped")
+        return unsure
+
+    @_locked
+    def unsure(self, now: float) -> int:
+        """_unsure, for the desk to say autopilot has stopped sending."""
+        return self._unsure(datetime.fromtimestamp(now, timezone.utc))
+
+    @_locked
+    def sends(self) -> builtins.list[dict[str, Any]]:
+        """Every row of the ledger."""
+        return [dict(r) for r in self.conn.execute("SELECT * FROM sends ORDER BY job_id")]
+
+    @_locked
+    def employers_of(self, job_ids: Iterable[int]) -> dict[int, str]:
+        """Each of these jobs' employer as named, in one read and without their folders (the day's pass asks)."""
+        ids = [int(j) for j in job_ids]
+        marks = ", ".join("?" * len(ids))
+        return {r["id"]: str(r["company"] or "") for r in self.conn.execute(
+            f"SELECT id, company FROM jobs WHERE id IN ({marks})", ids)} if ids else {}
+
+    @_locked
+    def with_maybe_same(self) -> set[int]:
+        """The jobs that have one they may be the same as (maybe_same), in one read and without their folders."""
+        return {r[0] for r in self.conn.execute(
+            "SELECT m.job_id FROM maybe_same m JOIN jobs ON jobs.id = m.other_id WHERE NOT m.cleared")}
+
+    @_locked
+    def send_state(self, job_id: int) -> str:
+        """How far this job's send got (SEND_STATES), or "" with no row."""
+        row = self._send(job_id)
+        return str(row["state"]) if row else ""
+
+    @_locked
+    def week_counts(self, now: float) -> dict[str, int]:
+        """What counts against each employer's week (week_key -> jobs): sends by anyone (_sent_to), and the jobs
+        autopilot took in the last 7 days, sent or not, so it never takes a third while two wait for the person.
+        The names are read once and the marks gone through once: this runs on the desk's event loop."""
+        since = datetime.fromtimestamp(now, timezone.utc) - SEND_WEEK
+        listed = _listed_names(fresh=True)
+        counted: dict[str, set[int]] = {}
+        for r in self.conn.execute("SELECT job_id, employer, taken_at FROM sends"):
+            jobs = counted.setdefault(week_key(r["employer"], listed), set())
+            if (at := _moment(r["taken_at"])) is not None and at >= since:
+                jobs.add(r["job_id"])
+        for job_id, name, sent_at in self._marks():
+            jobs = counted.setdefault(week_key(name, listed), set())
+            if (at := _moment(sent_at)) is not None and at >= since:
+                jobs.add(self.merged_into(job_id) or job_id)
+        return {name: len(jobs) for name, jobs in counted.items()}
+
+    def _marks(self) -> builtins.list[tuple[int, str, str]]:
+        """Every send by anyone, as (job, employer as named, when): a press kept in sends, a job marked
+        applied (sent_jobs), and one whose history says Submit was pressed (so that a week begun before sends was kept
+        counts too)."""
+        marks = [(r["job_id"], str(r["employer"] or ""), r["sent_at"]) for r in self.conn.execute(
+            "SELECT job_id, employer, sent_at FROM sends WHERE state != 'taken'")]
+        marks += [(j["id"], str(j["company"] or ""), j["applied_at"]) for j in self.sent_jobs()]
+        marks += [(r["id"], str(r["company"] or ""), r["at"]) for r in self.conn.execute(
+            "SELECT jobs.id, jobs.company, events.at FROM events JOIN jobs ON jobs.id = events.job_id "
+            f"WHERE {_PRESSED_NOTE}", (ONLY_A_STEP,))]
+        return marks
+
+    @_locked
+    def _sent_to(self, employer: str, since: datetime, listed: dict[str, str]) -> set[int]:
+        """The jobs sent to this employer (week_key) since then, by anyone, each once (_marks). A job merged into
+        another is that one."""
+        return {self.merged_into(job_id) or job_id for job_id, name, at in self._marks()
+                if week_key(name, listed) == employer and (t := _moment(at)) is not None and t >= since}
 
     @_locked
     def sent_unheard(self) -> list[dict[str, Any]]:

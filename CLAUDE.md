@@ -27,7 +27,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     each page and the review page with them;
   - `browser.py` and `formjs.py`: the browser and the form reader; the browser's tabs, menus, dates, uploads and
     blocks are in `browser_tabs.py`, `browser_menus.py`, `browser_dates.py`, `browser_uploads.py`, `browser_blocks.py`,
-    and practice mode's lock on a send in `browser_lock.py`;
+    practice mode's lock on a send in `browser_lock.py`, and the person's own keys and presses in a page about to be
+    sent in `browser_hands.py`;
   - `config.py`: paths, the profile, settings and secrets (and `live_test_identity`);
   - `systems.py`: the job systems' names, domains, password domains and mail domains, one table (standard library only,
     nothing a person writes reaches it); `ats.py`, `pipeline.PASSWORD_SITES`, `mailbox.ATS_MAIL_DOMAINS`,
@@ -78,6 +79,13 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `places.py`: miles from the person's home town (the desk's "Within N miles"), from `data/places.yaml`;
   - `same_job.py`: openings of one employer that are the same job (a chain's, at each store), so "Select recommended" ticks the nearest,
     and one place of a job a day (what was sent, from the tracker: `Tracker.sent_jobs`);
+  - `picks.py`: which openings the page would recommend (`hides` and `recommended`, a port of desk.html's `filtered` and
+    `toRecommend`: change them together, `tests/test_picks.py` holds the two to each other) and which of those autopilot
+    takes, and why it leaves the rest (`for_autopilot`);
+  - `autopilot.py`: the day with autopilot on: one search and pick a day (`Autopilot.tick`, on the clock it is given),
+    its settings in desk.json, why it does nothing (`why_not`), how it slows and stops itself (from the ledger and the
+    history), and `/api/autopilot`; what a restart or a closed browser does to its jobs is pipeline's
+    (`_restore_job`, `_fill_again`, `_again_later`);
   - `mailbox.py`: emailed codes, and the confirmation and password-reset links (one message's checks, `pick`, shared
     with the messages Claude reads in Gmail for the desk's mail requests: `pipeline_mail.MailAsk`, `mail_requests`,
     `give_mail`, and `mailwatch.py`, the `job-apply-wait-mail` watch Claude runs in the background);
@@ -88,6 +96,7 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `history.py`: the desk's run history (`runs.jsonl`, the This week window);
   - `render.py`: a resume or cover letter as a PDF;
   - `doctor.py`: the setup check (`job-apply-doctor`, the `doctor` tool);
+  - `startup.py`: "Start the Job Desk when I sign in" (Windows, the installed copy: the person's own Run key);
   - `updates.py`: whether a newer version is out, and the desk's Update button (the installed copy's download, checksum
     and installer; the plugin copy's two `claude` commands);
   - `datapack.py`: the list updates between versions (the `data-pack` Release; `scripts/data_pack.py` builds it,
@@ -117,7 +126,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   (`preferences.job_kinds`). Shipped with the plugin only, never in a list-updates pack. A title added for a chosen
   kind counts for a posting only where the posting is that job (`search.hourly_title_matches`: "Server" never
   recommends a "Windows Server Administrator" or a "Server Technician"; what follows a dash or stands in brackets is
-  where the job is, not what it is), and is never "near" one; `also` gives a title's other spellings ("Janitorial"
+  where the job is, not what it is), nor where the title makes it the job of the one over them ("Lead Cashier", "Stocking
+  Coach, Management", unless the kind's title says lead or the like itself), and is never "near" one; `also` gives a title's other spellings ("Janitorial"
   for Janitor). A title in the person's own list is matched as it always was.
 - `data/desk_handled.yaml`: the employers where the desk goes all the way (the live check's test applicant reached
   the review page there), for the desk's "Only where the desk goes all the way" switch. Refresh it before a release
@@ -341,19 +351,28 @@ this file says otherwise, it wins.
   page as it lands: one that waited while a step was saved, its button the Submit by then or another
   step of the application there (`formjs.STEP_JS`: one the desk hasn't looked at), is taken back
   (`browser._press_as_it_was`), and the page is looked at again.
-  - After a step's press that may have sent the application (until a further step of it shows), an Apply that the page
-    says is another job's is never pressed, as a way on or as a Submit (`browser.OTHER_JOBS_JS`,
-    `Applier._other_jobs`). The page says so where the Apply stands under a heading over other jobs ("Similar jobs",
-    "You may also like"), or in a card with another name than this job's title: once the page thanks for applying or
-    says it went in, by that alone (its heading or link saying nothing of the application or its steps); else where the
-    Apply's link names another job's id, or, of several Applies, the card's title is one the desk knows or its link
-    names another job's. Never one whose link names this job's id, nor a form's own Submit over its boxes. What this can't tell, as before: the one Apply of a page with no thanks, in a card
-    whose name the page ties to no other job, is gone on with (many sites write this job's title otherwise there).
-    The desk stops for the person to check, filling in nothing there, where nothing else goes on, where the way on opens
-    a page headed by a job the page before listed as another, and, once a page has thanked for applying, where it leads
-    back to the first step (or, once an earlier page has listed other jobs so, whatever its thanks, to that step with other boxes
-    beside its own two or more), or, once one has said it was received, sent, submitted or complete, to the posting
-    (`_led_off`). A form their Carry on finds in the tab after that is their word to go on there; its Submit is theirs.
+  - What such a press led to is never loaded again by the desk (a reload of a form's answer sends the form again:
+    `Run.may_resend`), unless the page pressed on said that another step follows; its card asks whether it went in. And
+    of the person's press and the desk's landing at once on one button, the page takes one (`formjs.PRESS_ONCE_JS`,
+    `PRESS_ONLY_AS_JS`).
+  - After a press that may have sent the application, a step's or a Submit that showed no confirmation (until a further
+    step of it shows: `Run.maybe_sent`, one mark whoever's job it is and whoever pressed: the desk, the person
+    themselves where the desk hears it, below, or their Submit on its card), an Apply that the page says is another job's is never pressed, as
+    a way on or as a Submit (`browser.OTHER_JOBS_JS`, `Applier._other_jobs`). The page says so where the Apply stands
+    under a heading over other jobs ("Similar jobs", "You may also like"), or in a card with another name than this
+    job's title: once the page thanks for applying or says it went in, by that alone (its heading or link saying nothing
+    of the application or its steps); else where the Apply's link names another job's id, or, of several Applies, the
+    card's title is one the desk knows or its link names another job's. Never one whose link names this job's id, nor a
+    form's own Submit over its boxes. What this can't tell, as before: the one Apply of a page with no thanks, in a card
+    whose name the page ties to no other job, is gone on with (many sites write this job's title otherwise there). The
+    desk stops for the person to check, filling in nothing there, where nothing else goes on, where the way on opens a
+    page headed by a job the page before listed as another, and, once a page has thanked for applying, where it leads
+    back to the first step (or, once an earlier page has listed other jobs so, whatever its thanks, to that step with
+    other boxes beside its own two or more), or, once one has said it was received, sent, submitted or complete, to the
+    posting (`_led_off`). Before any such press, another job's Apply beside the application's own Submit is told apart the
+    same way and never taken for it (`Browser.other_applies`). A form their Carry on finds in the tab after that is their word to go on there (never one the desk
+    took up again by itself); its Submit is theirs, and in autopilot's job so is any step's button that may be what
+    sends it (`Run.led_off`), whatever a first one checked allows.
 
   "Submit for me" sends only an application the desk looked over, each page as it left it and the last one again right
   before the press, and found nothing on for the person to look at; any other waits for the person's own Submit, which
@@ -377,9 +396,71 @@ this file says otherwise, it wins.
   - a question the desk couldn't read, a resume the site kept from before, or a window still loading over the page;
   - a page of it the desk didn't see or couldn't read (a draft opened past its first pages, steps the site went past, one
     begun before the desk restarted), a dialog over it, or a way into an application still on it.
-  The desk presses only the button it looked over, in the tab it looked at. The person's own Submit on a card never
+  The desk presses only the button it looked over, in the tab it looked at. It neither sends nor goes on from a step
+  while the person is at work in that page, for "Submit for me" and autopilot alike: from the application's first form
+  on it hears the person's keys and presses out of the page's reach (`browser_hands.py`: that there was one, in which
+  box, on which button; never what is typed). What was heard is over only as the desk's own press lands, so what they do
+  on the page it leads to counts from the moment that page shows. Not heard: anything before that first form, or in a
+  frame the desk can't listen to, nor what they type in a box the desk fills itself, while it is still filling the page
+  (its filling moves the cursor on: what they type meanwhile may be lost).
+  - A key, a press in a box, or a press anywhere once the desk has filled the page (not a press outside the boxes
+    while it is still filling): it waits until the page has been still for 5 seconds (`pipeline_sending.HANDS_STILL`), then looks
+    the page over again, a step before its button is pressed (`Applier._theirs_first`) as the last page before the send;
+    still at work after 2 minutes on the last page, the job waits for their Submit.
+  - Something the site sent right after an act of theirs, with no answer yet: it waits up to 30 seconds
+    (`ANSWER_WAIT`), then the job waits for them. What a site sends by itself never holds a send.
+  - Their own press of the page's Submit: the desk never presses it after them, and its card asks them to check. Of a
+    step's button: the page is given up to 30 seconds to go on; where the site still hasn't answered, the card asks too.
+
+  The person's own Submit on a card never
   presses a Submit in a window the site opened over the page for something the desk never agrees to (a waiver, a sign-up):
   the page's own is pressed where the window leaves it free, else the card says the window is theirs to answer first.
+  With autopilot on, the desk also begins jobs by itself, under the rule below.
+- **Autopilot:** with `autopilot` on (off unless the person turns it on; never in practice mode, with
+  `JOB_APPLY_NEVER_SUBMIT=1` or for the live check) the desk searches, queues and fills by itself, once a day, at most
+  `daily_cap` applications a day (10 unless the person changed it, never over 25) and `per_employer_week` to an
+  employer in 7 days, counting the person's own. It sends one only with "Submit for me" on, after the person checked a
+  first one it filled and pressed "Submit, and send the next ones for me", and only where the look before a send
+  (Submitting) found nothing; otherwise it waits for the person's Submit. It takes only openings from employers on the
+  lists (never one only a list update added), whose posting it has read, never one on LinkedIn or Indeed, one the
+  person added or already has, one that may be the same job as another, or one marked Not interested. It picks only
+  once a search has ended (openings are listed as they come), and nothing at an employer whose site refused that
+  search. A posting that has changed since waits for the person's own Carry on, whatever restarts between, and one
+  gone before it was opened counts for nothing. The switches that decide a send, and the filters it picks by, are read
+  from `desk.json` again before each look, each pick and each send (another open desk may have changed them; a file
+  that can't be read picks and sends nothing, and one that couldn't be read as the desk started is taken up whole once
+  it can be: `Desk._take_up`; a damaged one is put aside, with autopilot and "Submit for me" off until the person turns
+  them on: `Desk._read_settings`). A job the person turned down or applied to since, wherever they said it (Claude's
+  `update_job`, Not interested on another open desk), is asked of the tracker at its turn, at each page and at the press
+  itself, and never sent by the desk, the person's own with "Submit for me" too (`Applier._says_no`).
+  Until the person has checked a first one, and after it wherever one of its jobs couldn't be sent by itself just then
+  ("Submit for me" off, the person's Pause, 3 unconfirmed sends, a limit reached, a job filled again after a restart or
+  a closed browser: `Applier._left_to_them`), it presses no step's button that may itself send the application: where
+  the page doesn't say that another step follows (which step it is of how many, a progress bar, Phenom's own form, a
+  button to the review page, or a job system whose last button is known to say it submits: `pipeline._another_follows`,
+  `_SUBMITS_LAST`), the job waits, ready, for the person's Submit (`Applier._waits_first`), and such a page is never
+  the first one checked (`Run.at_a_step`). Their Submit there presses the button, and stands for that step alone: the
+  next step that may send waits for them again, one whose page says that another follows goes on. A step's button it
+  pressed on a form may be the one that sends, whatever it reads, and so may the agree button of a notice that press
+  opened: until a further step of the application shows (`Applier._step_shown`: never with a notice open over the
+  page, nor at the same address with the same boxes), nothing but the person fills that job again, after a restart, a
+  closed browser or a site's error (`Run.maybe_sent`, `may_have_sent`; nor the person's own job, unless its page said
+  that another step follows: `maybe_in`; on their Carry on, and for any job they carry on after a restart, it's filled
+  up to what may send it, a step's button too, and that is theirs to press, whoever's job it is: `Run.filled_again`,
+  `Applier._step_held`; the person's own press of a step's button or a Submit in the desk's window counts the same
+  from the moment it's heard, kept in the queue file then: `Applier._their_send`), nor is that button pressed a second
+  time in the same pass where the site took what the first press sent (`Applier._still_at_it`; while the site hasn't
+  answered, for the person's own job too). Such a press counts in the limits as a Submit's does, once for a job
+  whatever is pressed after it, until a further step shows (`Tracker.step_pressed`, `step_over`); one on a page that
+  says another step follows counts as no send, nor as one with no confirmation. The limits, the switches, the person's
+  Pause and whether they turned the job down are asked at the press itself, as they are then
+  (`Applier._at_the_press`). Left alone, it doesn't pile up: with two days' worth of its jobs waiting for the person
+  it picks no more (`autopilot.PILE_DAYS`), and a restart fills at most 5 begun ones again by itself
+  (`pipeline.FILL_AGAIN_MOST`; the others keep a card).
+  Turning it off takes what it queued and hasn't begun out of the
+  queue. It keeps every other rule here as any pass does, never tries another way past a bot check or a refusal (it
+  slows down, rests that employer for a day, and says so), and stops sending after 3 sends in a day with no
+  confirmation. Claude never turns it on: the switch is the person's, on the desk's page.
 - **Looking on Indeed:** with `settings.indeed_search` (on unless the person turns it off; the page's "Also look on
   Indeed"), when Find jobs runs the desk keeps a request (`indeed.py`: `indeed_requests`, answered with `give_indeed`) of
   the person's job titles (at most 8, none holding an "@", a run of 4 digits or more, or over 60 characters) and their

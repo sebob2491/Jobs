@@ -133,7 +133,8 @@ def test_the_settings_menu_marks_the_panel_pressed_and_back_returns_to_the_one_b
 
 def test_the_keyboard_goes_through_settings_menu_and_into_the_panel_in_reading_order(srv):
     """Tab goes down Settings' menu, its eight links in order, and from the last into the panel shown: its first
-    control, then the next, as they read (the Applying panel: Submit for me, Practice mode, Make my accounts, Agree to
+    control, then the next, as they read (the Applying panel: Autopilot's switch, time (Chromium stops at each of its
+    parts) and two limits, Submit for me, Practice mode, Make my accounts, Agree to
     required notices, Cookie banners' two choices, Keep the browser in the background, Say No to sign-ups the site
     insists on, Jobs at once's 1 to 5,
     Don't wait for me, the Safety window's button, For fixing the desk). Enter on a link opens its panel."""
@@ -145,12 +146,13 @@ def test_the_keyboard_goes_through_settings_menu_and_into_the_panel_in_reading_o
             async with person_browser() as browser:
                 page = await browser.new_page(viewport={"width": 1280, "height": 900})
                 await open_desk(page, desk, "settings/applying")
+                await page.wait_for_function("document.querySelector('#ap-cap').value !== ''")
                 focused = """() => { const el = document.activeElement;
                     return el.getAttribute('href') || el.id || (el.dataset.atOnce && 'at-once-' + el.dataset.atOnce)
                       || el.textContent.trim(); }"""
                 await page.focus(".snav a[href='#settings/profile']")
                 order = []
-                for _ in range(len(PANELS) + 18):  # (four switches more: Quiet, Decline sign-ups, Learn, Suggest)
+                for _ in range(len(PANELS) + 25):  # (four switches more: Quiet, Decline sign-ups, Learn, Suggest)
                     order.append(await page.evaluate(focused))
                     await page.keyboard.press("Tab")
                 # (Shift+Tab back up to Accounts and passwords, the menu's fourth link; Enter: its panel shows, and
@@ -172,7 +174,8 @@ def test_the_keyboard_goes_through_settings_menu_and_into_the_panel_in_reading_o
             await desk.stop()
 
     order, pressed, ring, then = run(go())
-    assert order == [*(f"#settings/{panel}" for panel in PANELS), "set-auto", "set-practice", "set-accounts",
+    assert order == [*(f"#settings/{panel}" for panel in PANELS), "ap-on", "ap-at", "ap-at", "ap-at", "ap-at",
+                     "ap-cap", "ap-week", "set-auto", "set-practice", "set-accounts",
                      "set-notices", "Decline", "Accept if there is no other way", "set-quiet", "set-decline",
                      "at-once-1", "at-once-2", "at-once-3", "at-once-4", "at-once-5", "dont-wait", "learn-me",
                      "similar-me", "safety-btn", "For fixing the desk"], order
@@ -246,6 +249,45 @@ def test_the_state_says_make_my_accounts_as_the_profile_writes_it(srv, job_apply
     _with_settings(job_apply_home, submit_mode="review", manage_accounts=False)
     settings = _idle_desk(srv).state()["settings"]
     assert (settings["manage_accounts"], settings["manage_accounts_setting"]) == (False, False), settings
+
+
+def test_a_row_saved_stays_as_saved_while_the_next_state_is_awaited(srv, job_apply_home):
+    """CI, Dec 31: on a busy machine a switch saved, then another panel opened before the desk's next state was in, was
+    drawn as it had been (the profile held the new one). And no state is asked for that is out of date already."""
+    _with_settings(job_apply_home, submit_mode="review", manage_accounts=True, learn_from_responses=False)
+    desk = _idle_desk(srv)
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page(viewport={"width": 1280, "height": 900})
+                await open_desk(page, desk, "settings/search")
+                await page.wait_for_timeout(300)
+                held, asked = asyncio.Event(), []
+
+                async def slow(route):
+                    asked.append(route.request.url)
+                    await held.wait()
+                    await route.continue_()
+                await page.route("**/api/state*", slow)
+                await _press(page, "settings/search", "#set-learn")
+                await _press(page, "settings/applying", "#set-accounts")
+                await _press(page, "settings/applying", "#set-notices")
+                await _on_panel(page, "settings/search")
+                shown = "() => ['set-learn', 'set-accounts'].map((id) => document.getElementById(id).checked)"
+                seen = [await page.evaluate(shown)]
+                held.set()
+                await page.wait_for_timeout(600)
+                seen.append(await page.evaluate(shown))
+                await page.unroute("**/api/state*", slow)
+                return seen, len(asked)
+        finally:
+            await desk.stop()
+
+    seen, asked = run(go())
+    assert seen == [[True, False], [True, False]]
+    assert asked <= 3, asked  # (the one under way, and the newest: not one a press)
 
 
 def test_each_settings_row_shows_the_state_saves_on_a_press_and_goes_back_after_a_refused_save(srv, job_apply_home,

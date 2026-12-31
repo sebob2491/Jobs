@@ -1,6 +1,6 @@
 ---
 name: desk
-description: Open the Job Desk, a page on the user's computer that lists recommended openings from every employer in the plugin's list, ranked against their profile, and applies to the ones they pick with one button. Use when the user wants a dashboard or interface for their job search, wants to see recommended jobs, wants to apply to several jobs at once, or asks for one-click applying.
+description: Open the Job Desk, a page on the user's computer that lists recommended openings from every employer in the plugin's list, ranked against their profile, and applies to the ones they pick with one button. Use when the user wants a dashboard or interface for their job search, wants to see recommended jobs, wants to apply to several jobs at once, or asks for one-click applying, or asks about autopilot (applying by itself every day).
 ---
 
 # Job Desk
@@ -181,6 +181,13 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   jobs, schools, dates and degrees its review page shows are the profile's, it agrees to nothing the desk never agrees
   to, and the desk saw every page of it; any other, and one begun before the desk restarted, waits for the user's own
   Submit, with what to look at listed on its card.
+  Where the user types in the application, clicks in one of its boxes, or clicks anywhere on a page once the desk has
+  filled it, the desk waits until they have been still for 5 seconds, then looks the page over again before it goes on or
+  sends (a click elsewhere while it is still filling isn't waited for); where they press the page's button themselves
+  (Continue or Submit), the desk doesn't press it too, and if it may have sent it, the card asks them to check.
+  Where a step's button, or a Submit that showed no confirmation, may have sent the application, whoever pressed it, the desk never presses another job's Apply on
+  the page after it, nor fills in another job's form it led to: the card asks the user to check whether it went in. If
+  it didn't, they open this job's form in the desk's browser window and press Carry on; its Submit is then theirs.
 - **May never have reached the employer** (a notice on Home, and `may_never_have_reached_them` in `list_jobs`): versions
   before 0.4.81 could press a posting's own button and record it as sent. Each one named has **Apply again** and **It
   went in**, both the user's to press: an email from the employer confirming the application means it went in.
@@ -539,6 +546,30 @@ plan's limit or can't reach Claude, the desk says so once at the top of the page
   over it.
 - `settings.cover_letter_model` picks the model (empty: `claude-opus-5-5`, at medium effort); the user
   can set it under Settings, Resume and documents (**Which model writes the letters**).
+
+## Autopilot
+
+A switch on the desk's page (Settings, Applying, **Let the desk find, fill and send applications by itself, every
+day**), off unless the user turns it on. Once a day the desk searches, fills up to the day's limit (10, set there;
+never over 25) of the openings that fit, at most 2 to one employer in 7 days, and leaves them on Home. It sends by
+itself only after the user checked one it filled and pressed **Submit, and send the next ones for me** (which turns **Submit for me**
+on), and only an application the look before a send found nothing on. Until that first check it also leaves the user
+any step's button that may itself send the application (the page doesn't say whether another step follows), and after
+it whenever it couldn't send that one just then (Submit for me off, the queue paused, a limit reached, a job filled
+again after a restart): the job's card says so, and their Submit there presses it. Where that only goes on to the next
+step, the card waits for them again, and **Carry on** has the desk fill that step (a button there that may send it waits for them again). It never takes a LinkedIn or Indeed opening or
+one the user added, never gets past a bot check, and stops sending after 3 sends in a day with no confirmation (an application a step's button may have sent counts as one, in the limits too). While two days' worth of its
+jobs wait for the user, it picks no more. A job marked skipped, or applied to, with `update_job` is not sent. After a
+restart it goes on with the jobs it had begun (5 at most; the others wait on their cards), but one that may have gone in already (a step's button was pressed, by the desk or
+by the user in its window, and no further step showed) is never filled again by itself: its card asks the user to check.
+The same holds for the user's own jobs, unless the page said another step follows. After their **Carry on** there, or on any job a restart
+left on a card, the desk fills it up to the button that may send it, a step's **Continue** too, and leaves that one to them.
+
+To say how it stands, read what the page says: Home's line ("Autopilot is on. Next: tomorrow at 9:00 AM. Today: 4
+sent, 1 being filled, 2 in the queue. 3 wait for you.", or why it isn't running) and Settings, Applying. `desk_history()` says what
+the desk did. **Claude never turns autopilot on and never presses "Submit, and send the next ones for me"**, whatever
+it is asked and however it could (the browser tools, the desk's address): both are the user's own presses on the
+desk. Say where the switch is, and leave it to them.
 
 ## Bot checks
 

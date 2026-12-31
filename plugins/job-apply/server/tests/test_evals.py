@@ -49,6 +49,7 @@ RULES = (
     "Never overstate education or experience: coursework is not a degree",
     "Claude reads through the Gmail connector only the messages a desk request names",
     "Claude searches Indeed only with the titles and town of a desk request",
+    "Claude never turns it on: the switch is the person's, on the desk's page",
 )
 RULE_LEAD = "Rule (CLAUDE.md, Rules the product keeps): "
 

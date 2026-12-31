@@ -534,9 +534,9 @@ class UpdateCheck:
     def note_updated(self) -> None:
         """At the desk's start, the record of an installer an Update button started, said once: done (this copy is its
         version), noted for the queue's notice; not finished (this copy is still older: the installer was cancelled or
-        failed, and opened this desk again), said as the update's failure, and, where the record says the queue was
-        going before the update paused it, `unpause_queue` (the desk resumes it; one paused before, a record that
-        doesn't say, or one that couldn't be removed, stays paused). The record goes either way."""
+        failed, and opened this desk again), said as the update's failure. Either way, where the record says the queue
+        was going before the update paused it, `unpause_queue` (the desk ends that pause; one paused before, a record
+        that doesn't say, or one that couldn't be removed, stays paused). The record goes either way."""
         record = updates_folder() / UPDATED_TO
         try:
             version, _, rest = record.read_text(encoding="utf-8").strip().partition("\n")
@@ -555,4 +555,7 @@ class UpdateCheck:
             self.updated_to = version
         elif newer(version, current):
             self._failed(NOT_FINISHED.format(version))
-            self.unpause_queue = gone and rest.strip() == WAS_GOING
+        else:
+            return
+        # (the update's own pause, never the person's: undone whether the update finished or not)
+        self.unpause_queue = gone and rest.strip() == WAS_GOING

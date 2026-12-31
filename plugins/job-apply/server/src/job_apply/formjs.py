@@ -210,8 +210,9 @@ PHFF_JS = r"""
     const at = steps.indexOf([...here][0]);
     return at < 0 ? 'unknown' : at === steps.length - 1 ? 'last' : '';
   };
+  const PHFF_NEXT = '#phff-next-button, .phff-sticky-bottom .phff-btn, .phff-bottom-navigation-buttons .phff-btn';
   const phffSends = (el) => {
-    if (!PHENOM || !el.matches('#phff-next-button, .phff-sticky-bottom .phff-btn, .phff-bottom-navigation-buttons .phff-btn'))
+    if (!PHENOM || !el.matches(PHFF_NEXT))
       return '';
     const says = (el.innerText || el.getAttribute('aria-label') || '').trim();
     if (/^(?:back|previous|cancel|close|exit|save (?:(?:and|&) (?:exit|close|finish later)|for later|draft|progress))\b/i.test(says)) return '';
@@ -1992,6 +1993,7 @@ EXTRACT_JS = r"""
     if (formSubmit) a.form_submit = true;
     if (isSubmit) a.is_submit = true;
     if (sends) a.sends = sends;
+    else if (PHENOM && el.matches(PHFF_NEXT)) a.step_follows = true;  // (its own form says another step does)
     if (stepTab) a.step_tab = true;
     if (covered) a.covered = true;
     // how many boxes the form around a plain button shows: a page's script can send a
@@ -2662,6 +2664,25 @@ STEPS_BAR_JS = r"""
 }
 """
 
+# The steps still to come after the one a page's own list of steps marks as the current one (aria-current="step": Phenom's
+# older form), each by its words; null where it marks none, or marks several lists
+STEPS_LEFT_JS = r"""
+() => {
+  const said = (el) => ((el && el.textContent) || '').replace(/\s+/g, ' ').trim();
+  const lists = new Map();
+  for (const cur of document.querySelectorAll('[aria-current="step"]')) {
+    const ITEM = 'li, [role="tab"], [role="listitem"]', item = cur.closest(ITEM);
+    const list = item && item.parentElement && item.parentElement.closest('ul, ol, [role="tablist"], [role="list"]');
+    if (!list || !item.getClientRects().length) continue;
+    // (a carousel's items stand in boxes of their own, some twice: Phenom's)
+    const all = [...list.querySelectorAll(ITEM)].filter((el) => said(el) && !el.closest('.slick-cloned')
+      && !(el.parentElement.closest(ITEM) && list.contains(el.parentElement.closest(ITEM))));
+    lists.set(list, all.slice(all.indexOf(item) + 1).map(said));
+  }
+  return lists.size === 1 ? [...lists.values()][0] : null;
+}
+"""
+
 # What an attestation's gate reads of its page, failing closed (the fifth review of fix-accept-gates): `visible`, the
 # page's drawn words (innerText); `hidden`, every other word the person can see or open, one line for each text node
 # (those not drawn, in a closed <details>, a collapsed or content-visibility: hidden box; all of an open shadow root's;
@@ -3073,8 +3094,13 @@ _AS_IT_WAS_JS = r"""
 STEP_READ_JS = "() => {" + STEP_JS + "return stepOf(); }"
 PRESS_ONLY_AS_JS = "(el, was) => {" + _AS_IT_WAS_JS + r"""
   const w = el.ownerDocument.defaultView, all = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
-  let judged = false, refused = false;
+  let judged = false, refused = false, landed = false, label = null;
   const judge = (e) => {
+    if (landed && e.isTrusted && label && label.control === e.target) { label = null; return; }  // (the label's own)
+    if (landed && e.isTrusted) {  // (one press of it went through, the desk's or the person's: never a second)
+      if (e.composedPath().includes(el)) { e.stopImmediatePropagation(); e.preventDefault(); }
+      return;
+    }
     if (!judged) {
       const on = e.composedPath().includes(el);
       if (!on && el.isConnected) return;
@@ -3082,11 +3108,30 @@ PRESS_ONLY_AS_JS = "(el, was) => {" + _AS_IT_WAS_JS + r"""
       refused = !on || !same();
     }
     if (refused) { e.stopImmediatePropagation(); e.preventDefault(); }
+    else if (e.type === 'click' && e.isTrusted) {
+      landed = true;
+      label = e.composedPath().find((n) => n.localName === 'label' && n.control !== e.target) || null;
+    }
   };
   for (const t of all) w.addEventListener(t, judge, true);
-  return { off: () => { for (const t of all) w.removeEventListener(t, judge, true); return refused; } };
+  return { off: () => { for (const t of all) w.removeEventListener(t, judge, true); return refused; },
+           landed: () => landed };
 }
 """
+PRESS_ONCE_JS = r"""(el) => {
+  const w = el.ownerDocument.defaultView, all = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+  let landed = false, label = null;
+  const judge = (e) => {
+    if (!e.isTrusted || !e.composedPath().includes(el)) return;
+    if (landed && label && label.control === e.target) { label = null; return; }  // (the label's own click on it)
+    if (landed) { e.stopImmediatePropagation(); e.preventDefault(); } else if (e.type === 'click') {
+      landed = true;
+      label = e.composedPath().find((n) => n.localName === 'label' && n.control !== e.target) || null;
+    }
+  };
+  for (const t of all) w.addEventListener(t, judge, true);
+  return { off: () => { for (const t of all) w.removeEventListener(t, judge, true); } };
+}"""
 CLICK_AS_JS = "(el, was) => {" + _AS_IT_WAS_JS + "if (!same()) return false; el.click(); return true; }"
 
 # Is something else drawn on top of this element's centre?

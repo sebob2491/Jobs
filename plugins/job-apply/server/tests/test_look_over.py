@@ -305,10 +305,10 @@ def test_a_box_the_site_changes_as_its_about_to_be_sent_holds_it(srv, monkeypatc
     the press. Looked over once more right before the press: nothing is sent, and the person's own Submit still goes."""
     press = Applier._submit
 
-    async def later(self, run, by_person=True):
+    async def later(self, run, by_person=True, **more):
         if not by_person:
             await run.page.evaluate("document.getElementById('ln').value = '1729'")
-        return await press(self, run, by_person)
+        return await press(self, run, by_person, **more)
 
     monkeypatch.setattr(Applier, "_submit", later)
     first, r, sent = look_over_run(srv, "late", then=press_submit)

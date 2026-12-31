@@ -197,7 +197,7 @@ def test_a_job_the_person_added_with_an_indeed_address_is_shown_once_and_goes_as
     rows = [r for r in d.state()["listings"] if r["url"] == TO]
     assert len(rows) == 1 and not rows[0].get("indeed") and rows[0]["job_id"] == added["id"]
     queued = []
-    d.applier.enqueue = lambda job_id, submit=False: queued.append(job_id)  # type: ignore[method-assign]
+    d.applier.enqueue = lambda job_id, submit=False, by=None: queued.append(job_id)  # type: ignore[method-assign]
     notes: dict = {}
     ids, _ = d.apply(urls=[TO], job_ids=[], submit=False, notes=notes)
     assert ids == [added["id"]] and queued == [added["id"]] and "indeed" not in notes

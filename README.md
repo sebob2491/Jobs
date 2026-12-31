@@ -292,7 +292,11 @@ opens a page on your computer (served by the plugin on `127.0.0.1`):
    the desk's own No to a sign-up, which you can turn off). Your name must be on it, and your
    resume where the site asks for one. Any jobs, schools, dates and degrees its review page shows
    must be your profile's. Nothing on it may sign you up for texts or marketing, or give up a
-   legal right. And the desk must have seen every page of it. If anything is off, the job waits
+   legal right. And the desk must have seen every page of it. When you type on a page of it,
+   click in one of its boxes, or click anywhere once the desk has filled the page, the desk waits
+   until you have been still for 5 seconds and looks it over again (a click elsewhere while it is
+   still filling isn't waited for);
+   press its Continue or Submit yourself and the desk doesn't press it too. If anything is off, the job waits
    for your own **Submit**, and its card lists what to look at. Each finished
    application's card (and a stopped one's)
    has a **What went in** panel: the answers the desk gave on each page, the files it
@@ -316,6 +320,18 @@ opens a page on your computer (served by the plugin on `127.0.0.1`):
    on its review page for your Submit, in case it went in meanwhile elsewhere. A site that turns
    the desk's browser away, can't be reached or limits how often it's asked, bot checks, and
    sign-in or account steps are never tried again by themselves.
+
+**Autopilot** (Settings, Applying; off unless you turn it on) does this by itself once a day: it searches, fills up
+to 10 openings that fit, and leaves them for you. It works while the desk is open and your computer is on and awake.
+It sends nothing until you have checked one it filled and pressed **Submit, and send the next ones for me**, which
+also turns on **Submit for me**. Until then, where a page doesn't say whether its **Continue** goes on to another step
+or sends the application, it leaves that button to you: press **Submit** on the job's card. Where that only goes on to the next
+step, the card waits for you again: press **Carry on** and the desk fills that step (and leaves its **Continue** to you too, where its page doesn't say). From then on it sends the ones it is sure of and the rest wait for you
+(and while it can't send, because **Submit for me** is off, you paused the queue or a limit is reached, such a **Continue** waits for you too). It never takes
+a LinkedIn or Indeed opening or one you added, sends at most 2 applications to one employer in 7 days (yours count, and so does one that a **Continue** may have sent),
+and slows down or stops where a site pushes back. While two days' worth of its applications wait for you, it picks no more. After a restart it goes on with the applications it had begun, and
+those then wait for your Submit (at most 5 at a time: the others wait on their cards). One that may have gone in already is never filled again by itself: its card asks you to
+check. On Windows, the installed desk can also **Start the Job Desk when I sign in**.
 
 #### Phone alerts
 
@@ -543,7 +559,7 @@ Updates and about, opens it). Set `JOB_APPLY_HOME` to put it somewhere else.
 | `tracker.db` | Application tracker (SQLite). `export_jobs_csv` writes a spreadsheet. |
 | `answers.yaml` | Answers you gave in the Job Desk, reused on later applications. The desk's **Your answers** page lists the ones given on a job's card under **Answers the desk remembers**, with **Change** and **Forget** (an ID shows as dots until **Show**). Edit or delete entries freely. |
 | `companies.yaml` | Optional: which of the plugin's employer lists to search (`lists:`) and employers of your own, in place of the default list. |
-| `recommendations.json`, `desk.json` | The Job Desk's last search, and its switches ("Submit for me", "Jobs at once") and when you last looked at it |
+| `recommendations.json`, `desk.json` | The Job Desk's last search, and its switches ("Submit for me", "Jobs at once") and when you last looked at it. Where `desk.json` is damaged, the desk puts it aside as `desk-damaged.json`, starts over with "Submit for me" and autopilot off, and says so |
 | `openings_found.json`, `whats_new.json` | When each opening was first found (for **New** and `whats_new`), and when `whats_new` was last called |
 | `desk-queue.json` | The Job Desk's queue, kept for a restart: each job's number and where it was, never your answers |
 | `runs.jsonl` | The Job Desk's history: a line each time it's done with a job for now (when, how long, how it ended and why), with your answers, codes and passwords kept out as far as the desk can tell. The newest 4000 lines or so are kept. |

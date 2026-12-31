@@ -867,12 +867,14 @@ NEOGOV_PASSWORD = "Not-a-real-Passw0rd!"  # (NEOGOV's rules: 12 or more, upper a
 NEOGOV_THEIRS = {"Employer*": "Intel", "Job Title*": "Equipment Technician"}
 
 
-def _neogov_walk(srv, fake_ats, answer=True, submit=False, account=False, before_submit=None, for_me=False):
+def _neogov_walk(srv, fake_ats, answer=True, submit=False, account=False, before_submit=None, for_me=False,
+                 written=None):
     """The NEOGOV walk as the person runs it: Apply on the desk, each question the profile can't answer given an answer
     there (when `answer`: NEOGOV_THEIRS), until the job stops otherwise; and then (with `submit`) the person's Submit on
     the desk (after `before_submit(run)`), until that's done. With `account`, the person's NEOGOV account is there
-    already, verified; with `for_me`, "Submit for me" is on. The run, its stops, what went in and the account the pages
-    kept."""
+    already, verified; with `for_me`, "Submit for me" is on; `written` lists the stops kept so far, each waited for
+    (its record is saved a moment after the job says it stopped). The run, its stops, what went in and the account the
+    pages kept."""
     job = srv.add_job(url=NEOGOV + NEOGOV_JOB, title="Equipment Technician", company="Example County")["job"]
     desk = Desk(srv)
     applier = desk.applier
@@ -890,7 +892,7 @@ def _neogov_walk(srv, fake_ats, answer=True, submit=False, account=False, before
         try:
             r = applier.enqueue(job["id"], submit=for_me)
             for _ in range(4):
-                await until_stopped(r)
+                await until_stopped(r, lambda: written is None or len(written) > len(stops))
                 stops.append((r.status, r.need, [q["label"] for q in r.questions], r.reason, r.page.url))
                 if not answer or r.need != "questions" or not r.questions:
                     break
@@ -1012,6 +1014,27 @@ def test_submit_for_me_looks_over_neogovs_certify_page_before_it_presses_it(srv,
 
 
 @pytest.mark.slow
+def test_their_own_press_on_neogovs_certify_page_is_never_made_again(srv, fake_ats, job_apply_home, monkeypatch):
+    """The person presses "Accept and Submit" on the page the desk's own first press led to, while the desk still looks
+    that page over: theirs alone goes, and the card says so rather than to press it."""
+    from job_apply import pipeline_sending
+
+    monkeypatch.setenv("JOB_APPLY_SECRET_NEOGOV_PASSWORD", NEOGOV_PASSWORD)
+    settings(job_apply_home, manage_accounts=True)
+    look = pipeline_sending.SendingMixin._last_page_looks
+
+    async def pressed_meanwhile(self, run, data):
+        n = await look(self, run, data)
+        await run.page.get_by_text("Accept and Submit", exact=True).click()
+        return n
+
+    monkeypatch.setattr(pipeline_sending.SendingMixin, "_last_page_looks", pressed_meanwhile)
+    r, _, _, _ = _neogov_walk(srv, fake_ats, account=True, for_me=True)
+    assert len(fake_ats.said("submit")) == 1, (r.reason, r.log)
+    assert r.status == "needs_you" and "You pressed \u201cAccept and Submit\u201d yourself" in r.reason, r.reason
+
+
+@pytest.mark.slow
 def test_an_answer_on_neogovs_certify_page_stays_on_the_card(srv, fake_ats, job_apply_home, monkeypatch):
     """The second review of the sending check: what the look finds on NEOGOV's last page was put in the stop's reason,
     answers and all, which goes to the job's log, the run history, a problem report and the public issue's address. It's
@@ -1030,7 +1053,14 @@ def test_an_answer_on_neogovs_certify_page_stays_on_the_card(srv, fake_ats, job_
         return await look(self, run, data, *a, **kw)
 
     monkeypatch.setattr(pipeline_sending.SendingMixin, "_look_over", with_a_box)
-    r, _, _, _ = _neogov_walk(srv, fake_ats, account=True, for_me=True)
+    save, kept = Applier._save_stop, []
+
+    async def saved(self, run):
+        await save(self, run)
+        kept.append(run.need)
+
+    monkeypatch.setattr(Applier, "_save_stop", saved)
+    r, _, _, _ = _neogov_walk(srv, fake_ats, account=True, for_me=True, written=kept)
     assert (r.status, r.need, fake_ats.said("submit")) == ("needs_you", "your_submit", []), (r.reason, r.log)
     assert len(r.look_at) == 1 and "\u201cRiviera-Q8899\u201d" in r.look_at[0], r.look_at
     job, hide = srv.tracker().get(r.job_id), Applier._report_hidden(r)

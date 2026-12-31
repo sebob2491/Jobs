@@ -814,7 +814,7 @@ def test_submit_for_me_never_sends_a_job_carried_on_by_itself_at_its_review_page
     applier.auto_submit = True
     sent = []
 
-    async def submit(r, by_person=True):
+    async def submit(r, by_person=True, **more):
         sent.append(r.job_id)
 
     async def nothing(r, data):  # (a page with no words: what to look at on one is test_look_over.py's)
@@ -890,7 +890,7 @@ def test_a_later_carry_on_by_itself_called_off_keeps_an_earlier_ones_hold(srv, m
     assert r.carried_held is True
     sent = []
 
-    async def submit(r_, by_person=True):
+    async def submit(r_, by_person=True, **more):
         sent.append(r_.job_id)
 
     async def nothing(r, data):  # (a page with no words: what to look at on one is test_look_over.py's)

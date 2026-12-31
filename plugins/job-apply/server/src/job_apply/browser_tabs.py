@@ -5,11 +5,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import time
-from typing import TYPE_CHECKING, Any, Callable
-from urllib.parse import urlsplit
+from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable
+from urllib.parse import unquote, urlsplit
 
 from playwright.async_api import BrowserContext, Error as PlaywrightError, Frame, Page
+
+from . import config
+from .ats import shared_system
 
 if TYPE_CHECKING:
     from .browser import _View
@@ -23,6 +27,8 @@ class TabsMixin:
         _openers: dict[Page, Page]
         _frame_ids: dict[Frame, str]
         tab_jobs: dict[Page, int]
+        may_send: dict[Page, tuple[str, str]]
+        other_applies: dict[Page, set[tuple[str, str]]]
         _acts: dict[Page, int]
         _crashed: set[Page]
         keep_front: Callable[[], Page | None] | None
@@ -60,11 +66,15 @@ class TabsMixin:
             tab.on("popup", lambda popup: self._on_popup(tab, popup))
             tab.on("close", lambda _: self._closed(tab))
             tab.on("crash", lambda _: self._crashed.add(tab))  # (kept once closed: it crashed first)
+            tab.on("request", lambda request: _note_sent(tab, request))
+            tab.on("requestfailed", lambda request: _note_failed(tab, request))
             tab.on("response", lambda response: _note_status(tab, response))
 
     def _closed(self, tab: Page) -> None:
         opener = self._openers.pop(tab, None)
         self.tab_jobs.pop(tab, None)
+        self.may_send.pop(tab, None)
+        self.other_applies.pop(tab, None)
         for view in self._views():
             if tab is view.page and opener is not None and not opener.is_closed():
                 view.page = opener  # a popup that closed itself (a sign-in window): back to its tab
@@ -203,11 +213,123 @@ def _note_status(tab: Page, response: Any) -> None:
     kept on the tab for doc_status. And when a call to the page's own site came back 429 (too many requests: Workday's,
     Oracle's and SuccessFactors' pages ask their servers from inside the page): kept for limited_at. Never a 403 there
     (often only "not signed in"), nor another site's."""
+    for entry in _sent(tab):
+        if entry[1] is response.request or entry[1] == response.request:
+            entry[2] = "refused" if 400 <= response.status < 500 else "took"
     with contextlib.suppress(Exception):
         if response.request.is_navigation_request() and response.frame == tab.main_frame:
             tab._ja_status = response.status  # type: ignore[attr-defined]
         elif response.status == 429 and _same_site(response.url, tab.url):
             tab._ja_limited = time.monotonic()  # type: ignore[attr-defined]
+
+
+# What the page's site was sent lately, a tab's newest ones kept (_note_sent)
+_SENT_KEPT = 30
+# a request that never reached the site, in the browser's words
+_NEVER_LEFT = re.compile(r"ERR_(?:NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|CONNECTION_REFUSED|ADDRESS_UNREACHABLE|"
+                         r"PROXY_CONNECTION_FAILED|BLOCKED_BY_CLIENT)")
+
+
+def _sent(tab: Any) -> list[list[Any]]:
+    """What the tab's page sent its site: [when, the request, how it was answered ("" while it isn't)] each."""
+    kept = getattr(tab, "_ja_sent", None)
+    if not isinstance(kept, list):
+        kept = tab._ja_sent = []
+    return kept
+
+
+def _note_sent(tab: Page, request: Any) -> None:
+    """Something sent to the page's own site or a job system (a form, or a call from inside the page that isn't a plain
+    read), kept for sent_since. Another site's only where it takes a form or the person's email (an employer's own
+    server elsewhere), never what counts visits there at every press; nor a beacon."""
+    if request.method not in ("POST", "PUT", "PATCH") or request.resource_type in ("ping", "beacon"):
+        return
+    places = [tab.url]
+    with contextlib.suppress(Exception):  # (a page's own form being sent has no frame yet)
+        places.append(request.frame.url)
+    if shared_system(request.url) or any(_same_site(request.url, place) for place in places) or _takes_a_form(request):
+        kept = _sent(tab)
+        kept.append([time.monotonic(), request, ""])
+        del kept[:-_SENT_KEPT]
+
+
+def _takes_a_form(request: Any) -> bool:
+    """Does this request carry a form with its files, or the person's own email address, as an application does? A body
+    that can't be read as text (a visit recorder's, compressed) and is no such form carries neither."""
+    with contextlib.suppress(Exception):
+        if "multipart/form-data" in str((request.headers or {}).get("content-type") or "").lower():
+            return True
+        said = unquote((request.post_data_buffer or b"").decode("utf-8")).casefold()
+        if "@" in said:
+            mine = str(config.Profile.load().get("personal.email") or "").strip().casefold()
+            return "@" in mine and mine in said
+    return False
+
+
+def _note_failed(tab: Page, request: Any) -> None:
+    """A request that had no answer: one that never left sent nothing; any other may have been taken all the same."""
+    for entry in _sent(tab):
+        if entry[1] is request or entry[1] == request:
+            entry[2] = "refused" if _NEVER_LEFT.search(str(request.failure or "")) else "took"
+
+
+def sent_since(tab: Any, at: float) -> str:
+    """What came of what the tab's page sent its site since `at` (time.monotonic()): "waiting" while something has no
+    answer yet, "took" where the site answered (an error of its own included: it may have taken it first), and "" where
+    nothing was sent, or all of it was turned down (a 4xx) or never left."""
+    said = [answer for when, _, answer in _sent(tab) if when >= at] if tab is not None else []
+    return "waiting" if "" in said else "took" if "took" in said else ""
+
+
+OWN_CLICK_HEARD = 12  # seconds within which a press of the desk's own is over (8, at most) and its events are heard
+
+
+def own_click(tab: Any, words: str = "", button: str = "") -> None:
+    """The desk is about to press a button there (its words, its id), or to try whether it may: that press's events,
+    which may be heard only once it's over, are no act of the person's (browser_hands)."""
+    expected = tab.__dict__.setdefault("_ja_own_clicks", {"pointerdown": [], "click": []})
+    for coming in expected.values():
+        coming.append((time.monotonic() + OWN_CLICK_HEARD, " ".join(words.split()).casefold(), button))
+
+
+def is_own_click(tab: Any, kind: str, words: str = "", button: str = "", on: Collection[str] = ()) -> bool:
+    """Is an event heard there one of a press the desk said it makes (each of its kinds, once a press)? Never a click on
+    a button of other words than its own: one whose events never came leaves the person's press of the next page's.
+    `on`: the ids of all it went through, where one button stands in another."""
+    expected = tab.__dict__.get("_ja_own_clicks", {}).get(kind) or []
+    expected[:] = [coming for coming in expected if coming[0] > time.monotonic()]
+    said = words.casefold()
+    for coming in expected:
+        if button and coming[2] and button != coming[2] and coming[2] not in on:
+            continue  # (another button, however alike its words: "Accept", then the person's "Accept and Submit")
+        if not said or not coming[1] or said in coming[1] or coming[1] in said or button and button == coming[2]:
+            expected.remove(coming)
+            return True
+    return False
+
+
+# how soon after a key or a press of the person's something the page sends is taken for what it did, in seconds
+_THEIR_ACTS = 10
+
+
+def still_sending(tab: Any, since: float, acts: Iterable[float]) -> bool:
+    """Is something the tab's page sent since `since` still without an answer that may be the application, sent by the
+    person themselves: a form that takes the whole tab on, or whatever went right after a key or press of theirs
+    (`acts`: when each was)? Never what a page sends of its own accord (a counter, a draft saved, a request it keeps
+    open), nor what went before."""
+    theirs = list(acts)
+    return any(not answer and when >= since and (_takes_the_tab_on(tab, request)
+                                                 or any(at - 1 <= when <= at + _THEIR_ACTS for at in theirs))
+               for when, request, answer in _sent(tab))
+
+
+def _takes_the_tab_on(tab: Any, request: Any) -> bool:
+    if not request.is_navigation_request():
+        return False
+    try:
+        return bool(request.frame == tab.main_frame)
+    except Exception:  # (a page's own form being sent has no frame yet)
+        return True
 
 
 def _same_site(url: str, page_url: str) -> bool:

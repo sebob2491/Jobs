@@ -195,10 +195,10 @@ def test_a_big_pages_stop_record_scrubs_only_the_words_around_its_error(tmp_path
         return lambda text: lengths.append(len(str(text or ""))) or said(text)
 
     monkeypatch.setattr(report, "_hiding", measured)
-    began = time.perf_counter()
+    began = time.process_time()  # (its own work: a busy machine's other tests don't count)
     out = report.write_stop(folder, {"code": "step_not_saved", "need": "stuck", "reason": "The page didn't move on.",
                                      "last_action": {"at": 1.0, "what": "pressed", "target": "Next"}})
-    took = time.perf_counter() - began
+    took = time.process_time() - began
     record = json.loads(out.read_text(encoding="utf-8"))
     assert error in record["text"] and len(record["text"]) <= report.STOP_TEXT, record["text"]
     assert "sam.rivera" not in record["text"] and "480-555-0123" not in record["text"] and "REDACTED" in record["text"]

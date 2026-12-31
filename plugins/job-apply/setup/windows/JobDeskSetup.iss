@@ -88,6 +88,11 @@ Filename: "{app}\bin\uvw.exe"; Parameters: "run --frozen --python {#Python} --pr
 ; (an update from the desk's Update button, /RELAUNCH=1, opens the desk again from [Code], at ssPostInstall once SetUp
 ; has installed its packages and browser: a [Run] line would run before that)
 
+[Registry]
+; "Start the Job Desk when I sign in" is the person's switch on the desk (startup.py writes the value): Setup never
+; adds it, so an update keeps their choice, and uninstalling takes it away
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Job Desk"; Flags: dontcreatekey uninsdeletevalue
+
 [UninstallDelete]
 ; what uv made here (the Python environment) and what ran from here wrote (caches): this program's folders alone
 Type: filesandordirs; Name: "{app}\plugin"

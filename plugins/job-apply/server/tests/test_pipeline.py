@@ -717,7 +717,7 @@ def test_a_create_your_profile_page_is_not_pressed_by_the_submit_of_a_page_looke
     async def nothing(run, data):
         return []
 
-    async def turned(run, by_person=True):
+    async def turned(run, by_person=True, **more):
         pressed_by.append(by_person)
         await run.page.evaluate("() => document.getElementById('cv').remove()")
         await submit(run, by_person)
@@ -5674,6 +5674,33 @@ def test_a_tax_credit_assessment_is_the_persons_never_the_desks_not_even_the_tes
     assert pipeline._assessment_button(plain) == "Take Assessment" and pipeline._screening_button(plain) == ""
 
 
+def test_a_job_at_its_review_page_has_that_pages_address(srv, monkeypatch):
+    """CI, Dec 31: the page went on to its review while the desk was looking at the step before, and the job kept the
+    step's address: what the desk tells a page after Submit by."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    step = fixture_url("site/ukg-prefill.html") + "?slow"
+    job = srv.add_job(url=step, title="Field Service Engineer", company="Example Fab")["job"]
+    applier, finish = Applier(srv), Applier._finish
+
+    async def gone_on(self, run, data, text):
+        run.url = step  # (as the pass read it, a moment before)
+        await finish(self, run, data, text)
+
+    monkeypatch.setattr(Applier, "_finish", gone_on)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert r.status == "ready" and r.url.endswith("review.html"), (r.url, r.reason, r.log)
+
+
 def test_a_resume_parse_notice_is_not_an_error(srv, monkeypatch):
     """Nikon's UKG Pro (live run 16, Oct 11): its Skills step took a moment to save, with the resume parse's
     notice ("... has been used to pre-fill part of your application. Please verify that all of your information
@@ -8092,6 +8119,8 @@ def test_a_try_again_later_on_the_applications_own_steps_is_tried_again_and_said
     job for a while" beside it (the review)."""
     monkeypatch.setattr(pipeline, "RETRY_AFTER", 3)
     monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    # (as at Oracle's own address: its last button says Submit, so this one sent nothing, _SUBMITS_LAST)
+    monkeypatch.setattr(pipeline, "_another_follows", lambda *a: True)
     job = srv.add_job(url=fixture_url("site/upload-try-later.html") + "?fail=1", title="FSE",
                       company="Example Fab")["job"]
     applier = Applier(srv)
@@ -8227,7 +8256,8 @@ def test_clear_the_queue_keeps_the_persons_own_pause_and_the_kept_queue_without_
     assert [e["id"] for e in json.loads(pipeline.queue_path().read_text(encoding="utf-8"))["jobs"]] == ids
     assert a.clear_queue() == ids
     assert a.paused and not a.tasks and not a.runs  # (their own pause)
-    assert json.loads(pipeline.queue_path().read_text(encoding="utf-8")) == {"paused": True, "jobs": []}
+    kept = json.loads(pipeline.queue_path().read_text(encoding="utf-8"))
+    assert kept == {"paused": True, "paused_by_you": True, "jobs": []}
     assert a.enqueue(ids[0]).status == "queued" and list(a.tasks) == [("apply", ids[0])]
 
     # a restart's jobs back, paused by the restart alone: cleared, the queue goes on
@@ -8633,7 +8663,8 @@ def test_a_blank_page_a_forms_post_led_to_is_loaded_again_without_sending_the_fo
     monkeypatch.setattr(pipeline, "BLANK_PAGE_WAIT", 2)
     base = "https://careers.example-fab.example"
     step, sent = f"{base}/apply/step1", f"{base}/apply/step2"
-    pages = {step: '<html><head><title>Apply</title></head><body><h2>Your Details</h2><form method="post" '
+    pages = {step: '<html><head><title>Apply</title></head><body><p>Step 1 of 2</p>'
+                   '<h2>Your Details</h2><form method="post" '
                    'action="/apply/step2"><label for="fn">First Name</label><input id="fn" name="fn" required>'
                    '<button type="submit">Next</button></form></body></html>',
              ("POST", sent): _BLANK_SHELL, sent: _BLANK_REVIEW}
@@ -15782,7 +15813,7 @@ def test_a_review_page_reached_with_a_section_left_short_is_never_submitted_for_
     applier.auto_submit = True
     sent = []
 
-    async def submit(r, by_person=True):
+    async def submit(r, by_person=True, **more):
         sent.append(r.job_id)
 
     async def nothing(r, data):  # (a page with no words: what to look at on one is test_look_over.py's)
@@ -19708,7 +19739,7 @@ def test_a_submit_the_person_pressed_goes_before_the_jobs_queued_ahead_of_it(srv
     ahead of it."""
     started: list = []
 
-    async def submit(self, r, by_person=True):
+    async def submit(self, r, by_person=True, **more):
         started.append(("submit", r.job_id))
 
     async def drive(self, r):
@@ -19976,7 +20007,7 @@ def test_a_submit_pressed_in_a_review_round_goes_while_jobs_are_under_way(srv, m
     started: dict = {}
     under_urls = [f"https://careers.employer{n}.example/apply/{n}" for n in range(at_once)]
 
-    async def submit(self, r, by_person=True):
+    async def submit(self, r, by_person=True, **more):
         started[r.job_id] = (time.monotonic(), [self.runs[j].status for j in under])
         r.status = "submitted"
 
@@ -21483,7 +21514,7 @@ def test_i_submitted_it_while_submit_for_me_checks_the_page_sends_nothing(srv, m
     real_submit, real_inspect = Applier._submit, srv.inspect_form
     held = {"checking": False, "marked": False}
 
-    async def submit(self, run_, by_person=True):
+    async def submit(self, run_, by_person=True, **more):
         held["checking"] = not by_person  # (Submit for me's: the page read for empty fields first)
         try:
             return await real_submit(self, run_, by_person)

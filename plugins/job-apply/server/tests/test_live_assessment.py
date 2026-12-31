@@ -4,6 +4,7 @@ take_assessment; the owner's call, Oct 13). Run in a process of its own: live_sm
 import functools
 import http.server
 import json
+import socket
 import subprocess
 import sys
 import threading
@@ -51,9 +52,22 @@ asyncio.run(main(*sys.argv[1:]))
 """
 
 
+class _Server(http.server.ThreadingHTTPServer):
+    """Answers localhost at ::1 as well as 127.0.0.1, where this machine has both, with room for the connections of a
+    busy one: Windows tries ::1 first and refuses one past the queue, and the vendor's page came up as the browser's
+    own error page (CI on Windows, Dec 31)."""
+    address_family = socket.AF_INET6 if socket.has_dualstack_ipv6() else socket.AF_INET
+    request_queue_size = 128
+
+    def server_bind(self):
+        if self.address_family == socket.AF_INET6:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
+
+
 def _take(path_query: str, vendors: tuple[str, ...] = ()) -> dict:
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(FIXTURES))
-    httpd = http.server.ThreadingHTTPServer(("", 0), handler)  # (127.0.0.1, 127.0.0.2 and localhost: three sites)
+    httpd = _Server(("", 0), handler)  # (127.0.0.1, 127.0.0.2 and localhost: three sites)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     port = httpd.server_address[1]
     try:
