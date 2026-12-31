@@ -4084,6 +4084,32 @@ def test_in_practice_mode_the_desk_never_creates_an_account(srv, monkeypatch, jo
     assert (r.need, created) == ("sign_in", 0) and "Create Account form" in r.reason, (r.reason, r.log)
 
 
+def test_a_sign_in_left_unfilled_says_why_in_the_log(srv, monkeypatch, job_apply_home):
+    """Its card says only to sign in: a report, or a failed test, said nothing of why (CI's Windows, Dec 31)."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    saved_password(monkeypatch)
+    manage_accounts(job_apply_home, submit_mode="dry_run")
+
+    async def refused(field_id, name):
+        return {"ok": False, "error": "That saved password belongs to another site"}
+    monkeypatch.setattr(srv, "fill_secret", refused)
+    job = srv.add_job(url=fixture_url("site/create-account.html"), title="FSE", company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert r.need == "sign_in" and any("belongs to another site" in str(line) for line in r.log), r.log
+    assert "belongs to another site" not in r.reason and "not-a-real-password" not in str(r.log)
+
+
 def test_the_live_checks_test_identity_creates_the_account_in_practice_mode(srv, monkeypatch, job_apply_home):
     """The nightly live check's test identity (a clearly fake applicant with its own inbox; the
     owner's call, Oct 10) makes the account in practice mode, so the check goes on past sign-in."""
