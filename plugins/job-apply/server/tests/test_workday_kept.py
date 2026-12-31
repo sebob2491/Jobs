@@ -129,3 +129,35 @@ def test_a_press_in_that_page_leaves_its_jobs_as_they_are(srv):
         await page.keyboard.press("y")
     r, year, _ = run(_kept(srv, job, presses, hears=True))
     assert year == "2026" and not r.draft, r.log
+
+
+@pytest.mark.parametrize("changes", [
+    "() => { const h = document.createElement('h3'); h.textContent = 'Websites'; document.body.append(h); }",
+    "() => { document.querySelector('h2').textContent = 'Review'; }"])
+@pytest.mark.parametrize("hears", [False, True])
+def test_what_the_site_kept_is_put_right_once_a_job(srv, changes, hears):
+    """The third review of 0.4.93: a heading more on the page, and the year the person had typed since was replaced."""
+    job = _opened(srv)
+    r, year, _ = run(_kept(srv, job, None, hears=hears))
+    assert year == "2021" and r.draft, r.log
+
+    async def go():
+        page = await srv.browser.page()
+        await page.evaluate(changes)
+        await page.click('[aria-label="Year"]')
+        await page.keyboard.type("2019")
+        data = await srv.inspect_form(include_dropdown_options=False)
+        await Applier(srv)._autofill(r, {**data, "url": URL})
+        return await page.input_value('[aria-label="Year"]')
+    assert run(go()) == "2019", r.log
+
+
+def test_a_block_drawn_again_since_the_look_is_left(srv):
+    job = _opened(srv)
+
+    async def redrawn(page):
+        await page.evaluate("() => { const b = document.getElementById('block'); "
+                            "b.outerHTML = b.outerHTML.replace(/ data-ja[\\w-]*=\"[^\"]*\"/g, ''); }")
+        await page.fill('[aria-label="Year"]', "2019")
+    r, year, _ = run(_kept(srv, job, redrawn))
+    assert year == "2019", r.log

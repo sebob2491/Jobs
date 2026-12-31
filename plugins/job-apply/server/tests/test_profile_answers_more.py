@@ -196,3 +196,17 @@ def test_a_first_word_that_says_a_kind_of_worker_is_not_the_employer(company, as
 def test_other_is_said_to_the_whole_question_alone(asked):
     assert country(Profile(PROFILE), label=asked) == "Other"
     assert country(Profile(PROFILE), label=asked.replace("Other", "Other and explain")) is None
+
+
+@pytest.mark.parametrize("at", [{"section": said} for said in (
+    "Non-U.S. Citizens Only", "For foreign nationals", "Second citizenship", "Additional citizenship",
+    "Country of birth", "Father", "Visa holders")] + [{"sublabel": "Second citizenship"}])
+def test_other_is_never_said_where_a_heading_or_a_note_changes_the_question(at):
+    for plain in ("Export Control", "Application Questions 1 of 2"):
+        assert answer(LAM, "select", COUNTRIES, company="Lam Research", section=plain) == "Other"
+    assert answer(LAM, "select", COUNTRIES, company="Lam Research", **at) is None
+
+
+@pytest.mark.parametrize("extra", ["Prefer not to say", "Domestic", "Estados Unidos", "Puerto Rico"])
+def test_other_is_not_taken_beside_a_choice_that_may_be_a_citizens(extra):
+    assert country(Profile(PROFILE), options=[*COUNTRIES, extra]) is None

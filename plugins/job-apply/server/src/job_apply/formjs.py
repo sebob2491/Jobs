@@ -614,9 +614,12 @@ TWINS_JS = r"""
       const alike = shapes.every((s) => s === shapes[0]);
       const texts = twins.map((f, i) => {
         if (!alike) return '';
-        const named = inside[i].find((o) => o !== f && (o.kind === 'text' || o.kind === 'textarea') && !o.date
-          && !o.numeric && !o.id_number && !fieldEls.get(o).hasAttribute('data-ja-secret')
-          && !/\b(answers?|secret|pin|password|security questions?)\b/i.test(`${o.label || ''} ${o.section || ''}`)
+        // (nothing typed in a row that asks for a secret: whatever its other box is called, it may be the answer)
+        const secret = inside[i].some((o) => o.id_number || fieldEls.get(o).hasAttribute('data-ja-secret')
+          || /\b((security|secret) (questions?|answers?)|answers?|secret|pin|pass ?(word|code|phrase)s?|(access|verification) code|maiden)\b/i
+            .test(`${o.label || ''} ${o.section || ''}`));
+        const named = !secret && inside[i].find((o) => o !== f && (o.kind === 'text' || o.kind === 'textarea') && !o.date
+          && !o.numeric
           && keyOf(o) !== keyOf(f) && /\p{L}/u.test(o.value || ''));
         return clean(named ? named.value : ownWords(rows[i])).slice(0, 80);
       });

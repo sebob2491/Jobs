@@ -249,7 +249,10 @@ class FillingMixin:
                     continue
                 out.append((box, old, f.get("value")))
             return out
-        if not checking or page in run.draft_pages:
+        # (what Workday kept is put right once a job: a heading more on the page, or the same jobs on another, and what
+        # they show by then may be the person's)
+        once = ats == "workday" and run.kept_answers and bool(run.draft_pages)
+        if not checking or once or page in run.draft_pages:
             result = await self._profile_fill(run, ends)
             run.did("", result.get("filled"), data)
             if checking and (others := replaced(result.get("filled") or [])):
@@ -262,8 +265,8 @@ class FillingMixin:
             # (its jobs and schools alone, and none that has changed since the look: someone is at work there)
             own_ids, now = {str(f.get("id")) for f in blocks}, (await self._look(text=False))[0].get("fields") or []
             shows = {str(f.get("id")): f.get("value") for f in now if isinstance(f, dict)}
-            keep = [fid for fid, f in before.items() if fid not in own_ids or fid in keep
-                    or shows.get(fid) != f.get("value")]
+            keep = [fid for fid in {**before, **shows} if fid not in own_ids or fid in keep
+                    or shows.get(fid) != before[fid].get("value")]
         result = await self._profile_fill(run, ends, refresh=True, keep=keep)
         run.did("", result.get("filled"), data)
         changed = [f for f in result.get("filled") or [] if f.get("refreshed")]

@@ -7887,6 +7887,21 @@ def test_a_page_that_couldnt_be_reached_keeps_chromiums_own_error(srv, job_apply
     assert json.loads(record.read_text(encoding="utf-8"))["net_error"] == r.net_error
 
 
+def test_an_unreached_page_read_before_its_words_are_drawn_is_read_again(srv, monkeypatch):
+    """CI's run 52906063347: read as it opened, it had neither Chromium's code nor the site's name yet."""
+    applier, r = Applier(srv), Run(1, "FSE", "Example Fab")
+    drawn = "This site can't be reached\n127.0.0.1 refused to connect.\nERR_CONNECTION_REFUSED"
+    looks = [""] * 2 + [drawn]
+    page = {"url": "chrome-error://chromewebdata/", "fields": [], "actions": [], "headings": []}
+
+    async def look(*a, **k):
+        return page, looks.pop(0)
+    monkeypatch.setattr(applier, "_look", look)
+    lap = pipeline._Lap(data=page, text="", kind="page", view=None, finish=None, entry_here=False)
+    assert run(applier._site_lap(r, pipeline._Pass(began=0), lap)) is pipeline._Then.STOP
+    assert (r.code, r.net_error) == ("site_unreachable", "ERR_CONNECTION_REFUSED") and "127.0.0.1" in r.reason, r.reason
+
+
 @pytest.mark.parametrize("page", ["email-step-try-later.html", "email-step-then-502.html", "sso-unreachable.html"])
 def test_a_stop_on_a_step_that_may_email_or_one_saying_to_apply_elsewhere_is_never_tried_again(srv, monkeypatch,
                                                                                                 job_apply_home, page):

@@ -82,6 +82,7 @@ MAX_STEPS = 30  # passes over a job's pages (Avnet's Workday, run 53: an account
 # seconds a pass over a job's pages may take before it stops where it is: its waits (a page's buttons, a step saving, a
 # list's choices) add up, and one job held the queue for as long as they took (the review of Oct 15)
 PASS_SECONDS = 25 * 60
+ERROR_PAGE_DRAWN = 2  # seconds for Chromium to draw its own page of a site that couldn't be reached
 LATE_BUTTONS_WAIT = 10  # seconds for a page's buttons to be drawn
 SIGN_IN_SETTLE = 10  # seconds a sign-in sent, its form still on show, may take before it counts as refused
 REFUSAL_SETTLE = 2  # seconds a refused sign-in's alert may still take to show once it counts as refused (Workday's)
@@ -6790,10 +6791,17 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         person, the steps of making an account on an email-first sign-in, and a Create Account form that draws its
         application below it. Sets lap.manage: whether the account's steps are the desk's on this page."""
         if str(lap.data.get("url") or "").startswith("chrome-error://"):
-            host = unreached_host(lap.data, lap.text)
+            # (Chromium's own code on that page, for the log and the stop's record: a reset, an address in use, ... The
+            # page may be read before Chromium has drawn its words on it: looked at again for a moment)
+            seen, said = lap.data, lap.text
+            until = time.monotonic() + ERROR_PAGE_DRAWN
+            while (code := re.search(r"\bERR_[A-Z0-9_]+\b", said or "")) is None and time.monotonic() < until:
+                await asyncio.sleep(0.2)
+                seen, said = await self._look()
+                if not str(seen.get("url") or "").startswith("chrome-error://"):
+                    return _Then.AGAIN  # (it loaded after all)
+            host = unreached_host(seen, said)
             where = f"{host}, which" if host else "a page that"
-            # (Chromium's own code on that page, for the log and the stop's record: a reset, an address in use, ...)
-            code = re.search(r"\bERR_[A-Z0-9_]+\b", lap.text or "")
             run.net_error = code[0] if code else ""
             if run.net_error:
                 self._log(run, f"the browser said {run.net_error}")

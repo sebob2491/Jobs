@@ -3010,6 +3010,9 @@ _ASKS_FOR_OTHER = re.compile(
     r"country(?: region)? of citizenship(?: or (?:(?:legal|lawful) )?permanent residen(?:ce|cy))? "
     r"if (?:your country(?: region)?(?: of citizenship)?|it) is not (?:listed|in (?:the|this) list) (?:please )?"
     r"(?:choose|select) (?:the )?other")
+# (and only under no heading, or one that names nothing but the form's part: never "Non-U.S. Citizens Only")
+_PLAIN_SECTION = re.compile(r"(?:(?:application|job|export|control|compliance|licens(?:e|ing)|screening|questions?|"
+                            r"questionnaire|information|requirements?|and|of|page|step|\d+)(?: |$))*")
 _OF_THE_FAMILY = re.compile(r"\b(?:father|mother|parents?|guardians?|siblings?|brothers?|sisters?|spouse|husband|wife|"
                             r"partner|child\w*|famil\w*|relat\w*)\b")
 
@@ -3036,10 +3039,12 @@ def _export_choice(field: dict, prof: Profile, label: str) -> str | None:
     if citizen and len(other) == 1 and same_country(prof.get("work_authorization.citizenship") or "United States",
                                                     "United States") \
             and _ASKS_FOR_OTHER.fullmatch(re.sub(r" (?:required|optional)$", "", label)) \
-            and not another_persons(field.get("section")) \
+            and not clean_label(field.get("sublabel") or "") \
+            and _PLAIN_SECTION.fullmatch(norm(field.get("section"))) \
             and not field.get("search") and not (field.get("paged") and len(field["options"]) >= PAGED_LIST_PAGE) \
             and not any(same_country(o, "United States")
-                        or re.search(r"\b(?:united states|u s a?|usa|america|none|n a|not applicable)\b", norm(o))
+                        or re.search(r"\b(?:united states|u s a?|usa|america|none|n a|not applicable|prefer|"
+                                     r"decline|domestic|estados unidos|puerto rico)\b", norm(o))
                         for o in options):
         return other[0]
     return None

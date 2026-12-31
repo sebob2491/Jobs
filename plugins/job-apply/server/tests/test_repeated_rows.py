@@ -131,3 +131,16 @@ def test_a_rows_words_come_from_any_box_that_holds_no_secret(srv, tmp_path, firs
     run(srv.open_application(url=(tmp_path / "r.html").as_uri()))
     said = [str(f.get("row_text")) for f in _boxes(_read(srv), "Type*")]
     assert "Welding" in said[0] and "Forklift" in said[1], said
+
+
+@pytest.mark.parametrize("box", ["Response", "Your response", "Hint", "Passcode", "Mother's maiden name"])
+def test_what_is_typed_beside_a_security_question_never_names_its_row(srv, tmp_path, box):
+    rows = "".join(f'<div><label for="q{n}">Security Question*</label><select id="q{n}" required>'
+                   f'<option value=""></option><option>Pet?</option></select><label for="a{n}">{box}*</label>'
+                   f'<input id="a{n}" required value="{word}"></div>'
+                   for n, word in enumerate(("SAMPLE-A", "SAMPLE-B")))
+    (tmp_path / "s.html").write_text(f"<!doctype html><html><body><h1>Account</h1><form>{rows}</form></body></html>",
+                                     encoding="utf-8")
+    run(srv.open_application(url=(tmp_path / "s.html").as_uri()))
+    fields = _read(srv)["fields"]
+    assert len(fields) == 4 and not any("SAMPLE" in str(f.get("row_text")) for f in fields), fields
