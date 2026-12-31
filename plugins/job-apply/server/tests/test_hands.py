@@ -384,7 +384,9 @@ def test_their_press_of_a_continue_that_sends_goes_once(srv, job_apply_home, ste
     assert len(site.sent()) == 1, (site.posts, r.log)
     assert (r.status == "submitted" and r.marked and "says" in r.reason
             or r.need == "check_submit" and r.reason.startswith("You pressed")), (r.reason, r.log)
-    assert any("you pressed \u201cContinue\u201d yourself" in line for line in r.log), r.log
+    # (heard as the desk's own where it landed inside the desk's press: the card says whose it was all the same)
+    assert any("you pressed \u201cContinue\u201d yourself" in line for line in r.log) \
+        or r.reason.startswith("You pressed"), r.log
 
 
 RICH = {

@@ -8663,7 +8663,8 @@ def test_a_blank_page_a_forms_post_led_to_is_loaded_again_without_sending_the_fo
     monkeypatch.setattr(pipeline, "BLANK_PAGE_WAIT", 2)
     base = "https://careers.example-fab.example"
     step, sent = f"{base}/apply/step1", f"{base}/apply/step2"
-    pages = {step: '<html><head><title>Apply</title></head><body><h2>Your Details</h2><form method="post" '
+    pages = {step: '<html><head><title>Apply</title></head><body><p>Step 1 of 2</p>'
+                   '<h2>Your Details</h2><form method="post" '
                    'action="/apply/step2"><label for="fn">First Name</label><input id="fn" name="fn" required>'
                    '<button type="submit">Next</button></form></body></html>',
              ("POST", sent): _BLANK_SHELL, sent: _BLANK_REVIEW}

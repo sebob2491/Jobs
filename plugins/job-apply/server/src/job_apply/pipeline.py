@@ -2018,6 +2018,13 @@ class Run:
         pressed on said that another step follows."""
         return self.may_have_sent or bool(self.maybe_sent) and not self.maybe_email and not self.maybe_step
 
+    @property
+    def may_resend(self) -> bool:
+        """A press may have sent it, on a page that didn't say another step follows: what the press led to is never
+        loaded again by the desk (a reload of a form's answer sends the form again, and a page loaded afresh may show
+        the form again, to be filled and sent once more)."""
+        return bool(self.maybe_sent) and not self.maybe_email and not self.maybe_step
+
     def watched(self) -> bool:
         """Its tab is watched for the person's one act there (B2: Applier._watch), the desk carrying on by itself."""
         return bool(self.watch_for) and self.left and self.status == "needs_you"
@@ -6792,6 +6799,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return _Then.STOP
         if (lap.kind == "page" and not lap.data.get("fields") and not run.refreshed and run.page is not None
                 and _REFRESH_ASKED.search(lap.text)):
+            if run.may_resend:  # (what a press that may have sent it led to: a reload may send it again)
+                await self._bring_forward(run)
+                self._said_maybe_sent(run)
+                return _Then.STOP
             # KLA's Workday right after its sign-in (live, Oct 2026): "Something went wrong. Please refresh
             # the page and then try again." Done, once a job
             run.refreshed = True
@@ -7353,7 +7364,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             # "Father's Family Name" relabelled Last Name), and what was planned for the other is gone
             ps.refilled.add(page_key)
             return _Then.AGAIN
-        if not run.list_reloaded and not run.hands_on and not run.pressed_before and run.page is not None \
+        if not run.list_reloaded and not run.hands_on and not run.pressed_before and not run.may_resend \
+                and run.page is not None \
                 and (unloaded := _unloaded_lists(pending, lap.data, config.Profile.load())):
             # a school's Degree (or major) list with its placeholder alone, no choice at all (Grand Canyon
             # University's Workday, run 61): the page didn't finish loading it. Reloaded once a job (never
@@ -7668,7 +7680,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # (nor after any Resume of the person's, a questions card's too: what they typed into the page would go, the
         # review of Oct 15, as for every other reload here)
         may_reload = reloadable and not run.load_reloaded and not run.pressed_before and not run.hands_on \
-            and run.page is not None
+            and run.page is not None and not run.may_resend
         if lap.action is None and sign_in_step and not may_reload:
             # Workday's sign-in step whose sign-in buttons never drew (Applied's, now and then):
             # read as an ordinary page, so only a change from this one is the person past it. One still loading
@@ -8055,6 +8067,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     await run.page.reload(wait_until="load")
                 return _Then.AGAIN
             await self._bring_forward(run)
+            if run.may_resend:  # (whether it went in comes first: its card never says to reload it)
+                self._said_maybe_sent(run)
+                return _Then.STOP
             # (a reload only if there was one: never after the person's Resume, the review of 0.3.188)
             waited_for = "a wait and a reload" if run.load_reloaded and not run.hands_on else "a wait"
             if data.get("empty_frame"):
@@ -8113,7 +8128,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             whose = _whose(run, now)
             after = f" after {ps.pressed_on[-1]}" if ps.pressed else ""
             if (ps.pressed and ps.blank_loads.get(where, 0) < BLANK_RELOADS and not run.pressed_before
-                    and not run.hands_on and run.page is not None):
+                    and not run.hands_on and run.page is not None and not run.may_resend):
                 # loaded again where the desk's own press on this pass led to it, up to BLANK_RELOADS times a
                 # page, each one waited on as a new page (its log line makes it one): by its address, so nothing
                 # the press sent is sent again. Never after a Submit was pressed for the job, nor after the
@@ -8608,7 +8623,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 return _Then.STOP
             # (the page's words as they are too: the sentence alone may read as no error, the review's)
             if _SAVED_ALREADY.search(" ".join([*problems, *(clicked.get("errors") or [])])) \
-                    and looked not in ps.reloaded and run.page is not None:
+                    and looked not in ps.reloaded and run.page is not None and not run.may_resend:
                 # the step saved part of itself on an earlier press, and won't save it twice: reloaded, it shows
                 # what it saved, and goes on (once a page; the error again after it is the person's)
                 ps.reloaded.add(looked)

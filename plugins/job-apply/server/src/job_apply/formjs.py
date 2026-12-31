@@ -3094,8 +3094,12 @@ _AS_IT_WAS_JS = r"""
 STEP_READ_JS = "() => {" + STEP_JS + "return stepOf(); }"
 PRESS_ONLY_AS_JS = "(el, was) => {" + _AS_IT_WAS_JS + r"""
   const w = el.ownerDocument.defaultView, all = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
-  let judged = false, refused = false;
+  let judged = false, refused = false, landed = false;
   const judge = (e) => {
+    if (landed && e.isTrusted) {  // (one press of it went through, the desk's or the person's: never a second)
+      if (e.composedPath().includes(el)) { e.stopImmediatePropagation(); e.preventDefault(); }
+      return;
+    }
     if (!judged) {
       const on = e.composedPath().includes(el);
       if (!on && el.isConnected) return;
@@ -3103,11 +3107,23 @@ PRESS_ONLY_AS_JS = "(el, was) => {" + _AS_IT_WAS_JS + r"""
       refused = !on || !same();
     }
     if (refused) { e.stopImmediatePropagation(); e.preventDefault(); }
+    else if (e.type === 'click' && e.isTrusted) landed = true;
   };
   for (const t of all) w.addEventListener(t, judge, true);
-  return { off: () => { for (const t of all) w.removeEventListener(t, judge, true); return refused; } };
+  return { off: () => { for (const t of all) w.removeEventListener(t, judge, true); return refused; },
+           landed: () => landed };
 }
 """
+PRESS_ONCE_JS = r"""(el) => {
+  const w = el.ownerDocument.defaultView, all = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
+  let landed = false;
+  const judge = (e) => {
+    if (!e.isTrusted || !e.composedPath().includes(el)) return;
+    if (landed) { e.stopImmediatePropagation(); e.preventDefault(); } else if (e.type === 'click') landed = true;
+  };
+  for (const t of all) w.addEventListener(t, judge, true);
+  return { off: () => { for (const t of all) w.removeEventListener(t, judge, true); } };
+}"""
 CLICK_AS_JS = "(el, was) => {" + _AS_IT_WAS_JS + "if (!same()) return false; el.click(); return true; }"
 
 # Is something else drawn on top of this element's centre?

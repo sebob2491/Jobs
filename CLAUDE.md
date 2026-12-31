@@ -351,6 +351,10 @@ this file says otherwise, it wins.
   page as it lands: one that waited while a step was saved, its button the Submit by then or another
   step of the application there (`formjs.STEP_JS`: one the desk hasn't looked at), is taken back
   (`browser._press_as_it_was`), and the page is looked at again.
+  - What such a press led to is never loaded again by the desk (a reload of a form's answer sends the form again:
+    `Run.may_resend`), unless the page pressed on said that another step follows; its card asks whether it went in. And
+    of the person's press and the desk's landing at once on one button, the page takes one (`formjs.PRESS_ONCE_JS`,
+    `PRESS_ONLY_AS_JS`).
   - After a press that may have sent the application, a step's or a Submit that showed no confirmation (until a further
     step of it shows: `Run.maybe_sent`, one mark whoever's job it is and whoever pressed: the desk, the person
     themselves where the desk hears it, below, or their Submit on its card), an Apply that the page says is another job's is never pressed, as

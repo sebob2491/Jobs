@@ -37,7 +37,7 @@
   };
   if (loads > 1 && q.has('empty')) siteOnly();
   else if (loads > 1 && q.has('later')) {
-    document.body.innerHTML = '<h2>My Information</h2><form onsubmit="return false"><label for="fn">First Name</label>'
+    document.body.innerHTML = '<div>current step 1 of 6 My Information</div><h2>My Information</h2><form onsubmit="return false"><label for="fn">First Name</label>'
       + '<input id="fn"><button type="button" id="go">Continue</button></form>';
     document.getElementById('go').addEventListener('click', siteOnly);
   } else if (loads > 1 && q.has('signin')) {

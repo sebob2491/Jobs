@@ -299,6 +299,8 @@ def is_own_click(tab: Any, kind: str, words: str = "", button: str = "") -> bool
     expected[:] = [coming for coming in expected if coming[0] > time.monotonic()]
     said = words.casefold()
     for coming in expected:
+        if button and coming[2] and button != coming[2]:  # (another button, however alike its words: "Accept", then
+            continue                                      # the person's "Accept and Submit")
         if not said or not coming[1] or said in coming[1] or coming[1] in said or button and button == coming[2]:
             expected.remove(coming)
             return True

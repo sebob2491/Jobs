@@ -46,12 +46,11 @@ from .browser_lock import LockMixin
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin, own_click
 from .browser_uploads import AGAIN, NotShown, UploadsMixin
-from .formjs import (ACTED_JS, ALL_WORDS_JS, CARDS_TOUCHED_JS, STILL_THERE_JS,
-                     CHALLENGE_JS, CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS,
-                     GATE_READ_JS, LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, PRESS_ONLY_AS_JS, QUIET_JS,
-                     SITE_WORDS_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS, TOUCH_MARK_JS,
-                     TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
-                     WORKDAY_PROMPT_JS, Unopened)
+from .formjs import (ACTED_JS, ALL_WORDS_JS, CARDS_TOUCHED_JS, STILL_THERE_JS, CHALLENGE_JS, CHOICE_ON_JS, CLICK_AS_JS,
+                     CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS, LOST_BOXES_JS,
+                     MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS, SITE_WORDS_JS,
+                     STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS, TOUCH_MARK_JS, TOUCHED_JS, TWIN_TICKED_JS,
+                     UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS, WORKDAY_PROMPT_JS, Unopened)
 from .review_check import _is_own, going_on_agrees, might_sign, sending_takes, signs_away, unfilled_signature
 
 SUBMIT_RE = re.compile(r"\bsubmit\b|send (my )?application|finish (my )?application|complete (my )?application", re.I)
@@ -2637,7 +2636,14 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if refused:
                 raise KeyError(CHANGED_AS_PRESSED)
             own_click(page, str(was["info"].get("text") or ""), button)
-            await loc.click(timeout=CLICK_TIMEOUT)
+            try:
+                await loc.click(timeout=CLICK_TIMEOUT)
+            except PlaywrightTimeout:
+                landed = False
+                with contextlib.suppress(PlaywrightError, _Hung):
+                    landed = bool(await _bounded(only.evaluate("only => only.landed()"), PRESSED_WAIT))
+                if not landed:  # (else pressed all the same, by the desk or the person: never a second time)
+                    raise
         finally:
             with contextlib.suppress(PlaywrightError, _Hung):  # (the press took the page on: it went through)
                 refused = bool(await _bounded(only.evaluate("only => only.off()"), PRESSED_WAIT))
@@ -2875,6 +2881,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 # an id from before the page (or the tab) changed now names something else
                 raise SubmitBlocked(f"{info.get('label')!r} isn't a submit button; look at the page again")
             before = await self._page_text(page)
+            once = None
             if sure is not None:
                 # (may it be pressed at all, before it's asked: a click would wait for what's over it to go. The trial's
                 # events are never the person's: browser_hands)
@@ -2887,12 +2894,25 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 except (PlaywrightError, PlaywrightTimeout):
                     raise SubmitBlocked("Something on the page is over its Submit button, so the desk didn't press "
                                         "it") from None
+                with contextlib.suppress(PlaywrightError, PlaywrightTimeout):
+                    once = await button.evaluate_handle(PRESS_ONCE_JS, timeout=3000)
                 if why := sure(await self._extract(page), words):
+                    if once is not None:
+                        with contextlib.suppress(PlaywrightError, _Hung):
+                            await _bounded(once.evaluate("once => once.off()"), PRESSED_WAIT)
                     raise SubmitBlocked(why)
+            else:
+                with contextlib.suppress(PlaywrightError, PlaywrightTimeout):
+                    once = await button.evaluate_handle(PRESS_ONCE_JS, timeout=3000)
             pressed_in = page
             self._follow_until = time.monotonic() + POPUP_FOLLOW  # a confirmation in a new tab
             own_click(page, str(info.get("text") or ""), action_id)
-            await button.click(timeout=8000)
+            try:
+                await button.click(timeout=8000)
+            finally:
+                if once is not None:
+                    with contextlib.suppress(PlaywrightError, _Hung):
+                        await _bounded(once.evaluate("once => once.off()"), PRESSED_WAIT)
             try:
                 await page.wait_for_load_state(SETTLE_STATE, timeout=15000)
             except PlaywrightTimeout:

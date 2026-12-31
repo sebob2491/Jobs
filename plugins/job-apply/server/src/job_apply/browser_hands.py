@@ -189,6 +189,7 @@ class Hands:
     async def listen(self) -> None:
         """Hear them in the tab from now on, in each frame of it but a bot check's or a player's, and on the next page
         it goes on to. Where a frame can't be listened to, nothing they do in it is heard."""
+        self.tab.__dict__.pop("_ja_own_clicks", None)  # (presses made before it listened are never heard)
         await self._each_frame()
         self.afresh()
 
