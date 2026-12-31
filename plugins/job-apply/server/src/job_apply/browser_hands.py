@@ -189,9 +189,11 @@ class Hands:
 
     def sending(self, button: str = "", words: str = "") -> bool:
         """Has the page something out, with no answer yet, that their own act there, or their press of that button, may
-        have sent?"""
+        have sent? What they did while the desk was still filling the page counts from then (desk_done keeps those
+        acts, older than `since`; a second for the site's request to be noted before the key is)."""
         presses = [p.at for p in self._presses(button, words)]
-        return still_sending(self.tab, min([self.since, *presses]), sorted([*self.acts, *presses]))
+        before = [at - 1 for at in self.acts if at < self.since]
+        return still_sending(self.tab, min([self.since, *presses, *before]), sorted([*self.acts, *presses]))
 
     async def listen(self) -> None:
         """Hear them in the tab from now on, in each frame of it but a bot check's or a player's, and on the next page

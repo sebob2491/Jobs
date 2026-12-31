@@ -84,3 +84,41 @@ def test_bot_check_employers_come_most_first_and_at_most_ten(job_apply_home):
     employers = history.summary(now=now)["bot_checks"]["employers"]
     assert len(employers) == 10 and employers[0] == {"company": "Busy Fab", "times": 3, "system": ""}, employers
     assert all(e["times"] == 1 for e in employers[1:]), employers
+
+
+def _stop(now: float, job: int, hours_ago: float, need: str, after: int, **more) -> list[dict]:
+    """A job's stop and the line that follows it, `after` seconds of the person's presses later."""
+    return [_line(now, job, "needs_you", hours_ago=hours_ago, need=need, **more),
+            _line(now, job, "submitted", hours_ago=hours_ago - 0.1, active_seconds=after)]
+
+
+def test_attention_is_the_middle_of_the_presses_after_each_kind_of_stop(job_apply_home):
+    """The person's seconds on a line were spent on the stop the job's line before it ended with: the middle of them
+    for each group, only where there are 5 or more, from the last 60 days. A stop the person did nothing about on the
+    page (0 seconds), an assessment and a tax credit questionnaire give no time."""
+    now = time.time()
+    lines: list[dict] = []
+    for i, seconds in enumerate((10, 20, 30, 40, 1000)):
+        lines += _stop(now, i, 20, "bot_check", seconds)
+        lines += _stop(now, 100 + i, 19, "sign_in" if i % 2 else "email_code", seconds * 2)
+        lines += _stop(now, 200 + i, 18, "questions", seconds * 3)
+        lines += _stop(now, 300 + i, 17, "stuck", seconds * 4)
+        lines += _stop(now, 400 + i, 16, "stuck", 500, code="assessment" if i % 2 else "screening")
+        lines += [_line(now, 500 + i, "ready", hours_ago=15),
+                  _line(now, 500 + i, "submitted", hours_ago=14.9, active_seconds=seconds * 5)]
+    for i in range(4):  # (the fifth review stop by its need, and two that say nothing)
+        lines += _stop(now, 600 + i, 13, "captcha", 0)
+    lines += _stop(now, 700, 24 * 70, "bot_check", 900)  # (older than 60 days)
+    _write(job_apply_home, lines)
+    assert history.attention(history.read(), now) == {"bot_check": 30, "sign_in": 60, "questions": 90, "look": 120,
+                                                      "review": 150}
+
+
+def test_attention_says_nothing_of_a_group_with_fewer_than_five(job_apply_home):
+    now = time.time()
+    lines: list[dict] = []
+    for i in range(4):
+        lines += _stop(now, i, 5, "bot_check", 100)
+    lines += [_line(now, 9, "submitted", hours_ago=1, active_seconds=100),  # (no stop of this job's before it)
+              {"job_id": "x", "outcome": "needs_you", "need": "bot_check"}]
+    assert history.attention(lines, now) == {}

@@ -239,7 +239,7 @@ def test_desk_page_buttons_reach_the_api(srv, tmp_path):
 
 
 def test_the_banner_names_the_job_waited_on_and_the_profile_gaps_are_in_words(srv, monkeypatch):
-    """The banner names the job the queue is waiting on; what to do is in its Needs you card
+    """Next names the employer the queue is waiting on; what to do is in its Needs you card
     (the banner used to repeat all of it). What the profile still needs is said in words,
     not as profile.yaml's keys."""
     from job_apply.pipeline import Run
@@ -263,9 +263,11 @@ def test_the_banner_names_the_job_waited_on_and_the_profile_gaps_are_in_words(sr
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.wait_for_selector("#waits .waiting")
+                # (Next is the profile's here, which lacks two things: the strip's line says what waits, with Start)
+                await page.wait_for_selector("#waits [data-act=start-all]")
                 banner = await page.inner_text("#waits .waiting")
-                assert "Field Service Engineer (Example Fab)" in banner and "Sign in on Workday" not in banner, banner
+                assert "the sign-in at Example Fab" in banner and "Sign in on Workday" not in banner, banner
+                assert "Field Service Engineer at Example Fab needs you" in banner, banner
                 assert "Sign in on Workday in the desk's browser window." in await page.inner_text("#needs")
                 # Carry on beside Later: the card may ask for Carry on after a password reset by hand
                 buttons = await page.locator("#needs button").all_inner_texts()
@@ -610,7 +612,7 @@ def test_a_job_the_desk_tried_again_says_to_check_it_didnt_go_in_where_it_is_sen
                 await page.wait_for_function("window.__shown.length >= 2", timeout=10000)
                 shown = {n["title"]: n["body"] for n in await page.evaluate("window.__shown")}
                 await press_menu(page, "home")  # (the strip with Start is Home's: C2)
-                await page.click("#waits [data-act=start-all]")
+                await page.click("[data-act=start-all]")
                 said = {}
                 for _ in range(2):
                     await page.wait_for_selector("#waits [data-act=review-next]")
@@ -3867,9 +3869,9 @@ def test_the_bot_checks_waiting_are_solved_in_one_round(srv):
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.wait_for_selector("#waits [data-act=start-all]")
-                assert "2 bot checks wait for you." in await page.inner_text("#waits")
-                await page.click("#waits [data-act=start-all]")
+                await page.wait_for_selector("[data-act=start-all]")
+                assert ": 2 bot checks." in await page.inner_text("#next-said")
+                await page.click("[data-act=start-all]")
                 await page.wait_for_function("document.title !== ''")
                 for _ in range(40):
                     if shown:
@@ -3941,10 +3943,10 @@ def test_the_applications_ready_for_the_persons_submit_are_reviewed_in_one_round
                 page = await browser.new_page()
                 page.on("dialog", on_dialog)
                 await page.goto(desk.url)
-                await page.wait_for_selector("#waits [data-act=start-all]")
-                assert "2 to submit wait for you." in await page.inner_text("#waits")
+                await page.wait_for_selector("[data-act=start-all]")
+                assert ": 2 to submit." in await page.inner_text("#next-said")
                 assert not sent and not said  # (nothing sent before the person's press)
-                await page.click("#waits [data-act=start-all]")
+                await page.click("[data-act=start-all]")
                 await page.wait_for_selector("#waits [data-act=review-submit]")
                 for _ in range(40):
                     if shown:
@@ -4033,7 +4035,7 @@ def test_jobs_stopped_on_a_bot_check_or_captcha_are_marked_and_a_forms_captcha_i
                 codes = await page.eval_on_selector_all("#needs .task, #done .task",
                                                         "ts => ts.map((t) => t.dataset.code)")
                 assert sorted(codes) == ["account_captcha", "bot_check", "captcha", "questions"], codes
-                assert "to submit" in await page.inner_text("#waits")
+                assert "to submit" in await page.inner_text("#next-said")
                 assert not sent
                 await page.evaluate("startReviewRound()")  # (Start's last stage; much waits before it)
                 await page.wait_for_selector("#waits [data-act=review-submit]")
@@ -4422,7 +4424,7 @@ def test_a_review_rounds_submit_sends_only_the_application_its_banner_names(srv)
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.click("#waits [data-act=start-all]")
+                await page.click("[data-act=start-all]")
                 await page.wait_for_selector("#waits [data-act=review-submit]")
                 await page.click("#waits [data-act=review-next]")
                 for _ in range(40):
@@ -6656,7 +6658,7 @@ def test_a_problem_is_red_a_tip_is_blue_and_a_wait_is_yellow(srv, job_apply_home
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.wait_for_selector("#waits .waiting")  # (Home's strip of what waits: C2)
+                await page.wait_for_selector("#next [data-act=start-all]")  # (what waits: Next, on Home)
                 await page.wait_for_selector("#notices .notice.bad")
                 notices = await page.eval_on_selector_all("#notices > *, #waits > *",
                                                           """ns => ns.map((n) => [n.className, n.innerText,
@@ -6665,6 +6667,12 @@ def test_a_problem_is_red_a_tip_is_blue_and_a_wait_is_yellow(srv, job_apply_home
                     { const p = document.createElement('p'); p.style.background = `var(${v})`; document.body.append(p);
                       const c = getComputedStyle(p).backgroundColor; p.remove(); return [v, c]; }))""")  # noqa: E501
                 header = await page.inner_text("#searched")
+                await press_menu(page, "openings")  # (away from Home, what waits is one yellow notice)
+                await page.wait_for_selector("#notices .waiting")
+                notices += await page.eval_on_selector_all("#notices .waiting",
+                                                           """ns => ns.map((n) => [n.className, n.innerText,
+                                                               getComputedStyle(n).backgroundColor])""")
+                await press_menu(page, "home")
                 failed_tip = await page.eval_on_selector("#notices .notice.bad details p", "p => p.textContent")
                 keyless = await browser.new_page()
                 await keyless.goto(f"http://127.0.0.1:{desk.port}/")
@@ -6680,9 +6688,7 @@ def test_a_problem_is_red_a_tip_is_blue_and_a_wait_is_yellow(srv, job_apply_home
     for cls, text, bg in notices:
         by_class.setdefault(cls, []).append((text, bg))
     waits = by_class.get("waiting", [])
-    # (Home's strip: the job holding the queue, then C4's plan with Start)
-    assert len(waits) == 2 and "Waiting for you in the desk's browser window" in waits[0][0], notices
-    assert waits[1][0].startswith("1 job to look at waits for you."), notices
+    assert len(waits) == 1 and "Waiting for you in the desk's browser window" in waits[0][0], notices
     assert all(bg == colors["--warn-bg"] for _, bg in waits), (waits, colors)
     tips = by_class.get("notice info tip", [])
     assert ([t for t, _ in tips if t.startswith("Fewer stops:")]
@@ -6821,13 +6827,13 @@ def test_a_submit_with_no_confirmation_is_one_to_check_never_one_to_press_again(
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await page.goto(desk.url)
-                await page.wait_for_selector("#waits [data-act=start-all]")
+                await page.wait_for_selector("[data-act=start-all]")
                 pills = await page.eval_on_selector_all("#done .task h3", """hs => hs.map((h) => [
                     h.innerText, h.querySelector('.pill').innerText])""")
                 rows = await page.eval_on_selector_all("#rows .row", """rs => rs.map((r) => [
                     r.querySelector('.meta').innerText, r.querySelector('.state .pill').innerText])""")
-                summary = await page.inner_text("#waits .waiting")
-                await page.click("#waits [data-act=start-all]")
+                summary = await page.inner_text("#next-said")
+                await page.click("[data-act=start-all]")
                 said = {}
                 for _ in range(2):
                     await page.wait_for_selector("#waits [data-act=review-next]")
@@ -6846,7 +6852,7 @@ def test_a_submit_with_no_confirmation_is_one_to_check_never_one_to_press_again(
     words = {"Example Check": "Check if it went in", "Example Own": "Your Submit"}
     assert {next(n for n in words if n in h): w for h, w in pills} == words, pills
     assert {next(n for n in words if n in m): w for m, w in rows} == words, rows
-    assert "1 to submit and 1 to check whether it went in wait for you." in summary, summary
+    assert ": 1 to submit and 1 to check whether it went in." in summary, summary
     check, own = said["Example Check"], said["Example Own"]
     assert "may have gone in" in check[0] and "your email" in check[0] and check[1] == 0, check
     assert "press it there" not in check[0] and "press Submit" not in check[0], check

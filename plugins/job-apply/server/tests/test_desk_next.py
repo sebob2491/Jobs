@@ -1,7 +1,8 @@
-"""Home's "Next" card: the one thing most worth doing now, in a sentence and one button that goes there. It reads only
-the page's state (first run, checks, stops, ready jobs, work, search, openings), first rule that applies wins, and its
-button only shows a card, or presses a button the page already has (Set up, Find jobs, Carry on). Each test opens the
-real page on a made-up state (Desk.state replaced): made-up employers only."""
+"""Home's "Next" card: what waits for the person, with Start (turns(), test_desk_turns.py), or with nothing waiting the
+one thing most worth doing now, in a sentence and one button that goes there. It reads only the page's state (first run,
+what waits, work, search, openings), first rule that applies wins, and its button only starts the walk, shows a card, or
+presses a button the page already has (Set up, Find jobs, Carry on). Each test opens the real page on a made-up state
+(Desk.state replaced): made-up employers only."""
 
 import copy
 
@@ -103,41 +104,55 @@ def test_a_profile_that_cannot_be_read_goes_to_settings_not_to_setup(srv, job_ap
     assert seen["buttons"] == [["Open Settings", "#settings/profile"]], seen
 
 
-def test_one_check_waiting_goes_to_its_card(srv, job_apply_home, monkeypatch):
-    async def after(page):
-        await page.click("#next button")
-        await page.wait_for_function("document.activeElement && document.activeElement.closest('.task')")
-        return await page.evaluate("""() => { const t = document.activeElement.closest('.task');
-          return [t.querySelector('h3 .small').innerText, !t.querySelector('[data-body]').hidden]; }""")
-
-    seen = _next(srv, monkeypatch, _desk_state([{"status": "needs_you", "need": "bot_check"}], 2), after)
-    assert seen["said"] == "A check is waiting for you at Example Job 0.", seen
-    assert seen["buttons"] == [["Show it", "next-show"]], seen
-    assert seen["after"] == ["· Example Job 0", True], seen
+_START = [["Start", "start-all"]]
+_ALERT = ["Alert me when one comes up", "alerts"]
 
 
-def test_several_checks_are_counted_and_a_captcha_counts_as_one(srv, job_apply_home, monkeypatch):
+async def _start(page, sign):
+    """Next's Start pressed: the walk begins, marked by `sign` on the page."""
+    await page.click("#next [data-act=start-all]")
+    await page.wait_for_selector(sign)
+    return await page.locator("#next [data-act=start-all]").count()
+
+
+async def _starts_round(page):
+    """Next's Start pressed: the round asks the desk for the job it is at (the canned desk has no such job)."""
+    async with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/round")) as asked:
+        await page.click("#next [data-act=start-all]")
+    return (await asked.value).url.split("/api/")[1]
+
+
+def test_one_check_waiting_says_so_with_start(srv, job_apply_home, monkeypatch):
+    seen = _next(srv, monkeypatch, _desk_state([{"status": "needs_you", "need": "bot_check"}], 2),
+                 _starts_round)
+    assert seen["after"] == "job/102/round", seen
+    assert seen["said"] == "Technician at Example Job 0 needs you, about 1 minute: 1 bot check.", seen
+    assert seen["buttons"] == [*_START, _ALERT], seen  # (a bot check can come up again: alerts offered)
+
+
+def test_a_captcha_is_counted_with_the_ones_to_submit(srv, job_apply_home, monkeypatch):
     runs = [{"status": "needs_you", "need": "bot_check"}, {"status": "needs_you", "need": "captcha"}]
     seen = _next(srv, monkeypatch, _desk_state(runs))
-    assert seen["said"] == "2 checks are waiting for you.", seen
-    assert seen["buttons"] == [["Show the first", "next-show"]], seen
+    assert seen["said"] == "2 jobs need you, about 2 minutes: 1 bot check and 1 to submit.", seen
 
 
-def test_a_check_beats_a_question_and_a_ready_job(srv, job_apply_home, monkeypatch):
+def test_a_check_comes_before_a_question_and_a_ready_job(srv, job_apply_home, monkeypatch):
     runs = [{"status": "ready"}, {"status": "needs_you", "need": "questions"},
             {"status": "needs_you", "need": "bot_check"}]
     seen = _next(srv, monkeypatch, _desk_state(runs))
-    assert seen["said"].startswith("A check is waiting"), seen
+    assert seen["said"].endswith(": 1 bot check, 1 question and 1 to submit."), seen
 
 
-def test_a_question_a_sign_in_or_a_code_names_the_job_or_counts(srv, job_apply_home, monkeypatch):
-    one = _next(srv, monkeypatch, _desk_state([{"status": "needs_you", "need": "questions"}]))
-    assert one["said"] == "Technician at Example Job 0 needs you.", one
-    assert one["buttons"] == [["Show it", "next-show"]], one
+def test_questions_a_sign_in_and_a_code_are_each_counted(srv, job_apply_home, monkeypatch):
+    one = _next(srv, monkeypatch, _desk_state([{"status": "needs_you", "need": "questions"}]),
+                lambda page: _start(page, "#needs > .task.now"))
+    assert one["after"] == 0, one
+    assert one["said"] == "Technician at Example Job 0 needs you, about 1 minute: 1 question.", one
+    assert one["buttons"] == _START, one
     runs = [{"status": "needs_you", "need": n} for n in ("questions", "sign_in", "email_code")]
     many = _next(srv, monkeypatch, _desk_state(runs))
-    assert many["said"] == "3 applications need you.", many
-    assert many["buttons"] == [["Show the first", "next-show"]], many
+    assert many["said"] == "3 jobs need you, about 2 minutes: 1 sign-in, 1 emailed code and 1 question.", many
+    assert many["buttons"] == _START, many
 
 
 def test_a_job_waiting_for_the_desks_own_retry_is_not_the_persons_to_do(srv, job_apply_home, monkeypatch):
@@ -145,36 +160,33 @@ def test_a_job_waiting_for_the_desks_own_retry_is_not_the_persons_to_do(srv, job
     assert seen["said"] == "2 openings match. Pick the ones to apply to.", seen
 
 
-def test_a_question_beats_a_ready_job(srv, job_apply_home, monkeypatch):
-    seen = _next(srv, monkeypatch, _desk_state([{"status": "ready"}, {"status": "needs_you", "need": "questions"}]))
-    assert seen["said"].endswith("needs you."), seen
-
-
-def test_ready_jobs_say_look_over_and_submit_and_only_show_the_card(srv, job_apply_home, monkeypatch):
-    async def after(page):
-        await page.click("#next button")
-        await page.wait_for_function("document.activeElement && document.activeElement.closest('#done .task')")
-        return await page.evaluate("document.querySelectorAll('#done .task').length")
-
-    one = _next(srv, monkeypatch, _desk_state([{"status": "ready"}], 2), after)
-    assert one["said"] == "1 application is ready for you to look over and submit.", one
-    assert one["buttons"] == [["Show it", "next-show"]], one
-    assert one["after"] == 1
+def test_ready_jobs_are_said_as_to_submit_with_start(srv, job_apply_home, monkeypatch):
+    one = _next(srv, monkeypatch, _desk_state([{"status": "ready"}], 2),
+                _starts_round)
+    assert one["after"] == "job/102/round", one
+    assert one["said"] == "Technician at Example Job 0 needs you, about 1 minute: 1 to submit.", one
+    assert one["buttons"] == _START, one
     many = _next(srv, monkeypatch, _desk_state([{"status": "ready"}, {"status": "needs_you", "need": "your_submit"}]))
-    assert many["said"] == "2 applications are ready for you to look over and submit.", many
-    assert many["buttons"] == [["Show the first", "next-show"]], many
+    assert many["said"] == "2 jobs need you, about 2 minutes: 2 to submit.", many
 
 
 def test_a_job_to_check_whether_it_went_in_is_said_that_way(srv, job_apply_home, monkeypatch):
     seen = _next(srv, monkeypatch, _desk_state([{"status": "needs_you", "need": "check_submit"}]))
-    assert seen["said"] == "1 application needs you to check whether it went in.", seen
+    assert seen["said"] == "Technician at Example Job 0 needs you, about 1 minute: 1 to check whether it went in.", seen
 
 
 def test_troubleshooting_never_says_submit(srv, job_apply_home, monkeypatch):
     state = _desk_state([{"status": "ready"}])
     state["settings"]["troubleshoot"] = True
-    seen = _next(srv, monkeypatch, state)
+
+    async def after(page):
+        await page.click("#next button")
+        await page.wait_for_function("document.activeElement && document.activeElement.closest('#done .task')")
+        return await page.evaluate("document.querySelectorAll('#done .task').length")
+
+    seen = _next(srv, monkeypatch, state, after)
     assert seen["said"] == "1 application is filled. Troubleshooting is on, so nothing is sent.", seen
+    assert seen["buttons"] == [["Show it", "next-show"]] and seen["after"] == 1, seen
 
 
 def test_jobs_being_filled_make_a_quiet_line_with_no_button(srv, job_apply_home, monkeypatch):
@@ -188,7 +200,7 @@ def test_jobs_being_filled_make_a_quiet_line_with_no_button(srv, job_apply_home,
 
 def test_a_ready_job_beats_work_going_on(srv, job_apply_home, monkeypatch):
     seen = _next(srv, monkeypatch, _desk_state([{"status": "running"}, {"status": "ready"}]))
-    assert seen["said"].startswith("1 application is ready"), seen
+    assert seen["said"].endswith(": 1 to submit."), seen
 
 
 def test_a_paused_queue_offers_the_existing_carry_on(srv, job_apply_home, monkeypatch):
@@ -226,7 +238,7 @@ def test_a_search_that_found_nothing_or_failed_says_so(srv, job_apply_home, monk
 
 def test_a_check_beats_no_openings(srv, job_apply_home, monkeypatch):
     seen = _next(srv, monkeypatch, _desk_state([{"status": "needs_you", "need": "bot_check"}], 0))
-    assert seen["said"].startswith("A check is waiting"), seen
+    assert seen["said"].endswith(": 1 bot check."), seen
 
 
 def test_openings_listed_and_none_queued_go_to_openings(srv, job_apply_home, monkeypatch):

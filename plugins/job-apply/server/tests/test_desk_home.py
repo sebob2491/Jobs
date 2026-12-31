@@ -157,12 +157,13 @@ def test_three_cards_start_open_and_four_closed_but_the_one_holding_the_queue(sr
                              "Example D": [False, "false"]}, seen4
     assert seen4["after"] == {"Example A": [False, "false"], "Example B": [False, "false"],
                               "Example C": [True, "true"], "Example D": [False, "false"]}, seen4
+    named = "Open or close this card: Technician at Example "
     assert seen4["rows"] == [
         # (holding the queue: first)
-        ["itico amber", "#i-key", "Show in browser", True, "Waiting.", "Open or close this card"],
-        ["itico indigo", "#i-ask", "Answer", True, "Waiting.", "Open or close this card"],
-        ["itico red", "#i-alert", "Show in browser", True, "Waiting.", "Open or close this card"],
-        ["itico gray", "#i-file", "Use my usual resume", True, "Waiting.", "Open or close this card"]], seen4
+        ["itico amber", "#i-key", "Show in browser", True, "Waiting.", named + "B"],
+        ["itico indigo", "#i-ask", "Answer", True, "Waiting.", named + "A"],
+        ["itico red", "#i-alert", "Show in browser", True, "Waiting.", named + "C"],
+        ["itico gray", "#i-file", "Use my usual resume", True, "Waiting.", named + "D"]], seen4
 
 
 def test_typing_in_a_card_survives_closing_opening_and_refreshes(srv, job_apply_home):
@@ -251,11 +252,11 @@ _NOW_IS = "(who) => document.querySelector('#needs > .task.now h3 .small')?.inne
 
 
 def test_going_through_them_one_job_at_a_time(srv, job_apply_home):
-    """C9's test 5. Start (the strip's one button, C4) starts on the first job in Needs you that isn't a bot check:
-    its card open and
-    marked now, the others closed, the cursor in its first box. Stop ends the pass. Answering moves on by itself (the
-    desk carries on with the job: it leaves the list); a sign-in brings its tab up once; Next leaves one for later; and
-    with only bot checks left the pass hands over to the existing bot round."""
+    """C9's test 5. Start (Next's one button, C4) takes the bot checks' round first, then starts the pass on the first
+    job of turns()'s order (a sign-in before questions, whatever waited longer): its card open and marked now, the
+    others closed, the keyboard on its own button, or in its first box. Stop ends the pass. Answering moves on by
+    itself (the desk carries on with the job: it leaves the list); a sign-in brings its tab up once; Next leaves one for
+    later; and with nothing left but what was passed over, Start ends with its summary."""
     box = {"id": "y", "kind": "text", "label": "Years in a cleanroom", "required": True}
     desk, jobs = _stopped_desk(srv, {"Example Bot": dict(status="needs_you", need="bot_check"),
                                      "Example Questions": dict(status="needs_you", need="questions", questions=[box]),
@@ -276,37 +277,39 @@ def test_going_through_them_one_job_at_a_time(srv, job_apply_home):
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await open_desk(page, desk, "home")
-                start = page.locator("#waits [data-act=start-all]")
+                start = page.locator("[data-act=start-all]")
                 await start.wait_for()
                 seen = {"button": [await start.inner_text(), await start.get_attribute("class")],
                         "old button": await page.locator("[data-act=pass-start]").count()}
                 await start.click()
+                await page.wait_for_selector("#waits [data-act=bot-next]")
+                await page.click("#waits [data-act=bot-next]")  # (the bot check left for later: the pass)
                 await page.wait_for_function("() => document.querySelector('#needs > .task.now')")
+                seen["shown at start"] = list(shown)
                 seen["started"] = await page.evaluate(_PASS)
-                seen["cursor"] = await page.evaluate("() => document.activeElement.dataset.q || ''")
+                seen["cursor"] = await page.evaluate("() => document.activeElement.dataset.jobAct || ''")
                 seen["next tip"] = await page.get_attribute("#needs-pass [data-act=pass-next]", "title")
+                await page.wait_for_timeout(3200)  # (two refreshes: still one show)
+                seen["shown"] = list(shown)
                 await page.click("#needs-pass [data-act=pass-stop]")
-                await page.locator("#waits [data-act=start-all]").wait_for()
+                await page.locator("[data-act=start-all]").wait_for()
                 seen["stopped"] = (await page.evaluate(_PASS))["now"]
-                await page.click("#waits [data-act=start-all]")
+                await page.click("[data-act=start-all]")
+                await page.wait_for_selector("#waits [data-act=bot-next]")
+                await page.click("#waits [data-act=bot-next]")
                 await page.wait_for_function("() => document.querySelector('#needs > .task.now')")
                 seen["again"] = (await page.evaluate(_PASS))["now"]
-                run_q = desk.applier.runs[jobs["Example Questions"]]
-                run_q.status, run_q.need = "running", ""  # answered: the desk carries on with it
-                await page.wait_for_function(_NOW_IS, arg="Sign In")
-                await page.wait_for_timeout(3200)  # (two refreshes: still one show)
-                seen["sign in"] = await page.evaluate(_PASS)
-                seen["shown"] = list(shown)
+                run_s = desk.applier.runs[jobs["Example Sign In"]]
+                run_s.status, run_s.need = "running", ""  # signed in: the desk carries on with it
+                await page.wait_for_function(_NOW_IS, arg="Questions")
+                seen["asks"] = await page.evaluate(_PASS)
+                seen["box"] = await page.evaluate("() => document.activeElement.dataset.q || ''")
                 await page.click("#needs-pass [data-act=pass-next]")
                 await page.wait_for_function(_NOW_IS, arg="Stuck")
                 seen["stuck"] = await page.evaluate(_PASS)
-                await page.click("#needs-pass [data-act=pass-next]")  # (only the bot check left: the bot round)
-                await page.wait_for_selector("#waits [data-act=bot-next]")
-                for _ in range(40):
-                    if rounds:
-                        break
-                    await page.wait_for_timeout(100)
-                seen["handed"] = await page.evaluate(_PASS)
+                await page.click("#needs-pass [data-act=pass-next]")  # (only what was passed over is left)
+                await page.wait_for_selector("#waits .notice.info")
+                seen["ended"] = await page.evaluate(_PASS)
                 seen["rounds"], seen["shown at end"] = list(rounds), list(shown)
                 seen["toast"] = await page.inner_text("#toast")
                 await browser.close()
@@ -316,21 +319,24 @@ def test_going_through_them_one_job_at_a_time(srv, job_apply_home):
 
     seen = run(go())
     bot, signin = jobs["Example Bot"], jobs["Example Sign In"]
-    assert seen["button"] == ["Start", "primary"] and seen["old button"] == 0, seen
-    assert seen["started"] == {"header": "Going through them · 4 left Next Stop", "now": ["Example Questions"],
-                               "open": {"Example Bot": False, "Example Questions": True, "Example Sign In": False,
+    assert seen["button"] == ["Start", "btn primary"] and seen["old button"] == 0, seen
+    assert seen["started"] == {"header": "Going through them · 3 left Next Stop", "now": ["Example Sign In"],
+                               "open": {"Example Bot": False, "Example Questions": False, "Example Sign In": True,
                                         "Example Stuck": False}}, seen
-    assert seen["cursor"] == "Years in a cleanroom", seen
+    assert seen["cursor"] == "show", seen
     assert seen["next tip"] == "Leave this one for later", seen
-    assert seen["stopped"] == [] and seen["again"] == ["Example Questions"], seen
-    assert seen["sign in"] == {"header": "Going through them · 3 left Next Stop", "now": ["Example Sign In"],
-                               "open": {"Example Bot": False, "Example Sign In": True, "Example Stuck": False}}, seen
-    assert seen["shown"] == [signin], seen
-    assert seen["stuck"] == {"header": "Going through them · 2 left Next Stop", "now": ["Example Stuck"],
-                             "open": {"Example Bot": False, "Example Sign In": False, "Example Stuck": True}}, seen
-    assert seen["handed"]["now"] == [] and seen["handed"]["header"] == "", seen
-    assert seen["rounds"] == [bot] and seen["shown at end"] == [signin, bot], seen
-    assert seen["toast"] == "", seen  # (no closing word: the bot round goes on)
+    # (the bot round brings up its check's tab, then the pass the sign-in's, once; the same again at the second Start)
+    assert seen["shown at start"] == seen["shown"] == [bot, signin], seen
+    assert seen["shown at end"] == [bot, signin, bot, signin], seen
+    assert seen["stopped"] == [] and seen["again"] == ["Example Sign In"], seen
+    assert seen["asks"] == {"header": "Going through them · 2 left Next Stop", "now": ["Example Questions"],
+                            "open": {"Example Bot": False, "Example Questions": True, "Example Stuck": False}}, seen
+    assert seen["box"] == "Years in a cleanroom", seen
+    assert seen["stuck"] == {"header": "Going through them · 1 left Next Stop", "now": ["Example Stuck"],
+                             "open": {"Example Bot": False, "Example Questions": False, "Example Stuck": True}}, seen
+    assert seen["ended"]["now"] == [] and seen["ended"]["header"] == "", seen
+    assert seen["rounds"] == [bot, bot], seen
+    assert seen["toast"] == "", seen  # (the summary ends it, not a toast)
 
 
 def test_the_pass_ends_with_a_word_on_what_is_left(srv, job_apply_home):
@@ -346,7 +352,7 @@ def test_the_pass_ends_with_a_word_on_what_is_left(srv, job_apply_home):
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await open_desk(page, desk, "home")
-                await page.click("#waits [data-act=start-all]")
+                await page.click("[data-act=start-all]")
                 await page.wait_for_function("() => document.querySelector('#needs > .task.now')")
                 if jobs:  # the desk carries on with both
                     for job_id in jobs.values():
@@ -519,7 +525,7 @@ def test_the_tiles_and_this_week_from_fixed_applications_and_a_fixed_clock(srv, 
             "stats": ["4 sent", "2 answers", "2 interviews"], "link": ["What's working", "#working"]}
     quiet_seen = run(look(quiet))  # (first: a desk stopped keeps its queue, and the next one started picks it up)
     busy_seen = run(look(busy))
-    assert busy_seen == {"tiles": [["Needs you", "5", "Questions, a sign-in, a bot check", True],
+    assert busy_seen == {"tiles": [["Needs you", "5", "A bot check, a sign-in, questions", True],
                                    ["Working on", "2", "3 more waiting", False],
                                    ["Ready to submit", "2", "Filled in, waiting for your OK", False],
                                    ["Sent this week", "4", "7 sent in all", False]],
@@ -531,7 +537,7 @@ def test_the_tiles_and_this_week_from_fixed_applications_and_a_fixed_clock(srv, 
                                    ["Sent this week", "4", "7 sent in all", False]], quiet_seen
     assert {k: quiet_seen[k] for k in week} == week, quiet_seen
     paused_seen = run(look(paused))
-    assert paused_seen["tiles"] == [["Needs you", "3", "Something to decide, an emailed code, something stuck", True],
+    assert paused_seen["tiles"] == [["Needs you", "3", "An emailed code, something to decide, something stuck", True],
                                     ["Working on", "0", "Paused", False],
                                     ["Ready to submit", "1", "Left for you to look at", False],
                                     ["Sent this week", "4", "7 sent in all", False]], paused_seen
@@ -758,14 +764,16 @@ def _on_canned_page(desk, at, body, storage: dict | None = None):
 
 
 def test_home_puts_what_waits_in_one_strip_above_needs_you(srv, job_apply_home, monkeypatch):
-    """C2: the four yellow lines (the job holding the queue, bot checks, applications to send, resumes to tailor) are
-    one strip, #waits, between the tiles and Needs you, in that order; #notices holds none of them. Every button
-    keeps the action it had."""
+    """C2: what isn't a turn (resumes to tailor) and what a round says is one strip, #waits, between the tiles and
+    Needs you; #notices holds none of it. What waits for the person, Next says (turns()): the job holding the queue
+    first, with how long the others wait, and its card has the way to its tab."""
     desk = _canned_desk(srv, monkeypatch, _state("state-stops.json"))
 
     async def body(page):
         await page.wait_for_selector("#waits .waiting")
-        return await page.evaluate("""() => {
+        blocking = [await page.inner_text("#next-said"), await page.evaluate("""() =>
+          [...document.querySelectorAll('#needs > .task.hands .trow [data-job-act=show]')].map((b) => b.innerText)""")]
+        return {"blocking": blocking} | await page.evaluate("""() => {
             const waits = document.getElementById('waits'), tiles = document.getElementById('tiles');
             const cols = document.getElementById('home-cols'), needs = document.getElementById('needs-h');
             return {notices: document.querySelectorAll('#notices .waiting').length,
@@ -779,10 +787,10 @@ def test_home_puts_what_waits_in_one_strip_above_needs_you(srv, job_apply_home, 
 
     seen = _on_canned_page(desk, "home", body)
     assert seen["notices"] == 0, seen
-    starts = [line["text"].split(":")[0] if i == 0 else line["text"].split(".")[0] for i, line in enumerate(seen["lines"])]  # noqa: E501
-    assert starts[0] == "Waiting for you in the desk's browser window" and starts[1] == _PLAN, seen
-    assert starts[2] == "1 job waiting for a tailored resume", seen
-    assert [line["acts"] for line in seen["lines"]] == [["show"], ["start-all", "alerts"], []], seen
+    assert [line["text"].split(".")[0] for line in seen["lines"]] == ["1 job waiting for a tailored resume"], seen
+    assert [line["acts"] for line in seen["lines"]] == [[]], seen
+    said, shows = seen["blocking"]
+    assert said.startswith(_PLAN.split(" 18 jobs")[0]) and shows == ["Show in browser"], seen
     assert seen["order"] == [True, True] and seen["above"], seen
 
 
@@ -1072,8 +1080,8 @@ def test_going_through_them_waits_for_the_answered_job_unless_next_or_it_is_back
         state = _carry_state()
 
         async def body(page, how=how, state=state):
-            await page.wait_for_selector("#waits [data-act=start-all]")
-            await page.click("#waits [data-act=start-all]")
+            await page.wait_for_selector("[data-act=start-all]")
+            await page.click("[data-act=start-all]")
             await page.wait_for_function("() => document.querySelector('#needs > .task.now')")
             await _answer(page, 101)
             await _now(page, state, 101, status="running", need="")
@@ -1139,8 +1147,9 @@ def test_the_sheet_keeps_a_line_for_a_job_carrying_on_and_draws_its_new_rows_in_
     assert len(seen["back"]) == 3, seen
 
 
-_PLAN = ("1 job with questions, 12 other jobs to look at, 1 bot check, 3 to submit and 1 to check whether it went in "
-         "wait for you")
+_PLAN = ("Start with the sign-in at Example Sign In: the other jobs wait until it's done, or until nothing happens "
+         "in it for 5 minutes. 18 jobs need you, about 15 minutes: 1 sign-in, 1 bot check, 3 emailed codes, 1 job "
+         "with questions, 8 to look at, 3 to submit and 1 to check whether it went in.")
 # C4: one Start for everything that needs the person. The strip's plan, then the pass, the bot round and the review
 # round in order, ending with a summary; it never presses Submit.
 _STRIP = "() => [...document.querySelectorAll('#waits > p')].map((p) => p.innerText.replace(/\\s+/g, ' ').trim())"
@@ -1183,28 +1192,27 @@ async def _on_chain_page(desk, body):
 
 
 def test_one_start_shows_the_plan(srv, job_apply_home, monkeypatch):
-    """C4: the strip's first line says what waits, in the order Start takes it, with one Start button; the three old
-    buttons are gone from Home."""
+    """C4: Next says what waits, in the order Start takes it, with one Start button; the three old buttons and the
+    strip's own plan line are gone from Home."""
     desk = _canned_desk(srv, monkeypatch, _state("state-stops.json"))
 
     async def body(page):
-        await page.wait_for_selector("#waits [data-act=start-all]")
+        await page.wait_for_selector("#next [data-act=start-all]")
         return await page.evaluate("""() => ({
-          first: document.querySelector('#waits .waiting:has([data-act=start-all])')
-            .innerText.replace(/\\s+/g, ' ').trim(),
+          first: document.querySelector('#next-said').innerText.replace(/\\s+/g, ' ').trim(),
           starts: document.querySelectorAll('[data-act=start-all]').length,
           old: document.querySelectorAll(
-            '[data-act=pass-start], [data-act=review-round], #waits [data-act=bot-round]').length,
+            '[data-act=next-show], [data-act=pass-start], [data-act=review-round], #waits [data-act=bot-round]').length,
           order: [...document.querySelectorAll('#waits > p')].map((p) => p.dataset.key)})""")
 
     seen = _on_canned_page(desk, "home", body)
-    assert seen["first"].startswith(f"{_PLAN}. Start takes you through them in that order. Start"), seen
+    assert seen["first"] == _PLAN, seen
     assert seen["starts"] == 1 and seen["old"] == 0, seen
-    assert seen["order"] == ["queue", "plan", "tailor"], seen
+    assert seen["order"] == ["tailor"], seen
 
 
 def test_start_runs_questions_then_bot_checks_then_review(srv, job_apply_home):
-    """C4: Start goes through Needs you, then the bot checks, then (at the person's Go on on the hand-over line) the
+    """C4: Start goes through the bot checks, then Needs you, then (at the person's Go on on the hand-over line) the
     review pages; the person's own press sends the application (once); the summary, not a toast, ends it."""
     box = {"id": "y", "kind": "text", "label": "Years in a cleanroom", "required": True}
     asked = dict(status="needs_you", need="questions", questions=[box])
@@ -1214,16 +1222,16 @@ def test_start_runs_questions_then_bot_checks_then_review(srv, job_apply_home):
     runs = desk.applier.runs
 
     async def body(page, submits):
-        out = {"plan": (await page.inner_text("#waits .waiting")).replace("\n", " ")}
-        await page.click("#waits [data-act=start-all]")
-        await page.wait_for_function(_NOW_IS, arg="Example Questions")
-        out["pass"] = await page.evaluate(_PASS)
-        runs[jobs["Example Questions"]].status = "running"
-        runs[jobs["Example Questions"]].need = ""
+        out = {"plan": await page.inner_text("#next-said")}
+        await page.click("[data-act=start-all]")
         await page.wait_for_selector("#waits [data-act=bot-next]")
         out["bot"] = list(seen["rounds"])
         runs[jobs["Example Bot"]].status = "running"
         runs[jobs["Example Bot"]].need = ""
+        await page.wait_for_function(_NOW_IS, arg="Example Questions")
+        out["pass"] = await page.evaluate(_PASS)
+        runs[jobs["Example Questions"]].status = "running"
+        runs[jobs["Example Questions"]].need = ""
         await page.wait_for_selector("#waits [data-act=start-go-on]")
         out["hand"] = (await page.evaluate(_STRIP))[0]
         await page.wait_for_timeout(1300)  # (Go on isn't taken as its line comes up: REVIEW_SETTLE)
@@ -1240,7 +1248,7 @@ def test_start_runs_questions_then_bot_checks_then_review(srv, job_apply_home):
         return out
 
     out = run(_on_chain_page(desk, body))
-    assert out["plan"].startswith("1 job with questions, 1 bot check and 1 to submit wait for you."), out
+    assert out["plan"] == "3 jobs need you, about 2 minutes: 1 bot check, 1 question and 1 to submit.", out
     assert out["pass"]["now"] == ["Example Questions"], out
     assert out["bot"] == [jobs["Example Bot"]], out
     assert out["hand"] == ("That's the questions and bot checks. 1 to submit next: the desk shows you its review page. "
@@ -1251,20 +1259,20 @@ def test_start_runs_questions_then_bot_checks_then_review(srv, job_apply_home):
 
 
 def test_start_with_only_review_pages_runs_only_the_review(srv, job_apply_home, monkeypatch):
-    """C4: only ready jobs wait: Start goes straight to the review. Troubleshooting skips the review stage: the plan
-    has no "to submit" part, and with nothing else waiting Start isn't shown."""
+    """C4: only ready jobs wait: Start goes straight to the review. Troubleshooting skips the review stage: with
+    nothing else waiting Start isn't shown."""
     desk, jobs, seen = _chain_desk(srv, {"Example One": dict(status="ready"), "Example Two": dict(status="ready")})
 
     async def body(page, submits):
-        out = {"plan": (await page.inner_text("#waits .waiting")).replace("\n", " ")}
-        await page.click("#waits [data-act=start-all]")
+        out = {"plan": await page.inner_text("#next-said")}
+        await page.click("[data-act=start-all]")
         await page.wait_for_selector("#waits [data-act=review-submit]")
         out["line"] = (await page.inner_text("#waits")).replace("\n", " ")
         out["pass"] = await page.evaluate("() => document.querySelector('#needs-pass').innerText")
         return out
 
     out = run(_on_chain_page(desk, body))
-    assert out["plan"].startswith("2 to submit wait for you. Start takes you through them in that order."), out
+    assert out["plan"] == "2 jobs need you, about 2 minutes: 2 to submit.", out
     assert "Reviewing Technician (Example One)" in out["line"] and out["pass"] == "", out
 
     quiet, _, _ = _chain_desk(srv, {"Example One": dict(status="ready")})
@@ -1285,7 +1293,7 @@ def test_stop_anywhere_ends_start_with_its_summary(srv, job_apply_home):
                                          "Example Ready": dict(status="ready")})
 
     async def body(page, submits):
-        await page.click("#waits [data-act=start-all]")
+        await page.click("[data-act=start-all]")
         await page.wait_for_selector("#waits [data-act=bot-stop]")
         await page.click("#waits [data-act=bot-stop]")
         await page.wait_for_selector("#waits .notice.info")
@@ -1295,28 +1303,30 @@ def test_stop_anywhere_ends_start_with_its_summary(srv, job_apply_home):
         await page.click("#waits [data-act=start-done-close]")
         await page.wait_for_selector("#waits .notice.info", state="detached")
         out["after"] = await page.evaluate(_STRIP)
+        out["next"] = await page.inner_text("#next")
         return out
 
     out = run(_on_chain_page(desk, body))
+    out["next"] = out["next"].split("\n\n")[1]
     assert out["strip"][0].startswith("Done: 2 still need you.") and out["review"] == 0, out
     assert seen["ended"] and seen["sent"] == [], seen
-    assert out["after"][0].startswith("1 bot check and 1 to submit wait for you.") and "Start" in out["after"][0], out
+    assert out["after"] == [] and out["next"] == "2 jobs need you, about 2 minutes: 1 bot check and 1 to submit.", out
 
 
 def test_next_leaves_a_job_for_later_and_start_goes_on(srv, job_apply_home):
-    """C4: Next in the pass on the only question job hands over to the bot round (as it always did); the job counts
-    as still needing the person in the summary."""
+    """C4: the bot round comes first; Next in it, then Next in the pass on the only question job ends Start, and
+    each job counts as still needing the person in the summary."""
     box = {"id": "y", "kind": "text", "label": "Years in a cleanroom", "required": True}
     asked = dict(status="needs_you", need="questions", questions=[box])
     desk, jobs, seen = _chain_desk(srv, {"Example Questions": asked,
                                          "Example Bot": dict(status="needs_you", need="bot_check")})
 
     async def body(page, submits):
-        await page.click("#waits [data-act=start-all]")
-        await page.wait_for_function(_NOW_IS, arg="Example Questions")
-        await page.click("#needs-pass [data-act=pass-next]")
+        await page.click("[data-act=start-all]")
         await page.wait_for_selector("#waits [data-act=bot-next]")
-        await page.click("#waits [data-act=bot-next]")  # (nothing else: the chain ends)
+        await page.click("#waits [data-act=bot-next]")
+        await page.wait_for_function(_NOW_IS, arg="Example Questions")
+        await page.click("#needs-pass [data-act=pass-next]")  # (nothing else: the chain ends)
         await page.wait_for_selector("#waits .notice.info")
         return (await page.inner_text("#waits .notice.info")).replace("✕", "").strip()
 
@@ -1330,7 +1340,7 @@ def test_start_never_submits_by_itself(srv, job_apply_home):
     desk, jobs, seen = _chain_desk(srv, {f"Example {n}": dict(status="ready") for n in ("A", "B", "C")})
 
     async def body(page, submits):
-        await page.click("#waits [data-act=start-all]")
+        await page.click("[data-act=start-all]")
         for _ in range(3):
             await page.wait_for_selector("#waits [data-act=review-next]")
             await page.click("#waits [data-act=review-next]")
@@ -1377,7 +1387,7 @@ def test_a_press_meant_for_the_bot_rounds_next_as_the_check_is_solved_sends_noth
     async def body(page, submits):
         await page.set_viewport_size({"width": 1280, "height": 860})
         posts = _job_posts(page)
-        await page.click("#waits [data-act=start-all]")
+        await page.click("[data-act=start-all]")
         await page.wait_for_selector("#waits [data-act=bot-next]")
         out = {"focus in round": await page.evaluate(_ACTIVE)}
         spot = await page.evaluate(_BOX, "#waits [data-act=bot-next]")
@@ -1411,7 +1421,7 @@ def test_the_hand_over_line_waits_for_go_on_and_its_stop_ends_start(srv, job_app
 
     async def body(page, submits):
         posts = _job_posts(page)
-        await page.click("#waits [data-act=start-all]")
+        await page.click("[data-act=start-all]")
         await page.wait_for_function(_NOW_IS, arg="Example Questions")
         runs[jobs["Example Questions"]].status, runs[jobs["Example Questions"]].need = "running", ""
         await page.wait_for_selector("#waits [data-act=start-go-on]")
@@ -1440,7 +1450,7 @@ def test_the_hand_over_line_waits_for_go_on_and_its_stop_ends_start(srv, job_app
     runs = desk.applier.runs
 
     async def go_on(page, submits):
-        await page.click("#waits [data-act=start-all]")
+        await page.click("[data-act=start-all]")
         await page.wait_for_function(_NOW_IS, arg="Example Questions")
         runs[jobs["Example Questions"]].status, runs[jobs["Example Questions"]].need = "running", ""
         await page.wait_for_selector("#waits [data-act=start-go-on]")
@@ -1461,7 +1471,7 @@ def test_the_hand_over_line_waits_for_go_on_and_its_stop_ends_start(srv, job_app
     runs = desk.applier.runs
 
     async def captcha(page, submits):
-        await page.click("#waits [data-act=start-all]")
+        await page.click("[data-act=start-all]")
         await page.wait_for_function(_NOW_IS, arg="Example Questions")
         runs[jobs["Example Questions"]].status, runs[jobs["Example Questions"]].need = "running", ""
         await page.wait_for_selector("#waits [data-act=start-go-on]")
@@ -1486,8 +1496,8 @@ def test_a_double_press_on_start_with_only_review_pages_sends_and_marks_nothing(
         async def body(page, submits, width=width):
             await page.set_viewport_size({"width": width, "height": 860})
             posts = _job_posts(page)
-            await page.wait_for_selector("#waits [data-act=start-all]")
-            await page.dblclick("#waits [data-act=start-all]")
+            await page.wait_for_selector("[data-act=start-all]")
+            await page.dblclick("[data-act=start-all]")
             await page.wait_for_timeout(1500)
             return list(posts)
 
@@ -1510,9 +1520,9 @@ def test_submit_this_one_is_never_where_a_step_button_was(srv, job_apply_home):
 
         async def body(page, submits, width=width, runs=runs, bot=jobs["Example Bot"]):
             await page.set_viewport_size({"width": width, "height": 860})
-            await page.wait_for_selector("#waits [data-act=start-all]")
-            spots = {"start": await page.evaluate(_BOX, "#waits [data-act=start-all]")}
-            await page.click("#waits [data-act=start-all]")
+            await page.wait_for_selector("[data-act=start-all]")
+            spots = {"start": await page.evaluate(_BOX, "[data-act=start-all]")}
+            await page.click("[data-act=start-all]")
             await page.wait_for_selector("#waits [data-act=bot-next]")
             spots["bot next"] = await page.evaluate(_BOX, "#waits [data-act=bot-next]")
             spots["bot stop"] = await page.evaluate(_BOX, "#waits [data-act=bot-stop]")
@@ -1538,29 +1548,33 @@ def test_submit_this_one_is_never_where_a_step_button_was(srv, job_apply_home):
 
 
 def test_the_plan_counts_what_needs_you_count_says_in_plain_words(srv, job_apply_home):
-    """The review of C4 (5, 7): a job only waiting for the desk's own try again isn't in the plan (alone, no Start);
-    one part of one says "waits"; with no job with questions, the others aren't "other"."""
+    """The review of C4 (5, 7): a job only waiting for the desk's own try again isn't in Next's sentence (alone, no
+    Start); one job "needs you"."""
     import time as _time
+    def one(name, part):
+        return f"Technician at {name} needs you, about 1 minute: {part}."
     cases = [({"Example Retry": dict(status="needs_you", need="stuck", retry_at=_time.time() + 600)}, None),
-             ({"Example Questions": _ASKED}, "1 job with questions waits for you."),
-             ({"Example Stuck": dict(status="needs_you", need="stuck")}, "1 job to look at waits for you."),
+             ({"Example Questions": _ASKED}, one("Example Questions", "1 question")),
+             ({"Example Stuck": dict(status="needs_you", need="stuck")}, one("Example Stuck", "1 to look at")),
              ({"Example Stuck": dict(status="needs_you", need="stuck"),
                "Example Retry": dict(status="needs_you", need="stuck", retry_at=_time.time() + 600),
-               "Example Ready": dict(status="ready")}, "1 job to look at and 1 to submit wait for you."),
-             ({"Example Bot": dict(status="needs_you", need="bot_check")}, "1 bot check waits for you.")]
+               "Example Ready": dict(status="ready")},
+               "2 jobs need you, about 2 minutes: 1 to look at and 1 to submit."),
+             ({"Example Bot": dict(status="needs_you", need="bot_check")}, one("Example Bot", "1 bot check"))]
     for shapes, plan in cases:
         desk, _, _ = _chain_desk(srv, shapes)
 
         async def body(page, submits):
             await page.wait_for_selector("#plugin-version:not(:empty)", state="attached")
             await page.wait_for_timeout(300)
-            return {"starts": await page.locator("[data-act=start-all]").count(), "strip": await page.evaluate(_STRIP)}
+            return {"starts": await page.locator("[data-act=start-all]").count(),
+                    "said": await page.inner_text("#next-said")}
 
         out = run(_on_chain_page(desk, body))
         if plan is None:
             assert out["starts"] == 0, out
         else:
-            assert out["starts"] == 1 and out["strip"][0].startswith(plan + " Start takes you"), (plan, out)
+            assert out["starts"] == 1 and out["said"] == plan, (plan, out)
 
 
 def test_the_summary_counts_the_jobs_start_came_to_and_tells_sent_from_marked(srv, job_apply_home):
@@ -1573,7 +1587,7 @@ def test_the_summary_counts_the_jobs_start_came_to_and_tells_sent_from_marked(sr
     runs = desk.applier.runs
 
     async def body(page, submits):
-        await page.click("#waits [data-act=start-all]")
+        await page.click("[data-act=start-all]")
         await page.wait_for_function(_NOW_IS, arg="Example Questions")
         runs[jobs["Example Later"]].status = "ready"  # (came to its review page during Start)
         await page.click("#needs-pass [data-act=pass-next]")
@@ -1614,7 +1628,9 @@ def test_the_guards_on_start_hold(srv, job_apply_home):
     runs = desk.applier.runs
 
     async def body(page, submits):
-        await page.click("#waits [data-act=start-all]")
+        await page.click("[data-act=start-all]")
+        await page.wait_for_selector("#waits [data-act=bot-next]")
+        await page.click("#waits [data-act=bot-next]")  # (the bot check left for later: the pass)
         await page.wait_for_function(_NOW_IS, arg="Example A")
         await page.click("#needs-pass [data-act=pass-next]")
         await page.wait_for_function(_NOW_IS, arg="Example B")
@@ -1622,7 +1638,8 @@ def test_the_guards_on_start_hold(srv, job_apply_home):
           document.body.append(b); b.click(); b.remove(); }""")
         await page.wait_for_timeout(1700)
         out = {"pass": await page.evaluate(_PASS)}
-        await page.evaluate("startBotRound()")  # (Openings' Solve them, pressed in the pass)
+        await page.evaluate("""() => { const b = document.createElement('button'); b.dataset.act = 'bot-round';
+          document.body.append(b); b.click(); b.remove(); }""")  # (Openings' Solve them, pressed in the pass)
         await page.wait_for_selector("#waits [data-act=bot-next]")
         out["alerts"] = await page.locator("#waits [data-key=bot] [data-act=alerts]").count()
         runs[jobs["Example Bot"]].status, runs[jobs["Example Bot"]].need = "running", ""
@@ -1645,7 +1662,7 @@ def test_the_guards_on_start_hold(srv, job_apply_home):
     said, after, on = out["after stop"]
     assert said == after and not on and said.startswith("Done:"), out
     assert not [s for s in out["strip"] if s.startswith(("That's", "Reviewing"))], out
-    assert seen["rounds"] == [jobs["Example Bot"]], seen
+    assert seen["rounds"] == [jobs["Example Bot"]] * 2, seen
 
 
 def test_a_reload_in_a_round_tells_the_desk_it_ended(srv, job_apply_home):
@@ -1657,7 +1674,7 @@ def test_a_reload_in_a_round_tells_the_desk_it_ended(srv, job_apply_home):
         # (the round's own request answered first: a reload that cuts it off has the page end the round for that
         # too, and the desk was then told twice: main's CI, Dec 4)
         async with page.expect_response("**/api/job/*/round"):
-            await page.click("#waits [data-act=start-all]")
+            await page.click("[data-act=start-all]")
         await page.wait_for_selector("#waits [data-act=bot-next]")
         before = len(seen["ended"])
         await page.reload()
@@ -1682,7 +1699,7 @@ def test_a_hand_over_by_itself_leaves_the_keyboard_where_the_person_put_it(srv, 
                                              "Example Ready": dict(status="ready")})
 
         async def body(page, submits, where=where, runs=desk.applier.runs, bot=jobs["Example Bot"]):
-            await page.click("#waits [data-act=start-all]")
+            await page.click("[data-act=start-all]")
             await page.wait_for_selector("#waits [data-act=bot-next]")
             target = {"card": "#done .task [data-job-act=submit]", "more": "#done .task [data-more-button]",
                       "strip": "#waits [data-act=bot-next]"}[where]
@@ -1711,7 +1728,7 @@ def test_go_on_takes_no_press_meant_for_the_last_bot_checks_next(srv, job_apply_
 
         async def body(page, submits, how=how):
             await page.set_viewport_size({"width": 1440, "height": 860})
-            await page.click("#waits [data-act=start-all]")
+            await page.click("[data-act=start-all]")
             await page.wait_for_selector("#waits [data-act=bot-next]")
             spot = await page.evaluate(_BOX, "#waits [data-act=bot-next]")
             if how == "double":
@@ -1754,7 +1771,7 @@ def test_a_job_whose_submit_here_was_refused_and_then_marked_is_counted_as_marke
 
     async def body(page, submits):
         page.on("dialog", lambda d: d.dismiss())
-        await page.click("#waits [data-act=start-all]")
+        await page.click("[data-act=start-all]")
         await page.wait_for_selector("#waits [data-act=review-submit]")
         await page.wait_for_function("() => reviewArmed()")
         await page.click("#waits [data-act=review-submit]")

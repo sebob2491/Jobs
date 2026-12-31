@@ -5791,8 +5791,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return bool(_step_place(now) != place or now.get("challenge")
                         or set(_flagged(now)) - set(_flagged(data)))
 
-        self._log(run, f"the site was sent something by \u201c{_short(run.maybe_sent)}\u201d and hasn't gone on, so "
-                  "I'm waiting before I press it again")
+        pressed = f"\u201c{_short(run.maybe_sent)}\u201d"
+        self._log(run, f"you pressed {pressed} yourself, so I'm waiting for the site rather than press it too"
+                  if run.maybe_yours else
+                  f"the site was sent something by {pressed} and hasn't gone on, so I'm waiting before I press it "
+                  "again")
         if await self._until(max(run.maybe_at + STEP_SAVE_WAIT - time.monotonic(), 0), WAIT_STEP, gone_on):
             return _Then.AGAIN
         went = sent_since(run.page, run.maybe_at)

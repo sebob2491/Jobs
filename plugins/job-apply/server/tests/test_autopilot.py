@@ -3259,6 +3259,8 @@ def test_their_press_that_takes_the_page_on_as_the_desk_would_press_isnt_followe
     r = one_pass(srv, a, pages, posts, lambda: a.enqueue(one, submit=True, by=who))
     assert theirs and len(posts) == 1 and r.need == "check_submit", (posts, r.reason, r.log)
     assert "You pressed \u201cContinue\u201d yourself" in r.reason, r.reason
+    # (and so do its notes: they said "the site was sent something by" it, as if by the desk)
+    assert any(line.startswith("you pressed \u201cContinue\u201d yourself") for line in r.log), r.log
 
 
 @needs_browser

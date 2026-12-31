@@ -476,6 +476,7 @@ class Desk:
         # (one employer is added at a time: its test search is on the site, and the person's list is written)
         self._adding_employer = False
         self._unsent: list[dict[str, Any]] | None = None  # (never_reached's jobs, once looked for)
+        self._attention: tuple[tuple[int, int], dict[str, float]] | None = None  # (attention, with the history's size)
         self._unsent_as_of: tuple[int, ...] = ()  # (and what the tracker and the history held then)
         # autopilot (autopilot.py): its settings are desk.json's too, and its loop runs as long as the desk serves
         self.autopilot = autopilot.Autopilot(self, now=time.time)
@@ -1387,6 +1388,14 @@ class Desk:
         if action in _TOUCHES and not known:
             a.touched(job_id)  # (a job with no run until this press, a Skip say: counted now it has one)
         return JSONResponse({"ok": True})
+
+    def attention(self) -> dict[str, float]:
+        """The person's own middle seconds for each kind of stop (history.attention), for Home's minutes: read again
+        only when the history file has changed."""
+        size = history.size()
+        if self._attention is None or self._attention[0] != size:
+            self._attention = (size, history.attention(history.read(), time.time()) if any(size) else {})
+        return self._attention[1]
 
     def never_reached(self, t: Any) -> list[dict[str, Any]]:
         """The applications that may never have reached the employer (never_reached.py), for Home: looked for in
@@ -3586,6 +3595,7 @@ class Desk:
             "others": others,
             "applications": [dict(a) for a in made["applications"]],
             "never_reached": self.never_reached(t),  # (sent, it was thought, before 0.4.81: never_reached.py)
+            "attention": self.attention(),  # (the person's seconds by kind of stop: Home's "about N minutes")
             # what's worked: the person's own outcomes by group (the What's working card; None before any is sent)
             "outcomes": made["outcomes"],
             # the common questions, with the person's answers (a profile that doesn't read: worked out each time)

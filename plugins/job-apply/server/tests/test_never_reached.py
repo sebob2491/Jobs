@@ -367,11 +367,11 @@ def test_nothing_is_read_again_at_each_look_of_the_page(srv, monkeypatch):
     desk = _desk(srv)
     for _ in range(4):
         assert [j["job_id"] for j in desk.state()["never_reached"]] == [job["id"]]
-    assert len(reads) == 1
+    assert len(reads) == 2  # (once for these, once for Home's minutes)
     srv.tracker().update(job["id"], note="something")  # (and once more when something was noted)
     for _ in range(4):
         desk.state()
-    assert len(reads) == 2
+    assert len(reads) == 3  # (these alone: the history itself hasn't changed)
 
 
 def test_a_list_that_cant_be_read_leaves_the_page_working(srv, monkeypatch):
