@@ -7,7 +7,7 @@ import asyncio
 import contextlib
 import re
 import time
-from typing import TYPE_CHECKING, Any, Callable, Iterable
+from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable
 from urllib.parse import unquote, urlsplit
 
 from playwright.async_api import BrowserContext, Error as PlaywrightError, Frame, Page
@@ -292,15 +292,16 @@ def own_click(tab: Any, words: str = "", button: str = "") -> None:
         coming.append((time.monotonic() + OWN_CLICK_HEARD, " ".join(words.split()).casefold(), button))
 
 
-def is_own_click(tab: Any, kind: str, words: str = "", button: str = "") -> bool:
+def is_own_click(tab: Any, kind: str, words: str = "", button: str = "", on: Collection[str] = ()) -> bool:
     """Is an event heard there one of a press the desk said it makes (each of its kinds, once a press)? Never a click on
-    a button of other words than its own: one whose events never came leaves the person's press of the next page's."""
+    a button of other words than its own: one whose events never came leaves the person's press of the next page's.
+    `on`: the ids of all it went through, where one button stands in another."""
     expected = tab.__dict__.get("_ja_own_clicks", {}).get(kind) or []
     expected[:] = [coming for coming in expected if coming[0] > time.monotonic()]
     said = words.casefold()
     for coming in expected:
-        if button and coming[2] and button != coming[2]:  # (another button, however alike its words: "Accept", then
-            continue                                      # the person's "Accept and Submit")
+        if button and coming[2] and button != coming[2] and coming[2] not in on:
+            continue  # (another button, however alike its words: "Accept", then the person's "Accept and Submit")
         if not said or not coming[1] or said in coming[1] or coming[1] in said or button and button == coming[2]:
             expected.remove(coming)
             return True

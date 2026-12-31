@@ -3094,8 +3094,9 @@ _AS_IT_WAS_JS = r"""
 STEP_READ_JS = "() => {" + STEP_JS + "return stepOf(); }"
 PRESS_ONLY_AS_JS = "(el, was) => {" + _AS_IT_WAS_JS + r"""
   const w = el.ownerDocument.defaultView, all = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
-  let judged = false, refused = false, landed = false;
+  let judged = false, refused = false, landed = false, label = null;
   const judge = (e) => {
+    if (landed && e.isTrusted && label && label.control === e.target) { label = null; return; }  // (the label's own)
     if (landed && e.isTrusted) {  // (one press of it went through, the desk's or the person's: never a second)
       if (e.composedPath().includes(el)) { e.stopImmediatePropagation(); e.preventDefault(); }
       return;
@@ -3107,7 +3108,10 @@ PRESS_ONLY_AS_JS = "(el, was) => {" + _AS_IT_WAS_JS + r"""
       refused = !on || !same();
     }
     if (refused) { e.stopImmediatePropagation(); e.preventDefault(); }
-    else if (e.type === 'click' && e.isTrusted) landed = true;
+    else if (e.type === 'click' && e.isTrusted) {
+      landed = true;
+      label = e.composedPath().find((n) => n.localName === 'label' && n.control !== e.target) || null;
+    }
   };
   for (const t of all) w.addEventListener(t, judge, true);
   return { off: () => { for (const t of all) w.removeEventListener(t, judge, true); return refused; },
@@ -3116,10 +3120,14 @@ PRESS_ONLY_AS_JS = "(el, was) => {" + _AS_IT_WAS_JS + r"""
 """
 PRESS_ONCE_JS = r"""(el) => {
   const w = el.ownerDocument.defaultView, all = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click'];
-  let landed = false;
+  let landed = false, label = null;
   const judge = (e) => {
     if (!e.isTrusted || !e.composedPath().includes(el)) return;
-    if (landed) { e.stopImmediatePropagation(); e.preventDefault(); } else if (e.type === 'click') landed = true;
+    if (landed && label && label.control === e.target) { label = null; return; }  // (the label's own click on it)
+    if (landed) { e.stopImmediatePropagation(); e.preventDefault(); } else if (e.type === 'click') {
+      landed = true;
+      label = e.composedPath().find((n) => n.localName === 'label' && n.control !== e.target) || null;
+    }
   };
   for (const t of all) w.addEventListener(t, judge, true);
   return { off: () => { for (const t of all) w.removeEventListener(t, judge, true); } };

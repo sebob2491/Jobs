@@ -33,14 +33,20 @@ HANDS_JS = """(() => {
   const page = () => [performance.timeOrigin + ' ' + location.href,
     [...document.querySelectorAll('h1, h2, h3, [role="heading"], input:not([type="hidden"]), select, textarea')]
       .slice(0, 80).map((e) => (e.getAttribute('name') || e.id || e.innerText || '').trim().slice(0, 60))];
+  let label = null;  // (a label drawn as a button, just clicked: its own click on its control is the same press)
   const said = (e) => {
     try {
       if (!e.isTrusted) return;
-      const at = e.composedPath()[0], out = {kind: e.type, box: e.type === 'click' ? '' : box(at)};
+      const path = e.composedPath(), at = path[0], same = e.type === 'click' && label && label.control === at;
+      if (e.type === 'click') label = null;
+      if (same) return;
+      const out = {kind: e.type, box: e.type === 'click' ? '' : box(at)};
       const b = e.type === 'click' && at instanceof Element
         && at.closest('button, input[type="submit"], input[type="button"], input[type="image"], [role="button"], a');
       if (b && !b.closest('[data-ja-day-nav]')) {  // (a calendar's "Next", as the desk picks a day, is no step's)
         out.id = b.getAttribute('data-ja-id') || '';
+        out.on = path.map((n) => n instanceof Element && n.getAttribute('data-ja-id') || '').filter(Boolean);
+        label = path.find((n) => n.localName === 'label' && n.control && n.control !== at) || null;
         out.words = (b.innerText || b.value || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
         out.page = page();
       }
@@ -149,7 +155,8 @@ class Hands:
     def _heard(self, event: Any) -> None:
         with contextlib.suppress(Exception):
             said = json.loads(event["payload"])
-            if is_own_click(self.tab, str(said["kind"]), str(said.get("words") or ""), str(said.get("id") or "")):
+            if is_own_click(self.tab, str(said["kind"]), str(said.get("words") or ""), str(said.get("id") or ""),
+                            said.get("on") or ()):
                 return
             self.acts.append(time.monotonic())
             if said.get("box"):

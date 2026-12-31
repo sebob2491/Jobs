@@ -5,6 +5,7 @@ again."""
 import asyncio
 
 import pytest
+from conftest import run
 from playwright.async_api import Locator
 from test_autopilot import THANKED, needs_browser
 from test_hands import AS_ITS_SENT, Site, goes, page, the_tab
@@ -143,3 +144,49 @@ def test_a_page_that_says_another_step_follows_is_still_loaded_again(srv, job_ap
     site = Site({ONE: button("Continue").replace("<form", "<p>Step 1 of 4</p><form"), "POST /sent": REFRESH}, {})
     r = goes(srv, job_apply_home, site, "person")
     assert any("asked for the page to be refreshed" in line for line in r.log), (r.reason, r.log)
+
+
+NESTED = {
+    "a button in a link": '<a href="#" onclick="return false"><button id="s" type="button" '
+                          'onclick="f.requestSubmit()">Submit Application</button></a>',
+    "a button in a button": '<button id="s" type="submit"><span role="button"><span>Submit Application</span></span>'
+                            '</button>',
+    "a label": '<label role="button" tabindex="0" for="s" style="border:1px solid;padding:4px">Submit Application'
+               '<input id="s" type="submit" value="Submit Application" style="position:absolute;opacity:0;width:1px;'
+               'height:1px"></label>',
+}
+
+
+@needs_browser
+@pytest.mark.parametrize("name", ["Submit Application", "Continue"])
+@pytest.mark.parametrize("shape", NESTED)
+def test_the_desks_press_of_a_button_in_another_is_its_own_and_goes(srv, job_apply_home, shape, name):
+    """The second look at these fixes: a button inside another gave the desk's own press another id, and was said to be
+    the person's; and a label's one click on its own input was taken back as a second press, so nothing was sent."""
+    whole = '<button id="s" type="submit">Submit Application</button>'
+    assert whole in page()
+    site = Site({ONE: page().replace(whole, NESTED[shape]).replace("Submit Application", name),
+                 "POST /sent": THANKED}, {})
+    r = goes(srv, job_apply_home, site, "person")
+    assert len(site.sent()) == 1, (site.posts, r.reason, r.log)
+    assert r.status == "submitted" if name != "Continue" else r.reason.startswith("I pressed"), (r.reason, r.log)
+    assert not any("you pressed" in line.lower() or "you were at work" in line for line in r.log), r.log
+
+
+@needs_browser
+@pytest.mark.parametrize("role", ['role="button" tabindex="0" ', ""], ids=["as a button", "plain"])
+def test_their_press_of_a_label_is_heard_once(srv, job_apply_home, role):
+    """The other side of it: the person's click on a label of the button that sends is theirs, as its one press."""
+    from job_apply.browser_hands import Hands
+
+    async def go():
+        tab = await srv.browser.page()
+        await tab.set_content(f'<form onsubmit="return false"><label {role}for="s">Continue</label><input id="s" '
+                              'type="submit" value="Continue" data-ja-id="b1"></form>')
+        hands = Hands(tab)
+        await hands.listen()
+        await tab.click("label")
+        await asyncio.sleep(0.3)
+        return [p.words for p in hands.buttons]
+
+    assert run(go()) == ["Continue"]
