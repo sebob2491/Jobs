@@ -2396,11 +2396,13 @@ def test_jobs_held_since_a_restart_are_said_apart(auto):
     async def steps(page):
         await page.wait_for_function("document.querySelector('#next-said').textContent !== ''")
         return (await page.inner_text("#next-said"), await page.inner_text("#next-act"),
-                await page.inner_text("#tile-work"))
+                await page.inner_text("#tile-work"),
+                await page.locator("[data-act=resume]:visible").all_inner_texts())
 
-    said, button, tile = on_the_page(auto, 1280, "home", steps)
+    said, button, tile, carry = on_the_page(auto, 1280, "home", steps)
     assert said == "The desk is filling 1 application. 2 of yours are held since the restart."
-    assert button == "Carry on with the queue\nSee the jobs" and "2 held since the restart" in tile
+    assert button == "See the jobs" and "2 held since the restart" in tile
+    assert carry == ["Carry on with the queue"]  # (once: in autopilot's line)
 
 
 def test_the_queue_pauses_again_once_only_the_held_are_left(srv):

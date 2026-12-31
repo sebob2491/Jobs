@@ -892,6 +892,9 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         # person picked from them is picked inside its group (_type_and_pick)
         self._groups: dict[tuple[str, str], dict[str, str]] = {}  # (_groups_key's: the site, its list's label)
         self.tab_jobs: dict[Page, int] = {}  # the job each tab was opened for
+        # the tabs closed that had sent their site something: when the last of it went, the tabs of its line, and
+        # whether one of them was the desk's own (_closed, sent_beside)
+        self.closed_sent: list[tuple[float, weakref.WeakSet[Page], bool]] = []
         self._crashed: set[Page] = set()  # tabs whose page crashed (Chrome's "Aw, Snap!")
         # the tabs a click of the desk's or Claude's tools is under way in (click): a press the Job Desk hears there
         # meanwhile is that click, never the person's (pipeline._listen_for_hand)
@@ -1532,7 +1535,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         async with self._lock:
             await self._ensure_ctx()
             assert self._ctx is not None
-            tab = await self._ctx.new_page()  # not a popup of the job's tab, so it never becomes current
+            tab = await self._own_tab()  # not a popup of the job's tab, so it never becomes current
             try:
                 if rewrite is not None or rewrite_url is not None:
                     async def handle(route: Any) -> None:
@@ -1559,7 +1562,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         async with self._lock:
             await self._ensure_ctx()
             assert self._ctx is not None
-            tab = await self._ctx.new_page()
+            tab = await self._own_tab()
             try:
                 await tab.goto(url, wait_until="domcontentloaded", timeout=45000)
                 try:
@@ -1613,8 +1616,9 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 if text:
                     parts.append(text)
             self._file_in(tab, data["fields"], data["errors"])
-            loading = await tab.evaluate("() => document.readyState !== 'complete'")
-            return ({"url": tab.url, "title": await tab.title(), **data, "frame_urls": urls, "challenge": challenge,
+            loading = await _bounded(tab.evaluate("() => document.readyState !== 'complete'"))
+            title = await _bounded(tab.title())
+            return ({"url": tab.url, "title": title, **data, "frame_urls": urls, "challenge": challenge,
                      "loading": loading},
                     "\n\n".join(parts)[:max_chars])
 
@@ -1772,7 +1776,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         async with self._lock:
             await self._ensure_ctx()
             assert self._ctx is not None
-            tab = await self._ctx.new_page()
+            tab = await self._own_tab()
             try:
                 await tab.goto(url, wait_until="domcontentloaded", timeout=45000)
                 try:
@@ -1801,7 +1805,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         async with self._lock:
             await self._ensure_ctx()
             assert self._ctx is not None
-            tab = await self._ctx.new_page()
+            tab = await self._own_tab()
             try:
                 await self._open_board(tab, url)
                 started = time.monotonic()
@@ -1848,7 +1852,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         async with self._lock:
             await self._ensure_ctx()
             assert self._ctx is not None
-            tab = await self._ctx.new_page()
+            tab = await self._own_tab()
             try:
                 await self._open_board(tab, url)
                 await tab.wait_for_selector(rows, timeout=20000)

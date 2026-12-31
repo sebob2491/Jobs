@@ -380,8 +380,15 @@ def test_a_job_that_needs_nothing_can_still_be_seen(srv, job_apply_home, monkeyp
     assert _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body) == ("Nothing needs you.", True)
 
 
+def _less(state, gone=lambda r: False, code=""):
+    """Today's list without some of its openings, or with 4 more of one reason."""
+    kept = [r for r in state["autopilot"]["left_out"] if not gone(r)]
+    more = [{**r, "url": f"{r['url']}-{n}"} for r in kept if r["code"] == code for n in (1, 2)]
+    state["autopilot"]["left_out"] = kept + more
+
+
 @needs_browser
-def test_a_reason_opened_and_a_figure_half_typed_outlast_the_refresh(srv, job_apply_home, monkeypatch):
+def test_a_reason_opened_keeps_the_keyboard_as_its_openings_change(srv, job_apply_home, monkeypatch):
     state = _done_state()
 
     async def body(page):
@@ -391,17 +398,59 @@ def test_a_reason_opened_and_a_figure_half_typed_outlast_the_refresh(srv, job_ap
         on = await page.evaluate("document.activeElement.dataset.left")
         await page.wait_for_timeout(1700)
         still = await page.evaluate("document.activeElement.dataset.left")
+        _less(state, lambda r: r["url"] == on)
+        await page.wait_for_function("document.querySelector('[data-reason-head=min_pay]').innerText.includes('(1)')")
+        return (on, still, await page.evaluate("document.activeElement.dataset.reasonHead"),
+                await page.locator("details[open]").count())
+
+    on, still, then, shown = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body)
+    assert on and still == on and then == "min_pay" and shown == 1, (on, still, then, shown)
+
+
+@needs_browser
+@pytest.mark.parametrize("change", ["grows", "empties"])
+def test_a_figure_half_typed_is_never_saved_by_the_list_changing(srv, job_apply_home, monkeypatch, change):
+    """Its box moved or hidden, the browser called the 38 of a 38000 finished, and autopilot picked by $38 a year."""
+    state = _done_state()
+
+    async def body(page):
+        saved = []
+        page.on("request", lambda r: saved.append(r.post_data_json) if r.url.endswith("/api/settings") else None)
         await page.focus("#ap-min-pay")
         await page.keyboard.press("Control+a")
         await page.keyboard.type("38")
-        # (its openings change meanwhile, and another reason's list is opened)
-        state["autopilot"]["left_out"] = [r for r in state["autopilot"]["left_out"] if r["url"][-8:] != "min_pay1"]
-        await page.wait_for_function("document.querySelector('[data-reason-head=min_pay]').innerText.includes('(1)')")
+        _less(state, code="min_pay") if change == "grows" else _less(state, lambda r: True)
+        state["let_go"] = state["let_go"] if change == "grows" else []
+        await page.wait_for_timeout(1700)
+        early = list(saved)
         await page.keyboard.type("000")
-        return on, still, await page.input_value("#ap-min-pay"), await page.locator("details[open]").count()
+        typed = await page.input_value("#ap-min-pay")
+        await page.keyboard.press("Tab")
+        await page.wait_for_function("""(grows) => grows
+            ? document.querySelector('#ap-reasons summary').dataset.reasonHead === 'min_pay'
+            : document.querySelector('#ap-not').hidden""", arg=change == "grows")
+        return early, typed, saved
 
-    on, still, pay, shown = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body)
-    assert on and still == on and pay == "38000" and shown == 1, (on, still, pay, shown)
+    early, typed, saved = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body)
+    assert early == [] and typed == "38000" and saved == [{"min_pay": 38000}], (early, typed, saved)
+
+
+@needs_browser
+def test_a_figure_half_typed_is_not_saved_as_autopilot_is_turned_off_elsewhere(srv, job_apply_home, monkeypatch):
+    state = _done_state()
+
+    async def body(page):
+        saved = []
+        page.on("request", lambda r: saved.append(r.post_data_json) if r.url.endswith("/api/settings") else None)
+        await page.focus("#ap-min-pay")
+        await page.keyboard.press("Control+a")
+        await page.keyboard.type("38")
+        state["autopilot"]["on"] = False
+        await page.wait_for_selector("#ap-home", state="hidden")
+        await page.wait_for_timeout(300)
+        return saved
+
+    assert _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", body) == []
 
 
 @needs_browser

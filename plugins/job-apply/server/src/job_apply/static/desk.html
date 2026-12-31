@@ -3595,7 +3595,9 @@ document.addEventListener("toggle", (e) => {
   if (code) { if (e.target.open) leftOpen.add(code); else leftOpen.delete(code); }
 }, true);
 function renderApHome() {
-  const on = apHome();
+  const on = apHome(), typed = document.activeElement;
+  // (autopilot turned off elsewhere as a figure is typed: hidden with the box in it, half of it would be saved)
+  if (!on && typed && typed === $("ap-min-pay")) typed.value = typed.defaultValue;
   $("ap-home").hidden = !on;
   for (const el of $("ap-home").querySelectorAll("section")) el.classList.toggle("card", on);  // (cards only when shown)
   if (!on) return;
@@ -3623,6 +3625,10 @@ function renderApHome() {
       esc(HEARD_WORDS[h.category] || h.category)}<span class="small"> · ${esc(h.received_at ? daySaid(h.received_at) : dayWords(h.day))}</span></span>
       <button class="link" data-act="ap-row" data-app="${j.id}">See it</button></li>`};
   }));
+  for (const id of ["ap-sent", "ap-replies"]) nameButtons($(id));
+  // (a figure being typed: moving, hiding or drawing its box again would save it half typed, so all of this waits
+  // until the person has left the box)
+  if (document.activeElement === $("ap-min-pay") && document.activeElement) return;
   const left = ap.left_out || [], gone = state.let_go || [];
   const by = new Map();
   for (const r of left) { if (!by.has(r.code)) by.set(r.code, []); by.get(r.code).push(r); }
@@ -3633,23 +3639,25 @@ function renderApHome() {
     reasons.map(([code, these]) => `${word(code)} (${these.length})`).join(", ")}. A change here counts from the next search.` : "";
   $("ap-total").hidden = !left.length;
   // (a reason's list and its setting are drawn apart, and neither says whether the list is open: opening one, or its
-  // openings changing, takes neither the keyboard nor a figure half typed. The box typed in isn't drawn again)
+  // openings changing, doesn't take the keyboard)
   const entries = reasons.flatMap(([code, these]) => {
-    const control = leftControl(code, s), key = "set-" + code;
-    const typing = document.activeElement?.closest("#ap-reasons > li")?.dataset.key === key && document.activeElement.matches("input");
+    const control = leftControl(code, s);
     return [{key: code, html: `<li><details data-reason="${esc(code)}"><summary data-reason-head="${esc(code)}">${
       esc(word(code)[0].toUpperCase() + word(code).slice(1))} (${these.length})</summary>
-      <ul>${these.map((r) => `<li>${link(r.url, esc(r.title || "A job")).replace("<a ", `<a data-left="${esc(r.url)}" `)} at ${esc(r.company || "an employer")}</li>`).join("")}</ul></details></li>`},
-    ...(control ? [{key, html: typing ? document.activeElement.closest("li").dataset.html : `<li class="set">${control}</li>`}] : [])];
+      <ul>${these.map((r) => `<li>${link(r.url, esc(r.title || "A job")).replace("<a ", () => `<a data-left="${esc(r.url)}" `)} at ${esc(r.company || "an employer")}</li>`).join("")}</ul></details></li>`},
+    ...(control ? [{key: "set-" + code, html: `<li class="set">${control}</li>`}] : [])];
   });
   for (const j of gone) entries.push({key: "gone" + j.job_id, html: `<li data-job-name="${esc(jobName(j.title, j.company))}"><span class="what">${
     link(j.url, esc(j.title || "A job"))} at ${esc(j.company || "an employer")}<span class="small"> · let go after 7 days waiting</span></span>
     <button data-job="${j.job_id}" data-job-act="unskip">Put it back</button></li>`});
   for (const d of $("ap-reasons").querySelectorAll("details")) if (d.open) leftOpen.add(d.dataset.reason);
-  const readingAt = document.activeElement?.closest("#ap-reasons details") ? document.activeElement.getAttribute("data-left") : null;
+  const readingAt = document.activeElement?.getAttribute("data-left"), readingIn = document.activeElement?.closest("#ap-reasons details")?.dataset.reason;
   patch($("ap-reasons"), entries);
   for (const d of $("ap-reasons").querySelectorAll("details")) if (d.open !== leftOpen.has(d.dataset.reason)) d.open = !d.open;
-  if (readingAt && document.activeElement === document.body) $("ap-reasons").querySelector(`[data-left="${CSS.escape(readingAt)}"]`)?.focus({preventScroll: true});
+  if (readingAt && readingIn && document.activeElement === document.body) {  // (that opening gone: its reason)
+    ($("ap-reasons").querySelector(`[data-left="${CSS.escape(readingAt)}"]`)
+      || $("ap-reasons").querySelector(`[data-reason-head="${CSS.escape(readingIn)}"]`))?.focus({preventScroll: true});
+  }
   // (its Put it back pressed, and its row gone: the keyboard goes to the next one, or else to a heading)
   if (apBack && !gone.some((j) => String(j.job_id) === apBack.job)) {
     if (document.activeElement === document.body && Date.now() - apBack.at < 15000) {
@@ -3657,7 +3665,7 @@ function renderApHome() {
     }
     apBack = null;
   }
-  for (const id of ["ap-sent", "ap-replies", "ap-reasons"]) nameButtons($(id));
+  nameButtons($("ap-reasons"));
 }
 
 // A card's controls (C3): its one main button (primary), at most one next, and the rest in its More menu, each an act
@@ -4491,7 +4499,9 @@ function yourPart() {
   if (!list.length) {  // (jobs held until their Carry on on the queue are theirs to let go: said as ever)
     const n = nextStep();
     // (one being filled, one the desk tries again by itself, one just skipped with its Undo: "See them" has them)
-    return {...(n.act === "resume" ? n : {said: "Nothing needs you."}), see: allRuns().length > 0, all: true};
+    // (Carry on is offered once: not here where the line above already does)
+    const first = apTroubles()[0], above = !!first && /data-act="resume"/.test(first.html + (first.acts || ""));
+    return {...(n.act !== "resume" ? {said: "Nothing needs you."} : above ? {said: n.said} : n), see: allRuns().length > 0, all: true};
   }
   const start = walked(list).length && !walking();
   return {said: turnsSaid(list), see: true, ...(start ? {button: "Start", act: "start-all"} : {}),

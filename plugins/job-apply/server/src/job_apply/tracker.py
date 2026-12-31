@@ -85,7 +85,6 @@ CREATE TABLE IF NOT EXISTS events (
     status TEXT DEFAULT '',
     note TEXT DEFAULT ''
 );
-CREATE INDEX IF NOT EXISTS events_job ON events(job_id);
 -- a job's other addresses: a job board's (Indeed's) for a job kept at the employer's own site (Tracker.upsert)
 CREATE TABLE IF NOT EXISTS aliases (
     url TEXT PRIMARY KEY,
@@ -669,6 +668,7 @@ def _locked(method):
     return wrapper
 
 
+_EVENTS_INDEX = "CREATE INDEX IF NOT EXISTS events_job ON events(job_id)"  # (an older file's: _index_events)
 # seconds a write waits for another process's to finish before it gives up
 DB_TIMEOUT = 15
 
@@ -706,6 +706,7 @@ class Tracker:
         self.conn.execute("PRAGMA foreign_keys = ON")
         self._make_tables()
         self._migrate()
+        self._index_events()
         self._renormalize()
         self._merge_copies()
         self._gather_folders()
@@ -719,10 +720,20 @@ class Tracker:
             self.conn.executescript(_SCHEMA)  # (nothing is written for a table that's there)
             return
         try:
-            self.conn.executescript(f"BEGIN IMMEDIATE;{_SCHEMA};COMMIT;")
+            self.conn.executescript(f"BEGIN IMMEDIATE;{_SCHEMA};{_EVENTS_INDEX};COMMIT;")
         except BaseException:
             self.conn.rollback()
             raise
+
+    def _index_events(self) -> None:
+        """Each job's events found without reading them all. Only quicker, so a file that can't be written now (read
+        only, or another program writing) opens as before, at once."""
+        if self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'events_job'").fetchone():
+            return
+        self.conn.execute("PRAGMA busy_timeout = 0")
+        with contextlib.suppress(sqlite3.OperationalError):
+            self.conn.execute(_EVENTS_INDEX)
+        self.conn.execute(f"PRAGMA busy_timeout = {int(DB_TIMEOUT * 1000)}")
 
     def _migrate(self) -> None:
         """Bring a tracker.db from an older release up to this one's schema. CREATE TABLE IF NOT EXISTS makes a table

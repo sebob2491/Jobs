@@ -306,6 +306,7 @@ QUEUE_LOCK = "desk-queue.lock"
 QUEUE_STALE_DAYS = 7
 # seconds after the person's last press on any job's card before a job is let go: none goes while they read the cards
 LET_GO_QUIET = 900
+LEFT_CHARS = 200_000  # of a page's words, read whole where a change anywhere on it counts (_as_left)
 # A job autopilot took that has waited this long with no press of the person's is let go (Applier.let_go_one:
 # tracker.LET_GO says so in its history, which lists it with Put it back, after a restart too)
 LET_GO_SAYS = (f"Let go after {QUEUE_STALE_DAYS} days waiting for you. Put it back, then press Carry on to have it "
@@ -1833,6 +1834,7 @@ class Run:
     # stands (Applier._as_left)
     left_mark: tuple = ()
     left_tabs: list[Any] = field(default_factory=list)
+    left_at: float = 0.0  # (when, by time.monotonic())
     active_at: float = 0.0  # when its paused tab last changed: someone at work in it
     captcha: bool = False  # paused on a bot check or CAPTCHA (the person's to solve): marked so on the desk
     tab_mark: int = 0  # what its paused tab looked like then (address and box values)
@@ -2076,7 +2078,7 @@ class Run:
                                 "pass_presses", "refused_depth", "count_restarted", "auto_tries", "auto_trying",
                                 "turn_held", "pass_mono", "watch_for", "carried", "carried_from",
                                 "carried_stop", "carried_mark", "carried_prior",
-                                "review_retyped", "idle_since", "idle_seen", "left_mark", "left_tabs",
+                                "review_retyped", "idle_since", "idle_seen", "left_mark", "left_tabs", "left_at",
                                 "maybe_sent", "maybe_from",
                                 "maybe_email", "maybe_theirs",
                                 "maybe_at", "maybe_said", "maybe_yours", "maybe_step", "step_theirs", "filled_again",
@@ -3693,24 +3695,44 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         return gone
 
     async def _as_left(self, run: Run) -> bool:
-        """Is nothing changed in this job's tab since the desk's pass there ended (its address, boxes and words, and no
-        tab opened from it or on its site)? What the person did there, a Submit of their own too, isn't heard at every
-        stop, so a tab that has changed in any way, was closed, went with a restart or can't be read says no. A bot
-        check still standing says yes: nothing gets past it unseen (_pick_up_left). One never opened has no tab."""
+        """Is nothing changed in this job's tab since the desk's pass there ended (its address, boxes and all its words,
+        no tab opened from it or on its site, and nothing sent from it)? What the person did there, a Submit of their
+        own too, isn't heard at every stop, and a page may show nothing of it, so a tab that has changed in any way or
+        sent anything, was closed, went with a restart or can't be read says no. A bot check still standing may be
+        drawn anew, but what was sent or opened beside it counts the same. One never opened has no tab."""
         if run.page is None and not run.started and not run.left_at_restart:
             return True
         if not run.left_mark:
             return False
         why = await self._touched_since_stop(run, run.left_mark, run.left_tabs)
-        return not why or why == _BOT_CHECK_SHOWN and run.need == "bot_check"
+        if why == _BOT_CHECK_SHOWN and run.need == "bot_check":
+            why = self._tab_opened(run, run.left_tabs)
+        return not why and not self._may_be_sent_since(run, run.left_at)
+
+    def _may_be_sent_since(self, run: Run, at: float) -> bool:
+        """Did this job's tab, or any that isn't another job's (one the person opened, wherever it stands now), send
+        something since `at`, or was a tab opened from it closed since? Its site had an answer to it, or may have."""
+        browser = self.srv.browser
+        if run.page is None:
+            return False  # (never opened)
+        if browser.sent_beside(run.page, at) or getattr(run.page, "_ja_child_closed", 0.0) >= at:
+            return True
+        return bool(sent_since(run.page, at)) or any(
+            sent_since(tab, at) for tab in run.page.context.pages if not self._anothers_tab(run, tab))
+
+    def _anothers_tab(self, run: Run, tab: Any) -> bool:
+        """Is a tab another job's, the desk's own for it or one opened from there (jobs filled at once)?"""
+        browser = self.srv.browser
+        others = [t for r in self.runs.values() if r is not run for t in [r.page, *r.opened_tabs] if t is not None]
+        return any(t in others or browser.tab_jobs.get(t, run.job_id) != run.job_id for t in browser.lineage(tab))
 
     async def _mark_as_left(self, run: Run) -> None:
         """Its tab as the pass just ended leaves it (_as_left): autopilot's job that now waits for the person."""
-        run.left_mark, run.left_tabs = (), []
+        run.left_mark, run.left_tabs, run.left_at = (), [], time.monotonic()
         if run.by != "autopilot" or run.status not in ("needs_you", "ready") or run.page is None:
             return
         with contextlib.suppress(Exception):  # (one that can't be read is never let go)
-            run.left_mark = _stop_mark(*await self.srv.browser.peek(run.page))
+            run.left_mark = _stop_mark(*await self.srv.browser.peek(run.page, LEFT_CHARS))
             run.left_tabs = [t for t in run.page.context.pages if not t.is_closed()]
 
     def _may_let_go(self, run: Run) -> bool:
@@ -4089,12 +4111,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         another page drawn: the person may have gone on there, even sent it); or a tab opened since from its tab or on
         its site (they may be applying there); "" when all is as the stop left it. A false change only costs the try.
         `mark` and `tabs`: held against these instead of the stop's own (_as_left)."""
+        at_stop = mark is None
         mark, tabs = run.retry_mark if mark is None else mark, run.retry_tabs if tabs is None else tabs
         page = run.page
         if page is None or self.srv.browser.lost(page):
             return "its tab was closed"
         try:
-            data, text = await self.srv.browser.peek(page)
+            data, text = await (self.srv.browser.peek(page) if at_stop else self.srv.browser.peek(page, LEFT_CHARS))
         except Exception:
             return "its tab couldn't be read"
         job = self.srv.tracker().get(run.job_id, with_description=False) or {}
@@ -4104,13 +4127,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return _BOT_CHECK_SHOWN
         if changed := _mark_changed(mark, _stop_mark(data, text)):
             return changed
-        browser = self.srv.browser
-        others = [t for r in self.runs.values() if r is not run for t in [r.page, *r.opened_tabs] if t is not None]
-        for tab in [t for t in page.context.pages if t not in tabs and not t.is_closed()]:
-            line = browser.lineage(tab)
-            if any(t in others or browser.tab_jobs.get(t, run.job_id) != run.job_id for t in line):
-                continue  # (another job's, the desk's own: jobs filled at once)
-            if page in line or self._own_place(run, tab.url):
+        return self._tab_opened(run, tabs)
+
+    def _tab_opened(self, run: Run, tabs: list[Any]) -> str:
+        """Why it's the person's where a tab was opened from its tab or on its site beside `tabs`; "" with none."""
+        for tab in [t for t in run.page.context.pages if t not in tabs and not t.is_closed()]:
+            if self._anothers_tab(run, tab):
+                continue
+            if run.page in self.srv.browser.lineage(tab) or self._own_place(run, tab.url):
                 return "a tab was opened on its site after the site's error"
         return ""
 
@@ -5149,6 +5173,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         began, at_once = time.time(), self.at_once()  # (for the pass's line in the desk's history)
         run.pass_steps = set()
         run.no_answer = False
+        run.left_mark, run.left_tabs = (), []  # (a new pass: how it leaves its tab is seen as it ends)
         run.last_action = None  # (a new pass: a stop's record never names what an earlier one did)
         ended_as: tuple[str, str, str, str] | None = None  # (how its pages ended, before its stop's page was saved)
         try:
