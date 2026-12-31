@@ -179,9 +179,9 @@ class Hands:
         return time.monotonic() - max([*list(self.acts)[-1:], *(p.at for p in self._presses(button, words))],
                                       default=-1e9) < seconds
 
-    def pressed(self, button: str, words: str) -> bool:
-        """Did they press that button?"""
-        return bool(self._presses(button, words))
+    def pressed(self, button: str, words: str, since: float = 0) -> bool:
+        """Did they press that button (since then)?"""
+        return any(p.at >= since for p in self._presses(button, words))
 
     def _presses(self, button: str, words: str) -> list[Pressed]:
         """Their presses of that button (by its id, or by its words where the site drew it again)."""
