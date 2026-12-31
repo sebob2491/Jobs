@@ -457,7 +457,10 @@ this file says otherwise, it wins.
   Pause and whether they turned the job down are asked at the press itself, as they are then
   (`Applier._at_the_press`). Left alone, it doesn't pile up: with two days' worth of its jobs waiting for the person
   it picks no more (`autopilot.PILE_DAYS`), and a restart fills at most 5 begun ones again by itself
-  (`pipeline.FILL_AGAIN_MOST`; the others keep a card).
+  (`pipeline.FILL_AGAIN_MOST`; the others keep a card). One of its jobs that has waited 7 days for the person with no
+  press of theirs is let go, as a Skip lets one go (`Applier.let_go_one`): never the person's own job, nor one that may
+  have gone in, nor while a round is on or they are at work in its tab. Home lists it with "Put it back", which fills
+  nothing until their Carry on, and autopilot never takes it again.
   Turning it off takes what it queued and hasn't begun out of the
   queue. It keeps every other rule here as any pass does, never tries another way past a bot check or a refusal (it
   slows down, rests that employer for a day, and says so), and stops sending after 3 sends in a day with no
@@ -583,6 +586,10 @@ this file says otherwise, it wins.
   - a site password is shown on the desk page only when the person presses Show or Copy there, on a desk opened on
     its own (never inside Claude); the inbox app password and the API key are never shown, and the password routes
     never show the alert channel (Phone alerts has its own Show).
+- **See what was sent:** the picture of an application's page as it went (`before-submit.jpg`, which may show an ID number)
+  is given only for a job recorded as sent, from its own folder, when the person presses for it, on a desk opened on its
+  own (never inside Claude); it is never in the state, a log, a report or a tool's answer. "Apply to the best 10" only
+  ticks openings (`/api/pick`, which reads and saves nothing): Apply stays the person's press.
 - **Updating:** the desk's Update button fetches only this repository's own Release (the repository named in the
   installed `plugin.json`; nothing the page or the network's answer says changes where from), over https, and runs the
   installer only after its SHA-256 matches the Release's checksum file. It runs with the person's own rights, never

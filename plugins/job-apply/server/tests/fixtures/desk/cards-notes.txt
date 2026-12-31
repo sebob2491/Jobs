@@ -57,7 +57,10 @@ Recommended
 3
 All
 3
-Select recommended
+Apply to the best 10
+10
+25
+All
 Add job links
 Add
 Best fit

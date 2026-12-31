@@ -96,7 +96,10 @@ Recommended
 7
 All
 7
-Select recommended
+Apply to the best 10
+10
+25
+All
 Add job links
 Add
 Best fit

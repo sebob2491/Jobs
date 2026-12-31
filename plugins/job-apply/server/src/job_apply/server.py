@@ -2201,6 +2201,9 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
     folder = Path(job["folder"])
     # a keepsake of the page as sent, when Chrome can take one (CI, Oct 12: "Unable to capture screenshot"
     # stopped a Submit the person had pressed)
+    # (one an earlier press left goes first: it is never shown as what this one sent)
+    with contextlib.suppress(OSError):
+        (folder / "before-submit.jpg").unlink(missing_ok=True)
     with contextlib.suppress(Exception):
         await browser.screenshot(full_page=True, save_to=folder / "before-submit.jpg")
     # A record of the press, written before it: with no confirmation (or a page that closes itself
@@ -2234,7 +2237,9 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
     except OSError:
         earlier = None
     # (`page`: where the button pressed was; `url`, once it's pressed, is where that led)
-    pressed_on = {"page": page["url"]}
+    # (`sent_by`: "desk" where the desk pressed it by itself, "you" on the person's Submit or go-ahead: the page says
+    # it over the picture)
+    pressed_on = {"page": page["url"], "sent_by": "desk" if own is not None else "you"}
     _write_record(record, {"confirmed": False, "state": "pressing", **pressed_on, "at": datetime.now().isoformat()})
     certified = ""
     try:

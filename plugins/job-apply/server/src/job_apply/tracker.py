@@ -299,6 +299,9 @@ EMAIL_CATEGORIES = {
 _PIPELINE = ["saved", "in_progress", "ready_to_submit", "applied", "interviewing", "offer"]
 # an employer's answer to an application (outcomes): not a "we received it", nor an email of another kind
 ANSWER_CATEGORIES = ("assessment", "interview", "offer", "rejection")
+# what the tracker's history says of a job autopilot took that the desk let go after 7 days (Applier.let_go_one), by
+# which it's listed with Put it back and counted in the day's summary
+LET_GO = "let go after 7 days waiting for you"
 # the statuses of a job that was sent in
 SENT_STATUSES = ("applied", "interviewing", "offer", "rejected", "withdrawn")
 _DONE = {"applied", "interviewing", "offer", "rejected", "withdrawn"}
@@ -1468,6 +1471,17 @@ class Tracker:
             "SELECT id, url, title, company, status, applied_at FROM jobs "
             "WHERE status IN ('applied', 'ready_to_submit') "
             "AND id NOT IN (SELECT job_id FROM emails WHERE category != 'other') ORDER BY id")]
+
+    @_locked
+    def let_go(self, note: str, since: datetime | None = None) -> builtins.list[dict[str, Any]]:
+        """The jobs skipped whose last change of status is `note` (the desk let them go), since `since` where given,
+        newest first: {"job_id", "title", "company", "url", "at"}."""
+        rows = self.conn.execute(
+            "SELECT jobs.id, jobs.title, jobs.company, jobs.url, e.at FROM jobs JOIN events e ON e.id = "
+            "(SELECT MAX(id) FROM events WHERE job_id = jobs.id AND status != '') "
+            "WHERE jobs.status = 'skipped' AND e.note = ? ORDER BY e.id DESC", (note,))
+        return [{"job_id": r["id"], "title": r["title"], "company": r["company"], "url": r["url"], "at": r["at"]}
+                for r in rows if since is None or ((at := _moment(r["at"])) is not None and at >= since)]
 
     @_locked
     def last_event(self) -> int:

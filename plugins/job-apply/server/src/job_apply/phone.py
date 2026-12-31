@@ -33,7 +33,8 @@ from typing import Any, Callable
 
 import httpx
 
-from . import config
+from . import config, history
+from .tracker import LET_GO, UNCONFIRMED_MOST
 
 DEFAULT_SERVER = "https://ntfy.sh"
 TITLE = "Job Desk"
@@ -132,6 +133,9 @@ class PhoneAlerts:
         self.applier = applier
         self.tracker = tracker
         self.saved = saved  # (called when summary_day changes: the desk keeps it in desk.json)
+        # (the desk's autopilot, for the day's words with it on; and whether a card's question is answered already)
+        self.autopilot: Any = None
+        self.answered: Callable[[Any, dict[str, Any]], bool] = lambda run, question: False
         self.transport: httpx.AsyncBaseTransport | None = None
         self.announced: set[str] | None = None  # the stops already seen (None until the first look)
         self.pending: dict[str, tuple[float, dict[str, Any]]] = {}  # new stops waiting to go: when first seen, what
@@ -210,7 +214,8 @@ class PhoneAlerts:
     def summary(self, now: float, night: bool = False) -> str:
         """The day so far: "Today: N submitted, M ready for you, K need you, R replies" (sent in and replies from the
         tracker, since this computer's midnight; ready and needing the person from the desk's jobs now). `night`: a
-        summary set before SUMMARY_NIGHT_HOUR, the day that just ended's ("Yesterday:", since the midnight before)."""
+        summary set before SUMMARY_NIGHT_HOUR, the day that just ended's ("Yesterday:", since the midnight before).
+        With autopilot on, its own words (_autopilot_day): counts and minutes only, too."""
         midnight = datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
         if night:
             midnight -= timedelta(days=1)
@@ -219,12 +224,46 @@ class PhoneAlerts:
             day = self.tracker().since(midnight)
         except Exception:
             day = {"submitted": 0, "replies": 0}
+        label = "Yesterday" if night else "Today"
+        if self.autopilot is not None and self.autopilot.on:
+            return self._autopilot_day(label, day, midnight, now)
         due = self.due()
         ready = sum(1 for i in due.values() if i["ready"])
         needs = len(due) - ready
         replies = day["replies"]
-        return (f"{'Yesterday' if night else 'Today'}: {day['submitted']} submitted, {ready} ready for you, "
+        return (f"{label}: {day['submitted']} submitted, {ready} ready for you, "
                 f"{needs} need you, {replies} {'reply' if replies == 1 else 'replies'}")
+
+    def _autopilot_day(self, label: str, day: dict[str, int], midnight: datetime, now: float) -> str:
+        """"Today: 4 sent, 3 waiting for you (about 6 minutes), 1 reply.", with how many were let go and that sending
+        stopped, only where so. Waiting and minutes are Home's own count of the person's turns (desk.html's turns)."""
+        waiting = [r for r in list(self.applier.runs.values()) if r.status in ("ready", "failed")
+                   or r.status == "needs_you" and not (r.retry_at or r.retry_on_start)
+                   and not (r.need == "email_code" and self._reading(r))]
+        attention = history.attention(history.read(), now) if waiting else {}
+        seconds = 0.0
+        for r in waiting:
+            entry = {"outcome": r.status, "need": r.need, "code": r.code}
+            group = history.waited_on(entry)
+            if r.status == "needs_you" and group == "look" and r.questions:
+                group = "questions"
+            seconds += history.turn_seconds(group, attention, sum(not self.answered(r, q) for q in r.questions)
+                                            if group == "questions" else 0)
+        minutes = max(1, int(seconds / 60 + 0.5))
+        about = f" (about {minutes} minute{'' if minutes == 1 else 's'})" if seconds else ""
+        replies = day["replies"]
+        said = (f"{label}: {day['submitted']} sent, {len(waiting)} waiting for you{about}, {replies} "
+                f"{'reply' if replies == 1 else 'replies'}.")
+        try:
+            tracker = self.tracker()
+            gone, unsure = len(tracker.let_go(LET_GO, midnight)), tracker.unsure(now)
+        except Exception:
+            return said
+        if gone:
+            said += f" {gone} let go after 7 days."
+        if unsure >= UNCONFIRMED_MOST:
+            said += f" Autopilot stopped sending: {UNCONFIRMED_MOST} sends had no confirmation."
+        return said
 
     # ------------------------------------------------------------- sending
     async def post(self, text: str, settings: config.Settings, title: str = TITLE) -> str | None:

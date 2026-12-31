@@ -368,7 +368,7 @@ def test_the_header_box_is_unticked_half_ticked_and_ticked_and_selects_and_clear
                 seen["one off"] = await page.evaluate(_PICK_ALL)
                 await page.click("#pick-all")  # (half-ticked: Clear)
                 seen["cleared again"] = await state(page)
-                await page.click("[data-act=select-recommended]")
+                await page.evaluate("selectRecommended()")
                 seen["select recommended"] = await page.evaluate(_PICK_ALL)
                 await browser.close()
                 return seen
@@ -899,7 +899,7 @@ def test_select_recommended_ticks_only_the_nearest_store_of_one_job_and_says_so(
 
     async def steps(page):
         seen = {"notes": await page.evaluate(_STORE_NOTES)}
-        await page.click("[data-act=select-recommended]")
+        await page.evaluate("selectRecommended()")
         await page.wait_for_selector("#rows li.row.sel")
         seen["ticked"] = await _ticked(page)
         await page.check("[data-pick='https://careers.example.com/1']")  # (by hand: Tucson too)
@@ -924,7 +924,7 @@ def test_when_the_nearest_store_is_held_or_blocked_the_next_one_is_ticked(srv, j
     desk.listings = stores
 
     async def steps(page):
-        await page.click("[data-act=select-recommended]")
+        await page.evaluate("selectRecommended()")
         await page.wait_for_selector("#rows li.row.sel")
         return await _ticked(page)
 
@@ -938,7 +938,7 @@ def test_with_one_store_already_sent_select_recommended_ticks_none_of_that_job(s
                           "company": "Example Grocer"}, status="applied")
 
     async def steps(page):
-        await page.click("[data-act=select-recommended]")
+        await page.evaluate("selectRecommended()")
         await page.wait_for_selector("#rows li.row.sel")
         return await _ticked(page)
 
@@ -954,7 +954,7 @@ def test_with_one_store_sent_today_through_update_select_recommended_ticks_none_
     t.update(job["id"], status="applied")  # (sent now: today)
 
     async def steps(page):
-        await page.click("[data-act=select-recommended]")
+        await page.evaluate("selectRecommended()")
         await page.wait_for_selector("#rows li.row.sel")
         return await _ticked(page)
 
@@ -969,7 +969,7 @@ def test_a_store_ticked_by_hand_is_that_jobs_one_and_so_is_one_under_way(srv, jo
 
     async def steps(page):
         await page.check("[data-pick='https://careers.example.com/1']")
-        await page.click("[data-act=select-recommended]")
+        await page.evaluate("selectRecommended()")
         await page.wait_for_function("() => document.querySelectorAll('#rows li.row.sel').length >= 2")
         return await _ticked(page)
 
@@ -983,7 +983,7 @@ def test_a_store_ticked_by_hand_is_that_jobs_one_and_so_is_one_under_way(srv, jo
                                        need="stuck", reason="Waiting.")
 
     async def later(page):
-        await page.click("[data-act=select-recommended]")
+        await page.evaluate("selectRecommended()")
         await page.wait_for_selector("#rows li.row.sel")
         return await _ticked(page)
 
@@ -998,7 +998,7 @@ def test_with_no_home_town_the_nearest_is_the_best_fit_and_the_line_names_no_pla
     async def steps(page):
         await page.click("#setup [data-act='setup-close']")  # (no city: Set up your profile opens by itself)
         seen = {"notes": await page.evaluate(_STORE_NOTES)}
-        await page.click("[data-act=select-recommended]")
+        await page.evaluate("selectRecommended()")
         await page.wait_for_selector("#rows li.row.sel")
         return {**seen, "ticked": await _ticked(page)}
 
@@ -1046,7 +1046,7 @@ def test_with_the_job_sent_on_an_earlier_day_the_nearest_store_not_done_is_ticke
 
     async def steps(page):
         notes = await page.evaluate(_STORE_NOTES)
-        await page.click("[data-act=select-recommended]")
+        await page.evaluate("selectRecommended()")
         await page.wait_for_selector("#rows li.row.sel")
         return notes, await _ticked(page)
 
@@ -1094,7 +1094,7 @@ def test_a_job_sent_today_that_is_no_longer_listed_keeps_select_recommended_off_
     _sent_store(srv)  # (Tucson, sent now; its opening is not in the list)
 
     async def steps(page):
-        await page.click("[data-act=select-recommended]")
+        await page.evaluate("selectRecommended()")
         await page.wait_for_selector("#rows li.row.sel")
         return await _ticked(page)
 
@@ -1108,7 +1108,7 @@ def test_one_place_alone_whose_job_was_sent_today_elsewhere_is_not_ticked_and_sa
 
     async def steps(page):
         notes = await page.evaluate(_STORE_NOTES)
-        await page.click("[data-act=select-recommended]")
+        await page.evaluate("selectRecommended()")
         await page.wait_for_selector("#rows li.row.sel")
         return notes, await _ticked(page)
 
@@ -1124,7 +1124,7 @@ def test_one_place_alone_whose_job_was_sent_on_an_earlier_day_is_ticked_with_no_
 
     async def steps(page):
         notes = await page.evaluate(_STORE_NOTES)
-        await page.click("[data-act=select-recommended]")
+        await page.evaluate("selectRecommended()")
         await page.wait_for_selector("#rows li.row.sel")
         return notes, await _ticked(page)
 
@@ -1144,7 +1144,7 @@ def test_a_run_submitted_on_an_earlier_day_does_not_keep_the_job_from_being_offe
     _submitted_run(srv, desk)
 
     async def steps(page):
-        await page.click("[data-act=select-recommended]")
+        await page.evaluate("selectRecommended()")
         await page.wait_for_selector("#rows li.row.sel")
         return await _ticked(page)
 
@@ -1192,7 +1192,7 @@ def test_the_card_that_says_it_is_the_one_offered_is_the_nearest_not_yet_applied
 
     async def steps(page):
         seen = {"notes": await page.evaluate(_STORE_NOTES)}
-        await page.click("[data-act=select-recommended]")
+        await page.evaluate("selectRecommended()")
         await page.wait_for_selector("#rows li.row.sel")
         return {**seen, "ticked": await _ticked(page)}
 

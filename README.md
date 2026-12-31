@@ -200,7 +200,7 @@ opens a page on your computer (served by the plugin on `127.0.0.1`):
 
 > **Your first application**
 > 1. Press **Find jobs**.
-> 2. Tick the openings you want (or press **Select recommended**).
+> 2. Tick the openings you want (or press **Apply to the best 10**, which ticks them).
 > 3. Press **Apply** in the bar that appears: the desk fills each one in the desk's browser window.
 > 4. Answer what it asks under **Needs you**.
 > 5. Check each review page and press **Submit**: nothing is sent before you do (unless you turn on **Submit for me**).
@@ -228,8 +228,10 @@ opens a page on your computer (served by the plugin on `127.0.0.1`):
    hours** (Settings, Job search; off by default; it waits while
    the queue is paused). Each switch that's on is said in a line under the head. A search running is
    shown in the header, with **Stop search** beside it.
-2. Tick the ones you want, or press **Select recommended**, then **Apply** in the bar
-   that appears. **Select recommended** leaves out openings whose posting asks for a
+2. Tick the ones you want, or press **Apply to the best 10** (or 25, or All), which ticks
+   them, then **Apply** in the bar that appears. That button leaves out links you added and
+   jobs you have already, and ones that may be the same as one of those. The box at the top
+   of the list ticks every recommended opening. Both leave out openings whose posting asks for a
    degree you don't have (unless it says "or equivalent experience"), and ones the
    desk couldn't open to check, or whose posting puts the job in another state.
    They're under **All**, with the reason, so you can still tick them yourself.

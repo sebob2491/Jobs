@@ -238,6 +238,7 @@ class Rules:
     resting: Collection[str] = ()  # company_keys whose site turned the desk away lately
     walled: Collection[str] = ()  # desk.bot_check_employers(): names in lower case
     walled_taken: int = 0  # how many of those were taken today already
+    walled_most: int = WALLED_A_DAY  # and the most of them a day (the person's own batch has no limit of the day's)
     checked_hosts: Collection[str] = ()  # addresses of openings desk.on_checked_host says yes to
     usual: Collection[str] = ()  # desk.usual_systems()
     maybe_same: Collection[str] = ()  # addresses of openings that may be the same job as one the desk has
@@ -313,7 +314,7 @@ def for_autopilot(rows: Sequence[Row], settings: Mapping[str, Any], degree: str 
                 continue
             if week.get(key, 0) >= rules.per_employer:
                 code = "employer_week"
-            elif hard and walled >= WALLED_A_DAY:
+            elif hard and walled >= rules.walled_most:
                 code = "walled"
         if code:
             skipped.append(Skipped(str(row.get("url") or ""), str(row.get("title") or ""), company, code))

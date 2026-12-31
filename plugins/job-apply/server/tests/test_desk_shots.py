@@ -168,7 +168,7 @@ def test_a_picture_of_the_openings_with_jobs_ticked(srv, job_apply_home, monkeyp
             async with person_browser() as browser:
                 page = await browser.new_page(viewport={"width": window[0], "height": window[1]}, color_scheme=look)
                 await open_desk(page, desk, "openings")
-                await page.click("[data-act=select-recommended]")
+                await page.evaluate("selectRecommended()")
                 await page.wait_for_selector(".applybar", state="visible")
                 await page.wait_for_timeout(150)
                 await page.screenshot(path=str(path))
@@ -271,7 +271,7 @@ def test_a_picture_of_a_desk_without_claude(srv, job_apply_home, monkeypatch, lo
                 page = await browser.new_page(viewport={"width": 1440, "height": 900}, color_scheme=look)
                 await open_desk(page, desk, page_name)
                 if page_name == "openings":
-                    await page.click("[data-act=select-recommended]")
+                    await page.evaluate("selectRecommended()")
                     await page.wait_for_selector(".applybar", state="visible")
                 await page.wait_for_timeout(150)
                 await page.screenshot(path=str(path))

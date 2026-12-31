@@ -289,7 +289,7 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   openings where the desk doesn't go all the way yet show, whatever their fit, every one is
   tried, and nothing is submitted while it's on (the header says so; the desk still makes
   accounts and fills each step, which the sites keep). Turned off, the desk applies for real.
-  In it, **Select recommended** ticks one opening per employer (the best fit): the others
+  In it, the box at the top of the list ticks one opening per employer (the best fit): the others
   there most likely stop at the same place.
 - **The bar over the openings** (once any job has been tried) shows them by where they
   stand, each with its count: Not started, Working, Bot checks (with **Solve them**, the
@@ -388,7 +388,7 @@ Use the desk's own words when you talk about it, and keep to them when you chang
 2. Call `open_job_desk()`. It opens the page in the user's browser and returns its
    address. The address carries a private key, so don't post it anywhere.
 3. In two or three sentences, tell the user what to press: **Find jobs**, tick the
-   openings they want (or **Select recommended**), then **Apply** in the bar that appears. Say
+   openings they want (or **Apply to the best 10**, which ticks them), then **Apply** in the bar that appears. Say
    that it stops at each review page unless they turn on **Submit for me**. Then see
    **Emailed codes through Gmail** below: with the Gmail connector here, start its watch
    (or ask its one question) before you finish your reply.
