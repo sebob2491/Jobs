@@ -554,6 +554,10 @@ this file says otherwise, it wins.
   questions are the person's to answer, in the browser or on the desk's card (for that form alone,
   never remembered, logged or saved with a page), and the desk never makes up an answer. With it
   off, it never creates one.
+  - The desk makes a password for a queued job only after the person has said yes on the desk's own page, and Claude can
+    never say it for them (`makes_passwords` in desk.json: setup's consent, the Settings switch or the page's one
+    notice, never a Claude tool). A No, no answer yet or a settings file that can't be read makes none; the desk reads it again
+    before each password, and one already saved is never replaced this way.
   - From the profile, it also ticks a "new candidate, not a current employee" box (Banner's) where
     the profile says where the person works and it isn't there.
   - A consent to be considered for other open positions too (Northrop's "Contact Consent") is given
