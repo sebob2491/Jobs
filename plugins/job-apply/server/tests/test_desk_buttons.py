@@ -274,7 +274,7 @@ def test_clear_unticks_every_opening_and_calls_nothing(srv):
 
     async def go():
         async with _desk_page(desk, at="openings") as (page, calls):
-            await page.click("[data-act=select-recommended]")
+            await page.evaluate("selectRecommended()")
             await page.wait_for_selector("#apply:text-is('Apply to 3 jobs')")
             ticked = await page.locator("[data-pick]:checked").count()
             await page.click("[data-act=select-none]")

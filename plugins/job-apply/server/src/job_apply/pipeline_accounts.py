@@ -1113,6 +1113,10 @@ class AccountsMixin:
         saved = pipeline._secret(secret) if secret is not None else None
         if secret is None or saved is None:
             return None
+
+        def left(why: str) -> None:  # (its card only says to sign in: why it wasn't filled in is for a report)
+            self._log(run, f"left the sign-in on {pipeline._site(run, data)} to you: {why}")
+
         key = hashlib.sha256(saved.encode()).hexdigest()
         if key != run.sign_in_key:  # a password saved since: not the one the site refused
             run.sign_in_key, run.sign_in_tries = key, 0
@@ -1128,6 +1132,8 @@ class AccountsMixin:
                             or next((a for a in actions if re.match(r"^(sign|log) ?in$", a["text"].strip(), re.I)
                                      and not a.get("cookie")), None))
             if email_button is None or tried.get("email_step", 0) >= 2:
+                if any(f.get("kind") == "password" for f in data.get("fields") or []):
+                    left("its password box isn't on that password's own site")
                 return None
             run.did("pressed", email_button)
             await srv.click(email_button["id"])
@@ -1175,10 +1181,12 @@ class AccountsMixin:
         # reviews). A sign-in's one box among several left is the person's to tell (_sign_in_boxes)
         held = pipeline._sign_in_boxes(boxes, passwords, len(passwords) == 2 or signing_up)
         if held is None:
+            left("I couldn't tell which box is for the email")
             return None
         boxes = held
         address = config.Profile.load().get("personal.email")
         if not address or not 1 <= len(passwords) <= 2:
+            left(f"it shows {len(passwords)} password boxes" if address else "your profile has no email")
             return None
         new_account = len(passwords) == 2 or signing_up
         if new_account and run.account_in and not tried.get("to_sign_in"):
@@ -1221,6 +1229,7 @@ class AccountsMixin:
                                                       for f in passwords)
                       and bool(pipeline._MAKES_ACCOUNT.search(said)) and not pipeline._RESET_PAGE.search(said))
             if not (alone or for_it) or not pipeline._shows_address(await srv.page_text(4000), address):
+                left("it has no box for the email, and doesn't show whose it is")
                 return None
         if new_account:
             # The email in every box that asks for it ("Retype Email Address"; the user name
@@ -1236,8 +1245,10 @@ class AccountsMixin:
             await srv.fill_form([{"id": boxes[0]["id"], "value": address}])
         for box in passwords:
             run.did("typed", box)
-            if not (await srv.fill_secret(box["id"], secret)).get("ok"):
-                return None  # it didn't go in: say nothing about a saved password
+            typed = await srv.fill_secret(box["id"], secret)
+            if not typed.get("ok"):  # it didn't go in: say nothing about a saved password (on its card)
+                left(f"the password didn't go in ({typed.get('error') or 'no reason given'})")
+                return None
         as_user = any(pipeline._user_name_box(f) for f in (boxes if new_account else boxes[:1]))
         if new_account:  # its terms and button: the person's, unless they let the desk (_make_account)
             self._log(run, "filled the Create Account form with your details and saved password"

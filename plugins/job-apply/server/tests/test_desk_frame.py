@@ -755,7 +755,7 @@ def test_see_to_these_first_leads_to_the_page_of_the_card_it_names(srv, job_appl
             async with person_browser() as browser:
                 page = await browser.new_page(viewport={"width": 1200, "height": 700})
                 await open_desk(page, desk, "openings")
-                await page.click("[data-act=select-recommended]")
+                await page.evaluate("selectRecommended()")
                 await page.click("#apply")
                 await page.wait_for_selector("#preflight[open]")
                 await page.keyboard.press("Enter")  # (See to these first)

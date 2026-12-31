@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import re
 import time
+import weakref
 from typing import TYPE_CHECKING, Any, Callable, Collection, Iterable
 from urllib.parse import unquote, urlsplit
 
@@ -25,6 +26,7 @@ class TabsMixin:
     if TYPE_CHECKING:  # (the session's own)
         _ctx: BrowserContext | None
         _openers: dict[Page, Page]
+        closed_sent: list[tuple[float, weakref.WeakSet[Page], bool]]
         _frame_ids: dict[Frame, str]
         tab_jobs: dict[Page, int]
         may_send: dict[Page, tuple[str, str]]
@@ -71,6 +73,13 @@ class TabsMixin:
             tab.on("response", lambda response: _note_status(tab, response))
 
     def _closed(self, tab: Page) -> None:
+        # (what was done in a tab is seen nowhere else once it's gone, Applier._as_left)
+        line = self.lineage(tab)
+        for t in line[1:]:
+            t._ja_child_closed = time.monotonic()  # type: ignore[attr-defined]
+        if went := [when for when, _, answer in _sent(tab) if answer != "refused"]:
+            self.closed_sent.append((max(went), weakref.WeakSet(line),
+                                     any(getattr(t, "_ja_desk_tab", False) for t in line)))
         opener = self._openers.pop(tab, None)
         self.tab_jobs.pop(tab, None)
         self.may_send.pop(tab, None)
@@ -118,12 +127,27 @@ class TabsMixin:
         self._acts[self._page] = self._acts.get(self._page, 0) + 1  # (the tools at work in it: Browser.acts)
         return self._page
 
+    def sent_beside(self, tab: Page, at: float) -> bool:
+        """Did a tab closed by now send something since `at` that may be about what `tab` shows: one of its line (what
+        opened it, or was opened from there: a posting whose Apply opens the form in a new tab, pressed again), or one
+        the person opened themselves?"""
+        line = self.lineage(tab)
+        return any(when >= at and (not desks or any(t in theirs for t in line))
+                   for when, theirs, desks in self.closed_sent)
+
+    async def _own_tab(self) -> Page:
+        """A tab of the desk's own, told from one the person opens."""
+        assert self._ctx is not None
+        tab = await self._ctx.new_page()
+        tab._ja_desk_tab = True  # type: ignore[attr-defined]
+        return tab
+
     async def new_tab(self) -> Page:
         """Open a tab and make it the one the tools act on (the Job Desk gives each job its own)."""
         async with self._lock:
             await self._ensure_ctx()
             assert self._ctx is not None
-            self._page = await self._ctx.new_page()
+            self._page = await self._own_tab()
             if self._view.desk:  # (a job's own tab, over the one the person may be at for another)
                 self._refront()
             return self._page

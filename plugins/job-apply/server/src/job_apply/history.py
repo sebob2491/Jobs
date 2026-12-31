@@ -196,7 +196,7 @@ def _plain(entry: dict[str, Any]) -> dict[str, Any]:
     return {k: entry[k] for k in FIELDS if k in entry and (isinstance(entry[k], str) or _finite(entry[k]))}
 
 
-def _waited_on(entry: dict[str, Any]) -> str:
+def waited_on(entry: dict[str, Any]) -> str:
     """What the person was left to do when a line's pass ended, as Home's list of turns groups it (desk.html's turns);
     "" for nothing, and for what the site asks of them, which takes as long as the site says (never given minutes)."""
     outcome, need = entry.get("outcome"), str(entry.get("need") or "")
@@ -229,8 +229,32 @@ def attention(entries: list[dict[str, Any]], now: float, days: int = 60) -> dict
         group, seconds = waited.get(job, ""), _number(e.get("active_seconds"))
         if group and seconds and t >= since:
             spent.setdefault(group, []).append(seconds)
-        waited[job] = _waited_on(e)
+        waited[job] = waited_on(e)
     return {group: statistics.median(used) for group, used in spent.items() if len(used) >= ATTENTION_FEWEST}
+
+
+# the seconds one job of each kind of stop is reckoned at before the person's own history has enough to say (desk.html's
+# TURN_SECONDS: change them together)
+TURN_SECONDS = {"bot_check": 30, "sign_in": 45, "look": 45, "review": 60}
+
+
+def turn_seconds(group: str, attention: dict[str, float], unanswered: int = 0) -> float:
+    """The person's part of one job waiting on `group` (waited_on's), in seconds, as Home reckons it (desk.html's
+    turnSeconds): their own middle where there is one, else the usual; 0 for what the site asks, never timed."""
+    if not group:
+        return 0
+    if group in attention:
+        return attention[group]
+    return 20 + 15 * max(1, unanswered) if group == "questions" else TURN_SECONDS[group]
+
+
+def pass_minutes(entries: list[dict[str, Any]], now: float, days: int = 60) -> float | None:
+    """The middle of the minutes the desk's passes at a job took in the last `days` days, or None with fewer than
+    ATTENTION_FEWEST of them to go by."""
+    since = now - days * 86400
+    used = [m for e in entries if (t := when(e)) is not None and t >= since
+            and (m := _number(e.get("minutes"))) is not None and m > 0]
+    return statistics.median(used) if len(used) >= ATTENTION_FEWEST else None
 
 
 def summary(days: int = 7, recent: int = 20, now: float | None = None) -> dict[str, Any]:

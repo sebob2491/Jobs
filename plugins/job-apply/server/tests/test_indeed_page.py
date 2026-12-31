@@ -47,7 +47,7 @@ def test_indeed_rows_are_tagged_open_on_indeed_and_never_ticked_by_select_recomm
                 await page.wait_for_function("document.querySelectorAll('#rows li.row').length === 2")
                 before = await page.evaluate(_ROWS)
                 tab = await page.inner_text("[data-filter=recommended]")
-                await page.click("[data-act=select-recommended]")
+                await page.evaluate("selectRecommended()")
                 await page.wait_for_selector("#rows li.row.sel")
                 ticked = await page.evaluate(_ROWS)
                 count = await page.inner_text("#apply-count")

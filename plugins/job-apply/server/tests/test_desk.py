@@ -168,7 +168,7 @@ def test_desk_page_buttons_reach_the_api(srv, tmp_path):
                 assert await where.inner_text() == "Phoenix, AZ; Chandler, AZ; Austin, TX and 2 more"
                 meta = await page.locator("#rows .when").first.inner_text()  # (its Posted cell)
                 assert "Aug 25" in meta and "T13:11" not in meta  # the day, not the time of day
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 # what will stop them, said first (the common questions unanswered here), and Apply anyway pressed
                 await page.click("#apply")
                 await page.wait_for_selector("#preflight[open]")
@@ -1818,7 +1818,7 @@ def test_only_where_the_desk_goes_all_the_way_shows_those_employers_alone_and_is
                 assert await row.locator(".chip.handled").count() == 1
                 assert await (page.locator("li.row", has_text="Field Service Engineer")
                               .locator(".chip.handled").count()) == 0
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 await page.check("#handled-only")
                 await page.wait_for_selector("text=Field Service Engineer", state="detached")
                 assert await page.locator("text=Module Equipment Technician").count() == 1
@@ -1830,7 +1830,7 @@ def test_only_where_the_desk_goes_all_the_way_shows_those_employers_alone_and_is
                                       "location": "Phoenix, AZ", "fit": fit})
                 await page.wait_for_selector("text=Pasted Technician")
                 assert await page.locator("text=Hidden Tech").count() == 0
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 picked = await page.evaluate("() => [...selected].filter(selectable)")
                 assert "https://example.com/h" not in picked and "https://example.com/intel" in picked, picked
                 await browser.close()
@@ -1959,7 +1959,7 @@ def test_the_openings_sort_by_pay_or_date_and_the_filters_hide_only_what_says_it
                 await page.fill("#min-pay", "60000")
                 await page.press("#min-pay", "Enter")
                 await page.wait_for_selector("text=Ebara Technologies Technician", state="detached")
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 picked = await page.evaluate("() => [...selected].filter(selectable)")
                 assert picked == ["https://example.com/live-lam-research"], picked
                 for _ in range(50):
@@ -2089,7 +2089,7 @@ def test_the_requirement_chips_hide_only_a_job_that_says_it_fails_them(srv, job_
                 await _chip(page, "requirements", "no_clearance", but("Cleared Technician", "Later Technician"))
                 await _chip(page, "requirements", "not_senior",
                             but("Cleared Technician", "Later Technician", "Senior Technician"))
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 picked = await page.evaluate("() => [...selected].filter(selectable)")
                 assert picked == [f"https://careers.example.com/job/{t.lower().replace(' ', '-')}"
                                   for t in ("Technician II", "Mentioned Technician", "Maybe Technician",
@@ -2165,7 +2165,7 @@ def test_the_workplace_chips_hide_only_a_job_that_surely_says_its_done_another_w
                 await _chip(page, "workplace", "remote", ["Maybe Technician", "Plain Technician", "Read Technician"])
                 await _chip(page, "workplace", "hybrid", every)
                 await _chip(page, "workplace", "onsite", ["Onsite Technician", "Maybe Technician", "Plain Technician"])
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 picked = await page.evaluate("() => [...selected].filter(selectable)")
                 assert picked == [f"https://careers.example.com/job/{t.lower().replace(' ', '-')}"
                                   for t in ("Onsite Technician", "Maybe Technician", "Plain Technician")], picked
@@ -2267,7 +2267,7 @@ def test_within_miles_hides_only_a_job_surely_farther_from_home(srv, job_apply_h
                 await _within(page, "", every)
                 await _within(page, "50", but("Tucson Technician", "Hybrid Technician"))
                 assert await page.get_attribute("[data-within='50']", "aria-pressed") == "true"
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 picked = await page.evaluate("() => [...selected].filter(selectable)")
                 assert sorted(picked) == sorted(o["url"] for o in desk.listings
                                                 if o["title"] not in ("Tucson Technician", "Hybrid Technician")), picked
@@ -2455,7 +2455,7 @@ def test_the_type_chips_hide_only_a_job_whose_system_says_its_of_other_types(srv
                                                               "Intern Technician"])
                 await _chip(page, "job_types", "part_time", ["Part Technician", "Regular Technician",
                                                              "Plain Technician", "Intern Technician"])
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 picked = await page.evaluate("() => [...selected].filter(selectable)")
                 assert picked == [f"https://careers.example.com/job/{t.lower().replace(' ', '-')}"
                                   for t in ("Part Technician", "Regular Technician", "Plain Technician",
@@ -2625,7 +2625,7 @@ def test_the_company_box_shows_only_the_openings_of_the_companies_chosen(srv, jo
                     await page.click("[data-company='intel']")
                 await page.wait_for_function("document.querySelectorAll('li.row a.title').length === 1")
                 assert await _shown_titles(page) == ["Equipment Technician"]
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 picked = await page.evaluate("() => [...selected].filter(selectable)")
                 assert picked == [desk.listings[1]["url"]], picked
                 assert desk.companies == ["Microchip Technology"]
@@ -2722,7 +2722,7 @@ def test_the_system_chips_show_only_the_jobs_on_the_systems_pressed(srv, job_app
                 await _chip(page, "systems", "company_site", every)
                 await _chip(page, "systems", "oracle_hcm", ["Oracle Technician"])
                 assert await page.get_attribute("[data-value='oracle_hcm']", "aria-pressed") == "true"
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 picked = await page.evaluate("() => [...selected].filter(selectable)")
                 assert picked == [desk.listings[1]["url"]], picked
                 assert desk.chips["systems"] == ["oracle_hcm"]
@@ -4493,19 +4493,19 @@ def test_the_openings_bar_shows_where_each_job_stands_and_troubleshooting_ticks_
                 assert await page.locator("#rows .row").count() == 1
                 assert "Report a problem" in await page.inner_text("#stop-hint")
                 # a group picked: Select recommended ticks nothing it hides (none of the stuck one's is new)
-                await page.click("[data-act='select-recommended']")
+                await page.evaluate("selectRecommended()")
                 assert await page.is_disabled("#apply")
                 await open_filter(page, "more")
                 await page.click("[data-stop='new']")
                 await page.wait_for_selector("#rows >> text=Technician new1")
-                await page.click("[data-act='select-recommended']")
+                await page.evaluate("selectRecommended()")
                 ticked = await page.eval_on_selector_all("[data-pick]:checked", "bs => bs.map((b) => b.dataset.pick)")
                 # one per employer, the best fit of Example Fab E's two
                 assert sorted(ticked) == ["https://example.com/new2", "https://example.com/new3"], ticked
                 # one ticked by hand counts as its employer's (the review's): Example Fab E's other isn't added
                 await page.click("[data-act='select-none']")
                 await page.check("[data-pick='https://example.com/new1']")
-                await page.click("[data-act='select-recommended']")
+                await page.evaluate("selectRecommended()")
                 ticked = await page.eval_on_selector_all("[data-pick]:checked", "bs => bs.map((b) => b.dataset.pick)")
                 assert sorted(ticked) == ["https://example.com/new1", "https://example.com/new3"], ticked
                 # the page's refresh leaves the bar as it is: the focus stays on it
@@ -4549,7 +4549,7 @@ def test_select_recommended_where_the_desk_goes_all_the_way_ticks_only_those_emp
                 await open_desk(page, desk, "openings")
                 await page.wait_for_selector("[data-pick='https://example.com/saved']")
                 assert await page.locator("[data-pick='https://example.com/cleared']").count() == 0
-                await page.click("[data-act='select-recommended']")
+                await page.evaluate("selectRecommended()")
                 ticked = await page.eval_on_selector_all("[data-pick]:checked", "bs => bs.map((b) => b.dataset.pick)")
                 assert ticked == ["https://example.com/handled"], ticked
         finally:
@@ -7109,7 +7109,7 @@ def test_the_preflight_dialog_defaults_to_seeing_to_things_first(srv, job_apply_
                 page.on("dialog", lambda d: (seen["native"].append(d.message), asyncio.ensure_future(d.dismiss())))
                 await open_desk(page, desk, "openings")
                 await page.wait_for_selector("text=Technician")
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 await page.click("#apply")
                 await page.wait_for_selector("#preflight[open]")
                 seen["said"] = await page.eval_on_selector_all("#preflight-lines li",
@@ -7182,7 +7182,7 @@ def test_see_to_these_first_for_the_common_questions_shows_them_all(srv, job_app
                 await page.wait_for_selector("#bank-card:not([hidden]) [data-act=bank-all]")
                 seen["before"] = await page.locator("#bank [data-bank]").count()
                 await press_menu(page, "openings")
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 await page.click("#apply")
                 await page.wait_for_selector("#preflight[open]")
                 seen["said"] = await page.eval_on_selector_all("#preflight-lines li",
@@ -7223,7 +7223,7 @@ def test_two_quick_presses_of_apply_ask_the_preflight_once(srv, job_apply_home):
                         if "/api/preflight" in r.url or "/api/apply" in r.url else None)
                 await open_desk(page, desk, "openings")
                 await page.wait_for_selector("text=Technician")
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 await page.dblclick("#apply")
                 await page.wait_for_selector("#preflight[open]")
                 await page.wait_for_timeout(800)

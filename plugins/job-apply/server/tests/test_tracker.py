@@ -1,5 +1,6 @@
 import contextlib
 import sqlite3
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1055,3 +1056,17 @@ def test_tables_that_cant_all_be_made_leave_a_new_file_empty(tmp_path, monkeypat
     t = Tracker(path)  # (made whole at the next open)
     t.upsert({"url": "https://careers.example.com/job/1", "title": "Technician", "company": "Example"})
     t.close()
+
+
+def test_an_older_file_another_program_is_writing_opens_at_once(tmp_path):
+    """The events' index only makes reads quicker: a file that can't have it now opens without, and gets it later."""
+    path = tmp_path / "tracker.db"
+    first = Tracker(path)
+    first.conn.execute("DROP INDEX events_job")
+    first.conn.commit()
+    first.conn.execute("BEGIN IMMEDIATE")
+    began = time.monotonic()
+    found = "SELECT count(*) FROM sqlite_master WHERE name = 'events_job'"
+    assert Tracker(path).conn.execute(found).fetchone()[0] == 0 and time.monotonic() - began < 5
+    first.conn.rollback()
+    assert Tracker(path).conn.execute(found).fetchone()[0] == 1

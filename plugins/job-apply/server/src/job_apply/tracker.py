@@ -299,6 +299,9 @@ EMAIL_CATEGORIES = {
 _PIPELINE = ["saved", "in_progress", "ready_to_submit", "applied", "interviewing", "offer"]
 # an employer's answer to an application (outcomes): not a "we received it", nor an email of another kind
 ANSWER_CATEGORIES = ("assessment", "interview", "offer", "rejection")
+# what the tracker's history says of a job autopilot took that the desk let go after 7 days (Applier.let_go_one), by
+# which it's listed with Put it back and counted in the day's summary
+LET_GO = "let go after 7 days waiting for you"
 # the statuses of a job that was sent in
 SENT_STATUSES = ("applied", "interviewing", "offer", "rejected", "withdrawn")
 _DONE = {"applied", "interviewing", "offer", "rejected", "withdrawn"}
@@ -665,6 +668,7 @@ def _locked(method):
     return wrapper
 
 
+_EVENTS_INDEX = "CREATE INDEX IF NOT EXISTS events_job ON events(job_id)"  # (an older file's: _index_events)
 # seconds a write waits for another process's to finish before it gives up
 DB_TIMEOUT = 15
 
@@ -702,6 +706,7 @@ class Tracker:
         self.conn.execute("PRAGMA foreign_keys = ON")
         self._make_tables()
         self._migrate()
+        self._index_events()
         self._renormalize()
         self._merge_copies()
         self._gather_folders()
@@ -715,10 +720,20 @@ class Tracker:
             self.conn.executescript(_SCHEMA)  # (nothing is written for a table that's there)
             return
         try:
-            self.conn.executescript(f"BEGIN IMMEDIATE;{_SCHEMA};COMMIT;")
+            self.conn.executescript(f"BEGIN IMMEDIATE;{_SCHEMA};{_EVENTS_INDEX};COMMIT;")
         except BaseException:
             self.conn.rollback()
             raise
+
+    def _index_events(self) -> None:
+        """Each job's events found without reading them all. Only quicker, so a file that can't be written now (read
+        only, or another program writing) opens as before, at once."""
+        if self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'events_job'").fetchone():
+            return
+        self.conn.execute("PRAGMA busy_timeout = 0")
+        with contextlib.suppress(sqlite3.OperationalError):
+            self.conn.execute(_EVENTS_INDEX)
+        self.conn.execute(f"PRAGMA busy_timeout = {int(DB_TIMEOUT * 1000)}")
 
     def _migrate(self) -> None:
         """Bring a tracker.db from an older release up to this one's schema. CREATE TABLE IF NOT EXISTS makes a table
@@ -1468,6 +1483,17 @@ class Tracker:
             "SELECT id, url, title, company, status, applied_at FROM jobs "
             "WHERE status IN ('applied', 'ready_to_submit') "
             "AND id NOT IN (SELECT job_id FROM emails WHERE category != 'other') ORDER BY id")]
+
+    @_locked
+    def let_go(self, note: str, since: datetime | None = None) -> builtins.list[dict[str, Any]]:
+        """The jobs skipped whose last change of status is `note` (the desk let them go), since `since` where given,
+        newest first: {"job_id", "title", "company", "url", "at"}."""
+        rows = self.conn.execute(
+            "SELECT jobs.id, jobs.title, jobs.company, jobs.url, e.at FROM jobs JOIN events e ON e.id = "
+            "(SELECT MAX(id) FROM events WHERE job_id = jobs.id AND status != '') "
+            "WHERE jobs.status = 'skipped' AND e.note = ? ORDER BY e.id DESC", (note,))
+        return [{"job_id": r["id"], "title": r["title"], "company": r["company"], "url": r["url"], "at": r["at"]}
+                for r in rows if since is None or ((at := _moment(r["at"])) is not None and at >= since)]
 
     @_locked
     def last_event(self) -> int:

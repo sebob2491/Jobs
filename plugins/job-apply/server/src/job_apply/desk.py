@@ -27,7 +27,7 @@ import time
 import webbrowser
 from collections import Counter
 from collections.abc import Awaitable, Callable, Collection
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -59,7 +59,8 @@ from .recommend import (applicant_degree, days_since, keep_last, not_interested_
 from .search import (MAX_ALTERNATIVES, alternatives, every_employer, hourly_kept, load_companies, within_distance,
                      own_companies_path, search_area,
                      set_search_area)
-from .tracker import APPLICATION_STATUSES, NotInterested, company_key, damaged, normalize_url, standing
+from .tracker import (APPLICATION_STATUSES, LET_GO, SENT_STATUSES, NotInterested, company_key, damaged, normalize_url,
+                      standing)
 from .updates import UpdateCheck
 
 PAGE = Path(__file__).resolve().parent / "static" / "desk.html"
@@ -466,6 +467,9 @@ class Desk:
         # Phone alerts (phone.py): what's new pushed to the person's phone, with the page closed too; the day its daily
         # summary last went is kept in desk.json
         self.phone = phone.PhoneAlerts(self.applier, self.srv.tracker, saved=self._save_settings_quietly)
+        self.phone.answered = self._card_answered
+        self.phone.attention = self.attention
+        self._day: tuple[Any, float, str] = (None, 0.0, "")  # (day_line's words, with what they said and when)
         self._phone_task: asyncio.Task | None = None
         # The day the desk made each job system's password that is of its own making (/api/password/make), by the
         # password's name ("workday_password": "2026-11-10"), kept in desk.json: a day, never a password. One typed over
@@ -480,6 +484,7 @@ class Desk:
         self._unsent_as_of: tuple[int, ...] = ()  # (and what the tracker and the history held then)
         # autopilot (autopilot.py): its settings are desk.json's too, and its loop runs as long as the desk serves
         self.autopilot = autopilot.Autopilot(self, now=time.time)
+        self.phone.autopilot = self.autopilot
         self._settings_seen: dict[str, Any] = {}  # desk.json as last read or written (refresh_settings)
         # the settings set here that desk.json doesn't hold yet, as it couldn't be read; and whether it couldn't be
         self._unsaved: set[str] = set()
@@ -803,10 +808,12 @@ class Desk:
             r("/api/search", self.search_view, methods=["POST"]),
             r("/api/search/stop", self.search_stop_view, methods=["POST"]),
             r("/api/apply", self.apply_view, methods=["POST"]),
+            r("/api/pick", self.pick_view, methods=["POST"]),
             r("/api/preflight", self.preflight_view, methods=["POST"]),
             r("/api/answer", self.answer_view, methods=["POST"]),
             r("/api/job/{job_id:int}/letter", self.letter_view, methods=["GET"]),
             r("/api/handoff/{job_id:int}", self.handoff_view, methods=["GET"]),
+            r("/api/sent/{job_id:int}/picture", self.picture_view, methods=["GET"]),
             r("/api/job/{job_id:int}/status", self.status_view, methods=["POST"]),
             r("/api/job/{job_id:int}/{action}", self.job_view, methods=["POST"]),
             r("/api/notes/{action}", self.notes_view, methods=["POST"]),
@@ -1277,6 +1284,36 @@ class Desk:
                              **({"not_interested": notes["not_interested"]} if notes.get("not_interested") else {}),
                              **({"ordered": True} if notes.get("ordered") else {})})
 
+    async def pick_view(self, request: Request) -> Response:
+        """The best openings for the person's own batch: {"n": 10} (null for all) answers their addresses in the order
+        autopilot would take them (picks.for_autopilot: what it leaves out is left out, but no limit of the day's or an
+        employer's week holds), among "only" where the page names the ones it shows. It only reads: nothing is ticked,
+        queued or saved, and Apply stays the person's press. With it, the minutes a pass at a job has taken lately
+        (null with too few to say) and the jobs filled at once, for the page's "about N minutes"."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            body = await self._body(request)
+            n, only = body.get("n"), body.get("only")
+            if n is not None and not (type(n) is int and n > 0):
+                raise ValueError("n should be a number above 0, or null for all")
+            if only is not None and not (isinstance(only, list) and all(isinstance(u, str) for u in only)):
+                raise ValueError("only should be a list of web addresses")
+        except ValueError as e:
+            return self._bad(e)
+        state = self.state()
+        if state.get("tracker_problem"):  # (without it the person's own jobs look like new openings)
+            return self._bad(ValueError("The desk's job list can't be read just now. Try again in a moment."))
+        rows = state["listings"]
+        no_limit = len(rows) + 1
+        rules = picks.Rules(room=no_limit, per_employer=no_limit, walled_most=no_limit,
+                            **self.autopilot.judged(rows, self.srv.tracker()))
+        chosen, _ = picks.for_autopilot(rows, state["settings"], state["profile"]["degree"], rules)
+        shown = None if only is None else set(only)
+        urls = [r["url"] for r in chosen if shown is None or r["url"] in shown]
+        return JSONResponse({"urls": urls[:n], "minutes_each": history.pass_minutes(history.read(), time.time()),
+                             "at_once": self.applier.at_once()}, headers={"Cache-Control": "no-store"})
+
     async def preflight_view(self, request: Request) -> Response:
         if not self._allowed(request, api=True):
             return self._forbidden()
@@ -1300,6 +1337,7 @@ class Desk:
             if not isinstance(answers, list) or not all(isinstance(a, dict) for a in answers):
                 raise ValueError("answers should be a list of questions and answers")
             self.applier.touched(job_id)  # (the person's own press: counted for the history's baseline)
+            self.applier.attended(job_id)
             await self.applier.hear(job_id)
             note = self.answer(job_id, answers)
         except (KeyError, ValueError) as e:
@@ -1317,6 +1355,7 @@ class Desk:
             if action in _STARTS:  # (refused before anything is done: a round's tab isn't even brought up)
                 a.refuse_while_updating()
             known = job_id in a.runs
+            a.attended(job_id)  # (any press on its card starts a taken job's days again)
             if action in _TOUCHES:  # (the person's own press: counted for the history's baseline, before the press
                 a.touched(job_id)  # writes the job's line, so the line carries it)
             if action == "resume":
@@ -1396,6 +1435,14 @@ class Desk:
         if self._attention is None or self._attention[0] != size:
             self._attention = (size, history.attention(history.read(), time.time()) if any(size) else {})
         return self._attention[1]
+
+    def day_line(self) -> str:
+        """The words the phone's daily summary would send now, made again when a job's state changes, or after
+        DAY_LINE_KEPT seconds: the page asks for its state every second or two."""
+        of = [(r.job_id, r.status, r.need, r.code) for r in self.applier.runs.values()]
+        if self._day[0] != of or not 0 <= time.time() - self._day[1] < DAY_LINE_KEPT:
+            self._day = (of, time.time(), self.phone.summary(time.time()))
+        return self._day[2]
 
     def never_reached(self, t: Any) -> list[dict[str, Any]]:
         """The applications that may never have reached the employer (never_reached.py), for Home: looked for in
@@ -1514,7 +1561,25 @@ class Desk:
         if (job is None or found is None or Path(found).suffix.lower() != ".pdf"
                 or Path(found).parent != Path(job["folder"])):
             return JSONResponse({"error": "No cover letter is in this job's folder."}, status_code=404)
+        self.applier.attended(job_id)
         return FileResponse(found, media_type="application/pdf", headers={"Cache-Control": "no-store"})
+
+    async def picture_view(self, request: Request) -> Response:
+        """See what was sent: the picture of the page taken just before Submit was pressed (before-submit.jpg), of this
+        job alone, from the folder the tracker names for it (the address says only the job's number). It may show an ID
+        number, so it is given behind the page's key, only on a desk run on its own (as a saved password is), never
+        kept by a browser, and never in the state, a log, a report or a tool's answer. 404, with why in words, where
+        there is none to show."""
+        if not self._allowed(request, api=True):
+            answer = self._forbidden()
+        elif not self.standalone:
+            answer = JSONResponse({"error": PICTURE_ON_ITS_OWN}, status_code=409)
+        else:
+            picture, said = await asyncio.to_thread(sent_picture, self.srv.tracker(), request.path_params["job_id"])
+            answer = JSONResponse({"error": said}, status_code=404) if picture is None else Response(
+                picture, media_type="image/jpeg", headers={"X-Sent-By": said})
+        answer.headers["Cache-Control"] = "no-store"
+        return answer
 
     async def handoff_view(self, request: Request) -> Response:
         """Your details to copy (a stopped job's card, for applying in the person's own browser): the profile's own
@@ -1527,6 +1592,7 @@ class Desk:
         run = self.applier.runs.get(job_id) if job_id < 2 ** 63 else None
         if run is None:
             return JSONResponse({"error": "That job isn't one of the desk's applications."}, status_code=404)
+        self.applier.attended(job_id)
         prof = await asyncio.to_thread(config.Profile.load)
         return JSONResponse(handoff_details(prof, run), headers={"Cache-Control": "no-store"})
 
@@ -3175,6 +3241,13 @@ class Desk:
             return self._settled(run, q, prof, job)
         return self._answered(run, q, prof, job)
 
+    def _card_answered(self, run: Any, question: dict[str, Any]) -> bool:
+        """Is this question of a card's answered for its application already (the day's summary doesn't time it)?"""
+        try:
+            return bool(self._given(run, question, config.Profile.load(), self._run_job(run)))
+        except Exception:
+            return False
+
     def _run_job(self, run: Any, tracker: Any = None) -> dict[str, Any]:
         """The job a stopped run applies to, as the fill reads it (the tracker's row, its company the run's)."""
         job: dict[str, Any] = {"company": run.company}
@@ -3227,6 +3300,7 @@ class Desk:
             if note:
                 notes.append(note)
             taken.append((run, given, kept))
+            self.applier.attended(job_id)
         # (then, every job's answers taken: whether each is settled is read from answers.yaml as the save left it)
         prof: config.Profile | None = None
         with contextlib.suppress(Exception):  # (a profile that doesn't read: each job waits on its card)
@@ -3421,8 +3495,12 @@ class Desk:
         # what the person applied to, and where each stands (the page's My applications): the newest email logged for
         # it, how many there are, whether it's time to follow up, and its group
         heard = t.last_heard()
+        # (who sent it, as the ledger has it: one autopilot only took, and the person sent on the site, is theirs)
+        theirs = {r["job_id"] for r in t.sends() if r["by"] == "autopilot" and r["state"] != "taken"}
         applications = [{**{k: j.get(k)
-                            for k in ("id", "title", "company", "url", "status", "applied_at", "updated_at")},
+                            for k in ("id", "title", "company", "url", "status", "applied_at", "updated_at",
+                                      "location")},
+                         **({"by": "autopilot"} if j["id"] in theirs else {}),
                          **standing(j, heard.get(j["id"]), settings.follow_up_days)}
                         for j in tracked if j["status"] in APPLICATION_STATUSES]
         # jobs added another way (Claude from Indeed or LinkedIn, or by hand) and not finished yet
@@ -3550,7 +3628,10 @@ class Desk:
                          "desk_window": settings.desk_window, "browser_channel": settings.browser_channel,
                          "cover_letter_model": settings.cover_letter_model,
                          "phone_alerts_server": settings.phone_alerts_server},
-            "autopilot": self.autopilot.state(prof, profile_problem),
+            # (`day`: with it on, the words the phone's daily summary would send now, Home's first line's tooltip)
+            "autopilot": {**self.autopilot.state(prof, profile_problem),
+                          **({"day": self.day_line(), "left_out": self.autopilot.left_out()}
+                             if self.autopilot.on else {})},
             "startup": {"can": startup.can(), "on": startup.is_on()},
             "tailoring": len(self.applier.tailoring()),
             # why no cover letter is being written (the switch on), said once at the top of the page
@@ -3595,6 +3676,8 @@ class Desk:
             "others": others,
             "applications": [dict(a) for a in made["applications"]],
             "never_reached": self.never_reached(t),  # (sent, it was thought, before 0.4.81: never_reached.py)
+            # autopilot's jobs let go in the last month, each with Put it back
+            "let_go": t.let_go(LET_GO, datetime.now(timezone.utc) - timedelta(days=LET_GO_LISTED)),
             "attention": self.attention(),  # (the person's seconds by kind of stop: Home's "about N minutes")
             # what's worked: the person's own outcomes by group (the What's working card; None before any is sent)
             "outcomes": made["outcomes"],
@@ -4002,6 +4085,42 @@ def document_names(prof: config.Profile) -> dict[str, Any]:
     return names
 
 
+DAY_LINE_KEPT = 15.0  # seconds the day's words are kept for the page (Desk.day_line)
+LET_GO_LISTED = 30  # days a job autopilot let go stays listed with Put it back
+PICTURE_ON_ITS_OWN = ("The picture of what was sent is shown only on a Job Desk opened on its own, not inside Claude: "
+                      "it may show an ID number.")
+NO_PICTURE_ON_SITE = "No picture: this one was sent on the site itself."
+NO_PICTURE_TAKEN = "No picture: the browser couldn't take one when this was sent."
+NOT_SENT_NO_PICTURE = "No picture: this one isn't recorded as sent."
+
+
+def sent_picture(t: Any, job_id: int) -> tuple[bytes | None, str]:
+    """(The picture of job `job_id`'s page as it was sent, who pressed: "desk" or "you", with "-unconfirmed" where no
+    confirmation showed after it), or (None, why there is none, in words). Only a job recorded as sent has one, and
+    only with the desk's own record of a press that may have sent it: after a press that pressed nothing, or one left
+    to the person, the picture isn't of what went in. The file is the one in that job's own folder, never a link out
+    of it."""
+    job = t.get(job_id, with_description=False) if job_id < 2 ** 63 else None
+    if job is None or job.get("status") not in SENT_STATUSES:
+        return None, NOT_SENT_NO_PICTURE
+    folder = Path(job["folder"]) if job.get("folder") else None
+    record: Any = None
+    if folder is not None:
+        with contextlib.suppress(OSError, ValueError):
+            record = json.loads((folder / "submission.json").read_text(encoding="utf-8"))
+    if folder is None or not isinstance(record, dict) or record.get("state") == "left to the person":
+        return None, NO_PICTURE_ON_SITE
+    path = folder / "before-submit.jpg"
+    try:
+        if path.is_symlink() or not path.is_file() or path.resolve().parent != folder.resolve():
+            return None, NO_PICTURE_TAKEN
+        picture = path.read_bytes()
+    except OSError:
+        return None, NO_PICTURE_TAKEN
+    by = str(record["sent_by"]) if record.get("sent_by") in ("desk", "you") else "unsaid"
+    return picture, by if record.get("confirmed") else f"{by}-unconfirmed"
+
+
 def handoff_details(prof: config.Profile, run: Any) -> dict[str, Any]:
     """The rows of a job card's "Your details to copy": the profile's details by the keys the boxes are filled from,
     its jobs and schools as it writes them (a school with no degree is the school alone), and the answers that went
@@ -4100,6 +4219,12 @@ class _NoJobs:
         return []
 
     def sent_jobs(self) -> list[dict[str, Any]]:
+        return []
+
+    def let_go(self, *args: Any) -> list[dict[str, Any]]:
+        return []
+
+    def sends(self) -> list[dict[str, Any]]:
         return []
 
     def list(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:

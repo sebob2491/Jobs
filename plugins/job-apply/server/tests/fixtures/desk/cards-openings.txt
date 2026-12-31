@@ -64,7 +64,10 @@ All
 4
 Not interested
 1
-Select recommended
+Apply to the best 10
+10
+25
+All
 Add job links
 Add
 Best fit

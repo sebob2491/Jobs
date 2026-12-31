@@ -1378,6 +1378,15 @@ def test_a_send_by_itself_turned_off_before_the_press_presses_nothing(srv, monke
     assert presses == [] and r.status == "ready" and "turned off" in r.reason and not r.sending
 
 
+async def see_them(page) -> None:
+    """With autopilot on, Home's cards show on "See them"."""
+    await page.wait_for_selector("#plugin-version:not(:empty)", state="attached")
+    if await page.evaluate("() => !!(state.autopilot || {}).on"):
+        await page.wait_for_selector("[data-act=ap-see]")
+        if await page.get_attribute("[data-act=ap-see]", "aria-expanded") == "false":
+            await page.click("[data-act=ap-see]")
+
+
 @pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
 @pytest.mark.parametrize("width", [390, 1280])
 def test_the_first_ones_card_offers_to_send_the_next_ones(auto, width):
@@ -1391,6 +1400,7 @@ def test_the_first_ones_card_offers_to_send_the_next_ones(auto, width):
             async with person_browser() as browser:
                 page = await browser.new_page(viewport={"width": width, "height": 900})
                 await open_desk(page, auto, "home")
+                await see_them(page)
                 task = f".task[data-task='{ids['first']}']"
                 await page.click(f"{task} [data-open-row]")
                 said = await page.inner_text(f"{task} [data-body]")
@@ -1429,6 +1439,7 @@ def test_no_offer_with_autopilot_off_or_a_first_one_checked(auto, why):
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await open_desk(page, auto, "home")
+                await see_them(page)
                 await page.wait_for_selector(f".task[data-task='{ids['first']}']")
                 count = await page.locator("[data-job-act='send_next']").count()
                 await browser.close()
@@ -1481,11 +1492,12 @@ def test_homes_line_says_how_it_stands_and_pauses(auto, width):
         await page.wait_for_selector(f"{_LINE} [data-act='resume']")
         paused = await page.inner_text("#ap-said")
         role = await page.get_attribute("#ap-said", "role")
-        return first, paused, role, fits
+        nums = await page.locator("#ap-nums li").all_text_contents()
+        return first, paused, role, fits, nums
 
-    first, paused, role, fits = on_the_page(auto, width, "home", steps)
-    assert first.startswith("Autopilot is on. Next: tomorrow at ") and first.endswith(
-        "Today: 0 sent, 0 being filled."), first
+    first, paused, role, fits, nums = on_the_page(auto, width, "home", steps)
+    assert first.startswith("Autopilot is on. Next: tomorrow at ") and first.endswith("."), first
+    assert nums[:2] == ["0Sent today", "0Being filled"], nums
     assert paused == ("Autopilot is on, but not running. You paused the queue. Press Carry on with the queue to let "
                       "autopilot work.")
     assert role == "status" and fits and auto.applier.paused
@@ -1498,7 +1510,7 @@ def test_run_now_begins_a_pass(auto):
     async def steps(page):
         await page.click(f"{_LINE} [data-act='ap-run']")
         await page.wait_for_function(
-            "document.querySelector('#ap-said').textContent.includes('0 being filled, 2 in the queue')")
+            "document.querySelector('#ap-said').textContent.includes('2 in the queue')")
 
     on_the_page(auto, 1280, "home", steps)
     assert len(auto.autopilot.record()["taken"]) == 2
@@ -1586,6 +1598,7 @@ def test_a_job_it_picked_says_so_on_its_card(auto):
     ids = waiting_jobs(auto)
 
     async def steps(page):
+        await see_them(page)
         await page.wait_for_selector(f".task[data-task='{ids['first']}']")
         return await page.eval_on_selector_all(
             ".task", "(all) => Object.fromEntries(all.map((t) => [t.dataset.task, !!t.querySelector('.picked')]))")
@@ -1805,10 +1818,12 @@ def test_two_days_from_the_switch_through_the_first_one_checked(srv, job_apply_h
                 page = await browser.new_page()
                 await open_desk(page, desk, "home")
                 page.on("dialog", lambda d: d.accept())
+                await see_them(page)
                 await page.click(f".task[data-task='{first}'] [data-open-row]")
                 await page.click(f".task[data-task='{first}'] [data-job-act='send_next']")
                 await until(lambda: runs()[1].status == "submitted" and not runs()[1].sending)
-                await page.wait_for_function("document.querySelector('#ap-said').textContent.includes('Today:')")
+                await page.wait_for_function(
+                    "document.querySelector('#ap-said').textContent.startsWith('Autopilot is on.')")
                 await browser.close()
             await settled()
             checked = (sent(), {n: r.status for n, r in runs().items()})
@@ -2381,11 +2396,13 @@ def test_jobs_held_since_a_restart_are_said_apart(auto):
     async def steps(page):
         await page.wait_for_function("document.querySelector('#next-said').textContent !== ''")
         return (await page.inner_text("#next-said"), await page.inner_text("#next-act"),
-                await page.inner_text("#tile-work"))
+                await page.inner_text("#tile-work"),
+                await page.locator("[data-act=resume]:visible").all_inner_texts())
 
-    said, button, tile = on_the_page(auto, 1280, "home", steps)
+    said, button, tile, carry = on_the_page(auto, 1280, "home", steps)
     assert said == "The desk is filling 1 application. 2 of yours are held since the restart."
-    assert button == "Carry on with the queue" and "2 held since the restart" in tile
+    assert button == "See the jobs" and "2 held since the restart" in tile
+    assert carry == ["Carry on with the queue"]  # (once: in autopilot's line)
 
 
 def test_the_queue_pauses_again_once_only_the_held_are_left(srv):

@@ -45,7 +45,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeout
 from .systems import SYSTEMS
 from . import learned as learned_buttons
 from .search import TITLE_IDEAS, every_employer, hourly_title_matches, no_answer, unreached_at
-from .tracker import ONLY_A_STEP, city_key, held_says, pressed_by, title_key
+from .tracker import LET_GO, ONLY_A_STEP, city_key, held_says, pressed_by, title_key
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board, shared_system
 from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_label, documents_asked, documents_named,
                        entry_list_unloaded,
@@ -304,6 +304,15 @@ TOUCH_LONE_SECONDS = 30
 QUEUE_LOCK = "desk-queue.lock"
 # A kept queue older than this (days) is said with its age as it comes back (paused, as any)
 QUEUE_STALE_DAYS = 7
+# seconds after the person's last press on any job's card before a job is let go: none goes while they read the cards
+LET_GO_QUIET = 900
+LEFT_CHARS = 200_000  # of a page's words, read whole where a change anywhere on it counts (_as_left)
+# A job autopilot took that has waited this long with no press of the person's is let go (Applier.let_go_one:
+# tracker.LET_GO says so in its history, which lists it with Put it back, after a restart too)
+LET_GO_SAYS = (f"Let go after {QUEUE_STALE_DAYS} days waiting for you. Put it back, then press Carry on to have it "
+               "filled again.")
+PUT_BACK_SAYS = ("You put it back. Press Carry on and the desk fills it in again up to its review page, for your "
+                 "Submit.")
 # said on the review card of a job whose Submit the person pressed before the desk restarted (never carried over)
 SUBMIT_UNSENT = "Your Submit from before the desk restarted wasn't sent: press Submit again to send it."
 # what a ready job's card says was checked on its review page before it was called ready (Applier._unready)
@@ -1492,6 +1501,7 @@ def _limited_says(reason: str) -> str:
     return f"{reason} {_LIMITED_SAYS}"
 # What a changed posting's card says after a restart (what its page showed isn't kept in the queue's file)
 _CHANGED_STILL = "look it over before you apply"
+_BOT_CHECK_SHOWN = "its tab shows a bot check"  # (why a try is called off, where a bot check stands there)
 # Why a try is called off, where the job's tab says it went in (its card then offers "I submitted it myself" first)
 _WENT_IN_SAYS = "its tab says the application went in"
 # autopilot's job whose pass the browser's closing or a site that didn't answer cut short is tried once more, this
@@ -1815,6 +1825,16 @@ class Run:
     auto_trying: bool = False  # its try by itself is queued or under way: its employer's others wait their turn
     turn_held: bool = False  # waiting for another job's try at its employer to go first: said once (_turn_says)
     pass_mono: float = 0.0  # when its pass began (time.monotonic()): a 429 from its site since is a limit
+    # since when (the desk's clock, Applier.clock) a job autopilot took has had no press of the person's on it while it
+    # waited for them (0: not counted yet), the tab's last change already counted for it, and whether it was let go
+    idle_since: float = 0.0
+    idle_seen: float = 0.0
+    let_go: bool = False
+    # ...and its tab as the pass that stopped left it (_stop_mark), with the tabs open then: let go only while that
+    # stands (Applier._as_left)
+    left_mark: tuple = ()
+    left_tabs: list[Any] = field(default_factory=list)
+    left_at: float = 0.0  # (when, by time.monotonic())
     active_at: float = 0.0  # when its paused tab last changed: someone at work in it
     captcha: bool = False  # paused on a bot check or CAPTCHA (the person's to solve): marked so on the desk
     tab_mark: int = 0  # what its paused tab looked like then (address and box values)
@@ -2058,7 +2078,9 @@ class Run:
                                 "pass_presses", "refused_depth", "count_restarted", "auto_tries", "auto_trying",
                                 "turn_held", "pass_mono", "watch_for", "carried", "carried_from",
                                 "carried_stop", "carried_mark", "carried_prior",
-                                "review_retyped", "maybe_sent", "maybe_from", "maybe_email", "maybe_theirs",
+                                "review_retyped", "idle_since", "idle_seen", "left_mark", "left_tabs", "left_at",
+                                "maybe_sent", "maybe_from",
+                                "maybe_email", "maybe_theirs",
                                 "maybe_at", "maybe_said", "maybe_yours", "maybe_step", "step_theirs", "filled_again",
                                 "thanked", "not_gone", "part_way",
                                 "said_in", "listed", "first_step", "led_off",
@@ -2928,6 +2950,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
     def resume_queue(self) -> None:
         self.paused = self._restore_held = self.paused_by_you = False
+        for run in self.runs.values():  # (the person is back: autopilot's waiting jobs' days start again, let_go_one)
+            if run.by == "autopilot" and run.idle_since:
+                run.idle_since = self.clock()
         self._say_watches()  # (a watched card says again that it carries on by itself)
         self._restored_ids.clear()  # (the jobs back from before a restart go on: said no more)
         self._letters_next()  # (and their cover letters are written now)
@@ -3578,10 +3603,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._letter_dropped(job_id)  # (its cover letter being written, or its first one's card: dropped)
         self._save_queue()
 
-    async def skip(self, job_id: int, closed: str = "", elsewhere: str = "") -> Run:
+    async def skip(self, job_id: int, closed: str = "", elsewhere: str = "", let_go: bool = False) -> Run:
         """The person's Skip, or, with `closed` (what the site says, in its words), the desk's own Skip of a job whose
         posting has closed (issue #112, note 39: nothing about it needs the person), or, with `elsewhere`, one the
-        person turned down where this desk didn't hear it (_says_no). Undo puts any of them back."""
+        person turned down where this desk didn't hear it (_says_no), or, with `let_go`, one of autopilot's left too
+        long (let_go_one). Undo puts any of them back."""
         job = self.srv.tracker().get(job_id, with_description=False)
         if job is None:
             raise KeyError(f"No job with id {job_id}")  # a stale page: no entry is made for it
@@ -3595,18 +3621,21 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._cancel(job_id)
         run.fresh_retry = ""  # (a try after the site's error, queued: gone with it)
         run.status, run.need, run.blocking, run.reason = "skipped", "", False, "Skipped. Undo puts it back."
-        run.closed_skipped = bool(closed)
-        if closed:
+        run.closed_skipped, run.let_go = bool(closed), let_go
+        if let_go:
+            run.reason = LET_GO_SAYS
+        elif closed:
             run.reason = f"Skipped: posting closed. {closed} Undo puts it back."
         elif elsewhere == "not_interested":
             run.reason = "Skipped: it was marked Not interested. Undo puts it back."
         run.account_answers = {}  # (an account form's answers from its card, for that form alone: never kept)
         run.submit_unsent = run.left_at_restart = False
-        self._log(run, f"skipped by itself: posting closed ({closed})" if closed else "skipped")
+        self._log(run, LET_GO if let_go else f"skipped by itself: posting closed ({closed})" if closed else "skipped")
         self._letter_dropped(job_id)  # (its cover letter being written, or its first one's card: dropped)
         if job.get("status") != "skipped":  # (skipped by Claude: its history says so already)
             self.srv.tracker().update(job_id, status="skipped", note="skipped by the Job Desk: posting closed" if closed
-                                      else "marked Not interested" if elsewhere else "skipped in the Job Desk")
+                                      else LET_GO if let_go else
+                                      "marked Not interested" if elsewhere else "skipped in the Job Desk")
         if closed and run.by == "autopilot" and not run.started:
             self.srv.tracker().untake(job_id)  # (gone before it was opened: no place of the day's or the week's used)
         # (a job on the desk, not under way: one under way has its pass's line, which says it)
@@ -3617,6 +3646,118 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         await self._close_job_tabs(run)
         # run.page stays, closed: put back by Undo, the job opens again in a new tab, and says why it starts over
         return run
+
+    def attended(self, job_id: int) -> None:
+        """The person pressed something on this job's card: its days waiting for them start again (let_go_one). Kept
+        with the queue."""
+        run = self.runs.get(job_id)
+        if run is not None and run.by == "autopilot":
+            run.idle_since = self.clock()
+            self._save_queue()
+
+    async def let_go_one(self, days: int = QUEUE_STALE_DAYS) -> int | None:
+        """One job autopilot took that has waited for the person `days` days with no press of theirs is let go, as
+        Skip lets one go (its tab closed, off the queue), with a line in its history saying why; its number, or None.
+        It is not marked Not interested, stays one autopilot had (never taken again), and Put it back restores it.
+        Only one the desk is surely not waiting on the person to settle (_may_let_go): never the person's own job,
+        nor one that may have gone in, nor one whose tab isn't just as the desk left it (_as_left): the person may have
+        worked there, even sent it. Never while a round is on or the person is at the desk's page. The days are counted
+        by the desk's clock from the first look that found it waiting, and again from each press."""
+        def busy() -> bool:
+            return self._in_round() or (self._last_touch is not None
+                                        and time.time() - self._last_touch < LET_GO_QUIET)
+
+        if busy():
+            return None
+        now, changed, gone = self.clock(), False, None
+        for run in list(self.runs.values()):
+            if not self._may_let_go(run):
+                continue
+            moved = run.active_at > max(run.paused_at, run.idle_seen)  # (someone at work in its tab)
+            if moved:
+                run.idle_seen = run.active_at
+            # (a time ahead of the clock was made by a wrong one: counted from now)
+            if moved or run.idle_since <= 0 or run.idle_since > now:
+                run.idle_since, changed = now, True
+                continue
+            if now - run.idle_since >= days * 86400:
+                since = run.idle_since
+                if not await self._as_left(run):
+                    run.left_mark, run.left_tabs = (), []  # (kept from here on, until a pass leaves its tab again)
+                    continue
+                if busy() or run.idle_since != since or not self._may_let_go(run):  # (pressed on as its tab was read)
+                    continue
+                gone = run.job_id
+                await self.skip(run.job_id, let_go=True)
+                break
+        if changed:
+            self._save_queue()
+        return gone
+
+    async def _as_left(self, run: Run) -> bool:
+        """Is nothing changed in this job's tab since the desk's pass there ended (its address, boxes and all its words,
+        no tab opened from it or on its site, and nothing sent from it)? What the person did there, a Submit of their
+        own too, isn't heard at every stop, and a page may show nothing of it, so a tab that has changed in any way or
+        sent anything, was closed, went with a restart or can't be read says no. A bot check still standing may be
+        drawn anew, but what was sent or opened beside it counts the same. One never opened has no tab."""
+        if run.page is None and not run.started and not run.left_at_restart:
+            return True
+        if not run.left_mark:
+            return False
+        why = await self._touched_since_stop(run, run.left_mark, run.left_tabs)
+        if why == _BOT_CHECK_SHOWN and run.need == "bot_check":
+            why = self._tab_opened(run, run.left_tabs)
+        return not why and not self._may_be_sent_since(run, run.left_at)
+
+    def _may_be_sent_since(self, run: Run, at: float) -> bool:
+        """Did this job's tab, or any that isn't another job's (one the person opened, wherever it stands now), send
+        something since `at`, or was a tab opened from it closed since? Its site had an answer to it, or may have."""
+        browser = self.srv.browser
+        if run.page is None:
+            return False  # (never opened)
+        if browser.sent_beside(run.page, at) or getattr(run.page, "_ja_child_closed", 0.0) >= at:
+            return True
+        return bool(sent_since(run.page, at)) or any(
+            sent_since(tab, at) for tab in run.page.context.pages if not self._anothers_tab(run, tab))
+
+    def _anothers_tab(self, run: Run, tab: Any) -> bool:
+        """Is a tab another job's, the desk's own for it or one opened from there (jobs filled at once)?"""
+        browser = self.srv.browser
+        others = [t for r in self.runs.values() if r is not run for t in [r.page, *r.opened_tabs] if t is not None]
+        return any(t in others or browser.tab_jobs.get(t, run.job_id) != run.job_id for t in browser.lineage(tab))
+
+    async def _mark_as_left(self, run: Run) -> None:
+        """Its tab as the pass just ended leaves it (_as_left): autopilot's job that now waits for the person."""
+        run.left_mark, run.left_tabs, run.left_at = (), [], time.monotonic()
+        if run.by != "autopilot" or run.status not in ("needs_you", "ready") or run.page is None:
+            return
+        with contextlib.suppress(Exception):  # (one that can't be read is never let go)
+            run.left_mark = _stop_mark(*await self.srv.browser.peek(run.page, LEFT_CHARS))
+            run.left_tabs = [t for t in run.page.context.pages if not t.is_closed()]
+
+    def _may_let_go(self, run: Run) -> bool:
+        """Is this a job let_go_one may let go once its days are up: autopilot's, waiting for the person (not for the
+        desk's own next try, nor for Claude's resume), with no pass of it under way or queued, no sign anywhere that
+        a press may have sent it, and not one the person turned down or applied to already. Whatever can't be read
+        keeps it."""
+        if (run.by != "autopilot" or run.status not in ("needs_you", "ready", "failed") or run.again_at or run.retry_at
+                or run.retry_on_start or run.need == "tailor" or run.job_id in self._slots
+                or run.job_id in self._driving or any(task[1] == run.job_id for task in self.tasks)):
+            return False
+        if (run.sending or run.submit_pressed or run.submit_unsent or run.pressed_before or run.maybe_sent
+                or run.may_have_sent or run.maybe_in or run.seen_sent or run.looks_sent or run.thanked
+                or run.filled_again == "step" or {run.need, run.code} & {"check_submit", "submit_failed"}
+                or time.time() - run.active_at < RELEASE_IDLE + SLOW_POLL_SECONDS):
+            return False
+        try:
+            t = self.srv.tracker()
+            job = t.get(run.job_id, with_description=False)
+            sends = [r for r in t.sends() if r["job_id"] == run.job_id]
+            if job is None or any(r["state"] not in ("", "taken") or r["auto_state"] for r in sends):
+                return False
+            return not (self._press_recorded(job) or self._says_no(run.job_id))
+        except (sqlite3.Error, OSError):
+            return False
 
     def _says_no(self, job_id: int) -> str:
         """What the tracker says the person turned this job down by, wherever they said it (Claude's update_job, another
@@ -3680,14 +3821,35 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if time.monotonic() > deadline:
                 raise ValueError("That job is still stopping after its Skip. Press Undo again in a moment.")
             await asyncio.sleep(0.1)
+        let_go = any(j["job_id"] == job_id for j in tracker.let_go(LET_GO))
         tracker.unskip(job_id, note="skip undone in the Job Desk")
         if (mark := tracker.marked_not_interested(job_id=job_id, listed=self.listed())) is not None:
             tracker.undo_not_interested(str(mark.get("url") or ""), job_id=job_id, listed=self.listed())
+        if let_go:
+            return self._put_back_let_go(job_id, run)
         before, place = self._before_skip.pop(job_id, (None, None))
         try:
             return self._put_back(job_id, run, before, place)
         finally:
             self._save_queue()
+
+    def _put_back_let_go(self, job_id: int, was: Run | None) -> Run | None:
+        """Put it back, on one let go: its card again, and nothing is filled until the person's Carry on on it, which
+        fills it as after a restart: up to what may send it, for their own press."""
+        self._before_skip.pop(job_id, None)
+        job = self.srv.tracker().get(job_id, with_description=False) or {}
+        run = was or Run(job_id)
+        if job.get("status") in FINISHED:  # (marked applied since: never queued again)
+            return was
+        card = Run(job_id, job.get("title") or run.title, job.get("company") or run.company, status="needs_you",
+                   need="restarted", code="restarted", reason=PUT_BACK_SAYS, by="autopilot", started=True,
+                   left_at_restart=True, filled_again="restart", paused_at=time.time(), idle_since=self.clock())
+        card.url, card.log = run.url, run.log
+        self.runs[job_id] = card
+        self._note_letter(card)
+        self._log(card, "put back after it was let go")
+        self._save_queue()
+        return card
 
     def _put_back(self, job_id: int, run: Run | None, before: str | None, place: int | None) -> Run | None:
         """Undo's second half: the job back where it was before its Skip (unskip)."""
@@ -3943,32 +4105,36 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         except Exception:
             self._leave_for_person(run, "its tab couldn't be read")
 
-    async def _touched_since_stop(self, run: Run) -> str:
+    async def _touched_since_stop(self, run: Run, mark: tuple | None = None, tabs: list[Any] | None = None) -> str:
         """Why a job stopped on the site's error is left for the person instead of tried again: its tab closed, on a
         page that says it went in, showing a bot check, or changed since the stop (another address, boxes filled in, or
         another page drawn: the person may have gone on there, even sent it); or a tab opened since from its tab or on
-        its site (they may be applying there); "" when all is as the stop left it. A false change only costs the try."""
+        its site (they may be applying there); "" when all is as the stop left it. A false change only costs the try.
+        `mark` and `tabs`: held against these instead of the stop's own (_as_left)."""
+        at_stop = mark is None
+        mark, tabs = run.retry_mark if mark is None else mark, run.retry_tabs if tabs is None else tabs
         page = run.page
         if page is None or self.srv.browser.lost(page):
             return "its tab was closed"
         try:
-            data, text = await self.srv.browser.peek(page)
+            data, text = await (self.srv.browser.peek(page) if at_stop else self.srv.browser.peek(page, LEFT_CHARS))
         except Exception:
             return "its tab couldn't be read"
         job = self.srv.tracker().get(run.job_id, with_description=False) or {}
         if _sent_already(data, text, True, run.title or str(job.get("title") or ""), str(job.get("location") or "")):
             return _WENT_IN_SAYS
         if classify(data, text) == "bot_check":
-            return "its tab shows a bot check"
-        if changed := _mark_changed(run.retry_mark, _stop_mark(data, text)):
+            return _BOT_CHECK_SHOWN
+        if changed := _mark_changed(mark, _stop_mark(data, text)):
             return changed
-        browser = self.srv.browser
-        others = [t for r in self.runs.values() if r is not run for t in [r.page, *r.opened_tabs] if t is not None]
-        for tab in [t for t in page.context.pages if t not in run.retry_tabs and not t.is_closed()]:
-            line = browser.lineage(tab)
-            if any(t in others or browser.tab_jobs.get(t, run.job_id) != run.job_id for t in line):
-                continue  # (another job's, the desk's own: jobs filled at once)
-            if page in line or self._own_place(run, tab.url):
+        return self._tab_opened(run, tabs)
+
+    def _tab_opened(self, run: Run, tabs: list[Any]) -> str:
+        """Why it's the person's where a tab was opened from its tab or on its site beside `tabs`; "" with none."""
+        for tab in [t for t in run.page.context.pages if t not in tabs and not t.is_closed()]:
+            if self._anothers_tab(run, tab):
+                continue
+            if run.page in self.srv.browser.lineage(tab) or self._own_place(run, tab.url):
                 return "a tab was opened on its site after the site's error"
         return ""
 
@@ -4137,6 +4303,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 run.in_their_hands = True
                 if run.need != "email_code" or run.active_at > run.paused_at:
                     run.tab_touched = True
+                    run.idle_since = 0.0  # (their own act there: its days start again, let_go_one)
                 solved = run.job_id == self.round_job  # (its check solved in the desk's round, the person at its tab)
                 try:
                     self.enqueue(run.job_id, submit=run.submit, front=True)
@@ -4394,6 +4561,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         entry["a_step"] = True
                 if theirs or run.reason == RESTART_YOURS:
                     entry["yours"] = True  # (their own press was, whatever its button reads)
+            if run.by == "autopilot" and run.idle_since:  # (a restart never starts its days again: let_go_one)
+                entry["idle_since"] = run.idle_since
             if run.by == "autopilot":  # (what a restart may do with a taken job: flags alone)
                 if _persons_hands(run):
                     entry["hands"] = True
@@ -4477,6 +4646,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             for entry in entries:
                 try:
                     self._restore_job(entry)
+                    back = self.runs.get(entry["id"])
+                    if (back is not None and not back.idle_since  # (never over a press on this desk since)
+                            and (since := entry.get("idle_since")) and type(since) in (int, float)):
+                        back.idle_since = float(since)
                 except Exception:  # (one job that won't come back never keeps the others out)
                     logging.getLogger(__name__).warning("couldn't pick job %s up again", entry.get("id"), exc_info=True)
         finally:
@@ -4864,6 +5037,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     return
                 if blocker.need != "email_code" or blocker.active_at > blocker.paused_at:
                     blocker.tab_touched = True
+                    blocker.idle_since = 0.0  # (as in _pick_up_left)
                 try:
                     self.enqueue(blocker.job_id, submit=blocker.submit, front=True)
                     # the job under way, past its sign-in or code, carries on: Pause queue holds new jobs only (issue
@@ -4999,6 +5173,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         began, at_once = time.time(), self.at_once()  # (for the pass's line in the desk's history)
         run.pass_steps = set()
         run.no_answer = False
+        run.left_mark, run.left_tabs = (), []  # (a new pass: how it leaves its tab is seen as it ends)
         run.last_action = None  # (a new pass: a stop's record never names what an earlier one did)
         ended_as: tuple[str, str, str, str] | None = None  # (how its pages ended, before its stop's page was saved)
         try:
@@ -5014,6 +5189,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                             # this job's from its start until then (the review of jobs at once)
                             await self._take_inbox(run, step=False)
                     await self._strict(self._submit(run) if kind == "submit" else self._drive_again_if_redrawn(run))
+                    await self._mark_as_left(run)
                     self._retry_later(run, kind)  # (the site's passing error: tried again later)
                     if run.retry_at or run.retry_on_start or run.site_gave_up:
                         await self._mark_stop_tab(run)

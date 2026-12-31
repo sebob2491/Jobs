@@ -409,10 +409,18 @@ class Autopilot:
             return
         if self.on:
             self.mend_clock()
+        await self.let_go()
         if self.why_not() or not self.due() or self._waits():
             return
         self._pass = asyncio.ensure_future(self._run_pass())
         await asyncio.shield(self._pass)
+
+    async def let_go(self) -> None:
+        """One of the jobs it took that nobody attended to is let go (Applier.let_go_one), where autopilot is at work:
+        on, not in practice or troubleshooting, the queue this desk's and not paused by the person. (A pile of them
+        waiting is no reason to hold it: it is what this clears.)"""
+        if self.why()[0] in ("", "piled", "missing", "titles", "places"):
+            await self.desk.applier.let_go_one()
 
     def running(self) -> bool:
         return self._pass is not None and not self._pass.done()
@@ -485,14 +493,11 @@ class Autopilot:
         sends = tracker.sends()
         ledger = {r["job_id"] for r in sends if r["state"] in SEND_STATES}
         cap, _ = self.cap_today()
-        from .desk import bot_check_employers, bot_check_hosts, on_checked_host, usual_systems  # (it imports this one)
-
-        walled, usual = bot_check_employers(), usual_systems()
-        checked = bot_check_hosts(walled)
+        judged = self.judged(rows, tracker)
+        walled = judged["walled"]
         await asyncio.sleep(BREATH)
         taken_today = set(self._taken_today(self._taken()))
         names = tracker.employers_of(r["job_id"] for r in sends if r["job_id"] in taken_today)
-        listed, alike = _listed_names(fresh=True), tracker.with_maybe_same()
         week = tracker.week_counts(self.now())
         await asyncio.sleep(BREATH)
         # (those still to be filled may wait for the person too, once they are)
@@ -501,17 +506,12 @@ class Autopilot:
         pile = self.daily_cap * PILE_DAYS - len(self._waiting()) - under_way
         rules = picks.Rules(
             room=max(min(cap - len(taken_today), pile), 0), per_employer=self.per_employer_week,
-            week=week, walled=walled,
-            # (and one whose site refused this search: its openings are kept from before, and it is left alone too)
-            resting=self.resting() | {week_key(name, listed) for name in self.desk.refused_search},
-            walled_taken=sum(1 for name in names.values() if name.strip().casefold() in walled),
-            usual=usual, checked_hosts={r["url"] for r in rows if on_checked_host(r, checked)},
-            had=ledger, key=lambda name: week_key(name, listed),
-            pack_added=autofill.pack_added_employers(str(r.get("company") or "") for r in rows),
-            maybe_same={r["url"] for r in rows if r.get("job_id") in alike})
+            week=week, had=ledger, **judged,
+            walled_taken=sum(1 for name in names.values() if name.strip().casefold() in walled))
         chosen, skipped = picks.for_autopilot(rows, state["settings"], state["profile"]["degree"], rules)
         record["skipped"] = [{"title": s.title, "company": s.company, "url": s.url, "code": s.code}
                              for s in skipped[:SKIPPED_MOST]]
+        record["hidden"] = _hidden(rows, state["settings"], state["profile"]["degree"])
         self._write(record)
         await asyncio.sleep(BREATH)
         full = len(taken_today) >= cap
@@ -542,6 +542,23 @@ class Autopilot:
                 "It picked no more: enough are being filled or wait for you." if pile <= 0 else "Nothing new fits.")
         record.update(ended=self.now(), how=how, said=said)
         self._write(record)
+
+    def judged(self, rows: list[dict[str, Any]], tracker: Any) -> dict[str, Any]:
+        """What picks.Rules holds about these openings whoever picks, autopilot or the person's own batch: the employers
+        left alone or asked of less often, the openings that may be a job the desk has, and how employers are named."""
+        from .desk import bot_check_employers, bot_check_hosts, on_checked_host, usual_systems  # (it imports this one)
+
+        walled = bot_check_employers()
+        checked = bot_check_hosts(walled)
+        listed, alike = _listed_names(fresh=True), tracker.with_maybe_same()
+        return {
+            "walled": walled, "usual": usual_systems(),
+            # (and one whose site refused this search: its openings are kept from before, and it is left alone too)
+            "resting": self.resting() | {week_key(name, listed) for name in self.desk.refused_search},
+            "checked_hosts": {r["url"] for r in rows if on_checked_host(r, checked)},
+            "key": lambda name: week_key(name, listed),
+            "pack_added": autofill.pack_added_employers(str(r.get("company") or "") for r in rows),
+            "maybe_same": {r["url"] for r in rows if r.get("job_id") in alike}}
 
     async def _search(self) -> tuple[str, bool] | None:
         """_search_once, again while the titles or places change under it; None when they kept changing. How it went,
@@ -578,7 +595,7 @@ class Autopilot:
         out: dict[str, Any] = {"on": self.on, "running": self.running(), "why_not": why, "why_code": code,
                                "waits": "",
                                "next": None, "today": None, "cap": self.daily_cap, "cap_why": "", "sending": "",
-                               "last": {k: v for k, v in record.items() if k != "skipped"} or None}
+                               "last": {k: v for k, v in record.items() if k not in ("skipped", "hidden")} or None}
         try:
             out["next"] = self.next_at(out["why_not"])
             out["waits"] = self._waits_said() if not out["why_not"] and not out["running"] and self.due() else ""
@@ -604,10 +621,28 @@ class Autopilot:
                 "queued": sum(r.status == "queued" for r in mine),
                 "waiting": len(self._waiting())}
 
+    def left_out(self) -> list[dict[str, Any]]:
+        """What today's pass didn't apply to, each with its reason's code: the openings it left out, and those the
+        page's filters hid from it."""
+        record = self.record()
+        if record.get("day") != self._day().isoformat():
+            return []
+        return [{name: str(s.get(name) or "") for name in ("title", "company", "url", "code")}
+                for key in ("hidden", "skipped") for s in record.get(key) or [] if isinstance(s, dict)]
+
     def skipped(self) -> list[dict[str, Any]]:
         """The last pass's openings left out, each with why in words."""
         return [{**s, "words": picks.SKIP_WORDS.get(str(s.get("code")), "")} for s in self.record().get("skipped") or []
                 if isinstance(s, dict)]
+
+
+def _hidden(rows: list[dict[str, Any]], settings: dict[str, Any], degree: str | None) -> list[dict[str, str]]:
+    """The openings that would be recommended but for a filter, each with the filter's code. Only said on the page: it
+    changes nothing of what is picked."""
+    kept = {r.get("url") for r in picks.recommended(rows, settings, degree)}
+    return [{**{name: str(r.get(name) or "") for name in ("title", "company", "url")}, "code": code}
+            for r in picks.recommended(rows, {}, degree)
+            if r.get("url") not in kept and (code := picks.hides(r, settings, degree))][:SKIPPED_MOST]
 
 
 def _retry_at(record: dict[str, Any]) -> float:

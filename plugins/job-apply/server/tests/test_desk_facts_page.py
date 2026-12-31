@@ -129,7 +129,7 @@ def test_the_dialog_with_only_the_questions_line_says_answer_them_or_not_now(srv
                 page.on("dialog", lambda d: seen["native"].append(d.message))
                 await open_desk(page, quiet, "openings")
                 await page.wait_for_selector("text=Technician")
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 await page.click("#apply")
                 await page.wait_for_selector("#preflight[open]")
                 seen["lines"] = await page.eval_on_selector_all("#preflight-lines li",
@@ -154,7 +154,7 @@ def test_the_dialog_with_only_the_questions_line_says_answer_them_or_not_now(srv
                                        "url": "https://boards.greenhouse.io/example/jobs/2", "location": "Phoenix, AZ",
                                        "fit": _fit(80)})
                 await page.wait_for_selector("text=Second Tech", timeout=15000)
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 await page.click("#apply")
                 await page.wait_for_timeout(700)
                 seen["second"] = await page.locator("#preflight[open]").count()
@@ -180,7 +180,7 @@ def test_the_dialog_with_a_password_line_too_keeps_its_old_words(srv, job_apply_
                 page = await browser.new_page(viewport={"width": 1200, "height": 700})
                 await open_desk(page, desk, "openings")
                 await page.wait_for_selector("text=Technician")
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 await page.click("#apply")
                 await page.wait_for_selector("#preflight[open]")
                 buttons = await page.eval_on_selector_all("#preflight .actions button",
@@ -194,7 +194,7 @@ def test_the_dialog_with_a_password_line_too_keeps_its_old_words(srv, job_apply_
                                       "location": "Phoenix, AZ", "fit": _fit(80)})
                 await press_menu(page, "openings")
                 await page.wait_for_selector("text=Second Tech", timeout=15000)
-                await page.click("text=Select recommended")
+                await page.evaluate("selectRecommended()")
                 await page.click("#apply")
                 await page.wait_for_selector("#preflight[open]")  # (the password line still stops it)
                 again = await page.eval_on_selector_all("#preflight-lines li", "ls => ls.map((l) => l.innerText)")
