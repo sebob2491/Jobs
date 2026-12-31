@@ -48,7 +48,7 @@ from .desk_open import running_desk as running_desk  # (kept here too, where the
 from .desk_open import window_address as window_address
 from .review_check import agrees_to
 from .systems import SYSTEMS
-from .pipeline import (_CLOSED_IF, _KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, MAIL_WATCH_MAX, OFFERS_GONE,
+from .pipeline import (_CLOSED_IF, _KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, FINISHED, MAIL_WATCH_MAX, OFFERS_GONE,
                        QUEUE_NO_LOCK, Applier, _closed_notice, _maintenance_page, _may_accept_notices,
                        _may_manage_accounts, _secret, _test_identity, once_key, own_key, password_for, placed_key,
                        question_key)
@@ -91,6 +91,7 @@ WINDOW_CODES_MOST = 5
 _clock = time.monotonic  # the clock the codes' age is told by (the tests move it)
 # a job's statuses once it's sent in, or waiting on its review page (APPLICATION_STATUSES): no opening to turn down
 SENT = frozenset(APPLICATION_STATUSES)
+NOT_QUEUED = frozenset({*FINISHED, "skipped"})  # what Apply never queues (ready_passwords)
 # and once it's done with on the desk (the page's DONE): sent in, closed, or skipped. An opening in one is no news
 DONE = frozenset({"applied", "interviewing", "offer", "rejected", "withdrawn", "skipped"})
 # the statuses the person may set on one of their applications themselves (its Change status: /api/job/{id}/status)
@@ -112,7 +113,7 @@ def _recommendations_path() -> Path:
 
 
 SETUP_PATHS = ("hourly", "office", "technician")  # the first-run setup's three kinds of work
-SETUP_SCREENS = range(2, 9)  # its screens after the first (desk.html numbers them), and the one with the consents:
+SETUP_SCREENS = range(2, 8)  # its screens after the first (desk.html numbers them), and the one with the consents:
 SETUP_CONSENTS = 7
 SETUP_FIRST = ("Finish setting up first: it asks what the desk may do for you. Press Finish setting up on the desk's "
                "Home page.")
@@ -145,11 +146,15 @@ def _settings_there() -> dict[str, Any] | None:
     return there
 
 
+def _yes_or_no(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
+
+
 def _lets_more_go(name: str, value: Any) -> bool:
     """Would this value of a setting let something be sent that another value holds back?"""
     if name == "troubleshoot":
         return not value
-    return name in ("auto_submit", "autopilot", "autopilot_checked") and bool(value)
+    return name in ("auto_submit", "autopilot", "autopilot_checked", "makes_passwords") and bool(value)
 
 
 # said on the page while desk.json is there and can't be read
@@ -492,6 +497,7 @@ class Desk:
         # password's name ("workday_password": "2026-11-10"), kept in desk.json: a day, never a password. One typed over
         # it, or forgotten, loses its day
         self.made_passwords: dict[str, str] = {}
+        self.makes_passwords: bool | None = None  # (the person's answer to the desk making passwords; None: not asked)
         # (a password is made, typed or forgotten one at a time, each with its day)
         self._passwords_turn = asyncio.Lock()
         # (one employer is added at a time: its test search is on the site, and the person's list is written)
@@ -569,6 +575,7 @@ class Desk:
             logging.getLogger(__name__).warning("the desk's settings were damaged, and put aside", exc_info=True)
         self._settings_damaged = True
         self.applier.auto_submit = False
+        self.makes_passwords = None  # (a damaged file is no yes: asked again)
         if self.autopilot.on:
             self.autopilot.change({"autopilot": False})
         return None
@@ -577,6 +584,7 @@ class Desk:
         """Every setting as desk.json (`saved`) has it: what it doesn't say is at its default."""
         self.last_seen, self.seen_since = _seconds(saved.get("last_seen")), _seconds(saved.get("seen_since"))
         self.made_passwords = _made_days(saved.get("made_passwords"))
+        self.makes_passwords = _yes_or_no(saved.get("makes_passwords"))
         self.applier.auto_submit = saved.get("auto_submit") is True
         self.applier.tailor = saved.get("tailor_resumes") is True
         self.applier.letters = saved.get("cover_letters") is True
@@ -692,7 +700,7 @@ class Desk:
             "auto_submit": self.applier.auto_submit, "tailor_resumes": self.applier.tailor,
             "cover_letters": self.applier.letters, "cover_letters_approved": self.applier.letters_approved,
             "handled_only": self.handled_only, "setup_path": self.setup_path, "resume_given": self.resume_given,
-            "setup_left": self.setup_left,
+            "setup_left": self.setup_left, "makes_passwords": self.makes_passwords,
             "min_pay": self.min_pay, "posted_within": self.posted_within, "within_miles": self.within_miles,
             **self.chips, "companies": self.companies, "troubleshoot": self.troubleshoot,
             "auto_search": self.auto_search, "dont_wait": self.applier.dont_wait,
@@ -725,8 +733,8 @@ class Desk:
             if self._unsaved or self._settings_damaged:
                 self._save_settings_quietly()
             return True
-        changed = {k: there[k] for k in ("auto_submit", "troubleshoot", "setup_left", *autopilot.SETTINGS,
-                                          *FILTER_SETTINGS)
+        changed = {k: there[k] for k in ("auto_submit", "troubleshoot", "setup_left", "makes_passwords",
+                                          *autopilot.SETTINGS, *FILTER_SETTINGS)
                    if k in there and there[k] != self._settings_seen.get(k)}
         if self._unsaved:  # (set here and not yet written: this desk's, unless theirs holds more back)
             mine = self._settings_now()
@@ -739,6 +747,8 @@ class Desk:
         self._settings_seen.update(changed)
         if "auto_submit" in changed:
             self.applier.auto_submit = changed["auto_submit"] is True
+        if "makes_passwords" in changed:  # (answered on another open desk)
+            self.makes_passwords = _yes_or_no(changed["makes_passwords"])
         if "setup_left" in changed:  # (setup gone on with, or finished, on another open desk)
             self.setup_left = _setup_left(changed["setup_left"])
         if changed.keys() & set(FILTER_SETTINGS):
@@ -1378,6 +1388,8 @@ class Desk:
         # (nor for a first run that never saved a screen, so has no mark: it hasn't been asked either)
         if self.setup_due() or self._first_run(*self._profile()):
             return JSONResponse({"error": SETUP_FIRST, "setup": True}, status_code=409)
+        # (the job sites' passwords these need, made before they're queued: none stops at a sign-in for want of one)
+        no_password = await self.ready_passwords(urls, job_ids)
         # (never Submit for me while troubleshooting: a job queued now could go once it's off)
         notes: dict[str, Any] = {}
         try:
@@ -1391,7 +1403,8 @@ class Desk:
                                  "indeed_said": "Openings tagged On Indeed are yours to open and apply to on Indeed: "
                                                 "the desk doesn't fill or send them."} if notes.get("indeed") else {}),
                              **({"not_interested": notes["not_interested"]} if notes.get("not_interested") else {}),
-                             **({"ordered": True} if notes.get("ordered") else {})})
+                             **({"ordered": True} if notes.get("ordered") else {}),
+                             **({"password_problem": no_password} if no_password else {})})
 
     async def pick_view(self, request: Request) -> Response:
         """The best openings for the person's own batch: {"n": 10} (null for all) answers their addresses in the order
@@ -1784,6 +1797,8 @@ class Desk:
         if "companies" in body and _companies(body["companies"]) is None:
             return self._bad(ValueError(f"companies should be a list of up to {COMPANIES_MOST} company names, each up "
                                         f"to {COMPANY_LONGEST} characters (an empty list, or null, for every company)"))
+        if "makes_passwords" in body and not isinstance(body["makes_passwords"], bool):
+            return self._bad(ValueError("makes_passwords should be true or false"))
         for name in autopilot.SETTINGS:
             if name in body and (problem := autopilot.setting_problem(name, body[name])):
                 return self._bad(ValueError(problem))
@@ -1800,6 +1815,8 @@ class Desk:
             except OSError as e:
                 return self._bad(ValueError(f"Windows didn't let the desk change that ({_first_line(e)})."))
         dropped = self.autopilot.change(body)
+        if "makes_passwords" in body:  # (the person's answer on the page, never Claude's)
+            self.makes_passwords = body["makes_passwords"]
         for name in CHIP_FILTERS:
             if name in body:
                 self.chips[name] = _chips(name, body[name]) or []
@@ -1845,7 +1862,7 @@ class Desk:
         if any(k in body for k in ("auto_submit", "tailor_resumes", "cover_letters", "handled_only", "troubleshoot",
                                    "auto_search", "dont_wait", "learn_from_me", "suggest_similar", "jobs_at_once",
                                    "min_pay", "posted_within", "within_miles", "companies", *CHIP_FILTERS,
-                                   *autopilot.SETTINGS)):
+                                   "makes_passwords", *autopilot.SETTINGS)):
             self._save_settings(pressed=body)
         return JSONResponse({"auto_submit": self.applier.auto_submit, "tailor_resumes": self.applier.tailoring_on(),
                              "cover_letters": self.applier.letters,
@@ -1856,6 +1873,7 @@ class Desk:
                              "learn_from_me": self.applier.learn_from_me,
                              "suggest_similar": self.applier.suggest_similar,
                              "jobs_at_once": self.applier.at_once(), **self.autopilot.saved(),
+                             "makes_passwords": self.makes_passwords is True,
                              **({"autopilot_dropped": dropped} if dropped else {})})
 
     def _forget_openings(self) -> None:
@@ -1947,6 +1965,9 @@ class Desk:
             return self._bad(e)
         # (the answer kept to "Are you 16 or older?": "Under 16" and "16 or 17" are one profile answer, told apart so)
         form["basic"] = list(config.SETUP_BASIC)
+        # (their words from here, not from the state: the state may have been read before the age was saved, and leaves
+        # out what isn't asked of an adult)
+        form["basic_asks"] = {q["id"]: q["ask"] for q in config.question_bank() if q["id"] in config.SETUP_BASIC}
         form["age_16"] = next((a.get("answer") for a in config.saved_answers() if a.get("bank") == "age_16"), None)
         return JSONResponse({"form": form, "can_read": letters.api_key() is not None,
                              "resume_most": profile_setup.RESUME_MOST}, headers={"Cache-Control": "no-store"})
@@ -2386,25 +2407,35 @@ class Desk:
         else:
             return JSONResponse({"error": "The desk makes a password for a job system only."}, status_code=400)
         made: list[str] = []
+        try:
+            await self._make_for(names, made, replace)
+        except config.VaultUnreachable as e:  # (one plain sentence of the desk's own: never a password's)
+            return JSONResponse({"error": str(e)}, status_code=409)
+        except OSError as e:
+            # (a save the file couldn't take, in the system's own words: they name the file, never a password. Any
+            # other failure is _password_route's, said by its kind alone: a secrets.yaml that isn't text fails in words
+            # that quote a byte of it)
+            return self._bad(e)
+        return JSONResponse({"made": made})
+
+    async def _make_for(self, names: list[str], made: list[str], replace: bool = False,
+                        may: Callable[[], bool] = lambda: True) -> None:
+        """config.make_site_password for each of these job systems, those made put in `made` with their day in
+        desk.json (kept for the ones made before a save that failed, too). `may` is asked before each, in this press's
+        turn: Apply's, whose yes may be taken back while one is made. Settings' own Make asks nothing."""
         async with self._passwords_turn:
             await asyncio.to_thread(vault.try_again)  # (a vault out of use, asked once more for this press)
             try:
                 for each in names:
+                    if not may():
+                        break
                     # (off the event loop: the vault's call can wait VAULT_WAIT seconds)
                     if await asyncio.to_thread(config.make_site_password, each, replace):
                         made.append(each)
                         self.made_passwords[each] = _today()
-            except config.VaultUnreachable as e:  # (one plain sentence of the desk's own: never a password's)
-                return JSONResponse({"error": str(e)}, status_code=409)
-            except OSError as e:
-                # (a save the file couldn't take, in the system's own words: they name the file, never a password.
-                # Any other failure is _password_route's, said by its kind alone: a secrets.yaml that isn't text
-                # fails in words that quote a byte of it)
-                return self._bad(e)
             finally:
-                if made:  # (those made before a save that failed keep their day too)
+                if made:
                     self._save_settings_quietly()
-        return JSONResponse({"made": made})
 
     async def password_show_view(self, request: Request) -> Response:
         """Show and Copy: a job system's saved password, the one the desk would type (config.get_secret), given to the
@@ -2861,22 +2892,21 @@ class Desk:
 
     def preflight(self, urls: list[str]) -> list[str]:
         """What will stop these jobs, said before Apply sends them off (the review of Oct 15: a batch of 30 found it
-        out one stop at a time): a job system with no password saved (its jobs stop at the sign-in), no email app
-        password while one of them is on a system that mails a sign-up code or link, and the common questions not
-        answered yet. None when nothing will."""
-        t = self.srv.tracker()
+        out one stop at a time): a job system with no password saved that Apply won't make one for (its jobs stop at
+        the sign-in), no email app password while one of them is on a system that mails a sign-up code or link, and the
+        common questions not answered yet. None when nothing will."""
         by_system: dict[str, int] = {}
         mailing = False
-        for url in urls:
-            item = self._listing(url) or t.find_by_url(url) or {}
-            ats = str(item.get("ats") or detect_ats(str(item.get("apply_url") or url)) or "")
+        for ats in (self._system_of(url) for url in urls):
             if f"{ats}_password" in DESK_PASSWORDS:
                 by_system[f"{ats}_password"] = by_system.get(f"{ats}_password", 0) + 1
             mailing = mailing or f"{ats}_password" in DESK_PASSWORDS or ats in MAILS_CODES
         saved = _saved([*by_system, "email_password"])
+        # (those Apply makes itself aren't listed; with the vault out of use none can be made, so they still are)
+        made = self._makes_passwords() and config.vault_unreachable() is None
         lines = []
         for name, n in sorted(by_system.items(), key=lambda kv: (-kv[1], kv[0])):
-            if not saved[name]:
+            if not saved[name] and not made:
                 lines.append(f"{DESK_PASSWORDS[name]}: no password saved, so {n} of these jobs "
                              f"{'stop' if n != 1 else 'stops'} at the sign-in for you. Make one in Settings, under "
                              "Accounts and passwords, and the desk signs in itself.")
@@ -2887,6 +2917,66 @@ class Desk:
         if left:
             lines.append(f"Answer {left} common question{'s' if left != 1 else ''} first? Each is one stop fewer.")
         return lines
+
+    def _system_of(self, url: str) -> str:
+        """The job system an opening or a saved job's address is on, or ""."""
+        item = self._listing(url) or self.srv.tracker().find_by_url(url) or {}
+        return str(item.get("ats") or detect_ats(str(item.get("apply_url") or url)) or "")
+
+    def _could_make_passwords(self) -> bool:
+        """Does Apply make the passwords its jobs' job systems lack? Only with Make my accounts on, once a first setup's
+        consents were passed (they say so), and never in practice mode or with the desk told never to submit."""
+        if config.never_submit() or self._settings_unloaded or self.setup_due():
+            return False
+        if self._first_run(*self._profile()):
+            return False
+        try:
+            settings = config.Profile.load().settings
+        except ValueError:  # (a profile that doesn't read: the queue says so itself)
+            return False
+        return settings.manage_accounts and not settings.dry_run
+
+    def _makes_passwords(self) -> bool:
+        """_could_make_passwords, once the person has said yes to it (desk.json's makes_passwords, as it is now): on
+        setup's consents screen, Make my accounts' switch, or the page's own button. Nobody is made one before."""
+        return self.refresh_settings() and self.makes_passwords is True and self._could_make_passwords()
+
+    async def ready_passwords(self, urls: list[str], job_ids: list[int]) -> str:
+        """Before Apply's jobs are queued (the person's, or autopilot's): a password of the desk's own made, as Make my
+        passwords makes one, for each job system among them that has none saved (never over one, nor one the
+        environment gives), so no job stops at a sign-in for want of it. Nothing where _makes_passwords says so, and
+        nothing for a job Apply won't queue. Why one couldn't be made, in words for the page, or "": the jobs are
+        queued either way. No password is ever said or logged here."""
+        if not self._makes_passwords():
+            return ""
+        t = self.srv.tracker()
+        rows = self._row_jobs() if any(self._listing(str(url)) is not None for url in urls) else {}
+        systems = []
+        for url in map(str, urls):
+            if not re.match(r"(?i)^(https?|file)://", url) or self.unwanted(url, rows):
+                continue
+            job = self._job_of(url, rows)
+            if job is None and indeed.indeed_url(url) or job is not None and job.get("status") in NOT_QUEUED:
+                continue
+            systems.append(self._system_of(url))
+        for job_id in job_ids:
+            job = t.get(job_id, with_description=False)
+            if job is None or job.get("status") in NOT_QUEUED:
+                continue
+            systems.append(str(job.get("ats") or detect_ats(str(job.get("apply_url") or job.get("url") or "")) or ""))
+        names = list(dict.fromkeys(f"{ats}_password" for ats in systems if f"{ats}_password" in DESK_PASSWORDS))
+        saved = await asyncio.to_thread(_saved, names)
+        names = [name for name in names if not saved[name]]
+        if not names:
+            return ""
+        try:
+            await self._make_for(names, [], may=self._makes_passwords)
+        except config.VaultUnreachable as e:  # (the desk's own sentence, never a password's)
+            return f"The desk couldn't make a password. {e}"
+        except Exception as e:  # (a save's own words name files; by its kind alone, as the password routes say it)
+            logging.getLogger(__name__).warning("making a password for Apply failed (%s)", type(e).__name__)
+            return "The desk couldn't make a password just now. Make one in Settings, under Accounts and passwords."
+        return ""
 
     def questions_left(self) -> int:
         """The Common questions card's questions not answered yet: the bank's and the profile's yes/no facts."""
@@ -3709,6 +3799,7 @@ class Desk:
         for waiting, shown in runs.items():  # (a job whose emailed code Claude is looking for in the person's Gmail)
             shown["mail_wait"], shown["mail_said"] = self.applier.mail_wait(self.applier.runs[waiting])
             shown["gmail"] = self.applier.gmail_looking(waiting)
+            shown["texted"] = self.applier.runs[waiting].mail_texted  # (a code sent to the phone: no inbox has it)
             shown["gmail_note"] = self.applier.gmail_note(waiting)  # (and why Claude no longer does, when it doesn't)
         made = self._rows(prof, profile_problem, settings, t, self.seen_since)
         seen, home, home_problem = made["seen"], made["home"], made["home_problem"]
@@ -3729,6 +3820,9 @@ class Desk:
                         # the screens left of a first setup begun and not finished: Home's Next line goes on from there
                         "setup_left": self.setup_left,
                         "titles": prof.get("preferences.titles") or [], "path": str(config.profile_path()),
+                        # which mail service the email is with, never the address: a stopped card's steps to let the
+                        # desk read it
+                        "mail_service": mailbox.mail_service(str(prof.get("personal.email") or "")),
                         # the highest degree it says the person has (for the filter row's "My degree is enough")
                         "degree": applicant_degree(prof),
                         # whether it says they need a work visa sponsored (for a card's "won't sponsor a work visa")
@@ -3744,6 +3838,11 @@ class Desk:
                          # (Make my accounts as the profile has it, practice mode or not: Settings' switch shows this,
                          # where manage_accounts above is whether the desk may make one now)
                          "manage_accounts_setting": settings.manage_accounts,
+                         # (has the person said the desk may make the passwords; `password_offer`: never asked, and a
+                         # job system has none, so the page asks once)
+                         "makes_passwords": self.makes_passwords is True,
+                         "password_offer": self.makes_passwords is None and not all(kept[n] for n in DESK_PASSWORDS)
+                         and not profile_problem and self._could_make_passwords(),
                          # (as it works here: off on a desk run on its own, whatever desk.json says)
                          "auto_submit": self.applier.auto_submit, "tailor_resumes": self.applier.tailoring_on(),
                          "cover_letters": self.applier.letters,
@@ -3787,6 +3886,8 @@ class Desk:
             "phone": self.phone.public(settings, phone.topic() is not None),
             "password_systems": password_systems(),
             "mail_problem": self.applier.mail_problem,
+            # (the mail service turned the saved app password down: never the password)
+            "mail_refused": bool(self.applier.mail_problem and self.applier._mail_refused),
             # (a password vault that failed or stopped answering: its saved passwords can't be read until it's unlocked
             # and the desk restarted)
             "vault_problem": vault.problem(),

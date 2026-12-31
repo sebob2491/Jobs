@@ -769,6 +769,8 @@ dialog { max-width: min(760px, calc(100vw - 32px)); border: 1px solid var(--line
   background: var(--panel); color: var(--text); padding: 20px; box-shadow: var(--shadow-lg); }
 dialog::backdrop { background: rgba(16,24,40,.45); }
 dialog h2 { font-size: 16px; font-weight: 700; margin: 0 0 8px; }
+#mailset .pw-row input { flex: 1; min-width: 200px; }
+#mailset li { margin: 6px 0; }
 dialog pre { max-height: 50vh; overflow: auto; white-space: pre-wrap; font-size: 12px; background: var(--bg);
   border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
 dialog .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -873,6 +875,7 @@ label.consent input { margin-top: 3px; }
 .notice code { font-size: 13px; }
 .notice details.notice-details { padding: 4px 0 0; border-top: 0; font-size: 13px; color: var(--body); }
 .notice details.notice-details p { margin: 4px 0 0; }
+.offer-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; }
 .notice.tip { display: flex; align-items: flex-start; gap: 12px; }
 .notice.tip > span { flex: 1; }
 .notice .close { color: var(--body); font-size: 16px; line-height: 1.3; }
@@ -1028,7 +1031,7 @@ body.stopped > :not(#stopped) { display: none; }
          control's own show-and-hide is left alone -->
     <div class="top">
       <div class="top-l">
-        <h1 id="page-title">Home</h1>
+        <h1 id="page-title" tabindex="-1">Home</h1>
         <span data-pages="openings applications" hidden><button class="btn" id="area-btn" data-act="area" title="What and where Find jobs searches: the job titles, places and employer lists">What and where</button></span>
         <span data-pages="openings" hidden><button class="btn" id="employer-btn" data-act="employer-add" title="Add an employer Find jobs doesn't search yet, by pasting a link to its site">Add an employer</button></span>
       </div>
@@ -1394,7 +1397,7 @@ body.stopped > :not(#stopped) { display: none; }
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-accounts-name">Make my accounts</p>
-                  <p class="s" id="set-accounts-said">The desk makes your account at each employer with that job system's password, and agrees in your name to the site's terms, and to being considered for other open positions where the site requires it, and nothing else. Never job alerts or a newsletter. When a site refuses your password, it resets it through the site's own Forgot password email. Security questions and picture codes are left to you.</p></div>
+                  <p class="s" id="set-accounts-said">As jobs are queued, the desk makes a strong password for each job system that has none. It makes your account at each employer with it, and agrees in your name to the site's terms, and to being considered for other open positions where the site requires it, and nothing else. Never job alerts or a newsletter. When a site refuses your password, it resets it through the site's own Forgot password email. Security questions and picture codes are left to you.</p></div>
                 <input type="checkbox" class="switch" id="set-accounts" data-setting="manage_accounts" data-state="manage_accounts_setting" aria-labelledby="set-accounts-name" aria-describedby="set-accounts-said">
               </div>
               <div class="setrow">
@@ -1462,7 +1465,7 @@ body.stopped > :not(#stopped) { display: none; }
             </section>
           </div>
           <div class="spanel" id="panel-passwords" data-panel="passwords" hidden>
-            <div class="spanel-h"><h2 id="panel-passwords-h">Accounts and passwords</h2></div>
+            <div class="spanel-h"><h2 id="panel-passwords-h" tabindex="-1">Accounts and passwords</h2></div>
             <section class="card" aria-labelledby="pw-h">
               <div class="card-head"><h2 id="pw-h">Accounts and passwords</h2><span class="pill" id="pw-count"></span></div>
               <!-- (E4: the bargain, E1's sentences; Make my passwords while a job system has none; a row for each job
@@ -1472,6 +1475,7 @@ body.stopped > :not(#stopped) { display: none; }
                   and keeps them in your computer's password vault, or in a file only you can read where it has none.<span
                   id="pw-see"> You can see any of them here.</span></p>
                 <p class="small" id="pw-accounts"></p>
+                <p class="small" id="pw-offer" hidden>The desk makes no passwords as jobs are queued until you say so. <button class="link" data-act="pw-offer-yes">Make them for me</button></p>
                 <p class="small" id="pw-inside" hidden>Passwords are shown only when the Job Desk is opened on its own, not inside Claude.</p>
                 <div class="pw-row" id="pw-make-row" hidden><button class="btn primary" id="pw-make-all" data-act="pw-make-all">Make my passwords</button></div>
                 <p class="set-err" id="pw-make-err" role="alert" hidden></p>
@@ -1851,6 +1855,7 @@ body.stopped > :not(#stopped) { display: none; }
           <select id="setup-miles" data-sw="miles"></select></label></div>
       </div>
       <p class="small" id="setup-covered" role="status"></p>
+      <p class="small" id="setup-address" role="status"></p>
       <p class="small" id="setup-stays"></p>
       <h3>Employers to search</h3>
       <p class="small" id="setup-fit">Ticked to fit your work. Change them if you like.</p>
@@ -1889,17 +1894,6 @@ body.stopped > :not(#stopped) { display: none; }
       <p class="small" id="setup-keeps"></p>
       <div id="setup-consents"></div>
     </section>
-    <section data-step="8" hidden>
-      <p>Many job sites email you a code when you sign in. There are two ways to let the desk use it, and you can skip both.</p>
-      <ul class="small">
-        <li><strong>Through Claude:</strong> with Gmail connected in Claude, Claude reads only the code's email while your
-          chat is open, and the desk types it in.</li>
-        <li><strong>With an app password:</strong> make one for your email address and type it on the desk's own page; the
-          desk then reads codes from your inbox itself. It is never typed in a chat.</li>
-      </ul>
-      <p class="small">Nothing is typed or saved here. You can set either up later in
-        <a href="" id="setup-email-link" target="_blank" rel="noopener">Settings, Email codes</a>.</p>
-    </section>
     <div class="actions" id="setup-actions">
       <span class="small" id="setup-error" role="alert" hidden></span>
       <button type="button" id="setup-theirs" data-act="setup-theirs" hidden>Use the other</button>
@@ -1912,6 +1906,20 @@ body.stopped > :not(#stopped) { display: none; }
       <button type="button" data-act="setup-close">Close</button>
     </div>
   </form>
+</dialog>
+<!-- a card stopped for an emailed code: the steps to let the desk read the inbox (mailOffer) -->
+<dialog id="mailset" aria-labelledby="mailset-h">
+  <h2 id="mailset-h">Let the desk read these from now on</h2>
+  <p class="small">The desk then reads emailed codes and links from your inbox by itself: only mail from the job's own
+    site that arrived after the job began waiting, and it marks nothing as read.</p>
+  <ol id="mailset-steps" class="small"></ol>
+  <form id="mailset-form" autocomplete="off">
+    <div class="pw-row"><input type="password" id="mailset-pw" autocomplete="new-password" aria-label="App password">
+      <button class="btn primary" type="submit" id="mailset-save">Save</button></div>
+  </form>
+  <p class="small" id="mailset-said" role="status"></p>
+  <div class="actions"><button type="button" class="btn" id="mailset-test" data-act="mailset-test" disabled>Test it now</button>
+    <button type="button" class="btn" data-act="mailset-close">Close</button></div>
 </dialog>
 <!-- before Apply sends the ticked jobs off: what will stop them (/api/preflight). Seeing to them first is the default
      button, so Enter never applies -->
@@ -2817,6 +2825,7 @@ async function applyTicked(urls, auto) {
   clearPicked();
   // (two or more queued together go the likeliest to go all the way first: said once, here)
   if (out.ordered) toast(`Queued ${out.queued.length}, the ones likely to go all the way first.`);
+  if (out.password_problem) alert(out.password_problem);
   if ((out.already_applied || []).length) alert("Already applied or skipped, so not queued: " + out.already_applied.join(", ")
     + ". Undo on a skipped job puts it back.");
   if ((out.indeed || []).length) alert((out.indeed_said || "Openings tagged On Indeed are yours to open and apply to on Indeed.")
@@ -3861,6 +3870,91 @@ document.addEventListener("toggle", (e) => {
   if (panel instanceof HTMLDetailsElement && panel.dataset.handoff && panel.open) handoffFill(panel);
 }, true);
 
+// Under a card stopped for an emailed code or link: the offer to let the desk read them by itself from now on, its
+// steps in a window of its own (a card is drawn again under the person's hands: what they type is never in one). Only on
+// a desk opened on its own (never inside Claude), with no password saved for the inbox or the saved one refused
+const MAIL_STEPS = {
+  gmail: ["myaccount.google.com/apppasswords", "https://myaccount.google.com/apppasswords",
+          "It needs 2-Step Verification on first. A work or school account may not offer app passwords.",
+          "Make an app password and name it Job Desk. It is 16 characters."],
+  yahoo: ["login.yahoo.com/account/security", "https://login.yahoo.com/account/security",
+          "Sign in. Under External connections, press Create app password. Not every account has it.",
+          "Type a name, like Job Desk, and press Generate password."],
+  icloud: ["account.apple.com", "https://account.apple.com",
+           "It needs two-factor authentication on first. Sign in, choose Sign-In and Security, then App-Specific Passwords.",
+           "Press Generate an app-specific password and name it Job Desk."],
+  aol: ["login.aol.com/account/security", "https://login.aol.com/account/security",
+        "Sign in and look for app passwords under account security.", "Make one and name it Job Desk."]};
+function mailOffer(r) {
+  if (!state.standalone || r.status !== "needs_you" || r.need !== "email_code" || r.texted) return "";
+  // (none saved, or the saved one turned down by the mail service: never for a passing fault)
+  if ((state.passwords || {}).email && !state.mail_refused) return "";
+  const service = (state.profile || {}).mail_service || "";
+  if (MAIL_STEPS[service]) return `<p class="small"><button type="button" class="link" data-act="mail-offer" data-job="${Number(r.job_id)}">Let the desk read these from now on</button></p>`;
+  const said = service === "microsoft"
+    ? "The desk can't read mail for an Outlook, Hotmail or Live address: it can't be done this way. Do what the card says in the desk's browser window."
+    : service === "other" ? "The desk can't read mail for this email address by itself. It works with Gmail, Yahoo, iCloud and AOL." : "";
+  return said ? `<p class="small" data-mail-cant>${esc(said)}</p>` : "";
+}
+// (which opening of the window an answer is for, and the job whose card opened it)
+let mailRound = 0, mailJob = null;
+function mailOfferOpen(job) {
+  const [shown, url, then, make] = MAIL_STEPS[(state.profile || {}).mail_service] || [];
+  if (!url) return;
+  $("mailset-steps").innerHTML = `<li>Open <a href="${url}" target="_blank" rel="noopener">${shown}</a>. ${esc(then)}</li>
+    <li>${esc(make)}</li>
+    <li>Paste it in the box below, press Save, then Test it now.</li>`;
+  mailRound += 1;
+  mailJob = job;
+  $("mailset-pw").value = "";
+  $("mailset-save").disabled = false;
+  $("mailset-said").textContent = "";
+  $("mailset-test").disabled = !(state.passwords || {}).email;
+  $("mailset").showModal();
+  $("mailset-pw").focus();
+}
+// Closed: the box emptied, and the keyboard back on what opened the window (or on that job's card, once its offer goes)
+$("mailset").addEventListener("close", () => {
+  mailRound += 1;
+  $("mailset-pw").value = "";
+  const task = `#needs .task[data-task="${mailJob}"]`;
+  const back = document.querySelector(`#needs [data-act=mail-offer][data-job="${mailJob}"]`);
+  (back && back.getClientRects().length ? back : document.querySelector(`${task} [data-open]`) || $("needs-h")).focus();
+});
+$("mailset-form").addEventListener("submit", (e) => {  // (the same call as Settings' Email codes makes)
+  e.preventDefault();
+  const box = $("mailset-pw"), said = $("mailset-said"), save = $("mailset-save"), sent = box.value, round = mailRound;
+  if (!sent.trim()) { said.textContent = "Paste the app password first."; box.focus(); return; }
+  save.disabled = true;
+  said.textContent = "";
+  api("/api/password", {name: "email_password", value: sent}).then(() => {
+    changes += 1;
+    if (round !== mailRound) return refresh();
+    // (the keyboard goes on to Test it now only where the person hasn't taken it elsewhere, or typed on)
+    const at = document.activeElement, move = at === document.body || at === save || at === box && box.value === sent;
+    if (box.value === sent) box.value = "";
+    said.textContent = "Saved. Press Test it now.";
+    $("mailset-test").disabled = false;
+    if (move) $("mailset-test").focus();
+    return refresh();
+  }).catch((err) => { if (round === mailRound) said.textContent = err.message; })
+    .finally(() => { if (round === mailRound) save.disabled = false; });
+});
+function mailOfferTest() {
+  const said = $("mailset-said"), btn = $("mailset-test"), round = mailRound;
+  const say = (words) => { if (round === mailRound) said.textContent = words; };
+  btn.disabled = true;
+  said.textContent = "";
+  api("/api/mail/test", {}).then((out) => {
+    say(out.ok ? "It works. The desk signed in to your inbox and read nothing." : `It didn't work: ${out.why}.`);
+  }).catch((err) => say(err.message)).finally(() => {
+    if (round !== mailRound) return;
+    const move = document.activeElement === document.body || document.activeElement === btn;
+    btn.disabled = false;
+    if (move) btn.focus();
+  });
+}
+
 const wentDrawn = new WeakMap();  // each panel, and what it was last drawn from
 // the jobs whose panel the person opened: still open once its card is drawn again (its reason changed, say)
 const wentOpen = new Set();
@@ -4161,7 +4255,7 @@ function taskCard(r, list) {
   const wayOut = (checked || turnedAway) && webUrl(r.posting)
     ? `<p class="small" data-own-browser>${ownLine}</p>${handoffPanel(r)}` : "";
   const first = firstOne ? `<p class="first-one" data-first-one="${id}">${FIRST_SAYS}</p>` : "";
-  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}</div>`;
+  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}${mailOffer(r)}</div>`;
   const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.row_text ? `${q.label} ${q.row_text}` : q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}` + (firstOne ? ":first" : "");
   return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}" role="group">${row}${body}</div>`};
 }
@@ -4604,8 +4698,8 @@ function renderStart() {
   if ($("start-lines").dataset.html !== html) { $("start-lines").innerHTML = html; $("start-lines").dataset.html = html; }
 }
 
-// The unanswered ones the card shows until Show all is pressed: the most asked (each entry's `seen`), so the cards under it
-// stay in sight on a first visit
+// The unanswered ones the card shows until Show all is pressed: the first the desk gives (the most asked, or for hourly
+// work what its forms ask first), so the cards under it stay in sight on a first visit
 const BANK_SHOWN = 4;
 let bankAll = false;
 
@@ -4617,18 +4711,20 @@ function renderBank() {
   const openFacts = facts.filter(unanswered), givenFacts = facts.filter((f) => !openFacts.includes(f));
   $("bank-count").textContent = bankSaid();
   $("bank-count").className = "pill " + (open.length || openFacts.length ? "warn" : "good");
-  // (most asked first; the bank's own order among those asked as often)
-  const asked = open.map((q, i) => [q, i]).sort((a, b) => (b[0].seen || 0) - (a[0].seen || 0) || a[1] - b[1]).map((x) => x[0]);
-  const shown = bankAll ? asked : asked.slice(0, BANK_SHOWN);
-  const more = asked.length - shown.length;
+  // (in the order the desk gives them: the most asked first, or for hourly work what its forms ask first)
+  const shown = bankAll ? open : open.slice(0, BANK_SHOWN);
+  const more = open.length - shown.length;
   // (by group, each under its own line: what the desk does with a Yes and a No differs from one group to the next)
   const groups = [...new Set(openFacts.map((f) => f.group))];
   const background = openFacts.length ? [{key: "facts-h", html: `<div class="bankh"><h3 class="t">About your background</h3></div>`},
     ...groups.flatMap((g) => { const of = openFacts.filter((f) => f.group === g);
       return [{key: `note:${g}`, html: `<p class="small factnote" data-note="${esc(g)}">${esc(of[0].note || "")}</p>`},
         ...of.map(factQuestion)]; })] : [];
-  patch($("bank"), [...background, ...shown.map(bankQuestion), ...(more ? [{key: `more:${asked.length}`, html: `<p class="bankq"><button
-    class="link" data-act="bank-all">Show all ${asked.length}</button></p>`}] : [])]);
+  const questions = [...shown.map(bankQuestion), ...(more ? [{key: `more:${open.length}`, html: `<p class="bankq"><button
+    class="link" data-act="bank-all">Show all ${open.length}</button></p>`}] : [])];
+  // (for hourly work those come first: the background questions are the government's and patents among others)
+  patch($("bank"), (state.profile || {}).setup_path === "hourly" ? [...questions, ...background]
+    : [...background, ...questions]);
   $("bank-done").hidden = !given.length && !givenFacts.length;
   patch($("bank-given"), [...givenFacts.map(factQuestion), ...given.map(bankQuestion)]);
 }
@@ -4852,6 +4948,7 @@ function renderPasswords() {
   $("pw-accounts").textContent = s.manage_accounts
     ? "If you already have an account at an employer with a different password, the desk resets that account's password to this one through the site's own Forgot password email, the first time it signs in there."
     : "If you already have an account at an employer with a different password, the desk can't sign in there until you set this password at the site yourself.";
+  $("pw-offer").hidden = !s.manage_accounts || !!s.makes_passwords;
   $("pw-inside").hidden = own;
   $("pw-make-row").hidden = vaultDown || !systems.some((o) => !pws[o.value]);
   const allErr = pwErr.get("all") || "";
@@ -5263,7 +5360,15 @@ function renderHeader() {
       : {cls: "notice info", tip: "gaps:" + p.gaps.join(","), home: true, html: `Fewer stops: your profile could also hold ${esc(inWords(others.map(profileField)))}.`});
   }
   // on by default since 0.3.67: said until the profile says either way
-  if (s.manage_accounts && !s.manage_accounts_chosen && !p.first_run) notes.push({cls: "notice info", tip: "accounts", html: `The desk now handles your job-site
+  // Make my accounts, on by default since 0.3.67: said until the profile says either way. Where the person was never
+  // asked whether the desk may make the passwords, that question is here instead, and never over a problem's line
+  // (answered here since the page was loaded: the older notice about accounts isn't asked in its place at once)
+  if (s.password_offer) notes.push({cls: "notice info offer", block: true, html: `As jobs are queued, the desk can make a strong password for each job system,
+    and your accounts with it, agreeing in your name to each site's terms, and to being considered for other open positions where the site requires it, and nothing else.
+    If you already have an account on a site, save its password in Settings first, or the desk resets it by email.
+    <span class="offer-acts"><button class="btn sm" data-act="pw-offer-yes">Make them for me</button>
+    <button class="link" data-act="pw-offer-no">Not now</button></span>`});
+  else if (!pwAnswered && s.manage_accounts && !s.manage_accounts_chosen && !p.first_run) notes.push({cls: "notice info", tip: "accounts", html: `The desk now handles your job-site
     accounts: with a password saved in Settings, under Accounts and passwords, it creates the account at each employer
     (agreeing to its terms for you) and, when a site turns your saved password down, resets it to that one through the
     site's "Forgot password" email. To keep doing these yourself, turn off Make my accounts in Settings, under Applying.
@@ -5301,8 +5406,12 @@ function renderHeader() {
   apProblems = asLine ? notes.filter(trouble).map((n) => ({k: n.k || "other", html: n.html.replace('class="primary"', 'class="btn sm"')})) : [];
   // (on Home, Next says what's missing: not said a second time above it)
   const said = !asLine ? notes.filter((n) => !(n.k === "missing" && document.body.dataset.page === "home"))
-    : notes.filter((n) => !trouble(n) && (n.tip === "accounts" || n.cls.includes("never-reached")));
-  patch($("notices"), said.filter((n) => !closed.has(n.tip) && !(n.home && document.body.dataset.page !== "home")).map((n) => ({key: n.cls + ":" + n.html, html: n.tip
+    : notes.filter((n) => !trouble(n) && (n.tip === "accounts" || n.cls.includes("offer") || n.cls.includes("never-reached")));
+  // (the question about passwords never stands over a problem's line, autopilot's red one too, nor beside another
+  // question with its own answers: it's asked once those are gone)
+  const hushed = notes.some((n) => n.cls === "notice bad" || n.k === "restored"
+    || n.cls.includes("never-reached") && document.body.dataset.page === "home") || asLine && apTroubles().length > 0;
+  patch($("notices"), said.filter((n) => !(hushed && n.cls.includes("offer")) && !closed.has(n.tip) && !(n.home && document.body.dataset.page !== "home")).map((n) => ({key: n.cls + ":" + n.html, html: n.tip
     ? `<p class="${n.cls} tip"><span>${n.html}</span><button class="link close" data-act="dismiss" data-tip="${esc(n.tip)}" title="Close this tip" aria-label="Close this tip">✕</button></p>`
     : n.block ? `<div class="${n.cls}">${n.html}</div>` : `<p class="${n.cls}">${n.html}</p>`})));  // (a block: holds a Details, not allowed in a p)
   const skipped = sr.browser_only || [], errs = Object.entries(sr.errors || {});
@@ -6091,8 +6200,8 @@ let setupOffered = false;
 // Screens: 1 welcome, 2 what kind of work, 3 where, 4 about you, 5 jobs and schools, 6 what the desk may do. The
 // welcome is for a first run alone; the step line counts the rest.
 const SETUP_STEPS = ["What kind of work", "Where", "About you", "A few quick questions", "Your jobs and schools",
-                     "What the desk may do for you", "Emailed codes"];
-const SETUP_LAST = 8;
+                     "What the desk may do for you"];
+const SETUP_LAST = 7;
 // (the quick questions are for the hourly path alone: the others skip that screen)
 const setupHasBasic = () => setupWork.path === "hourly";
 const setupNext = (step, by) => { let n = step + by; if (n === 5 && !setupHasBasic()) n += by; return n; };
@@ -6159,11 +6268,17 @@ const setupAsksOne = () => {
   const a = setupWork.base.work_authorization;
   return !!setupRightOf(a) || ["authorized_to_work", "requires_sponsorship", "us_citizen", "us_person"].every((k) => a[k] === null);
 };
+// (beside "not allowed to work", a yes to being a citizen or a US person, or a no to sponsorship, can't stand: left
+// unanswered)
+const setupNotContrary = (a) => ({us_citizen: a.us_citizen === true ? null : a.us_citizen,
+  us_person: a.us_person === true ? null : a.us_person,
+  requires_sponsorship: a.requires_sponsorship === false ? null : a.requires_sponsorship});
 function setupPickRight(choice) {
   const a = setupForm.work_authorization, base = setupWork.base.work_authorization, had = setupRightOf(base);
   for (const k of ["authorized_to_work", "requires_sponsorship", "us_citizen", "us_person"]) a[k] = base[k];
   Object.assign(a, SETUP_RIGHT_SAVES[choice]);
   a.not_allowed = choice === "none";
+  if (a.not_allowed) Object.assign(a, setupNotContrary(a));
   if (choice === "visa") a.requires_sponsorship = had === "visa" ? base.requires_sponsorship : null;
   a.citizenship = choice === "citizen" ? "United States" : usName(base.citizenship) ? "" : base.citizenship;
 }
@@ -6190,21 +6305,24 @@ const SETUP_KIND = {high_school: "high_school", ged: "high_school", associate: "
                     master: "college", doctorate: "college", college: "college", other: "other"};
 const unfinishedSaved = (s) => s.level === "high_school" ? "Some high school" : s.level === "college"
   ? "Some college (no degree)" : s.level === "other" ? `${s.degree || "Program"} (not completed)` : "";
-// The three consents, said as setup says them (skills/setup/SKILL.md, step 4) and Settings does. All that each agrees
-// to, never agrees to and leaves to the person stands in the open words, never behind a fold
+// The three consents, said as setup says them (skills/setup/SKILL.md, step 4) and Settings does: all that each agrees to
+// in one or two sentences in view, and what it never agrees to and leaves to the person under What this means
 const SETUP_CONSENTS = [
   ["accept_cookies", "Accept cookie banners that can't be declined",
-   "The desk declines cookie banners. One that can't be declined waits for you, unless you tick this."],
+   "The desk declines cookie banners. One that can't be declined waits for you, unless you tick this.",
+   "Ticked, the desk accepts a banner that has no way to decline, so the application can go on. Every other banner is declined."],
   ["manage_accounts", "Make my accounts on job sites",
-   "With a password saved in Settings, the desk makes your accounts and agrees in your name to each site's terms, and to "
-   + "being considered for other open positions where the site requires it, and nothing else. Never job alerts or a newsletter. If a site "
-   + "refuses your saved password, the desk resets it through the site's Forgot password email. Security questions and picture codes are "
-   + "left to you. Off: you finish Create Account."],
+   "The desk makes a strong password for each job system on this computer and agrees in your name to each site's terms, and "
+   + "to being considered for other open positions where the site requires it, and nothing else. If you already have an "
+   + "account there, save its password in Settings first, or the desk resets it by email.",
+   "A password is made as jobs are queued, only for a job system that has none, and kept in your computer's password vault, "
+   + "or in a file only you can read where it has none. Never job alerts or a newsletter. A reset goes through the site's "
+   + "own Forgot password email. Security questions and picture codes are left to you. Off: you finish Create Account."],
   ["accept_notices", "Agree to required notices and statements for me",
-   "The desk agrees in your name to an employer's AI screening notice, privacy notice and terms of use. It states that "
-   + "your information is true and complete, or consents to the background check that comes with applying. Every answer "
-   + "comes from your profile or from you. Each is noted in the job's log. Never a newsletter, job alerts, a talent "
-   + "community, texts or calls, a legal waiver or the terms of your employment. Off: it stops at each one for you."],
+   "The desk agrees in your name to an employer's AI screening notice, privacy notice and terms of use. It states that your "
+   + "information is true and complete, or consents to the background check that comes with applying.",
+   "Every answer comes from your profile or from you. Each is noted in the job's log. Never a newsletter, job alerts, a "
+   + "talent community, texts or calls, a legal waiver or the terms of your employment. Off: it stops at each one for you."],
 ];
 // The words of a refusal, under the box they're about (focus there, unless the person has moved on) or above the
 // buttons. The one element moves: redrawing a screen's boxes first puts it home, so it is never thrown away
@@ -6252,7 +6370,9 @@ function setupUnder(boxes) {
   for (const x of boxes) x.setAttribute("aria-invalid", "true");
   box.setAttribute("aria-describedby", "setup-error");
 }
-const setupButton = () => setupStep === SETUP_LAST ? "Done" : setupWork.mode !== "walk" ? "Save" : "Next";
+// (the last screen of a walk ends setup: its button says Done)
+const setupIsDone = () => setupWork.mode === "walk" && setupStep === SETUP_LAST;
+const setupButton = () => setupIsDone() ? "Done" : setupWork.mode !== "walk" ? "Save" : "Next";
 // (a request that never reached the desk has no words of the desk's)
 const setupWords = (err) => err.status ? err.message : `The desk didn't answer. Press ${setupButton()} again.`;
 const setupPause = (ms) => new Promise((done) => setTimeout(done, ms));
@@ -6319,7 +6439,6 @@ async function openSetup(byItself = false, how = "walk", kept = false) {
     setupWork.basic[id] = setupWork.basicWas[id] = said;
   }
   for (const [key] of SETUP_SWITCHES) setupWork.sw[key] = setupWork.swWas[key] = !!(state.settings || {})[key];
-  $("setup-email-link").href = location.href.split("#")[0] + "#settings/email";
   const found = !!(out.form.resume || {}).found, next = left.find((n) => n !== 5 || setupHasBasic());
   setupMin = mode === "list" ? 0 : mode === "fix" ? 4 : first ? 1 : 2;
   setupStep = !first || !next ? setupMin : how === "consents" && left.includes(7) ? 7 : next === 2 && !found ? 1 : next;
@@ -6371,8 +6490,7 @@ const SETUP_LIST = [[2, "Kind of work", "The job titles and kinds of work Find j
   [4, "About you", "Your name, address, age, right to work, self-identification and resume"],
   [5, "Quick questions", "Yes or No questions hourly applications ask"],
   [6, "Jobs and schools", "The jobs and schools applications ask about"],
-  [7, "What the desk may do for you", "Cookies, accounts, notices and other choices"],
-  [8, "Emailed codes", "Two ways to have sign-in codes entered for you"]];
+  [7, "What the desk may do for you", "Cookies, accounts, notices and other choices"]];
 function renderSetupList() {
   $("setup-list").innerHTML = SETUP_LIST.filter(([n]) => n !== 5 || setupHasBasic()).map(([n, name, holds]) =>
     `<button type="button" data-act="setup-go" data-go="${n}"><strong>${esc(name)}</strong><span class="small">${esc(holds)}</span></button>`).join("");
@@ -6383,10 +6501,11 @@ function yesNo(name, question, value, attrs, open = false) {
     <label><input type="radio" name="sf-${name}" value="no" ${attrs} ${value === false ? "checked" : ""}> No</label></fieldset>`;
 }
 const SETUP_HEADS = ["Start with your resume", "What kind of work are you looking for?", "Where do you want to work?", "About you",
-                     "A few quick questions", "Your jobs and schools", "What the desk may do for you", "Emailed codes"];
+                     "A few quick questions", "Your jobs and schools", "What the desk may do for you"];
 const setupTownOf = (f) => [f.personal.city, f.personal.state].map((x) => (x || "").trim()).filter(Boolean).join(", ");
 const setupTown = () => setupWork.town.trim();
 const setupTownKept = () => setupTown() === setupWork.town0;
+let pwAnswered = false;  // (the question about passwords, answered since the page was loaded)
 // the desk's reading of the town as typed (the same one the save makes): {ok, message} or {ok, city, state, zip, known, covered}
 async function setupRead() {
   const at = setupTown();
@@ -6434,19 +6553,20 @@ function renderSetup() {
   if (setupStep === 6) renderSetupRows();
   if (setupStep === 7) {
     // (the first three are kept as the person's own choice as this screen is saved)
-    $("setup-keeps").textContent = `${single ? "Save" : "Next"} keeps the first three as you leave them. You can change all of these later in Settings.`;
-    $("setup-consents").innerHTML = SETUP_CONSENTS.map(([k, label, says]) => `<div class="consent"><label>
+    $("setup-keeps").textContent = `${setupButton()} keeps the first three as you leave them. You can change all of these later in Settings.`;
+    $("setup-consents").innerHTML = SETUP_CONSENTS.map(([k, label, says, more]) => `<div class="consent"><label>
       <input type="checkbox" data-sf-consent="${k}" ${f.settings[k] ? "checked" : ""} aria-describedby="setup-says-${k}"> <strong>${esc(label)}</strong></label>
-      <p class="small" id="setup-says-${k}">${esc(says)}</p></div>`).join("")
+      <p class="small" id="setup-says-${k}">${esc(says)}</p>
+      <details class="meaning"><summary>What this means</summary><p class="small">${esc(more)}</p></details></div>`).join("")
       + SETUP_SWITCHES.map(([k, , label, row]) => `<div class="consent"><label>
       <input type="checkbox" data-sw-switch="${k}" ${setupWork.sw[k] ? "checked" : ""}> <strong>${esc(label)}</strong></label>
       <details class="meaning"><summary>What this means</summary><p class="small">${esc((document.getElementById(row) || {}).textContent || "")}</p></details></div>`).join("");
   }
   $("setup-back").hidden = setupStep <= setupMin;
-  $("setup-next").hidden = setupStep === SETUP_LAST || setupStep === 0;
+  $("setup-next").hidden = setupIsDone() || setupStep === 0;
   $("setup-next").textContent = single ? "Save" : setupStep === 1 && !(f.resume || {}).found ? "I don't have one" : "Next";
   $("setup-next").disabled = setupWork.reading;
-  $("setup-save").hidden = setupStep !== SETUP_LAST;
+  $("setup-save").hidden = !setupIsDone();
 }
 // Screen 1, a first run's: the resume, read at once as it's picked, or "I don't have one"
 function renderSetupFirst() {
@@ -6539,14 +6659,16 @@ function setupTownMoved() {
 // Screen 5, the hourly path's: the few Yes or No questions hourly applications ask most (the Common questions card's own
 // entries, config.SETUP_BASIC), each left alone (nothing written) unless the person picks Yes or No
 // (the work permit is a question for someone under 18: not shown to a person who said they are 18 or older)
-const setupBasicShown = () => ((setupForm || {}).basic || []).filter((id) =>
-  !(id === "work_permit" && ["18-20", "21"].includes(setupWork.bracket)));
+// (the age picked in this window, else the one the profile has)
+const setupBasicShown = () => ((setupForm || {}).basic || []).filter((id) => !(id === "work_permit" && ["18-20", "21"].includes(
+  setupWork.bracket || ageOf((setupForm || {}).work_authorization || {}, (setupForm || {}).age_16))));
 function renderSetupBasic() {
   setupHomeError();
-  const bank = state.bank || [];
+  // (their words come with the form: nothing here waits on the desk's state, or goes by one read before the age was)
+  const asks = (setupForm || {}).basic_asks || {};
   $("setup-basic").innerHTML = setupBasicShown().map((id) => {
-    const q = bank.find((x) => x.id === id);
-    if (!q) return "";
+    const q = {ask: asks[id]};
+    if (!q.ask) return "";
     const v = setupWork.basic[id] || "";
     // (Skip writes nothing: not offered once an answer is saved, which it wouldn't take back)
     const radio = (val, say) => `<label><input type="radio" name="sb-${id}" value="${val}" data-sf-basic="${id}" ${v === val ? "checked" : ""}> ${say}</label>`;
@@ -6643,6 +6765,16 @@ function renderSetupStays() {
   $("setup-stays").textContent = said;
   const about = setupTownKept() ? "" : said;
   if ($("setup-stays-about").textContent !== about) $("setup-stays-about").textContent = about;
+  renderSetupAddress();
+}
+// A screen saved on its own has no About you after it: the street and ZIP code that stay with a new town are said here
+function renderSetupAddress() {
+  const p = setupForm.personal, read = /\d{5}/.test(setupTown());
+  // (only its capitals changed: the same town, nothing to say)
+  const kept = setupWork.mode === "walk" || setupSame(setupTown(), setupWork.town0) || !setupTown() ? []
+    : [p.line1, read ? "" : p.postal_code].map((x) => (x || "").trim()).filter(Boolean);
+  const said = kept.length ? `Your address keeps ${kept.join(", ")}. If you moved, change it under About you.` : "";
+  if ($("setup-address").textContent !== said) $("setup-address").textContent = said;
 }
 // What the desk says of the town typed: never that an area is covered unless a list ticked is of it
 function setupCoveredSaid() {
@@ -7040,6 +7172,8 @@ function setupSyncRight(got) {
   const w = setupWork, f = setupForm.work_authorization, base = w.base.work_authorization, all = [...SETUP_RIGHT, "citizenship"];
   const differ = (x, y) => all.some((k) => (x[k] === "" ? null : x[k]) !== (y[k] === "" ? null : y[k]));
   const mine = differ(f, base), there = differ(got, base);
+  // (read before base takes theirs: only the citizenship written somewhere else)
+  const countryAlone = there && SETUP_RIGHT.every((k) => got[k] === base[k]);
   const take = () => {
     for (const k of all) f[k] = base[k];
     delete f.not_allowed;
@@ -7048,6 +7182,18 @@ function setupSyncRight(got) {
   for (const k of all) base[k] = got[k];
   if (!mine) take();
   else if (there) {
+    // (another country's written there, beside a pick here that isn't a citizen's: it stands, and nothing to ask)
+    if (countryAlone && f.us_citizen !== true && got.citizenship && !usName(got.citizenship)) {
+      f.citizenship = got.citizenship;
+      return;
+    }
+    if (f.authorized_to_work === false && got.authorized_to_work === false) {  // (not allowed, said on both sides)
+      Object.assign(f, {us_citizen: got.us_citizen, us_person: got.us_person, requires_sponsorship: got.requires_sponsorship},
+        setupNotContrary(got));
+      f.citizenship = usName(got.citizenship) ? "" : got.citizenship;
+      f.not_allowed = true;
+      return;
+    }
     if (SETUP_RIGHT.every((k) => f[k] === got[k])) {  // (the same answers: their citizenship as those have it)
       f.citizenship = f.us_citizen === true ? f.citizenship || got.citizenship : usName(got.citizenship) ? "" : got.citizenship;
       return;
@@ -7326,6 +7472,8 @@ const SETUP_SAVES = {
   },
   7: async (w) => {
     await setupProfile({settings: setupForm.settings}, ["settings"]);
+    // (passed with Make my accounts on, its words read: the desk may make the passwords)
+    if (setupForm.settings.manage_accounts) await setupPost("/api/settings", {makes_passwords: true});
     for (const [key, where] of SETUP_SWITCHES) {
       if (w.sw[key] === w.swWas[key]) continue;
       await (where === "desk" ? setupPost("/api/settings", {[key]: w.sw[key]})
@@ -7449,7 +7597,13 @@ async function setupNextPressed() {
     await setupEnd(true);
     return null;
   }
-  setupShow(Math.min(SETUP_LAST, setupNext(step, 1)));
+  if (step === SETUP_LAST) {  // (Done)
+    const left = setupUnsaved();  // (filled in on a screen passed, by a reading that took its time)
+    if (left.length) { setupShow(left[0]); return {text: "Something here isn't saved yet. Check it, then press Next.", box: ""}; }
+    await setupEnd(true);
+    return null;
+  }
+  setupShow(setupNext(step, 1));
   refresh().catch(() => {});  // (the screen shown is theirs to use meanwhile)
   return null;
 }
@@ -7467,7 +7621,7 @@ async function setupEnd(finished, lost = "") {
   try {
     // (opened at the consents by Apply: a screen before them not passed yet is still to come, from Home)
     const later = w.why && w.left.some((n) => n < 7 && (n !== 5 || w.path === "hourly"));
-    if (walked && w.left.length) await api("/api/setup/left", later ? {passed: SETUP_LAST} : {done: true});
+    if (walked && w.left.length && !later) await api("/api/setup/left", {done: true});
     if (w.saved) await api("/api/setup/done", {});
     let looking = w.searched && ((state || {}).search || {}).status === "running";
     if (setupCanSearch(w) && (w.stale || walked && w.first && !w.searched)) { await setupLook(w); looking = true; }
@@ -7508,12 +7662,9 @@ $("setup").addEventListener("close", () => {  // (a second Escape, which a page 
   if (!setupForm) return;
   if (setupBusy || setupWork.reading) setupWork.shut = true; else setupEnd(false, setupLost());
 });
-$("setup-form").addEventListener("submit", (e) => {  // (Done, on the last screen: everything before it is saved)
+$("setup-form").addEventListener("submit", (e) => {  // (Done, on the last screen: it saves as Next does, then ends)
   e.preventDefault();
-  if (!setupForm || setupBusy) return;
-  const left = setupUnsaved();  // (filled in on a screen passed, by a reading that took its time)
-  if (left.length) { setupShow(left[0]); setupSay("Something here isn't saved yet. Check it, then press Next."); return; }
-  setupEnd(true);
+  setupPress();
 });
 
 // The pages of the side menu, by the address's "#name", each with its heading in the top bar. route shows the page
@@ -7764,6 +7915,8 @@ function saveSetting(control, value, undo) {
   // (the desk's answer, the setting as it now stands, is what the page draws until the next state is in: a panel
   // opened meanwhile would show the switch as it was before)
   return saveRow(control, async () => {
+    // (the yes to the passwords first: where it can't be saved, the profile isn't changed and the switch goes back)
+    if (control.dataset.setting === "manage_accounts" && value === true) await api("/api/settings", {makes_passwords: true});
     const now = await api("/api/profile/settings", {key: control.dataset.setting, value});
     if (state && control.dataset.setting in now)
       state.settings[control.dataset.state || control.dataset.setting] = now[control.dataset.setting];
@@ -8357,6 +8510,9 @@ document.addEventListener("click", (e) => {
   if (a === "update-check") saveRow(t, () => api("/api/update/check", {}));  // (Check now: the server keeps its pace)
   if (a === "update-start") updateNow(t);
   if (a === "mail-test") mailTest(t);
+  if (a === "mail-offer") mailOfferOpen(Number(job));
+  if (a === "mailset-test") mailOfferTest();
+  if (a === "mailset-close") $("mailset").close();
   // Accounts and passwords (E4): Make my passwords (here and in Getting started), the API key's row, the form's Close
   if (a === "pw-make-all") makeAllPw();
   if (a === "pw-key-save") openPwForm("anthropic");
@@ -8430,6 +8586,19 @@ document.addEventListener("click", (e) => {
   if (a === "safety-close") $("safety").close();
   // (the blue note about accounts: Make my accounts kept on, said in the profile, so the note is done)
   if (a === "accounts-keep") act(() => api("/api/profile/settings", {key: "manage_accounts", value: true}));
+  // the desk may make the job sites' passwords, or not (the notice, and Settings' line): the person's own press
+  if (a === "pw-offer-yes" || a === "pw-offer-no") {
+    // (the button goes with its line: the keyboard to the heading of where it was)
+    const to = $(t.closest("#panel-passwords") ? "panel-passwords-h" : "page-title"), yes = a === "pw-offer-yes";
+    act(async () => {
+      await api("/api/settings", {makes_passwords: yes});
+      if (yes) await api("/api/profile/settings", {key: "manage_accounts", value: true});
+      pwAnswered = true;
+    }).then(() => {  // (never from where the person has gone meanwhile)
+      const at = document.activeElement;
+      if (!at || at === document.body || at === t) to.focus({preventScroll: true});
+    });
+  }
   if (a === "ni-close") { niUrl = null; $("ni").close(); }
   if (a === "notes") {
     act(async () => {

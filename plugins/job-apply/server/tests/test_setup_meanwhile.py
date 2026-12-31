@@ -240,7 +240,7 @@ def test_setup_finished_on_another_desk_is_asked_for_no_more(srv, job_apply_home
     _own_profile()
 
     async def body(page, d):
-        d.setup_left = [7, 8]
+        d.setup_left = [7]
         d._save_settings()
         await page.evaluate("refresh()")
         before = await page.inner_text("#next-act button")
@@ -345,7 +345,7 @@ def _apply(d):
 
 def test_nothing_is_queued_while_the_settings_have_not_been_read(srv, job_apply_home, monkeypatch):
     _own_profile()
-    (config.home() / "desk.json").write_text('{"setup_left": [7, 8]}', encoding="utf-8")
+    (config.home() / "desk.json").write_text('{"setup_left": [7]}', encoding="utf-8")
     real = desk._settings_there
 
     def locked():

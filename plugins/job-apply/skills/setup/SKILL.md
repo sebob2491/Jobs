@@ -59,7 +59,7 @@ The desk's page has its own first-run setup (a welcome, the kind of work, where,
 their resume was optional: those are asked when a form needs them. When `setup_status` says `not_asked_for_hourly_work`, leave those fields alone in chat
 (and when the doctor says "Not asked for hourly work", it means the same) unless the person wants to answer them now.
 Never fill an age or a work-authorization answer the person didn't give.
-The page's setup does not make or ask for site passwords (at Apply the desk says which job system has none saved, and **Make my passwords** under **Settings, Accounts and passwords** makes them at one press, on the desk's page); never ask for one in chat.
+The page's setup does not ask for site passwords: with **Make my accounts** on, queuing a job makes one for each job system that has none (never over one saved there), once the person said yes on the page. Never ask for one in chat.
 
 ### Stage 1: before the first application
 
@@ -139,7 +139,8 @@ The page's setup does not make or ask for site passwords (at Apply the desk says
      (TI's "Agree and Proceed") waits for them. Ask whether the desk may accept those for
      them (`settings.accept_cookies: true`); leave it off unless they say yes.
    - Accounts on job sites (default: on): tell them the desk creates their accounts itself
-     (agreeing to each site's terms in their name, and to being considered for other open
+     (making a strong password on their computer for each job system that has none; someone with an account at an
+     employer already saves its password first, or the desk resets it by email; agreeing to each site's terms in their name, and to being considered for other open
      positions where a site won't make the account without that, and nothing else, never job alerts or a
      newsletter; a form's security questions come up on the desk's card for them, never
      remembered; a picture code stays theirs) and, when a site refuses their saved password,
@@ -187,7 +188,9 @@ The page's setup does not make or ask for site passwords (at Apply the desk says
      per company, as do SCREEN's, Nikon Precision's, Benchmark's and Daifuku's. **Make my
      passwords** under **Settings, Accounts and passwords** makes one strong password per job system, on their computer (in its
      password vault: Windows Credential Manager, the macOS Keychain or a Linux keyring); with
-     one saved, the desk makes their accounts and signs them in. Otherwise the user creates
+     one saved, the desk makes their accounts and signs them in. With **Make my accounts** on, and once they said yes
+     on the desk's page, queuing a job makes the ones it needs by itself; someone who already has an account at an employer saves its password there first, or the
+     desk resets it by email. With it off, the user creates
      `~/.job-apply/secrets.yaml` themselves, for example `workday_password: "..."`, and runs
      `chmod 600` on it. Never ask them to paste a password into the chat.
    - The desk's browser window opens with its own profile when the desk applies. Without

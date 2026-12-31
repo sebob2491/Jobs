@@ -857,13 +857,19 @@ FACT_NOTES: dict[str, str] = {
 NO_EMPLOYERS_YET = "Add your jobs to your profile first, then answer this."
 
 
+_HOURLY_LAST_FACTS = ("background.government_employee", "history.us_government_employee",
+                      "background.defense_department", "background.intellectual_property")
+
+
 def profile_facts(prof: Profile) -> list[dict[str, Any]]:
     """PROFILE_FACTS as the Common questions card shows them: each its path ("key"), its question ("ask") and the
     person's answer in the profile ("Yes", "No", or None where it isn't said), read as the rules read it."""
     from .autofill import _fact  # (autofill reads profiles: imported when asked)
 
     out = []
-    for path, ask in PROFILE_FACTS:
+    # (for hourly work, what its forms hardly ask, the government's and patents, comes last)
+    last = _HOURLY_LAST_FACTS if desk_setup()["path"] == "hourly" else ()
+    for path, ask in sorted(PROFILE_FACTS, key=lambda f: f[0] in last):
         said = _fact(prof, path)
         group = FACT_GROUPS.get(path, "background")
         fact = {"key": path, "ask": ask, "answer": "Yes" if said is True else "No" if said is False else None,
@@ -1915,6 +1921,11 @@ def kind_titles(prof: Profile) -> list[str]:
     return out
 
 
+# A bank entry's keys that say when it is asked and what else answers it (question_bank.yaml's head notes): the desk's,
+# never the page's
+BANK_RULES = ("no_from", "yes_from", "all_of", "minors_only", "hourly_only", "job_held_only", "numeric", "from_profile")
+
+
 def _bank_entries() -> list[dict[str, Any]]:
     """data/question_bank.yaml's entries that can be used: an id, a question to ask, a pattern that compiles.
     A bank that can't be read is no bank: the desk goes on without it. Each entry and its lists are the caller's own."""
@@ -1945,8 +1956,8 @@ def question_bank() -> list[dict[str, Any]]:
     with the person's answer from answers.yaml where they gave one ("answer"), and how many of the nightly's
     applications asked it ("seen": the desk's card shows the most asked first)."""
     given = {a.get("bank"): a.get("answer") for a in saved_answers() if a.get("bank")}
-    return [{k: e[k] for k in ("id", "ask", "kind", "choices", "match", "example", "seen", "plain") if k in e}
-            | {"answer": given.get(e["id"])} for e in _bank_entries()]
+    keys = ("id", "ask", "kind", "choices", "match", "example", "seen", "plain", *BANK_RULES)
+    return [{k: e[k] for k in keys if k in e} | {"answer": given.get(e["id"])} for e in _bank_entries()]
 
 
 def _current_bank_patterns(saved: list[dict[str, Any]]) -> None:
@@ -1957,6 +1968,33 @@ def _current_bank_patterns(saved: list[dict[str, Any]]) -> None:
     for item in saved:
         if isinstance(item.get("bank"), str) and item["bank"] in current:
             item["match"] = current[item["bank"]]
+
+
+def _keep_in_profile(keys: tuple[str, ...], value: Any) -> None:
+    """A common question the profile has a line of its own for (the entry's from_profile): the person's newest answer
+    written there too, so the two are one answer. Nothing without a profile, nor over a line the desk can't read as
+    one number (a range the person wrote), nor where the line isn't there and the layout has no safe place for it (the
+    answer is kept in answers.yaml all the same); a ValueError where a line that is there can't be changed safely."""
+    from .autofill import _one_number  # (autofill reads this module)
+
+    path = profile_path()
+    with PROFILE_LOCK:
+        if not path.exists():
+            return
+        text = path.read_text(encoding="utf-8")
+        had: Any = "?"
+        try:
+            had = Profile(yaml.safe_load(text) or {}).get(".".join(keys))
+            if value in (None, "") and had in (None, "") \
+                    or had not in (None, "") and _one_number(had, "hours_per_week") is None:
+                return
+            text = set_yaml_value(text, keys, None if value in (None, "") else value)
+        except (ValueError, yaml.YAMLError) as e:
+            if had in (None, ""):
+                return
+            raise ValueError(f"Your profile couldn't be changed here ({e}): set {keys[-1]} under {keys[0]}: in "
+                             f"{path} yourself") from None
+        write_text_atomic(path, text)
 
 
 def save_bank_answer(bank_id: str, answer: Any) -> None:
@@ -1970,6 +2008,17 @@ def save_bank_answer(bank_id: str, answer: Any) -> None:
         answer = answer.strip()
     if entry.get("kind") == "choice" and answer not in (None, "") and answer not in (entry.get("choices") or []):
         raise ValueError(f"{answer!r} isn't one of that question's choices")
+    if entry.get("numeric") and answer not in (None, ""):
+        from .autofill import _one_number  # (autofill reads this module)
+
+        answer = _one_number(answer, "hours_per_week")
+        if answer is None:
+            raise ValueError("Type the hours as one number, such as 30.")
+    # (an empty answer where none was kept takes away nothing the person wrote in the profile themselves)
+    if (path := entry.get("from_profile")) and (
+            answer not in (None, "") or any(a.get("bank") == bank_id for a in saved_answers())):
+        # (first: a profile that can't be changed keeps both as they were)
+        _keep_in_profile(tuple(path.split(".")), answer)
     with ANSWERS_LOCK:  # (read, changed and written as one)
         data = _answers_file()
         old = data.get("answers")

@@ -40,6 +40,18 @@ IMAP_HOSTS = {
     "yahoo.com": "imap.mail.yahoo.com", "icloud.com": "imap.mail.me.com", "me.com": "imap.mail.me.com",
     "aol.com": "imap.aol.com",
 }
+def mail_service(address: str) -> str:
+    """Which mail service an address is with, for the page's steps to let the desk read it: "gmail", "yahoo",
+    "icloud" or "aol" (IMAP_HOSTS'), "microsoft" (its sign-in takes no app password), "other", or "" for no address."""
+    domain = address.strip().rsplit("@", 1)[-1].lower() if "@" in address else ""
+    if not domain:
+        return ""
+    if (host := IMAP_HOSTS.get(domain)) is not None:
+        return {"imap.gmail.com": "gmail", "imap.mail.yahoo.com": "yahoo", "imap.mail.me.com": "icloud",
+                "imap.aol.com": "aol"}[host]
+    return "microsoft" if domain.split(".")[0] in ("outlook", "hotmail", "live", "msn") else "other"
+
+
 # The addresses each job system sends its codes and links from
 ATS_MAIL_DOMAINS = {s.key: set(s.mail_domains) for s in SYSTEMS if s.mail_domains is not None}
 # A refusal says so, whatever else it says ("Too many login failures, try again later" is still one)

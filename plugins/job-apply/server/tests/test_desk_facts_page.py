@@ -214,9 +214,9 @@ def test_getting_started_and_settings_count_the_facts_with_the_bank(srv, job_app
     """Test 9: "X of Y answered" is over the bank's questions and the facts, on Getting started's line and Settings'
     row, and the line is done only once both are."""
     desk = _desk(srv)
-    total = len(desk.state()["bank"]) + 12
     for f in desk.state()["facts"][:2]:  # (the tests' profile already says the last two)
         config.save_profile_fact(f["key"], "No")
+    total = len(desk.state()["bank"]) + 12  # (after: a No to government work answers the bank's question of it too)
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -305,3 +305,36 @@ def test_each_group_of_facts_has_its_own_line_and_the_employer_list_waits_for_jo
                                  "employer you have ever worked for, including agencies, temp work, internships and "
                                  "military service?"), seen
     assert seen["blocked"] == "Add your jobs to your profile first, then answer this." and seen["choices"] == 0, seen
+
+
+@pytest.mark.parametrize("path", ["hourly", "office"])
+def test_the_card_shows_hourly_works_questions_above_the_background_in_the_desks_order(srv, job_apply_home, path):
+    """For hourly work the card asks what hourly forms ask first, above About your background (the government's and
+    patents among it, last); any other path keeps the background first and the most asked after it."""
+    job_apply_home.mkdir(parents=True, exist_ok=True)
+    (job_apply_home / "desk.json").write_text(json.dumps({"setup_path": path}), encoding="utf-8")
+    desk = _desk(srv)
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page(viewport={"width": 1200, "height": 900})
+                await open_desk(page, desk, "answers")
+                await page.wait_for_selector("#bank-card:not([hidden]) .bankh")
+                got = await page.eval_on_selector_all("#bank [data-bank], #bank [data-fact]",
+                                                      "s => s.map((e) => e.dataset.bank || e.dataset.fact)")
+                await browser.close()
+                return got
+        finally:
+            await desk.stop()
+
+    got = run(go())
+    bank = [q["id"] for q in desk.state()["bank"] if q.get("answer") in (None, "")][:4]
+    open_facts = [f for f in desk.state()["facts"] if f["answer"] is None]
+    groups = list(dict.fromkeys(f["group"] for f in open_facts))  # (the card draws them a group at a time)
+    facts = [f["key"] for f in sorted(open_facts, key=lambda f: groups.index(f["group"]))]
+    assert got == (bank + facts if path == "hourly" else facts + bank), got
+    if path == "hourly":
+        assert got[0] == "weekends" and got.index("background.intellectual_property") \
+            > got.index("background.board_member"), got

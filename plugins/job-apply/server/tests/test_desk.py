@@ -1541,7 +1541,7 @@ def test_the_tailoring_switch_is_kept_and_its_waiting_jobs_listed(srv, job_apply
                             "auto_search": False, "jobs_at_once": 1,  # (the tests' profile: one at a time)
                             "dont_wait": False, "learn_from_me": True, "suggest_similar": True, "companies": [],
                             "autopilot": False, "autopilot_at": "09:00", "daily_cap": 10, "per_employer_week": 2,
-                            "autopilot_checked": None})
+                            "autopilot_checked": None, "makes_passwords": False})
                 await desk.applier.stop()  # hold the queue still while the waiting job is set up
                 desk.applier.runs[job["id"]] = Run(job["id"], "FSE", "Example Fab", status="needs_you", need="tailor")
                 state = (await c.get("/api/state", headers=h)).json()
@@ -2977,7 +2977,7 @@ def test_apply_says_first_what_will_stop_the_ticked_jobs(srv, job_apply_home):
     lines = desk.preflight(urls)
     assert len(lines) == 1 and "common question" in lines[0], lines
     for q in autofill.common_questions(config.Profile.load()):
-        config.save_bank_answer(q["id"], (q.get("choices") or ["Yes"])[0] if q.get("kind") == "choice" else "Ask me")
+        config.save_bank_answer(q["id"], (q.get("choices") or ["Yes"])[0] if q.get("kind") == "choice" else "30")
     for fact in config.profile_facts(config.Profile.load()):  # (the card's yes/no facts count with the bank's)
         config.save_profile_fact(fact["key"], "No")
     assert desk.preflight(urls) == []

@@ -540,7 +540,8 @@ def test_the_hourly_common_questions_ask_a_yes_or_no_and_lift_50_says_it_is_aske
         assert re.search(BANK[bank_id]["match"], BANK[bank_id]["example"], re.I), bank_id
     assert {q["id"] for q in BANK.values() if q.get("plain")} == {
         *HOURLY_IDS, "drug_test", "military_service", "government_employee", "board_of_directors", "medicare_exclusion",
-        "travel", "prominent_government_position", "work_permit"}
+        "travel", "prominent_government_position", "work_permit", "background_and_drug", "other_name",
+        "restaurant_experience", "second_job", "notice_period"}
     assert all("plain" not in q for q in autofill.common_questions(config.Profile({})))  # (the desk's own)
     assert BANK["lift_50"]["ask"] == "Can you lift up to 50 pounds? (Asked again for heavier weights.)"
 
@@ -690,7 +691,7 @@ def test_each_new_way_of_asking_is_one_entrys(bank_id, label):
 @pytest.mark.parametrize("label", [
     # a drug test: ever failed or refused, a kind of test, who pays, a time, another check or a record in the same label
     "Have you ever failed a drug test?", "Have you ever refused to take a drug test?",
-    "Have you ever tested positive on a drug test?", "Are you willing to submit to a background check and drug test?",
+    "Have you ever tested positive on a drug test?",
     "Are you willing to submit to a drug test and background check?",
     "Are you willing to take a drug test? Kratom and CBD are tested.",
     "Are you willing to undergo random drug testing throughout employment?",
@@ -918,7 +919,8 @@ def test_the_kind_of_work_and_the_shift_are_answered_as_the_older_ways_of_asking
     for said, picked in (("Full Time", "Full-Time"), ("Part Time", "Part-Time"), ("Either", None)):
         ans = _resolve("What type of employment are you looking for", _kept("schedule_type", said), "select",
                        options=["Select One", *kinds])
-        assert ans is not None and ans.value == said and autofill.choose_option(ans.value, kinds) == picked, ans
+        assert (ans is None if picked is None
+                else ans is not None and ans.value == said and autofill.choose_option(ans.value, kinds) == picked), ans
     shifts = ["Day", "Early Morning", "Evening", "Overnight", "Weekend"]
     for said in ("Days", "Evenings", "Nights", "Any shift"):
         ans = _resolve("Shift Availability (check all that apply)", _kept("shift", said), "select", options=shifts)
@@ -939,7 +941,6 @@ def test_a_combined_background_and_drug_test_label_is_never_answered_from_either
         "Our policy requires that if offered a position, you must successfully complete a background and/or a drug "
         "test prior to starting work. A criminal conviction will not necessarily disqualify you. Do you agree to a "
         "background check and/or a drug test?",
-        "Are you willing to submit to a background check and drug test?",
         "Do you agree to a background check and/or a drug screen?",
         "Do you consent to a background check? A criminal conviction does not automatically disqualify you.",
         "Are you willing to submit to a background check if you have a felony conviction?",
@@ -963,15 +964,18 @@ def test_every_common_questions_example_is_its_own_and_no_other_entry_takes_it()
 
 def test_the_profile_answers_a_common_question_first_so_the_desk_doesnt_ask_it():
     """The desk doesn't ask a common question the profile already answers (tried with the entry's example): the tests'
-    profile says it is willing to travel, so the travel question isn't asked of it; a profile that says nothing is
-    asked every new one. The tests' profile holds no answer to the others."""
+    profile says it is willing to travel, so the travel question isn't asked of it, and that they're over 18, so no work
+    permit is; a profile that says nothing is asked every new one. The tests' profile holds no answer to the others."""
     from job_apply import autofill as af
 
     asked = {q["id"] for q in af.common_questions(config.Profile.load())}
     assert "travel" not in asked  # (the profile's willing_to_travel)
-    assert set(NEW_IDS) - {"travel"} <= asked, set(NEW_IDS) - asked
+    assert "work_permit" not in asked
+    assert set(NEW_IDS) - {"travel", "work_permit"} <= asked, set(NEW_IDS) - asked
     bare = {q["id"] for q in af.common_questions(config.Profile({}))}
-    assert set(NEW_IDS) <= bare and len(bare) == len(BANK) == 34
+    # (never by itself; hourly work's alone; only while a job is held)
+    not_asked = {i for i, q in BANK.items() if q.get("all_of") or q.get("hourly_only") or q.get("job_held_only")}
+    assert set(NEW_IDS) <= bare and bare == set(BANK) - not_asked and len(BANK) == 40
     assert "current_pay" not in BANK  # (a rule leaves one's current pay to the person on purpose: `other_salary`)
 
 
@@ -1143,3 +1147,531 @@ def test_the_grid_takes_no_open_availability_wording_the_common_question_refuses
     assert not re.search(BANK["open_availability"]["match"], label, re.I), label
     prof = config.Profile({"preferences": {"availability": _EVERY_DAY}})
     assert _resolve(label, prof) is None, label
+
+
+def _value(label, prof, options=("Yes", "No"), kind="radio_group"):
+    field = {"kind": kind, "label": label} | ({"options": list(options)} if kind != "text" else {})
+    ans = autofill.resolve_field(field, prof)
+    return None if ans is None else ans.value
+
+
+def _sections(**sections):
+    return config.Profile({k: dict(v) if isinstance(v, dict) else v for k, v in sections.items()})
+
+
+def _own(bank_id, answer):
+    return {"match": BANK[bank_id]["match"], "answer": answer, "bank": bank_id}
+
+
+def _card(prof):
+    return [q["id"] for q in autofill.common_questions(prof)]
+
+
+# each pair in both questions' words: the fact as the card asks it, then the common question's example
+_NO_FROM = [
+    ("background.government_employee", "Do you work for a federal, state or local government, or have you in the last "
+     "5 years?", "government_employee"),
+    ("background.board_member", "Do you sit on a board of directors, or plan to?", "board_of_directors"),
+    ("background.military", "Have you ever served in any country's armed forces?", "military_service"),
+    ("background.outside_work", "If hired, will you keep another job or a business of your own?", "second_job"),
+    ("history.us_military", "Have you ever served in the U.S. military (active duty, the Reserves or the National "
+     "Guard)?", "military_service"),
+]
+
+
+def test_the_pairs_of_facts_and_questions_are_these():
+    assert dict(config.PROFILE_FACTS).keys() >= {fact for fact, _, _ in _NO_FROM}
+    for fact, words, _ in _NO_FROM:
+        assert dict(config.PROFILE_FACTS)[fact] == words
+    assert sorted((fact, i) for i, q in BANK.items() for fact in q.get("no_from", [])) == \
+        sorted((fact, i) for fact, _, i in _NO_FROM)
+
+
+@pytest.mark.parametrize("fact, words, bank_id", _NO_FROM)
+def test_a_no_to_the_wider_fact_answers_the_common_question(fact, words, bank_id):
+    section, key = fact.split(".")
+    q = BANK[bank_id]
+    prof = _sections(**{section: {key: False}})
+    assert _value(q["example"], prof, q["choices"]) == "No"
+    assert bank_id not in _card(prof)
+    # never from a Yes, never where nothing is said, and the person's own answer wins
+    yes = _sections(**{section: {key: True}})
+    assert _value(q["example"], yes, q["choices"]) != "No"
+    assert _value(q["example"], _sections(), q["choices"]) is None and bank_id in _card(_sections())
+    own = _sections(**{section: {key: False}, "answers": [_own(bank_id, "Yes")]})
+    if fact == "background.government_employee":  # (no rule of the profile's reads this wording itself)
+        assert _value(q["example"], own, q["choices"]) == "Yes"
+
+
+@pytest.mark.parametrize("label", [
+    "In the last 10 years, have you been an employee of a U.S. federal, state, or local government?",
+    "In the last 5 years, have you been a contractor for the federal, state, or local government?",
+    "In the last 5 years, has a family member been an employee of a U.S. federal, state, or local government?",
+    "Do you currently hold or have you held a prominent government position in the last 5 years?",
+    "Are you currently subject to a non-compete or employment agreement with another employer?",
+])
+def test_a_wider_no_answers_no_other_wording(label):
+    prof = _sections(background={"government_employee": False}, history={"us_government_employee": False})
+    assert _value(label, prof) is None
+
+
+def test_someone_who_served_in_the_us_military_is_never_answered_no():
+    prof = _sections(history={"us_military": True}, background={"military": False})
+    assert _value(BANK["military_service"]["example"], prof, BANK["military_service"]["choices"]) != "No"
+
+
+def test_an_implied_answer_is_never_written_down():
+    prof = _sections(background={"government_employee": False})
+    assert _value(BANK["government_employee"]["example"], prof) == "No"
+    assert config.saved_answers() == [] and not prof.get("answers")
+
+
+@pytest.mark.parametrize("sections", [
+    {"work_authorization": {"over_18": True}}, {"work_authorization": {"over_21": True}},
+    {"answers": [_own("adult", "Yes")]}, {"answers": [_own("adult_21", "Yes")]}])
+def test_no_one_18_or_older_is_asked_about_a_work_permit(sections):
+    assert "work_permit" not in _card(_sections(**sections))
+
+
+@pytest.mark.parametrize("sections", [
+    {}, {"work_authorization": {"over_18": False}}, {"answers": [_own("adult", "No")]},
+    {"work_authorization": {"over_18": False}, "answers": [_own("adult_21", "Yes")]}])
+def test_the_work_permit_is_asked_of_everyone_else(sections):
+    assert "work_permit" in _card(_sections(**sections))
+
+
+def test_an_answered_work_permit_stays_and_an_adults_is_never_made_up():
+    config.save_bank_answer("work_permit", "No")
+    assert "work_permit" in _card(config.Profile.load())
+    assert _value(BANK["work_permit"]["example"], _sections(work_authorization={"over_18": True})) is None
+
+
+def _hourly(home):
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "desk.json").write_text('{"setup_path": "hourly"}', encoding="utf-8")
+
+
+def test_hourly_work_is_asked_what_its_forms_ask_first(job_apply_home):
+    bare = config.Profile({})
+    by_seen = [q["id"] for q in sorted(config.question_bank(), key=lambda q: -(q.get("seen") or 0))]
+    card = _card(bare)
+    ages = ["adult_21", "adult", "age_16"]
+    assert [i for i in card if i not in ages] == [i for i in by_seen if i in card and i not in ages]
+    assert [i for i in card if i in ages] == ages
+    before = [q["id"] for q in autofill.common_questions_now(config.Profile.load())]
+    _hourly(job_apply_home)
+    card = _card(bare)
+    first = [i for i in ("weekends", "holidays", "open_availability", "stand_long", "lift_50", "uniform", "drug_test")]
+    assert [i for i in card if i != "hours_per_week"][:len(first)] == first, card
+    assert card[-2:] == ["government_employee", "prominent_government_position"], card
+    assert [q["id"] for q in autofill.common_questions_now(config.Profile.load())] != before
+    facts = [f["key"] for f in config.profile_facts(bare)]
+    assert set(facts[-4:]) == {"background.government_employee", "history.us_government_employee",
+                               "background.defense_department", "background.intellectual_property"}, facts
+    assert sorted(facts) == sorted(k for k, _ in config.PROFILE_FACTS)
+
+
+_AGE_PAIRS = [("adult_21", "Are you 21 or older? (Casinos and bars ask.)", "adult", "Are you 18 or older?"),
+              ("adult_21", "Are you 21 or older? (Casinos and bars ask.)", "age_16", "Are you 16 or older?"),
+              ("adult", "Are you 18 or older?", "age_16", "Are you 16 or older?")]
+_AGE_16_BRACKET = "Are you 16 years or older? (Applicants under age 16 are not eligible for hire)"
+
+
+def test_the_pairs_of_ages_are_these():
+    assert sorted((w, n) for n, q in BANK.items() for w in q.get("yes_from", [])) == \
+        sorted((w, n) for w, _, n, _ in _AGE_PAIRS)
+
+
+@pytest.mark.parametrize("wider, wider_words, narrower, words", _AGE_PAIRS)
+def test_a_yes_to_an_older_age_is_a_yes_to_a_younger_one_and_never_the_other_way(wider, wider_words, narrower, words):
+    assert BANK[wider]["ask"] == wider_words and BANK[narrower]["ask"] == words
+    yes = _sections(answers=[_own(wider, "Yes")])
+    assert _value(BANK[narrower]["example"], yes) == "Yes" and narrower not in _card(yes)
+    no = _sections(answers=[_own(wider, "No")])
+    assert _value(BANK[narrower]["example"], no) is None and narrower in _card(no)
+    back = _sections(answers=[_own(narrower, "Yes")])
+    assert _value(BANK[wider]["example"], back) is None
+
+
+@pytest.mark.parametrize("sections", [
+    {"work_authorization": {"over_18": False}, "answers": [_own("adult_21", "Yes")]},
+    {"answers": [_own("adult_21", "Yes"), _own("adult", "No")]},
+    {"work_authorization": {"over_18": False}, "answers": [_own("adult", "Yes")]}])
+def test_an_older_yes_their_own_word_is_against_answers_nothing(sections):
+    assert _value(BANK["age_16"]["example"], _sections(**sections)) is None
+
+
+def test_age_16_takes_a_bracket_that_only_says_the_same_age_again():
+    prof = _sections(answers=[_own("age_16", "Yes")])
+    assert _value(_AGE_16_BRACKET, prof) == "Yes"
+    assert _value(_AGE_16_BRACKET + "*", _sections(answers=[_own("adult_21", "Yes")])) == "Yes"
+
+
+@pytest.mark.parametrize("label", [
+    "Are you 16 years or older? (Applicants under age 18 are not eligible for hire)",
+    "Are you 16 years or older? (Applicants under age 16 need a work permit)",
+    "Are you 16 years or older? (Applicants under age 16 are not eligible for hire) Do you have a car?",
+    "Are you 16 years or older? (Must be able to lift 50 lbs)",
+    "Are you under 16 years of age?",
+    "Are you 18 years or older? (Applicants under age 16 are not eligible for hire)",
+])
+def test_any_other_bracket_about_age_is_asked(label):
+    assert _value(label, _sections(answers=[_own("age_16", "Yes"), _own("adult", "Yes")])) is None \
+        or not re.search(BANK["age_16"]["match"], label, re.I), label
+    assert not re.search(BANK["age_16"]["match"], label, re.I), label
+
+
+_BOTH = "Are you willing to submit to a post-offer, pre-employment background check and drug test"
+
+
+def _two(background, drug):
+    return _sections(answers=[_own(i, a) for i, a in (("background_check", background), ("drug_test", drug)) if a])
+
+
+def test_the_two_questions_it_joins_are_these():
+    assert BANK["background_and_drug"]["all_of"] == ["background_check", "drug_test"]
+    assert BANK["background_check"]["ask"] == "Would you agree to a background check if offered a job?"
+    assert BANK["drug_test"]["ask"] == "Would you take a drug test if offered a job?"
+
+
+@pytest.mark.parametrize("background, drug, want", [
+    ("Yes", "Yes", "Yes"), ("No", "Yes", "No"), ("Yes", "No", "No"), ("No", None, "No"), (None, "No", "No"),
+    ("Yes", None, None), (None, "Yes", None), (None, None, None)])
+@pytest.mark.parametrize("label", [_BOTH, _BOTH + "?*", "Are you willing to submit to a background and/or drug test?",
+                                   "Would you be willing to undergo a background check and drug screen?"])
+def test_a_question_of_both_is_answered_only_from_both(label, background, drug, want):
+    assert _value(label, _two(background, drug)) == want
+
+
+@pytest.mark.parametrize("label", [
+    "Are you willing to submit to a background check, credit check and drug test?",
+    "Are you willing to submit to a post-offer background check, drug test and physical?",
+    "Are you willing to submit to a background check and drug test and driving record review?",
+    "Are you willing to submit to a background check and drug test at your own expense?",
+    "Have you ever failed a background check and drug test?",
+    "Can you pass a background check and drug test?",
+])
+def test_a_third_thing_in_the_question_is_asked(label):
+    assert _value(label, _two("Yes", "Yes")) is None, label
+
+
+def test_the_question_of_both_is_never_asked_by_itself():
+    assert "background_and_drug" not in _card(config.Profile({}))
+
+
+_DEC23 = [
+    ("other_name", "Have you used any other name other than those listed? (For identification purposes only)"),
+    ("other_name", "Have you ever used another name?"),
+    ("restaurant_experience", "Have you ever worked in the restaurant business before"),
+    ("second_job", "Do you have a second job, outside business, or other employment that you will continue"),
+    ("notice_period", "If hired, how much time do you need to give notice for your current position"),
+    ("hours_per_week", "How many hours per week are you available"),
+    ("hours_per_week", "What's the maximum number of hours you're looking to work each week"),
+    ("schedule_type", "Type of Employment Desired"),
+]
+_DEC23_NEAR = [
+    "Nickname", "Preferred name", "Other name", "Have you ever used a nickname?",
+    "Have you ever used another name at this company?", "Have you used any other name while working for us?",
+    "Do you have any other names? If yes, please list them",
+    "Have you ever worked at one of our restaurants?", "Have you ever worked in the restaurant business for 2 years?",
+    "How many years have you worked in the restaurant business?",
+    "Do you have a second job?", "Does your spouse have a second job that they will continue?",
+    "Do you have a second job, outside business, or other employment that conflicts with this schedule?",
+    "How much notice did you give at your last position?", "How much time do you need to give notice of an absence?",
+    "When can you give notice for your current position?",
+    "How many hours per week did you work?", "What is the minimum number of hours you're looking to work each week",
+    "How many hours per week are you available to work at your second job?", "Are you available 40 hours per week?",
+    "Type of Employment", "Type of Employment (last job)",
+    "Will your availability change in the next 90 days?", "May we contact your current employer?",
+]
+_HELD = [{"company": "Example Co", "title": "Cashier", "start": "2024-01", "end": "present"}]
+_LEFT = [{"company": "Example Co", "title": "Cashier", "start": "2024-01", "end": "2025-01"}]
+_NOTICE = ["None", "Less than two weeks", "Two weeks", "More than two weeks"]
+
+
+@pytest.mark.parametrize("bank_id, label", _DEC23)
+def test_the_questions_of_dec_23_are_their_own_entrys(bank_id, label):
+    assert [i for i, q in BANK.items() if re.search(q["match"], label, re.I)] == [bank_id], label
+
+
+@pytest.mark.parametrize("label", _DEC23_NEAR)
+def test_what_is_near_them_is_asked(label):
+    new = {i for i, _ in _DEC23}
+    assert not [i for i in new if re.search(BANK[i]["match"], label, re.I)], label
+
+
+@pytest.mark.parametrize("bank_id, said", [
+    ("other_name", "No"), ("other_name", "Yes"), ("restaurant_experience", "Yes"), ("second_job", "No")])
+def test_the_new_yes_or_no_ones_give_the_plain_answer_and_nothing_longer(bank_id, said):
+    prof = _sections(answers=[_own(bank_id, said)])
+    label = BANK[bank_id]["example"]
+    assert _value(label, prof, ["No", "Yes"]) == said
+    assert _value(label, prof, ["Yes, and more", "No, never"]) is None
+    assert _value(label, _sections(answers=[_own(bank_id, said)]), kind="text") == said
+
+
+def test_another_persons_other_name_is_never_answered():
+    field = {"kind": "radio_group", "label": BANK["other_name"]["example"], "options": ["Yes", "No"],
+             "section": "Reference 1"}
+    assert autofill.resolve_field(field, _sections(answers=[_own("other_name", "No")])) is None
+
+
+def test_a_second_job_is_no_from_the_outside_work_fact():
+    assert dict(config.PROFILE_FACTS)["background.outside_work"] == "If hired, will you keep another job or a " \
+        "business of your own?"
+    assert BANK["second_job"]["ask"] == "Do you have a second job, outside business or other work that you would " \
+        "keep if hired?"
+    no = _sections(background={"outside_work": False})
+    assert _value(BANK["second_job"]["example"], no) == "No" and "second_job" not in _card(no)
+    assert _value(BANK["second_job"]["example"], _sections(background={"outside_work": True})) is None
+
+
+def test_notice_is_given_only_as_the_lists_own_choice_and_only_while_a_job_is_held():
+    label = BANK["notice_period"]["example"]
+    held = config.Profile({"work_history": _HELD, "answers": [_own("notice_period", "Two weeks")]})
+    assert _value(label, held, _NOTICE) == "Two weeks"
+    assert _value(label, held, ["1 week", "2 weeks", "3 weeks"]) is None
+    left = config.Profile({"work_history": _LEFT, "answers": [_own("notice_period", "Two weeks")]})
+    assert _value(label, left, _NOTICE) is None
+    assert "notice_period" in _card(config.Profile({"work_history": _HELD}))
+    for other in ({"work_history": _LEFT}, {}):
+        assert "notice_period" not in _card(config.Profile(other))
+
+
+@pytest.mark.parametrize("hours, options, want", [
+    ("12", ["15 or under", "16-25", "25+"], "15 or under"), ("15", ["15 or under", "16-25", "25+"], "15 or under"),
+    ("20", ["15 or under", "16-25", "25+"], "16-25"), ("40", ["15 or under", "16-25", "25+"], "25+"),
+    ("25", ["15 or under", "16-25", "25+"], None),  # (two hold it)
+    ("20", ["Select One", "Less than 20 hours", "20 to 30 hours per week", "More than 30 hours"],
+     "20 to 30 hours per week"),
+    ("35", ["10-20", "21-30"], None), ("20", ["15 or under", "16-25", "Flexible"], None),
+    ("30", ["Yes", "No"], None),
+])
+def test_hours_go_to_the_one_range_that_holds_them(hours, options, want):
+    prof = _sections(answers=[_own("hours_per_week", hours)])
+    assert _value("What's the maximum number of hours you're looking to work each week", prof, options) == want
+
+
+def test_hours_are_a_number_typed():
+    label = BANK["hours_per_week"]["example"]
+    assert _value(label, _sections(answers=[_own("hours_per_week", "30 hours")]), kind="text") == "30"
+    for junk in ("20-30", "full time", "200"):
+        assert _value(label, _sections(answers=[_own("hours_per_week", junk)]), kind="text") is None, junk
+        with pytest.raises(ValueError):
+            config.save_bank_answer("hours_per_week", junk)
+    config.save_bank_answer("hours_per_week", "32 hrs/week")
+    assert config.saved_answers()[0]["answer"] == "32"
+
+
+def test_the_restaurant_question_is_asked_for_hourly_work_alone(job_apply_home):
+    assert "restaurant_experience" not in _card(config.Profile({}))
+    _hourly(job_apply_home)
+    assert "restaurant_experience" in _card(config.Profile({}))
+
+
+def test_type_of_employment_desired_takes_the_kind_and_either_picks_nothing():
+    kinds = ["Full Time", "Part Time", "Seasonal"]
+    for said, picked in (("Full Time", "Full Time"), ("Part Time", "Part Time"), ("Either", None)):
+        value = _value("Type of Employment Desired", _sections(answers=[_own("schedule_type", said)]), kinds)
+        assert value == picked
+
+
+_NOT_THE_AGE_ASKED = [
+    "Are you less than 18 years of age?", "Are you a minor (less than 18 years of age)?",
+    "Are you less than 16 years old?", "Are you a minor (16 years or 17 years old)?",
+    "Are you 16 years old or 17 years old?", "Are you a minor aged 16 or 17?", "Are you aged 16?",
+    "Are you currently 16 years of age?", "Are you 16 years of age or older? Do you have a felony?",
+    "Have you lived in Arizona for at least 16 years?", "Have you held a license for at least 16 years?",
+]
+
+
+@pytest.mark.parametrize("label", _NOT_THE_AGE_ASKED + [
+    "Are you 18 years or older? (Certain positions require 21)", "Were you at least 18 years old when you left?",
+    "Are you 16 years old or 17?", "Please confirm: are you at least 18 years of age"])
+def test_an_age_worked_out_answers_only_the_plain_question(label):
+    assert _value(label, _sections(answers=[_own("adult_21", "Yes")])) is None, label
+
+
+@pytest.mark.parametrize("label", _NOT_THE_AGE_ASKED)
+def test_an_age_the_person_answered_isnt_given_to_these_either(label):
+    prof = _sections(answers=[_own(i, "Yes") for i in ("adult", "adult_21", "age_16")])
+    assert _value(label, prof) is None, label
+
+
+@pytest.mark.parametrize("label", ["Are you at least 18 years of age?*", "Are you 18 or older?",
+                                   "Are you 18 years or over", "* Are you at least 16 years old:"])
+def test_the_plain_age_question_still_takes_the_age_worked_out(label):
+    assert _value(label, _sections(answers=[_own("adult_21", "Yes")])) == "Yes", label
+
+
+@pytest.mark.parametrize("label", ["Type of Employment Desired", "What type of employment are you looking for?",
+                                   "What is your desired schedule type?"])
+@pytest.mark.parametrize("options", [
+    ["Full Time Temporary", "Full Time Regular", "Part Time"], ["Full Time Seasonal", "Part Time Seasonal", "Seasonal"],
+    ["Full or Part Time", "Seasonal"], ["Full-Time (nights)", "Part-Time"], ["Full Time or Part Time", "Temporary"],
+    ["Permanent Full-time", "Contract"], ["Full Time 32", "Seasonal"]])
+def test_full_time_never_picks_a_choice_that_says_more(label, options):
+    prof = _sections(answers=[_own("schedule_type", "Full Time")])
+    assert _value(label, prof, options) is None, options
+
+
+@pytest.mark.parametrize("choice", ["Full-Time", "FT", "Full-time employment", "Full Time (FT)", "full time"])
+def test_full_time_takes_the_same_answer_spelled_another_way(choice):
+    prof = _sections(answers=[_own("schedule_type", "Full Time")])
+    options = [choice, "Part Time", "Full Time Temporary"]
+    value = _value("Type of Employment Desired", prof, options)
+    assert value is not None and autofill.choose_option(value, options) == choice, value
+
+
+@pytest.mark.parametrize("label", ["If hired, how much time do you need to give notice for your current position",
+                                   "How much notice do you need to give your current employer?",
+                                   "How many weeks' notice do you need for your current job?"])
+def test_a_length_of_notice_never_goes_into_a_number_box(label):
+    prof = config.Profile({"work_history": _HELD, "answers": [_own("notice_period", "Two weeks")]})
+    assert _value(label, prof, kind="text") == "Two weeks", label
+    for extra in ({"input_type": "number"}, {"numeric": True}):
+        assert autofill.resolve_field({"kind": "text", "label": label, **extra}, prof) is None, extra
+
+
+@pytest.mark.parametrize("label", ["How much time do you need at your current job?",
+                                   "How much time do you need for your current position?",
+                                   "How much time do you need to give to your current job?"])
+def test_time_that_is_no_notice_is_asked(label):
+    assert not re.search(BANK["notice_period"]["match"], label, re.I), label
+
+
+_HOURS_ASKED = ["How many hours per week are you available",
+                "How many hours per week are you looking to work?"]
+
+
+@pytest.mark.parametrize("section", ["Second Job", "Other Employment", "Additional Job", "Outside Employment",
+                                     "Overtime", "Weekend Availability", "Volunteer Work", "Internship",
+                                     "SecondJob"])
+def test_hours_a_week_are_asked_under_another_jobs_or_times_section(section):
+    prof = config.Profile({"preferences": {"hours_per_week": "30"}, "answers": [_own("hours_per_week", "30")]})
+    for label in _HOURS_ASKED:
+        assert autofill.resolve_field({"kind": "text", "label": label, "section": section}, prof) is None, label
+
+
+@pytest.mark.parametrize("section", ["", "Availability", "Work Preferences", "Job Details"])
+def test_hours_a_week_are_still_given_under_the_applications_own_sections(section):
+    prof = config.Profile({"preferences": {"hours_per_week": "30"}, "answers": [_own("hours_per_week", "30")]})
+    for label in _HOURS_ASKED:
+        ans = autofill.resolve_field({"kind": "text", "label": label, "section": section}, prof)
+        assert ans is not None and ans.value == "30", label
+
+
+def _hours_on_form(prof):
+    return [_value(label, prof, kind="text") for label in _HOURS_ASKED]
+
+
+def test_the_profiles_hours_are_the_one_answer_and_the_question_isnt_asked(job_apply_home):
+    config.profile_path().write_text("preferences:\n  hours_per_week: '40'  # mine\n", encoding="utf-8")
+    prof = config.Profile.load()
+    assert _hours_on_form(prof) == ["40", "40"]
+    assert "hours_per_week" not in [q["id"] for q in autofill.common_questions(prof)]
+
+
+def test_hours_typed_on_the_card_are_written_to_the_profile_and_answer_every_wording(job_apply_home):
+    config.profile_path().write_text("preferences:\n  hours_per_week: ~   # e.g. \"30\"\n", encoding="utf-8")
+    config.save_bank_answer("hours_per_week", "20 hrs/week")
+    prof = config.Profile.load()
+    assert prof.get("preferences.hours_per_week") == "20"
+    assert '# e.g. "30"' in config.profile_path().read_text(encoding="utf-8")
+    assert _hours_on_form(prof) == ["20", "20"]
+    card = {q["id"]: q for q in autofill.common_questions(prof)}
+    assert card["hours_per_week"]["answer"] == "20"
+    config.save_bank_answer("hours_per_week", "")
+    prof = config.Profile.load()
+    assert prof.get("preferences.hours_per_week") is None and _hours_on_form(prof) == [None, None]
+    assert "hours_per_week" in [q["id"] for q in autofill.common_questions(prof)]
+
+
+def test_hours_changed_in_the_profile_after_the_card_are_the_newest(job_apply_home):
+    config.profile_path().write_text("preferences:\n  hours_per_week: ~\n", encoding="utf-8")
+    config.save_bank_answer("hours_per_week", "20")
+    config.profile_path().write_text("preferences:\n  hours_per_week: '35'\n", encoding="utf-8")
+    prof = config.Profile.load()
+    assert _hours_on_form(prof) == ["35", "35"]
+    assert {q["id"]: q["answer"] for q in autofill.common_questions(prof)}["hours_per_week"] == "35"
+
+
+def test_hours_stay_as_they_were_where_the_profile_cant_be_changed(job_apply_home):
+    config.profile_path().write_text("preferences: {hours_per_week: '40'}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="hours_per_week"):
+        config.save_bank_answer("hours_per_week", "20")
+    assert _hours_on_form(config.Profile.load()) == ["40", "40"]
+
+
+# What the second review of Dec 31 found asked though the person's own answer covers it
+@pytest.mark.parametrize("bank_id, age", [("age_16", 16), ("adult", 18), ("adult_21", 21)])
+@pytest.mark.parametrize("label", [
+    "Are you currently {n} years of age or older?", "Are you currently {n} or older?", "Are you aged {n} or over?",
+    "Are you at least {n} years of age? (Minors must provide a permit)"])
+def test_an_age_the_person_answered_goes_to_its_everyday_wordings(label, bank_id, age):
+    assert _value(label.format(n=age), _sections(answers=[_own(bank_id, "Yes")])) == "Yes"
+
+
+@pytest.mark.parametrize("kind, options, picked", [
+    ("Full Time", ["Full Time (40 hours)", "Part Time (20 hours)"], "Full Time (40 hours)"),
+    ("Part Time", ["Full time (30+ hours/week)", "Part time (less than 30 hours/week)"],
+     "Part time (less than 30 hours/week)"),
+    ("Full Time", ["Regular Full Time", "Regular Part Time"], "Regular Full Time"),
+    ("Full Time", ["Full-Time Regular", "Part-Time Regular", "Seasonal"], "Full-Time Regular"),
+    ("Full Time", ["Full Time Only", "Part Time Only", "Both"], "Full Time Only"),
+    ("Full Time", ["Full-Time Employee", "Intern"], "Full-Time Employee"),
+    ("Part Time", ["Full time hours", "Part time hours"], "Part time hours"),
+    ("Full Time", ["I am looking for full-time", "I am looking for part-time"], "I am looking for full-time"),
+    ("Part Time", ["Full", "Part"], "Part"),
+    ("Either", ["Full Time", "Part Time", "Open to either"], "Open to either"),
+    ("Full Time", ["Full Time Regular", "Full Time Temporary", "Part Time"], None),
+    ("Full Time", ["Full Time (40 hours, nights)", "Part Time"], None),
+    ("Full Time", ["Full Time (weekends)", "Part Time"], None)])
+def test_a_kind_of_work_goes_to_its_plain_equivalents_and_no_further(kind, options, picked):
+    prof = _sections(answers=[_own("schedule_type", kind)])
+    value = _value("What type of employment are you looking for?", prof, options)
+    assert (value and autofill.choose_option(value, options)) == picked, value
+
+
+def test_a_range_of_hours_in_the_profile_is_kept_and_the_question_still_asked(job_apply_home):
+    config.profile_path().write_text('preferences:\n  hours_per_week: "25-35"\n', encoding="utf-8")
+    assert "hours_per_week" in [q["id"] for q in autofill.common_questions(config.Profile.load())
+                                if q["answer"] in (None, "")]
+    config.save_bank_answer("hours_per_week", "30")
+    prof = config.Profile.load()
+    assert prof.get("preferences.hours_per_week") == "25-35"
+    assert _value("How many hours per week are you available", prof, kind="text") == "30"
+
+
+def test_an_empty_answer_takes_no_hours_the_person_wrote_themselves(job_apply_home):
+    config.profile_path().write_text("preferences:\n  hours_per_week: 40\n", encoding="utf-8")
+    config.save_bank_answer("hours_per_week", "")
+    assert config.Profile.load().get("preferences.hours_per_week") == 40
+
+
+def test_hours_are_kept_where_the_profile_has_no_room_for_them(job_apply_home):
+    config.profile_path().write_text("preferences: {remote: true}\n", encoding="utf-8")
+    config.save_bank_answer("hours_per_week", "30")
+    assert _value("How many hours per week are you available", config.Profile.load(), kind="text") == "30"
+
+
+def test_a_profile_that_doesnt_read_is_said_plainly_as_hours_are_saved(job_apply_home):
+    config.profile_path().write_text("preferences: [\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="couldn't be changed"):
+        config.save_bank_answer("hours_per_week", "30")
+
+
+@pytest.mark.parametrize("label", ["Are you 16 years of age (a minor)?", "Are you 16 years old? (Minors only)"])
+def test_a_bracket_that_makes_the_age_a_minors_is_asked(label):
+    assert _value(label, _sections(answers=[_own(i, "Yes") for i in ("adult", "adult_21", "age_16")])) is None
+
+
+@pytest.mark.parametrize("options, picked", [
+    (["Full Time (50+ hours)", "Part Time"], None), (["Full Time (over 40 hours)", "Part Time"], None),
+    (["Full Time (more than 45 hours/week)", "Part Time"], None),
+    (["Full Time (more than 30 hours)", "Part Time"], "Full Time (more than 30 hours)"),
+    (["Regular Full Time", "FT Temp"], None), (["Regular Full Time", "Limited Term FT"], None),
+    (["Full Time", "Full Time Only", "Part Time"], "Full Time")])
+def test_full_time_never_takes_longer_hours_and_the_exact_words_win(options, picked):
+    value = _value("Type of Employment Desired", _sections(answers=[_own("schedule_type", "Full Time")]), options)
+    assert (value and autofill.choose_option(value, options)) == picked, value

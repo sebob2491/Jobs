@@ -416,7 +416,7 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 await page.click("#setup-next")
                 await page.wait_for_function("!window.setupBusy")
                 await page.wait_for_function("!window.setupBusy")  # (the desk reads the town first)
-                assert "Step 3 of 6" in await page.inner_text("#setup-steps")
+                assert "Step 3 of 5" in await page.inner_text("#setup-steps")
                 await page.set_input_files("#setup-file", str(resume))
                 await page.wait_for_selector("#setup [data-act=setup-read]:not([disabled])")
                 assert (template_home / "resume.pdf").read_bytes() == PDF
@@ -440,7 +440,7 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 await page.click("#setup-next")
                 await page.wait_for_function("!window.setupBusy")
                 await page.wait_for_selector("#setup-error:not([hidden])")
-                assert "Step 4 of 6" in await page.inner_text("#setup-steps")
+                assert "Step 4 of 5" in await page.inner_text("#setup-steps")
                 said = await page.inner_text("#setup-error")
                 assert "finished it" in said, said
                 assert await page.get_attribute("[data-k=finished][data-i='0'][value=yes]", "aria-invalid") == "true"
@@ -460,8 +460,6 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 assert not await page.is_checked("[data-sf-consent=accept_cookies]")
                 consents = await page.inner_text("#setup-consents")
                 assert "terms of use" in consents and "background check" in consents
-                await page.click("#setup-next")
-                await page.wait_for_function("!window.setupBusy")
                 await page.click("#setup-save")
                 await page.wait_for_function("!document.querySelector('#setup').open")
                 assert not await page.locator("#area").evaluate("d => d.open")

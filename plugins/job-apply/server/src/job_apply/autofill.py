@@ -5680,7 +5680,10 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
         # 0.4.55; nor a question about someone else, or turned round)
         # (a star before and a colon after, SCREEN's "* Are you able to lift up to 35 pounds?:", are marks, not words)
         common = re.sub(r"^\s*\*\s+|\s*:\s*\*?\s*$", "", _without_notes(label))
-        ans = _dated(field, _answer_bank(prof, common, job, common=True, field=field))
+        ans = _dated(field, _own_line(prof, common) or _answer_bank(prof, common, job, common=True, field=field)
+                     or _implied_answer(prof, common, re.sub(r"^\s*\*\s+|\s*:\s*\*?\s*$", "", label)))
+        if ans is not None:
+            ans = _by_its_entry(prof, field, label, ans)
         if ans is not None and _left_on_purpose(label, _HOURLY_ONLY):
             ans = _by_the_hour(ans, field)
         if ans is not None and _plain_entry(ans.rule):
@@ -5739,6 +5742,195 @@ def _by_the_hour(ans: Answer, field: dict) -> Answer | None:
         figure = _one_number(said, "hourly_pay")
         return Answer(figure, ans.rule) if figure else None
     return ans
+
+
+def _bank_said(prof: Profile, bank_id: str) -> str | None:
+    """The person's own kept answer to one of the common questions, by its id; None where they gave none."""
+    for item in _listed(prof.get("answers")):
+        if isinstance(item, dict) and item.get("bank") == bank_id and item.get("answer") not in (None, ""):
+            return str(item["answer"])
+    return None
+
+
+def _is_adult(prof: Profile) -> bool:
+    """Has the person said they are 18 or older: in their profile, or to the common question about 18 or 21? Never
+    where the profile says they aren't."""
+    over_18 = _fact(prof, "work_authorization.over_18")
+    if over_18 is not None:
+        return over_18
+    return _fact(prof, "work_authorization.over_21") is True or any(
+        polarity(_bank_said(prof, i)) is True for i in ("adult", "adult_21"))
+
+
+def _not_asked(prof: Profile, entry: dict) -> bool:
+    """Is a common question one the person isn't asked while they haven't answered it (question_bank.yaml's
+    all_of, minors_only, hourly_only and job_held_only)?"""
+    return bool(entry.get("all_of")) or bool(entry.get("minors_only")) and _is_adult(prof) \
+        or bool(entry.get("hourly_only")) and config.desk_setup()["path"] != "hourly" \
+        or bool(entry.get("job_held_only")) and not _holds_a_job(prof)
+
+
+def _holds_a_job(prof: Profile) -> bool:
+    return any(isinstance(e, dict) and still_held(e) for e in _listed(prof.get("work_history")))
+
+
+# A list's range of hours a week, as its choice words it (its "hours" and "per week" taken out first)
+_HOURS_RANGES = (
+    (re.compile(r"(\d+)\s*(?:\+|or more|and (?:over|above|up))"), lambda h, a: h >= a),
+    (re.compile(r"(\d+)\s*(?:or (?:under|less|fewer|below)|and under)"), lambda h, a: h <= a),
+    (re.compile(r"up to (\d+)"), lambda h, a: h <= a),
+    (re.compile(r"(?:under|less than|fewer than) (\d+)"), lambda h, a: h < a),
+    (re.compile(r"(?:over|more than) (\d+)"), lambda h, a: h > a),
+    (re.compile(r"(\d+)\s*(?:-|\u2013|\u2014|to)\s*(\d+)"), lambda h, a, b: a <= h <= b),
+    (re.compile(r"(\d+)"), lambda h, a: h == a))
+
+
+def _range_holding(hours: float, options: list) -> str | None:
+    """The one choice of a list of ranges of hours that holds this number; None where none or two do, or where any
+    choice isn't a range this reads (it might hold the number too)."""
+    holding = []
+    for option in options:
+        if not isinstance(option, str) or _PLACEHOLDER_CHOICE.fullmatch(norm(option)):
+            continue
+        said = re.sub(r"\b(?:hours?|hrs?)\b\.?(?:\s*(?:per|a|/)\s*(?:week|wk)\b)?", " ", option.lower()).strip()
+        for pattern, holds in _HOURS_RANGES:
+            if m := pattern.fullmatch(" ".join(said.split())):
+                if holds(hours, *map(int, m.groups())):
+                    holding.append(option)
+                break
+        else:
+            return None
+    return holding[0] if len(holding) == 1 else None
+
+
+# A note on a kind of work that says it again, or only its hours: "(FT)", "(40 hours)", "(less than 30 hours/week)"
+_HOURS_NOTE = re.compile(r"\((?:ft|pt|(?:(?:less than|under|up to|over|more than|at least|about) )?\d+"
+                         r"(?: ?(?:-|to) ?\d+)? ?\+? ?(?:hours?|hrs?)(?: ?(?:/|per|a) ?(?:week|wk))? ?\+?)\)")
+
+
+def _kind_of_work(words: Any) -> str:
+    """A choice's kind of work whatever its spelling: "Full-time employment", "Full Time (40 hours)", "Regular Full
+    Time" and "FT" are "fulltime". A bracket that says anything but hours stays, and makes it another kind."""
+    def note(m: re.Match) -> str:  # ("(50+ hours)" and "(over 40 hours)" say more than full time does)
+        most = 40 if "+" in m[0] else 39
+        longer = re.search(r"over|more|\+", m[0]) and int(re.findall(r"\d+", m[0])[0]) > most
+        return m[0] if longer else " "
+
+    said = _HOURS_NOTE.sub(note, str(words).lower())
+    said = " ".join(re.sub(r"[^a-z0-9]+", " ", said).split())
+    said = re.sub(r"^(?:i am looking for|open to|regular) ", "", said)
+    said = re.sub(r" (?:employment|position|work|schedule|job|only|employee|hours|regular)$", "", said).replace(" ", "")
+    return {"ft": "fulltime", "full": "fulltime", "pt": "parttime", "part": "parttime"}.get(said, said)
+
+
+def _by_its_entry(prof: Profile, field: dict, label: str, ans: Answer) -> Answer | None:
+    """A common question's answer as its entry says it goes (question_bank.yaml): none for a job_held_only one once no
+    job is held; a numeric one as the number in a box to type in, or the one range of a list that holds it, and only
+    where no note was read out of the label."""
+    entry = next((e for e in config.question_bank() if ans.rule == f"answers[{e['match']}]"), {})
+    if entry.get("job_held_only") and (not _holds_a_job(prof)
+                                        or field.get("numeric") or field.get("input_type") == "number"):
+        return None  # (nor a length of notice in words into a number box, whose unit isn't known)
+    if entry.get("id") == "schedule_type" and field.get("kind", "text") in _CHOICE_KINDS:
+        # only the choice that is the answer itself: never one that says more ("Full Time Temporary", "Full or Part
+        # Time"), which a looser match would pick
+        options = field.get("options") or []
+        same = [o for o in options if isinstance(o, str) and _kind_of_work(o) == _kind_of_work(ans.value)]
+        same = [o for o in same if norm(o) == norm(ans.value)] or same  # (the very words, beside another spelling)
+        if len(same) != 1:
+            return None
+        # ("Regular Full Time" beside "Full Time Temporary" is a choice of its own, the person's to make)
+        if re.search(r"\bregular\b", same[0], re.I) and any(
+                o != same[0] and _kind_of_work(ans.value) in re.sub(
+                    r"[^a-z]", "", re.sub(r"\bft\b", "fulltime", re.sub(r"\bpt\b", "parttime", str(o).lower())))
+                for o in options):
+            return None
+        return ans if choose_option(ans.value, options) == same[0] else Answer(same[0], ans.rule)
+    if not entry.get("numeric"):
+        return ans
+    hours = _one_number(ans.value, "hours_per_week")
+    if hours is None or norm(_without_notes(label)) != norm(label) \
+            or _OTHER_HOURS.search(_section_words(field.get("section"))):
+        return None
+    if field.get("kind", "text") not in _CHOICE_KINDS:
+        return Answer(hours, ans.rule)
+    choice = _range_holding(float(hours), field.get("options") or [])
+    return None if choice is None else Answer(choice, ans.rule)
+
+
+def _implied(prof: Profile, entry: dict) -> str | None:
+    """The answer to a common question that another answer of the person's already gives (the entry's no_from, yes_from
+    and all_of: question_bank.yaml), worked out each time and never written down; None where they answered the entry
+    itself (theirs wins) or nothing of theirs says it."""
+    if _bank_said(prof, entry["id"]) is not None:
+        return None
+    for path in entry.get("no_from") or []:  # (the first fact that says anything decides: the narrower comes first)
+        said = _fact(prof, path)
+        if said is not None:
+            return "No" if said is False else None
+    if any(_says_yes(prof, i) for i in entry.get("yes_from") or []):
+        return "Yes"
+    parts = [polarity(_bank_said(prof, i)) for i in entry.get("all_of") or []]
+    if False in parts:
+        return "No"
+    return "Yes" if parts and all(p is True for p in parts) else None
+
+
+def _plain_age_question(label: str, age: int) -> bool:
+    """Is a label nothing but "are you N or older", with at most a note that says the same age again? An age the person
+    didn't answer themselves (yes_from) goes to no other wording: "are you less than N", "a minor aged 16 or 17" and
+    "N years of age? Do you ...?" take a Yes to mean something else."""
+    years = r"(?:\s+years?(?:\s+of\s+age|\s+old)?)?"
+    again = (rf"(?:applicants|candidates)\s+under\s+(?:the\s+)?(?:age\s+(?:of\s+)?)?{age}{years}\s+"
+             r"(?:are\s+not\s+eligible"
+             r"(?:\s+for\s+(?:hire|employment)|\s+to\s+be\s+hired)?|cannot\s+be\s+hired|will\s+not\s+be\s+"
+             r"(?:hired|considered))\s*\.?")
+    return re.fullmatch(rf"\s*are\s+you\s+(?:at\s+least\s+)?{age}{years}(?:\s+or\s+(?:older|over))?\s*\??"
+                        rf"(?:\s*\(\s*{again}\s*\))?\s*\*?\s*", label, re.I) is not None
+
+
+# The age each of the common age questions asks (question_bank.yaml), oldest first
+_AGES = {"adult_21": 21, "adult": 18, "age_16": 16}
+
+
+def _says_yes(prof: Profile, bank_id: str) -> bool:
+    """Did the person answer Yes to an age question, with nothing of theirs against it: the profile saying they aren't
+    that old (over_18, over_21), or their own No to a younger age?"""
+    age = _AGES.get(bank_id, 0)
+    if polarity(_bank_said(prof, bank_id)) is not True:
+        return False
+    if age >= 18 and _fact(prof, "work_authorization.over_18") is False \
+            or age >= 21 and _fact(prof, "work_authorization.over_21") is False:
+        return False
+    return not any(polarity(_bank_said(prof, i)) is False for i, younger in _AGES.items() if younger < age)
+
+
+def _line_answers(prof: Profile, entry: dict) -> bool:
+    """Does the profile's own line (the entry's from_profile) answer the question? A range of hours ("25-35") doesn't
+    say the one number it asks for: the card still asks, and its answer leaves the range as the person wrote it."""
+    value = prof.get(entry["from_profile"]) if entry.get("from_profile") else None
+    return value not in (None, "") and (not entry.get("numeric") or _one_number(value, "hours_per_week") is not None)
+
+
+def _own_line(prof: Profile, label: str) -> Answer | None:
+    """The profile's own line for a common question that has one (the entry's from_profile): it is that question's one
+    answer, whatever was once kept from the card."""
+    for entry in config._bank_entries():
+        if (path := entry.get("from_profile")) and re.search(entry["match"], label, re.I):
+            if _line_answers(prof, entry):
+                return Answer(str(prof.get(path)), f"answers[{entry['match']}]")
+    return None
+
+
+def _implied_answer(prof: Profile, label: str, whole: str) -> Answer | None:
+    """_implied for a box's question: the answer of the first common question whose pattern takes its words. `whole`:
+    the label as the box has it, its notes too: an age worked out goes by all of it (_plain_age_question)."""
+    for entry in config._bank_entries():  # (the entries alone: this is asked of every box nothing else answers)
+        if re.search(entry["match"], label, re.I) and (said := _implied(prof, entry)) is not None:
+            if entry.get("yes_from") and not _plain_age_question(whole, _AGES[entry["id"]]):
+                continue
+            return Answer(said, f"answers[{entry['match']}]")
+    return None
 
 
 def _plain_entry(rule: str) -> bool:
@@ -6126,6 +6318,9 @@ _NOT_THIS_JOB = re.compile(
     r"\b(?:work|employment|job|career) history\b|\b(?:work|professional|employment) experience\b|\bpositions held\b|"
     r"\b(?:employer|company|job|position)s? \d+\b|\bvolunteer\w*|\bintern(?:ship)?s?\b|\beducation\b|\bschools?\b|"
     r"\bcolleges?\b|\buniversit\w*|\bstudents?\b")
+# A section that asks other hours than the job's own: another job's, overtime's, the weekends', volunteering's
+_OTHER_HOURS = re.compile(_NOT_THIS_JOB.pattern + r"|\bovertime\b|\bweekends?\b|\b(?:additional|outside|side) "
+                          r"(?:jobs?|employment|work)\b|\binterns?\b")
 # A figure for a number box: an hourly pay (its unit, if any, an hour's) or the hours a week (its unit, if any, a
 # week's), and the most it can be
 _ONE_NUMBER = {
@@ -6285,7 +6480,9 @@ def _rule_answer(field: dict, prof: Profile, job: dict, kind: str, asked: str, r
                 return True, None  # the signing date's box, or one for a date to enter: never the name
             if name in _PLAIN_ONLY and (norm(raw_label) != norm(asked) or name != "transportation"
                                         and (_NOT_THIS_JOB.search(norm(field.get("section")))
-                                             or anothers_section(field.get("section")))):
+                                             or anothers_section(field.get("section"))
+                                             or name == "hours_per_week"
+                                             and _OTHER_HOURS.search(_section_words(field.get("section"))))):
                 # (a note read out of it may change the question; another job's or a school's block, or another
                 # person's: an emergency contact's or a reference's, the review of Dec 19)
                 return True, None
@@ -7209,6 +7406,27 @@ def same_country(a: Any, b: Any, dial: bool = False) -> bool:
 _COMMON_KEPT: tuple[Any, list[dict[str, Any]]] | None = None
 
 
+# The common questions' order (common_questions). For hourly work (the setup's path): what hourly forms ask first, in
+# this order, and the government's last; every other question, and every other path, by how many applications asked it
+# (question_bank.yaml's seen), the bank's own order among those asked as often
+_HOURLY_FIRST = ("weekends", "holidays", "hours_per_week", "open_availability", "stand_long", "lift_50", "uniform",
+                 "drug_test")
+_HOURLY_LAST = ("government_employee", "prominent_government_position")
+
+
+def _asked_order(q: dict[str, Any], hourly: bool) -> tuple[int, int]:
+    if hourly and q["id"] in _HOURLY_FIRST:
+        return 0, _HOURLY_FIRST.index(q["id"])
+    return 2 if hourly and q["id"] in _HOURLY_LAST else 1, -(q.get("seen") or 0)
+
+
+def _oldest_first(questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The age questions among these, in the places they have, the oldest first: a Yes to it answers the younger ones
+    (yes_from), which are then not asked."""
+    ages = iter(sorted((q for q in questions if q["id"] in _AGES), key=lambda q: -_AGES[q["id"]]))
+    return [next(ages) if q["id"] in _AGES else q for q in questions]
+
+
 def common_questions_now(prof: Profile) -> list[dict[str, Any]]:
     """common_questions for `prof` (from Profile.load), kept until the profile, the answers or the bank change, or the
     day does: the desk's page asks at every poll. Kept by what `prof` was made from, so a file saved since it was read
@@ -7216,18 +7434,22 @@ def common_questions_now(prof: Profile) -> list[dict[str, Any]]:
     global _COMMON_KEPT
     if prof.made_from is None:  # (not read from the person's files: nothing to keep it by)
         return common_questions(prof)
-    key = (prof.made_from, date.today())
+    key = (prof.made_from, date.today(), config.desk_setup()["path"])
     if _COMMON_KEPT is None or _COMMON_KEPT[0] != key:
         _COMMON_KEPT = (key, common_questions(prof))
     return [{k: list(v) if isinstance(v, list) else v for k, v in q.items()} for q in _COMMON_KEPT[1]]
 
 
 def common_questions(prof: Profile) -> list[dict[str, Any]]:
-    """The common questions (data/question_bank.yaml) the person is asked, on the desk's card and in setup: each with
-    their answer where they gave one, and not one their profile answers already (asked in its example's words), unless
-    they answered it anyway. The bank's patterns stay here."""
+    """The common questions (data/question_bank.yaml) the person is asked, on the desk's card and in setup, in the
+    order asked (_asked_order): each with their answer where they gave one, and not one their profile or their other
+    answers answer already (asked in its example's words), or one they aren't asked (_not_asked), unless they answered
+    it anyway. The bank's patterns stay here."""
     def profile_answers(q: dict[str, Any]) -> bool:
         try:
+            if _not_asked(prof, q) or _implied(prof, q) is not None \
+                    or _line_answers(prof, q):
+                return True
             label = q.get("example") or q["ask"]
             # (as a box, and for a question with choices as a list of them too: the profile's background answers
             # only lists, "Have you ever served in the U.S. military?" from background.military: the review of 0.4.55)
@@ -7238,8 +7460,16 @@ def common_questions(prof: Profile) -> list[dict[str, Any]]:
         except Exception:  # a profile the rules can't read for it: asked, as before
             return False
 
-    return [{k: v for k, v in q.items() if k not in ("match", "example", "plain")} for q in config.question_bank()
-            if q.get("answer") not in (None, "") or not profile_answers(q)]
+    hidden = ("match", "example", "plain", *config.BANK_RULES)
+    hourly = config.desk_setup()["path"] == "hourly"
+    asked = [{k: v for k, v in q.items() if k not in hidden}
+             for q in sorted(config.question_bank(), key=lambda q: _asked_order(q, hourly))
+             if q.get("answer") not in (None, "") or not profile_answers(q)]
+    for q in asked:  # (one answered on the card that the profile has a line for: the line's words, the newest)
+        entry = next((e for e in config._bank_entries() if e["id"] == q["id"]), {})
+        if q.get("answer") not in (None, "") and _line_answers(prof, entry):
+            q["answer"] = str(prof.get(entry["from_profile"]))
+    return _oldest_first(asked)
 
 
 # The kinds of box a saved draft's answer is checked in against the profile's (plan_autofill's refresh): never a file

@@ -156,9 +156,10 @@ what kind of work you want (hourly work, office work, or technician and trades),
 and the employer lists that fit, ticked for you), and about you (name, email, phone, ZIP code, how old you are, whether
 you may work in the US, and an optional resume). Hourly work is not asked about visa sponsorship or export control: the
 desk asks if a form does, and gets a screen of eight quick Yes or No questions (each can be left for later). The last
-screens tell you what the desk may do for you (each with its full wording one press away) and explain emailed codes, and
-Save runs Find jobs and shows the openings. Site passwords are not part of setup: when you first apply, the desk says which job
-system has none saved, and **Make my passwords** (Settings, Accounts and passwords) makes them at one press. Then list your jobs and schools (each school asks whether you finished it: one
+screen tells you what the desk may do for you (each with its full wording one press away), and Done runs Find jobs and
+shows the openings. Site passwords are not part of setup: with **Make my accounts** on, queuing a job (your
+Apply, or autopilot's) makes a strong one for each job system that has none. If you set up before this, the desk asks you once first. If you already have an account at an employer, save its password
+under Settings, Accounts and passwords first, or the desk resets it by email. Then list your jobs and schools (each school asks whether you finished it: one
 you didn't is saved as "Some college (no degree)", "Some high school" or the program "(not
 completed)", never as a degree), and choose the three consents. Save writes `profile.yaml`,
 changing only what you changed and leaving every other line, comments too, as it was (a list
@@ -205,7 +206,7 @@ opens a page on your computer (served by the plugin on `127.0.0.1`):
 > 4. Answer what it asks under **Needs you**.
 > 5. Check each review page and press **Submit**: nothing is sent before you do (unless you turn on **Submit for me**).
 >
-> Once: press **Make my passwords** under **Settings, Accounts and passwords** (one strong password for each job system, made and kept by the desk), and the desk makes your accounts.
+> Passwords are made for you as jobs are queued, once you have said yes (in setup, or when the desk asks). If you already have an account at an employer, save its password under **Settings, Accounts and passwords** first.
 
 1. **Find jobs** searches every employer's career site for your target titles in
    your area. Each opening gets a fit score, with the reasons and concerns under it:
