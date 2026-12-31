@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 import pytest
 import yaml
-from conftest import browser_available, open_desk, person_browser, run
+from conftest import browser_available, open_desk, person_browser, press_menu, run
 from test_desk import _history_line, _note, _stopped_desk
 
 from job_apply import report
@@ -197,8 +197,8 @@ def test_undo_on_a_skipped_jobs_row_puts_it_back_in_the_queue(srv):
 
 
 def test_show_me_brings_the_jobs_tab_up_or_says_its_closed(srv):
-    """Show in browser on the banner of the job holding the queue brings its tab to the front; on a job whose tab is
-    closed the desk answers 409 and the page says so, pointing to Carry on."""
+    """Show in browser on the banner of the job holding the queue (on another page) brings its tab to the front; on a
+    job whose tab is closed the desk answers 409 and the page says so, pointing to Carry on."""
     desk, jobs = _stopped_desk(srv, {"Example Fab": dict(status="needs_you", need="sign_in", blocking=True),
                                      "Example Litho": dict(status="needs_you", need="stuck")})
     fab, litho = jobs["Example Fab"], jobs["Example Litho"]
@@ -212,8 +212,10 @@ def test_show_me_brings_the_jobs_tab_up_or_says_its_closed(srv):
 
     async def go():
         async with _desk_page(desk, said) as (page, calls):
-            await page.click(f"#waits .waiting [data-job='{fab}'][data-job-act=show]")
+            await press_menu(page, "openings")
+            await page.click(f"#notices .waiting [data-job='{fab}'][data-job-act=show]")
             await _until(lambda: shown, "Show in browser reached the desk")
+            await press_menu(page, "home")
             await page.click(f"#needs [data-job='{litho}'][data-job-act=show]")
             await _until(lambda: said, "the page said the tab is closed")
             return calls
@@ -289,8 +291,8 @@ def test_clear_unticks_every_opening_and_calls_nothing(srv):
 
 
 def test_stop_ends_the_review_round_and_the_banner_offers_it_again(srv):
-    """Stop in the review round: the desk is told the round is over (round_end), the strip offers Start
-    again (with Start's summary), and nothing is sent or marked."""
+    """Stop in the review round: the desk is told the round is over (round_end), Next offers Start again (the strip
+    has Start's summary), and nothing is sent or marked."""
     desk, jobs = _stopped_desk(srv, {"Example Fab": dict(status="ready"),
                                      "Example Litho": dict(status="needs_you", need="your_submit")})
     a = desk.applier
@@ -306,21 +308,21 @@ def test_stop_ends_the_review_round_and_the_banner_offers_it_again(srv):
 
     async def go():
         async with _desk_page(desk) as (page, calls):
-            await page.click("#waits [data-act=start-all]")
+            await page.click("[data-act=start-all]")
             await page.wait_for_selector("#waits [data-act=review-stop]")
             await _until(lambda: shown, "the round brought the first one up")
             await page.click("#waits [data-act=review-stop]")
-            await page.wait_for_selector("#waits [data-act=start-all]")
+            await page.wait_for_selector("[data-act=start-all]")
             await _until(lambda: ended, "the desk was told the round ended")
             await page.wait_for_timeout(1700)  # (a refresh: the round doesn't start again by itself)
-            banner = await page.inner_text("#waits .waiting")
+            banner = await page.inner_text("#next-said") + " " + await page.inner_text("#waits")
             return calls, banner, await page.locator("#waits [data-act=review-stop]").count()
 
     calls, banner, stops = run(go())
     first = jobs["Example Fab"]  # (the one stopped first)
     assert calls == [("POST", f"/api/job/{first}/round", {}), ("POST", "/api/job/0/round_end", {})], calls
     assert shown == [first] and ended == [True]
-    assert "Reviewing" not in banner and "2 to submit wait for you." in banner and stops == 0, banner
+    assert "Reviewing" not in banner and ": 2 to submit." in banner and stops == 0, banner
     assert a.round_job is None  # (the desk's own start_round and end_round: no round held)
 
 

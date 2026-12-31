@@ -774,7 +774,8 @@ def test_change_status_sets_each_of_the_five_through_the_route_and_closes_as_the
     for company, (pill, status) in {"Quiet Fab": ("Applied", "applied"), "Talk Fab": ("Interviewing", "interviewing"),
                                     "Offer Fab": ("Offer", "offer"), "No Fab": ("Rejected", "rejected"),
                                     "Gone Fab": ("Withdrawn", "withdrawn")}.items():
-        assert first[company] == {"pill": pill, "menu": {"label": "Change status", "icon": "#i-more", "open": False,
+        named = f"Change status: Technician at {company}"
+        assert first[company] == {"pill": pill, "menu": {"label": named, "icon": "#i-more", "open": False,
                                                          "shown": False, "choices": five, "ticked": [status]}}, first
     assert sum(1 for row in first.values() if row["menu"]) == 9, first  # (every application but Ready Fab)
     assert seen["opened"] == {**first["Quiet Fab"]["menu"], "open": True, "shown": True}, seen

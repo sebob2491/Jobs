@@ -167,7 +167,8 @@ def test_the_openings_table_has_no_applies_on_column_and_the_fit_ring_says_what_
         s = seen[width]
         assert "Applies on" not in s["head"] and "Workday" not in s["text"] and s["sys"] == 0, s
         assert s["levelHeader"], s
-        assert s["aria"] == "88 out of 100: how well this job matches what you asked for", s
+        assert s["aria"] == ("88 out of 100: how well this job matches what you asked for: "
+                             "Field Service Engineer at Example Fab, Phoenix"), s
         assert s["title"].startswith("88 out of 100: how well this job matches what you asked for"), s
     assert seen[1280]["head"] == ["Fit", "Job", "Pay", "Posted", "Status"], seen[1280]
     assert "Applies on Workday" in seen["open"], seen["open"]  # (kept inside the row's opened details)

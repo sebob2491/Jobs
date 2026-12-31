@@ -45,6 +45,7 @@ OUTCOMES = ("ready", "submitted", "needs_you", "failed", "skipped", "stopped", "
 FIELDS = ("job_id", "company", "title", "host", "started", "ended", "minutes", "outcome", "need", "code", "reason",
           "pages", "rounds", "resumes", "jobs_at_once", "touches", "active_seconds", "by", "version", "system")
 HIDE_PREFIX = 40  # an answer too long to be quoted whole is also hidden by its start, this long
+ATTENTION_FEWEST = 5  # a group of stops gets a time of the person's own only from this many uses of theirs
 
 _said: set[str] = set()  # (what went wrong with the file, said once in the log)
 # The lines in each history file, by its path: counted once (on the first line written after the desk starts, or after
@@ -193,6 +194,43 @@ def _plain(entry: dict[str, Any]) -> dict[str, Any]:
     """A line as the window lists it: its known fields, only those that are plain words or finite numbers (a line
     changed by hand never breaks the window's JSON)."""
     return {k: entry[k] for k in FIELDS if k in entry and (isinstance(entry[k], str) or _finite(entry[k]))}
+
+
+def _waited_on(entry: dict[str, Any]) -> str:
+    """What the person was left to do when a line's pass ended, as Home's list of turns groups it (desk.html's turns);
+    "" for nothing, and for what the site asks of them, which takes as long as the site says (never given minutes)."""
+    outcome, need = entry.get("outcome"), str(entry.get("need") or "")
+    if outcome == "ready":
+        return "review"
+    if outcome == "failed":
+        return "look"
+    if outcome != "needs_you" or entry.get("code") in ("assessment", "screening"):
+        return ""
+    if need in ("captcha", "your_submit", "check_submit", "submit_failed"):
+        return "review"
+    if need in ("sign_in", "email_code"):
+        return "sign_in"
+    return need if need in ("bot_check", "questions") else "look"
+
+
+def attention(entries: list[dict[str, Any]], now: float, days: int = 60) -> dict[str, float]:
+    """The middle of the person's active seconds for each group of stop (bot_check, sign_in (and emailed codes),
+    questions, look, review), from the last `days` days: a line's seconds are their presses since the job's line before
+    it, so they were spent on what that earlier line ended with. A line with no presses says nothing of how long they
+    take, and a group with fewer than ATTENTION_FEWEST uses is left out."""
+    since = now - days * 86400
+    timed = sorted(((t, e) for e in entries if (t := when(e)) is not None), key=lambda pair: pair[0])
+    waited: dict[int, str] = {}
+    spent: dict[str, list[float]] = {}
+    for t, e in timed:
+        job = e.get("job_id")
+        if type(job) is not int:
+            continue
+        group, seconds = waited.get(job, ""), _number(e.get("active_seconds"))
+        if group and seconds and t >= since:
+            spent.setdefault(group, []).append(seconds)
+        waited[job] = _waited_on(e)
+    return {group: statistics.median(used) for group, used in spent.items() if len(used) >= ATTENTION_FEWEST}
 
 
 def summary(days: int = 7, recent: int = 20, now: float | None = None) -> dict[str, Any]:

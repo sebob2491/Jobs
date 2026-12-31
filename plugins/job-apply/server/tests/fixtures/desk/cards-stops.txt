@@ -1,7 +1,8 @@
 ## next-h
 Next
-2 checks are waiting for you.
-Show the first
+Start with the sign-in at Example Sign In: the other jobs wait until it's done, or until nothing happens in it for 5 minutes. 18 jobs need you, about 15 minutes: 1 sign-in, 1 bot check, 3 emailed codes, 1 job with questions, 8 to look at, 3 to submit and 1 to check whether it went in.
+Start
+Alert me when one comes up
 
 ## start-h
 Getting started

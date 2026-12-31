@@ -400,6 +400,7 @@ def test_the_notices_show_on_every_page(srv):
     desk, jobs = _stopped_desk(srv, {"Example Fab": dict(status="needs_you", need="sign_in", blocking=True)})
     desk.search.update(status="failed", error="SearchError: HTTP 500")
     shown: list[int] = []
+    said: list[str] = []
 
     async def focus(job_id):
         shown.append(job_id)
@@ -427,19 +428,25 @@ def test_the_notices_show_on_every_page(srv):
                 await _at(page, "help")
                 await page.click("#notices .waiting [data-job-act=show]")
                 await _until(lambda: shown, about=lambda: shown)
+                # (on Home, Next says the job holding the queue, and its card brings the tab up)
+                await _at(page, "home")
+                said.append(await page.inner_text("#next-said"))
+                await page.click("#needs > .task.hands .trow [data-job-act=show]")
+                await _until(lambda: len(shown) == 2, about=lambda: shown)
                 await browser.close()
                 return seen, above
         finally:
             await desk.stop()
 
     seen, above = run(go())
-    # (on Home the wait is in the strip above Needs you, and not in the notices; on every other page it is the
+    # (on Home what waits is Next's to say, not a yellow line; on every other page it is the
     # notices' one yellow line, with the problem under it; the Fewer stops tip about the common questions is Home's alone)  # noqa: E501
-    assert ["waits", *wait] in seen["home"] and ["notices", *problem] in seen["home"], seen["home"]
-    assert not [n for n in seen["home"] if n[0] == "notices" and n[1:] == wait], seen["home"]
+    assert ["notices", *problem] in seen["home"], seen["home"]
+    assert not [n for n in seen["home"] if n[1:] == wait], seen["home"]  # (on Home, Next says what waits)
     elsewhere = [["notices", *wait], ["notices", *problem]]
     assert seen == {name: seen["home"] if name == "home" else elsewhere for name in PAGES}, seen
-    assert above and shown == [jobs["Example Fab"]]
+    assert above and shown == [jobs["Example Fab"]] * 2
+    assert said[0].startswith("Start with the sign-in at Example Fab: the other jobs wait until it's done"), said
 
 
 # ------------------------------------------------------------------ the side menu: the queue's card, the person

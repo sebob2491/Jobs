@@ -20,7 +20,7 @@
 :root {
   color-scheme: light;
   --bg: #f5f6f8; --panel: #ffffff; --side: #fafbfc; --line: #e4e7ec; --line-2: #eef0f3; --control-line: #d5d9e0;
-  --text: #111827; --body: #374151; --muted: #6b7280; --faint: #9ca3af; --hover: #f1f3f6; --chip: #eceef2;
+  --text: #111827; --body: #374151; --muted: #646b79; --faint: #9ca3af; --hover: #f1f3f6; --chip: #eceef2;
   --accent: #4f46e5; --accent-2: #4338ca; --accent-bg: #eef2ff; --accent-line: #c7d2fe; --row-sel: #f5f7ff;
   --on-accent: #ffffff;
   --good: #15803d; --good-bg: #dcfce7; --warn: #b45309; --warn-bg: #fef3c7; --bad: #b91c1c; --bad-bg: #fee2e2;
@@ -37,7 +37,7 @@
     color-scheme: dark;
     --bg: #0f1115; --panel: #171a21; --side: #13161c; --line: #272c36; --line-2: #20242d; --control-line: #343b49;
     --text: #e8eaf0; --body: #c5cad3; --muted: #9aa3b2; --faint: #6b7483; --hover: #1d2129; --chip: #232832;
-    --accent: #6366f1; --accent-2: #a5b4fc; --accent-bg: #20254a; --accent-line: #38407a; --row-sel: #1b1f3a;
+    --accent: #5f62ea; --accent-2: #a5b4fc; --accent-bg: #20254a; --accent-line: #38407a; --row-sel: #1b1f3a;
     --on-accent: #ffffff;
     --good: #4ade80; --good-bg: #12301f; --warn: #fbbf24; --warn-bg: #33270b; --bad: #f87171; --bad-bg: #3a1616;
     --info: #60a5fa; --info-bg: #132a4a; --link: var(--accent-2);
@@ -49,7 +49,7 @@
   color-scheme: dark;
   --bg: #0f1115; --panel: #171a21; --side: #13161c; --line: #272c36; --line-2: #20242d; --control-line: #343b49;
   --text: #e8eaf0; --body: #c5cad3; --muted: #9aa3b2; --faint: #6b7483; --hover: #1d2129; --chip: #232832;
-  --accent: #6366f1; --accent-2: #a5b4fc; --accent-bg: #20254a; --accent-line: #38407a; --row-sel: #1b1f3a;
+  --accent: #5f62ea; --accent-2: #a5b4fc; --accent-bg: #20254a; --accent-line: #38407a; --row-sel: #1b1f3a;
   --on-accent: #ffffff;
   --good: #4ade80; --good-bg: #12301f; --warn: #fbbf24; --warn-bg: #33270b; --bad: #f87171; --bad-bg: #3a1616;
   --info: #60a5fa; --info-bg: #132a4a; --link: var(--accent-2);
@@ -58,6 +58,9 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+.skip { position: absolute; left: 8px; top: -100px; z-index: 50; padding: 8px 14px; background: var(--panel);
+  border: 1px solid var(--control-line); border-radius: 8px; color: var(--link); }
+.skip:focus { top: 8px; }
 html, body { margin: 0; height: 100%; }
 body { background: var(--bg); color: var(--text); font: 14px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
 a { color: var(--link); }
@@ -797,6 +800,7 @@ button.pickbtn .small { display: block; font-weight: 400; }
 .next-body { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 18px; }
 .next-body h2 { font-size: 15px; font-weight: 600; margin: 0; color: var(--accent-2); }
 .next-body p { margin: 0; font-size: 15px; color: var(--text); }
+#next-act { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 .welcome { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 24px;
   margin-bottom: 16px; box-shadow: var(--shadow); }
 .welcome p { font-size: 17px; margin: 0 0 14px; }
@@ -942,6 +946,8 @@ body.stopped > :not(#stopped) { display: none; }
 <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></symbol>
 <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/></symbol>
 </defs></svg>
+<!-- (the first stop of the Tab key: past the side menu and the top bar) -->
+<a class="skip" href="#content" id="skip">Skip to the page</a>
 <div class="app">
   <!-- the side menu: the seven pages (route shows the one in the address), how the queue is doing, and the person.
        Each link's number, the queue's words and the person are drawn by renderMenu -->
@@ -989,7 +995,7 @@ body.stopped > :not(#stopped) { display: none; }
       <span data-pages="home openings applications"><button class="btn" id="find" data-act="find">Find jobs</button></span>
       </div>
     </div>
-    <main class="content" id="content">
+    <main class="content" id="content" tabindex="-1">
       <div id="notices"></div>
       <!-- Home (C1): Getting started (C6) goes first, above the tiles; then four tiles; then what needs the person at the
            left, what the desk is working on and this week at the right -->
@@ -1128,6 +1134,7 @@ body.stopped > :not(#stopped) { display: none; }
           <div id="skipped-sites"></div>
           <!-- the apply bar: shown while an opening that can be applied to is ticked (renderRows), floating over the foot
                of the page; its hints along its top, each only when it has words -->
+          <p class="vh" id="picked-said" role="status" aria-live="polite"></p>
           <div class="applybar" role="group" aria-label="Apply to the selected openings" hidden>
             <p class="bar-hints"><span class="hint" id="apply-hint"></span><span class="hint" id="auto-hint"></span><span class="hint" id="tailor-hint"></span><span class="hint" id="letters-hint"></span></p>
             <div class="bar-row">
@@ -2157,6 +2164,7 @@ function patch(container, entries) {
       const f = document.activeElement;
       const name = f && f !== el && el.contains(f) ? f.getAttributeNames().find((n) => n.startsWith("data-")) : "";
       if (name) refocus = `[${name}="${CSS.escape(f.getAttribute(name))}"]`;
+      if (name && f.dataset.jobAct) refocus += `[data-job-act="${CSS.escape(f.dataset.jobAct)}"]`;
       // (the review round's line drawn again: the keyboard stays on its "Submit this one" or "I submitted it myself"
       // only while the line is still for the same application; on the next one's line it goes to Next, where an Enter
       // sends and marks nothing. The same job's button is looked for first, then Next: C4's line draws Next first)
@@ -2193,6 +2201,44 @@ function patch(container, entries) {
   }
   for (const el of existing.values()) el.remove();
   for (const el of [...container.children]) if (!drawn.has(el.dataset.key)) el.remove();  // strays from before
+}
+
+// A list's button is read out alone ("Show in browser", six times over): in an entry marked data-job-name, each one's
+// name gets the job after its words, which stay as they were. The title's own link names the job already
+const jobName = (title, company, town = "") =>
+  `${title || "Untitled job"} at ${company || "the employer"}${town ? `, ${town}` : ""}`;
+const townOf = (location) => String(location || "").split(",")[0].trim();
+function nameButtons(root) {
+  for (const entry of root.querySelectorAll("[data-job-name]")) {
+    for (const el of entry.querySelectorAll("button, summary, a:not(.title)")) {
+      if (el.closest(".handoff-body")) continue;  // ("Your details to copy": named by its row, handoffFill)
+      if (el.ownName === undefined) el.ownName = el.getAttribute("aria-label") || "";
+      const words = el.ownName || el.textContent.replace(/\s+/g, " ").trim();
+      const named = `${words}: ${entry.dataset.jobName}`;
+      if (words && el.getAttribute("aria-label") !== named) el.setAttribute("aria-label", named);
+    }
+  }
+}
+// Each card's group and buttons named with its job: its town too where another card has the same title and employer.
+// Set on the cards as they are, never written in their HTML: a name that changes (a twin job arriving, the openings
+// emptied by a search) would have patch() draw the card anew, losing what the person is typing in it
+function nameCards(lists) {
+  const runs = allRuns(), twins = new Map(), by = new Map(runs.map((r) => [String(r.job_id), r]));
+  const key = (r) => `${r.title}\n${r.company}`;
+  for (const r of runs) twins.set(key(r), (twins.get(key(r)) || 0) + 1);
+  for (const list of lists) {
+    for (const card of $(list).querySelectorAll(".task[data-task], .task[data-run]")) {
+      const r = by.get(card.dataset.task || card.dataset.run);
+      if (!r) continue;
+      const listed = twins.get(key(r)) > 1 ? (state.listings || []).find((l) => l.job_id === r.job_id) : null;
+      // (the town once found stays while the card does: a search empties the openings for a while)
+      if (listed) card.town = townOf(listed.location);
+      const named = jobName(r.title, r.company, twins.get(key(r)) > 1 ? card.town : "");
+      card.dataset.jobName = named;
+      if (card.getAttribute("aria-label") !== named) card.setAttribute("aria-label", named);
+    }
+    nameButtons($(list));
+  }
 }
 
 const STATUS = {
@@ -2351,7 +2397,7 @@ function renderApps() {
     const follow = claude && j.follow_up_due ? `<button data-act="follow-up" data-job="${j.id}" title="${esc(dueTip)}">Follow up</button>` : "";
     const prepTip = `Copies a request for Claude to prep you for this ${prepWhat(j)}: paste it to Claude. Nothing is sent anywhere.`;
     const prep = claude && prepFor(j) ? `<button data-act="prep" data-job="${j.id}" title="${esc(prepTip)}">Prep me</button>` : "";
-    return {key: "app" + j.id, html: `<li class="row app" role="row">
+    return {key: "app" + j.id, html: `<li class="row app" role="row" data-job-name="${esc(jobName(j.title, j.company))}">
       <div class="c-job" role="cell">${link(j.url, esc(j.title || "Untitled job"), "title")}<div class="meta">${esc(j.company || "")}</div></div>
       <div class="c-applied" role="cell">${when}</div>
       <div class="c-heard" role="cell">${heard}</div>
@@ -2363,6 +2409,7 @@ function renderApps() {
     : "No applications yet. Each one you send in shows up here with where it stands."}</span></li>`});
   menuAsShown($("app-rows"));
   patch($("app-rows"), entries);
+  nameButtons($("app-rows"));
   // (a menu the person opened stays open when its row is drawn again: the row's HTML never says whether it's open)
   for (const d of $("app-rows").querySelectorAll("details.menu[data-menu]")) d.open = d.dataset.menu === menuOpen;
 }
@@ -2885,7 +2932,7 @@ function renderRows() {
     // Not interested: on an opening the desk hasn't a card for (begun or skipped there: Skip job is for those) and that
     // isn't sent in; hidden, it has Undo
     const ni = unwanted ? `<button class="btn sm" data-ni-undo="${esc(r.url)}" title="Show this opening again">Undo</button>`
-      : r.indeed ? "" : !r.run && !SENT.has(r.status) ? `<button class="btn ghost icon sm ni" data-ni="${esc(r.url)}" title="Not interested" aria-label="Not interested: ${esc(r.title)}"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>` : "";
+      : r.indeed ? "" : !r.run && !SENT.has(r.status) ? `<button class="btn ghost icon sm ni" data-ni="${esc(r.url)}" title="Not interested" aria-label="Not interested"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>` : "";
     // the same posting saved from a job board too: one row, applied for on the employer's site; the board's link here
     const also = (r.also_on || []).map((a) => link(a.url, `Also on ${esc(a.site)}`, "also")).join(" · ");
     // how the score adds up (recommend.py's own parts, which sum to it): on the score's tooltip, and under the tags
@@ -2913,8 +2960,8 @@ function renderRows() {
     const pill = r.indeed ? onIndeed : statusPill(r) || (isNew(r) ? `<span class="pill new chip">New</span>` : "");
     const openOn = r.indeed ? link(r.url, "Open on Indeed", "btn sm indeed-open") : "";
     const rowClass = ["row", DONE.has(r.status) || unwanted ? "done" : "", checked ? "sel" : ""].filter(Boolean).join(" ");
-    return {key: r.url, html: `<li class="${rowClass}" role="row">
-      <div class="c-pick" role="cell"><input type="checkbox" data-pick="${esc(r.url)}" ${checked} ${done || r.indeed ? "disabled" : ""} aria-label="Select ${esc(r.title)}"></div>
+    return {key: r.url, html: `<li class="${rowClass}" role="row" data-job-name="${esc(jobName(r.title, r.company, townOf(r.location)))}">
+      <div class="c-pick" role="cell"><input type="checkbox" data-pick="${esc(r.url)}" ${checked} ${done || r.indeed ? "disabled" : ""} aria-label="Select ${esc(jobName(r.title, r.company, townOf(r.location)))}"></div>
       <div class="c-fit" role="cell">${score}</div>
       <div class="c-job" role="cell">${link(r.url, esc(r.title), "title")}
         <div class="meta">${[esc(r.company), r.location ? `<span title="${esc(r.location)}">${esc(places(r.location))}</span>` : "",
@@ -2946,7 +2993,11 @@ function renderRows() {
     entries.push({key: "empty", html: `<li class="empty" role="row"><span role="cell">${esc(msg)}</span></li>`});
   }
   patch($("rows"), entries);
+  nameButtons($("rows"));
   const n = [...selected].filter(selectable).length;
+  // how many are ticked, said when the number changes (the apply bar is hidden at none, so it isn't the one to say it)
+  const said = `${n} job${n === 1 ? "" : "s"} selected`;
+  if ($("picked-said").textContent !== said && (n || $("picked-said").textContent)) $("picked-said").textContent = said;
   // the header's box: unticked with nothing ticked, ticked when Select recommended would tick nothing more, half otherwise
   const pickAll = $("pick-all"), whole = n > 0 && !toRecommend().length;
   if (pickAll.checked !== whole) pickAll.checked = whole;
@@ -3053,6 +3104,9 @@ document.addEventListener("input", (e) => {
 document.addEventListener("change", (e) => {
   if (e.target.dataset?.remember !== undefined && e.target.closest?.("[data-optional-id]")) e.target.dataset.touched = "1";
 });
+
+// Enter in a card's one-line box would submit its form, which reloads the page: its own button sends the answers
+document.addEventListener("submit", (e) => { if (e.target.matches?.("form[data-answer]")) e.preventDefault(); });
 
 // Suggested answers (similar.py): a question the desk found to mean the same as one the person answered before has
 // `similar` in its run. The earlier question and the person's answer come only from /api/similar, asked once per
@@ -3471,6 +3525,8 @@ async function handoffFill(panel) {
         const copy = add(dd, "button", "Copy");
         copy.type = "button";
         copy.className = "btn sm ghost";
+        const say = (word) => { copy.textContent = word; copy.setAttribute("aria-label", `${word} ${row.label}`); };
+        say("Copy");
         copy.addEventListener("click", async () => {
           try { await navigator.clipboard.writeText(row.value); }
           catch (e) {
@@ -3481,8 +3537,8 @@ async function handoffFill(panel) {
             sel.addRange(range);
             return;
           }
-          copy.textContent = "Copied";
-          setTimeout(() => { copy.textContent = "Copy"; }, 2000);
+          say("Copied");
+          setTimeout(() => say("Copy"), 2000);
         });
       }
     }
@@ -3639,7 +3695,89 @@ function homeLists(runs = allRuns()) {
 // A job waiting on the desk's own try after the site's error is listed under Needs you (its card has Try now) but isn't
 // counted: there's nothing for the person to do yet
 const countedNeeds = (needs) => needs.filter((r) => !(r.retry_at || r.retry_on_start));
-const waitingOnYou = () => { const l = homeLists(); return countedNeeds(l.needs).length + l.done.length; };
+const waitingOnYou = () => turns().length;
+
+// What waits for the person, and in which order: the only place that says it. Next, its Start, the yellow strip, the
+// page's title, the Home menu item, the Needs you tile, the pass and the rounds all read it. The groups, in the order
+// Start takes them: the job the others wait for; bot checks (each holds every other job of its employer); sign-ins and
+// emailed codes; questions; what is left to look at or decide; what the person does on the site and that takes long;
+// filled applications, a CAPTCHA before a Submit among them, then the ones to check whether they went in. A job waiting
+// only for the desk's own next try is in none
+const TURN_ORDER = ["first", "bot", "signin", "questions", "look", "site", "filled"];
+const SITE_WORDS = {assessment: "assessment", screening: "tax credit questionnaire"};  // (by the stop's code)
+// What one job waits on: the kind Next names, its minutes' key and its group but for the job the others wait for
+function turnKind(r) {
+  if (r.status === "ready" || (r.status === "needs_you" && SEND_NEEDS.has(r.need)))
+    return r.need === "check_submit" ? {group: "filled", kind: "check", time: "review"} : {group: "filled", kind: "submit", time: "review"};
+  if (r.status === "failed") return {group: "look", kind: "look", time: "look"};
+  if (r.need === "bot_check") return {group: "bot", kind: "bot", time: "bot_check"};
+  if (r.need === "sign_in") return {group: "signin", kind: "signin", time: "sign_in"};
+  if (r.need === "email_code") return {group: "signin", kind: "code", time: "sign_in"};
+  if (r.need === "questions" || (r.questions || []).length) return {group: "questions", kind: "questions", time: "questions"};
+  if (SITE_WORDS[r.code]) return {group: "site", kind: r.code, time: ""};
+  return {group: "look", kind: "look", time: "look"};
+}
+// The words for a job of that kind, as "Start with the sign-in at Example Market" says it
+const TURN_THE = {bot: "bot check", signin: "sign-in", code: "emailed code", questions: "questions", assessment: "assessment",
+  screening: "tax credit questionnaire", look: "job", submit: "application", check: "application"};
+function turns(runs = allRuns()) {
+  const {needs, done} = homeLists(runs);
+  const list = [...countedNeeds(needs), ...done].map((r) => {
+    const t = turnKind(r);
+    return {job: r.job_id, r, ...t, group: r.blocking && t.group !== "filled" && r.status === "needs_you" ? "first" : t.group,
+      words: `the ${TURN_THE[t.kind]} at ${r.company}`};
+  });
+  const at = (t) => TURN_ORDER.indexOf(t.group);
+  return list.sort((a, b) => at(a) - at(b) || (a.group === "filled" ? (a.kind === "check") - (b.kind === "check") : 0)
+    || (a.r.status === "failed") - (b.r.status === "failed") || placeOf(a.r) - placeOf(b.r));
+}
+// The ones Start walks: with Troubleshooting on nothing is sent, so no review page
+const walked = (list = turns()) => (state.settings || {}).troubleshoot ? list.filter((t) => t.group !== "filled") : list;
+
+// How long the person's part takes, in seconds for one job of each kind of stop: the middle of their own (state's
+// attention, history.py) where it has enough of them, else these
+const TURN_SECONDS = {bot_check: 30, sign_in: 45, look: 45, review: 60};
+function turnSeconds(t) {
+  if (!t.time) return 0;  // (what the site asks is never given a time)
+  const theirs = (state.attention || {})[t.time];
+  if (theirs) return theirs;
+  if (t.time === "questions") return 20 + 15 * Math.max(1, (t.r.questions || []).filter((q) => !q.given).length);
+  return TURN_SECONDS[t.time];
+}
+// "3 jobs need you, about 6 minutes: 2 bot checks and 1 question." With the job the others wait for, that one first
+function turnsSaid(list) {
+  const counts = new Map();
+  for (const t of list) {
+    const kind = t.kind === "submit" && (state.settings || {}).troubleshoot ? "filled" : t.kind;
+    if (!counts.has(kind)) counts.set(kind, []);
+    counts.get(kind).push(t);
+  }
+  const some = (n, one, more) => n === 1 ? one : `${n} ${more}`;
+  const parts = [...counts].map(([kind, these], i) => {
+    const n = these.length;
+    if (kind === "questions") {
+      // ("2 questions" only where each job asks one: else the jobs are what's counted)
+      return these.every((t) => (t.r.questions || []).filter((q) => !q.given).length <= 1)
+        ? `${n} question${n === 1 ? "" : "s"}` : `${n} job${n === 1 ? "" : "s"} with questions`;
+    }
+    if (SITE_WORDS[kind]) {
+      const said = some(n, kind === "assessment" ? "an assessment" : "a tax credit questionnaire",
+        kind === "assessment" ? "assessments" : "tax credit questionnaires");
+      return i === counts.size - 1 ? `${said}, which ${n === 1 ? "takes" : "take"} as long as the site says`
+        : `${said} (${n === 1 ? "it takes" : "they take"} as long as the site says)`;
+    }
+    return {bot: `${n} bot check${n === 1 ? "" : "s"}`, signin: `${n} sign-in${n === 1 ? "" : "s"}`,
+      code: `${n} emailed code${n === 1 ? "" : "s"}`, look: `${n} to look at`, submit: `${n} to submit`,
+      filled: `${n} filled (nothing is sent)`, check: `${n} to check whether ${n === 1 ? "it" : "they"} went in`}[kind];
+  });
+  const seconds = list.reduce((sum, t) => sum + turnSeconds(t), 0), minutes = Math.max(1, Math.round(seconds / 60));
+  const about = seconds ? `, about ${minutes} minute${minutes === 1 ? "" : "s"}` : "";
+  const first = list.find((t) => t.group === "first");
+  // (one job waiting is named: its title and employer)
+  const who = list.length === 1 ? `${jobName(list[0].r.title, list[0].r.company)} needs you` : `${list.length} jobs need you`;
+  const waits = first ? `Start with ${first.words}: the other jobs wait until it's done, or until nothing happens in it for 5 minutes. ` : "";
+  return `${waits}${who}${about}: ${joinParts(parts)}.`;
+}
 
 // A job's card (C3): its row, always shown, and its body, everything the card held before less the row's button. The
 // row's icon and button follow what it waits on. Its HTML never says whether it's open (applyOpen does, after each
@@ -3716,7 +3854,7 @@ function taskCard(r, list) {
   const first = firstOne ? `<p class="first-one" data-first-one="${id}">${FIRST_SAYS}</p>` : "";
   const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}</div>`;
   const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.row_text ? `${q.label} ${q.row_text}` : q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}` + (firstOne ? ":first" : "");
-  return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}">${row}${body}</div>`};
+  return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}" role="group">${row}${body}</div>`};
 }
 
 // Open or closed (C3): with three or fewer jobs in a list every card starts open; with more they start closed, except
@@ -3774,7 +3912,7 @@ const pickedSaid = (r) => r.by === "autopilot" ? ` <span class="pill picked">Pic
 const GOING_SAYS = "Carrying on with the next page. If it asks more, the questions show here.";
 function goingCard(r) {
   const id = r.job_id;
-  return {key: `${id}:going`, html: `<div class="task" data-task="${id}" data-going="1"><div class="trow"><span class="itico indigo"><svg class="ico" aria-hidden="true"><use href="#i-ask"/></svg></span>
+  return {key: `${id}:going`, html: `<div class="task" data-task="${id}" data-going="1" role="group"><div class="trow"><span class="itico indigo"><svg class="ico" aria-hidden="true"><use href="#i-ask"/></svg></span>
     <div><h3>${esc(r.title)} <span class="small">· ${esc(r.company)}</span>${pickedSaid(r)}</h3><p class="tline">${GOING_SAYS}</p></div>
     <div class="acts"><button class="btn sm ghost icon" data-open="${id}" aria-label="Open or close this card"><svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></button></div></div>
     <div class="tbody" data-body="${id}"><p>${GOING_SAYS}</p></div></div>`};
@@ -3809,6 +3947,7 @@ function renderSide() {
   patch($("done"), done.map((r) => taskCard(r, "done")));
   $("finished-h").closest("section").hidden = !finished.length;
   patch($("finished"), finished.map((r) => taskCard(r, "finished")));
+  nameCards(["needs", "work", "done", "finished"]);
   const arrived = passStep(counted, going);
   renderPass(counted, done);
   wentFill(runs);
@@ -3843,7 +3982,7 @@ function stepOf(r) {
 function workCard(r) {
   const at = stepOf(r), began = (r.log_at || []).find((t) => t > 0);
   const since = began ? `<em data-since="${Math.round(began)}" title="How long it has run"></em>` : "";
-  return {key: "w" + r.job_id + ":" + offerKey(r), html: `<div class="task job" data-run="${r.job_id}">
+  return {key: "w" + r.job_id + ":" + offerKey(r), html: `<div class="task job" data-run="${r.job_id}" role="group">
     <div class="head"><b>${esc(r.title)}</b>${pickedSaid(r)}<span>${esc(r.company)}</span>${since}</div>
     <div class="steps" aria-hidden="true">${STEPS.map((_, i) => `<i class="${i < at ? "done" : i === at ? "now" : ""}"></i>`).join("")}</div>
     <div class="steplabels">${STEPS.map((s, i) => `<span${i === at ? ` class="on" aria-current="step"` : ""}>${s}</span>`).join("")}</div>
@@ -3861,7 +4000,7 @@ const kindOf = (r) => r.status === "failed" ? KIND_SAID.stuck
 function renderTiles(runs, needs, done, waiting) {
   const s = state.settings || {}, apps = state.applications || [], week = weekDays();
   const held = heldAmong(runs.filter((r) => r.status === "queued")).length, queued = waiting - held;
-  const kinds = [...new Set(needs.map(kindOf))].slice(0, 3).join(", ");
+  const kinds = [...new Set(turns(runs).filter((t) => t.group !== "filled").map((t) => kindOf(t.r)))].slice(0, 3).join(", ");
   const auto = s.auto_submit && !s.dry_run && !s.troubleshoot;
   const tile = (id, label, n, sub, icon, tint, attn = false) => `<div class="card tile${attn ? " attn" : ""}" id="${id}">
     <span class="label">${label}</span><span class="num">${n}</span><span class="sub">${esc(sub)}</span>
@@ -4016,30 +4155,33 @@ function startLines() {
       href: "#openings", button: "Go to Openings", done: !!allRuns().length || !!(state.applications || []).length},
   ];
 }
-// Next, at the top of Home: the one thing most worth doing now, the first of these that applies. It only reads what the
-// page already works out (the profile, homeLists, isCheck, the queue, the search, the openings); its button shows a job's
-// card, or is one the page already has (Set up, Find jobs, Carry on with the queue, a link): it never applies,
-// submits, ticks, agrees or answers anything
-function nextStep() {
-  const p = state.profile || {}, s = state.settings || {}, sr = state.search || {}, runs = allRuns();
-  const many = (n, one, more) => n === 1 ? one : more;
-  const show = (r, n) => ({button: many(n, "Show it", "Show the first"), act: "next-show", job: r.job_id});
+// Next, at the top of Home: what waits for the person, with Start (turns(): the one list), or with nothing waiting the
+// one thing most worth doing now. It only reads what the page already works out (the profile, turns, the queue, the
+// search, the openings); its buttons start the walk, show a job's card, or are ones the page already has (Set up, Find
+// jobs, Carry on with the queue, a link): none applies, submits, ticks, agrees or answers anything
+function profileNext() {
+  const p = state.profile || {}, many = (n, one, more) => n === 1 ? one : more;
   if (state.profile_problem) return {said: "Your profile can't be read, so the desk can't apply yet.", button: "Open Settings", href: "#settings/profile"};
   if (p.first_run) return {said: "Set up your profile so the desk can start. It takes about 5 minutes.", button: "Set up", act: "setup"};
   if (p.missing && p.missing.length) return {said: `Your profile is missing ${many(p.missing.length, "1 thing", p.missing.length + " things")}. Finish it so the desk can fill applications.`,
     button: "Finish your profile", act: "setup"};
-  const {needs, done} = homeLists(runs), counted = countedNeeds(needs);
-  const checks = runs.filter((r) => isCheck(r) && !reading(r));
-  if (checks.length) return {said: many(checks.length, `A check is waiting for you at ${checks[0].company}.`, `${checks.length} checks are waiting for you.`), ...show(checks[0], checks.length)};
-  const stops = counted.filter((r) => !isCheck(r));
-  if (stops.length) return {said: many(stops.length, `${stops[0].title} at ${stops[0].company} needs you.`, `${stops.length} applications need you.`), ...show(stops[0], stops.length)};
-  const ready = done.filter((r) => !isCheck(r));
-  if (ready.length) {
-    const checking = ready.every((r) => r.need === "check_submit"), n = ready.length;
-    const application = many(n, "1 application", `${n} applications`);
-    return {said: s.troubleshoot ? `${application} ${many(n, "is", "are")} filled. Troubleshooting is on, so nothing is sent.`
-      : checking ? `${application} ${many(n, "needs", "need")} you to check whether ${many(n, "it", "they")} went in.`
-      : `${application} ${many(n, "is", "are")} ready for you to look over and submit.`, ...show(ready[0], n)};
+  return null;
+}
+// Whether Start, or a round, is walking the person through now
+const walking = () => !!(passOn || botRound || reviewRound || startRun);
+function nextStep() {
+  const s = state.settings || {}, sr = state.search || {}, runs = allRuns();
+  const many = (n, one, more) => n === 1 ? one : more;
+  const profile = profileNext();
+  if (profile) return profile;
+  const list = turns(runs);
+  if (list.length) {
+    if (walked(list).length) return {said: turnsSaid(list), ...(walking() ? {} : {button: "Start", act: "start-all"}),
+      alerts: !walking() && list.some((t) => t.kind === "bot")};
+    // (Troubleshooting, and nothing but filled applications: nothing to send, so no walk)
+    const n = list.length;
+    return {said: `${many(n, "1 application", `${n} applications`)} ${many(n, "is", "are")} filled. Troubleshooting is on, so nothing is sent.`,
+      button: many(n, "Show it", "Show the first"), act: "next-show", job: list[0].job};
   }
   const lined = runs.filter((r) => r.status === "queued"), working = runs.filter((r) => r.status === "running" || reading(r));
   const held = heldAmong(lined).length, filling = lined.length - held + working.length;
@@ -4061,15 +4203,21 @@ const heldAmong = (queued) => queued.filter((r) => (state.held_jobs || []).inclu
 const heldSaid = (n) => n ? `${n} held since the restart` : "";
 function renderNext() {
   // (the welcome's own Set up is the one button a first run shows: Next would say the same again)
-  if (welcoming()) { $("next").hidden = true; $("next").dataset.html = ""; return; }
+  if (welcoming()) { $("next").hidden = true; return; }
   const n = nextStep();
-  const act = !n.button ? "" : n.href ? `<a class="btn primary" href="${n.href}">${esc(n.button)}</a>`
-    : `<button class="btn primary" data-act="${n.act}"${n.job ? ` data-next="${n.job}"` : ""}>${esc(n.button)}</button>`;
-  const html = n.said + "\n" + act;
-  if ($("next").dataset.html === html) return;  // (kept as it is: the keyboard stays on its button)
-  $("next").dataset.html = html;
-  $("next-said").textContent = n.said;
-  $("next-act").innerHTML = act;
+  const act = (!n.button ? "" : n.href ? `<a class="btn primary" href="${n.href}">${esc(n.button)}</a>`
+    : `<button class="btn primary" data-act="${n.act}"${n.job ? ` data-next="${n.job}"` : ""}>${esc(n.button)}</button>`)
+    + (n.alerts && !alertsOn() && "Notification" in window ? ` <button class="link" data-act="alerts">Alert me when one comes up</button>` : "");
+  if ($("next-said").textContent !== n.said) $("next-said").textContent = n.said;
+  // (the buttons are drawn again only when they change, apart from the words: a count or a minute changing takes
+  // neither the keyboard nor a press in flight off Start)
+  const buttons = $("next-act");
+  if (buttons.dataset.html !== act) {
+    const held = buttons.contains(document.activeElement) ? document.activeElement.dataset.act : "";
+    buttons.dataset.html = act;
+    buttons.innerHTML = act;
+    if (held) buttons.querySelector(`[data-act="${CSS.escape(held)}"]`)?.focus({preventScroll: true});
+  }
   $("next").hidden = false;
 }
 // Next's Show: the job's card opened and in view, the keyboard on its open button (nothing is pressed in it)
@@ -4569,27 +4717,26 @@ const NARROW = matchMedia("(max-width: 1023.98px)"), PAUSE_TITLE = $("pause-btn"
 NARROW.addEventListener("change", () => { if (state) renderHeader(); });
 
 // The top bar's controls, the cards' switches, the queue's two buttons and the notices (the old header's: its name stays)
-// What waits for the person, in one yellow strip above Needs you on Home (C2): the job holding the queue, the bot
-// checks (and their round), the applications to send (and their round), the resumes waiting to be tailored. Returns
-// the lines (renderHeader says them in one notice on any other page)
+// The yellow strip above Needs you on Home (C2): what a round is saying (its Next and Stop, Start's Go on and summary)
+// and the lines that aren't turns (resumes waiting to be tailored). What waits for the person, Next says (turns()). The
+// job holding the queue has a line for the other pages alone. Returns the lines (renderHeader says them in one notice on
+// any other page)
 function renderWaits() {
   const s = state.settings, lines = [];
   const waiting = allRuns().find((r) => r.blocking && !reading(r));
   // the summary of the last Start, until closed (shown even when nothing else waits; said once, in "said" below)
   if (startDone) lines.push({key: "done", cls: "notice info", html: `${esc(startDone)}
     <button class="link close" data-act="start-done-close" aria-label="Close" title="Close">\u2715</button>`});
-  if (waiting) lines.push({key: "queue", html: `<strong>Waiting for you in the desk's browser window:</strong>
+  if (waiting) lines.push({key: "queue", away: true, html: `<strong>Waiting for you in the desk's browser window:</strong>
     <span>${esc(waiting.title)} (${esc(waiting.company)}). The other jobs wait until it's done, or until nothing happens in it for 5 minutes.</span>
     <button data-job="${waiting.job_id}" data-job-act="show">Show in browser</button>`});
-  // Bot checks wait in their tabs while the queue goes on: one banner, and a round that takes the person to each
+  // Bot checks wait in their tabs while the queue goes on: a round takes the person to each
   const checks = botChecks();
   const alerts = checks.length && !alertsOn() && "Notification" in window ? `<button class="link" data-act="alerts">Alert me when one comes up</button>` : "";
-  const resting = !passOn && !botRound && !reviewRound && !startRun;
-  if (resting) {  // (one Start for all of it: the plan says what waits, in the order Start takes it)
-    const plan = startPlan();
-    if (plan) lines.push({key: "plan", html: `<strong>${plan}</strong> <span>Start takes you through them in that order.</span>
-      <span class="acts"><button class="primary" data-act="start-all">Start</button>${alerts}</span>`});
-  }
+  // (where Next says what the profile lacks, the walk's one Start is here)
+  const due = profileNext() && !welcoming() && !walking() ? walked() : [];
+  if (due.length) lines.push({key: "plan", html: `<strong>${esc(turnsSaid(turns()))}</strong>
+    <span class="acts"><button data-act="start-all">Start</button>${alerts}</span>`});
   if (botRound) lines.push({key: "bot", html: `<strong>${checks.length} bot check${checks.length === 1 ? "" : "s"} to solve.</strong>
     <span>Solve the one in the desk's browser window; the next comes up by itself (Next leaves this one for later). No other job starts meanwhile.</span>
     <span class="acts"><button data-act="bot-next">Next</button> <button data-act="bot-stop">Stop</button>${alerts}</span>`});
@@ -4615,29 +4762,14 @@ function renderWaits() {
   if (state.tailoring && !state.standalone) lines.push({key: "tailor", html: `<strong>${state.tailoring} job${state.tailoring === 1 ? "" : "s"} waiting for a tailored resume.</strong>
     <span>In your chat with Claude, say \u201ctailor my resumes\u201d. Each job carries on as soon as its resume is ready.</span>`});
   // (and, last, an empty live region kept in the strip: Start's summary is put in it once, when Start ends)
-  patch($("waits"), [...lines.map((l) => ({key: l.key, html: `<p class="${l.cls || "waiting"}">${l.html}</p>`})),
+  const here = lines.filter((l) => !l.away);
+  patch($("waits"), [...here.map((l) => ({key: l.key, html: `<p class="${l.cls || "waiting"}">${l.html}</p>`})),
     {key: "said", html: `<div class="vh" role="status" aria-live="polite"></div>`}]);
-  $("waits").hidden = !lines.length;
+  $("waits").hidden = !here.length;
   return lines;
 }
 // "N things" as a part of a line, and a line's parts joined: "a", "a and b", "a, b and c"
 const joinParts = (said) => said.length > 1 ? said.slice(0, -1).join(", ") + " and " + said[said.length - 1] : said[0] || "";
-// What Start would take the person through, in words (counts only), or "" when nothing waits: jobs with questions, the
-// other jobs in Needs you, bot checks, applications to send, applications to check whether they went in (the jobs
-// counted in Needs you's own count: never one only waiting for the desk's own try again)
-function startPlan() {
-  const live = countedNeeds(homeLists().needs).filter((r) => !isBotCheck(r));
-  const q = live.filter((r) => kindOf(r) === KIND_SAID.questions).length, o = live.length - q, b = botChecks().length;
-  const parts = [[q, `${q} job${q === 1 ? "" : "s"} with questions`], [o, `${o} ${q ? "other " : ""}job${o === 1 ? "" : "s"} to look at`],
-    [b, `${b} bot check${b === 1 ? "" : "s"}`]];
-  if (!(state.settings || {}).troubleshoot) {
-    const waiting = reviewWaiting(), c = waiting.filter((r) => r.need === "check_submit").length, n = waiting.length - c;
-    parts.push([n, `${n} to submit`], [c, `${c} to check whether ${c === 1 ? "it" : "they"} went in`]);
-  }
-  const said = parts.filter(([n]) => n);
-  if (!said.length) return "";
-  return joinParts(said.map(([, w]) => w)) + (said.length === 1 && said[0][0] === 1 ? " waits for you." : " wait for you.");
-}
 // The hand-over line's words, [what's done, what's next], or null with no review page left: what Start went through
 // (only what it did), then the review pages to come, counted as the plan counts them
 function handOverSaid(toSend) {
@@ -4750,8 +4882,8 @@ function renderHeader() {
   const notes = [];
   // what waits for the person: one yellow strip above Needs you on Home (renderWaits); on any other page, one line
   const waits = renderWaits();
-  if (document.body.dataset.page !== "home" && waits.length) {
-    const n = waitingOnYou();
+  const n = waitingOnYou();
+  if (document.body.dataset.page !== "home" && (waits.length || n)) {
     const line = botRound ? waits.find((w) => w.key === "bot") : reviewRound ? waits.find((w) => w.key === "review") : null;
     const queue = waits.find((w) => w.key === "queue");
     notes.push({cls: "waiting", html: line ? line.html
@@ -4776,7 +4908,7 @@ function renderHeader() {
     html: `<strong>${unsent.length === 1 ? "1 application" : `${unsent.length} applications`} may never have reached the employer.</strong>
     <span>Until version 0.4.81 the desk mistook the job alerts sign-up on ${unsent.length === 1 ? "this employer's page" : "these employers' pages"} for the application, so Submit there only signed you up for alerts.
       If the employer emailed you that it has your application, press It went in. If not, press Apply again: the desk fills it in and waits for your Submit.</span>
-    <ul class="unsent">${unsent.map((j) => `<li><span>${link(j.url, esc(j.title || "A job"))} at ${esc(j.company || "an employer")}</span>
+    <ul class="unsent">${unsent.map((j) => `<li data-job-name="${esc(jobName(j.title, j.company))}"><span>${link(j.url, esc(j.title || "A job"))} at ${esc(j.company || "an employer")}</span>
       <button data-job="${j.job_id}" data-job-act="apply_again">Apply again</button> <button data-job="${j.job_id}" data-job-act="went_in">It went in</button></li>`).join("")}</ul>`});
   if (state.queue_note) notes.push(state.queue_note_problem ? {cls: "notice bad", html: problemSaid(esc(state.queue_note))}
     : {cls: "notice info", html: esc(state.queue_note)});
@@ -4838,6 +4970,8 @@ function renderHeader() {
     $("skipped-sites").innerHTML = sites;
     $("skipped-sites").dataset.html = sites;
   }
+  renderNext();
+  nameButtons($("notices"));
 }
 
 // The bot checks waiting, oldest first; and the round that brings each one's tab up in turn (the person solves it:
@@ -4847,20 +4981,23 @@ function renderHeader() {
 let botRound = false, botShown = null;
 const botPassed = new Set();
 const botChecks = () => allRuns().filter((r) => r.status === "needs_you" && r.need === "bot_check")
-  .sort((a, b) => (a.paused_at || 0) - (b.paused_at || 0));
+  .sort((a, b) => (b.blocking ? 1 : 0) - (a.blocking ? 1 : 0) || (a.paused_at || 0) - (b.paused_at || 0));
+// (the ones this Start hasn't taken the person to and been left at: those come up again only with a press of their own)
+const botsToWalk = () => botChecks().filter((r) => !(startRun && startRun.botsLeft.has(r.job_id)));
+const leaveBot = (job) => { botPassed.add(job); if (startRun) startRun.botsLeft.add(job); };
 function endRound() {
   botRound = false; botShown = null; botPassed.clear();
   api("/api/job/0/round_end", {}).catch(() => {});
 }
 function botStep() {
   if (!botRound) return;
-  const checks = botChecks().filter((r) => !botPassed.has(r.job_id));
+  const checks = botsToWalk().filter((r) => !botPassed.has(r.job_id));
   if (botShown !== null && checks.some((r) => r.job_id === botShown)) return;  // still on this one
   const next = checks[0];
   if (!next) { endRound(); if (startRun) setTimeout(startAfterBots, 0); return; }
   botShown = next.job_id;
   if (startRun) startRun.ids.add(next.job_id);  // (one that came up meanwhile: Start's summary counts it too)
-  api(`/api/job/${next.job_id}/round`, {}).catch(() => { botPassed.add(next.job_id); botStep(); renderHeader(); });
+  api(`/api/job/${next.job_id}/round`, {}).catch(() => { leaveBot(next.job_id); botStep(); renderHeader(); });
 }
 
 // The applications filled to the person's Submit, oldest first; and the round that brings each review page up in turn
@@ -4877,8 +5014,7 @@ const reviewArmed = () => performance.now() - reviewShownAt >= REVIEW_SETTLE;
 // (a CAPTCHA before its Submit: the person ticks it, then sends it with the desk's Submit, as a ready one)
 const SEND_NEEDS = new Set(["captcha", "your_submit", "check_submit", "submit_failed"]);
 const sendable = (r) => r.status === "ready" || r.need === "captcha";
-const reviewWaiting = () => allRuns().filter((r) => r.status === "ready" || (r.status === "needs_you" && SEND_NEEDS.has(r.need)))
-  .sort((a, b) => (a.paused_at || 0) - (b.paused_at || 0));
+const reviewWaiting = () => turns().filter((t) => t.group === "filled").map((t) => t.r);
 function endReview() {
   reviewRound = false; reviewShown = null; reviewPassed.clear();
   api("/api/job/0/round_end", {}).catch(() => {});
@@ -4935,20 +5071,38 @@ function startReviewRound() {  // Start's review stage: Go on, or Start with onl
   botRound = false; reviewRound = true; reviewShown = null; reviewPassed.clear(); reviewStep(); renderHeader(); renderSide();
   if (startRun) stripFocus("[data-act=review-next]");
 }
+// The groups the pass goes through (the bot checks have their round, the filled ones the review round)
+const PASS_GROUPS = new Set(["first", "signin", "questions", "look", "site"]);
+const toPass = () => turns().filter((t) => PASS_GROUPS.has(t.group) && t.kind !== "bot" && !passPassed.has(t.job));
+function startPass(first = false) {
+  startRun.pass = true; passOn = {at: null, first};
+  renderSide(); renderHeader();
+}
+// Start walks turns()'s order: the job the others wait for, then the bot round, then the pass, then (at the person's Go
+// on) the review pages. Start pressed with nothing but review pages waiting opens them at once
 function startAll() {
-  const {needs, done} = homeLists(), counted = countedNeeds(needs);
-  startRun = {ids: new Set([...counted, ...done].map((r) => r.job_id)), pass: false, bots: false, handOver: false,
-    handAt: 0, sent: new Set(), marked: new Set()};
+  const list = walked();
+  startRun = {ids: new Set(turns().map((t) => t.job)), pass: false, bots: false, handOver: false, handAt: 0,
+    sent: new Set(), marked: new Set(), botsLeft: new Set()};
   startDone = "";
   saySummary("");
-  if (counted.some((r) => !isBotCheck(r))) { startRun.pass = true; passOn = {at: null}; passPassed.clear(); renderSide(); renderHeader(); }
-  else if (botChecks().length) startBotRound();
-  else if (!(state.settings || {}).troubleshoot && reviewWaiting().length) startReviewRound();
+  passPassed.clear();
+  if (toPass().some((t) => t.group === "first")) startPass(true);
+  else if (botsToWalk().length) startBotRound();
+  else if (toPass().length) startPass();
+  else if (list.length) startReviewRound();
   else finishStart();
 }
-function startAfterBots() {  // (after the pass or the bot round ran out: the hand-over line, or the summary)
+// (after the job the others waited for: the bot round, else straight on)
+function startAfterFirst() {
+  if (!startRun || passOn || botRound || reviewRound) return;
+  if (botsToWalk().length) startBotRound(); else startAfterBots();
+}
+function startAfterBots() {  // (after the pass or the bot round ran out: the pass, the hand-over line, or the summary)
   if (!startRun || passOn || botRound || reviewRound) return;  // (a pass still on: Openings' Solve them pressed in it)
-  if (!(state.settings || {}).troubleshoot && reviewWaiting().length) {
+  if (toPass().length) startPass();
+  else if (botsToWalk().length) startBotRound();  // (one that came up during the pass)
+  else if (!(state.settings || {}).troubleshoot && reviewWaiting().length) {
     startRun.handOver = true; startRun.handAt = performance.now(); renderHeader(); stripFocus("[data-act=start-go-on]");
   } else finishStart();
 }
@@ -4982,39 +5136,59 @@ function saySummary(words) { const region = $("waits").querySelector('[data-key=
 function stripFocus(sel) {
   const f = document.activeElement;
   if (f && f !== document.body && f.matches("input, textarea, select, [contenteditable]")) return;
-  if (f && f !== document.body && !$("waits").contains(f) && !$("needs-pass").contains(f)) return;
-  const to = $("waits").querySelector(sel) || (sel === "[data-act=start-all]" ? $("needs-h") : null);
+  if (f && f !== document.body && !$("waits").contains(f) && !$("needs-pass").contains(f) && !$("next").contains(f)) return;
+  const to = $("waits").querySelector(sel) || (sel === "[data-act=start-all]" ? $("next").querySelector(sel) || $("needs-h") : null);
   if (to) to.focus();
 }
-// the job the pass moves to, when it moves (else null); with none left, the pass ends: in the bot round when bot checks
-// wait, else with a word on what's left for later
+// the job the pass moves to, when it moves (else null): it stays on a job while that one waits (the job the others
+// wait for takes it over), then takes the next in turns()'s order; with none left, the pass ends: in the bot round when
+// bot checks wait, else in Start's next step
+let passWas = null;  // (the job the pass was on before the one it moves to)
 function passStep(needs, going = []) {
   passHeld = false;
   if (!passOn) return null;
   // (the job it is on carrying on with its next page: the pass stays on it, unless Next left it for later)
   if (passOn.at !== null && !passPassed.has(passOn.at) && going.some((r) => r.job_id === passOn.at)) { passHeld = true; return null; }
-  const now = needs.find((r) => !isBotCheck(r) && !passPassed.has(r.job_id));
+  const left = toPass(), holding = left.find((t) => t.group === "first");
+  const now = passOn.first ? holding : holding || left.find((t) => t.job === passOn.at) || left[0];
   if (!now) {
-    const later = needs.filter((r) => passPassed.has(r.job_id)).length;
-    endPass();
-    if (botChecks().length) startBotRound();
-    else if (startRun) setTimeout(startAfterBots, 0);
-    else toast(later ? `Done for now. ${later} left for later.` : "That is everything that needed you.");
+    const later = needs.filter((r) => passPassed.has(r.job_id)).length, first = passOn.first;
+    passOn = false;
+    if (startRun) setTimeout(first ? startAfterFirst : startAfterBots, 0);
+    else { passPassed.clear(); toast(later ? `Done for now. ${later} left for later.` : "That is everything that needed you."); }
     return null;
   }
-  if (passOn.at === now.job_id) return null;
-  passOn.at = now.job_id;
-  if (startRun) startRun.ids.add(now.job_id);
-  for (const r of needs) cardOpen.set(String(r.job_id), r === now);  // (its card open, the others closed)
-  return now;
+  if (passOn.at === now.job) return null;
+  passWas = passOn.at;
+  passOn.at = now.job;
+  if (startRun) startRun.ids.add(now.job);
+  for (const r of needs) cardOpen.set(String(r.job_id), r.job_id === now.job);  // (its card open, the others closed)
+  return now.r;
+}
+// The keyboard goes by itself to a card's Show in browser or to the button that only opens it (Answer, Decide, Read
+// it), else to its chevron: any other button does something, and a second Enter would do it. From the body, the strip,
+// Next, the pass's header, the card itself or the card the pass was on (`was`): never from a box or button the person
+// is on elsewhere, nor out of a window that is open
+function passMayTake(card, was) {
+  if (document.querySelector("dialog[open]")) return false;
+  const f = document.activeElement;
+  return !f || f === document.body || [card, was, $("waits"), $("next"), $("needs-pass")].some((el) => el && el.contains(f));
+}
+function passFocus(card, was) {
+  if (!passMayTake(card, was)) return;
+  const own = card.querySelector('.trow .acts [data-job-act="show"], .trow .acts [data-open-row]');
+  (own || card.querySelector("[data-open]"))?.focus({preventScroll: true});
 }
 // arriving at a job: its card in view, the cursor in its first box, and a sign-in's or emailed code's tab brought up
 // in the desk's browser window, once (a tab that's closed: its card says what to do)
 function passArrive(r) {
   const card = $("needs").querySelector(`.task[data-task="${r.job_id}"]`);
+  const was = passWas === null ? null : $("needs").querySelector(`.task[data-task="${passWas}"]`);
   if (!card) return;
   card.scrollIntoView({block: "nearest"});
-  card.querySelector("[data-body] [data-q]")?.focus();
+  const box = card.querySelector("[data-body] [data-q]");
+  if (!box) passFocus(card, was);
+  else if (passMayTake(card, was)) box.focus();
   if (r.status === "needs_you" && (r.need === "sign_in" || r.need === "email_code")) {
     api(`/api/job/${r.job_id}/show`, {}).catch((e) => { if (e.status !== 409) toast(e.message); });
   }
@@ -5119,7 +5293,7 @@ function sheetSave() {
 // the headers: Needs you's Answer them all (two or more with questions), or the pass's words with Next and Stop (Start,
 // in the strip above, begins the pass); Ready to submit's is empty (Start takes the person through the review pages too)
 function renderPass(needs, done) {
-  const left = needs.filter((r) => !passPassed.has(r.job_id)).length;
+  const left = passOn ? toPass().length : 0;
   const html = passOn ? `<span class="said" id="pass-said">Going through them · ${passHeld ? "waiting for its next page" : `${left} left`}</span>
       <button class="btn sm" data-act="pass-next" title="Leave this one for later">Next</button>
       <button class="btn sm" data-act="pass-stop">Stop</button>`
@@ -6146,6 +6320,9 @@ function goTo(page) {
   route();
 }
 window.addEventListener("hashchange", route);
+// "Skip to the page": the keyboard goes to the page's content. (Not by the link's #content, which the address would
+// take for a page: it stays on the page shown)
+$("skip").addEventListener("click", (e) => { e.preventDefault(); $("content").focus(); });
 
 function render() {
   if (!state) return;
@@ -6656,7 +6833,7 @@ function makeReport(job, again = false) {
 // to the next application's line as it comes up, are dropped before they become presses. So on Start's other steps
 // (Start, Go on, Stop, the summary's close; the bot round's and the pass's Next and Stop): the keyboard is put on the
 // next step's button as each comes up, so a held key would walk the strip on by itself (Next, then Go on, the review)
-const HELD_ONCE = '[data-act^="review-"], [data-act^="start-"], [data-act^="bot-"], [data-act^="pass-"]';
+const HELD_ONCE = '[data-act^="review-"], [data-act^="start-"], [data-act^="bot-"], [data-act^="pass-"], [data-job-act], [data-open], [data-open-row]';
 document.addEventListener("keydown", (e) => {
   if (e.repeat && (e.key === "Enter" || e.key === " ") && e.target.closest?.(HELD_ONCE)) e.preventDefault();
 }, true);
@@ -6890,10 +7067,10 @@ document.addEventListener("click", (e) => {
       act(() => api("/api/queue/clear", {}));
     }
   }
-  if (a === "bot-round") startBotRound();
+  if (a === "bot-round") { startRun?.botsLeft.clear(); startBotRound(); }
   if (a === "pass-next" && passOn && passOn.at !== null) { passPassed.add(passOn.at); renderSide(); }
   if (a === "pass-stop") { endPass(); if (startRun) finishStart(); renderSide(); }
-  if (a === "bot-next" && botShown !== null) { botPassed.add(botShown); botStep(); renderHeader(); }
+  if (a === "bot-next" && botShown !== null) { leaveBot(botShown); botStep(); renderHeader(); }
   if (a === "bot-stop") { endRound(); if (startRun) finishStart(); renderHeader(); }
   if (a === "start-all" && !startRun) startAll();
   if (a === "next-show") nextShow(t.dataset.next);
@@ -7486,6 +7663,11 @@ document.addEventListener("keydown", (e) => {
 // the search box: the rows it leaves drawn as it's typed in
 $("q").addEventListener("input", (e) => { query = e.target.value; renderRows(); });
 
+// A button whose words a script changes is named anew with them at once, not at the next draw (names are attributes,
+// so naming them is no change of its own to see)
+for (const id of ["needs", "work", "done", "finished", "rows", "app-rows", "notices"]) {
+  new MutationObserver(() => nameButtons($(id))).observe($(id), {childList: true, subtree: true});
+}
 route();  // (before the first state: the page the address names)
 (async function poll() {
   await refresh();
