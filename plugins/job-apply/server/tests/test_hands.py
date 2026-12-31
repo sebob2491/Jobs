@@ -408,14 +408,19 @@ def test_their_press_of_a_continue_that_sends_goes_once(srv, job_apply_home, ste
     async def person(srv, a):
         tab = await as_its_filled(srv) if steps == 1 else await the_tab(
             srv, "() => !!(fn.value && ln.value) && document.body.innerHTML.includes('f.onsubmit')")
+        # (on a slow machine the desk's press may have landed before theirs: theirs is then a second one, their own, on
+        # a page that still shows the button. The desk's is one all the same. The page itself says which came first:
+        # theirs is the one at the button's corner)
+        await tab.evaluate("""() => { window.others = 0; window.before = null; window.addEventListener('click', (e) => {
+            const at = s.getBoundingClientRect();
+            if (e.clientX - at.left < 6 && e.clientY - at.top < 6) window.before = window.others; else window.others++;
+        }, true); }""")
         await asyncio.sleep(after)
-        # (on a slow machine the desk's press may have reached the site by now: theirs is then a second one, their own,
-        # on a page that still shows the button. The desk's is one all the same)
-        late.extend(site.sent())
-        await tab.click("#s", no_wait_after=True)
+        await tab.click("#s", no_wait_after=True, position={"x": 3, "y": 3})
+        late.append(await tab.evaluate("() => window.before"))
 
     r = goes(srv, job_apply_home, site, who, person)
-    assert 1 <= len(site.sent()) <= 1 + len(late), (site.posts, r.log)
+    assert late in ([0], [1]) and 1 <= len(site.sent()) <= 1 + late[0], (late, len(site.sent()), r.log)
     assert (r.status == "submitted" and r.marked and "says" in r.reason
             or r.need == "check_submit" and r.reason.startswith("You pressed")), (r.reason, r.log)
     # (heard as the desk's own where it landed inside the desk's press: the card says whose it was all the same)
