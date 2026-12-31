@@ -46,10 +46,11 @@ from .browser import _cookie_setting
 from .desk_open import DEFAULT_PORT, _desk_window, main, watch_path
 from .desk_open import running_desk as running_desk  # (kept here too, where they've always been)
 from .desk_open import window_address as window_address
+from . import render
 from .review_check import agrees_to
 from .systems import SYSTEMS
 from .pipeline import (_CLOSED_IF, _KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, FINISHED, MAIL_WATCH_MAX, OFFERS_GONE,
-                       QUEUE_NO_LOCK, TAKE_OUT, Applier, _closed_notice, _maintenance_page, _may_accept_notices,
+                       QUEUE_NO_LOCK, Applier, _closed_notice, _maintenance_page, _may_accept_notices,
                        _may_manage_accounts, _secret, _test_identity, once_key, own_key, password_for, placed_key,
                        question_key)
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board
@@ -869,6 +870,7 @@ class Desk:
             r("/api/setup/town", self.setup_town_view, methods=["POST"]),
             r("/api/profile/resume", self.profile_resume_view, methods=["POST"]),
             r("/api/profile/read", self.profile_read_view, methods=["POST"]),
+            r("/api/profile/simple-resume", self.simple_resume_view, methods=["POST"]),
             r("/api/profile/save", self.profile_save_view, methods=["POST"]),
             r("/api/profile/settings", self.profile_settings_view, methods=["POST"]),
             r("/api/profile/fact", self.profile_fact_view, methods=["POST"]),
@@ -1960,9 +1962,13 @@ class Desk:
             return self._forbidden()
         try:
             config.ensure_home()  # (the template first, when there's no profile: the form's version is the file's)
-            form = profile_setup.form_of(config.Profile.load())
+            prof = config.Profile.load()
+            form = profile_setup.form_of(prof)
         except (ValueError, OSError) as e:  # (a profile.yaml with a typo: said in the window)
             return self._bad(e)
+        form["resume"].update(can_make=False, made=False)
+        with contextlib.suppress(ValueError, OSError):  # (whose it is can't be told just now: none is offered)
+            form["resume"].update(can_make=self.can_make_resume(prof), made=render.made_current(prof))
         # (the answer kept to "Are you 16 or older?": "Under 16" and "16 or 17" are one profile answer, told apart so)
         form["basic"] = list(config.SETUP_BASIC)
         # (their words from here, not from the state: the state may have been read before the age was saved, and leaves
@@ -1998,6 +2004,58 @@ class Desk:
             missing = [m for m in missing if m != "work_authorization.requires_sponsorship"
                        and (self.resume_given or not m.startswith("documents.resume") or not self._no_resume(prof))]
         return missing
+
+    def can_make_resume(self, prof: config.Profile) -> bool:
+        """May the desk make a resume? Only where the person gave none: none named, the template's own line with no file
+        there, or one the desk made (still its own, or gone). Never over a file of theirs, wherever it is."""
+        named = prof.get("documents.resume")
+        if not named or render.made_current(prof):
+            return True
+        path = config.expand(str(named).strip())
+        if path is None or path.is_file():
+            return False
+        return path.parent == render.made_folder() or not self.resume_given and self._no_resume(prof)
+
+    async def refresh_made_resume(self) -> None:
+        """After a save on the page: the resume the desk made, made again from what was saved (or no longer named, with
+        every job and school gone), so what the person sees is current. Each upload checks again (render.up_to_date),
+        so a failure here holds nothing."""
+        path = config.expand(str(config.Profile.load().get("documents.resume") or "").strip())
+        if path is not None:
+            with contextlib.suppress(render.StaleResume):
+                await render.up_to_date(path)
+
+    async def simple_resume_view(self, request: Request) -> Response:
+        """A simple resume from what the person entered, for someone who has none. {} shows it ({html}, and `seen`,
+        the mark of what was shown); {keep: seen} keeps it as their resume, only while it's still what they were
+        shown. The words go to the page alone: never into the state, a log or an error."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            body = await self._body(request)
+            prof = config.Profile.load()
+            theirs = JSONResponse({"error": "You already have a resume, so the desk won't make one over it."},
+                                  status_code=409)
+            if not self.can_make_resume(prof):
+                return theirs
+            page = render.simple_resume_html(prof)
+            if not page:
+                return self._bad(ValueError("Add a job or a school first."))
+            seen = hashlib.sha256(page.encode("utf-8")).hexdigest()
+            if "keep" not in body:
+                return JSONResponse({"html": page, "seen": seen}, headers={"Cache-Control": "no-store"})
+            changed = JSONResponse({"error": "What you entered changed. Look it over again.", "changed": True},
+                                   status_code=409)
+            if body["keep"] != seen:
+                return changed
+            if await render.make_resume(prof, page) is None:  # (saved meanwhile: theirs, or other jobs and schools)
+                return changed if self.can_make_resume(config.Profile.load()) else theirs
+        except ValueError as e:
+            return self._bad(e)
+        except Exception as e:
+            logging.getLogger(__name__).warning("couldn't make the simple resume (%s)", type(e).__name__)
+            return JSONResponse({"error": "The desk couldn't make the resume just now. Try again."}, status_code=500)
+        return JSONResponse({"ok": True})
 
     async def setup_town_view(self, request: Request) -> Response:
         """The setup's Where screen asks about the town the person typed ({town}, a few words): the same reading the
@@ -2079,6 +2137,10 @@ class Desk:
             return JSONResponse({"error": str(e), "step": e.step, "box": e.box}, status_code=400)
         except (ValueError, OSError) as e:
             return self._bad(e)
+        ours = profile_setup.profile_version() == out.get("version")
+        await self.refresh_made_resume()  # (made from the jobs, schools and contact details just changed)
+        if ours:  # (its new name in the profile, after the person's changed, is no change of anyone else's)
+            out["version"] = profile_setup.profile_version()
         return JSONResponse(out)
 
     # ------------------------------------------------------------- Settings (Version D)
@@ -3280,13 +3342,6 @@ class Desk:
                 if said and said not in (problem or ""):
                     problem = f"{problem} {said}" if problem else said
                 continue
-            if value == TAKE_OUT and its is not None:
-                # (the person's word for this application alone: never an answer, never kept)
-                run.take_out[own_key(its)] = str(its["skill_row"])
-                run.once.pop(own_key(its), None)
-                continue
-            if its is not None and its.get("skill_row"):
-                run.take_out.pop(own_key(its), None)
             if a.get("remember", True) and " | " not in label:  # (one box's own answer is never remembered)
                 # an ID at this employer (a text box's) is remembered as it was given, for this employer alone
                 # (answers.yaml's `at`): it's never another's (with no employer named, it's for this application
@@ -3368,27 +3423,13 @@ class Desk:
         different ones are never put one over the other, nor one given for one box put in the rest. Refused, saying
         so, before anything is taken."""
         boxes: dict[str, list[str]] = {}
-        alike: dict[str, int] = {}  # (and how many boxes of the page each stands for, asked or not)
         for q in run.questions:
             if q.get("twin"):
-                key = placed_key(q)
-                boxes.setdefault(key, []).append(str(q.get("label") or ""))
-                alike[key] = max(alike.get(key, 0), int(q.get("alike") or 0))
-        # (words alone never say which box of a row's: an answer sent so would go to them all, or be remembered)
-        bare = {question_key(q.get("label") or "") for q in run.questions if q.get("twin")} - {
-            question_key(q.get("label") or "") for q in run.questions if not q.get("twin")} - set(boxes)
-        offered = {placed_key(q) for q in run.questions if q.get("take_out")}
-        for a in answers:
-            key = question_key(str(a.get("label") or ""))
-            if a.get("value") not in (None, "") and key in bare \
-                    or a.get("value") == TAKE_OUT and key not in offered:
-                raise ValueError(f'The desk can\'t tell which row "{a.get("label")}" is for, so nothing was taken. '
-                                 "Answer it in the desk's browser window, then Carry on.")
+                boxes.setdefault(placed_key(q), []).append(str(q.get("label") or ""))
         for key, labels in boxes.items():
             given = [str(a.get("value")) for a in answers
                      if question_key(str(a.get("label") or "")) == key and a.get("value") not in (None, "")]
-            total = max(len(labels), alike[key])
-            if total > 1 and given and (len(labels) < total or len(given) < total or len(set(given)) > 1):
+            if len(labels) > 1 and given and (len(given) < len(labels) or len(set(given)) > 1):
                 raise ValueError(f'The form asks "{labels[0]}" in more than one row and the desk can\'t tell those '
                                  "rows apart, so nothing was taken. Answer them in the desk's browser window, then "
                                  "Carry on.")
@@ -3415,13 +3456,12 @@ class Desk:
         application, or one just remembered: `kept`), or by autofill.resolve_field, the very function the fill uses,
         with an answer the box's own choices have (a tick box: one that says yes or no)? Fills nothing."""
         label = q.get("label") or ""
-        if {once_key(run.once, q), own_key(q)} & set(run.once) or own_key(q) in run.take_out \
+        if {once_key(run.once, q), own_key(q)} & set(run.once) \
                 or kept and not autofill.one_entrys(q) and question_key(label) in kept:
             return True
         # (with what the page says over and round it, which may be why the fill gives it no remembered answer)
         field = {k: q[k] for k in ("id", "label", "kind", "options", "section", "sublabel", "role", "group", "around",
-                                   "above", "heading", "named_by", "skill_row",
-                                   *(autofill.PHENOMS if q.get("phenom") else ()))
+                                   "above", "heading", "named_by", *(autofill.PHENOMS if q.get("phenom") else ()))
                  if k in q}
         try:
             ans = autofill.resolve_field(field, prof, job)

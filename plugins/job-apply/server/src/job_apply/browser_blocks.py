@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any
 
 from playwright.async_api import Error as PlaywrightError, Frame, Locator, Page, TimeoutError as PlaywrightTimeout
 
-from .formjs import ROWDEL_JS
 from .formjs import ADDED_BLOCKS_JS, ADDED_ROW_JS, ADD_UNWATCH_JS, ADD_WATCH_JS, ENTRIES_JS
 
 
@@ -36,34 +35,6 @@ def card_dates(shown: str) -> tuple[str, str]:
 def shows_end(shown: str) -> bool:
     """Do a card's dates end somewhere (a month or year after them, not "Present")?"""
     return bool(re.search(r"\b(?:19|20)\d\d\b", card_dates(shown)[1]))
-
-
-# The press of a skill row's own delete (formjs's rowDelete), the person's word: looked at and pressed in one step in
-# the page. `el` is the row's "Type" list. Nothing is pressed (false) where the row's name box no longer holds the words
-# the card showed, its Type isn't empty, or the delete isn't plainly its own. Windows open already are marked, so one
-# the press opens is told (NEW_WINDOW_JS)
-ROW_DELETE_JS = r"""(el, [nameId, name]) => {
-  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
-  /*ROWDEL*/
-  const box = el.getRootNode().querySelector(`[data-ja-id="${CSS.escape(nameId)}"]`);
-  if (!box || clean(box.value).slice(0, 80) !== name || el.value !== '') return false;
-  const del = rowDelete(el, box);
-  if (!del) return false;
-  for (const w of document.querySelectorAll(WINDOWS)) {
-    if (w.getClientRects().length) w.setAttribute('data-ja-was-open', '');
-  }
-  del.click();
-  return true;
-}""".replace("/*ROWDEL*/", ROWDEL_JS)
-_WINDOWS = '[role="dialog"], [role="alertdialog"], dialog[open], [aria-modal="true"]'
-ROW_DELETE_JS = ROW_DELETE_JS.replace("WINDOWS", "'" + _WINDOWS + "'")
-# The words on the buttons of a window opened since that press, or null where none is
-NEW_WINDOW_JS = r"""(windows) => {
-  const open = [...document.querySelectorAll(windows)].filter((w) => w.getClientRects().length
-    && getComputedStyle(w).visibility !== 'hidden' && !w.hasAttribute('data-ja-was-open'));
-  return open.length ? [...open[0].querySelectorAll('button, [role="button"], input[type="button"]')]
-    .map((b) => (b.innerText || b.value || '').replace(/\s+/g, ' ').trim()).filter(Boolean).slice(0, 4) : null;
-}"""
 
 
 class BlocksMixin:
@@ -371,25 +342,6 @@ class BlocksMixin:
                 ends = [c["dates"] for c in await listed.evaluate_all(_CARDS_JS) if all(c[k] == card[k] for k in job)]
                 return bool(ends) and not any(shows_end(end) for end in ends)
             return False
-
-    async def take_out_row(self, type_id: str, name_id: str, name: str) -> bool:
-        """Press the own delete of the skill row whose "Type" is `type_id` (ROW_DELETE_JS), only as long as its name
-        box `name_id` still holds `name`. True when it was pressed."""
-        async with self._lock:
-            page = await self.page()
-            with contextlib.suppress(PlaywrightError, KeyError):
-                return bool(await self._locator(page, type_id).evaluate(ROW_DELETE_JS, [name_id, name]))
-            return False
-
-    async def new_window(self) -> list[str] | None:
-        """The words on the buttons of a window opened over the form since that press, None where none is."""
-        async with self._lock:
-            page = await self.page()
-            for frame in page.frames:
-                with contextlib.suppress(PlaywrightError):
-                    if (said := await frame.evaluate(NEW_WINDOW_JS, _WINDOWS)) is not None:
-                        return [str(s) for s in said]
-            return None
 
     async def added_blocks(self) -> list[str]:
         """The headings of the blocks the desk's own Add drew (add_entries marks them), as they read now, in the page

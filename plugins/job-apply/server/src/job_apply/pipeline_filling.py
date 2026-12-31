@@ -7,27 +7,21 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
-import time
-from collections import Counter
 from collections.abc import Collection
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from . import config
 from .autofill import (SIGN_UP_DECLINED, asked_with, classes_only, clean_label, degree_kinds_listed, degree_not_listed,
-                       entry_named, entry_of, held_job_of, held_jobs_end, is_empty_value,
-                       month_missing,
+                       entry_named, entry_of, held_job_of, held_jobs_end, is_empty_value, month_missing,
                        no_choice_for_no_degree, norm, parse_month_year, past_places, profile_entries,
                        school_not_listed, site_default, typed_id, unset_choice)
 from .browser import final_text
 from .browser_blocks import card_dates, shows_end
-from .browser_hands import Hands
 
 if TYPE_CHECKING:
-    from .pipeline import Run, _Pass, _Then
+    from .pipeline import Run, _Pass
 
-# how long a skill row may take to go once its delete is pressed, seconds
-ROW_GONE_WAIT = 5
 # the boxes an Oracle application holding answers the site kept shows them in (Run.kept_looked): its lists and choices,
 # never the country and phone code lists it may set for anyone (the third review of 0.3.244)
 _KEPT_KINDS = {"select", "listbox", "combobox", "radio_group"}
@@ -35,14 +29,7 @@ _PRESET_FOR_ANYONE = re.compile(r"\b(?:country|countries|phone|dial\w*|calling c
                                 r"locale|prefix|suffix)\b")
 
 # what the card is told of a box whose answer didn't go in: what it needs to ask it, and its place (placed_key)
-_ASKED_AGAIN = ("id", "kind", "label", "section", "sublabel", "required", "options", "twin", "row_text",
-                "skill_row", "take_out", "alike")
-
-
-def _skill_boxes(data: dict[str, Any]) -> list[dict[str, Any]]:
-    """The text boxes that name a row of a skills and certifications table (Cornerstone's "Skill / Certification*")."""
-    return [f for f in data.get("fields") or [] if f.get("kind") == "text"
-            and re.match(r"skill\s*/\s*certification\s*\*?$", clean_label(f.get("label") or ""), re.I)]
+_ASKED_AGAIN = ("id", "kind", "label", "section", "sublabel", "required", "options", "twin", "row_text")
 
 
 def _all_shown(entries: list[dict[str, Any]], words: str) -> bool:
@@ -83,9 +70,6 @@ class FillingMixin:
         def _log(self, run: Run, text: str) -> None: ...
 
         def _keep_heading(self, run: Run) -> None: ...
-
-        def _pause(self, run: Run, need: str, reason: str, questions: list[dict[str, Any]] | None = None,
-                   seen: dict[str, Any] | None = None, *, code: str) -> None: ...
 
         async def _look(self, text: bool = True) -> tuple[dict[str, Any], str]: ...
 
@@ -344,7 +328,17 @@ class FillingMixin:
         asked = {pipeline.once_key((), q) for q in run.questions or [] if isinstance(q, dict)}
         answered = {*(run.ends_looked - set(ends)), *run.once, *run.asked_once, *run.asked_once.values(), *asked} - {""}
         self._keep_heading(run)  # (before the resume goes in: a tab or a desk that ends midway forgets nothing)
-        result = await self.srv.autofill(job_id=run.job_id, answered=sorted(answered), **how)
+        made, over, result = self.srv.browser.made_resumes, run.went_in.over, dict[str, Any]()
+        made.pop(run.page, None)
+        try:
+            result = await self.srv.autofill(job_id=run.job_id, answered=sorted(answered), **how)
+        finally:
+            # (one the page held already goes by what it was made of when it went in; so does one that may have gone in
+            # as the fill failed)
+            if any(f.get("uploaded") and f.get("from") == "documents.resume" for f in result.get("filled") or []):
+                over.made_of = made.get(run.page, "")
+            else:
+                over.made_of = over.made_of or made.get(run.page, "")
         pipeline._note_left_wrong(run, result.get("failed") or [], result.get("failed") or [])
         self._said_uploads(run, result)
         self._said_declined(run, result)
@@ -610,67 +604,6 @@ class FillingMixin:
         self._log(run, f"deleted {last} ({school}): its Degree list has no choice for classes without a degree, and "
                   "the desk never picks a degree you didn't earn (your resume still shows the classes)")
         return True
-
-    async def _take_out_row(self, run: Run, data: dict[str, Any]) -> _Then:
-        """One skill row the person chose on the card to take out (Run.take_out), with that row's own delete: looked at
-        again and pressed in one step in the page, once, and never while the person is at work in it. ON where nothing
-        was pressed and the page goes on as ever (the row is asked about again), AGAIN once it's gone, STOP where
-        what the press led to is the person's."""
-        boxes, types = _skill_boxes(data), [f for f in data.get("fields") or [] if f.get("skill_row")]
-        if not types:
-            return pipeline._Then.ON  # (another step: the rows aren't here yet)
-        key, name = next(iter(run.take_out.items()))
-        typed = [f for f in types if f.get("skill_row") == name]
-        named = [b for b in boxes if clean_label(str(b.get("value") or ""))[:80] == name]
-        if len(typed) != 1 or len(named) != 1 or not typed[0].get("take_out") or pipeline.own_key(typed[0]) != key:
-            del run.take_out[key]
-            self._log(run, "I left a row under Skills / Certifications as it is: it isn't as your card showed it")
-            return pipeline._Then.AGAIN
-        hands = Hands(run.page)
-        try:
-            await hands.listen()
-            until = time.monotonic() + pipeline.HANDS_WAIT
-            await asyncio.sleep(pipeline.HANDS_STILL)
-            while hands.busy(pipeline.HANDS_STILL) and time.monotonic() < until:
-                await asyncio.sleep(pipeline.WAIT_STEP)
-            if hands.busy(pipeline.HANDS_STILL):
-                self._pause(run, "stuck", "You were at work in the page, so the desk didn't take that row out of "
-                            "Skills / Certifications. Press Carry on once you're done.", code="box_not_filled")
-                return pipeline._Then.STOP
-            if run.status in ("skipped", "submitted"):
-                return pipeline._Then.STOP
-            del run.take_out[key]
-            if not await self.srv.browser.take_out_row(str(typed[0]["id"]), str(named[0]["id"]), name):
-                self._log(run, "I left a row under Skills / Certifications as it is: it isn't as your card showed it")
-                return pipeline._Then.AGAIN
-        finally:
-            await hands.let_go()
-        run.took_out.add(name)
-
-        def rows(page: dict[str, Any]) -> tuple[Counter, Counter]:
-            return (Counter(norm(b.get("value")) for b in _skill_boxes(page)),
-                    Counter((norm(f.get("skill_row")), str(f.get("value") or ""))
-                            for f in page.get("fields") or [] if f.get("skill_row")))
-
-        names, levels = rows(data)
-        gone = (names - Counter([norm(name)]), levels - Counter([(norm(name), str(typed[0].get("value") or ""))]))
-        until = time.monotonic() + ROW_GONE_WAIT
-        while True:
-            await asyncio.sleep(pipeline.WAIT_STEP)
-            window = await self.srv.browser.new_window()
-            now, _ = await self._look(text=False)
-            if window is not None or rows(now) == gone or time.monotonic() > until:
-                break
-        if window is None and rows(now) == gone:
-            self._log(run, "took a row out of Skills / Certifications, as you chose on the card")
-            return pipeline._Then.AGAIN
-        said = ", ".join(w for w in window or [] if norm(name) not in norm(w))
-        what = ("a window opened over the form" + (f" (its buttons: {said})" if said else "")
-                if window is not None else "the row is still there, or the others aren't as they were")
-        self._pause(run, "stuck", "The desk pressed that row's own delete under Skills / Certifications once, and "
-                    f"{what}. It's yours: see to it in the desk's browser window, then press Carry on. The desk won't "
-                    "press it again.", code="box_not_filled")
-        return pipeline._Then.STOP
 
     async def _drop_added_extra(self, run: Run, data: dict[str, Any], pending: list[dict[str, Any]],
                                 added: dict[str, int], tried: set[str], filled: set[str] | None = None,

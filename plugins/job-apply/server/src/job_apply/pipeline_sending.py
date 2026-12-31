@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import config, never_reached, pipeline
+from . import config, never_reached, pipeline, render
 from .browser import EVERY_WORD
 from .browser_hands import Hands
 from .never import _never_for_them
@@ -225,6 +225,8 @@ class LookedOver:
     resume_in: bool = False
     by_heading: str = ""  # a resume box one of its pages had only as a heading, by its label (_by_its_heading)
     resume_put: bool = False  # the desk put this job's resume in itself (the site may say it holds one ever after)
+    # What the resume the desk put in was made of, where it's one the desk made (render.made_of); "" for one of theirs
+    made_of: str = ""
 
     def again(self) -> LookedOver:
         """The same, for the application opened afresh: what was found stands until that page is looked at again. A site
@@ -622,6 +624,18 @@ class SendingMixin:
         return theirs and not run.account_in and not run.account_made and any(
             f.get("kind") != "file" and not f.get("aside") for f in data.get("fields") or [])
 
+    @staticmethod
+    def _made_before(run: Run) -> bool:
+        """Did a resume the desk made go into this application, and is it another than the desk would make now (their
+        jobs, schools or details changed since, all of them gone, or a resume of their own named)? So it is where that
+        can't be told."""
+        if not run.went_in.over.made_of:
+            return False
+        try:
+            return run.went_in.over.made_of != render.made_now(config.Profile.load())
+        except Exception:  # (a profile or a mark that can't be read just now)
+            return True
+
     async def _to_look_at(self, run: Run, data: dict[str, Any]) -> list[Look]:
         """At the review page (or a one-page form's Submit): everything on the application the person should look at
         before it goes, none where the desk may send it: its pages' (_look_over, this one's as it is now), pages of it
@@ -670,6 +684,10 @@ class SendingMixin:
                 looks.append(Look("check_file", pipeline.clean_label(heading) or "Resume"))
             if over.resume_asked and not over.resume_in and prof.get("documents.resume"):
                 looks.append(Look("no_resume"))
+            if self._made_before(run) and not any(look.code == "old_file" and "letter" not in look.label.lower()
+                                                  for look in boxes_looks):
+                looks.append(Look("old_file", "Resume", why="the resume the desk made for you, from before you changed "
+                                                            "what it is made of"))
         except Exception:
             logging.getLogger(__name__).warning("job %s: its review page wasn't looked over", run.job_id, exc_info=True)
             looks.append(Look("unread", page=pipeline._page_name(data)))

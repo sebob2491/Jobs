@@ -1289,6 +1289,7 @@ LAST_ACTION_KEPT = 300  # characters of a last action's target kept (Run.did): s
 STOP_CODES = frozenset({
     # what the form asks that the desk can't answer from the profile
     "questions", "profile_gap", "degree_list", "box_refused_answer", "box_not_filled", "upload_not_kept",
+    "resume_not_remade",
     # a step that wouldn't go on, or no way found into or through the application
     "step_not_saved", "no_step_button", "button_greyed", "no_way_in", "too_long", "agreement_stayed",
     # the site's own trouble (or one the desk can't tell from it: a host that couldn't be reached)
@@ -1602,9 +1603,6 @@ def _since(at: float) -> str:
         return _clock(at)
     return f"{time.strftime('%b', t)} {t.tm_mday} at {_clock(at)}"
 
-# the choice a skill row's question has after the site's own, on the card alone: never a box's choice, never kept
-TAKE_OUT = "Not one of my skills: take it out"
-
 
 @dataclass
 class Run:
@@ -1766,11 +1764,6 @@ class Run:
     reset_no_mail: bool = False
     reopened_elsewhere: bool = False  # its sign-in page, opened again, led elsewhere: the job opened again (once a job)
     schools_dropped: list[str] = field(default_factory=list)  # education blocks deleted (_drop_unfit_school)
-    # skill rows the person chose on the card to take out (the box's key: the row's words), those the desk has pressed
-    # the delete of (never offered again), and every skill row asked about (kept out of reports: the card's alone)
-    take_out: dict[str, str] = field(default_factory=dict)
-    took_out: set[str] = field(default_factory=set)
-    skill_words: set[str] = field(default_factory=set)
     schools_tried: list[str] = field(default_factory=list)  # and those whose Delete was pressed, gone or not
     reopened: int = 0  # times _back_to_sign_in opened the job again: a press before one is another visit's
     # The job's sign-ins pressed with the saved password, and which password that was (a digest): a Run
@@ -2072,7 +2065,6 @@ class Run:
                                 "account_page", "account_finished", "verifying", "verify_resent", "mail_looks",
                                 "mail_last", "entries_short", "entries_told", "entries_ok", "entries_closed",
                                 "entries_whole",
-                                "take_out", "took_out", "skill_words",
                                 "account_answers", "past_places", "ends_looked", "form_at", "left_wrong",
                                 "employer_mail", "others_mail", "went_in", "left_page", "begun_before",
                                 "cards_open", "cards_by_hand",
@@ -4937,7 +4929,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         hidden = {v for v in set(_secret_values()) | _texts(run.once) | {run.sign_in_key}
                   | {str(e.get("value") or "") for e in list(run.went_in.answers.values()) if e.get("kind") == "answer"}
                   if len(v.strip()) >= 4}
-        hidden |= {v for v in _texts(run.account_answers) | _past_places(run) | run.skill_words
+        hidden |= {v for v in _texts(run.account_answers) | _past_places(run)
                    | {mail[1] for mail, job_id in list(_MAIL_TAKEN.items()) if job_id == run.job_id}
                    if len(v.strip()) >= 3}
         return {v for v in hidden if " ".join(v.split()).casefold() not in _DESK_WORDS}
@@ -5680,14 +5672,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             # (what's asked about one past job or school is never remembered, Desk._take_answers, nor is an answer that
             # agrees to what the desk never agrees to: the card says each)
             of_one = [one_entrys(q) for q in pending]
-            # (nor is one of several boxes with the same words, a row's)
-            never = [one or named_by_its_choices(q) or bool(q.get("twin")) for q, one in zip(pending, of_one)]
-            keeps = ", for this application only." if all(never) else "." if all(
-                n or yes_agrees(q) for q, n in zip(pending, never)) else (
+            keeps = ", for this application only." if all(
+                one or named_by_its_choices(q) for q, one in zip(pending, of_one)) else "." if all(
+                one or named_by_its_choices(q) or yes_agrees(q) for q, one in zip(pending, of_one)) else (
                 f", and remembers {them} for next time unless you untick that."
-                + (" What's asked about one past job or school is for this application only." if any(of_one) else "")
-                + (" What's asked about one row of the form is for this application only."
-                   if any(q.get("twin") for q in pending) else ""))
+                + (" What's asked about one past job or school is for this application only." if any(of_one) else ""))
             self._pause(run, "questions", f"{_count(len(pending), 'question')} your profile doesn't answer. Answer "
                         f"{them} here: the desk fills {them} in" + keeps
                         + (f" {'It is' if len(pending) == 1 else 'They are'} optional: to leave {them} empty, press "
@@ -5878,13 +5867,20 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
     def _step_held(self, run: Run, data: dict[str, Any]) -> tuple[str, str]:
         """Why a step's button that may send this job is the person's to press just now, as _left_to_them says it:
         autopilot's job where that one may not be sent by itself, and anyone's that is filled again after it may have
-        gone in, or after a restart. ("", "") where it isn't, and on the step they pressed Submit for."""
+        gone in, or after a restart, or whose resume the desk made before what it's made of changed. ("", "") where it
+        isn't, and on the step they pressed Submit for."""
         if run.step_theirs and run.step_theirs == _this_step(data):
             return "", ""
         if run.by == "autopilot":
-            return self._left_to_them(run)
-        return ("this application is filled again, so what may send it is yours to press", "") if run.filled_again \
-            else ("", "")
+            held = self._left_to_them(run)
+        else:
+            held = ("this application is filled again, so what may send it is yours to press", "") if run.filled_again \
+                else ("", "")
+        if not held[0] and self._made_before(run):
+            since = "as its resume is from before you changed what it is made of"
+            return (f"leaves what may send this one to you, {since}" if run.by == "autopilot"
+                    else f"what may send this application is yours to press, {since}"), ""
+        return held
 
     async def _waits_first(self, run: Run, data: dict[str, Any], button: dict[str, Any],
                            follows: bool | None = None) -> bool:
@@ -6374,9 +6370,6 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # (one about one past job or school says so, for its card: no Remember, and answered for its own box; one whose
         # agreeing answer is never remembered says so too, and one whose question the page doesn't name)
         run.questions = list(questions or [])
-        run.skill_words |= {str(q["skill_row"]) for q in run.questions if q.get("skill_row")}
-        run.questions = [{k: v for k, v in q.items() if k != "take_out"} if q.get("skill_row") in run.took_out else q
-                         for q in run.questions]
         for mark, says in (("one_entrys", one_entrys), ("each_time", yes_agrees), ("unnamed", named_by_its_choices)):
             run.questions = [{**q, mark: True} if says(q) else q for q in run.questions]
         if not any(q.get("account") for q in run.questions):
@@ -7501,11 +7494,20 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         ps.began += await self._letter_ready(run, lap.data)
         # a resume kept from before in its box (Workday's), where this job has one tailored for it: deleted, for
         # the fill to put the tailored one in its place; or, once the page is filled, the person's (paused)
-        # (before anything is typed: a skill row the person chose on the card to take out)
-        if run.take_out and (then := await self._take_out_row(run, lap.data)) is not _Then.ON:
-            return then
         replacing = await self._replace_kept(run, lap.data)
         result = await self._autofill(run, lap.data, ps.filled_ids, {str(b["id"]) for b in replacing[0]})
+        unsent = {str(f.get("error") or "").split(":")[0] for f in result.get("failed") or []}
+        if unsent & {"StaleResume", "NoResume"}:  # (what this fill put in is kept all the same)
+            _went_in(run, result["filled"], lap.data)
+            ps.filled_ids |= {str(f["id"]) for f in result["filled"] if f.get("id")}
+        if "StaleResume" in unsent:  # (the resume the desk made is old and couldn't be made again)
+            await self._look_over(run, _rowed(await self.srv.browser.read_again()))
+            self._pause(run, "stuck", "The desk couldn't make your resume again with what you have entered now, so it "
+                        "didn't upload the old one. If the file is open, close it, then press Carry on.",
+                        code="resume_not_remade")
+            return _Then.STOP
+        if "NoResume" in unsent:  # (no longer named: looked at again, for their own by now, or none)
+            return _Then.AGAIN
         if result["filled"]:
             self._log(run, f"filled {len(result['filled'])} field(s) on {_where(lap.data)}")
         ps.filled_ids |= {str(f["id"]) for f in result["filled"] if f.get("id")}
@@ -7548,13 +7550,6 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # a question the site has since answered itself (Oracle fills County from the ZIP
         # picked); one whose answer was turned down (it has an error) is still asked
         now = {f["id"]: f for f in lap.data.get("fields") or []}
-        # (a row's words as they are now: a row's box filled just now names it, and the answer is found by them)
-        for q in pending:
-            if (box := now.get(q.get("id"))) is not None:
-                for mark in ("twin", "row_text", "skill_row", "take_out", "alike"):
-                    q.pop(mark, None)
-                    if box.get(mark):
-                        q[mark] = box[mark]
         # a box drawn again has a new id: found by its label, when no other box has it
         # (Workday's Month / Day / Year boxes are all "Date")
         by_label: dict[str, list[dict[str, Any]]] = {}
@@ -13711,8 +13706,7 @@ def _rowed(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # What a box read on the page is asked with on the card
-_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "role", "twin", "row_text",
-                  "skill_row", "take_out", "alike")
+_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "role", "twin", "row_text")
 
 
 def placed_key(field: dict[str, Any]) -> str:

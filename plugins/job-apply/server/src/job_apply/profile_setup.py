@@ -28,6 +28,8 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from . import config, letters, pay
 from .autofill import _END_KEYS, _NOT_THAT_DEGREE, _PARTIAL_STUDY, _START_KEYS, degree_key, entry_dates, is_present, \
     norm, parse_month_year
@@ -263,6 +265,25 @@ def _school_row(e: dict[str, Any], i: int, earned: list[tuple[str, str]]) -> dic
             "end": shown_date(end), "finished": finished, "level": level, "from": i}
 
 
+def _school_rows(prof: config.Profile) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    """Each school of the profile's, with its row."""
+    earned = [_earned_key(d) for d in listed_dicts(_raw(prof, ("education", "degrees_earned")))]
+    return [(e, _school_row(e, i, earned)) for i, e in enumerate(_entries(prof, "education_history"))
+            if isinstance(e, dict)]
+
+
+def finished_schools(prof: config.Profile) -> list[dict[str, Any]]:
+    """The entries of the schools the person said they finished: each with a degree of its own in degrees_earned, and a
+    certificate or another program not written as unfinished (as this window writes one they didn't finish). A degree
+    with no such entry isn't one: they haven't said."""
+    def program(row: dict[str, Any]) -> bool:
+        n = norm(row["degree"])
+        return bool(n) and row["finished"] is None and row["level"] not in LEVELS \
+            and not _PARTIAL_STUDY.search(n) and not _NOT_FINISHED.search(n)
+
+    return [e for e, row in _school_rows(prof) if row["finished"] or program(row)]
+
+
 def form_of(prof: config.Profile) -> dict[str, Any]:
     """The form as the profile fills it: the person's own answers, and nothing the profile doesn't say (the template's
     `over_18: true` isn't theirs until they've answered the work authorization questions). Each job's and school's row
@@ -280,9 +301,7 @@ def form_of(prof: config.Profile) -> dict[str, Any]:
             jobs.append({"title": _shown(e.get("title")), "company": _shown(e.get("company")),
                          "location": _shown(e.get("location")), "start": shown_date(start), "end": shown_date(end),
                          "from": i})
-    earned = [_earned_key(d) for d in listed_dicts(_raw(prof, ("education", "degrees_earned")))]
-    schools = [_school_row(e, i, earned) for i, e in enumerate(_entries(prof, "education_history"))
-               if isinstance(e, dict)]
+    schools = [row for _, row in _school_rows(prof)]
     authorization["citizenship"] = _shown(_raw(prof, ("work_authorization", "citizenship"))) or None
     eeo = {k: _shown(_raw(prof, ("eeo", k))) for k in EEO}
     more: dict[str, Any] = {k: v if isinstance(v := _raw(prof, keys), bool) else None
@@ -740,6 +759,36 @@ def save_resume_for(form: Any, name: Any, data: Any) -> tuple[Path, str]:
         stale = had is not None and had != profile_version()
         saved = save_resume(name, data)
         return saved, str(had) if stale else profile_version()
+
+
+def made_resume_path(prof: config.Profile) -> Path:
+    """Where the resume the desk makes is kept: a folder of its own, so it never replaces a file of the person's, under
+    the name an employer should see it by."""
+    name = "_".join(str(prof.full_name or "").split())
+    return config.home() / "made-resume" / (_safe_file_name(f"{name}_Resume.pdf" if name else "Resume.pdf")
+                                            or "Resume.pdf")
+
+
+def name_resume(target: Path | None, instead_of: Any) -> bool:
+    """documents.resume set to `target` (None: to nothing) in the stead of `instead_of`, every other line and comment
+    of the profile kept. False, with nothing written, where the very text about to be changed names another by now
+    (another desk, which this one's lock doesn't hold back, saved the person's own). Nothing is written either where
+    it's named so already."""
+    path = config.profile_path()
+    with config.PROFILE_LOCK:
+        had = path.read_text(encoding="utf-8")
+        name = _profile_path_of(target) if target else ""
+        try:
+            text = config.set_yaml_value(had, ("documents", "resume"), name)
+        except ValueError as e:
+            raise ValueError(f"Your profile couldn't be changed here ({e}). Change it in {path} by hand.") from None
+        now = config.Profile(yaml.safe_load(had)).get("documents.resume")  # (as set_yaml_value has just read it)
+        if now == (name or None):
+            return True
+        if now != instead_of:
+            return False
+        config.write_text_atomic(path, text)
+        return True
 
 
 def save_cover_letter(name: Any, data: Any) -> Path:

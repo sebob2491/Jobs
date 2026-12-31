@@ -127,10 +127,6 @@ education_history: []
 #    start: 2016
 #    end: 2020
 
-# Certifications a form may list in rows of its own (Cornerstone's "Skills / Certifications"): one listed here, word
-# for word, is marked as a certification. A skill's level is always asked.
-certifications: []            # e.g. ["Forklift Operator"]
-
 preferences:
   willing_to_relocate: ~      # true/false
   willing_to_travel: ~        # true/false, or text like "Yes, up to 75%"

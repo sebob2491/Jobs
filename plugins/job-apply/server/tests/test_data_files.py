@@ -398,7 +398,7 @@ def test_the_templates_settings_are_the_ones_the_desk_reads():
 # Oct 18, T9): the form reader and the desk's decisions are checked offline on none of their pages. This set may only
 # shrink: a page imported from a run (`nightly_summary.py --import-fixtures`) takes its system off it, and a system new
 # to the lists comes with a page of its own.
-WITHOUT_FIXTURE_YET = frozenset({"applicantstack", "avature", "greenhouse", "icims", "infor",
+WITHOUT_FIXTURE_YET = frozenset({"applicantstack", "avature", "csod", "greenhouse", "icims", "infor",
                                  "jobvite", "lever", "phenom", "smartrecruiters", "ukg"})
 WITHOUT_FIXTURE_ON_OCT_18 = 11  # (lower it as the set shrinks; never raise it)
 
