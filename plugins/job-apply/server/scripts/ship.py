@@ -92,7 +92,9 @@ def _patient(read: Any) -> Any:
 
 def wait(number: int, minutes: int = 40) -> int:
     sha = _patient(lambda: _api(f"pulls/{number}"))["head"]["sha"]
-    until, runs, done, bad = time.monotonic() + minutes * 60, [], False, []
+    until = time.monotonic() + minutes * 60
+    runs: list[dict[str, Any]] = []
+    done, bad = standing(runs)
     while time.monotonic() < until:
         runs = _patient(lambda: _checks(sha))
         done, bad = standing(runs)

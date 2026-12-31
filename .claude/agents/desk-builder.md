@@ -13,7 +13,8 @@ built without weakening one, and say so.
 - A test that fails on the old code first, for each change of behaviour: run it against the old source, and keep the line
   it failed with for the report.
 - Commit each part as it is finished, and write its section of the report then, so that another could take over from it.
-- Before you say you're done: `scripts/dev_test.py --deep` (in the background), ruff and mypy, all clean. Never call
+- Before you say you're done: `scripts/dev_test.py --deep` (in the background), ruff, `mypy src/job_apply` and
+  `mypy scripts` (two runs), all clean. Never call
   something passing that you didn't see pass.
 
 Working cheaply (it never means leaving out a test or a check):
