@@ -1,10 +1,21 @@
 """The setup window and the profile changed meanwhile: answers that belong together go as one, whichever side is taken;
 another open desk or window is heard of; and nothing is queued before the consents. Made-up people only."""
 
+import asyncio
+
 import httpx
 import pytest
 import yaml
-from test_setup_first_run import _data, _next, _on_page, _open_by_hand, _own_profile, _walk_to_where
+from test_setup_first_run import (
+    _data,
+    _fill_and_save,
+    _next,
+    _on_page,
+    _open_by_hand,
+    _own_profile,
+    _to_about,
+    _walk_to_where,
+)
 from test_setup_kept import RESUME, SHOWS_ERROR, _closed, _go, _heading, _picked
 
 from conftest import browser_available, run
@@ -344,3 +355,19 @@ def test_a_first_run_that_saved_nothing_is_held_as_one_with_the_mark(srv, fresh)
     assert _apply(d) == (409, {"error": SETUP_FIRST, "setup": True}) and not d.applier.runs
 
 
+@needs_browser
+def test_the_window_opened_again_right_after_done_goes_by_the_finished_setup(srv, fresh):
+    """CI, Dec 31: opened while Done was still being saved, it showed the last screens of the setup just finished."""
+    async def body(page, desk):
+        async def slow(route):
+            await asyncio.sleep(1 if "done" in (route.request.post_data or "") else 0)
+            await route.continue_()
+
+        await _to_about(page, "hourly")
+        await page.route("**/api/setup/left", slow)
+        await _fill_and_save(page, "16-17")
+        await page.click("button.me")
+        await page.wait_for_selector("#setup[open]")
+        return await page.evaluate("[setupStep, setupWork.first, setupWork.left]")
+
+    assert _on_page(srv, body) == [2, False, []]
