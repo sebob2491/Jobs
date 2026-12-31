@@ -435,18 +435,24 @@ this file says otherwise, it wins.
   the page doesn't say that another step follows (which step it is of how many, a progress bar, Phenom's own form, a
   button to the review page, or a job system whose last button is known to say it submits: `pipeline._another_follows`,
   `_SUBMITS_LAST`), the job waits, ready, for the person's Submit (`Applier._waits_first`), and such a page is never
-  the first one checked (`Run.at_a_step`). Their Submit there presses the button; steps after it go on as before.
-  A step's button it pressed on a form may be the one that sends, whatever it reads, and
-  so may the agree button of a notice that press opened: until a further step of the application shows
-  (`Applier._step_shown`: never with a notice open over the page, nor at the same address with the same boxes),
-  nothing but the person fills that job again, after a restart, a closed browser or a site's error (`Run.maybe_sent`,
-  `may_have_sent`; the person's own press of a step's button or a Submit in the desk's window counts the same from the
-  moment it's heard, kept in the queue file then: `Applier._their_send`), nor is that button pressed a second time in
-  the same pass where the site took what the first press sent (`Applier._still_at_it`; while the site hasn't answered,
-  for the person's own job too). Such a press counts in the limits as a Submit's does, once for a job whatever is
-  pressed after it, until a further step shows (`Tracker.step_pressed`, `step_over`). The limits are asked at the press itself, as the person has them then. Left alone, it doesn't pile up: with two days' worth of its jobs
-  waiting for the person it picks no more (`autopilot.PILE_DAYS`), and a restart fills at most 5 begun ones again by
-  itself (`pipeline.FILL_AGAIN_MOST`; the others keep a card).
+  the first one checked (`Run.at_a_step`). Their Submit there presses the button, and stands for that step alone: the
+  next step that may send waits for them again, one whose page says that another follows goes on. A step's button it
+  pressed on a form may be the one that sends, whatever it reads, and so may the agree button of a notice that press
+  opened: until a further step of the application shows (`Applier._step_shown`: never with a notice open over the
+  page, nor at the same address with the same boxes), nothing but the person fills that job again, after a restart, a
+  closed browser or a site's error (`Run.maybe_sent`, `may_have_sent`; nor the person's own job, unless its page said
+  that another step follows: `maybe_in`; on their Carry on, and for any job they carry on after a restart, it's filled
+  up to what may send it, a step's button too, and that is theirs to press, whoever's job it is: `Run.filled_again`,
+  `Applier._step_held`; the person's own press of a step's button or a Submit in the desk's window counts the same
+  from the moment it's heard, kept in the queue file then: `Applier._their_send`), nor is that button pressed a second
+  time in the same pass where the site took what the first press sent (`Applier._still_at_it`; while the site hasn't
+  answered, for the person's own job too). Such a press counts in the limits as a Submit's does, once for a job
+  whatever is pressed after it, until a further step shows (`Tracker.step_pressed`, `step_over`); one on a page that
+  says another step follows counts as no send, nor as one with no confirmation. The limits, the switches, the person's
+  Pause and whether they turned the job down are asked at the press itself, as they are then
+  (`Applier._at_the_press`). Left alone, it doesn't pile up: with two days' worth of its jobs waiting for the person
+  it picks no more (`autopilot.PILE_DAYS`), and a restart fills at most 5 begun ones again by itself
+  (`pipeline.FILL_AGAIN_MOST`; the others keep a card).
   Turning it off takes what it queued and hasn't begun out of the
   queue. It keeps every other rule here as any pass does, never tries another way past a bot check or a refusal (it
   slows down, rests that employer for a day, and says so), and stops sending after 3 sends in a day with no

@@ -3014,8 +3014,8 @@ def test_a_continue_that_sends_is_never_pressed_again_after_a_restart(srv, job_a
         assert not after.tasks and after.runs[one].status == "needs_you"
         if who == "autopilot" or then is THANKED:
             assert after.runs[one].need == "check_submit" and after.runs[one].reason == pipeline.RESTART_MAYBE
-            # (filled again, that same button sends it: never promised otherwise)
-            assert "nothing is sent" not in after.runs[one].reason and "without a Submit" in after.runs[one].reason
+            # (filled again, that same button sends it: said to be theirs)
+            assert "nothing is sent" not in after.runs[one].reason and "left to you" in after.runs[one].reason
         after._save_queue()
 
 
@@ -3109,8 +3109,7 @@ def test_the_one_more_try_never_sends_a_second_time(srv, job_apply_home, monkeyp
 
 @needs_browser
 @pytest.mark.parametrize("who", ["autopilot", "person"])
-def test_a_site_error_after_a_step_that_may_send_is_not_tried_again_for_a_taken_job(srv, job_apply_home, monkeypatch,
-                                                                                    who):
+def test_a_site_error_after_a_step_that_may_send_is_not_tried_again_by_itself(srv, job_apply_home, monkeypatch, who):
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "_retry_after", lambda: 600.0)
     one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
@@ -3118,13 +3117,13 @@ def test_a_site_error_after_a_step_that_may_send_is_not_tried_again_for_a_taken_
     broken = "<html><head><title>502 Bad Gateway</title></head><body><h1>502 Bad Gateway</h1></body></html>"
     r = one_pass(srv, a, {f"{STEP}/apply/1": _form("Acme Fab", button="Continue"),
                           ("POST", f"{STEP}/posted"): broken}, [], lambda: a.enqueue(one, submit=True, by=who))
-    assert r.code == "site_error" and bool(r.retry_at) is (who == "person"), (r.reason, r.log)
+    assert r.code == "site_error" and not r.retry_at, (r.reason, r.log)
 
 
 @needs_browser
 def test_a_taken_jobs_tab_gone_after_such_a_press_isnt_opened_afresh_by_itself(srv, job_apply_home, monkeypatch):
     """The pass goes on by itself once more (a code read, say) with its tab gone: asked, not filled again. The person's
-    Carry on opens it."""
+    Carry on opens it, and leaves the button that may have sent it to them."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
     a = sending(srv, job_apply_home).applier
@@ -3137,6 +3136,8 @@ def test_a_taken_jobs_tab_gone_after_such_a_press_isnt_opened_afresh_by_itself(s
     one_pass(srv, a, pages, posts, lambda: a.enqueue(one, submit=True), after=close)
     assert (r.need, posts) == ("check_submit", [f"{STEP}/posted"]), (r.reason, r.log)
     one_pass(srv, a, pages, posts, lambda: a.resume(one))
+    assert (r.status, posts) == ("ready", [f"{STEP}/posted"]), (r.reason, r.log)
+    one_pass(srv, a, pages, posts, lambda: a.submit_now(one))
     assert posts == [f"{STEP}/posted"] * 2
 
 

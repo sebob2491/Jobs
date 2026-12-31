@@ -326,7 +326,7 @@ to 10 openings that fit, and leaves them for you. It works while the desk is ope
 It sends nothing until you have checked one it filled and pressed **Submit, and send the next ones for me**, which
 also turns on **Submit for me**. Until then, where a page doesn't say whether its **Continue** goes on to another step
 or sends the application, it leaves that button to you: press **Submit** on the job's card. Where that only goes on to the next
-step, the card waits for you again: press **Carry on** and the desk fills that step. From then on it sends the ones it is sure of and the rest wait for you
+step, the card waits for you again: press **Carry on** and the desk fills that step (and leaves its **Continue** to you too, where its page doesn't say). From then on it sends the ones it is sure of and the rest wait for you
 (and while it can't send, because **Submit for me** is off, you paused the queue or a limit is reached, such a **Continue** waits for you too). It never takes
 a LinkedIn or Indeed opening or one you added, sends at most 2 applications to one employer in 7 days (yours count, and so does one that a **Continue** may have sent),
 and slows down or stops where a site pushes back. While two days' worth of its applications wait for you, it picks no more. After a restart it goes on with the applications it had begun, and

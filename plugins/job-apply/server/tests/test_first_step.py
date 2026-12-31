@@ -211,7 +211,7 @@ def test_the_one_more_try_brings_no_submit_of_theirs_with_it(srv, job_apply_home
     a = sending(srv, job_apply_home).applier
     r = a.enqueue(one, submit=True, by="autopilot")
     a.tasks.clear()
-    r.status, r.again_at, r.step_theirs = "failed", 1.0, True
+    r.status, r.again_at, r.step_theirs = "failed", 1.0, ("a step",)
     a._again_due()
     assert r.status == "queued" and not r.step_theirs and a._left_to_them(r)[0]
 

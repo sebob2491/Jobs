@@ -8092,6 +8092,8 @@ def test_a_try_again_later_on_the_applications_own_steps_is_tried_again_and_said
     job for a while" beside it (the review)."""
     monkeypatch.setattr(pipeline, "RETRY_AFTER", 3)
     monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    # (as at Oracle's own address: its last button says Submit, so this one sent nothing, _SUBMITS_LAST)
+    monkeypatch.setattr(pipeline, "_another_follows", lambda *a: True)
     job = srv.add_job(url=fixture_url("site/upload-try-later.html") + "?fail=1", title="FSE",
                       company="Example Fab")["job"]
     applier = Applier(srv)
