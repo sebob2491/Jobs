@@ -5701,6 +5701,30 @@ def test_a_job_at_its_review_page_has_that_pages_address(srv, monkeypatch):
     assert r.status == "ready" and r.url.endswith("review.html"), (r.url, r.reason, r.log)
 
 
+def test_a_page_that_goes_on_as_its_button_is_read_is_looked_at_again(srv, monkeypatch):
+    """CI's run 52910652787 (and 2 of 24 on a busy machine): a slow step went on just as the desk was about to press its
+    button again, and the job stopped on "Execution context was destroyed", with nothing pressed."""
+    from job_apply import browser as b
+    monkeypatch.setattr(b, "ELEMENT_INFO_JS", """async (el) => {
+      if (el.id === 'save') { location.href = 'review.html'; await new Promise(() => {}); }
+      return (""" + b.ELEMENT_INFO_JS + ")(el); }")
+    job = srv.add_job(url=fixture_url("site/ukg-prefill.html"), title="Field Service Engineer",
+                      company="Example Fab")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert r.status == "ready" and not r.maybe_sent and r.url.endswith("review.html"), (r.status, r.reason, r.log)
+
+
 def test_a_resume_parse_notice_is_not_an_error(srv, monkeypatch):
     """Nikon's UKG Pro (live run 16, Oct 11): its Skills step took a moment to save, with the resume parse's
     notice ("... has been used to pre-fill part of your application. Please verify that all of your information
