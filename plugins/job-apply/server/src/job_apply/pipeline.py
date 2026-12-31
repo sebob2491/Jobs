@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Sequence
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
@@ -5774,10 +5774,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
     async def _still_at_it(self, run: Run, data: dict[str, Any]) -> _Then:
         """A step's button about to be pressed on the step it was pressed on already, the page showing nothing since
         (a slow last step was sent two to four times so). Where that press sent the site something, the page is given
-        time to go on: AGAIN once it changes. Still as it was, STOP, the person asked whether it went in: for
-        autopilot's job, and for anyone's while the site hasn't answered. ON where nothing was sent (a press the page
-        lost, or one the site turned down), on a step its page says isn't the last, one that only asks for an email,
-        after the person's own Carry on, and for the person's job once the site has answered: pressed again, as ever."""
+        time to go on: AGAIN once it changes. Still as it was, STOP, the person asked whether it went in, whoever's
+        job it is (the owner's call, Dec 31: the person's own was pressed again once the site had answered). ON where
+        nothing was sent (a press the page lost, or one the site turned down), on a step its page says isn't the last,
+        for the person's job where its page said that another step follows, once the site has answered, on one that only
+        asks for an email, and after the person's own Carry on."""
         place = _step_place(data)
         if (not run.maybe_sent or run.maybe_email or run.maybe_theirs or not run.maybe_from
                 or (place[0], place[2]) != (run.maybe_from[0], run.maybe_from[2])
@@ -5795,9 +5796,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if await self._until(max(run.maybe_at + STEP_SAVE_WAIT - time.monotonic(), 0), WAIT_STEP, gone_on):
             return _Then.AGAIN
         went = sent_since(run.page, run.maybe_at)
-        if went == "waiting" or went and run.by == "autopilot":
+        if went and (went == "waiting" or run.by == "autopilot" or run.may_resend):
             await self._bring_forward(run)
-            self._said_maybe_sent(run)
+            self._said_maybe_sent(run, _flagged(data))
             return _Then.STOP
         return _Then.ON
 
@@ -6040,13 +6041,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         me never presses it again, whatever the person says of what it did."""
         return run.pressed_before or bool(SUBMIT_RE.search(run.maybe_sent))
 
-    def _said_maybe_sent(self, run: Run) -> None:
-        """A job whose press may have sent it, and that can't go on: a card that asks whether it went in."""
+    def _said_maybe_sent(self, run: Run, wrong: Sequence[str] = ()) -> None:
+        """A job whose press may have sent it, and that can't go on: a card that asks whether it went in. `wrong`: what
+        the page marks as wrong, said too: it's likely why nothing followed."""
         if not run.thanked:
             run.thanked, run.pressed_before = (run.maybe_from, "", self._submit_pressed(run)), True
+        said = f" The page says: {' '.join(wrong[0].split())[:160].rstrip(' .')}." if wrong else ""
+        fix = "fix that in the desk's browser window, then press Carry on" if wrong else "press Carry on"
         self._pause(run, "check_submit", f"{self._who_pressed(run)}, and then I saw no further step "
-                    "of this application, so it may have gone in. Check your email or the site: if it did, press "
-                    "\u201cI submitted it myself\u201d; if it didn't, press Carry on.", code="check_submit")
+                    f"of this application, so it may have gone in.{said} Check your email or the site: if it did, "
+                    f"press \u201cI submitted it myself\u201d; if it didn't, {fix}.", code="check_submit")
 
     @staticmethod
     def _denied(run: Run, data: dict[str, Any], went: str) -> bool:
@@ -7898,7 +7902,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             clicked = await self._click_as_read(
                 run, lap.data if lap.kind == "form" or run.seen_form else {}, lap.action["id"])
         except KeyError:  # the page changed between looking and clicking (a tab opened): look again
+            asked = run.maybe_at
             self._sent_nothing(run, before)
+            hands = self._hears.get(run.job_id)
+            words = " ".join(str(lap.action.get("text") or "").split())[:60]
+            if (hands is not None and (lap.kind == "form" or run.seen_form)
+                    and hands.pressed(str(lap.action["id"]), words, asked)):
+                # (their own press of it took the page on just then: it may have sent it, until a further step shows)
+                self._may_send(run, lap.data, words, yours=True, follows=follows)
+                run.maybe_at = asked
             ps.taken_back[lap.key] += 1
             if ps.taken_back[lap.key] <= TAKEN_BACK_MOST:
                 ps.pressed.pop()
