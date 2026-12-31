@@ -996,7 +996,6 @@ def test_with_no_home_town_the_nearest_is_the_best_fit_and_the_line_names_no_pla
     desk.listings = _stores()
 
     async def steps(page):
-        await page.click("#setup [data-act='setup-close']")  # (no city: Set up your profile opens by itself)
         seen = {"notes": await page.evaluate(_STORE_NOTES)}
         await page.evaluate("selectRecommended()")
         await page.wait_for_selector("#rows li.row.sel")

@@ -618,8 +618,6 @@ def test_getting_started_ticks_each_line_by_its_rule_and_goes_for_good(srv, job_
                 over.clear()
                 over.update(nothing)
                 await open_desk(page, desk, "home")
-                await page.wait_for_selector("#setup[open]")  # (by itself, once a visit: the profile lacks a phone)
-                await page.click("[data-act=setup-close]")
                 await page.wait_for_selector("#start-lines > .item")
                 seen["nothing"] = await page.evaluate(_START)
                 seen["first"] = await page.evaluate("""() => [...document.querySelectorAll('[data-pages=home] .card')]
@@ -701,13 +699,10 @@ def test_the_profile_notices_and_the_tailoring_banner_name_claude_only_inside_cl
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await open_desk(page, desk, "home")
-                await page.wait_for_selector("#notices .notice.bad")
-                if await page.is_visible("#setup"):
-                    await page.click("[data-act=setup-close]")  # (it opens by itself: the profile lacks something)
-                seen = {"problem": " ".join((await page.inner_text("#notices .notice.bad")).split()),
-                        "problem_title": await page.eval_on_selector("#notices .notice.bad [title]", "(e) => e.title"),
+                await page.wait_for_selector("#next-act button")
+                seen = {"problem": " ".join((await page.inner_text("#next-said")).split()),
                         "button": await page.eval_on_selector_all(
-                            "#notices .notice.bad button", "(bs) => bs.map((b) => [b.innerText, b.dataset.act])"),
+                            "#next-act button", "(bs) => bs.map((b) => [b.innerText, b.dataset.act])"),
                         "gaps": " ".join((await page.inner_text("#notices .notice.info > span")).split()),
                         "banners": [" ".join(t.split())
                                     for t in await page.locator("#waits .waiting").all_inner_texts()]}
@@ -721,8 +716,7 @@ def test_the_profile_notices_and_the_tailoring_banner_name_claude_only_inside_cl
     background = ("your answers to the yes/no questions most employers ask (government, military or Defense work, "
                   "relatives at the company, a non-compete, patents, another job or a board seat)")
     ask_jobs = "" if standalone else _ASK_JOBS
-    assert seen["problem"] == "Problem: your profile is missing 2 things. Finish your profile", seen
-    assert seen["problem_title"] == f"It still needs {jobs}{ask_jobs} and {background}", seen
+    assert seen["problem"] == f"Your profile needs {jobs}{ask_jobs} and {background}.", seen
     assert seen["button"] == [["Finish your profile", "setup"]], seen
     # (the background questions are the Common questions card's now: counted, never sent to chat, in Claude or out)
     state = Desk.state(desk)

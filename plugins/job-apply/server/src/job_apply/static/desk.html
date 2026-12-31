@@ -804,6 +804,13 @@ button.idea { height: 24px; font-size: 12px; padding: 0 9px; border-radius: 999p
 #setup .actions { position: sticky; bottom: -20px; margin: 16px -20px -20px; padding: 12px 20px 16px; background: var(--panel);
   border-top: 1px solid var(--line-2); border-radius: 0 0 14px 14px; display: flex; flex-wrap: wrap; gap: 8px; }
 #setup .actions button { height: 40px; }
+#setup .actions > #setup-error, #setup .actions > #setup-asks { flex: 0 0 100%; }
+#setup .actions button[aria-disabled=true] { opacity: .55; cursor: default; }
+#setup-h:focus { outline: none; }
+/* (a box scrolled to stands clear of the buttons, which stay at the window's foot) */
+#setup [data-step] :is(input, select, button), #setup-error { scroll-margin: 40px 0 110px; }
+#setup input[type=file] { min-width: 0; max-width: 100%; }
+#setup fieldset.lines label { display: block; margin: 8px 0; }
 fieldset.bigchoices { border: 0; padding: 0; margin: 0 0 8px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 label.bigchoice { display: flex; gap: 12px; align-items: center; border: 1px solid var(--control-line); border-radius: 10px;
@@ -816,7 +823,8 @@ label.bigchoice .small { display: block; }
 button.pickbtn { height: auto; min-height: 44px; padding: 8px 12px; flex-direction: column; align-items: flex-start; gap: 0;
   text-align: left; box-shadow: none; }
 button.pickbtn[aria-pressed=true] { border-color: var(--accent); background: var(--accent-bg); font-weight: 600; }
-button.pickbtn .small { display: block; font-weight: 400; }
+button.pickbtn { max-width: 100%; }
+button.pickbtn .small { display: block; font-weight: 400; max-width: 100%; white-space: normal; }
 #setup .consent { margin: 12px 0; display: block; }
 #setup .consent label { display: flex; gap: 8px; align-items: baseline; }
 #setup details.meaning { margin: 4px 0 0 26px; }
@@ -836,8 +844,17 @@ button.pickbtn .small { display: block; font-weight: 400; }
 .welcome p { font-size: 17px; margin: 0 0 14px; }
 .welcome p:first-child { font-size: 20px; }
 #setup-error { color: var(--bad); }
+#setup-error:not([hidden]) { display: block; margin: 4px 0; }
+#setup [aria-invalid="true"] { border-color: var(--bad); }
+#setup .saved-as { color: var(--muted); }
+#setup-eeo p { font-size: 15px; }
+#setup-more summary { cursor: pointer; color: var(--accent); margin: 8px 0; }
+#setup-list button { display: block; width: 100%; text-align: left; margin: 8px 0; height: auto; padding: 10px 14px; }
+#setup-list button span { display: block; color: var(--muted); }
 #setup-filled { color: var(--text); background: var(--info-bg); padding: 8px 10px; border-radius: 8px; }
-.setup-grid, .setup-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 12px; }
+#setup .from { display: inline-block; font-size: 13px; color: var(--text); background: var(--info-bg); padding: 0 6px; border-radius: 6px; margin-left: 6px; }
+.setup-grid, .setup-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0 12px; align-items: start; }
+.setup-grid > *, .setup-row > * { min-width: 0; }
 .setup-row { border: 1px solid var(--line); border-radius: 10px; padding: 2px 10px 8px; margin: 8px 0; }
 .setup-row > .wide { grid-column: 1 / -1; }
 fieldset.yesno { border: 0; padding: 0; margin: 10px 0; }
@@ -1268,7 +1285,7 @@ body.stopped > :not(#stopped) { display: none; }
               <div class="setrow">
                 <div><h3 class="t" id="profile-h">Your profile</h3>
                   <p class="s">Your details, work history and education, and the answers that go on every application.</p></div>
-                <button class="btn" id="setup-btn" data-act="setup" title="Your resume, contact details, work authorization, jobs and schools, and what the desk may do for you">Edit your profile</button>
+                <button class="btn" id="setup-btn" data-act="setup-list" title="Your resume, contact details, work authorization, jobs and schools, and what the desk may do for you">Edit your profile</button>
               </div>
               <div class="setrow" id="still-row" hidden>
                 <div><p class="t">Still needed</p>
@@ -1377,12 +1394,12 @@ body.stopped > :not(#stopped) { display: none; }
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-accounts-name">Make my accounts</p>
-                  <p class="s" id="set-accounts-said">The desk creates your account at each employer with that job system's password, ticking only the site's terms. When a site refuses your password, it resets it through the site's own Forgot password email.</p></div>
+                  <p class="s" id="set-accounts-said">The desk makes your account at each employer with that job system's password, and agrees in your name to the site's terms, and to being considered for other open positions where the site requires it. Never job alerts or a newsletter. When a site refuses your password, it resets it through the site's own Forgot password email. Security questions and picture codes are left to you.</p></div>
                 <input type="checkbox" class="switch" id="set-accounts" data-setting="manage_accounts" data-state="manage_accounts_setting" aria-labelledby="set-accounts-name" aria-describedby="set-accounts-said">
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-notices-name">Agree to required notices and statements for me</p>
-                  <p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true. Each one is written in the job's log.</p></div>
+                  <p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment.</p></div>
                 <input type="checkbox" class="switch" id="set-notices" data-setting="accept_notices" aria-labelledby="set-notices-name" aria-describedby="set-notices-said">
               </div>
               <div class="setrow">
@@ -1802,70 +1819,77 @@ body.stopped > :not(#stopped) { display: none; }
     </div>
   </form>
 </dialog>
-<!-- Set up the Job Desk (/api/profile/*, profile_setup.py; /api/area; /api/setup/town): a welcome, what kind of work, where,
-     about you, then the person's jobs and schools and the three consents. The window works on a copy (setupForm and
-     setupWork), saved only by Save -->
+<!-- Set up the Job Desk (/api/profile/*, profile_setup.py; /api/area; /api/setup/*): the resume, what kind of work, where,
+     about you, then the person's jobs and schools and the consents. Next saves what its screen holds -->
 <dialog id="setup" aria-labelledby="setup-h">
   <form id="setup-form" autocomplete="off" novalidate>
-    <h2 id="setup-h">Welcome to the Job Desk</h2>
+    <h2 id="setup-h" tabindex="-1">Welcome to the Job Desk</h2>
     <p class="small" id="setup-steps"></p>
+    <p class="small" id="setup-why" hidden>Before the desk applies, look over what it may do for you.</p>
+    <p class="small" id="setup-looking" hidden></p>
+    <span class="sr" id="setup-looking-said" role="status"></span>
+    <p class="small" id="setup-filled" role="status" hidden></p>
+    <section data-step="0" hidden>
+      <div id="setup-list"></div>
+    </section>
     <section data-step="1">
-      <p class="lead">The desk finds jobs near you and fills in the applications for you to check. First, a few questions.</p>
+      <p class="lead">The desk reads your resume on this computer and fills in what it can.</p>
+      <div class="cell"><label class="q"><span>Pick your resume, a PDF or Word (.docx) file, up to 10 MB</span>
+        <input type="file" id="setup-file-first" accept=".pdf,.docx"></label></div>
+      <p class="small" id="setup-first-now" role="status"></p>
+      <div id="setup-read-first"></div>
     </section>
     <section data-step="2" hidden>
       <fieldset class="bigchoices" id="setup-paths"><legend class="sr">What kind of work are you looking for?</legend></fieldset>
       <div id="setup-kinds"></div>
     </section>
     <section data-step="3" hidden>
-            <div class="setup-grid">
-        <label class="q"><span>Your town and state, such as Chandler, AZ</span>
-          <input type="text" id="setup-town" data-sw="town" autocomplete="off"></label>
-        <label class="q"><span>How far will you go, within how many miles?</span>
-          <select id="setup-miles" data-sw="miles"></select></label>
+      <div class="setup-grid">
+        <div class="cell"><label class="q"><span>Your town and state, such as Chandler, AZ<span id="setup-town-mark"></span></span>
+          <input type="text" id="setup-town" data-sw="town" autocomplete="off"></label></div>
+        <div class="cell"><label class="q"><span>How far will you go?</span>
+          <select id="setup-miles" data-sw="miles"></select></label></div>
       </div>
       <p class="small" id="setup-covered" role="status"></p>
+      <p class="small" id="setup-stays"></p>
       <h3>Employers to search</h3>
-      <p class="small">The desk ticked the lists that fit the work you chose. Change the ticks if you like.</p>
+      <p class="small" id="setup-fit">Ticked to fit your work. Change them if you like.</p>
       <div id="setup-lists"></div>
       <p class="small" id="setup-count" role="status"></p>
     </section>
     <section data-step="4" hidden>
-      <h3>Your details</h3>
       <div class="setup-grid" id="setup-personal"></div>
+      <p class="small" id="setup-stays-about" role="status"></p>
       <div id="setup-age"></div>
       <div id="setup-auth"></div>
-      <h3>Your resume (optional)</h3>
+      <div id="setup-eeo"></div>
+      <div id="setup-more"></div>
+      <h3 id="setup-resume-h">Your resume</h3>
       <p class="small" id="setup-resume-now"></p>
-      <label class="q"><span>Pick a PDF or Word (.docx) file, up to 10 MB</span>
-        <input type="file" id="setup-file" accept=".pdf,.docx"></label>
+      <div class="cell"><label class="q"><span id="setup-file-says"></span>
+        <input type="file" id="setup-file" accept=".pdf,.docx"></label></div>
       <div id="setup-read"></div>
     </section>
     <section data-step="5" hidden>
-      <h3>Yes or No</h3>
-      <p class="small">Applications for hourly work ask these. Answer any you like, now or on the Your answers page later; a
-        question you leave alone writes nothing.</p>
+      <p class="small">Hourly applications ask these. Skip any you like.</p>
       <div id="setup-basic"></div>
+      <div id="setup-work-more"></div>
     </section>
     <section data-step="6" hidden>
       <h3>Your jobs</h3>
-      <p class="small">Most recent first. Dates as 2021-03 (or the year alone, 2021); present for a job you have now.</p>
+      <p class="small">Newest first. Dates like 2021-03 or 2021.</p>
       <div id="setup-jobs"></div>
       <button type="button" data-act="setup-add-job">Add a job</button>
       <h3>Your schools</h3>
-      <p class="small">Each school you went to, high school too if you like. Say whether you finished each degree:
-        applications ask, and employers check, so classes you took are never written down as a degree.</p>
+      <p class="small">High school counts too. Say if you finished: classes alone are never written as a degree.</p>
       <div id="setup-schools"></div>
       <button type="button" data-act="setup-add-school">Add a school</button>
     </section>
     <section data-step="7" hidden>
-      <h3>Your choices</h3>
-      <p class="small">Each shows as it is now (its default, if you haven't chosen). Save keeps the first three as you
-        leave them here, as your own choice; the others are saved only if you change them here. You can change any of
-        them in Settings at any time. Press What this means for the full wording.</p>
+      <p class="small" id="setup-keeps"></p>
       <div id="setup-consents"></div>
     </section>
     <section data-step="8" hidden>
-      <h3>Two ways, both optional</h3>
       <p>Many job sites email you a code when you sign in. There are two ways to let the desk use it, and you can skip both.</p>
       <ul class="small">
         <li><strong>Through Claude:</strong> with Gmail connected in Claude, Claude reads only the code's email while your
@@ -1876,12 +1900,15 @@ body.stopped > :not(#stopped) { display: none; }
       <p class="small">Nothing is typed or saved here. You can set either up later in
         <a href="" id="setup-email-link" target="_blank" rel="noopener">Settings, Email codes</a>.</p>
     </section>
-    <p class="small" id="setup-filled" role="status" hidden></p>
-    <p class="small" id="setup-error" role="alert" hidden></p>
     <div class="actions" id="setup-actions">
+      <span class="small" id="setup-error" role="alert" hidden></span>
+      <button type="button" id="setup-theirs" data-act="setup-theirs" hidden>Use the other</button>
+      <div class="small" id="setup-asks" hidden><span id="setup-asks-said"></span>
+        <button type="button" data-act="setup-keep">Keep typing</button>
+        <button type="button" id="setup-leave" data-act="setup-leave">Close without it</button></div>
       <button type="button" id="setup-back" data-act="setup-back">Back</button>
       <button type="button" class="primary" id="setup-next" data-act="setup-next">Next</button>
-      <button type="submit" class="primary" id="setup-save" hidden>Save and find jobs</button>
+      <button type="submit" class="primary" id="setup-save" hidden>Done</button>
       <button type="button" data-act="setup-close">Close</button>
     </div>
   </form>
@@ -2080,8 +2107,10 @@ const PROFILE_FIELDS = {
   "personal.phone": "your phone number", "personal.address.city": "your city", "personal.address.state": "your state",
   "personal.address.country": "your country", "documents.resume": "your resume file",
   "work_authorization.authorized_to_work": "your US work authorization",
-  "work_authorization.requires_sponsorship": "whether you need visa sponsorship",
+  "work_authorization.requires_sponsorship": "your answer about visa sponsorship",
 };
+// (said the same wherever the page says something is missing)
+const needsSaid = (missing) => `Your profile needs ${inWords(missing.map(profileField))}.`;
 const profileField = (k) => {
   const gone = /^documents\.resume \(file not found: (.*)\)$/.exec(k);
   if (gone) return `your resume file (nothing is at ${gone[1]})`;
@@ -2762,6 +2791,9 @@ function askPreflight(lines) {
 // queued
 let applying = false;  // an Apply under way (its pre-flight asked, or its window open): another press waits for it
 async function applyTicked(urls, auto) {
+  // (a first setup whose consents the person hasn't passed: those first, and Apply is theirs to press after)
+  const p = state.profile || {};
+  if (p.first_run || (p.setup_left || []).includes(7)) { await openSetup(false, "consents"); return; }
   const pre = await api("/api/preflight", {urls});
   // (the common questions line is said once a visit: after the person goes ahead with it shown, it's left out)
   const lines = (pre.lines || []).filter((l) => !(questionsSeen && /common question/i.test(l)));
@@ -2772,7 +2804,15 @@ async function applyTicked(urls, auto) {
     preflightSeen = said;
     if (lines.some((l) => /common question/i.test(l))) questionsSeen = true;
   }
-  const out = await api("/api/apply", {urls, submit: auto});
+  let out;
+  try {
+    out = await api("/api/apply", {urls, submit: auto});
+  } catch (err) {  // (setup begun on another page meanwhile)
+    if (!(err.data || {}).setup) throw err;
+    await refresh();
+    await openSetup(false, "consents");
+    return;
+  }
   clearPicked();
   // (two or more queued together go the likeliest to go all the way first: said once, here)
   if (out.ordered) toast(`Queued ${out.queued.length}, the ones likely to go all the way first.`);
@@ -3430,6 +3470,7 @@ function whenSaid(at) {
 const AP_DO = {
   paused: `<button class="btn sm" data-act="resume">Carry on with the queue</button>`,
   missing: `<button class="btn sm" data-act="setup">Finish your profile</button>`,
+  setup: `<button class="btn sm" data-act="setup">Finish setting up</button>`,
   titles: `<button class="btn sm" data-act="area">What and where</button>`,
   places: `<button class="btn sm" data-act="area">What and where</button>`,
   troubleshoot: `<button class="btn sm" data-act="troubleshoot-off">Turn Troubleshooting off</button>`,
@@ -3549,7 +3590,7 @@ function apHomeSync() {
 // its button beside the line, as ever), that it stopped sending, and every problem the page would say with it off. Where
 // the line and a note say the same, the one that says more is kept
 const AP_NOTE_WINS = {settings: "settings", paused: "restored", elsewhere: "queue"};
-const AP_WHY_WINS = {missing: "missing", unreadable: "profile"};
+const AP_WHY_WINS = {missing: "missing", setup: "missing", unreadable: "profile"};
 function apTroubles() {
   const ap = state.autopilot || {};
   let list = [...apProblems];
@@ -4406,7 +4447,7 @@ function startLines() {
   const settings = {href: "#settings/passwords", button: "Open Settings"};
   return [
     {name: "Set up your profile", said: "Your details, your work history and your resume.",
-      act: "setup", button: "Set up", done: !(p.missing || []).length},
+      act: "setup", button: "Set up", done: !(p.missing || []).length && !(p.setup_left || []).length},
     {name: "Choose what to look for, and where", said: "The job titles and the places Find jobs searches.",
       act: "area", button: "Choose", done: !!(area.titles || []).length && !!(area.places || []).length},
     // (no line for the job systems' passwords: Apply says which job system has none saved, and Settings, Accounts and
@@ -4430,8 +4471,8 @@ function profileNext() {
   const p = state.profile || {}, many = (n, one, more) => n === 1 ? one : more;
   if (state.profile_problem) return {said: "Your profile can't be read, so the desk can't apply yet.", button: "Open Settings", href: "#settings/profile"};
   if (p.first_run) return {said: "Set up your profile so the desk can start. It takes about 5 minutes.", button: "Set up", act: "setup"};
-  if (p.missing && p.missing.length) return {said: `Your profile is missing ${many(p.missing.length, "1 thing", p.missing.length + " things")}. Finish it so the desk can fill applications.`,
-    button: "Finish your profile", act: "setup"};
+  if ((p.setup_left || []).length) return {said: "Finish setting up, so the desk can apply for you.", button: "Finish setting up", act: "setup"};
+  if (p.missing && p.missing.length) return {said: needsSaid(p.missing), button: "Finish your profile", act: "setup"};
   return null;
 }
 // Whether Start, or a round, is walking the person through now
@@ -5206,7 +5247,7 @@ function renderHeader() {
       <button data-job="${j.job_id}" data-job-act="apply_again">Apply again</button> <button data-job="${j.job_id}" data-job-act="went_in">It went in</button></li>`).join("")}</ul>`});
   if (state.queue_note) notes.push(state.queue_note_problem ? {cls: "notice bad", k: "queue", html: problemSaid(esc(state.queue_note))}
     : {cls: "notice info", k: "queue", html: esc(state.queue_note)});
-  if (p.missing && p.missing.length && !p.first_run) notes.push({cls: "notice bad", k: "missing", html: `<span title="${esc("It still needs " + inWords(p.missing.map(profileField)))}">Problem: your profile is missing ${p.missing.length === 1 ? "1 thing" : `${p.missing.length} things`}.</span> <button class="link" data-act="setup">Finish your profile</button>`});
+  if (p.missing && p.missing.length && !p.first_run) notes.push({cls: "notice bad", k: "missing", html: `<span>Problem: ${esc(needsSaid(p.missing).replace(/^Y/, "y"))}</span> <button class="link" data-act="setup">Finish your profile</button>`});
   // notes waiting to be sent (3 or more): their count alone, and the button that opens them (Help's Notes)
   if ((state.notes || 0) >= 3 && !nudgeAway()) notes.push({cls: "notice info", tip: NOTES_NUDGE, html: `${state.notes}
     notes about stops that looked like the desk's fault are waiting to be filed. <button class="link" data-act="notes">File them</button>`});
@@ -5257,7 +5298,9 @@ function renderHeader() {
   const asLine = apHome() && document.body.dataset.page === "home";
   const trouble = (n) => n.cls === "notice bad" || n.k === "restored" || n.k === "queue";
   apProblems = asLine ? notes.filter(trouble).map((n) => ({k: n.k || "other", html: n.html.replace('class="primary"', 'class="btn sm"')})) : [];
-  const said = !asLine ? notes : notes.filter((n) => !trouble(n) && (n.tip === "accounts" || n.cls.includes("never-reached")));
+  // (on Home, Next says what's missing: not said a second time above it)
+  const said = !asLine ? notes.filter((n) => !(n.k === "missing" && document.body.dataset.page === "home"))
+    : notes.filter((n) => !trouble(n) && (n.tip === "accounts" || n.cls.includes("never-reached")));
   patch($("notices"), said.filter((n) => !closed.has(n.tip) && !(n.home && document.body.dataset.page !== "home")).map((n) => ({key: n.cls + ":" + n.html, html: n.tip
     ? `<p class="${n.cls} tip"><span>${n.html}</span><button class="link close" data-act="dismiss" data-tip="${esc(n.tip)}" title="Close this tip" aria-label="Close this tip">✕</button></p>`
     : n.block ? `<div class="${n.cls}">${n.html}</div>` : `<p class="${n.cls}">${n.html}</p>`})));  // (a block: holds a Details, not allowed in a p)
@@ -6030,8 +6073,9 @@ function areaAdd(kind, value) {
 
 // Set up your profile (/api/profile/*, /api/area, /api/setup/town): a welcome (a first run's), what kind of work, where,
 // about you, then the person's jobs and schools and the three consents. The window works on a copy of the form
-// (setupForm) and of what and where (setupWork), saved only by Save, and what the person didn't change isn't written. It
-// opens by itself once a visit while the profile lacks what an application needs, and from Your profile
+// (setupForm) and of what and where (setupWork). Next saves what its screen holds, and what the person didn't change
+// isn't written. It opens by itself on a first run; from Home at the screen something is missing on; from Settings as a
+// short list of screens, each saved on its own
 let setupForm = null, setupStep = 1, setupMin = 1, setupCanRead = false, setupMost = 10 * 1024 * 1024;
 // what the first screens choose (written by Save, to the profile, the employer lists and the desk's miles):
 // path: hourly, office or technician; kinds: ids of kinds of hourly work; titles; miles; lists; covered: the town's
@@ -6066,9 +6110,19 @@ const SETUP_SWITCHES = [
 const SETUP_PATH_LIST = [["hourly", "Hourly work", "Stores, food, warehouses, hotels and more"],
   ["office", "Office work", "Help desk, IT, HR and other desk jobs"],
   ["technician", "Technician and trades", "Equipment, maintenance and field service"]];
+const SETUP_TOWN_EMPTY = "Type your town and state, like Chandler, AZ.";
 const SETUP_PERSONAL = [["first_name", "First name", "given-name"], ["last_name", "Last name", "family-name"],
-  ["email", "Email", "email"], ["phone", "Phone", "tel"], ["town", "Town and state, such as Chandler, AZ", "off"],
-  ["postal_code", "ZIP code", "postal-code"]];
+  ["email", "Email", "email"], ["phone", "Phone", "tel"], ["line1", "Street address", "address-line1"],
+  ["town", "Town and state", "off"],
+  ["postal_code", "ZIP code", "postal-code"], ["country", "Country", "country-name"]];
+// (the country is asked only of a profile without one: every other names it already)
+const setupPersonal = () => SETUP_PERSONAL.filter(([k]) => k !== "country" || !(setupWork.base.personal.country || "").trim());
+// What each box of the form is called in a sentence, and the screen it's on
+const SETUP_CALLED = {first_name: "your first name", last_name: "your last name", email: "your email", phone: "your phone number",
+  line1: "your street address", postal_code: "your ZIP code", country: "your country", town: "your town",
+  linkedin_url: "your LinkedIn address", desired_salary: "your lowest yearly pay", desired_hourly: "your lowest hourly pay",
+  drivers_license: "your driver's license answer", transportation: "your transportation answer",
+  jobs: "your jobs", schools: "your schools"};
 // (age as the bracket the person picks, and the two profile answers each writes: over_18 and over_21)
 const SETUP_AGES = [["under16", "Under 16", false, false], ["16-17", "16 or 17", false, false],
                     ["18-20", "18 to 20", true, false], ["21", "21 or older", true, true]];
@@ -6079,6 +6133,49 @@ const SETUP_AUTH = [["authorized_to_work", "Are you allowed to work in the US?"]
   ["us_citizen", "Are you a US citizen?"],
   ["us_person", "Are you a US person for export control rules (a US citizen, green card holder, refugee or asylee)? "
     + "Semiconductor equipment employers often ask."]];
+// One question in place of the four: what each choice saves, and how it is said
+const SETUP_RIGHTS = [["citizen", "I'm a US citizen"], ["green", "I'm a green card holder, refugee or asylee"],
+  ["visa", "I have a work visa or permit"], ["none", "I'm not allowed to work in the US"]];
+const SETUP_RIGHT_SAVES = {
+  citizen: {authorized_to_work: true, us_citizen: true, us_person: true, requires_sponsorship: false},
+  green: {authorized_to_work: true, us_person: true, us_citizen: false, requires_sponsorship: false},
+  visa: {authorized_to_work: true, us_citizen: false, us_person: false},
+  none: {authorized_to_work: false}};
+const SETUP_RIGHT_SAID = {citizen: "allowed to work, yes; needs sponsorship, no; US citizen, yes; US person for export rules, yes",
+  green: "allowed to work, yes; needs sponsorship, no; US citizen, no; US person for export rules, yes",
+  visa: "allowed to work, yes; US citizen, no; US person for export rules, no", none: "allowed to work, no"};
+// (U.S. citizenship in the words the desk itself knows: profile_setup's _US)
+const usWords = "(?:the )?(?:united states(?: of america)?|u ?s(?: ?a)?|american?)";
+const usNames = new RegExp(`^(?:${usWords}(?: citizen(?:ship)?)?|citizen of ${usWords})$`);
+const usName = (x) => usNames.test(String(x || "").toLowerCase().replace(/[^a-z0-9+]+/g, " ").trim());
+// (the choice a profile's answers make, or "" where they make none)
+const setupRightOf = (a) => a.authorized_to_work === false ? "none" : a.authorized_to_work !== true ? ""
+  : a.us_citizen === true && a.us_person === true && a.requires_sponsorship === false ? "citizen"
+  : a.us_citizen === false && a.us_person === true && a.requires_sponsorship === false ? "green"
+  : a.us_citizen === false && a.us_person === false ? "visa" : "";
+// (one question for a profile that has answered nothing, or whose answers make one of its choices)
+const setupAsksOne = () => {
+  const a = setupWork.base.work_authorization;
+  return !!setupRightOf(a) || ["authorized_to_work", "requires_sponsorship", "us_citizen", "us_person"].every((k) => a[k] === null);
+};
+function setupPickRight(choice) {
+  const a = setupForm.work_authorization, base = setupWork.base.work_authorization, had = setupRightOf(base);
+  for (const k of ["authorized_to_work", "requires_sponsorship", "us_citizen", "us_person"]) a[k] = base[k];
+  Object.assign(a, SETUP_RIGHT_SAVES[choice]);
+  a.not_allowed = choice === "none";
+  if (choice === "visa") a.requires_sponsorship = had === "visa" ? base.requires_sponsorship : null;
+  a.citizenship = choice === "citizen" ? "United States" : usName(base.citizenship) ? "" : base.citizenship;
+}
+// Self-identification: the choices the forms use, and the decline words the template gives
+const SETUP_DECLINE = "Decline to self-identify";
+const SETUP_EEO = [["gender", "Gender", ["Male", "Female", "Non-binary"]],
+  ["hispanic_latino", "Hispanic or Latino", ["Yes", "No"]],
+  ["race", "Race", ["American Indian or Alaska Native", "Asian", "Black or African American",
+    "Native Hawaiian or Other Pacific Islander", "White", "Two or More Races"]],
+  ["veteran", "Veteran status", ["I am not a protected veteran",
+    "I identify as one or more of the classifications of a protected veteran"]],
+  ["disability", "Disability", ["No, I do not have a disability", "Yes, I have a disability, or have had one"]],
+  ["sexual_orientation", "Sexual orientation", ["Heterosexual", "Gay or lesbian", "Bisexual"]]];
 // (the hourly path asks only the first: the others stay unanswered, and the desk asks when a form needs one)
 const setupAuthShown = () => setupWork.path === "hourly" ? SETUP_AUTH.slice(0, 1) : SETUP_AUTH;
 // (the levels education.degrees_earned takes, as the template documents them; Something else is never counted as one)
@@ -6092,25 +6189,72 @@ const SETUP_KIND = {high_school: "high_school", ged: "high_school", associate: "
                     master: "college", doctorate: "college", college: "college", other: "other"};
 const unfinishedSaved = (s) => s.level === "high_school" ? "Some high school" : s.level === "college"
   ? "Some college (no degree)" : s.level === "other" ? `${s.degree || "Program"} (not completed)` : "";
-// The three consents, said as setup says them (skills/setup/SKILL.md, step 4), each with its default
+// The three consents, said as setup says them (skills/setup/SKILL.md, step 4) and Settings does. All that each agrees
+// to, never agrees to and leaves to the person stands in the open words, never behind a fold
 const SETUP_CONSENTS = [
-  ["accept_cookies", "Accept cookie banners that can't be declined (default: off)",
-   "The desk declines cookie banners. One with no way to decline (TI's “Agree and Proceed”) waits for you, "
-   + "unless you tick this. Off unless you turn it on."],
-  ["manage_accounts", "Make my accounts on job sites (default: on)",
-   "Many employers' job sites need an account. With a password saved in Settings, under Accounts and passwords, the desk makes yours, "
-   + "agreeing to each site's terms in your name (and to being considered for other open positions where a site won't "
-   + "make the account without it; never job alerts or a newsletter), and when a site turns your saved password down, "
-   + "it resets it through that site's “Forgot password” email. Security questions come to you on the "
-   + "desk; a picture code stays yours. Off: the desk fills in Create Account for you to finish."],
-  ["accept_notices", "Agree to required notices and statements for me (default: on)",
-   "The desk agrees in your name to an employer's notice about AI screening of your application and to its privacy "
-   + "notice and terms of use, and picks an application's statement that your information is true and complete (or "
-   + "your consent to the background check that comes with applying), noting each in the job's log. Never a "
-   + "newsletter, job alerts, a talent community, texts, a legal waiver or the terms of your employment. It's true "
-   + "because every answer comes from your profile or from you. Off: the desk stops at each one for you."],
+  ["accept_cookies", "Accept cookie banners that can't be declined",
+   "The desk declines cookie banners. One that can't be declined waits for you, unless you tick this."],
+  ["manage_accounts", "Make my accounts on job sites",
+   "With a password saved in Settings, the desk makes your accounts and agrees in your name to each site's terms, and to "
+   + "being considered for other open positions where the site requires it. Never job alerts or a newsletter. If a site "
+   + "refuses your saved password, the desk resets it through the site's Forgot password email. Security questions and picture codes are "
+   + "left to you. Off: you finish Create Account."],
+  ["accept_notices", "Agree to required notices and statements for me",
+   "The desk agrees in your name to an employer's AI screening notice, privacy notice and terms of use. It states that "
+   + "your information is true and complete, or consents to the background check that comes with applying. Every answer "
+   + "comes from your profile or from you. Each is noted in the job's log. Never a newsletter, job alerts, a talent "
+   + "community, texts or calls, a legal waiver or the terms of your employment. Off: it stops at each one for you."],
 ];
-const setupSay = (text) => { $("setup-error").textContent = text; $("setup-error").hidden = !text; };
+// The words of a refusal, under the box they're about (focus there, unless the person has moved on) or above the
+// buttons. The one element moves: redrawing a screen's boxes first puts it home, so it is never thrown away
+function setupHomeError() {
+  const err = $("setup-error"), bar = $("setup-theirs");
+  if (err.nextElementSibling !== bar) bar.before(err);
+}
+const setupBoxSelector = (box) => {
+  const step = `#setup [data-step="${setupStep}"] `;
+  if (box === "right") return `${step}[data-sf-right]`;
+  if (box.startsWith("eeo.")) return `${step}[data-sf-eeo="${box.slice(4)}"]`;
+  if (box === "resume") return `${step}[type=file]`;
+  if (["linkedin_url", "desired_hourly", "desired_salary"].includes(box)) return `${step}[data-sf-more="${box}"]`;
+  if (["drivers_license", "transportation"].includes(box)) return `${step}[data-sf-more-yn="${box}"]`;
+  const screen = `#setup [data-step="${setupStep}"] `, row = /^(jobs|schools)\.(\d+)\.(\w+)$/.exec(box);
+  if (row) return `${screen}[data-sf-row="${row[1]}"][data-i="${row[2]}"][data-k="${row[3]}"]`;
+  if (box === "town") return `${screen}[data-sw="town"]`;
+  if (box === "age") return `${screen}[data-sf-age]`;
+  if (box.startsWith("auth:")) return `${screen}[data-sf-auth="${box.slice(5)}"]`;
+  return `${screen}[data-sf="${box}"]`;
+};
+function setupSay(text, box = "") {
+  document.querySelectorAll("#setup [aria-invalid]").forEach((x) => { x.removeAttribute("aria-invalid"); x.removeAttribute("aria-describedby"); });
+  setupHomeError();
+  const err = $("setup-error");
+  setupWork.said = text ? {text, box} : null;
+  $("setup-theirs").hidden = true;
+  const boxes = text && box ? [...document.querySelectorAll(setupBoxSelector(box))] : [];
+  const at = document.activeElement;
+  const go = !!boxes.length && (!at || at === document.body || at === $("setup-h") || !!at.closest("#setup-actions"));
+  // (said once to a screen reader: with the box, as the focus goes to it, or by itself where the focus stays)
+  if (go) err.removeAttribute("role"); else err.setAttribute("role", "alert");
+  setupUnder(boxes);
+  err.textContent = text;
+  err.hidden = !text;
+  if (go) boxes[0].focus();
+  if (boxes.length) err.scrollIntoView({block: "nearest"});
+}
+// The error put under these boxes (never in a box's label, whose words are its name), a fold they're in opened
+function setupUnder(boxes) {
+  if (!boxes.length) return;
+  const box = boxes[0], cell = box.closest("fieldset.yesno") || box.closest(".cell") || box.parentElement, fold = box.closest("details");
+  if (fold) fold.open = setupWork.moreOpen = true;
+  cell.append($("setup-error"));
+  for (const x of boxes) x.setAttribute("aria-invalid", "true");
+  box.setAttribute("aria-describedby", "setup-error");
+}
+const setupButton = () => setupStep === SETUP_LAST ? "Done" : setupWork.mode !== "walk" ? "Save" : "Next";
+// (a request that never reached the desk has no words of the desk's)
+const setupWords = (err) => err.status ? err.message : `The desk didn't answer. Press ${setupButton()} again.`;
+const setupPause = (ms) => new Promise((done) => setTimeout(done, ms));
 // What kind of work a saved search is for, when the desk didn't record it (a profile set up in chat): the kinds of
 // hourly work, or titles from one of the groups
 function setupPathOf(area) {
@@ -6121,22 +6265,49 @@ function setupPathOf(area) {
   return "";
 }
 const setupDefaultMiles = (path) => path === "hourly" ? 25 : 50;
-// (opened by itself: never over a window the person opened meanwhile, while the form was on its way)
-async function openSetup(byItself = false) {
+// (opened by itself: never over a window the person opened meanwhile, while the form was on its way). `how`: "list"
+// (Settings' short list of screens), "fix" (the screen something is missing on), "consents" (Apply, before a first
+// setup's consents were passed) or "walk" (screen after screen). A first run always walks, and one begun and not
+// finished (setup_left) goes on from its first screen not passed
+async function openSetup(byItself = false, how = "walk", kept = false) {
+  while (setupBusy) await setupPause(50);  // (a window closed by a second Escape while it saved)
   const out = await api("/api/profile/form");
   if (byItself && document.querySelector("dialog[open]")) return;
   setupForm = out.form;
   setupCanRead = !!out.can_read;
   setupMost = out.resume_most || setupMost;
-  const first = !!(state.profile || {}).first_run, area = state.area || {};
-  const path = (state.profile || {}).setup_path || setupPathOf(area);
-  const saved = {titles: [...(area.titles || [])], kinds: [...(area.kinds || [])], lists: first ? [] : [...(area.lists || [])]};
-  setupWork = {path, kinds: [...saved.kinds], titles: [...saved.titles],
-               miles: first ? null : ((state.settings || {}).within_miles || null),
-               lists: [...saved.lists], first, orig: saved, town: setupTownOf(out.form), town0: setupTownOf(out.form),
-               bracket: "", listsTouched: false,
-               pathPicked: false, read: null, ageAsked: out.form.work_authorization.over_18 === null,
-               basic: {}, basicWas: {}, sw: {}, swWas: {}};
+  const p = state.profile || {}, area = state.area || {}, search = state.search || {}, left = p.setup_left || [];
+  const mode = p.first_run ? "walk" : how === "list" ? "list" : left.length ? "walk"
+    : how === "fix" && (p.missing || []).length ? "fix" : "walk";
+  const first = !!p.first_run || mode === "walk" && left.length > 0;
+  const path = p.setup_path || setupPathOf(area);
+  // (a first run whose Where screen was saved before: its lists and miles are the person's own now)
+  const where = !first || !!(area.places || []).length;
+  const saved = {titles: [...(area.titles || [])], kinds: [...(area.kinds || [])], lists: where ? [...(area.lists || [])] : []};
+  const miles = where ? ((state.settings || {}).within_miles || null) : null;
+  const town = setupTownOf(out.form);
+  setupWork = {path, kinds: [...saved.kinds], titles: [...saved.titles], milesSaved: miles,
+               miles: first && !where && path ? setupDefaultMiles(path) : miles,
+               lists: [...saved.lists], first, orig: saved, town, town0: town,
+               bracket: "", bracketSaved: "", listsTouched: where,
+               pathPicked: false, pathSaved: p.setup_path || "", read: null,
+               ageAsked: mode !== "fix" && out.form.work_authorization.over_18 === null,
+               basic: {}, basicWas: {}, sw: {}, swWas: {},
+               // what the resume filled and the person hasn't changed since (marked "from resume"), the town it gives,
+               // whether it was read in this window, and the reading under way
+               marks: new Set(), resumeTown: "", resumeRead: false, reading: false, resumeSaid: "",
+               // the screens typed on and not saved, the form as the profile has it, the places saved, and the towns
+               // whose place follows the town; whether it saved anything, has to search again, has started a search
+               mode, typed: new Set(), base: setupCopy(out.form), places: [...(area.places || [])], wasTowns: town ? [town] : [],
+               saved: kept, stale: false, searched: first && (search.status === "running" || !!search.at),
+               whereDone: left.length > 0 && !left.includes(3), eeoOpen: false, moreOpen: false,
+               // the screens of a first setup not passed yet, and why the window opened; what was changed elsewhere
+               // while the person changed it here; a Close pressed during a save, and the box they were in
+               left: [...left], begun: left.length > 0, why: how === "consents" && !!left.length, clash: [], offer: [], closing: false,
+               // the rows as the resume gave them, and the search as it was when last read (setupSync, setupAreaSync)
+               rowsRead: {}, areaWas: setupAreaOf(area),
+               shut: false, lastBox: null, said: null};
+  setupAutoLists();
   const bank = state.bank || [];
   for (const id of out.form.basic || []) {
     const q = bank.find((x) => x.id === id), said = q && q.answer ? q.answer : "";
@@ -6144,20 +6315,69 @@ async function openSetup(byItself = false) {
   }
   for (const [key] of SETUP_SWITCHES) setupWork.sw[key] = setupWork.swWas[key] = !!(state.settings || {})[key];
   $("setup-email-link").href = location.href.split("#")[0] + "#settings/email";
-  setupMin = first ? 1 : 2;
-  setupStep = setupMin;
+  const found = !!(out.form.resume || {}).found, next = left.find((n) => n !== 5 || setupHasBasic());
+  setupMin = mode === "list" ? 0 : mode === "fix" ? 4 : first ? 1 : 2;
+  setupStep = !first || !next ? setupMin : how === "consents" && left.includes(7) ? 7 : next === 2 && !found ? 1 : next;
   setupSay("");
-  $("setup-filled").hidden = true;
+  for (const id of ["setup-kinds", "setup-paths", "setup-lists"]) { $(id).innerHTML = ""; $(id).dataset.drawn = ""; }
+  $("setup-looking").hidden = true;
+  $("setup-looking").textContent = $("setup-looking-said").textContent = "";
   $("setup-file").value = "";
-  renderSetup();
+  $("setup-file-first").value = "";
   if (!$("setup").open) $("setup").showModal();
+  setupShow(setupStep);
+  if (mode === "fix") setupToMissing(p.missing);
+  // (a first setup's resume on file already, picked before the window was closed or by the installer: read again, so
+  // its boxes are filled without picking it twice)
+  const row = setupReadsRows(), own = setupReadsOwn();
+  if (first && found && setupStep < 7 && (own || row)) {
+    setupReading(() => api("/api/setup/resume", {form: setupBlank()}), (box) => box === "jobs" || box === "schools" ? row : own);
+  }
 }
-function yesNo(name, question, value, attrs) {
-  return `<fieldset class="yesno"><legend>${esc(question)}</legend>
+// (what a reading may still fill on a first setup: a screen passed is the person's own, left as they left it)
+const setupReadsOwn = () => (!setupWork.left.length || setupWork.left.includes(4))
+  && ["first_name", "last_name", "email", "phone", "line1", "postal_code"].some((k) => !(setupForm.personal[k] || "").trim());
+const setupReadsRows = () => (!setupWork.left.length || setupWork.left.includes(6))
+  && (!setupForm.jobs.length || !setupForm.schools.length);
+// A screen shown: drawn, from its top, the keyboard on its heading (which a screen reader then says)
+function setupShow(step) {
+  setupStep = step;
+  renderSetup();
+  if (step === 3) setupTownAsk();
+  $("setup").scrollTop = 0;
+  $("setup-h").focus();
+}
+// The keyboard put in the first box of what the profile is missing
+const setupMissingBox = (missing) => {
+  const k = String(missing[0] || "").split(" ")[0], box = k.replace(/^.*\./, "");
+  return k === "documents.resume" ? "resume" : box === "city" || box === "state" ? "town"
+    : k.startsWith("work_authorization.") ? (setupAsksOne() && !(box === "requires_sponsorship" && setupRightOf(setupForm.work_authorization) === "visa")
+      ? "right" : `auth:${box}`) : box;
+};
+function setupToMissing(missing) {
+  const box = document.querySelector(setupBoxSelector(setupMissingBox(missing)));
+  if (box) box.focus();
+}
+const setupCopy = (x) => JSON.parse(JSON.stringify(x));
+const setupDiffers = (x, y) => JSON.stringify(x) !== JSON.stringify(y);
+// Settings' short list: each screen and what it holds
+const SETUP_LIST = [[2, "Kind of work", "The job titles and kinds of work Find jobs looks for"],
+  [3, "Where", "Your town, how far you will go, and the employer lists"],
+  [4, "About you", "Your name, address, age, right to work, self-identification and resume"],
+  [5, "Quick questions", "Yes or No questions hourly applications ask"],
+  [6, "Jobs and schools", "The jobs and schools applications ask about"],
+  [7, "What the desk may do for you", "Cookies, accounts, notices and other choices"],
+  [8, "Emailed codes", "Two ways to have sign-in codes entered for you"]];
+function renderSetupList() {
+  $("setup-list").innerHTML = SETUP_LIST.filter(([n]) => n !== 5 || setupHasBasic()).map(([n, name, holds]) =>
+    `<button type="button" data-act="setup-go" data-go="${n}"><strong>${esc(name)}</strong><span class="small">${esc(holds)}</span></button>`).join("");
+}
+function yesNo(name, question, value, attrs, open = false) {
+  return `<fieldset class="yesno"><legend>${esc(question)}${open ? ` <small class="from">not answered yet</small>` : ""}</legend>
     <label><input type="radio" name="sf-${name}" value="yes" ${attrs} ${value === true ? "checked" : ""}> Yes</label>
     <label><input type="radio" name="sf-${name}" value="no" ${attrs} ${value === false ? "checked" : ""}> No</label></fieldset>`;
 }
-const SETUP_HEADS = ["Welcome to the Job Desk", "What kind of work are you looking for?", "Where do you want to work?", "About you",
+const SETUP_HEADS = ["Start with your resume", "What kind of work are you looking for?", "Where do you want to work?", "About you",
                      "A few quick questions", "Your jobs and schools", "What the desk may do for you", "Emailed codes"];
 const setupTownOf = (f) => [f.personal.city, f.personal.state].map((x) => (x || "").trim()).filter(Boolean).join(", ");
 const setupTown = () => setupWork.town.trim();
@@ -6167,8 +6387,10 @@ async function setupRead() {
   const at = setupTown();
   if (setupWork.read && setupWork.read.at === at) return setupWork.read;
   let out;
-  try { out = await api("/api/setup/town", {town: at}); } catch (err) { out = {ok: false, message: err.message}; }
+  // (a request that failed says nothing of the town: asked again the next time)
+  try { out = await api("/api/setup/town", {town: at}); } catch (err) { return {ok: false, message: setupWords(err), at}; }
   setupWork.read = {...out, at};
+  if (out.ok && at === setupWork.town0) setupWork.wasTowns.push(`${out.city}, ${out.state}`);
   setupAutoLists();
   return setupWork.read;
 }
@@ -6183,31 +6405,131 @@ function setupAutoLists() {
   w.lists = r && r.covered === "Las Vegas" && w.path === "hourly" && vegas
     ? [...setupListsFor(w.path).filter((n) => (areas[n] || []).includes("Las Vegas")), "las-vegas"] : setupListsFor(w.path);
 }
+function setupSteps() {
+  const none = setupStep === 1 || setupWork.mode !== "walk";
+  $("setup-steps").textContent = none ? "" : `Step ${setupNumber()} of ${setupTotal()}`;
+  $("setup-steps").hidden = none;
+}
 function renderSetup() {
   const f = setupForm;
-  $("setup-h").textContent = SETUP_HEADS[setupStep - 1];
-  $("setup-steps").textContent = setupStep === 1 ? "" : `Step ${setupNumber()} of ${setupTotal()}`;
-  $("setup-steps").hidden = setupStep === 1;
+  setupHomeError();
+  const single = setupWork.mode !== "walk";
+  $("setup-h").textContent = setupStep === 0 ? "Your profile" : SETUP_HEADS[setupStep - 1];
+  setupSayFilled();
+  setupSteps();
+  $("setup-asks").hidden = true;
+  $("setup-why").hidden = !(setupWork.why && setupStep === 7);
+  if (setupStep === 0) renderSetupList();
   document.querySelectorAll("#setup [data-step]").forEach((x) => { x.hidden = Number(x.dataset.step) !== setupStep; });
+  if (setupStep === 1) renderSetupFirst();
   if (setupStep === 2) renderSetupKind();
   if (setupStep === 3) renderSetupWhere();
   if (setupStep === 4) renderSetupAbout();
-  if (setupStep === 5) renderSetupBasic();
+  if (setupStep === 5) { renderSetupBasic(); renderSetupWorkMore(); }
   if (setupStep === 6) renderSetupRows();
   if (setupStep === 7) {
-    // (the first three are kept as the person's own choice on Save, so their full wording stays open)
-    const more = (said, open) => `<details class="meaning"${open ? " open" : ""}><summary>What this means</summary><p class="small">${esc(said)}</p></details>`;
+    // (the first three are kept as the person's own choice as this screen is saved)
+    $("setup-keeps").textContent = `${single ? "Save" : "Next"} keeps the first three as you leave them. You can change all of these later in Settings.`;
     $("setup-consents").innerHTML = SETUP_CONSENTS.map(([k, label, says]) => `<div class="consent"><label>
-      <input type="checkbox" data-sf-consent="${k}" ${f.settings[k] ? "checked" : ""}> <strong>${esc(label)}</strong></label>
-      ${more(says, true)}</div>`).join("")
+      <input type="checkbox" data-sf-consent="${k}" ${f.settings[k] ? "checked" : ""} aria-describedby="setup-says-${k}"> <strong>${esc(label)}</strong></label>
+      <p class="small" id="setup-says-${k}">${esc(says)}</p></div>`).join("")
       + SETUP_SWITCHES.map(([k, , label, row]) => `<div class="consent"><label>
       <input type="checkbox" data-sw-switch="${k}" ${setupWork.sw[k] ? "checked" : ""}> <strong>${esc(label)}</strong></label>
-      ${more((document.getElementById(row) || {}).textContent || "")}</div>`).join("");
+      <details class="meaning"><summary>What this means</summary><p class="small">${esc((document.getElementById(row) || {}).textContent || "")}</p></details></div>`).join("");
   }
   $("setup-back").hidden = setupStep <= setupMin;
-  $("setup-next").hidden = setupStep === SETUP_LAST;
-  $("setup-next").textContent = setupStep === 1 ? "Set up, about 5 minutes" : "Next";
+  $("setup-next").hidden = setupStep === SETUP_LAST || setupStep === 0;
+  $("setup-next").textContent = single ? "Save" : setupStep === 1 && !(f.resume || {}).found ? "I don't have one" : "Next";
+  $("setup-next").disabled = setupWork.reading;
   $("setup-save").hidden = setupStep !== SETUP_LAST;
+}
+// Screen 1, a first run's: the resume, read at once as it's picked, or "I don't have one"
+function renderSetupFirst() {
+  const r = setupForm.resume || {}, picked = !!$("setup-file-first").files.length;  // (the box itself names one picked)
+  $("setup-first-now").innerHTML = setupWork.reading ? `<span class="spin"></span> Reading your resume…`
+    : esc([r.found && !picked ? `Your resume: ${setupResumeName()}.` : "", setupWork.resumeSaid].filter(Boolean).join(" "));
+  $("setup-read-first").innerHTML = setupReadAgain() + setupClaudeRead();
+}
+const setupResumeName = () => String((setupForm.resume || {}).path || "").split(/[\\/]/).pop();
+// (a resume on file, not read in this window, and boxes it could still fill)
+const setupReadAgain = () => {
+  const f = setupForm, w = setupWork;
+  return (f.resume || {}).found && !w.resumeRead && !w.reading && (!f.jobs.length || !f.schools.length
+    || ["first_name", "last_name", "email", "phone", "line1"].some((k) => !(f.personal[k] || "").trim()))
+    ? `<button type="button" data-act="setup-read-again">Read it again</button> ` : "";
+};
+const setupClaudeRead = () => setupCanRead && (setupForm.resume || {}).found && !setupWork.reading
+  ? `<button type="button" data-act="setup-read">Have Claude read it too</button>
+     <span class="small">Claude reads it with your API key and fills in boxes still empty, for you to check.</span>` : "";
+// "from resume", beside a box the resume filled until the person changes it
+const setupMark = (key) => setupWork.marks.has(key) ? ` <small class="from">from resume</small>` : "";
+// The line at the top of a screen with such a box
+function setupSayFilled() {
+  const starts = {3: ["town"], 4: ["town", "first_name", "last_name", "email", "phone", "line1", "postal_code"],
+                  6: ["jobs.", "schools."]}[setupStep] || [];
+  const any = [...setupWork.marks].some((k) => starts.some((s) => k.startsWith(s)));
+  $("setup-filled").textContent = any ? "Filled in from your resume. Check each one." : "";
+  $("setup-filled").hidden = !any;
+}
+// The town as the desk reads it, where it has, else as typed
+const setupTownRead = () => {
+  const r = setupWork.read;
+  return r && r.ok && r.at === setupTown() ? `${r.city}, ${r.state}` : setupTown();
+};
+const setupSame = (x, y) => String(x || "").trim().toLowerCase() === String(y || "").trim().toLowerCase();
+// (the form as sent to be read into: with no address, so the resume's own comes back whole and the page can tell whether
+// it is of the town it has)
+const setupBlank = () => ({...setupForm, personal: {...setupForm.personal, line1: "", city: "", state: "", postal_code: ""}});
+// What a reading of the resume found ({form, boxes}), put only into boxes still empty (the person may have typed
+// while it was read), and marked. Its address goes in as one: never its street beside another town, nor its town beside
+// another street. `takes` says which boxes may be filled. The boxes filled, in words
+function setupTake(out, takes = () => true) {
+  const f = setupForm, w = setupWork, got = out.form, from = new Set(out.boxes || []), took = [];
+  const theirs = (k) => from.has(k) ? got.personal[k] : "";
+  const town = from.has("city") && from.has("state") ? setupTownOf(got) : "";
+  const whole = (!setupTown() || town && setupSame(setupTownRead(), town))
+    && ["line1", "postal_code"].every((k) => !(f.personal[k] || "").trim() || setupSame(f.personal[k], theirs(k)));
+  for (const box of out.boxes || []) {
+    if (!takes(box) || box === "city" || box === "state") continue;
+    if (box === "jobs" || box === "schools") {
+      if (f[box].length) continue;
+      f[box] = got[box];
+      w.rowsRead[box] = setupBare(got[box]);
+      got[box].forEach((row, i) => Object.entries(row).forEach(([k, v]) => { if (v) w.marks.add(`${box}.${i}.${k}`); }));
+    } else if (!(f.personal[box] || "").trim() && (whole || box !== "line1" && box !== "postal_code")) {
+      f.personal[box] = got.personal[box];
+      w.marks.add(box);
+    } else continue;
+    took.push(box);
+  }
+  if (whole && town) {
+    w.resumeTown = town;
+    if (!setupTown() && takes("town")) {
+      w.town = town;
+      w.marks.add("town");
+      took.push("town");
+      setupTownAsk();
+    }
+  }
+  // (filled on a screen already passed: still to be saved there)
+  if (setupStep > 4 && took.some((k) => k !== "jobs" && k !== "schools")) w.typed.add(4);
+  if (setupStep > 6 && took.some((k) => k === "jobs" || k === "schools")) w.typed.add(6);
+  return took.map((k) => SETUP_CALLED[k] || k);
+}
+// Another town than the resume's typed since: the street and ZIP code it filled in aren't of there, and go
+function setupTownMoved() {
+  const w = setupWork, r = w.read;
+  if (!setupForm || !w.resumeTown || !r || !r.ok || r.at !== setupTown() || setupSame(setupTownRead(), w.resumeTown)) return;
+  for (const k of ["line1", "postal_code"]) {
+    if (!w.marks.delete(k)) continue;
+    setupForm.personal[k] = "";
+    const box = document.querySelector(`#setup [data-sf="${k}"]`);
+    if (!box) continue;
+    box.value = "";
+    const mark = box.closest("label").querySelector(".from");
+    if (mark) mark.remove();
+  }
+  setupSayFilled();
 }
 // Screen 5, the hourly path's: the few Yes or No questions hourly applications ask most (the Common questions card's own
 // entries, config.SETUP_BASIC), each left alone (nothing written) unless the person picks Yes or No
@@ -6215,55 +6537,74 @@ function renderSetup() {
 const setupBasicShown = () => ((setupForm || {}).basic || []).filter((id) =>
   !(id === "work_permit" && ["18-20", "21"].includes(setupWork.bracket)));
 function renderSetupBasic() {
+  setupHomeError();
   const bank = state.bank || [];
   $("setup-basic").innerHTML = setupBasicShown().map((id) => {
     const q = bank.find((x) => x.id === id);
     if (!q) return "";
     const v = setupWork.basic[id] || "";
+    // (Skip writes nothing: not offered once an answer is saved, which it wouldn't take back)
     const radio = (val, say) => `<label><input type="radio" name="sb-${id}" value="${val}" data-sf-basic="${id}" ${v === val ? "checked" : ""}> ${say}</label>`;
-    return `<fieldset class="yesno"><legend>${esc(q.ask)}</legend>${radio("Yes", "Yes")}${radio("No", "No")}${radio("", "Leave for later")}</fieldset>`;
+    return `<fieldset class="yesno"><legend>${esc(q.ask)}</legend>${radio("Yes", "Yes")}${radio("No", "No")}${setupWork.basicWas[id] ? "" : radio("", "Skip")}</fieldset>`;
   }).join("");
 }
 // Screen 2: three kinds of work; hourly work shows the kinds of hourly work (data/job_kinds.yaml) and one tile for all
 // the starter work; the others show their groups of title ideas; and a box to type a title of one's own
 function renderSetupKind() {
   const area = state.area || {}, w = setupWork;
-  $("setup-paths").innerHTML = `<legend class="sr">What kind of work are you looking for?</legend>` + SETUP_PATH_LIST.map(([v, name, says]) =>
-    `<label class="bigchoice"><input type="radio" name="setup-path" value="${v}" data-sw-path="${v}" ${w.path === v ? "checked" : ""}>
-     <span><strong>${esc(name)}</strong><span class="small">${esc(says)}</span></span></label>`).join("");
+  if (!$("setup-paths").dataset.drawn) {
+    $("setup-paths").dataset.drawn = "yes";
+    $("setup-paths").innerHTML = `<legend class="sr">What kind of work are you looking for?</legend>` + SETUP_PATH_LIST.map(([v, name, says]) =>
+      `<label class="bigchoice"><input type="radio" name="setup-path" value="${v}" data-sw-path="${v}">
+       <span><strong>${esc(name)}</strong><span class="small">${esc(says)}</span></span></label>`).join("");
+  }
+  for (const x of document.querySelectorAll("#setup-paths input")) x.checked = x.value === w.path;
+  // (drawn once for each kind of work, and only its marks changed after: a press keeps the keyboard where it was, and a
+  // title half typed stays)
+  const key = `path:${w.path}:${w.path || w.titles.length ? 1 : 0}`;
+  if ($("setup-kinds").dataset.drawn !== key) {
+    const typing = $("setup-title-new"), text = typing ? typing.value : "";
+    const tile = (attrs, name, says = "") => `<button type="button" class="pickbtn" data-name="${esc(name)}" ${attrs}><span class="name"></span>${says
+      ? `<span class="small">${esc(says)}</span>` : ""}</button>`;
+    let html = "";
+    if (w.path === "hourly") {
+      html += `<h3>Which kinds of hourly work? Tick any.</h3><div class="pickbtns" id="setup-tiles">`
+        + (area.kind_choices || []).map((k) => tile(`data-setup-kind="${esc(k.id)}"`, k.label, k.titles.slice(0, 3).join(", "))).join("")
+        + ((area.starter_titles || []).length ? tile(`data-setup-starters="1"`, "All starter work",
+            "No experience, licence or driving needed") : "") + `</div>`;
+    } else if (w.path) {
+      const groups = (area.path_groups || {})[w.path] || [];
+      html += `<h3>Which jobs? Tick any.</h3>` + groups.map((g) => `<div class="pickbtns">${((area.title_ideas || {})[g] || []).map((x) =>
+        tile(`data-setup-idea="${esc(x)}"`, x)).join("")}</div>`).join("");
+    }
+    if (w.path || w.titles.length) {
+      html += `<h3>Or type a job title of your own</h3><div class="pw-row"><input type="text" id="setup-title-new"
+        placeholder="Such as Dishwasher" aria-label="A job title to add"><button type="button" data-act="setup-title-add">Add</button></div>
+        <div class="pills" id="setup-own"></div>`;
+    }
+    $("setup-kinds").innerHTML = html;
+    $("setup-kinds").dataset.drawn = key;
+    if (text && $("setup-title-new")) $("setup-title-new").value = text;
+  }
   const has = (x) => w.titles.some((t) => t.toLowerCase() === x.toLowerCase());
-  const tile = (attrs, on, name, says = "") => `<button type="button" class="pickbtn" aria-pressed="${on}" ${attrs}>${on ? "\u2713 " : ""}${esc(name)}${says
-    ? `<span class="small">${esc(says)}</span>` : ""}</button>`;
-  let html = "";
-  if (w.path === "hourly") {
-    const starters = area.starter_titles || [];
-    html += `<h3>Which kinds of hourly work? Tick any.</h3><div class="pickbtns" id="setup-tiles">`
-      + (area.kind_choices || []).map((k) => tile(`data-setup-kind="${esc(k.id)}"`, w.kinds.includes(k.id), k.label,
-          k.titles.slice(0, 3).join(", "))).join("")
-      + (starters.length ? tile(`data-setup-starters="1"`, starters.every(has), "All starter work",
-          "No experience, licence or driving needed") : "") + `</div>`;
-  } else if (w.path) {
-    const groups = (area.path_groups || {})[w.path] || [];
-    html += `<h3>Which jobs? Tick any.</h3>` + groups.map((g) => `<div class="pickbtns">${((area.title_ideas || {})[g] || []).map((x) =>
-      tile(`data-setup-idea="${esc(x)}"`, has(x), x)).join("")}</div>`).join("");
+  for (const b of document.querySelectorAll("#setup-kinds .pickbtn")) {
+    const d = b.dataset, on = d.setupKind ? w.kinds.includes(d.setupKind) : d.setupStarters ? (area.starter_titles || []).every(has) : has(d.setupIdea);
+    b.setAttribute("aria-pressed", on);
+    b.querySelector(".name").textContent = (on ? "\u2713 " : "") + d.name;
   }
-  if (w.path || w.titles.length) {
-    const shown = new Set((w.path === "hourly" ? (area.starter_titles || [])
-      : (((area.path_groups || {})[w.path] || []).flatMap((g) => (area.title_ideas || {})[g] || []))).map((x) => x.toLowerCase()));
-    const own = w.titles.filter((t) => !shown.has(t.toLowerCase()));
-    html += `<h3>Or type a job title of your own</h3><div class="pw-row"><input type="text" id="setup-title-new"
-      placeholder="Such as Dishwasher" aria-label="A job title to add"><button type="button" data-act="setup-title-add">Add</button></div>`
-      + (own.length ? `<div class="pills" id="setup-own">${own.map((x) => `<span class="chip pick">${esc(x)}
-        <button type="button" data-setup-drop-title="${esc(x)}" aria-label="Take out ${esc(x)}" title="Take out">×</button></span>`).join("")}</div>` : "");
-  }
-  $("setup-kinds").innerHTML = html;
+  if (!$("setup-own")) return;
+  const shown = new Set((w.path === "hourly" ? (area.starter_titles || [])
+    : (((area.path_groups || {})[w.path] || []).flatMap((g) => (area.title_ideas || {})[g] || []))).map((x) => x.toLowerCase()));
+  $("setup-own").innerHTML = w.titles.filter((t) => !shown.has(t.toLowerCase())).map((x) => `<span class="chip pick">${esc(x)}
+    <button type="button" data-setup-drop-title="${esc(x)}" aria-label="Take out ${esc(x)}" title="Take out">×</button></span>`).join("");
 }
-function setupAddTitle() {
+function setupAddTitle(stay = true) {
   const box = $("setup-title-new"), v = (box && box.value || "").replace(/\s+/g, " ").trim();
   if (!v) return;
   if (!setupWork.titles.some((t) => t.toLowerCase() === v.toLowerCase())) setupWork.titles.push(v);
+  box.value = "";
   renderSetupKind();
-  $("setup-title-new").focus();
+  if (stay) $("setup-title-new").focus();
 }
 // Screen 3: the town (the profile's city and state), how far, and the employer lists (ticked by the kind of work)
 function setupListsFor(path) {
@@ -6273,15 +6614,30 @@ function setupListsFor(path) {
 function renderSetupWhere() {
   const area = state.area || {}, w = setupWork;
   if (document.activeElement !== $("setup-town")) $("setup-town").value = w.town;
-  const miles = [[null, "Any distance"], ...[5, 10, 15, 25, 50, 100].map((m) => [m, `${m} miles`])];
-  $("setup-miles").innerHTML = miles.map(([m, say]) => `<option value="${m || ""}" ${m === w.miles ? "selected" : ""}>${say}</option>`).join("");
-  $("setup-lists").innerHTML = (area.choices || []).map((c) => `<label><input type="checkbox" data-setup-list="${esc(c.name)}"
-    ${w.lists.includes(c.name) ? "checked" : ""}> <span>${esc(c.label)} <span class="small">(${c.count} employers)</span></span></label>`).join("");
+  $("setup-town-mark").innerHTML = setupMark("town");
+  if (!$("setup-lists").dataset.drawn) {
+    $("setup-lists").dataset.drawn = "yes";
+    $("setup-miles").innerHTML = [[null, "Any distance"], ...[5, 10, 15, 25, 50, 100].map((m) => [m, `${m} miles`])]
+      .map(([m, say]) => `<option value="${m || ""}">${say}</option>`).join("");
+    $("setup-lists").innerHTML = (area.choices || []).map((c) => `<label><input type="checkbox" data-setup-list="${esc(c.name)}">
+      <span>${esc(c.label)} <span class="small">(${c.count} employers)</span></span></label>`).join("");
+  }
+  $("setup-miles").value = w.miles || "";
+  for (const x of document.querySelectorAll("[data-setup-list]")) x.checked = w.lists.includes(x.dataset.setupList);
+  $("setup-fit").hidden = !w.first || w.listsTouched;
   const n = (area.choices || []).filter((c) => w.lists.includes(c.name)).reduce((sum, c) => sum + c.count, 0);
-  $("setup-count").textContent = !w.lists.length ? "No list is ticked: tick at least one."
-    : `The ${w.lists.length === 1 ? "list" : "lists"} you ticked hold${w.lists.length === 1 ? "s" : ""} ${n} employer${n === 1 ? "" : "s"}.`
-      + (area.own ? ` And ${area.own} of your own.` : "");
+  $("setup-count").textContent = !w.lists.length ? "Tick at least one list."
+    : `${n} employer${n === 1 ? "" : "s"}${area.own ? `, and ${area.own} of your own` : ""}.`;
   $("setup-covered").textContent = setupCoveredSaid();
+  renderSetupStays();
+}
+// The places Find jobs looks in that don't follow the town: they are the person's own, and stay
+const setupOwnPlaces = () => setupWork.places.filter((p) => !setupWork.wasTowns.some((t) => setupSame(p, t)));
+function renderSetupStays() {
+  const own = setupOwnPlaces(), said = own.length ? `Find jobs still looks in ${inWords(own)}. Change that in Settings, Job search, What and where.` : "";
+  $("setup-stays").textContent = said;
+  const about = setupTownKept() ? "" : said;
+  if ($("setup-stays-about").textContent !== about) $("setup-stays-about").textContent = about;
 }
 // What the desk says of the town typed: never that an area is covered unless a list ticked is of it
 function setupCoveredSaid() {
@@ -6294,17 +6650,14 @@ function setupCoveredSaid() {
 function setupCoveredOf(r, at) {
   const w = setupWork, area = state.area || {};
   if (!r.known) return `The desk couldn't place ${at}. You can go on.`;
-  if (!r.covered) return `The built-in lists cover the Phoenix area and Las Vegas, and ${at} isn't near either. `
-    + "You can go on: the desk will search the ticked lists, and you can add employers later.";
+  if (!r.covered) return `The lists cover Phoenix and Las Vegas, not ${at}. You can go on, and add employers later.`;
   const areas = area.list_areas || {};
-  if (r.covered === "Las Vegas" && w.path === "hourly" && w.lists.includes("las-vegas")
-      && w.lists.some((n) => n !== "las-vegas" && (areas[n] || []).includes(r.covered))) {
-    return `${at} is in the Las Vegas area. The desk ticked the chains that hire by the hour, and the Las Vegas list: casinos, hotels and other large Las Vegas employers.`;
+  // (its name there says IT people, which isn't why it's ticked for hourly work)
+  if (r.covered === "Las Vegas" && w.path === "hourly" && w.lists.includes("las-vegas")) {
+    return "The Las Vegas list is casinos, hotels and other large Las Vegas employers.";
   }
-  if (!w.lists.some((n) => (areas[n] || []).includes(r.covered))) {
-    return `${at} is in the ${r.covered} area, but none of the lists you ticked is for it. Tick one that is.`;
-  }
-  return `${at} is in the ${r.covered} area, which the built-in lists cover.`;
+  return w.lists.some((n) => (areas[n] || []).includes(r.covered)) ? ""
+    : `${at} is in the ${r.covered} area, but none of the lists you ticked is for it. Tick one that is.`;
 }
 let setupTownTimer = 0;
 function setupTownAsk() {
@@ -6318,29 +6671,93 @@ function setupTownAsk() {
 }
 // Screen 4: the person's details, an age bracket, work authorization (the hourly path asks one question), a resume
 function renderSetupAbout() {
+  setupHomeError();
   const f = setupForm, r = f.resume || {};
-  $("setup-personal").innerHTML = SETUP_PERSONAL.map(([k, label, auto]) => k === "town"
-    ? `<label class="q"><span>${label}</span><input type="text" data-sw="town" autocomplete="${auto}" value="${esc(setupWork.town)}"></label>`
-    : `<label class="q"><span>${label}</span><input type="text" data-sf="${k}" autocomplete="${auto}" value="${esc(f.personal[k] || "")}"></label>`).join("");
-  const age = ageOf(f.work_authorization, f.age_16);
+  // ("optional" only of what the desk won't say is missing: an hourly job's resume)
+  $("setup-resume-h").textContent = setupWork.path === "hourly" ? "Your resume (optional)" : "Your resume";
+  $("setup-personal").innerHTML = setupPersonal().map(([k, label, auto]) => `<div class="cell"><label class="q"><span>${label}${setupMark(k)}</span>`
+    + (k === "town" ? `<input type="text" data-sw="town" autocomplete="${auto}" value="${esc(setupWork.town)}">`
+      : `<input type="text" data-sf="${k}" autocomplete="${auto}" value="${esc(f.personal[k] || "")}">`) + `</label></div>`).join("");
+  renderSetupStays();
+  const age = setupWork.bracket || ageOf(f.work_authorization, f.age_16);
   $("setup-age").innerHTML = `<fieldset class="yesno"><legend>How old are you?</legend>${SETUP_AGES.map(([v, say]) =>
-    `<label><input type="radio" name="sf-age" value="${v}" data-sf-age="1" ${age === v ? "checked" : ""}> ${say}</label>`).join("")}</fieldset>
-    <p class="small">Many employers hire at 16 and up. The desk asks about age again only where a form does.</p>`;
-  $("setup-auth").innerHTML = setupAuthShown().map(([k, q]) =>
-    yesNo(`auth-${k}`, q, f.work_authorization[k], `data-sf-auth="${k}"`)).join("");
-  const name = String(r.path || "").split(/[\\/]/).pop();
-  $("setup-resume-now").textContent = r.found ? `Your resume: ${name}. Pick another file to use that one instead.`
-    : "No resume yet. You can add one now or later.";
-  $("setup-read").innerHTML = setupCanRead && r.found
-    ? `<button type="button" data-act="setup-read">Read my resume</button>
-       <span class="small">Claude reads it and fills in the empty boxes for you to check.</span>` : "";
+    `<label><input type="radio" name="sf-age" value="${v}" data-sf-age="1" ${age === v ? "checked" : ""}> ${say}</label>`).join("")}</fieldset>`;
+  if (setupAsksOne()) {
+    const picked = setupRightOf(f.work_authorization);
+    $("setup-auth").innerHTML = `<fieldset class="yesno lines"><legend>Which is true of you?</legend>${SETUP_RIGHTS.map(([v, say]) =>
+      `<label><input type="radio" name="sf-right" value="${v}" data-sf-right="1" ${picked === v ? "checked" : ""}> ${esc(say)}</label>`).join("")}</fieldset>
+      <div id="setup-right-after"></div>`;
+    renderSetupRight();
+  } else {
+    $("setup-auth").innerHTML = setupAuthShown().map(([k, q]) =>
+      yesNo(`auth-${k}`, q, f.work_authorization[k], `data-sf-auth="${k}"`, f.work_authorization[k] === null)).join("");
+  }
+  renderSetupEeo();
+  renderSetupMore();
+  $("setup-resume-now").textContent = setupWork.reading ? "Reading your resume…" : [r.found ? `Your resume: ${setupResumeName()}.`
+    : setupWork.path === "hourly" ? "No resume yet." : "No resume yet. Applications need one.", setupWork.resumeSaid].filter(Boolean).join(" ");
+  $("setup-file-says").textContent = r.found ? "Use another file (PDF or Word)" : "Pick a PDF or Word (.docx) file, up to 10 MB";
+  $("setup-read").innerHTML = setupReadAgain() + setupClaudeRead();
+}
+// Under the one question: what it saves, and for a visa the sponsorship question
+function renderSetupRight() {
+  const a = setupForm.work_authorization, picked = setupRightOf(a);
+  const choice = picked || (a.us_citizen === false && a.us_person === false && a.authorized_to_work === true ? "visa" : "");
+  const sponsor = choice !== "visa" ? "" : yesNo("auth-requires_sponsorship", SETUP_AUTH[1][1], a.requires_sponsorship,
+    `data-sf-auth="requires_sponsorship"`);
+  $("setup-right-after").innerHTML = `${choice ? `<p class="small saved-as">This also answers: ${esc(SETUP_RIGHT_SAID[choice])}.</p>` : ""}${sponsor}`;
+}
+// Self-identification: one press declines all, or the person picks each
+function renderSetupEeo() {
+  const f = setupForm, w = setupWork;
+  const chosen = setupEeoChosen(), open = w.eeoOpen || chosen;  // (with one chosen they stay open, and there's nothing to fold)
+  const all = (x) => SETUP_EEO.every(([k]) => x.eeo[k] === SETUP_DECLINE);
+  $("setup-eeo").innerHTML = `<p>Applications may ask your gender, race, Hispanic or Latino, veteran, disability and sexual orientation. Answering is optional.</p>
+    <p class="pw-row"><button type="button" data-act="setup-eeo-none">I'd rather not say</button>
+    <button type="button" data-act="setup-eeo-choose" aria-expanded="${open}"${chosen ? " hidden" : ""}>Choose my answers</button></p>
+    ${all(f) ? `<p class="small saved-as">${all(w.base) ? "Saved" : "Will be saved"} as “${SETUP_DECLINE}” for all six.</p>` : ""}`
+    + (open ? `<div class="setup-grid">${SETUP_EEO.map(([k, label, choices]) => {
+      const had = f.eeo[k], all = [...choices, SETUP_DECLINE];
+      return `<label class="q"><span>${label}</span><select data-sf-eeo="${k}"><option value="">Choose one</option>${
+        (had && !all.includes(had) ? [had, ...all] : all).map((x) => `<option ${had === x ? "selected" : ""}>${esc(x)}</option>`).join("")
+      }</select></label>`;
+    }).join("")}</div>` : "");
+}
+const setupEeoChosen = () => SETUP_EEO.some(([k]) => setupForm.eeo[k] && setupForm.eeo[k] !== SETUP_DECLINE);
+const setupPayBox = (k, label) => `<div class="cell"><label class="q"><span>${label}</span><input type="text" data-sf-more="${k}" inputmode="decimal"
+  autocomplete="off" value="${esc(setupForm.more[k] || "")}"></label></div>`;
+// The other boxes: for office and technician work in a closed More details; for hourly work beside the quick questions
+function renderSetupMore() {
+  const w = setupWork;
+  const linkedin = `<div class="cell"><label class="q"><span>LinkedIn address (optional)</span><input type="text" data-sf-more="linkedin_url"
+    autocomplete="off" value="${esc(setupForm.more.linkedin_url || "")}"></label></div>`;
+  $("setup-more").innerHTML = w.path === "hourly" ? "" : `<details${w.moreOpen ? " open" : ""}><summary>More details</summary>
+    <div class="setup-grid">${linkedin}${setupPayBox("desired_salary", "Lowest yearly pay you would take (optional)")}</div></details>`;
+  const box = $("setup-more").querySelector("details");
+  if (box) box.addEventListener("toggle", () => { setupWork.moreOpen = box.open; });
+}
+function renderSetupWorkMore() {
+  setupHomeError();
+  const m = setupForm.more;
+  const yn = (k, q) => `<fieldset class="yesno"><legend>${q}</legend>${[["yes", "Yes", true], ["no", "No", false],
+    ...(setupWork.base.more[k] === null ? [["", "Skip", null]] : [])].map(([v, say, val]) => `<label><input type="radio" name="sm-${k}" value="${v}" data-sf-more-yn="${k}" ${m[k] === val ? "checked" : ""}> ${say}</label>`).join("")}</fieldset>`;
+  $("setup-work-more").innerHTML = yn("drivers_license", "Do you have a valid driver's license?")
+    + yn("transportation", "Do you have reliable transportation to and from work?")
+    + `<div class="setup-grid">${setupPayBox("desired_hourly", "Lowest hourly pay you would take (optional)")}</div>`;
 }
 function setupBox(kind, i, key, label, value, wide = false) {
-  return `<label class="q${wide ? " wide" : ""}"><span>${label}</span><input type="text" data-sf-row="${kind}" data-i="${i}"
-    data-k="${key}" value="${esc(value || "")}"></label>`;
+  return `<div class="cell${wide ? " wide" : ""}"><label class="q"><span>${label}${setupMark(`${kind}.${i}.${key}`)}</span><input type="text" data-sf-row="${kind}" data-i="${i}"
+    data-k="${key}" value="${esc(value || "")}"></label></div>`;
 }
-// (drawn again when a row is added, removed, or a school's Yes or No changes what it asks; never as the person types)
+// What a school's Yes or No and its level ask and say, each drawn again alone as they change
+const setupLevelBox = (s, i) => `<label class="q"><span>${s.finished === false ? "What it was" : "What you finished there"}${setupMark(`schools.${i}.level`)}</span>
+  <select data-sf-row="schools" data-i="${i}" data-k="level">${(s.finished === false ? SETUP_UNFINISHED : SETUP_LEVELS)
+    .map(([v, words]) => `<option value="${v}" ${s.level === v ? "selected" : ""}>${esc(words)}</option>`).join("")}</select></label>`;
+const setupLevelSaid = (s, i) => s.finished === false && unfinishedSaved(s) ? `<p class="small" data-saved-as="${i}">Saved as
+  “${esc(unfinishedSaved(s))}”: what you studied there, never counted as a degree.</p>` : "";
+// (drawn again when a row is added or removed; never as the person types or picks)
 function renderSetupRows() {
+  setupHomeError();
   const f = setupForm;
   $("setup-jobs").innerHTML = f.jobs.map((j, i) => `<div class="setup-row">
     ${setupBox("jobs", i, "title", "Job title", j.title)}${setupBox("jobs", i, "company", "Company", j.company)}
@@ -6355,18 +6772,25 @@ function renderSetupRows() {
     ${setupBox("schools", i, "start", "Started (2016)", s.start)}${setupBox("schools", i, "end", "Ended (2020, or present)", s.end)}
     <div class="wide">${yesNo(`finished-${i}`, `Did you finish this degree${s.school ? ` at ${s.school}` : ""}?`, s.finished,
       `data-sf-row="schools" data-i="${i}" data-k="finished"`)}</div>
-    <label class="q wide"><span>${s.finished === false ? "What it was" : "What you finished there"}</span>
-      <select data-sf-row="schools" data-i="${i}" data-k="level">${(s.finished === false ? SETUP_UNFINISHED : SETUP_LEVELS)
-        .map(([v, words]) => `<option value="${v}" ${s.level === v ? "selected" : ""}>${esc(words)}</option>`).join("")}
-      </select></label>
-    ${s.finished === false && unfinishedSaved(s) ? `<p class="small wide" data-saved-as="${i}">Saved as
-      “${esc(unfinishedSaved(s))}”: what you studied there, never counted as a degree.</p>` : ""}
+    <div class="cell wide" data-level="${i}">${setupLevelBox(s, i)}</div>
+    <div class="wide" data-level-said="${i}">${setupLevelSaid(s, i)}</div>
     <p class="wide"><button type="button" class="link" data-setup-drop="schools" data-i="${i}">Remove this school</button></p>
     </div>`).join("") || `<p class="small">None yet.</p>`;
 }
 function setupInput(e) {
-  const t = e.target;
-  if (!setupForm) return;
+  const t = e.target, screen = t.closest("[data-step]");
+  if (!setupForm || !screen || t.type === "file") return;
+  // (a text box's `change` comes as it is left, or hidden, with nothing new in it)
+  if (e.type === "input" || t.type !== "text") setupTyped(Number(screen.dataset.step));
+  // (an error goes as its box is changed, or, of no box, as anything is)
+  if (setupWork.said && (t.getAttribute("aria-invalid") || !document.querySelector("#setup [aria-invalid]"))) setupSay("");
+  const box = t.dataset.sf || (t.dataset.sw === "town" ? "town" : "")
+    || (t.dataset.sfRow ? `${t.dataset.sfRow}.${t.dataset.i}.${t.dataset.k}` : "");
+  if (box && setupWork.marks.delete(box)) {
+    const mark = t.closest("label") && t.closest("label").querySelector(".from");
+    if (mark) mark.remove();
+    setupSayFilled();
+  }
   if (t.dataset.swPath) {  // (another kind of work: a first run's own kinds, ideas and lists follow it; a saved
     // search changes only by what the person changes on the screen)
     const path = t.dataset.swPath;
@@ -6381,9 +6805,13 @@ function setupInput(e) {
         setupAutoLists();
         if (setupWork.miles === null) setupWork.miles = setupDefaultMiles(path);
       }
-      renderSetup();
+      renderSetupKind();
+      setupSteps();
     }
-  } else if (t.dataset.sw === "town") { setupWork.town = t.value; setupTownAsk(); }
+  } else if (t.dataset.sw === "town") {
+    if (setupWork.town !== t.value) { setupWork.town = t.value; setupTownAsk(); renderSetupStays(); }
+    if (e.type === "change" && setupTown()) setupRead().then(setupTownMoved);
+  }
   else if (t.dataset.sw === "miles") setupWork.miles = t.value ? Number(t.value) : null;
   else if (t.dataset.setupList) {
     const on = setupWork.lists.filter((n) => n !== t.dataset.setupList);
@@ -6399,8 +6827,23 @@ function setupInput(e) {
     setupForm.work_authorization.over_18 = over18;
     setupForm.work_authorization.over_21 = over21;
     setupWork.bracket = t.value;
-  } else if (t.dataset.sf) setupForm.personal[t.dataset.sf] = t.value;
-  else if (t.dataset.sfAuth) setupForm.work_authorization[t.dataset.sfAuth] = t.value === "yes";
+  } else if (t.dataset.sfRight) {
+    setupPickRight(t.value);
+    renderSetupRight();
+  } else if (t.dataset.sfEeo) {
+    setupForm.eeo[t.dataset.sfEeo] = t.value;
+    $("setup-eeo").querySelector("[data-act=setup-eeo-choose]").hidden = setupEeoChosen();
+    const said = $("setup-eeo").querySelector(".saved-as");
+    if (said && !SETUP_EEO.every(([k]) => setupForm.eeo[k] === SETUP_DECLINE)) said.remove();
+  }
+  else if (t.dataset.sfMore) setupForm.more[t.dataset.sfMore] = t.value;
+  else if (t.dataset.sfMoreYn) setupForm.more[t.dataset.sfMoreYn] = t.value === "" ? null : t.value === "yes";
+  else if (t.dataset.sf) setupForm.personal[t.dataset.sf] = t.value;
+  else if (t.dataset.sfAuth) {
+    setupForm.work_authorization[t.dataset.sfAuth] = t.value === "yes";
+    const open = t.closest("fieldset").querySelector("legend .from");
+    if (open) open.remove();
+  }
   else if (t.dataset.sfConsent) setupForm.settings[t.dataset.sfConsent] = t.checked;
   else if (t.dataset.sfRow) {
     const row = setupForm[t.dataset.sfRow][Number(t.dataset.i)];
@@ -6411,71 +6854,153 @@ function setupInput(e) {
       // (not finished: what it was of, from the level picked; finished: a level of its own to pick)
       row.level = row.finished ? (SETUP_LEVELS.some(([v]) => v && v === row.level) ? row.level : "")
         : SETUP_KIND[row.level] || "";
-      renderSetupRows();
+      setupHomeError();
+      const i = Number(t.dataset.i), at = $("setup-schools");
+      at.querySelector(`[data-level="${i}"]`).innerHTML = setupLevelBox(row, i);
+      at.querySelector(`[data-level-said="${i}"]`).innerHTML = setupLevelSaid(row, i);
     } else {
       row[t.dataset.k] = t.value;
-      if (t.dataset.k === "level" && e.type === "change" && row.finished === false) renderSetupRows();
+      if (t.dataset.k === "level") {
+        $("setup-schools").querySelector(`[data-level-said="${t.dataset.i}"]`).innerHTML = setupLevelSaid(row, Number(t.dataset.i));
+      }
     }
   }
 }
-function setupResume() {
-  const file = $("setup-file").files[0];
-  if (!file || !setupForm) return;
-  if (!/\.(pdf|docx)$/i.test(file.name)) { setupSay("Pick your resume as a PDF or a Word (.docx) file."); return; }
-  if (file.size > setupMost) { setupSay(`That file is bigger than ${Math.round(setupMost / 1048576)} MB: pick a smaller copy.`); return; }
-  const reader = new FileReader();
-  reader.onload = () => act(async () => {
-    try {
-      const out = await api("/api/profile/resume", {name: file.name, data: String(reader.result).split(",")[1] || ""});
-      if (!setupForm) return;
+// A screen drawn again under the person's hands (a resume just read): the box they're in, their place in it and the
+// error under a box, kept
+function setupRedraw() {
+  const at = document.activeElement, said = setupWork.said;
+  const inside = at && at.closest("#setup [data-step]");
+  const of = inside && (at.id ? `#${at.id}` : at.tagName + [...at.attributes].filter((x) => x.name.startsWith("data-")
+    || x.name === "value" && at.type === "radio").map((x) => `[${x.name}=${JSON.stringify(x.value)}]`).join(""));
+  const range = inside && at.type === "text" ? [at.selectionStart, at.selectionEnd] : null;
+  renderSetup();
+  if (said && said.box) setupUnder([...document.querySelectorAll(setupBoxSelector(said.box))]);
+  const box = of && document.querySelector(`#setup [data-step="${setupStep}"] ${of}`);
+  if (!box || box === document.activeElement) return;
+  box.focus({preventScroll: true});
+  if (range) box.setSelectionRange(...range);
+}
+// A reading of the resume (`ask`), Next waiting for it, put into the boxes `takes` lets it fill
+async function setupReading(ask, takes) {
+  const w = setupWork;
+  let said = "";
+  w.reading = true;
+  w.resumeSaid = "";
+  setupSay("");
+  setupRedraw();
+  try {
+    const out = await ask(w);
+    if (!setupForm || setupWork !== w) return;  // (the window opened again meanwhile)
+    if (out.problem) w.resumeSaid = out.problem;
+    else {
+      if (setupTown()) await setupRead();
+      if (!setupForm || setupWork !== w) return;
+      w.resumeSaid = setupTake(out, takes).length ? (setupStep === 1 ? "You'll check what it filled in on the next screens." : "")
+        : "The desk found nothing more to fill in.";
+    }
+    w.resumeRead = true;
+  } catch (err) { said = err.status ? err.message : "The desk didn't answer. Try again."; }
+  w.reading = false;
+  if (!setupForm || setupWork !== w) return;
+  if (w.shut) { setupEnd(false); return; }
+  setupRedraw();
+  if (said) setupSay(said, "resume");
+  if (w.closing) { w.closing = false; setupTryClose(); }
+}
+// The resume picked (on the first screen or About you): saved, and read on this computer at once
+function setupResume(input) {
+  const file = input.files[0];
+  if (!file || !setupForm || setupWork.reading) return;
+  if (!/\.(pdf|docx)$/i.test(file.name)) { setupSay("Pick your resume as a PDF or a Word (.docx) file.", "resume"); return; }
+  if (file.size > setupMost) { setupSay(`That file is bigger than ${Math.round(setupMost / 1048576)} MB: pick a smaller copy.`, "resume"); return; }
+  const reader = new FileReader(), opened = setupWork;
+  reader.onload = () => {
+    if (!setupForm || setupWork !== opened) return;
+    setupReading(async (w) => {
+      await setupBegin(w);
+      const out = await api("/api/profile/resume",
+        {name: file.name, data: String(reader.result).split(",")[1] || "", form: setupBlank()});
+      w.saved = true;
+      if (!setupForm || setupWork !== w) return {};
       setupForm.resume = out.resume;
       setupForm.version = out.version;  // (the profile now names it: the form goes on from that)
-      setupSay("");
-      renderSetup();
-    } catch (err) { setupSay(err.message); }
-  }, false);
+      return out.read || {problem: out.read_problem || "The desk couldn't read it."};
+    });
+  };
   reader.readAsDataURL(file);
 }
 function readResume(btn) {
   btn.disabled = true;
   btn.innerHTML = `<span class="spin"></span> Reading…`;
+  const w = setupWork;
   act(async () => {
+    let said = "";
     try {
-      const out = await api("/api/profile/read", {form: setupForm});
-      if (!setupForm) return;
-      setupForm = {...out.form, resume: setupForm.resume};
-      $("setup-filled").textContent = out.filled.length
-        ? `Filled in from your resume: ${inWords(out.filled)}. Check each one, and change what isn't right.`
-        : "Your resume added nothing: the boxes it speaks to are filled already.";
-      $("setup-filled").hidden = false;
-      setupSay("");
-      setupStep = 4;
-    } catch (err) { setupSay(err.message); }
-    if (setupForm) renderSetup();
+      const out = await api("/api/profile/read", {form: setupBlank()});
+      while (setupBusy) await setupPause(50);  // (never into a form that is being saved)
+      if (!setupForm || setupWork !== w) return;
+      if (setupTown()) await setupRead();
+      if (!setupForm || setupWork !== w) return;
+      const took = setupTake(out);
+      w.resumeSaid = took.length ? `Claude filled in ${inWords(took)}. Check each one.`
+        : "Claude added nothing: the boxes it speaks to are filled already.";
+    } catch (err) { said = err.message; }
+    if (!setupForm || setupWork !== w) return;
+    setupRedraw();
+    if (said) setupSay(said);
   }, false);
 }
 $("setup-form").addEventListener("input", setupInput);
-$("setup-form").addEventListener("change", (e) => { if (e.target.id === "setup-file") setupResume(); else setupInput(e); });
+$("setup-form").addEventListener("focusin", (e) => { if (setupForm && e.target.closest("[data-step]")) setupWork.lastBox = e.target; });
+$("setup-form").addEventListener("change", (e) => { if (e.target.type === "file") setupResume(e.target); else setupInput(e); });
 $("setup-form").addEventListener("keydown", (e) => {  // (Enter in a box doesn't save the window)
   if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); if (e.target.id === "setup-title-new") setupAddTitle(); }
 });
-// What a screen still needs before the next one (said in plain words), or ""
+// What a screen still needs before the next one: {text, box} (said under that box), or null
 function setupCheck(step) {
   const w = setupWork, p = setupForm.personal, a = setupForm.work_authorization;
-  if (step === 2) return !w.path && !w.kinds.length && !w.titles.length ? "Pick the kind of work you are looking for."
-    : !w.kinds.length && !w.titles.length ? "Tick at least one kind of work, or type a job title." : "";
-  if (step === 3) return !setupTown() ? "Type your town and state, like Chandler, AZ."
-    : !w.lists.length ? "Tick at least one list of employers." : "";
-  if (step === 4) return ["first_name", "last_name", "email", "phone"].some((k) => !(p[k] || "").trim())
-      ? "Fill in your name, email and phone: applications ask for them."
-    : !setupTown() ? "Type your town and state, like Chandler, AZ."
-    : a.authorized_to_work === null ? "Answer whether you are allowed to work in the US."
-    : w.ageAsked && a.over_18 === null ? "Pick how old you are." : "";
-  return "";
+  const no = (text, box = "") => ({text, box});
+  if (step === 2) return !w.path && !w.kinds.length && !w.titles.length ? no("Pick the kind of work you are looking for.")
+    : !w.kinds.length && !w.titles.length ? no("Tick at least one kind of work, or type a job title.") : null;
+  if (step === 3) return !setupTown() ? no(SETUP_TOWN_EMPTY, "town")
+    : !w.lists.length ? no("Tick at least one list of employers.") : null;
+  if (step === 4) {
+    const gone = ["first_name", "last_name", "email", "phone"].find((k) => !(p[k] || "").trim());
+    return gone ? no("Fill in your name, email and phone: applications ask for them.", gone)
+      : !setupTown() ? no(SETUP_TOWN_EMPTY, "town")
+      : w.mode !== "walk" && setupPersonal().some(([k]) => k === "country") && !(p.country || "").trim() ? no("Fill in your country.", "country")
+      : a.authorized_to_work === null ? (setupAsksOne() ? no("Pick which is true of you.", "right")
+        : no("Answer whether you are allowed to work in the US.", "auth:authorized_to_work"))
+      : setupAsksOne() && a.us_person === false && a.us_citizen === false && a.requires_sponsorship === null
+        ? no("Answer whether you will need visa sponsorship.", "auth:requires_sponsorship")
+      : w.ageAsked && a.over_18 === null ? no("Pick how old you are.", "age") : null;
+  }
+  return null;
+}
+const setupTyped = (step = setupStep) => { if (step > 1) setupWork.typed.add(step); };
+// The screens holding something of the person's that isn't saved: typed or picked, or filled from the resume (on the open
+// screen; on another too, but for a first setup, which reads it again as it opens)
+function setupUnsaved() {
+  const w = setupWork, f = setupForm, out = new Set(w.typed);
+  for (const k of w.marks) {
+    const rows = /^(jobs|schools)\./.exec(k), at = rows ? 6 : k === "town" && setupStep === 3 ? 3 : 4;
+    const kept = rows ? !setupDiffers(f[rows[1]], w.base[rows[1]]) : k === "town" ? setupTownKept() : f.personal[k] === w.base.personal[k];
+    if (!kept && (at === setupStep || !w.first)) out.add(at);
+  }
+  if (!setupHasBasic()) out.delete(5);
+  return [...out].sort((x, y) => x - y);
+}
+// What isn't saved, said: "What you typed on About you"
+function setupUnsavedSaid(steps) {
+  const w = setupWork, names = steps.map((n) => SETUP_STEPS[n - 2]);
+  return `${steps.some((n) => w.typed.has(n)) ? "What you typed" : "What your resume filled in"} on ${
+    steps.length === 1 && steps[0] === setupStep ? "this screen" : inWords(names)}`;
 }
 // A tile of the kind-of-work screen pressed (kinds, all starter work, an idea), or a title taken out
 function setupTile(t) {
   const w = setupWork, area = state.area || {};
+  setupSay("");
   if (t.dataset.setupKind) {
     const id = t.dataset.setupKind;
     w.kinds = w.kinds.includes(id) ? w.kinds.filter((k) => k !== id) : [...w.kinds, id];
@@ -6490,96 +7015,408 @@ function setupTile(t) {
       : [...w.titles, x];
   } else if (t.dataset.setupDropTitle) w.titles = w.titles.filter((y) => y !== t.dataset.setupDropTitle);
   renderSetupKind();
+  if (!t.isConnected && $("setup-title-new")) $("setup-title-new").focus();  // (the title taken out, its button with it)
 }
-// Saved in three parts, each only once the one before went through: the profile (details, jobs, schools, consents), what
-// and where Find jobs searches (titles, kinds of hourly work, the town as the place, the ticked lists), and the miles
-$("setup-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-  if (!setupForm) return;
-  const {resume, ...form} = setupForm;
-  const w = setupWork, area = state.area || {};
-  const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
-  act(async () => {
-    const read = await setupRead(), kept = setupTownKept();
-    if (!read.ok && !kept) { setupStep = 3; renderSetup(); setupSay(read.message); return; }
-    // (the first run writes the kind of work; a saved profile only when the person picked another)
-    const body = {form: {...form, clear_unasked_age: w.first}};
-    if (!kept) body.town = setupTown();  // (a town as it was saved is left as it was: never rewritten, never refused)
-    if (w.bracket) body.age_bracket = w.bracket;
-    if (w.first || w.pathPicked) body.path = w.path;
-    // (a second press while this one is under way does nothing)
-    if (setupSaving) return;
-    setupSaving = true;
-    try { await setupSend(body, form, w, area, read, same); } finally { setupSaving = false; }
-  });
-});
-let setupSaving = false;
-async function setupSend(body, form, w, area, read, same) {
-  // (after the profile's own save, the search and the switches write the profile too: a later step that fails takes
-  // the profile's version as these saves left it, so Save can be pressed again from this window)
-  const fresh = async () => {
-    try { const o = await api("/api/profile/form"); if (setupForm) setupForm.version = o.form.version; } catch { /* as it was */ }
-  };
-  {
-    try {
-      const out = await api("/api/profile/save", body);
-      // (the profile's version after this save: a later step that fails leaves the window able to save again)
-      if (setupForm && out && out.version) setupForm.version = out.version;
-    } catch (err) {
-      // (said on the screen it's about: the town, the details, the jobs and schools, or the consents)
-      const step = (err.data || {}).where ? 3 : ({1: 4, 2: 4, 3: 6, 4: 7})[Number((err.data || {}).step)];
-      if (setupForm && step) { setupStep = step; renderSetup(); }
-      setupSay(step === 3 ? err.message : step ? `${SETUP_STEPS[step - 2]}: ${err.message}` : err.message);
-      return;
+const setupBare = (rows) => JSON.stringify(rows.map(({from, ...row}) => row));
+// Something changed here and somewhere else too (Claude, or by hand): said once, with both ways offered, before its screen
+// saves over it. `take` puts the other's in (from w.base, the newest read)
+function setupClash(step, box, called, theirs, take) {
+  const w = setupWork, had = w.clash.find((c) => c.called === called);
+  w.clash = [...w.clash.filter((c) => c !== had),
+             {step, box, called, theirs: String(theirs || ""), takes: [...(had ? had.takes : []), take]}];
+}
+// The form as the profile now has it, compared three ways, box by box: what the window started from (w.base), what it
+// holds, and what the profile holds now. Changed only there: the profile's. Changed only here: kept. Changed in both:
+// the profile's over what only the resume filled in, and over what the person typed, theirs to choose (setupClash).
+// `saved`: the parts just saved, taken whole; "town": the city and state the town wrote
+function setupSync(got, saved) {
+  const f = setupForm, w = setupWork, base = w.base, townSaved = saved.includes("town"), town = setupTownOf(got);
+  // (an address goes as one: a part of it changed there, and none of the resume's stays beside it)
+  const address = ["line1", "postal_code", "town"];
+  if (!townSaved && !saved.includes("personal") && address.some((k) => w.marks.has(k))
+      && (town !== w.town0 || got.personal.line1 !== base.personal.line1 || got.personal.postal_code !== base.personal.postal_code)) {
+    for (const k of address) {
+      if (!w.marks.delete(k)) continue;
+      if (k === "town") w.town = w.town0; else f.personal[k] = base.personal[k];
     }
-    try {
-      // (only what changed: a search the person already had is never rewritten as a side effect)
-      const send = {};
-      if (!same(w.titles, w.orig.titles)) send.titles = w.titles;
-      if (!same(w.kinds, w.orig.kinds)) send.kinds = w.kinds;
-      if (!same([...w.lists].sort(), [...w.orig.lists].sort())) send.lists = w.lists;
-      if (!(area.places || []).length && read.ok) send.places = [`${read.city}, ${read.state}`];
-      if (Object.keys(send).length) await api("/api/area", send);
-      if (w.miles !== ((state.settings || {}).within_miles || null)) await api("/api/settings", {within_miles: w.miles});
-    } catch (err) {
-      if (setupForm) { setupStep = 3; renderSetup(); }
-      setupSay(`Where: ${err.message}`);
-      await fresh();
-      return;
-    }
-    try {
-      // (the quick questions the person answered on the hourly path's screen, as the Common questions card keeps them:
-      // none picked there before choosing another kind of work, nor one the screen no longer shows)
-      for (const id of (setupHasBasic() ? setupBasicShown() : [])) {
-        const said = w.basic[id];
-        if (said && said !== w.basicWas[id]) await api("/api/bank", {id, answer: said});
-      }
-    } catch (err) {
-      if (setupForm) { setupStep = 5; renderSetup(); }
-      setupSay(`${SETUP_STEPS[3]}: ${err.message}`);
-      await fresh();
-      return;
-    }
-    try {
-      // (the switches they changed)
-      for (const [key, where] of SETUP_SWITCHES) {
-        if (w.sw[key] === w.swWas[key]) continue;
-        await (where === "desk" ? api("/api/settings", {[key]: w.sw[key]}) : api("/api/profile/settings", {key, value: w.sw[key]}));
-      }
-    } catch (err) {
-      if (setupForm) { setupStep = 7; renderSetup(); }
-      setupSay(`${SETUP_STEPS[5]}: ${err.message}`);
-      await fresh();
-      return;
-    }
-    setupForm = null;
-    $("setup").close();
-    toast("Saved. The desk is looking for jobs for you.");
-    // (the end: Find jobs with what was entered, then the results; nothing is ticked or applied to)
-    try { await api("/api/search", {}); } catch (err) { toast(err.message); }
-    location.hash = "#openings";
+    w.resumeTown = "";
   }
+  for (const part of ["personal", "work_authorization", "eeo", "more", "settings"]) {
+    for (const k of Object.keys(got[part])) {
+      const now = got[part][k], mine = f[part][k] !== base[part][k], there = now !== base[part][k];
+      if (saved.includes(part) || !mine || k === "city" || k === "state"
+          || part === "personal" && there && w.marks.delete(k)) f[part][k] = now;
+      else if (there && now !== f[part][k] && part !== "settings") {
+        const take = () => {
+          f[part][k] = base[part][k];
+          if (part === "work_authorization") w.bracket = w.bracketSaved = "";
+        };
+        if (part === "work_authorization") setupClash(4, setupAsksOne() ? "right" : `auth:${k}`, "your right to work or age", "", take);
+        else if (part === "eeo") setupClash(4, `eeo.${k}`, "your self-identification", "", take);
+        else setupClash(part === "more" && !["linkedin_url", "desired_salary"].includes(k) ? 5 : 4, k, SETUP_CALLED[k] || k,
+          now === true ? "Yes" : now === false ? "No" : now || "empty", take);
+      }
+      base[part][k] = now;
+    }
+  }
+  for (const part of ["jobs", "schools"]) {
+    const there = setupBare(got[part]) !== setupBare(base[part]);
+    const take = () => {
+      f[part] = setupCopy(base[part]);
+      w.marks = new Set([...w.marks].filter((k) => !k.startsWith(`${part}.`)));
+    };
+    const mine = !saved.includes(part) && setupDiffers(f[part], base[part]);
+    if (mine) {  // (a row's place in the profile's list may be another's now: it goes with the entry it was of, or with none)
+      for (const row of f[part]) {
+        const was = Number.isInteger(row.from) && base[part].find((b) => b.from === row.from);
+        const now = was && got[part].find((g) => setupBare([g]) === setupBare([was]));
+        row.from = now ? now.from : null;
+      }
+    }
+    base[part] = setupCopy(got[part]);
+    if (!mine || there && w.rowsRead[part] === setupBare(f[part])) take();
+    else if (there && setupBare(got[part]) !== setupBare(f[part])) {
+      setupClash(6, "", SETUP_CALLED[part], got[part].map((x) => part === "schools" ? x.school : [x.title, x.company].filter(Boolean).join(" at "))
+        .join("; ") || "none", take);
+    }
+  }
+  if (!setupDiffers(f.jobs, base.jobs) && !setupDiffers(f.schools, base.schools)) w.typed.delete(6);
+  f.age_16 = got.age_16;
+  f.resume = got.resume;
+  if (townSaved || w.town === w.town0) { w.town = town; w.read = null; }
+  else if (town !== w.town0 && !setupSame(town, w.town)) {
+    setupClash(w.typed.has(3) ? 3 : 4, "town", "your town", town || "empty", () => { w.town = w.town0; w.read = null; });
+  }
+  w.town0 = town;
+  f.version = got.version;
 }
+// The search (job titles, kinds of work, employer lists, places) the same three ways: it's saved without the profile's
+// version, so it's read again right before its screens save
+const setupAreaOf = (area) => setupCopy({titles: area.titles || [], kinds: area.kinds || [], lists: area.lists || []});
+async function setupAreaSync(w) {
+  const area = (await api("/api/state")).area || {}, now = setupAreaOf(area), was = w.areaWas;
+  for (const [k, step, called] of [["titles", 2, "your job titles"], ["kinds", 2, "your kinds of work"], ["lists", 3, "your employer lists"]]) {
+    if (!setupDiffers(now[k], was[k])) continue;
+    const mine = setupDiffers(w[k], w.orig[k]), take = () => { w[k] = [...w.orig[k]]; };
+    w.orig[k] = [...now[k]];
+    if (!mine) take();
+    else if (setupDiffers(w[k], now[k])) {
+      const names = k === "titles" ? now[k] : ((k === "lists" ? area.choices : area.kind_choices) || [])
+        .filter((c) => now[k].includes(k === "lists" ? c.name : c.id)).map((c) => c.label);
+      setupClash(step, "", called, names.join("; ") || "none", take);
+    }
+  }
+  w.areaWas = now;
+  w.places = [...(area.places || [])];
+}
+function setupClashSaid(list) {
+  return `Changed somewhere else meanwhile: ${inWords(list.map((c) => c.called + (c.theirs ? ` (now ${c.theirs})` : "")))}. `
+    + `Press ${setupButton()} again to keep what is here, or Use the other.`;
+}
+// "Use the other": what was changed somewhere else, put in for what is here. Nothing is saved by it
+function setupTheirs() {
+  const w = setupWork;
+  for (const c of w.offer) for (const take of c.takes) take();
+  w.offer = [];
+  setupSay("");
+  setupRedraw();
+  $("setup-h").focus();
+}
+const setupFresh = async (saved = []) => {
+  const got = (await api("/api/profile/form")).form;
+  if (setupForm) setupSync(got, saved);
+};
+async function setupPost(path, body) {
+  const out = await api(path, body);
+  setupWork.saved = true;
+  return out;
+}
+// The profile's part of a screen (`parts`, with the version the window goes by), then the window's form as it now is
+async function setupProfile(parts, saved, extra = {}) {
+  await setupPost("/api/profile/save", {form: {...parts, version: setupForm.version}, ...extra});
+  await setupFresh(saved);
+}
+// A first setup about to save something for the first time: the desk notes that it's begun, before anything is saved, so
+// what it hasn't asked yet is asked later (setup_left)
+async function setupBegin(w) {
+  if (!w.first || w.begun) return;
+  w.left = (await api("/api/setup/left", {})).setup_left;
+  w.begun = true;
+}
+// The places to look in with the town now at `at`: one that was the town follows it, any other stays (null: no change)
+function setupPlaces(w, at) {
+  if (!at) return null;
+  const next = [];
+  for (const p of w.places.length ? w.places : [at]) {
+    const now = !setupSame(p, at) && w.wasTowns.some((t) => setupSame(p, t)) ? at : p;
+    if (!next.some((x) => setupSame(x, now))) next.push(now);
+  }
+  return setupDiffers(next, w.places) ? next : null;
+}
+async function setupArea(w, at, send = {}) {
+  const places = setupPlaces(w, at);
+  if (places) send.places = places;
+  if (Object.keys(send).length) {
+    const area = await setupPost("/api/area", send);
+    w.areaWas = setupAreaOf(area);
+    if (send.lists) w.orig.lists = send.lists;
+    w.places = area.places || send.places || w.places;
+    w.stale = true;
+    await setupFresh();
+  }
+  if (at) w.wasTowns = [at];
+}
+// What the screen holds, saved: only what changed (the consents screen's three always, as the person's own choice once
+// they press on it)
+const SETUP_SAVES = {
+  2: async (w) => {
+    if (!w.first && w.pathPicked && w.path !== w.pathSaved) {
+      await setupProfile({}, [], {path: w.path});
+      w.pathSaved = w.path;
+    }
+    const send = {};
+    if (setupDiffers(w.titles, w.orig.titles)) send.titles = [...w.titles];
+    if (setupDiffers(w.kinds, w.orig.kinds)) send.kinds = [...w.kinds];
+    if (!Object.keys(send).length) return;
+    w.areaWas = setupAreaOf(await setupPost("/api/area", send));
+    Object.assign(w.orig, send);
+    w.stale = true;
+    await setupFresh();
+  },
+  3: async (w) => {
+    const read = await setupRead(), at = read.ok ? `${read.city}, ${read.state}` : "";
+    if (!setupTownKept()) {  // (a town as it was saved is left as it was: never rewritten, never refused)
+      // (and a saved street or ZIP code of the resume's own town, cleared with it)
+      const gone = ["line1", "postal_code"].filter((k) => w.resumeTown && !setupForm.personal[k] && w.base.personal[k]);
+      await setupProfile({personal: Object.fromEntries(gone.map((k) => [k, ""]))}, ["town"], {town: setupTown()});
+    }
+    await setupArea(w, at, setupDiffers([...w.lists].sort(), [...w.orig.lists].sort()) ? {lists: [...w.lists]} : {});
+    if (w.miles !== w.milesSaved) {
+      await setupPost("/api/settings", {within_miles: w.miles});
+      w.milesSaved = w.miles;
+      w.stale = true;
+      await setupFresh();
+    }
+    w.whereDone = true;
+  },
+  4: async (w) => {
+    const f = setupForm, town = !setupTownKept(), bracket = w.bracket !== w.bracketSaved;
+    const path = (w.first || w.pathPicked) && w.path !== w.pathSaved;
+    const parts = ["personal", "work_authorization", "eeo", "more"];
+    const read = await setupRead(), at = read.ok ? `${read.city}, ${read.state}` : "";
+    if (!town && !bracket && !path && !setupPlaces(w, at) && !parts.some((p) => setupDiffers(f[p], w.base[p]))) return;
+    const extra = {};
+    if (town) extra.town = setupTown();
+    if (w.bracket) extra.age_bracket = w.bracket;
+    if (path) extra.path = w.path;
+    await setupProfile({personal: f.personal, work_authorization: f.work_authorization, eeo: f.eeo, more: f.more,
+      clear_unasked_age: w.first}, [...parts, ...(town ? ["town"] : [])], extra);
+    w.bracketSaved = w.bracket;
+    if (path) w.pathSaved = w.path;
+    await setupArea(w, at);
+  },
+  5: async (w) => {
+    // (the quick questions the person answered on the hourly path's screen, as the Common questions card keeps them:
+    // none picked there before choosing another kind of work, nor one the screen no longer shows)
+    for (const id of (setupHasBasic() ? setupBasicShown() : [])) {
+      const said = w.basic[id];
+      if (said && said !== w.basicWas[id]) { await setupPost("/api/bank", {id, answer: said}); w.basicWas[id] = said; }
+    }
+    await setupFresh();
+    if (w.clash.some((c) => c.step === 5)) return;  // (said first)
+    if (setupHasBasic() && setupDiffers(setupForm.more, w.base.more)) await setupProfile({more: setupForm.more}, ["more"]);
+  },
+  6: async (w) => {
+    const f = setupForm;
+    if (setupDiffers(f.jobs, w.base.jobs) || setupDiffers(f.schools, w.base.schools)) {
+      await setupProfile({jobs: f.jobs, schools: f.schools}, ["jobs", "schools"]);
+    }
+  },
+  7: async (w) => {
+    await setupProfile({settings: setupForm.settings}, ["settings"]);
+    for (const [key, where] of SETUP_SWITCHES) {
+      if (w.sw[key] === w.swWas[key]) continue;
+      await (where === "desk" ? setupPost("/api/settings", {[key]: w.sw[key]})
+        : setupPost("/api/profile/settings", {key, value: w.sw[key]}));
+      w.swWas[key] = w.sw[key];
+    }
+    await setupFresh();
+  },
+};
+// (null: saved, or nothing to save; else what refused it, to say: {text, box})
+async function setupSaveScreen(step) {
+  const w = setupWork, save = SETUP_SAVES[step];
+  const changed = () => {  // (what was changed elsewhere too, said once: the next press saves over it)
+    const list = w.clash.filter((c) => c.step === step);
+    w.clash = w.clash.filter((c) => c.step !== step);
+    w.offer = list;
+    return list.length ? {text: setupClashSaid(list), box: list[0].box, theirs: true} : null;
+  };
+  const first = changed();
+  if (first) return first;
+  try {
+    if (step >= 2 && step <= 4) {
+      await setupAreaSync(w);
+      const there = changed();
+      if (there) return there;
+    }
+    if (step > 1) await setupBegin(w);
+    if (save) await save(w);
+    const late = changed();
+    if (late) return late;
+    if (w.left.includes(step)) w.left = (await api("/api/setup/left", {passed: step})).setup_left;
+  } catch (err) {
+    if (!setupForm || setupWork !== w) return {text: ""};
+    const data = err.data || {}, said = {text: setupWords(err), box: data.where ? "town" : data.box || ""};
+    // (what did save before the refusal is in the profile: the window goes on from it)
+    try { await setupFresh(); } catch { return said; }
+    return changed() || said;
+  }
+  return null;
+}
+// ------------------------------------------------------------- the first search, started early
+const setupCanSearch = (w) => !!(w.titles.length || w.kinds.length) && !!w.places.length;
+async function setupLook(w) {
+  w.searched = true;
+  w.stale = false;
+  try { await api("/api/search", {}); } catch (err) { toast(err.message); }
+}
+// The quiet line while the person finishes: from the numbers the state has, and nothing else
+function renderSetupLooking() {
+  if (!setupForm || !setupWork.searched) return;
+  const status = ((state || {}).search || {}).status;
+  const found = (state.listings || []).filter((r) => !r.indeed && !r.added).length;
+  const said = status === "running" ? (found ? `Looking for jobs while you finish: ${found} found so far.`
+    : "Looking for jobs while you finish.") : status === "done" ? `The search is done: ${found} found.` : "";
+  if ($("setup-looking").textContent !== said) $("setup-looking").textContent = said;
+  $("setup-looking").hidden = !said;
+  // (a screen reader is told of its start and its end, not of each count)
+  const spoken = status === "running" ? "Looking for jobs while you finish." : said;
+  if ($("setup-looking-said").textContent !== spoken) $("setup-looking-said").textContent = spoken;
+}
+// Next or Save pressed. The screen can't be changed while it saves, and a Close pressed meanwhile waits for it
+function setupFreeze(on) {
+  setupBusy = on;
+  for (const x of document.querySelectorAll("#setup [data-step]")) x.inert = on;
+  for (const b of [$("setup-back"), $("setup-next"), $("setup-save")]) if (on) b.setAttribute("aria-disabled", "true"); else b.removeAttribute("aria-disabled");
+}
+async function setupPress() {
+  const w = setupWork;
+  if (!setupForm || setupBusy || w.reading) return;
+  let said = null;
+  $("setup-asks").hidden = true;
+  setupFreeze(true);
+  try { said = await setupNextPressed(); } catch (err) { said = {text: setupWords(err), box: ""}; }
+  setupFreeze(false);
+  if (!setupForm || setupWork !== w) return;
+  if (w.shut) { setupEnd(false, setupLost()); return; }
+  if (said) {
+    if (setupStep > 1) setupRedraw();  // (what the profile has now, where only it changed)
+    setupSay(said.text, said.box);
+    $("setup-theirs").hidden = !said.theirs;
+  }
+  if (w.closing) { w.closing = false; setupTryClose(); }
+}
+// What the screen holds is checked and saved, then the next one shown. What stopped it, to say ({text, box}), or null
+async function setupNextPressed() {
+  const w = setupWork, step = setupStep;
+  if (step === 2) setupAddTitle(false);  // (a title typed and not added yet is one)
+  let wrong = setupCheck(step);
+  // (the town, read by the desk before the screen is left: a state it can't read stops here, nothing written)
+  if (!wrong && (step === 3 || step === 4)) {
+    // (a town the person hasn't changed is the profile's own: not read again for a state it can't tell)
+    const r = await setupRead();
+    if (!r.ok && !setupTownKept()) wrong = {text: r.message, box: "town"};
+  }
+  if (!setupForm || setupWork !== w) return null;
+  if (wrong) {
+    if (step === 3) renderSetupWhere();
+    return wrong;
+  }
+  setupTownMoved();
+  setupSay("");
+  const refused = await setupSaveScreen(step);
+  if (refused || !setupForm || setupWork !== w) return refused;
+  w.typed.delete(step);
+  // (a first run: looking starts as Where is passed, and again if what or where changes after)
+  if (w.first && w.whereDone && (w.stale || !w.searched) && setupCanSearch(w)) await setupLook(w);
+  if (w.mode !== "walk") {
+    // (jobs and schools the resume filled in: theirs to check and save too, not dropped as the window closes)
+    if (step === 4 && setupUnsaved().includes(6)) { setupShow(6); return null; }
+    await refresh();
+    const missing = (state.profile || {}).missing || [];
+    if (w.mode === "fix" && missing.length) {
+      if (setupStep !== 4) setupShow(4);
+      return {text: `Saved. ${needsSaid(missing)}`, box: setupMissingBox(missing)};
+    }
+    await setupEnd(true);
+    return null;
+  }
+  setupShow(Math.min(SETUP_LAST, setupNext(step, 1)));
+  refresh().catch(() => {});  // (the screen shown is theirs to use meanwhile)
+  return null;
+}
+// The window closed: what was saved stays. The openings found while the profile wasn't complete are ranked again, and
+// Find jobs runs when what or where changed (a first run's: started already, as Where was passed)
+let setupEnding = false;
+async function setupEnd(finished, lost = "") {
+  const w = setupWork, walked = finished && w.mode === "walk";
+  if (!setupForm) return;
+  setupForm = null;
+  $("setup").close();
+  // (at once, not after the saving: a page the person opens meanwhile is theirs to stay on)
+  if (walked) location.hash = "#openings";
+  setupEnding = true;
+  try {
+    // (opened at the consents by Apply: a screen before them not passed yet is still to come, from Home)
+    const later = w.why && w.left.some((n) => n < 7 && (n !== 5 || w.path === "hourly"));
+    if (walked && w.left.length) await api("/api/setup/left", later ? {passed: SETUP_LAST} : {done: true});
+    if (w.saved) await api("/api/setup/done", {});
+    let looking = w.searched && ((state || {}).search || {}).status === "running";
+    if (setupCanSearch(w) && (w.stale || walked && w.first && !w.searched)) { await setupLook(w); looking = true; }
+    if (walked) toast(w.why ? "Saved. Press Apply again to go on." : looking ? "Saved. The desk is looking for jobs for you." : "Saved.");
+    else if (lost || w.saved) toast([lost, finished ? "Saved." : w.saved ? "What you saved is kept." : ""].filter(Boolean).join(" "));
+  } catch (err) { toast(err.message); } finally { setupEnding = false; }
+  await refresh();
+}
+// Escape or Close: asked about only where something isn't saved. `back`: the short list's Back, asked the same
+function setupTryClose(back = false) {
+  if (!setupForm) { $("setup").close(); return; }
+  if (setupBusy || setupWork.reading) { setupWork.closing = true; return; }
+  const left = setupUnsaved();
+  if (!left.length) {
+    if (back) setupShow(0); else setupEnd(false);
+    return;
+  }
+  setupWork.backing = back;
+  $("setup-asks-said").textContent = `${setupUnsavedSaid(left)} isn't saved.`;
+  $("setup-leave").textContent = back ? "Go back without it" : "Close without it";
+  $("setup-asks").hidden = false;
+  $("setup-asks").querySelector("button").focus();
+}
+// Keep typing: back to the box they were in, or to the screen what they typed is on
+function setupKeepOn() {
+  const w = setupWork, left = setupUnsaved();
+  $("setup-asks").hidden = true;
+  if (left.length && !left.includes(setupStep)) { setupShow(left[0]); return; }
+  if (w.lastBox && w.lastBox.isConnected && w.lastBox.offsetParent) w.lastBox.focus(); else $("setup-h").focus();
+}
+// (dropped as they said: from the short list, by reading the form again)
+const setupDrop = () => setupWork.backing ? act(() => openSetup(false, "list", setupWork.saved), false) : setupEnd(false);
+const setupLost = () => { const left = setupUnsaved(); return left.length ? `${setupUnsavedSaid(left)} wasn't saved.` : ""; };
+// (a file box's own `cancel`, its chooser closed with nothing picked, comes up through here too)
+$("setup").addEventListener("cancel", (e) => { if (e.target !== $("setup")) return; e.preventDefault(); setupTryClose(); });
+$("setup").addEventListener("close", () => {  // (a second Escape, which a page can't hold: what is being saved is let finish)
+  if (!setupForm) return;
+  if (setupBusy || setupWork.reading) setupWork.shut = true; else setupEnd(false, setupLost());
+});
+$("setup-form").addEventListener("submit", (e) => {  // (Done, on the last screen: everything before it is saved)
+  e.preventDefault();
+  if (!setupForm || setupBusy) return;
+  const left = setupUnsaved();  // (filled in on a screen passed, by a reading that took its time)
+  if (left.length) { setupShow(left[0]); setupSay("Something here isn't saved yet. Check it, then press Next."); return; }
+  setupEnd(true);
+});
 
 // The pages of the side menu, by the address's "#name", each with its heading in the top bar. route shows the page
 // named (Home for none, or a name that isn't one): everything with data-pages shows on the pages it lists, and the
@@ -6662,9 +7499,9 @@ function render() {
   renderApHome();
   renderPasswords();
   announce();
-  // (a profile that lacks what an application needs: Set up your profile, once a visit, over no other window)
-  const missing = (state.profile || {}).missing || [];
-  if (!setupOffered && missing.length && !state.profile_problem && !document.querySelector("dialog[open]")) {
+  renderSetupLooking();
+  // (a first run: Set up your profile, once a visit, over no other window; later, Home says what is missing)
+  if (!setupOffered && (state.profile || {}).first_run && !state.profile_problem && !document.querySelector("dialog[open]")) {
     setupOffered = true;
     openSetup(true).catch(() => { setupOffered = false; });
   }
@@ -7218,12 +8055,22 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (setupForm && (t.dataset.setupKind || t.dataset.setupStarters || t.dataset.setupIdea || t.dataset.setupDropTitle)) {
+    setupTyped();
     setupTile(t);  // a tile of the kind-of-work screen, or a title of one's own taken out
     return;
   }
   if (t.dataset.setupDrop && setupForm) {  // Remove this job, Remove this school, in Set up your profile
-    setupForm[t.dataset.setupDrop].splice(Number(t.dataset.i), 1);
+    const kind = t.dataset.setupDrop, gone = Number(t.dataset.i);
+    setupForm[kind].splice(gone, 1);
+    // (the rows below move up, their "from your resume" with them)
+    setupWork.marks = new Set([...setupWork.marks].flatMap((k) => {
+      const [at, i, box] = k.split(".");
+      return at !== kind || Number(i) < gone ? [k] : Number(i) === gone ? [] : [`${at}.${Number(i) - 1}.${box}`];
+    }));
+    setupTyped();
     renderSetupRows();
+    const rows = $(`setup-${kind}`).querySelectorAll("[data-setup-drop]");  // (the keyboard on the next one's, or on Add)
+    (rows[Math.min(gone, rows.length - 1)] || document.querySelector(`#setup [data-act=setup-add-${kind.slice(0, -1)}]`)).focus();
     return;
   }
   if (t.dataset.areaStarters && areaDraft) {  // every starter title at once
@@ -7352,37 +8199,53 @@ document.addEventListener("click", (e) => {
   if (a === "employer-add") openEmployer();
   if (a === "employer-close") $("employer").close();
   if (a === "employer-remove") removeEmployer(t.dataset.name || "");
-  if (a === "setup") { setupOffered = true; act(openSetup, false); }
-  if (a === "setup-close") { setupForm = null; $("setup").close(); }
-  if (a === "setup-back" && setupForm) { setupStep = Math.max(setupMin, setupNext(setupStep, -1)); setupSay(""); renderSetup(); }
-  if (a === "setup-next" && setupForm) {
-    setupBusy = true;
-    (async () => {
-      let wrong = setupCheck(setupStep);
-      // (the town, read by the desk before the screen is left: a state it can't read stops here, nothing written)
-      if (!wrong && (setupStep === 3 || setupStep === 4)) {
-        // (a town the person hasn't changed is the profile's own: not read again for a state it can't tell)
-        const r = await setupRead();
-        if (!r.ok && !setupTownKept()) wrong = r.message;
-      }
-      if (!setupForm) return;
-      setupSay(wrong);
-      if (!wrong) {
-        setupStep = Math.min(SETUP_LAST, setupNext(setupStep, 1));
-        renderSetup();
-        if (setupStep === 3) setupTownAsk();
-      } else if (setupStep === 3) renderSetupWhere();
-    })().finally(() => { setupBusy = false; });
+  if (a === "setup" || a === "setup-list") {
+    setupOffered = true;
+    // (the person's own button at the side walks them through; Home's and Settings' "Finish" go where something is missing)
+    const how = a === "setup-list" ? "list" : t.closest("button.me") ? "walk" : "fix";
+    act(() => openSetup(false, how), false);
   }
-  if (a === "setup-title-add" && setupForm) setupAddTitle();
+  if (a === "setup-close") setupTryClose();
+  if (a === "setup-keep" && setupForm) setupKeepOn();
+  if (a === "setup-leave" && setupForm && !setupBusy) setupDrop();
+  if (a === "setup-go" && setupForm) { setupSay(""); setupShow(Number(t.dataset.go)); }
+  if (a === "setup-back" && setupForm && !setupBusy) {
+    if (setupWork.mode === "list") {
+      const from = setupStep;
+      setupTryClose(true);
+      if (setupStep === 0) { setupSay(""); $("setup-list").querySelector(`[data-go="${from}"]`)?.focus(); }
+    } else {
+      setupSay("");
+      setupShow(Math.max(setupMin, setupNext(setupStep, -1)));
+    }
+  }
+  if (a === "setup-next") setupPress();
+  if (a === "setup-theirs" && setupForm && !setupBusy) setupTheirs();
+  if (a === "setup-eeo-none" && setupForm) {
+    setupTyped();
+    for (const [k] of SETUP_EEO) setupForm.eeo[k] = SETUP_DECLINE;
+    renderSetupEeo();
+    $("setup-eeo").querySelector("[data-act=setup-eeo-none]").focus();
+  }
+  if (a === "setup-eeo-choose" && setupForm) {
+    setupWork.eeoOpen = !setupWork.eeoOpen;
+    renderSetupEeo();
+    $("setup-eeo").querySelector("[data-act=setup-eeo-choose]").focus();
+  }
+  if (a === "setup-title-add" && setupForm) { setupTyped(); setupAddTitle(); }
   if (a === "setup-read" && setupForm) readResume(t);
+  if (a === "setup-read-again" && setupForm && !setupWork.reading) setupReading(() => api("/api/setup/resume", {form: setupBlank()}));
   if (a === "setup-add-job" && setupForm) {
+    setupTyped();
     setupForm.jobs.push({title: "", company: "", location: "", start: "", end: ""});
     renderSetupRows();
+    $("setup-jobs").querySelector(".setup-row:last-of-type input").focus();
   }
   if (a === "setup-add-school" && setupForm) {
+    setupTyped();
     setupForm.schools.push({school: "", degree: "", field: "", start: "", end: "", finished: null, level: ""});
     renderSetupRows();
+    $("setup-schools").querySelector(".setup-row:last-of-type input").focus();
   }
   if (a === "area-close") { areaDraft = null; $("area").close(); }
   if (a === "area-title-add") { areaAdd("titles", $("area-title-new").value); $("area-title-new").value = ""; }

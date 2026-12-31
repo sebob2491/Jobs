@@ -57,6 +57,12 @@ def _missing(state):
     state["autopilot"].update(_why("missing", "Your profile is missing: a phone number. Add it in Settings."))
 
 
+def _setting_up(state):
+    state["profile"]["setup_left"] = [7, 8]
+    state["autopilot"].update(_why("setup", "Setting up isn't finished, so autopilot waits. It asks what the desk may "
+                                            "do for you."))
+
+
 def _restored(state):
     state["restored"], state["paused"] = "2 jobs are back in the queue after a restart.", True
     state["autopilot"].update(_why("paused", "Paused. Press Carry on with the queue to let autopilot work."))
@@ -74,6 +80,7 @@ def _search_failed(state):
 # (the change to the state, what the line says, the name of the one thing it offers or "")
 _STOPPED = {
     "profile missing": (_missing, "Your profile is missing: a phone number", "Finish your profile"),
+    "setup not finished": (_setting_up, "Setting up isn't finished, so autopilot waits", "Finish setting up"),
     "profile unreadable": (_with("profile_problem", "line 3."), "your profile can't be read: line 3.", ""),
     "inbox refused its login": (_with("mail_problem", "The inbox refused the login"), "the inbox refused the login",
                                 ""),

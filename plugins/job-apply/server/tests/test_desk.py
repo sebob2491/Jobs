@@ -272,11 +272,11 @@ def test_the_banner_names_the_job_waited_on_and_the_profile_gaps_are_in_words(sr
                 # Carry on beside Later: the card may ask for Carry on after a password reset by hand
                 buttons = await page.locator("#needs button").all_inner_texts()
                 assert "Carry on" in buttons and "Later" in buttons, buttons
-                notice = await page.inner_text("#notices .notice")
-                assert notice.startswith("Problem: your profile is missing 2 things."), notice
-                title = await page.locator("#notices .notice [title]").first.get_attribute("title")
-                assert "your resume file and whether you need visa sponsorship" in title, title
-                assert "documents.resume" not in notice and "documents.resume" not in title
+                # (said once on Home, by Next, in words: not by a notice above it too)
+                said = await page.inner_text("#next-said")
+                assert said.startswith("Your profile needs "), said
+                assert "your resume file" in said and "your answer about visa sponsorship" in said, said
+                assert "documents.resume" not in said
                 notices = await page.inner_text("#notices")
                 assert "common questions are not answered yet. Answer them" in notices, notices
                 assert "us_government_employee" not in notices, notices
@@ -2308,8 +2308,6 @@ def test_within_miles_is_off_and_the_window_says_why_without_a_home_town(srv, jo
                 page = await browser.new_page()
                 await open_desk(page, desk, "openings")
                 await page.wait_for_selector("text=Tucson Technician")
-                # (a profile without its city: Set up your profile opens by itself, and the person closes it)
-                await page.click("#setup [data-act='setup-close']")
                 await open_filter(page, "within")
                 assert await page.is_disabled("[data-within='25']")
                 assert "your profile doesn't say it" in await page.get_attribute("#within-group", "title")

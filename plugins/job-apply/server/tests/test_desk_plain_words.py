@@ -122,13 +122,9 @@ def test_the_profile_notice_counts_what_is_missing(srv, job_apply_home, monkeypa
     state["profile"]["missing"] = ["personal.phone", "personal.address.city", "documents.resume"]
 
     async def body(page):
-        return await page.evaluate("""() => {
-          const n = [...document.querySelectorAll('.notice.bad')]
-            .find((e) => e.innerText.startsWith('Problem: your profile'));
-          return n ? [n.innerText.replace(/\\s+/g, ' ').trim(), n.querySelector('[title]').title] : null;
-        }""")
+        return await page.evaluate("""() => [document.getElementById('next-said').textContent,
+          [...document.querySelectorAll('.notice.bad')]
+            .filter((e) => e.innerText.startsWith('Problem: your profile')).length]""")
 
     seen = _on_page(srv, monkeypatch, state, body)
-    assert seen is not None
-    assert seen[0] == "Problem: your profile is missing 3 things. Finish your profile", seen
-    assert "your phone number" in seen[1] and "your resume file" in seen[1], seen
+    assert seen == ["Your profile needs your phone number, your city and your resume file.", 0], seen

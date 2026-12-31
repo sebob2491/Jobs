@@ -39,8 +39,8 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Redire
 from starlette.routing import Route
 
 from . import (autofill, autopilot, config, datapack, employers, employment, history, indeed, letters, mailbox,
-               never_reached, outcomes, pay, phone, picks, places, profile_setup, report, same_job, similar, startup,
-               vault, window, workplace)
+               never_reached, outcomes, pay, phone, picks, places, profile_setup, report, resume_local, same_job,
+               similar, startup, vault, window, workplace)
 from . import learned as learned_buttons
 from .browser import _cookie_setting
 from .desk_open import DEFAULT_PORT, _desk_window, main, watch_path
@@ -55,7 +55,7 @@ from .pipeline import (_CLOSED_IF, _KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board
 from .postings import FetchError, Posting, fetch_posting, finalize, moved, names_a_job, own_apply, parse_html, titled
 from .recommend import (applicant_degree, days_since, keep_last, not_interested_in, read_again, recommend, reread,
-                        score_listing, target_titles, with_last_posting, WORKED_BEFORE_CAP, worked_before)
+                        rank_again, score_listing, target_titles, with_last_posting, WORKED_BEFORE_CAP, worked_before)
 from .search import (MAX_ALTERNATIVES, alternatives, every_employer, hourly_kept, load_companies, within_distance,
                      own_companies_path, search_area,
                      set_search_area)
@@ -112,6 +112,16 @@ def _recommendations_path() -> Path:
 
 
 SETUP_PATHS = ("hourly", "office", "technician")  # the first-run setup's three kinds of work
+SETUP_SCREENS = range(2, 9)  # its screens after the first (desk.html numbers them), and the one with the consents:
+SETUP_CONSENTS = 7
+SETUP_FIRST = ("Finish setting up first: it asks what the desk may do for you. Press Finish setting up on the desk's "
+               "Home page.")
+
+
+def _setup_left(said: Any) -> list[int]:
+    """desk.json's setup_left as the desk keeps it: the screens of an unfinished first setup not passed yet, in their
+    order. Empty (nothing left to ask) for anything else there, as for a file from before it was kept."""
+    return sorted({n for n in said if type(n) is int and n in SETUP_SCREENS}) if isinstance(said, list) else []
 
 
 def _settings_path() -> Path:
@@ -415,6 +425,9 @@ class Desk:
         self.indeed = indeed.IndeedBoard()  # (what Claude found on Indeed: never applied to here)
         self.resume_given = False  # a resume was picked on the page (so one gone later is said, on the hourly path too)
         self.setup_path: str | None = None  # the kind of work the first-run setup was done for (SETUP_PATHS)
+        # the screens of a first setup that was begun and not finished (setup_left_view): empty once Done was pressed,
+        # and for whoever set up before this was kept
+        self.setup_left: list[int] = []
         self.handled_only = False  # the page shows only openings where the desk goes all the way (desk_handled.yaml)
         # the page's filters (the design of Oct 18, Part 7): "Pay at least $__/yr" hides an opening whose pay is listed
         # and below it, and "Posted" one posted more days ago than it; neither hides one that doesn't say (None: off)
@@ -566,6 +579,7 @@ class Desk:
         self.applier.letters_approved = saved.get("cover_letters_approved") is True
         self._take_filters(saved)
         self.setup_path = saved.get("setup_path") if saved.get("setup_path") in SETUP_PATHS else None
+        self.setup_left = _setup_left(saved.get("setup_left"))
         self.resume_given = saved.get("resume_given") is True
         self.auto_search = saved.get("auto_search") is True
         if isinstance(saved.get("phone_summary_day"), str):
@@ -674,6 +688,7 @@ class Desk:
             "auto_submit": self.applier.auto_submit, "tailor_resumes": self.applier.tailor,
             "cover_letters": self.applier.letters, "cover_letters_approved": self.applier.letters_approved,
             "handled_only": self.handled_only, "setup_path": self.setup_path, "resume_given": self.resume_given,
+            "setup_left": self.setup_left,
             "min_pay": self.min_pay, "posted_within": self.posted_within, "within_miles": self.within_miles,
             **self.chips, "companies": self.companies, "troubleshoot": self.troubleshoot,
             "auto_search": self.auto_search, "dont_wait": self.applier.dont_wait,
@@ -706,7 +721,8 @@ class Desk:
             if self._unsaved or self._settings_damaged:
                 self._save_settings_quietly()
             return True
-        changed = {k: there[k] for k in ("auto_submit", "troubleshoot", *autopilot.SETTINGS, *FILTER_SETTINGS)
+        changed = {k: there[k] for k in ("auto_submit", "troubleshoot", "setup_left", *autopilot.SETTINGS,
+                                          *FILTER_SETTINGS)
                    if k in there and there[k] != self._settings_seen.get(k)}
         if self._unsaved:  # (set here and not yet written: this desk's, unless theirs holds more back)
             mine = self._settings_now()
@@ -719,6 +735,8 @@ class Desk:
         self._settings_seen.update(changed)
         if "auto_submit" in changed:
             self.applier.auto_submit = changed["auto_submit"] is True
+        if "setup_left" in changed:  # (setup gone on with, or finished, on another open desk)
+            self.setup_left = _setup_left(changed["setup_left"])
         if changed.keys() & set(FILTER_SETTINGS):
             self._take_filters({**self.filters(), **changed})
         if "troubleshoot" in changed:
@@ -806,6 +824,9 @@ class Desk:
             r("/api/seen", self.seen_view, methods=["POST"]),
             r("/api/not_interested/{action}", self.not_interested_view, methods=["POST"]),
             r("/api/search", self.search_view, methods=["POST"]),
+            r("/api/setup/done", self.setup_done_view, methods=["POST"]),
+            r("/api/setup/left", self.setup_left_view, methods=["POST"]),
+            r("/api/setup/resume", self.setup_resume_view, methods=["POST"]),
             r("/api/search/stop", self.search_stop_view, methods=["POST"]),
             r("/api/apply", self.apply_view, methods=["POST"]),
             r("/api/pick", self.pick_view, methods=["POST"]),
@@ -1241,6 +1262,83 @@ class Desk:
             self._search_task = asyncio.get_running_loop().create_task(self.find_jobs(auto=auto))
         return JSONResponse({"started": True})
 
+    async def setup_done_view(self, request: Request) -> Response:
+        """The setup window closed after saving: the openings found while the profile wasn't complete are ranked again
+        from what was read of them, with no request. A search still under way does that as it ends (find_jobs)."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        if self._search_task is None or self._search_task.done():
+            with contextlib.suppress(OSError, ValueError):  # (a profile with a typo: said on the page)
+                prof = config.Profile.load()
+                before = self.indeed.items
+                board = await asyncio.to_thread(
+                    lambda: [{**i, "fit": score_listing(i, prof).to_dict()} for i in before])
+                if self.indeed.items is before:  # (else: cleared, or given anew, meanwhile)
+                    self.indeed.items = board
+                if await self._rank_listings_again(prof, self.search.get("location")) and self.search.get("at"):
+                    self._save_listings()
+        return JSONResponse({"ok": True})
+
+    def setup_due(self) -> bool:
+        """Is a first setup under way whose consents (accounts, notices, cookies) the person hasn't passed yet? Nothing
+        is queued until they have: each is on unless they turn it off, and setup is where they are told."""
+        return SETUP_CONSENTS in self.setup_left
+
+    async def setup_left_view(self, request: Request) -> Response:
+        """How far a first setup has come, kept in desk.json: {} as its first screen is about to be saved (nothing
+        happens for anyone past a first run), {"passed": n} for a screen passed, {"done": true} for Done."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            body = await self._body(request)
+            passed = body.get("passed")
+            if passed is not None and not (type(passed) is int and passed in SETUP_SCREENS):
+                raise ValueError("passed should be the number of a setup screen")
+        except ValueError as e:
+            return self._bad(e)
+        self.refresh_settings()
+        left = list(self.setup_left)
+        if not left and passed is None and body.get("done") is not True and self._first_run(*self._profile()):
+            left = list(SETUP_SCREENS)
+        self.setup_left = [] if body.get("done") is True else [n for n in left if n != passed]
+        if self.setup_left != left or left:
+            self._save_settings_quietly()
+        return JSONResponse({"setup_left": self.setup_left})
+
+    async def setup_resume_view(self, request: Request) -> Response:
+        """The resume the profile names, read again on this computer into the form's empty boxes ({form}, as the page
+        has it): as profile_read_view answers. Nothing is saved."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            body = await self._body(request)
+            resume = profile_setup.form_of(config.Profile.load())["resume"]
+            if not resume["found"]:
+                raise ValueError("Your resume's file isn't there any more. Pick it again.")
+            out = await asyncio.to_thread(profile_setup.read_here, Path(resume["path"]), body.get("form"))
+        except (ValueError, OSError) as e:  # (an OSError's words would name the file)
+            return self._bad(e if isinstance(e, ValueError) else ValueError(resume_local.UNREADABLE))
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+    async def _rank_listings_again(self, prof: config.Profile, location: str | None) -> bool:
+        """The openings listed, ranked again (rank_again) in a thread: a long list takes seconds, and the page and the
+        jobs being filled go on meanwhile. Whether it was kept: not where a search began or the openings were cleared
+        meanwhile (what they list is newer), and ranked once more where the list or the profile changed otherwise."""
+        searches, task = self._searches, self._search_task
+        for _ in range(3):
+            before = self.listings
+            ranked = await asyncio.to_thread(rank_again, prof, before, location)
+            if searches != self._searches or self._search_task is not task:
+                return False
+            if self.listings is not before:
+                continue
+            self.listings = ranked
+            now = config.Profile.load()
+            if now.made_from == prof.made_from:
+                return True
+            prof = now
+        return True
+
     async def search_stop_view(self, request: Request) -> Response:
         """Stop search: the search under way ends, and the openings found before it stay."""
         if not self._allowed(request, api=True):
@@ -1272,6 +1370,9 @@ class Desk:
                 raise ValueError("job_ids should be a list of job numbers")
         except ValueError as e:
             return self._bad(e)
+        self.refresh_settings()  # (setup finished on another open desk)
+        if self.setup_due():
+            return JSONResponse({"error": SETUP_FIRST, "setup": True}, status_code=409)
         # (never Submit for me while troubleshooting: a job queued now could go once it's off)
         notes: dict[str, Any] = {}
         queued, refused = self.apply(urls=urls, job_ids=job_ids,
@@ -1885,19 +1986,27 @@ class Desk:
 
     async def profile_resume_view(self, request: Request) -> Response:
         """The resume picked in the window ({name, data: its bytes in base64}), saved as ~/.job-apply/resume.pdf (or
-        .docx), documents.resume set to it."""
+        .docx), documents.resume set to it, and read on this computer into the form's empty boxes ({form}, as the page
+        has it): "read" as profile_read_view answers, or "read_problem" where it can't be read (the file is still
+        saved)."""
         if not self._allowed(request, api=True):
             return self._forbidden()
         try:
             body = await self._body(request)
-            saved = await asyncio.to_thread(profile_setup.save_resume, body.get("name"), body.get("data"))
+            saved, version = await asyncio.to_thread(profile_setup.save_resume_for, body.get("form"),
+                                                     body.get("name"), body.get("data"))
         except (ValueError, OSError) as e:
             return self._bad(e)
         self.resume_given = True
         self._save_settings_quietly()
-        # (and the profile's new version: the window's form goes on from it)
-        return JSONResponse({"resume": {"path": str(saved), "found": True},
-                             "version": profile_setup.profile_version()})
+        # (and the profile's version, for the window's form to go on from: the one it had where the profile was
+        # changed since it was made, so that its next save is refused as any stale one is)
+        out: dict[str, Any] = {"resume": {"path": str(saved), "found": True}, "version": version}
+        try:
+            out["read"] = await asyncio.to_thread(profile_setup.read_here, saved, body.get("form"))
+        except (ValueError, OSError) as e:  # (resume_local's own words; an OSError's would name the file alone)
+            out["read_problem"] = str(e) if isinstance(e, ValueError) else resume_local.UNREADABLE
+        return JSONResponse(out, headers={"Cache-Control": "no-store"})
 
     async def profile_read_view(self, request: Request) -> Response:
         """Read my resume: Claude's reading of it (with the saved API key) put into the form's empty boxes ({form}, as
@@ -1938,7 +2047,7 @@ class Desk:
                 self.setup_path = body["path"]
                 self._save_settings_quietly()
         except profile_setup.FormError as e:  # (with the window's step it's on, for the page to go back to)
-            return JSONResponse({"error": str(e), "step": e.step}, status_code=400)
+            return JSONResponse({"error": str(e), "step": e.step, "box": e.box}, status_code=400)
         except (ValueError, OSError) as e:
             return self._bad(e)
         return JSONResponse(out)
@@ -2470,6 +2579,7 @@ class Desk:
         searching = self._searches  # (a search started before the openings were cleared keeps none it finds)
         self.search.update(looked=0, of=0)
         come = _AsTheyCome(self, searching, self.listings)
+        listed = False  # (the whole of what was found is in the list)
         self.gone.clear()
         try:
             every = self.troubleshoot  # (as it was when Find jobs was pressed)
@@ -2492,6 +2602,12 @@ class Desk:
                 return
             rows = come.seen(out["results"], out["query"], out["location"], {})
             self.listings = come.with_kept(rows, out.get("failed", out["errors"]), out["query"], out["location"])
+            with contextlib.suppress(OSError, ValueError):  # (the profile finished while the search ran)
+                if (now := config.Profile.load()).made_from != come.prof.made_from:
+                    listed = True
+                    await self._rank_listings_again(now, out["location"])
+                    if searching != self._searches:
+                        return
             if out.get("none_answered"):  # (no network, or every site down: no newer than the search before it)
                 self.search.update(status="failed", unreachable=True, errors=out["errors"],
                                    error="No employer's site answered. Is this computer online?")
@@ -2509,7 +2625,11 @@ class Desk:
                                                             "miles": self.search.get("miles")}, default=str),
                                                encoding="utf-8")
         except asyncio.CancelledError:
-            come.keep()  # (Stop search: what was found stays, those not yet read held)
+            if listed and searching == self._searches:  # (stopped as it was only ranked again: all of it was found)
+                with contextlib.suppress(OSError):
+                    self._save_listings()
+            else:
+                come.keep()  # (Stop search: what was found stays, those not yet read held)
             if searching == self._searches:
                 self.search.update(status="done" if self.listings or self.search.get("at") else "idle",
                                    stopped=time.time())
@@ -2836,7 +2956,10 @@ class Desk:
         Undo): their titles go in `notes["not_interested"]`. Two or more queued together go the likeliest to go all the
         way first (likely_order; `notes["ordered"]` when that changed their order); one alone keeps its place, after
         those queued before it. `by` is who queues them: "person" (their Apply), or "autopilot", which leaves
-        out a job the desk has or took before."""
+        out a job the desk has or took before. A ValueError, with nothing queued, while a first setup's consents
+        haven't been passed (setup_due), whoever asks."""
+        if self.setup_due():
+            raise ValueError(SETUP_FIRST)
         t = self.srv.tracker()
         left_out: list[str] = []
         ids = [int(j) for j in job_ids]
@@ -3590,6 +3713,8 @@ class Desk:
                         # the first run: nothing of the person's own in the profile yet, and no setup done (the page
                         # then shows its welcome, with no notice about what's missing); setup_path: what it was for
                         "first_run": self._first_run(prof, profile_problem), "setup_path": self.setup_path,
+                        # the screens left of a first setup begun and not finished: Home's Next line goes on from there
+                        "setup_left": self.setup_left,
                         "titles": prof.get("preferences.titles") or [], "path": str(config.profile_path()),
                         # the highest degree it says the person has (for the filter row's "My degree is enough")
                         "degree": applicant_degree(prof),

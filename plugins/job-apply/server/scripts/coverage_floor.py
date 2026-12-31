@@ -57,6 +57,7 @@ FLOORS: dict[str, float] = {
     "job_apply.postings": 95.5,
     "job_apply.recommend": 94.5,
     "job_apply.render": 92.2,
+    "job_apply.resume_local": 91.0,
     "job_apply.report": 94.8,
     "job_apply.search": 94.5,
     "job_apply.server": 88.7,

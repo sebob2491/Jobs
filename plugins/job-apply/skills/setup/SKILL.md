@@ -55,8 +55,8 @@ soon, with the least answered that it needs:
 ### The Job Desk's own setup page
 
 The desk's page has its own first-run setup (a welcome, the kind of work, where, about you). Someone who chose
-**hourly work** there was not asked about visa sponsorship or export control, and their resume was optional: those are
-asked when a form needs them. When `setup_status` says `not_asked_for_hourly_work`, leave those fields alone in chat
+**hourly work** there may not have been asked about visa sponsorship or export control (a profile set up before), and
+their resume was optional: those are asked when a form needs them. When `setup_status` says `not_asked_for_hourly_work`, leave those fields alone in chat
 (and when the doctor says "Not asked for hourly work", it means the same) unless the person wants to answer them now.
 Never fill an age or a work-authorization answer the person didn't give.
 The page's setup does not make or ask for site passwords (at Apply the desk says which job system has none saved, and **Make my passwords** under **Settings, Accounts and passwords** makes them at one press, on the desk's page); never ask for one in chat.
@@ -110,11 +110,25 @@ The page's setup does not make or ask for site passwords (at Apply the desk says
    one costs more than a missing one. If the source resume lists it wrongly, tell
    the user where to fix it (for Indeed, profile.indeed.com).
 
-3. **Contact details and work authorization.** Take the name, email, phone and address
-   (city, state, country) from the resume, and ask for any `setup_status` still lists as
-   missing. Then ask, with AskUserQuestion: authorized to work in the US, sponsorship needed
-   now or later, US citizen, US person for export control (ITAR/EAR, common for
-   semiconductor equipment jobs), security clearance.
+3. **Contact details, right to work, and the other boxes.** Take the name, email, phone and address
+   (street as `personal.address.line1`, city, state, ZIP, country) from the resume, and ask for any
+   `setup_status` still lists as missing, and for the street if the resume doesn't state it.
+   Then ask, with AskUserQuestion, one question: "Which is true of you?" Write exactly this, and tell them
+   what it answers:
+   - US citizen: `authorized_to_work`, `us_citizen` and `us_person` true, `requires_sponsorship` false,
+     `citizenship: United States`.
+   - Green card holder, refugee or asylee: `authorized_to_work` and `us_person` true, `us_citizen` and
+     `requires_sponsorship` false.
+   - A work visa or permit: `authorized_to_work` true, `us_citizen` and `us_person` false; then ask whether
+     they will need visa sponsorship, now or later (`requires_sponsorship`).
+   - Not allowed to work in the US: `authorized_to_work` false, nothing else.
+   Then security clearance. Then say: "Applications may ask your gender, race, Hispanic or Latino, veteran,
+   disability and sexual orientation. Answering is optional." Offer "I'd rather not say, to all of them" (write "Decline to
+   self-identify" to each `eeo` key) or their own answers; write nothing they didn't choose.
+   Last, by the kind of work: for hourly work, a driver's license (`personal.drivers_license`), reliable
+   transportation to and from work (`preferences.transportation`) and, optionally, the lowest hourly pay
+   they would take (`preferences.desired_hourly`); for other work, optionally, their LinkedIn address
+   (`personal.linkedin_url`) and the lowest yearly pay they would take (`preferences.desired_salary`).
 
 4. **The three consents, in one AskUserQuestion.** First tell the user what each one means,
    then ask all three in a single AskUserQuestion (one question each, its default shown as
@@ -164,7 +178,9 @@ The page's setup does not make or ask for site passwords (at Apply the desk says
    until `profile_complete` is true. Then show the user a short summary of their answers to
    confirm.
 
-7. **Open the Job Desk** (`open_job_desk`) and tell the user, briefly:
+7. **Open the Job Desk** (`open_job_desk`) and tell the user, briefly (someone who began the page's own
+   setup and closed it sees "Finish setting up" on its Home: the desk applies to nothing until they've been
+   through its "What the desk may do for you" screen, which only they press):
    - It stops at each application's review page for their own Submit ("Submit for me" on
      the desk, in the apply bar or under Settings, Applying, changes that); LinkedIn and Indeed applications are always theirs to submit.
    - **Passwords (optional).** Company sites on Workday and SuccessFactors need an account
@@ -200,8 +216,8 @@ The page's setup does not make or ask for site passwords (at Apply the desk says
      confirm with the user what they finished there (`Some college (no degree)` for classes
      without one).
    - Voluntary self-identification (gender, Hispanic/Latino, race, veteran,
-     disability): explain that these are optional, and record their answer or a
-     decline option such as "Decline to self-identify". Don't push for an answer.
+     disability, sexual orientation), where step 3 wrote nothing: explain that these are optional, and
+     record their answer or a decline option such as "Decline to self-identify". Don't push for an answer.
    - Background (`background:`), the yes/no questions many employers ask: a relative or
      close friend working at the company applied to, a government employee (federal, state
      or local) now or in the last 5 years, military service, the US Department of Defense, a

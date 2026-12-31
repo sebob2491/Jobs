@@ -1580,6 +1580,16 @@ def with_last_posting(prof: Profile, row: dict[str, Any], last: dict[str, Any],
     return _listed([item], location)[0]
 
 
+def rank_again(prof: Profile, listings: list[dict[str, Any]], location: str | None,
+               today: date | None = None) -> list[dict[str, Any]]:
+    """Openings already listed, scored, held and ordered again against the profile as it is now (a setup finished
+    after they were found), from what was read of each: no request. `listings` stays as it was (the desk runs this in a
+    thread: some 4 seconds for 500 openings read)."""
+    items = [{**r, "fit": score_listing(r, prof, str((r.get("posting") or {}).get("description") or ""), today)}
+             for r in listings]
+    return _listed(items, location)
+
+
 def _listed(items: list[dict[str, Any]], location: str | None) -> list[dict[str, Any]]:
     """The openings as listed: one whose posting wasn't read, or says it's elsewhere, held; best first; each fit a
     dict. Changes them."""
