@@ -420,6 +420,43 @@ def test_the_window_saves_again_after_the_name_changed(srv, none_given, monkeypa
     assert second.status_code == 200, second.text
 
 
+def test_a_change_made_elsewhere_while_it_is_made_again_is_never_saved_over(srv, none_given, monkeypatch):
+    """Another desk changes a job's title while the save's resume prints: the window's next save is refused."""
+    _printed(monkeypatch)
+    _make(None)
+    desk, print_pdf = Desk(srv), render.print_pdf
+
+    async def printed(page):
+        _rewrite(work_history=[{**JOB, "title": "Changed elsewhere"}])
+        return await print_pdf(page)
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with httpx.AsyncClient(headers={"X-Desk-Token": desk.token}) as client:
+                url = desk.url.split("#")[0].split("?")[0].rstrip("/") + "/api/profile"
+                form = (await client.get(f"{url}/form")).json()["form"]
+                monkeypatch.setattr(render, "print_pdf", printed)
+                sent = {"personal": {**form["personal"], "phone": "480-555-0111"}, "jobs": form["jobs"]}
+                first = await client.post(f"{url}/save", json={"form": {**sent, "version": form["version"]}})
+                return first, await client.post(f"{url}/save", json={"form": {**sent,
+                                                                             "version": first.json()["version"]}})
+        finally:
+            await desk.stop()
+
+    first, second = run(go())
+    assert first.status_code == 200 and second.status_code == 400, (first.text, second.text)
+    assert _data()["work_history"][0]["title"] == "Changed elsewhere"
+
+
+@pytest.mark.parametrize("degree", ["B.Sc.", "B.Tech", "LLB", "Currently studying welding",
+                                    "HVAC certificate, ongoing", "Certificate not earned"])
+def test_a_school_written_by_hand_that_never_says_it_was_finished_still_isnt(none_given, degree):
+    _rewrite(work_history=[], education={"degrees_earned": []},
+             education_history=[{"school": "Example State", "degree": degree, "end": YEAR}])
+    assert f"In progress, expected {YEAR}" in _words(_page()), _words(_page())
+
+
 def test_none_is_made_with_no_name_to_head_it(srv, none_given, monkeypatch):
     _printed(monkeypatch)
     _rewrite(personal={**_data()["personal"], "first_name": None, "last_name": None})
@@ -561,6 +598,7 @@ def _none_left(data) -> None:
 @pytest.mark.parametrize("rows, was, now", [
     ([{"from": "documents.resume", "uploaded": True}], "old", "new"),
     ([{"from": "documents.resume"}], "old", "old"),  # (on the page already)
+    ([{"from": "documents.resume"}], "", "kept"),  # (there before the desk came: from no one knows when)
     ([], "", "new"), (None, "", "new"), (None, "old", "old")])  # (it may have gone in as the fill failed)
 def test_what_went_in_was_made_of_is_kept(srv, monkeypatch, rows, was, now):
     applier, r = Applier(srv), Run(job_id=srv.add_job(url="https://example.com/1", title="Clerk",

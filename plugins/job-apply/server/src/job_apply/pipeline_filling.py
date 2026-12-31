@@ -335,10 +335,12 @@ class FillingMixin:
         finally:
             # (one the page held already goes by what it was made of when it went in; so does one that may have gone in
             # as the fill failed)
-            if any(f.get("uploaded") and f.get("from") == "documents.resume" for f in result.get("filled") or []):
+            rows = [f for f in result.get("filled") or [] if f.get("from") == "documents.resume"]
+            if any(f.get("uploaded") for f in rows):
                 over.made_of = made.get(run.page, "")
-            else:
-                over.made_of = over.made_of or made.get(run.page, "")
+            elif made.get(run.page):
+                # (one there before the desk came, under the made one's name: kept by the site, from no one knows when)
+                over.made_of = over.made_of or ("kept" if rows else made[run.page])
         pipeline._note_left_wrong(run, result.get("failed") or [], result.get("failed") or [])
         self._said_uploads(run, result)
         self._said_declined(run, result)

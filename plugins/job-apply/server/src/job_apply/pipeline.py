@@ -5877,7 +5877,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             held = ("this application is filled again, so what may send it is yours to press", "") if run.filled_again \
                 else ("", "")
         if not held[0] and self._made_before(run):
-            since = "as its resume is from before you changed what it is made of"
+            since = "as its resume may be from before you changed what it is made of"
             return (f"leaves what may send this one to you, {since}" if run.by == "autopilot"
                     else f"what may send this application is yours to press, {since}"), ""
         return held
@@ -7503,7 +7503,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if "StaleResume" in unsent:  # (the resume the desk made is old and couldn't be made again)
             await self._look_over(run, _rowed(await self.srv.browser.read_again()))
             self._pause(run, "stuck", "The desk couldn't make your resume again with what you have entered now, so it "
-                        "didn't upload the old one. If the file is open, close it, then press Carry on.",
+                        "didn't upload the old one. If the file is open, close it, and see that your name is "
+                        "in your details. Then press Carry on.",
                         code="resume_not_remade")
             return _Then.STOP
         if "NoResume" in unsent:  # (no longer named: looked at again, for their own by now, or none)

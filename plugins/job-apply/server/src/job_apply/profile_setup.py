@@ -183,6 +183,23 @@ def profile_version() -> str:
         return ""
 
 
+def but_resume(version: str | None) -> str | None:
+    """What profile.yaml holds besides the resume it names, where it's still at `version`; else None."""
+    try:
+        read = config.profile_path().read_bytes()
+    except OSError:
+        return None
+    if hashlib.sha256(read).hexdigest()[:16] != version:
+        return None
+    try:
+        data = yaml.safe_load(read)
+    except yaml.YAMLError:
+        return None
+    if isinstance(data, dict) and isinstance(data.get("documents"), dict):
+        data["documents"].pop("resume", None)
+    return repr(data)
+
+
 def _raw(prof: config.Profile, keys: tuple[str, ...]) -> Any:
     cur: Any = prof.data
     for key in keys:
@@ -272,6 +289,13 @@ def _school_rows(prof: config.Profile) -> list[tuple[dict[str, Any], dict[str, A
             if isinstance(e, dict)]
 
 
+# A school written by hand that says it's still going, or a degree by its letters alone, whose level isn't read: neither
+# says that it was finished
+_STILL_GOING = re.compile(r"\b(current(ly)?|ongoing|on going|studying|student|working on|in class|not|will|dropped|"
+                          r"left|withdrew|withdrawn|[bm] ?(sc|tech|eng|com|ed|arch|pharm)|ll ?[bm]|[jm] ?d|ph ?d|"
+                          r"pharm ?d)\b")
+
+
 def finished_schools(prof: config.Profile) -> list[dict[str, Any]]:
     """The entries of the schools the person said they finished: each with a degree of its own in degrees_earned, and a
     certificate or another program not written as unfinished (as this window writes one they didn't finish). A degree
@@ -279,7 +303,7 @@ def finished_schools(prof: config.Profile) -> list[dict[str, Any]]:
     def program(row: dict[str, Any]) -> bool:
         n = norm(row["degree"])
         return bool(n) and row["finished"] is None and row["level"] not in LEVELS \
-            and not _PARTIAL_STUDY.search(n) and not _NOT_FINISHED.search(n)
+            and not _PARTIAL_STUDY.search(n) and not _NOT_FINISHED.search(n) and not _STILL_GOING.search(n)
 
     return [e for e, row in _school_rows(prof) if row["finished"] or program(row)]
 

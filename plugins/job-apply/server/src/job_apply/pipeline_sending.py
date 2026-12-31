@@ -686,8 +686,8 @@ class SendingMixin:
                 looks.append(Look("no_resume"))
             if self._made_before(run) and not any(look.code == "old_file" and "letter" not in look.label.lower()
                                                   for look in boxes_looks):
-                looks.append(Look("old_file", "Resume", why="the resume the desk made for you, from before you changed "
-                                                            "what it is made of"))
+                looks.append(Look("old_file", "Resume", why="the resume the desk made for you, which may be from "
+                                                            "before you changed what it is made of"))
         except Exception:
             logging.getLogger(__name__).warning("job %s: its review page wasn't looked over", run.job_id, exc_info=True)
             looks.append(Look("unread", page=pipeline._page_name(data)))

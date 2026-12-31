@@ -2137,10 +2137,13 @@ class Desk:
             return JSONResponse({"error": str(e), "step": e.step, "box": e.box}, status_code=400)
         except (ValueError, OSError) as e:
             return self._bad(e)
-        ours = profile_setup.profile_version() == out.get("version")
+        saved = profile_setup.but_resume(out.get("version"))
         await self.refresh_made_resume()  # (made from the jobs, schools and contact details just changed)
-        if ours:  # (its new name in the profile, after the person's changed, is no change of anyone else's)
-            out["version"] = profile_setup.profile_version()
+        # (its new name in the profile, after the person's changed, is no change of anyone else's; anything else that
+        # changed while it was made is, and the window's next save is refused for it as ever)
+        version = profile_setup.profile_version()
+        if saved is not None and profile_setup.but_resume(version) == saved:
+            out["version"] = version
         return JSONResponse(out)
 
     # ------------------------------------------------------------- Settings (Version D)
