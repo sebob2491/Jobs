@@ -332,8 +332,9 @@ this file says otherwise, it wins.
    existing employer or town, and every change to the common questions (`data/question_bank.yaml`), needs one.
 3. Open a PR to `main` and fix what a review finds: a read-only review (an agent told not to edit) for a
    change to how the desk fills, clicks or decides; none for tests, docs or the live check's scripts.
-   Two or three related fixes go in one version and one PR.
-4. Turn on auto-merge (squash).
+   Two or three related fixes go in one version and one PR. Open it as soon as the change is built, so GitHub's
+   checks and the review go on at the same time, and what both find is fixed in one push.
+4. Turn on auto-merge (squash), but never before a review the change needs has said READY.
 5. `main` has a ruleset requiring the `server (Python 3.10)`, `server (Python 3.13)` and
    `plugin manifests` checks, so the PR merges itself when they pass. There's no need to
    watch it.
@@ -341,6 +342,22 @@ this file says otherwise, it wins.
 7. Tell the owner the version and how to update:
    `claude plugin marketplace update sebob-jobs`, then
    `claude plugin update job-apply@sebob-jobs`, then restart the app.
+
+### Shipping it for fewer tokens (the owner's ask, Dec 31)
+
+Measured over Dec 30 and 31: agents were three quarters of the use, and three quarters of what they stored was the same
+words stored again after a wait of more than 5 minutes. No test, check or review is left out for any of this.
+
+- Build with the `desk-builder` agent and review with `desk-reviewer` (`.claude/agents`): they start with only the tools
+  they need. An agent never lets one command run past 4 minutes (longer ones go in the background, looked at every 4
+  minutes or less), prints little, and gets one part of the work. A new part goes to a new agent, with the report of the
+  last one, not to one that has read 150,000 tokens.
+- One review of the whole change, then one look at the fixes. A small fix that a test proves needs no third.
+- `python3 plugins/job-apply/server/scripts/ship.py wait <PR>`, in the background, says once how GitHub's checks ended
+  and which tests failed. With it running, don't subscribe to the PR's events: each one costs the whole conversation.
+- `ship.py release <PR> --reviewed --message <file>` merges the commit looked at with every check passed (the Windows
+  ones too), restarts the branch and waits for the Release. It refuses otherwise, and says why.
+- After a release, start the next piece in a new session or after `/compact`, from the brief and the report.
 
 ## Rules the product keeps (don't weaken them)
 
