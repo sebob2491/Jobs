@@ -63,6 +63,20 @@ def _saved_right():
     return {k: had[k] for k in (*NOBODY, "citizenship") if had.get(k) not in (None, "")}
 
 
+async def _fill_until_done(page):
+    """About you filled in, and Next pressed until the last screen shows."""
+    for key, value in (("first_name", "Sam"), ("last_name", "Rivera"), ("email", "sam@example.com"),
+                       ("phone", "480-555-0123")):
+        await page.fill(f"[data-sf={key}]", value)
+    await page.check("[data-sf-age][value='16-17']")
+    await page.check("[data-sf-right][value=citizen]")
+    for _ in range(9):
+        if await page.is_visible("#setup-save"):
+            return
+        await page.click("#setup-next")
+        await page.wait_for_function("!setupBusy")
+
+
 # ------------------------------------------------------------------ 1: the answers that go as one
 @needs_browser
 @pytest.mark.parametrize("theirs", [True, False])
@@ -366,6 +380,39 @@ def test_the_window_opened_again_right_after_done_goes_by_the_finished_setup(srv
         await _to_about(page, "hourly")
         await page.route("**/api/setup/left", slow)
         await _fill_and_save(page, "16-17")
+        await page.click("button.me")
+        await page.wait_for_selector("#setup[open]")
+        return await page.evaluate("[setupStep, setupWork.first, setupWork.left]")
+
+    assert _on_page(srv, body) == [2, False, []]
+
+
+@needs_browser
+def test_a_state_asked_before_done_is_never_the_one_the_window_opens_by(srv, fresh):
+    """CI, Dec 31: the page's look asked while the last screens showed answered after Done, and was taken for the look
+    after it: the finished setup came up again, on its last screen."""
+    async def body(page, desk):
+        held, let_go = asyncio.Event(), asyncio.Event()
+
+        async def late(route):
+            if held.is_set():
+                await route.continue_()
+                return
+            answer = await route.fetch()  # (as the desk has it before Done)
+            held.set()
+            await let_go.wait()
+            await route.fulfill(response=answer)
+
+        await _to_about(page, "hourly")
+        await _fill_until_done(page)
+        await page.wait_for_function("!loading")
+        await page.route("**/api/state?*", late)
+        await page.evaluate("void refresh()")
+        await held.wait()
+        await page.click("#setup-save")
+        await page.wait_for_function("!document.querySelector('#setup').open")
+        await page.wait_for_timeout(500)  # (Done's own save, answered)
+        let_go.set()
         await page.click("button.me")
         await page.wait_for_selector("#setup[open]")
         return await page.evaluate("[setupStep, setupWork.first, setupWork.left]")

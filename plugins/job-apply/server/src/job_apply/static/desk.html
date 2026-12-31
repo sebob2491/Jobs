@@ -6274,6 +6274,8 @@ async function openSetup(byItself = false, how = "walk", kept = false) {
   // (a window closed by a second Escape while it saved; or closed just now, its end not saved and read back yet: opened
   // then, it went by a setup that was finished)
   while (setupBusy || setupEnding) await setupPause(50);
+  // (the press that opens it puts any state asked before it out of date, the one asked after Done too: asked again)
+  if (!byItself) await refresh();
   const out = await api("/api/profile/form");
   if (byItself && document.querySelector("dialog[open]")) return;
   setupForm = out.form;
@@ -7430,6 +7432,7 @@ async function setupNextPressed() {
   setupTownMoved();
   setupSay("");
   const refused = await setupSaveScreen(step);
+  changes += 1;  // (a state asked before this save is out of date when it comes: load)
   if (refused || !setupForm || setupWork !== w) return refused;
   w.typed.delete(step);
   // (a first run: looking starts as Where is passed, and again if what or where changes after)
@@ -7471,6 +7474,7 @@ async function setupEnd(finished, lost = "") {
     if (walked) toast(w.why ? "Saved. Press Apply again to go on." : looking ? "Saved. The desk is looking for jobs for you." : "Saved.");
     else if (lost || w.saved) toast([lost, finished ? "Saved." : w.saved ? "What you saved is kept." : ""].filter(Boolean).join(" "));
   } catch (err) { toast(err.message); }
+  changes += 1;  // (as above: one asked before Done would bring the finished setup back)
   try { await refresh(); } finally { setupEnding = false; }
 }
 // Escape or Close: asked about only where something isn't saved. `back`: the short list's Back, asked the same
