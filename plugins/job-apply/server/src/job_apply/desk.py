@@ -1394,7 +1394,7 @@ class Desk:
         only when the history file has changed."""
         size = history.size()
         if self._attention is None or self._attention[0] != size:
-            self._attention = (size, history.attention(history.read(), time.time()))
+            self._attention = (size, history.attention(history.read(), time.time()) if any(size) else {})
         return self._attention[1]
 
     def never_reached(self, t: Any) -> list[dict[str, Any]]:
