@@ -6047,7 +6047,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if not run.thanked:
             run.thanked, run.pressed_before = (run.maybe_from, "", self._submit_pressed(run)), True
         said = f" The page says: {' '.join(wrong[0].split())[:160].rstrip(' .')}." if wrong else ""
-        fix = "fix that in the browser window, then press Carry on" if wrong else "press Carry on"
+        fix = "fix that in the desk's browser window, then press Carry on" if wrong else "press Carry on"
         self._pause(run, "check_submit", f"{self._who_pressed(run)}, and then I saw no further step "
                     f"of this application, so it may have gone in.{said} Check your email or the site: if it did, "
                     f"press \u201cI submitted it myself\u201d; if it didn't, {fix}.", code="check_submit")
