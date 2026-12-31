@@ -5674,6 +5674,33 @@ def test_a_tax_credit_assessment_is_the_persons_never_the_desks_not_even_the_tes
     assert pipeline._assessment_button(plain) == "Take Assessment" and pipeline._screening_button(plain) == ""
 
 
+def test_a_job_at_its_review_page_has_that_pages_address(srv, monkeypatch):
+    """CI, Dec 31: the page went on to its review while the desk was looking at the step before, and the job kept the
+    step's address: what the desk tells a page after Submit by."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    step = fixture_url("site/ukg-prefill.html") + "?slow"
+    job = srv.add_job(url=step, title="Field Service Engineer", company="Example Fab")["job"]
+    applier, finish = Applier(srv), Applier._finish
+
+    async def gone_on(self, run, data, text):
+        run.url = step  # (as the pass read it, a moment before)
+        await finish(self, run, data, text)
+
+    monkeypatch.setattr(Applier, "_finish", gone_on)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r
+        finally:
+            await applier.stop()
+
+    r = run(go())
+    assert r.status == "ready" and r.url.endswith("review.html"), (r.url, r.reason, r.log)
+
+
 def test_a_resume_parse_notice_is_not_an_error(srv, monkeypatch):
     """Nikon's UKG Pro (live run 16, Oct 11): its Skills step took a moment to save, with the resume parse's
     notice ("... has been used to pre-fill part of your application. Please verify that all of your information

@@ -8125,6 +8125,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 await _load_again(run.page)
                 return _Then.AGAIN
             await self._bring_forward(run)
+            if run.maybe_in:  # (after a press that may have sent it: whether it went in comes first)
+                self._said_maybe_sent(run)
+                return _Then.STOP
             times = ps.blank_loads.get(where, 0)
             again = f", even after I loaded it again{' twice' if times == 2 else ''}" if times else ""
             self._pause(run, "stuck", f"{_cap(whose)} page loaded blank{after}: nothing on it (no headings, boxes or "
@@ -9554,6 +9557,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """The rest of _finish: the page as the desk leaves it checked, and called ready, sent, or left to the
         person."""
         srv = self.srv
+        run.url = data.get("url") or run.url  # (where that page is: read again since the pass last took its address)
         if self._unready(run, data, changed):
             return
         # what on it the person should look at before it goes; with none, the desk may send it itself (Submit for me)

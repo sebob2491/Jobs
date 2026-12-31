@@ -3078,6 +3078,23 @@ def test_a_browser_closed_after_a_continue_that_sends_gets_no_second_try(srv, jo
 
 
 @needs_browser
+@pytest.mark.parametrize("by", ["autopilot", ""])
+def test_a_blank_page_after_a_continue_that_may_send_asks_whether_it_went_in(srv, job_apply_home, monkeypatch, by):
+    """CI, Dec 31: the page after such a press read as blank said only that the site may be slow ("reload the page")."""
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    monkeypatch.setattr(pipeline, "BLANK_PAGE_WAIT", 1.0)
+    one = srv.add_job(url=f"{STEP}/apply/1", title="Field Service Engineer", company="Acme Fab")["job"]["id"]
+    a = sending(srv, job_apply_home).applier
+    empty, posts = "<!doctype html><html><head></head><body></body></html>", []
+    r = one_pass(srv, a, {f"{STEP}/apply/1": _form("Acme Fab", button="Continue"), ("POST", f"{STEP}/posted"): empty,
+                          f"{STEP}/posted": empty}, posts,
+                 lambda: a.enqueue(one, submit=True, **({"by": by} if by else {})))
+    assert posts == [f"{STEP}/posted"] and not r.again_at
+    assert (r.status, r.need, r.code) == ("needs_you", "check_submit", "check_submit"), r.reason
+    assert "I submitted it myself" in r.reason and "reload the page" not in r.reason
+
+
+@needs_browser
 @pytest.mark.parametrize("error", ["closed", "timeout"])
 def test_the_one_more_try_never_sends_a_second_time(srv, job_apply_home, monkeypatch, error):
     """The browser lost, or the site not answering, right after the press that sent it: the try once more would fill it
