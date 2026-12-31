@@ -64,9 +64,10 @@ def test_a_bad_ask_picks_nothing(srv, job_apply_home, body, key, status):
 
 
 def test_the_minutes_of_a_pass_need_five_to_go_by():
-    lines = [{"job_id": n, "ended": history.stamp(1000 + n), "minutes": m} for n, m in enumerate([1, 9, 2, 3])]
-    assert history.pass_minutes(lines, 2000) is None
-    assert history.pass_minutes([*lines, {"job_id": 9, "ended": history.stamp(1500), "minutes": 4}], 2000) == 3
+    at = 1_790_000_000  # (a day of 2026: Windows can't make a local time of one in 1970)
+    lines = [{"job_id": n, "ended": history.stamp(at + n), "minutes": m} for n, m in enumerate([1, 9, 2, 3])]
+    assert history.pass_minutes(lines, at + 1000) is None
+    assert history.pass_minutes([*lines, {"job_id": 9, "ended": history.stamp(at + 500), "minutes": 4}], at + 1000) == 3
 
 
 @pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
