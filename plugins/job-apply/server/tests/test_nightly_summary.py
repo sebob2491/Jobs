@@ -138,6 +138,17 @@ def test_sends_counts_what_submit_for_me_would_send_and_says_what_the_rest_wait_
     assert "no application" in ns.sends(tmp_path)
 
 
+def test_sends_lists_the_holds_of_a_reopened_draft_apart(tmp_path):
+    def at(company, **more):
+        return {"company": company, "rounds": [{"status": "ready", "look_at": ["a box"]}], **more}
+
+    (tmp_path / "pipeline.json").write_text(json.dumps(
+        [at("Example Fab"), at("Example Foods", reopened_draft=True)]), encoding="utf-8")
+    assert ns.sends(tmp_path).splitlines() == [
+        "0 of 2 at the review page would be sent by Submit for me", "  Example Fab: a box",
+        "Held on a draft an earlier run left (1):", "  Example Foods: a box"]
+
+
 def test_artifacts_print_a_pay_on_a_console_that_cant_show_its_signs(tmp_path):
     """The review of pay-listing: Windows' console is cp1252, which has no "≈": --artifacts printing an employer's pay
     ("$26–$28/hr (≈$54k–$58k/yr)") stopped with a UnicodeEncodeError. What it can't show is replaced."""

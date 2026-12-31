@@ -12,10 +12,10 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from . import config
-from .autofill import (SIGN_UP_DECLINED, asked_with, classes_only, clean_label, degree_kinds_listed,
-                       degree_not_listed, entry_named, entry_of, held_job_of, held_jobs_end, is_empty_value,
-                       month_missing, no_choice_for_no_degree, norm, parse_month_year, past_places, profile_entries,
-                       site_default, typed_id, unset_choice)
+from .autofill import (SIGN_UP_DECLINED, asked_with, classes_only, clean_label, degree_kinds_listed, degree_not_listed,
+                       entry_named, entry_of, held_job_of, held_jobs_end, is_empty_value, month_missing,
+                       no_choice_for_no_degree, norm, parse_month_year, past_places, profile_entries,
+                       school_not_listed, site_default, typed_id, unset_choice)
 from .browser import final_text
 from .browser_blocks import card_dates, shows_end
 
@@ -29,7 +29,7 @@ _PRESET_FOR_ANYONE = re.compile(r"\b(?:country|countries|phone|dial\w*|calling c
                                 r"locale|prefix|suffix)\b")
 
 # what the card is told of a box whose answer didn't go in: what it needs to ask it, and its place (placed_key)
-_ASKED_AGAIN = ("id", "kind", "label", "section", "required", "options")
+_ASKED_AGAIN = ("id", "kind", "label", "section", "sublabel", "required", "options", "twin", "row_text")
 
 
 def _all_shown(entries: list[dict[str, Any]], words: str) -> bool:
@@ -65,6 +65,7 @@ class FillingMixin:
     if TYPE_CHECKING:  # (the applier's own)
         srv: Any
         standalone: bool
+        _hears: dict[int, Any]
 
         def _log(self, run: Run, text: str) -> None: ...
 
@@ -188,23 +189,49 @@ class FillingMixin:
         ends -= run.ends_looked  # (never taken out a second time: the person's, or the site's own again)
         run.ends_looked |= ends
         page = pipeline._answers_page(data)
-        if (not run.kept_looked and not run.draft and not run.draft_off
-                and pipeline.detect_ats(str(data.get("url") or "")) == "oracle_hcm"
-                and any(isinstance(f, dict) and f.get("kind") in _KEPT_KINDS for f in data.get("fields") or [])):
+        ats = pipeline.detect_ats(str(data.get("url") or ""))
+        # (a Workday job's or school's block that already holds answers: its dates are no list or choice)
+        blocks = [f for f in data.get("fields") or [] if isinstance(f, dict) and ats == "workday"
+                  and re.search(r"^(?:work experience|education) \d+$", norm(f.get("section")))]
+        jobs_page = ats == "workday" and bool(blocks or pipeline._EXPERIENCE_PAGE.search(
+            " ".join(data.get("headings") or [])))
+        # (what the person typed there, where the desk hears them: theirs, whatever the profile says)
+        places = pipeline._places_of(run, data)
+        hands = self._hears.get(run.job_id)
+        typed = {fid for fid in (hands.wrote if hands is not None else ()) if places.get(fid) not in run.went_in.put_in}
+        begun = ats == "workday" and page in run.kept_pages  # (looked at before: a pick since may be the person's)
+        if ats == "workday":
+            run.kept_pages.add(page)
+        if (not run.kept_looked and not run.draft and not run.draft_off and not begun
+                and ats in ("oracle_hcm", "workday")
+                and (jobs_page or any(isinstance(f, dict) and f.get("kind") in _KEPT_KINDS
+                                      for f in data.get("fields") or []))):
             # an Oracle application, on the first of its pages with a list or choices: one that shows answers there
             # the desk didn't give (the site's, kept from the person's earlier applications once its emailed code
             # signed them in: NV Energy's, the accounts check's runs 176 and 177, "No" to being over 18 among them, and
             # the page taken as ready) has them checked against the profile as a saved draft's are. Where the person
             # had worked in its tab before (a Resume, a tab the queue went on with), they may be theirs: left as they
             # are, and never sent by Submit for me (the review of 0.3.244)
-            run.kept_looked = True
+            # (Workday reopens a draft it kept with no "Continue Application" button: looked for on each page until
+            # one with the person's jobs or schools has been, as it shows its own lists empty before them)
+            run.kept_looked = ats == "oracle_hcm" or jobs_page
             shown = [f for f in data.get("fields") or [] if isinstance(f, dict) and f.get("kind") in _KEPT_KINDS
                      and str(f.get("id")) not in (own or set()) and not is_empty_value(f.get("value"))
                      and not unset_choice(f) and not site_default(f)
                      and not _PRESET_FOR_ANYONE.search(norm(clean_label(f.get("label") or "")))]
+            shown += [f for f in blocks if f.get("kind") not in ("checkbox", "file")
+                      and str(f.get("id")) not in (own or set()) and not is_empty_value(f.get("value"))
+                      and not unset_choice(f)]
+            if ats == "workday":  # (never what the desk itself put in on an earlier look at this page)
+                shown = [f for f in shown if places.get(str(f.get("id"))) not in run.went_in.put_in]
+            shown = [f for f in shown if str(f.get("id")) not in typed]
             if shown and (run.hands_on or run.in_their_hands):
-                run.kept_unchecked = True
-                self._log(run, f"{pipeline._site(run, data)} shows answers on this application that may be ones it "
+                run.kept_looked = True
+                # (on Workday a Resume pressed for a bot check is no sign the person typed there: each box that isn't
+                # the profile's, or has no source, is held by the look over the page all the same)
+                run.kept_unchecked = ats == "oracle_hcm"
+                if run.kept_unchecked:
+                    self._log(run, f"{pipeline._site(run, data)} shows answers on this application that may be ones it "
                           "kept from an earlier application of yours; I didn't check them against your profile, as "
                           "you'd worked in its tab, so check them before you press Submit")
             elif shown:  # (said once the check finds one that isn't the profile's: never of a new applicant's)
@@ -234,7 +261,7 @@ class FillingMixin:
             return result
         run.draft_pages.add(page)
         keep = [str(f["id"]) for f in data.get("fields") or [] if f.get("id") is not None
-                and pipeline.once_key(run.once, f) in run.once]
+                and (pipeline.once_key(run.once, f) in run.once or str(f["id"]) in typed)]
         result = await self._profile_fill(run, ends, refresh=True, keep=keep)
         run.did("", result.get("filled"), data)
         changed = [f for f in result.get("filled") or [] if f.get("refreshed")]
@@ -270,6 +297,7 @@ class FillingMixin:
         # (an Oracle application's answers the site kept: said so where one wasn't the profile's, and nothing said where
         # they all were, which may be a new applicant's own or the desk's: Run.kept_answers)
         drafted = (f"checked the answers {pipeline._site(run, data)} kept from an earlier application of yours"
+                   + (", or read from your resume" if ats == "workday" else "")
                    if run.kept_answers else "re-checked the saved draft's answers")
         if changed:
             self._log(run, f"{drafted} on {where}: {len(changed)} field(s) showed another "
@@ -370,6 +398,71 @@ class FillingMixin:
                 self._log(run, "couldn't take the end date off a job you still hold, which the site had read from your "
                           "resume: check it before you press Submit")
             cards = await self.srv.browser.job_cards()
+
+    async def _end_open_jobs(self, run: Run, data: dict[str, Any]) -> bool:
+        """_end_held_jobs for a job that stands open in numbered boxes (UKG Pro's first step, before its cards are
+        saved): the same end date taken off, and the profile's title put in, under the same guards. The job is found by
+        its employer, its start, its title and its end, never by its place. Nor where the person may have typed in the
+        tab, or answered one of these boxes: what stays is held by the look over the page. True when a box was
+        changed."""
+        if (pipeline.detect_ats(str(data.get("url") or "")) != "ukg" or run.draft or run.hands_on
+                or run.in_their_hands or run.begun_before or run.cards_by_hand):
+            return False
+        prof = config.Profile.load()
+        read = {(f"{day.month:02d}", str(day.year)) for day in (date.today(), date.today() - timedelta(days=1))}
+        blocks: dict[str, list[dict[str, Any]]] = {}
+        for f in data.get("fields") or []:
+            if isinstance(f, dict) and re.search(r"\bwork experience \d+$", norm(f.get("section"))):
+                blocks.setdefault(norm(f.get("section")), []).append(f)
+        places, hands = pipeline._places_of(run, data), self._hears.get(run.job_id)
+        typed = {fid for fid in (hands.wrote if hands is not None else ()) if places.get(fid) not in run.went_in.put_in}
+        changed = False
+        for boxes in blocks.values():
+            if any(str(f.get("id")) in typed for f in boxes):  # (someone is at work in it: the look holds what stays)
+                continue
+            named = {norm(clean_label(f.get("label") or "")): f for f in boxes}
+            title, company = named.get("job title"), named.get("company organization") or named.get("company")
+            month, year = named.get("month"), named.get("year yyyy") or named.get("year")
+            to_month, to_year = named.get("to month"), named.get("to year")
+            if not (title and company and month and year and to_month and to_year) \
+                    or norm(year.get("sublabel")) != "from year":
+                continue
+            if any(pipeline.once_key(run.once, f) in run.once for f in (title, company, month, year, to_month,
+                                                                        to_year)):
+                continue
+            employer = str(company.get("value") or "")
+            start = f"{month.get('value') or ''} {year.get('value') or ''}"
+            entry, _ = held_job_of(prof, employer, start)
+            if entry is None or parse_month_year(f"{to_month.get('value') or ''} {to_year.get('value') or ''}") \
+                    not in read:
+                continue
+            own = str(entry.get("title") or "").strip()
+            read_as = {norm(f"{own}, {name}") for name in (employer, str(entry.get("company") or ""))}
+            shown = norm(title.get("value"))
+            if not own or shown not in read_as | {norm(own)}:
+                continue
+            once = f"open job {norm(employer)} {parse_month_year(start)}"
+            if once in run.ends_looked:  # (put back since: the person's, or the site's own again)
+                continue
+            run.ends_looked.add(once)
+            was = str(to_month.get("value") or ""), str(to_year.get("value") or ""), str(title.get("value") or "")
+            if (place := places.get(str(to_year["id"]))) is not None:
+                # (emptying a box is a key pressed there: the desk's own, never heard as the person's)
+                run.went_in.put_in.setdefault(place, pipeline.Put("", "", ruled=True))
+            done = await self.srv.browser.end_open_job(to_month["id"], to_year["id"], title["id"],
+                                                       own if shown in read_as else "", was)
+            if done is None:
+                run.went_in.put_in.pop(place or "", None)
+                continue
+            if hands is not None:
+                await hands.look()  # (its own key is heard by now, before the desk says it has put all in: _put_all)
+            if done:
+                self._log(run, "took the end date off the job you still hold, which the site had read from your resume")
+            else:
+                self._log(run, "couldn't take the end date off a job you still hold, which the site had read from your "
+                          "resume: check it before you press Submit")
+            changed = True
+        return changed
 
     def _said_declined(self, run: Run, result: dict[str, Any]) -> None:
         """The No the desk said for the person to a sign-up a site wouldn't go on without an answer to
@@ -687,6 +780,7 @@ class FillingMixin:
         unloaded: dict[str, list[str]] = {}  # a school's lists with their placeholder alone: not loaded
         empty_lists = pipeline._unloaded_lists(pending, data, prof)
         boxes = {f.get("id"): f for f in data.get("fields") or []}
+        lists_say: dict[str, str] = {}  # what a school's list says of the school it doesn't name
         years_only: set[str] = set()  # the lists with a date the profile gives a year of, in a box that takes its month
         rest = []
         for q in pending:
@@ -718,6 +812,8 @@ class FillingMixin:
                 what = f"the month of {what}"
                 years_only.add(kind)
             into = refused if q.get("error") or entry_named(q, prof) else missing[kind]
+            if into is refused and (said_of := school_not_listed(boxes.get(q.get("id"), q), prof)):
+                lists_say[name] = said_of
             if what not in into.setdefault(name, []):
                 into[name].append(what)
 
@@ -764,6 +860,7 @@ class FillingMixin:
             said.append(f"{pipeline._cap(site)} didn't take your profile's answer for: {listed(refused)}. Fill those "
                 f"in the desk's "
                         "browser window (in a list, the closest choice), then press Carry on.")
+            said += [f"For {name}, {what}." for name, what in lists_say.items()]
         if no_choice:
             # "Some college (no degree)" in the profile can't go there, and coursework is never a degree
             said.append(f"The Degree list for {'; '.join(no_choice)} has no choice for classes without a degree, so "

@@ -121,7 +121,7 @@ class AccountsMixin:
         @staticmethod
         async def _until(seconds: float, step: float, check: Callable[[], Awaitable[bool]]) -> bool: ...
 
-        async def _said_terms(self, boxes: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
+        async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False) -> list[dict[str, Any]]: ...
 
         async def _fill_once(self, run: Run, data: dict[str, Any]) -> dict[str, dict[str, Any]]: ...
 
@@ -499,7 +499,8 @@ class AccountsMixin:
                                         f"on {site}", code="no_step_button")
         if view == "consent":
             agrees = pipeline._consent_boxes(data)
-            ticked = await self._said_terms(agrees)  # (read with the words it answers to, as any account's terms box)
+            # (read with the words it answers to, as any account's terms box)
+            ticked = await self._said_terms(agrees, in_window=True)
             if len(ticked) < len(agrees):
                 other = next(f for f in agrees if str(f["id"]) not in {str(t["id"]) for t in ticked})
                 return await self._account_theirs(run, data, f"{pipeline._cap(site)} has no account for your email "

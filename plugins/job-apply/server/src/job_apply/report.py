@@ -865,7 +865,9 @@ def stop_facts(run: Any) -> dict[str, Any]:
     last = getattr(run, "last_action", None)
     return {"code": getattr(run, "code", "") or "", "need": getattr(run, "need", "") or "",
             "reason": str(getattr(run, "reason", "") or ""),
-            "last_action": dict(last) if isinstance(last, dict) else None}
+            "last_action": dict(last) if isinstance(last, dict) else None,
+            **({"net_error": run.net_error} if getattr(run, "code", "") == "site_unreachable"
+               and getattr(run, "net_error", "") else {})}
 
 
 def write_stop(folder: Path, facts: dict[str, Any], hide: Iterable[Any] = (),
@@ -903,7 +905,8 @@ def write_stop(folder: Path, facts: dict[str, Any], hide: Iterable[Any] = (),
         last = {**last, "target": said(str(last.get("target") or ""))[:LAST_ACTION_SAID]} if isinstance(last, dict) \
             else None
         record = {"code": facts.get("code") or "", "need": facts.get("need") or "", "reason": said(facts.get("reason")),
-                  "last_action": last, "errors": errors, "text": text}
+                  "last_action": last, "errors": errors, "text": text,
+                  **({"net_error": facts["net_error"]} if facts.get("net_error") else {})}
         out = folder / STOP_RECORD
         out.write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
         details = meta.get("details") if isinstance(meta.get("details"), dict) else {}

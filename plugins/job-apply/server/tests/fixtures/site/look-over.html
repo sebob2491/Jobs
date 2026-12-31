@@ -6,6 +6,7 @@
        kept: a required box the site filled from an earlier application; name: another last name there already;
        texts: a consent to text messages ticked by the site; applying: the review page says submitting agrees to them;
        degree: the review page shows a degree the profile hasn't; noname: the applicant's name nowhere;
+       standin: the review page says the application system is down and this is a form in its place;
        noresume: an "Add Resume" the desk finds no box behind; many: nine required boxes the site filled; signup: a list
        that asks for a sign-up and that the site requires; ask: a required question only the person can answer, and
        with writes the site writes that answer its own way as it takes it, with swaps it puts another in its place;
@@ -97,6 +98,7 @@
     app.innerHTML = shown('Review') + (has('noname') ? '' : `<p>Name ${kept.fn} ${kept.ln}</p>`) + `<p>Email ${kept.em}</p>`
       + '<p>Education 1 School or University Arizona State University Degree '
       + (has('degree') ? 'Master of Science' : 'BS Electrical Engineering') + ' From 2016 To 2020</p>'
+      + (has('standin') ? '<p>Our application software is currently experiencing an outage. In the meantime, please fill out this form with your details.</p>' : '')
       + (has('applying') ? '<p>By submitting, you agree to be contacted by text message about this and other roles.</p>' : '')
       + `<form id="final">${has('late') ? box('ln', 'Last Name *', `required value="${kept.ln}"`) : ''}`
       + '<button type="submit">Submit</button></form>';

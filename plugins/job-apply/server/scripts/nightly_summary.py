@@ -701,8 +701,10 @@ def steps(rec: dict[str, Any], log_lines: int = 6) -> str:
 def sends(where: Path) -> str:
     """How many of a run's applications at their review page the desk would send by itself with "Submit for me" on, and
     what the others wait for the person to look at (review_check, each round's "look_at"), one line an employer. Its
-    run never sends any."""
+    run never sends any. The holds of an application that reopened an earlier run's draft (its answers that night's)
+    are listed apart."""
     held: dict[str, list[str]] = {}
+    drafts: set[str] = set()
     ready = 0
     for rec in records(where):
         last = (rec.get("rounds") or [{}])[-1]
@@ -710,10 +712,17 @@ def sends(where: Path) -> str:
             ready += 1
             if last["look_at"]:
                 held[str(rec.get("company"))] = [str(said) for said in last["look_at"]]
+                if rec.get("reopened_draft"):
+                    drafts.add(str(rec.get("company")))
     if not ready:
         return "no application at its review page, or a run from before the desk looked them over"
+    def lines(names: list[str]) -> list[str]:
+        return [f"  {name}: {'; '.join(held[name])[:600]}" for name in names]
+
+    apart = sorted(drafts)
     return "\n".join([f"{ready - len(held)} of {ready} at the review page would be sent by Submit for me",
-                      *(f"  {name}: {'; '.join(said)[:600]}" for name, said in sorted(held.items()))])
+                      *lines(sorted(set(held) - drafts)),
+                      *([f"Held on a draft an earlier run left ({len(apart)}):", *lines(apart)] if apart else [])])
 
 
 _PROBE_RUN = re.compile(r"(?:^|/)((?:reset|tailored)-[^/]+)/pipeline\.json$")

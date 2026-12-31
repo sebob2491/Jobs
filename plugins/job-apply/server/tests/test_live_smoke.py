@@ -299,6 +299,17 @@ def test_the_live_checks_hours_wages_and_least_age_are_ones_a_job_takes():
     assert got == [said for _, _, said in cases], [(c[0], g) for c, g in zip(cases, got) if c[2] != g]
 
 
+def test_the_live_checks_answer_to_a_signature_is_the_applicants_name():
+    """TJX's signature box stands under words that name compensation: it got 50000."""
+    tjx = ("READ CAREFULLY BEFORE SIGNING AS THESE ITEMS REPRESENT SIGNIFICANT MATTERS. I certify that the "
+           "statements are true. I understand my salary and compensation may change.")
+    got = _fake_answers([{"label": label, "kind": kind} for label, kind in (
+        (tjx, "textarea"), ("Typed Signature*", "text"), ("APPLICANT/EMPLOYEE TYPED SIGNATURE:*", "text"),
+        ("Signature Date", "text"), ("Desired Salary*", "text"))])
+    assert got[:3] == ["Testy McTestface"] * 3, got
+    assert got[3] != got[0] and got[4] == "50000", got
+
+
 RUN_WAIT = """
 import asyncio, json, sys, time
 from types import SimpleNamespace

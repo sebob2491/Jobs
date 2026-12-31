@@ -2800,6 +2800,19 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     "?.innerText || ''", timeout=3000))[:EVERY_WORD]
             return ""
 
+    async def window_words(self, element_id: str) -> str | None:
+        """The words of the modal window a box stands in (aria-modal, or a dialog shown modally), or None where it
+        stands in none, or once it's gone: what stands behind that window says nothing of the box."""
+        async with self._lock:
+            page = await self.page()
+            try:
+                said = await self._locator(page, element_id).evaluate(
+                    "(el) => { const d = el.closest('[aria-modal=\"true\"], dialog:modal'); "
+                    "return d ? d.innerText || '' : null; }")
+            except PlaywrightError:
+                return None
+            return str(said) if said else None
+
     async def words_before(self, element_id: str) -> str | None:
         """The words just before a box: the nearest text before it, its own label's aside, within the blocks around
         it (a bare "I agree" whose question is the paragraph above it; Workday's sits six wrappers down from it, the

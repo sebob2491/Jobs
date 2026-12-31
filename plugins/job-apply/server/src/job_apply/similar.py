@@ -261,7 +261,8 @@ def may_ask(q: dict[str, Any], company: str, personal: Personal | None = None) -
     part, a past job's or a school's own): its answer is never remembered by its words."""
     label = str(q.get("label") or "")
     choices = choices_of(q)
-    if not label.strip() or " | " in label or not choices or len(choices) > MOST_CHOICES or one_entrys(q):
+    if not label.strip() or " | " in label or not choices or len(choices) > MOST_CHOICES or one_entrys(q) \
+            or q.get("twin"):  # (a row's: its words alone don't say which)
         return False
     if q.get("kind") == "checkbox_group":  # (several may be picked: one of them is not its answer)
         return False
@@ -297,7 +298,7 @@ def sheet_key(q: dict[str, Any], company: str) -> str | None:
     one employer to another once remembered. When in doubt, not merged: a missed merge costs a second answer, a wrong
     one sends an answer to a job it wasn't given for."""
     label = str(q.get("label") or "")
-    if not label.strip() or " | " in label or one_entrys(q):
+    if not label.strip() or " | " in label or one_entrys(q) or q.get("twin"):
         return None
     if any(q.get(k) for k in ("account", "about", "own_id", "id_unsure", "employer_id", "left_here", "unmatched",
                               "error", "group")):
