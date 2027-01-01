@@ -134,7 +134,7 @@ def test_the_dialog_with_only_the_questions_line_says_answer_them_or_not_now(srv
                 await page.wait_for_selector("#preflight[open]")
                 seen["lines"] = await page.eval_on_selector_all("#preflight-lines li",
                                                                 "ls => ls.map((l) => l.innerText)")
-                seen["buttons"] = await page.eval_on_selector_all("#preflight .actions button",
+                seen["buttons"] = await page.eval_on_selector_all("#preflight .actions button:not([hidden])",
                                                                   "bs => bs.map((b) => [b.innerText, b.value])")
                 seen["focused"] = await page.evaluate("document.activeElement.id")
                 await page.keyboard.press("Enter")  # (Answer them)
@@ -183,7 +183,7 @@ def test_the_dialog_with_a_password_line_too_keeps_its_old_words(srv, job_apply_
                 await page.evaluate("selectRecommended()")
                 await page.click("#apply")
                 await page.wait_for_selector("#preflight[open]")
-                buttons = await page.eval_on_selector_all("#preflight .actions button",
+                buttons = await page.eval_on_selector_all("#preflight .actions button:not([hidden])",
                                                           "bs => bs.map((b) => b.innerText)")
                 lines = await page.eval_on_selector_all("#preflight-lines li", "ls => ls.map((l) => l.innerText)")
                 await page.click("#preflight-apply")  # (Apply anyway: the questions line is now said)
