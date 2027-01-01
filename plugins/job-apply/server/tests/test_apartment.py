@@ -188,3 +188,16 @@ def test_a_picked_suggestion_keeps_the_unit_in_the_second_line(job_apply_home, s
     shown = {f["label"]: f["value"] for f in run(srv.browser.inspect())["fields"]}
     assert shown["Address Line 1"].upper().startswith("100 EXAMPLE BLVD") and "12" not in shown["Address Line 1"]
     assert shown["Address Line 2"] == UNIT
+
+
+def test_the_street_alone_is_scrubbed_and_copied_apart(job_apply_home):
+    from types import SimpleNamespace
+
+    from job_apply.desk import handoff_details
+    from job_apply.fixtures import personal_strings
+
+    assert {STREET, WHOLE} <= set(personal_strings(_profile()))
+    went_in = SimpleNamespace(public=lambda: {})
+    rows = handoff_details(_profile(), SimpleNamespace(went_in=went_in))["groups"][0]["rows"]
+    assert {"label": "Street address", "value": STREET} in rows
+    assert {"label": "Apartment or unit", "value": UNIT} in rows

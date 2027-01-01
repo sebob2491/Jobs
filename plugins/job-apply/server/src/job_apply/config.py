@@ -657,8 +657,8 @@ _UNIT_AT_END = re.compile(
     r"(?:\d{1,6}(?:-?[a-z]|-\d{1,4})?|[a-z](?:-?\d{1,5})?)\.?", re.I)
 # (a number after one of these is the road's, or another place's than a unit)
 _NUMBERS_ANOTHER = re.compile(
-    r"\b(?:highway|hwy|route|rte|rt|(?:county|state|ranch|farm to market) (?:road|rd|route)|cr|sr|fm|lot|space|spc|trailer|"
-    r"building|bldg|floor|fl|room|rm|box|no|number|apartment|apt|unit|suite|ste)\.?$", re.I)
+    r"\b(?:highway|hwy|route|rte|rt|(?:county|state|ranch|farm to market) (?:road|rd|route)|cr|sr|fm|lot|space|spc|"
+    r"trailer|building|bldg|floor|fl|room|rm|box|no|number|apartment|apt|unit|suite|ste)\.?$", re.I)
 _PO_BOX = re.compile(r"\bp\.?\s*o\.?\s*box\b|\bpost office box\b", re.I)
 
 
