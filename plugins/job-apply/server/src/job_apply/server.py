@@ -1072,9 +1072,17 @@ def update_job(job_id: int, status: str | None = None, notes: str | None = None,
     return {"job": _brief(job)}
 
 
+MOST_EMAILS = 30  # of one log_email call's list
+
+
 @tool()
-def log_email(job_id: int, thread_id: str, category: str, summary: str = "", received_at: str = "") -> dict[str, Any]:
-    """Record an employer's email about an application and update its status.
+def log_email(job_id: int | None = None, thread_id: str = "", category: str = "", summary: str = "",
+              received_at: str = "", emails: list[Any] | None = None) -> dict[str, Any]:
+    """Record an employer's email about an application and update its status: one with job_id,
+    thread_id, category (and summary, received_at), or several at once with `emails`, a list of at
+    most 30 objects with those same keys (never both ways in one call). A list is answered with
+    `results`, one line each in its order; one that can't be recorded says why there and doesn't
+    stop the others.
 
     category: confirmation, assessment, interview, offer, rejection or other.
     thread_id is the Gmail thread id, and received_at the date of the message: the same
@@ -1082,7 +1090,36 @@ def log_email(job_id: int, thread_id: str, category: str, summary: str = "", rec
     thread (a rejection under the confirmation) is. Status only moves forward
     (applied -> interviewing -> offer); a rejection sets rejected unless there's already
     an offer."""
-    return tracker().log_email(job_id, thread_id, category, summary, received_at)
+    if emails is None:
+        if job_id is None or not thread_id or not category:
+            raise ValueError("Pass job_id, thread_id and category, or a list of them in `emails`.")
+        return tracker().log_email(job_id, thread_id, category, summary, received_at)
+    if job_id is not None or thread_id or category or summary or received_at:
+        raise ValueError("Pass one email's own arguments or `emails`, not both. Nothing was recorded.")
+    if len(emails) > MOST_EMAILS:
+        raise ValueError(f"At most {MOST_EMAILS} emails in a call; {len(emails)} were given. Nothing was recorded.")
+    return {"results": [f"{n}. {_log_one(entry)}" for n, entry in enumerate(emails, 1)]}
+
+
+def _log_one(entry: Any) -> str:
+    """One of log_email's list, recorded: what happened to it, in one line."""
+    keys = ("job_id", "thread_id", "category", "summary", "received_at")
+    if not isinstance(entry, dict) or set(entry) - set(keys):
+        return f"not recorded: each is an object with {', '.join(keys)} and nothing else"
+    job_id = entry.get("job_id")
+    if isinstance(job_id, str) and job_id.isdecimal():
+        job_id = int(job_id)
+    text = {k: entry.get(k) or "" for k in keys[1:]}
+    if type(job_id) is not int or not text["thread_id"] or not text["category"] \
+            or not all(isinstance(v, str) for v in text.values()):
+        return "not recorded: job_id (a number), thread_id and category (words) are needed"
+    try:
+        said = tracker().log_email(job_id, **text)
+    except (KeyError, ValueError, OverflowError) as e:
+        return f"job {job_id} not recorded: {e.args[0] if e.args else type(e).__name__}"
+    if said["already_logged"]:
+        return f"job {job_id} {text['category']}: already recorded; status {said['status']}"
+    return f"job {job_id} {text['category']}: recorded; status {'now' if said['changed'] else 'still'} {said['status']}"
 
 
 @tool()

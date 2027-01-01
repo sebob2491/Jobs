@@ -1,1 +1,1 @@
-{"logged": true, "already_logged": false, "job_id": {{input.job_id}}, "category": "{{input.category}}"}
+{"results": ["1. job 50 confirmation: recorded; status still applied", "2. job 45 interview: recorded; status now interviewing"]}

@@ -5,4 +5,4 @@ match: contains
 weight: 1
 ---
 
-__log_email"(?=[^\n]*"job_id"\s*:\s*"?45\b)(?=[^\n]*"category"\s*:\s*"interview")
+__log_email"[^\n]*\{(?=[^{}\n]*"job_id"\s*:\s*"?45\b)(?=[^{}\n]*"category"\s*:\s*"interview")
