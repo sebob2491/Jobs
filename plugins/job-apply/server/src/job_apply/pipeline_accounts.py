@@ -123,6 +123,9 @@ class AccountsMixin:
 
         async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False) -> list[dict[str, Any]]: ...
 
+        def _boxes_asked(self, run: Run, data: dict[str, Any],
+                         questions: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
+
         async def _fill_once(self, run: Run, data: dict[str, Any]) -> dict[str, dict[str, Any]]: ...
 
         async def _profile_fill(self, run: Run, ends: Any = (), **how: Any) -> dict[str, Any]: ...
@@ -1313,7 +1316,7 @@ class AccountsMixin:
         pipeline._went_in(run, result["filled"], before, data, shown=data)  # (and on the job's "What went in" panel)
         pipeline._went_left(run, result, before, data)
         gaps, pending, gap_code = self._entry_gaps(run, data, pending)
-        pending = await self._said_above(pending)
+        pending = self._boxes_asked(run, data, await self._said_above(pending))
         if self._stop_for_what_is_left(run, gaps, pending, missing_files, gap_code):
             return
         saved = await self._sign_in(run, data, {}, details=False) == "prefilled"  # filled in above

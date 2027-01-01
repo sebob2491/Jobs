@@ -227,6 +227,7 @@ CODE_WHY: dict[str, tuple[str, str]] = {
     "box_refused_answer": ("A box refused the profile's answer", "Being looked into"),
     "box_not_filled": ("A box the desk couldn't fill", "Being looked into"),
     "upload_not_kept": ("An upload the page didn't keep", "Being looked into"),
+    "skill_theirs": ("A skill you chose to take out is still there", "Delete it on the form, then press Carry on"),
     "resume_not_remade": ("The resume the desk made couldn't be made again", "Close the file, press Carry on"),
     "step_not_saved": ("Step not saved", "Being looked into"),
     "no_step_button": ("No step button found", "Being looked into"),
@@ -505,7 +506,8 @@ _CHANGE = re.compile(r"^- (.+?): (?:`(.+?)`|\*new\*) \u2192 (?:`(.+?)`|\*no long
 _EXPECTED = re.compile(r"^(Bot check|CAPTCHA|No opening found|Site ended the application|"
                        r"Site blocks automated browsers|Site error|"
                        r"Account needed|Account form \(.+\) with a CAPTCHA|Account made as you apply|"
-                       r"Cookie banner with no decline|AI or privacy notice|Privacy notice to accept)")
+                       r"Cookie banner with no decline|AI or privacy notice|Privacy notice to accept|"
+                       r"A skill you chose to take out)")
 _FURTHER = {"ready", "needs_you your_submit"}  # as far as a run goes: the person's own Submit (or Apply) is next
 _BROKEN = {"failed", "crash", "error", "empty"}  # (a pipeline's that broke; a search's that found nothing or failed)
 

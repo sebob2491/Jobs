@@ -1,0 +1,246 @@
+"""An answer the person gives on a card goes in the box the card asked, on any site: never in another with the same
+words that the site or the person drew since, that was emptied since, or that the card didn't ask about. Where which is
+which can't be told any more the box is asked, and at the latest the second time it's said to be theirs to fill in the
+browser. Made-up pages only: the repo is public."""
+
+from pathlib import Path
+
+import pytest
+from conftest import browser_available, run
+from test_pipeline import state, until
+from test_skill_rows import _stopped
+
+from job_apply.desk import Desk
+from job_apply.pipeline import placed_key
+
+pytestmark = pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+
+SITE = "https://example.com/apply"
+ALL = "() => Object.fromEntries([...document.querySelectorAll('#f select, #f input')].map((s) => [s.id, s.value]))"
+SAID = ("The form now has more than one “Proficiency” box, and the desk can't tell them apart. Fill it in yourself in "
+        "the desk's browser window, then press Carry on.")
+
+
+def _choice(i, label, choices, chosen="", need=True):
+    options = "".join(f'<option{" selected" if c == chosen else ""}>{c}</option>' for c in choices)
+    return (f'<label for={i}>{label}{"*" if need else ""}</label><select id={i} {"required" if need else ""}>'
+            f'<option value=""></option>{options}</select>')
+
+
+def _language(i, language="", level=""):
+    return (f'<div class=row>{_choice(f"l{i}", "Language", ["English", "Spanish", "German"], language)}'
+            f'{_choice(f"p{i}", "Proficiency", ["Fluent", "Basic"], level)}</div>')
+
+
+def _page(body, script="", heading="<h2>Languages</h2>"):
+    return (f'<!doctype html><title>Apply</title><h1>Application</h1><form id=f onsubmit="return false">{heading}'
+            f'<div id=list>{body}</div><button type=button>Next</button></form><div id=rows></div>'
+            f'<script>window.pressed = []; {script}</script>')
+
+
+TWO = _language(1, "English", "Fluent") + _language(2, "Spanish")
+GERMAN = f"() => list.insertAdjacentHTML('beforeend', `{_language(3, 'German')}`)"
+NEW_ROW = (f"list.addEventListener('change', () => {{ if (!window.l3) list.insertAdjacentHTML('beforeend', "
+           f"`{_language(3)}`); }});")
+
+
+def _as_sent(r, q):
+    """The answer's label as desk.html sends it."""
+    many = [x["label"] for x in r.questions].count(q["label"]) > 1
+    if not many and not q.get("twin"):
+        return q["label"]
+    return f"{q.get('section') or ''} | {q['label']} | {q.get('sublabel') or ''}" + (
+        f" | {q.get('row_text') or ''}" if q.get("twin") else "")
+
+
+def _answer(srv, r, value, label="Proficiency"):
+    return Desk(srv)._take_answers(r, [{"label": _as_sent(r, q), "value": value, "remember": False}
+                                       for q in r.questions if q["label"].startswith(label)])
+
+
+async def _carry_on(applier, r):
+    applier.enqueue(r.job_id, front=True)
+    await until(lambda: r.status not in ("queued", "running"), about=state(r))
+    return await r.page.evaluate(ALL)
+
+
+def _theirs(srv, r):
+    """The card says the level is theirs to fill in the browser, and takes no answer for it."""
+    assert SAID in r.reason and all(q["in_browser"] for q in r.questions if q["label"] == "Proficiency*"), r.reason
+    with pytest.raises(ValueError, match="can't tell those rows apart"):
+        _answer(srv, r, "Basic")
+    return True
+
+
+def test_a_row_the_site_draws_once_one_is_answered_is_asked(srv, job_apply_home):
+    async def then(applier, r):
+        assert _answer(srv, r, "Fluent") is None
+        after = await _carry_on(applier, r)
+        assert (after["p2"], after["p3"]) == ("Fluent", ""), (after, r.log)
+        return _theirs(srv, r)
+
+    r, _, _ = _stopped(srv, SITE, then, html=_page(TWO, NEW_ROW))
+    assert [q["label"] for q in r.questions] == ["Language*", "Proficiency*"]
+    # (what is asked of the rest of the card goes on as ever)
+    assert r.reason.startswith("1 question your profile doesn't answer. Answer it here") and r.need == "questions"
+
+
+@pytest.mark.parametrize("before", [True, False])
+@pytest.mark.parametrize("rows,heading", [(TWO, "<h2>Languages</h2>"), (_language(2, "Spanish"), "<h2>Languages</h2>"),
+                                          (_language(2, "Spanish"), "")])
+def test_a_row_the_person_adds_never_takes_the_answer_given_for_another(srv, job_apply_home, before, rows, heading):
+    """Two rows, or one alone as the card asked it, and one more before the answer or before a later Carry on."""
+    async def then(applier, r):
+        if before:
+            await r.page.evaluate(GERMAN)
+        assert _answer(srv, r, "Fluent") is None
+        after = await _carry_on(applier, r)
+        if not before:
+            assert after["p2"] == "Fluent" and not r.questions, (after, r.log)
+            await r.page.evaluate(GERMAN)
+            after = await _carry_on(applier, r)
+        assert (after["p2"], after["p3"]) == ("" if before else "Fluent", ""), (after, r.log)
+        assert _theirs(srv, r) and r.need == "stuck"
+        # (theirs once they fill it in: the job goes on from there, never the same card again)
+        await r.page.evaluate("() => { for (const s of document.querySelectorAll('[id^=p]')) s.value ||= 'Basic'; }")
+        return await _carry_on(applier, r)
+
+    r, _, filled = _stopped(srv, SITE, then, html=_page(rows, heading=heading))
+    assert filled["p3"] == "Basic" and not r.questions, (filled, r.reason)
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_box_emptied_since_never_takes_the_answer_given_for_its_twin(srv, job_apply_home, before):
+    async def then(applier, r):
+        empty = "() => { p1.value = ''; }"
+        if before:
+            await r.page.evaluate(empty)
+        assert _answer(srv, r, "Basic") is None
+        after = await _carry_on(applier, r)
+        if not before:
+            assert after["p2"] == "Basic", (after, r.log)
+            await r.page.evaluate(empty)
+            after = await _carry_on(applier, r)
+        assert (after["p1"], after["p2"]) == ("", "" if before else "Basic"), (after, r.log)
+        _theirs(srv, r)
+
+    _stopped(srv, SITE, then, html=_page(TWO))
+
+
+LEVELS = _page("".join(f'<div>{_choice(i, "Your level", ["High", "Low"], need=False)}</div>' for i in ("a", "b")),
+               heading="<h2>Tools</h2>")
+
+
+@pytest.mark.parametrize("late", ["left empty", "unready"])
+def test_every_card_counts_the_boxes_its_answer_would_go_in(srv, job_apply_home, late):
+    """One required and one optional box with the same words, asked by a card the fill's own lap doesn't make."""
+    need = "() => { a.required = true; }"
+
+    def hook(applier):
+        look = applier._look_over
+
+        async def drawn(r, data, *args, **kw):
+            out = await look(r, data, *args, **kw)
+            await r.page.evaluate(need)
+            return out
+
+        applier._look_over = drawn
+        if late == "left empty":  # (the lap's own card never sees it as required)
+            stop = applier._stop_for_what_is_left
+            applier._stop_for_what_is_left = lambda r, gaps, pending, *args: stop(r, gaps, [], *args)
+
+    async def then(applier, r):
+        if late == "unready":
+            srv.browser.use_tab(r.page)
+            data, _ = await applier._look()
+            assert applier._unready(r, data) and r.code == "review_errors"
+        assert [(q["twin"], q.get("alike")) for q in r.questions] == [(True, 2)], (r.code, r.questions)
+        with pytest.raises(ValueError, match="can't tell those rows apart"):
+            _answer(srv, r, "High", "Your level")
+        return await _carry_on(applier, r)
+
+    r, _, after = _stopped(srv, SITE, then, html=LEVELS, hook=hook)
+    assert after == {"a": "", "b": ""} and not r.once, (after, r.log)
+
+
+def test_an_answer_by_its_words_goes_in_the_section_the_card_asked(srv, job_apply_home):
+    """The same words under two headings, one of them optional: the card asks one, and the other stays empty."""
+    body = (f'<fieldset><legend>First tool</legend>{_choice("a", "Preferred level", ["High", "Low"])}</fieldset>'
+            f'<fieldset><legend>Second tool</legend>{_choice("b", "Preferred level", ["High", "Low"], need=False)}'
+            '</fieldset>')
+
+    async def then(applier, r):
+        assert _answer(srv, r, "High", "Preferred level") is None
+        return await _carry_on(applier, r)
+
+    r, _, after = _stopped(srv, SITE, then, html=_page(body, heading=""))
+    assert after == {"a": "High", "b": ""} and not r.questions, (after, r.questions, r.log)
+
+
+REDRAWN = """list.addEventListener('change', (e) => { if (window.again || e.target.id !== 'p2') return;
+  window.again = 1;
+  const row = p2.closest('.row'), fresh = row.cloneNode(true); fresh.querySelectorAll('[data-ja-id]')
+  .forEach((x) => x.removeAttribute('data-ja-id')); fresh.querySelector('#l2').value = 'Spanish';
+  row.replaceWith(fresh);
+  document.getElementById('p2').value = ''; });"""
+
+
+@pytest.mark.parametrize("rows", [TWO, _language(2, "Spanish")])
+def test_a_box_drawn_again_still_takes_its_answer(srv, job_apply_home, rows):
+    async def then(applier, r):
+        assert _answer(srv, r, "Basic") is None
+        return await _carry_on(applier, r)
+
+    r, _, after = _stopped(srv, SITE, then, html=_page(rows, REDRAWN))
+    assert after["p2"] == "Basic" and not r.questions, (after, r.questions, r.log)
+
+
+def test_one_answer_for_every_row_the_card_asked_goes_in_each(srv, job_apply_home):
+    async def then(applier, r):
+        assert len(r.questions) == 2 and _answer(srv, r, "Basic") is None
+        return await _carry_on(applier, r)
+
+    r, _, after = _stopped(srv, SITE, then, html=_page(_language(1, "English") + _language(2, "Spanish")))
+    assert (after["p1"], after["p2"]) == ("Basic", "Basic") and not r.questions, (after, r.log)
+
+
+STEPS = """<!doctype html><title>Apply</title><h1 id=h></h1><form id=f onsubmit="return false"><h2>Tools</h2>
+<div id=list></div><button type=button id=n>Next</button></form><div id=rows></div><script>window.pressed = [];
+let s = 0;
+const draw = () => { h.textContent = ['First step', 'Second step', 'Third step'][s]; list.innerHTML = s < 2
+  ? '<label for=x>How many lathes were there?*</label><input id=x required>'
+  : '<label for=y>What was the oldest one?*</label><input id=y required>'; };
+draw(); n.onclick = () => { const box = f.querySelector('input'); if (box.value) { pressed.push(box.value); s++;
+  draw(); } };</script>"""
+
+
+def test_the_same_question_on_a_later_step_takes_the_answer_given_there(srv, job_apply_home):
+    async def then(applier, r):
+        for value in ("two", "three"):
+            assert [q["label"] for q in r.questions] == ["How many lathes were there?*"], r.reason
+            assert _answer(srv, r, value, "How many") is None
+            await _carry_on(applier, r)
+        return await r.page.evaluate("() => window.pressed")
+
+    r, _, went = _stopped(srv, SITE, then, html=STEPS)
+    assert went == ["two", "three"], (went, r.log)
+    assert [q["label"] for q in r.questions] == ["What was the oldest one?*"], r.questions
+
+
+def test_the_card_draws_no_box_for_what_is_theirs_in_the_browser(srv):
+    from job_apply import desk as desk_module
+
+    page_file = Path(desk_module.__file__).parent / "static" / "desk.html"
+    q = {"label": "Proficiency*", "section": "Languages", "kind": "select", "options": ["Fluent"], "twin": True}
+    assert placed_key(q) == "languages proficiency"
+
+    async def draw():
+        page = await srv.browser.page()
+        await page.goto(page_file.as_uri())
+        return await page.evaluate("""([q, theirs]) => [question(1, q, 0, true), question(1, theirs, 0, true),
+          sheetRows([{job_id: 1, need: 'questions', status: 'needs_you', questions: [theirs]}])]""",
+                                   [q, {**q, "in_browser": True}])
+
+    asked, theirs, sheet = run(draw())
+    assert "data-q" in asked and "data-q" not in theirs, theirs
+    assert "Fill this in yourself in the desk's browser window." in theirs and sheet == {"rows": [], "jobs": 0}, sheet

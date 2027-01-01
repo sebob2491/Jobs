@@ -575,12 +575,62 @@ STEP_JS = r"""
   };
 """
 
+# The delete that is plainly one skill row's own, or null: the nearest one round its "Type" list, alone there, in a part
+# of the page that holds that row's name box, no other field, and no words but its boxes' own (a saved row drawn as
+# words beside it would be another's). Never a button that sends a form, or a link that goes somewhere
+ROWDEL_JS = r"""
+  const rowDelete = (type, name) => {
+    const isDel = (b) => b.getClientRects().length && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
+      && /^\s*delete\s+skills?\s*\/\s*certifications?\s*$/i.test(b.textContent || '')
+      && !(b.matches('button') && b.type !== 'button')
+      && !(b.matches('a') && !/^(#|javascript:|$)/i.test(b.getAttribute('href') || ''));
+    for (let n = type.parentElement; n && n !== document.body; n = n.parentElement) {
+      const dels = [...n.querySelectorAll('a, button, [role="button"]')].filter(isDel);
+      if (!dels.length) continue;
+      if (dels.length !== 1 || !n.contains(name)) return null;
+      if ([...n.querySelectorAll('input:not([type="hidden"]), select, textarea')].some((x) => x !== type && x !== name)) {
+        return null;
+      }
+      const walk = document.createTreeWalker(n, NodeFilter.SHOW_TEXT);
+      for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+        const p = t.parentElement;
+        if (/[\p{L}\p{N}]/u.test(t.textContent) && p.getClientRects().length && !dels[0].contains(p)
+            && !p.closest('label, select, [role="alert"], [aria-live], script, style')) return null;
+      }
+      return dels[0];
+    }
+    return null;
+  };
+"""
+
 # Boxes that one answer's key can't tell apart (the same section, label and sub-label: a skills table's "Type*" in every
 # row) are marked `twin`, and each gets `row_text`: its own row's words, never its place. A box's row is the largest
 # block round it that holds no other of them, and the rows must ask the same things, or no text is taken: the first
 # name typed into another text box there, else the words that stand in it. Rows whose words are alike get none
 TWINS_JS = r"""
   if (!PHENOM) {
+    // A skills and certifications table's "Type" (Cornerstone's) is about the skill typed in its own row, one row or
+    // many: `skill_row` names it, so the card asks about that skill, and the answer is that row's alone
+    const skillBox = (o) => o.kind === 'text' && /^skill\s*\/\s*certification\s*\*?$/i.test(clean(o.label))
+      && fieldEls.get(o);
+    const types = fields.filter((f) => f.kind === 'select' && fieldEls.get(f) && /^type\s*\*?$/i.test(clean(f.label))
+      && (f.options || []).some((o) => /certification\s*\/\s*license/i.test(o)));
+    const skills = types.map((f) => {
+      let n = fieldEls.get(f);
+      while (n.parentElement && n.parentElement !== document.body
+             && !types.some((o) => o !== f && n.parentElement.contains(fieldEls.get(o)))) n = n.parentElement;
+      const named = fields.filter((o) => skillBox(o) && n.contains(fieldEls.get(o)));
+      const skill = named.length === 1 ? [...clean(named[0].value)].slice(0, 80).join('') : '';
+      return /\p{L}/u.test(skill) ? { f, skill, box: named[0] } : null;
+    }).filter(Boolean);
+    // (its row's words, for the answer's key: the skill, and the numbers of the characters a key drops (norm), or "C"
+    // and "C#", or two names in Chinese, would be one)
+    const skillWords = (skill) => {
+      const lost = [...skill].filter((c) => !/[a-z0-9+\s]/i.test(c)).map((c) => 'u' + c.codePointAt(0).toString(16));
+      return lost.length ? `${skill} ${lost.join('')}` : skill;
+    };
+    const oneRow = new Map(skills.filter((s) => skills.filter((o) => o.skill === s.skill).length === 1)
+      .map((s) => [s.f, skillWords(s.skill)]));
     const keyOf = (f) => [f.section, f.label, f.sublabel].map((s) => String(s || '').toLowerCase()
       .replace(/&/g, ' and ').replace(/[^a-z0-9+]+/g, ' ')).join(' ').replace(/\s+/g, ' ').trim();
     const same = new Map();
@@ -613,6 +663,7 @@ TWINS_JS = r"""
       const shapes = inside.map((fs) => fs.map(keyOf).sort().join('|'));
       const alike = shapes.every((s) => s === shapes[0]);
       const texts = twins.map((f, i) => {
+        if (oneRow.has(f)) return oneRow.get(f);  // (its skill names it, whatever else its row or another's asks)
         if (!alike) return '';
         // (nothing typed in a row that asks for a secret: whatever its other box is called, it may be the answer)
         const secret = inside[i].some((o) => o.id_number || fieldEls.get(o).hasAttribute('data-ja-secret')
@@ -621,12 +672,21 @@ TWINS_JS = r"""
         const named = !secret && inside[i].find((o) => o !== f && (o.kind === 'text' || o.kind === 'textarea') && !o.date
           && !o.numeric
           && keyOf(o) !== keyOf(f) && /\p{L}/u.test(o.value || ''));
-        return clean(named ? named.value : ownWords(rows[i])).slice(0, 80);
+        return [...clean(named ? named.value : ownWords(rows[i]))].slice(0, 80).join('');
       });
       twins.forEach((f, i) => {
         f.twin = true;
         if (texts[i] && texts.filter((t) => t === texts[i]).length === 1) f.row_text = texts[i];
       });
+    }
+    const csod = /(^|\.)csod\.com$/i.test(location.hostname);
+    for (const { f, skill, box } of skills) {
+      Object.assign(f, { skill_row: skill, skill_box: box.id });
+      if (!f.twin) Object.assign(f, { twin: true, row_text: skillWords(skill) });
+      if (csod) f.site_adds = true;  // (Cornerstone adds such rows itself, from the resume)
+      // (the card may offer to take the row out: only Cornerstone's, its Type empty, its delete plainly its own)
+      if (csod && fieldEls.get(f).value === '' && oneRow.has(f)
+          && rowDelete(fieldEls.get(f), fieldEls.get(box))) f.take_out = true;
     }
   }
 """
@@ -635,6 +695,7 @@ EXTRACT_JS = r"""
 (prefix) => {
   const W = window;
   /*STEP*/
+  /*ROWDEL*/
   /*PHENOM*/
   /*PHFF*/
   W.__jaCounter = W.__jaCounter || 0;
@@ -2479,7 +2540,7 @@ EXTRACT_JS = r"""
            ...(loadingWindow ? { loading_window: true } : {}),
            ...(empty ? { empty_frame: true } : {}), step: stepOf() };
 }
-""".replace("/*TWINS*/", TWINS_JS).replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS).replace(
+""".replace("/*ROWDEL*/", ROWDEL_JS).replace("/*TWINS*/", TWINS_JS).replace("/*SIGN_IN_FORM*/", SIGN_IN_FORM_JS).replace(
     "/*OPEN_DIALOGS*/", OPEN_DIALOGS_JS).replace("/*PILL_ON*/", PILL_ON_JS).replace("/*PHENOM*/", PHENOM_JS + NOT_TAKEN_JS).replace(
     "/*PHFF*/", PHFF_JS).replace("/*ROW_WORDS*/", ROW_WORDS_JS).replace("/*WHOSE*/", WHOSE_JS).replace(
     "/*STEP*/", STEP_JS)

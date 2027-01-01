@@ -50,7 +50,7 @@ from . import render
 from .review_check import agrees_to
 from .systems import SYSTEMS
 from .pipeline import (_CLOSED_IF, _KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, FINISHED, MAIL_WATCH_MAX, OFFERS_GONE,
-                       QUEUE_NO_LOCK, Applier, _closed_notice, _maintenance_page, _may_accept_notices,
+                       QUEUE_NO_LOCK, TAKE_OUT, Applier, _closed_notice, _maintenance_page, _may_accept_notices,
                        _may_manage_accounts, _secret, _test_identity, once_key, own_key, password_for, placed_key,
                        question_key)
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board
@@ -3272,8 +3272,7 @@ class Desk:
         remembered in answers.yaml (which leave no entry in run.once). `keep_account` (the Questions sheet, whose saves
         each hold only the rows answered): a save holding none of the account form's security answers keeps those an
         earlier save gave, where a card, which sends every question it shows, sets them anew."""
-        problem = None
-        self._one_answer_each(run, answers)
+        answers, problem = self._told_apart(run, answers)
         # (an answer sent as "use it" for a suggested one: its value is the offer's, taken here, never the page's; one
         # with no offer refuses the whole answer before anything is filled)
         # (and only while the job is at the questions stop the offer was made for, the question on its card: a stale
@@ -3345,6 +3344,13 @@ class Desk:
                 if said and said not in (problem or ""):
                     problem = f"{problem} {said}" if problem else said
                 continue
+            if value == TAKE_OUT and its is not None:
+                # (the person's word for this application alone: never an answer, never kept)
+                run.take_out[own_key(its)] = str(its["skill_row"])
+                run.once.pop(own_key(its), None)
+                continue
+            if its is not None and its.get("skill_row"):
+                run.take_out.pop(own_key(its), None)
             if a.get("remember", True) and " | " not in label:  # (one box's own answer is never remembered)
                 # an ID at this employer (a text box's) is remembered as it was given, for this employer alone
                 # (answers.yaml's `at`): it's never another's (with no employer named, it's for this application
@@ -3421,21 +3427,56 @@ class Desk:
         return problem
 
     @staticmethod
-    def _one_answer_each(run: Any, answers: list[dict[str, Any]]) -> None:
-        """Several boxes of a card that one key answers (rows with no words of their own) take one answer: two
-        different ones are never put one over the other, nor one given for one box put in the rest. Refused, saying
-        so, before anything is taken."""
+    def _told_apart(run: Any, answers: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str | None]:
+        """The answers the desk can tell the box of, and what's said of the others. Several boxes that one key answers
+        (rows with no words of their own) take one answer: two different ones are never put one over the other, nor one
+        given for one box put in the rest, a box of the page the card didn't ask about too (`alike`: how many the fill
+        would put it in). The card's other answers go in all the same; where none is left, refused (ValueError)."""
         boxes: dict[str, list[str]] = {}
+        alike: dict[str, int] = {}
         for q in run.questions:
             if q.get("twin"):
-                boxes.setdefault(placed_key(q), []).append(str(q.get("label") or ""))
-        for key, labels in boxes.items():
-            given = [str(a.get("value")) for a in answers
-                     if question_key(str(a.get("label") or "")) == key and a.get("value") not in (None, "")]
-            if len(labels) > 1 and given and (len(given) < len(labels) or len(set(given)) > 1):
-                raise ValueError(f'The form asks "{labels[0]}" in more than one row and the desk can\'t tell those '
-                                 "rows apart, so nothing was taken. Answer them in the desk's browser window, then "
-                                 "Carry on.")
+                key = placed_key(q)
+                boxes.setdefault(key, []).append(str(q.get("label") or ""))
+                alike[key] = max(alike.get(key, 0), int(q.get("alike") or 0))
+        # (words alone never say which box of a row's: an answer sent so would go to them all, or be remembered)
+        bare = {question_key(q.get("label") or "") for q in run.questions if q.get("twin")} - {
+            question_key(q.get("label") or "") for q in run.questions if not q.get("twin")} - set(boxes)
+        offered = {placed_key(q) for q in run.questions if q.get("take_out")}
+        # (one whose answer was held back already: the person's to fill in the browser, as its card says)
+        theirs = {k: str(q.get("label") or "") for q in run.questions if q.get("in_browser")
+                  for k in (placed_key(q), once_key((), q))}
+        given: dict[str, list[str]] = {}
+        for a in answers:
+            if a.get("value") not in (None, ""):
+                given.setdefault(question_key(str(a.get("label") or "")), []).append(str(a["value"]))
+        untold: dict[str, str] = {}  # (the keys whose answers aren't used: their question, as the form asks it)
+        undone: set[str] = set()  # (and those that would take out a row the desk can't)
+        for key, values in given.items():
+            labels = boxes.get(key, [])
+            total = max(len(labels), alike.get(key, 0))
+            if TAKE_OUT in values and key not in offered:
+                undone.add(key)
+            elif key in theirs:
+                untold[key] = theirs[key]
+            elif key in bare:
+                untold[key] = next(str(q["label"]) for q in run.questions if question_key(q.get("label") or "") == key)
+            elif total > 1 and (len(labels) < total or len(values) < total or len(set(values)) > 1):
+                untold[key] = labels[0]
+        if not untold and not undone:
+            return answers, None
+        said = []
+        if untold:
+            named = " and ".join(f'"{label}"' for label in dict.fromkeys(untold.values()))
+            said.append(f"The form asks {named} in more than one row and the desk can't tell those rows apart, so your "
+                        "answer to it wasn't used. Answer it in the desk's browser window, then Carry on.")
+        if undone:
+            said.append("The desk can't take that skill out here. Delete it in the desk's browser window, then "
+                        "Carry on.")
+        told = [a for a in answers if question_key(str(a.get("label") or "")) not in {*untold, *undone}]
+        if not any(a.get("value") not in (None, "") or a.get("use_similar") for a in told):
+            raise ValueError(" ".join(said))
+        return told, " ".join(said)
 
     def _go_on(self, run: Any, given: set[str], *, pressed: bool) -> None:
         """Send a job whose card is answered on (`given`: the keys the person answered). `pressed`: the person's own
@@ -3459,12 +3500,13 @@ class Desk:
         application, or one just remembered: `kept`), or by autofill.resolve_field, the very function the fill uses,
         with an answer the box's own choices have (a tick box: one that says yes or no)? Fills nothing."""
         label = q.get("label") or ""
-        if {once_key(run.once, q), own_key(q)} & set(run.once) \
+        if {once_key(run.once, q), own_key(q)} & set(run.once) or own_key(q) in run.take_out \
                 or kept and not autofill.one_entrys(q) and question_key(label) in kept:
             return True
         # (with what the page says over and round it, which may be why the fill gives it no remembered answer)
         field = {k: q[k] for k in ("id", "label", "kind", "options", "section", "sublabel", "role", "group", "around",
-                                   "above", "heading", "named_by", *(autofill.PHENOMS if q.get("phenom") else ()))
+                                   "above", "heading", "named_by", "skill_row",
+                                   *(autofill.PHENOMS if q.get("phenom") else ()))
                  if k in q}
         try:
             ans = autofill.resolve_field(field, prof, job)

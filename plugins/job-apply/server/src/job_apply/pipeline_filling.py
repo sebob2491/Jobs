@@ -7,7 +7,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
-from collections.abc import Collection
+import time
+from collections import Counter
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -18,10 +21,13 @@ from .autofill import (SIGN_UP_DECLINED, asked_with, classes_only, clean_label, 
                        school_not_listed, site_default, typed_id, unset_choice)
 from .browser import final_text
 from .browser_blocks import card_dates, shows_end
+from .browser_hands import Hands
 
 if TYPE_CHECKING:
-    from .pipeline import Run, _Pass
+    from .pipeline import Run, _Pass, _Then
 
+# how long a skill row may take to go once its delete is pressed, seconds
+ROW_GONE_WAIT = 5
 # the boxes an Oracle application holding answers the site kept shows them in (Run.kept_looked): its lists and choices,
 # never the country and phone code lists it may set for anyone (the third review of 0.3.244)
 _KEPT_KINDS = {"select", "listbox", "combobox", "radio_group"}
@@ -29,7 +35,73 @@ _PRESET_FOR_ANYONE = re.compile(r"\b(?:country|countries|phone|dial\w*|calling c
                                 r"locale|prefix|suffix)\b")
 
 # what the card is told of a box whose answer didn't go in: what it needs to ask it, and its place (placed_key)
-_ASKED_AGAIN = ("id", "kind", "label", "section", "sublabel", "required", "options", "twin", "row_text")
+_ASKED_AGAIN = ("id", "kind", "label", "section", "sublabel", "required", "options", "twin", "row_text",
+                "skill_row", "site_adds", "take_out")
+
+
+def would_fill(run: Run, field: dict[str, Any], answer: Any = None) -> bool:
+    """Would an answer of the person's for this box go in (_fill_once)? Into an empty one, one still on its own "Not
+    Specified", which isn't an answer (Kforce's, the probe of Oct 12), one on the site's first choice where the answer
+    is another (the review of 0.3.138), or one on a wrong date the desk itself put in; never an agreement's signature,
+    typed by the person alone."""
+    value = field.get("value")
+    return not field.get("signs") and (
+        is_empty_value(value) or unset_choice(field)
+        or site_default(field) and (answer is None or norm(answer) != norm(value))
+        or value == run.left_wrong.get(pipeline.own_key(field), {}).get("value", ""))
+
+
+@dataclass
+class AskedBoxes:
+    """What a card asked under one answer's key, and the page's other boxes the same key answers, as they were then."""
+    total: int  # how many boxes on the page had the key, filled or not
+    asked: int  # how many of them the card asked
+    ids: set[str]  # the asked ones
+    others: dict[str, str]  # the rest, with what each held
+    places: set[str]  # the asked ones' own keys (pipeline.own_key), for an answer kept by its label alone
+
+
+def boxes_of(key: str, fields: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The boxes of a page that an answer kept under this key alone would be for (pipeline.once_key)."""
+    return [f for f in fields if pipeline.once_key({key}, f) == key]
+
+
+def _the_asked(run: Run, key: str, fields: list[dict[str, Any]],
+               takes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Of the empty boxes the person's answer under `key` would go in (`takes`), those their card asked; none where that
+    can't be told: the page has more boxes with the key than it had as the card was made, more would take the answer
+    than were asked, one of them wasn't asked, or the boxes were drawn again so that which is which is lost. An answer
+    kept by its label alone still goes in the asked box, where its section tells it from the rest."""
+    boxes, was = boxes_of(key, fields), run.once_boxes.get(key)
+    twins = any(f.get("twin") for f in boxes)
+    if was is None:  # (an answer no card asked for)
+        return [] if twins and len(takes) > 1 else takes
+    here, new = {str(f["id"]) for f in boxes}, [f for f in takes if str(f["id"]) not in was.ids]
+    told = len(boxes) <= was.total and len(takes) <= was.asked and not any(str(f["id"]) in was.others for f in takes)
+    if told and new:  # (a box drawn again: only in the place of one that's gone, the others still holding theirs)
+        lost = Counter(norm(v) for fid, v in was.others.items() if fid not in here and v)
+        full = Counter(norm(str(f.get("value") or "")) for f in boxes if f not in takes)
+        told = len(new) <= was.asked - len(was.ids & here) and not lost - full and not (
+            key in run.once_page and norm(str(run.once[key])) in lost)
+    if told:
+        return takes
+    return [] if twins else [f for f in takes if pipeline.own_key(f) in was.places]
+
+
+def _skill_rows(fields: Iterable[dict[str, Any]]) -> tuple[Counter[str], Counter[tuple[str, str]]]:
+    """What a skills and certifications table (Cornerstone's) holds: the names typed in its "Skill / Certification*"
+    boxes, and each named row's level."""
+    boxes = list(fields)
+    return (Counter(str(f.get("value") or "") for f in boxes if f.get("kind") == "text"
+                    and re.match(r"skill\s*/\s*certification\s*\*?$", clean_label(f.get("label") or ""), re.I)),
+            Counter((str(f["skill_row"]), str(f.get("value") or "")) for f in boxes if f.get("skill_row")))
+
+
+def _row_to_take_out(data: dict[str, Any], key: str, name: str) -> dict[str, Any] | None:
+    """The "Type" of the one row named `name` that the person chose to take out, as their card showed it (the box's own
+    `key`, its delete still plainly its own); None where it isn't so any more."""
+    rows = [f for f in data.get("fields") or [] if f.get("skill_row") == name]
+    return rows[0] if len(rows) == 1 and rows[0].get("take_out") and pipeline.own_key(rows[0]) == key else None
 
 
 def _all_shown(entries: list[dict[str, Any]], words: str) -> bool:
@@ -71,6 +143,9 @@ class FillingMixin:
 
         def _keep_heading(self, run: Run) -> None: ...
 
+        def _pause(self, run: Run, need: str, reason: str, questions: list[dict[str, Any]] | None = None,
+                   seen: dict[str, Any] | None = None, *, code: str) -> None: ...
+
         async def _look(self, text: bool = True) -> tuple[dict[str, Any], str]: ...
 
     async def _fill_once(self, run: Run, data: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -89,6 +164,7 @@ class FillingMixin:
         # (the page as it was, and each box an answer was sent to, with its key: for the "What went in" panel)
         first = data
         sent: dict[str, str] = {}
+        given = dict(run.once)  # (as given: one held back below is in run.once no more)
         for attempt in range(2):
             fields = {f["id"]: f for f in data.get("fields") or []}
             # a box's own answer (the desk's "section | label | sub-label", for a label more than
@@ -109,18 +185,18 @@ class FillingMixin:
             fills = [{"id": fid, "value": run.once[key], **({"secret": True} if typed_id(fields[fid]) else {})}
                      for fid, key in by_id.items()
                      if key in run.once and run.once_page.get(key, here) == here
-                     and not fields[fid].get("signs")  # (an agreement's signature: typed by the person alone)
                      # (never an optional box left empty before, while it still is optional and nothing says it's
                      # wrong: once required, or flagged, it's filled again: the third review of run 147's fixes)
                      and not (pipeline.own_key(fields[fid]) in run.once_left and not fields[fid].get("required")
                               and not _flagged(fields[fid], data))
-                     # (or still on its own "Not Specified", which isn't an answer: Kforce's, the probe of Oct 12; or on
-                     # the site's first choice where the answer is another: the review of 0.3.138)
-                     and (is_empty_value(fields[fid].get("value")) or unset_choice(fields[fid])
-                          or site_default(fields[fid]) and norm(run.once[key]) != norm(fields[fid].get("value"))
-                          # (or on a wrong date the desk itself put in)
-                          or fields[fid].get("value") == run.left_wrong.get(
-                              pipeline.own_key(fields[fid]), {}).get("value", ""))]
+                     and would_fill(run, fields[fid], run.once[key])]
+            # (never into a box the card didn't ask about: a row the person or the site added since, one emptied since)
+            for key in dict.fromkeys(by_id[f["id"]] for f in fills):
+                takes = [fields[f["id"]] for f in fills if by_id[f["id"]] == key]
+                asked_ids = {f["id"] for f in _the_asked(run, key, list(fields.values()), takes)}
+                fills = [f for f in fills if by_id[f["id"]] != key or f["id"] in asked_ids]
+                if not asked_ids:
+                    self._hold_answer(run, key, takes[0], here)
             if not fills:
                 break
             sent.update({f["id"]: by_id[f["id"]] for f in fills})
@@ -164,13 +240,66 @@ class FillingMixin:
                                    "error": "the site didn't keep your answer" + (
                                        ": this box takes a number" if number else ", and emptied the box again")}
         filled -= set(failed) | dropped
-        pipeline._went_in(run, [{"id": fid, "value": run.once.get(key)} for fid, key in sent.items() if key in filled],
+        pipeline._went_in(run, [{"id": fid, "value": given.get(key)} for fid, key in sent.items() if key in filled],
                           first, data, shown=data, own=True)
         if filled:
             self._log(run, f"filled {len(filled)} answer(s) you gave for this application")
         if failed:
             self._log(run, f"{len(failed)} of your answers didn't go in")
         return failed
+
+    def _hold_answer(self, run: Run, key: str, box: dict[str, Any], page: tuple) -> None:
+        """An answer of the person's that can't be told for which box it is any more (_the_asked): forgotten, so the
+        empty box is asked for what it is, and never given to it by itself."""
+        run.once.pop(key, None)
+        run.once_page.pop(key, None)
+        run.once_boxes.pop(key, None)
+        run.once_held[key] = (page, run.once_held.get(key, ((), 0))[1] + 1)
+        if box.get("twin"):
+            self._log(run, f"left “{pipeline._short(clean_label(box.get('label') or '') or 'a box')}” as it is: the "
+                      "form isn't as it was when you answered, and I can't tell which one your answer is for")
+
+    def _boxes_asked(self, run: Run, data: dict[str, Any], questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """A card's questions (every card that asks for boxes of a page calls this), each with what the page as read
+        (`data`) says of the boxes its answer would be for: kept beside the answers (Run.once_boxes) for the fill to
+        hold it to; `alike` on one of several with the same words, how many the fill would put it in, asked or not
+        (Desk._told_apart); and `in_browser` on one whose answer was held back once already, the form still having more
+        than one: the person's to fill in the browser, so the card never asks it in a loop."""
+        fields, here = data.get("fields") or [], pipeline._answers_page(data)
+        out = []
+        for q in questions:
+            own, bare = pipeline.own_key(q), pipeline.question_key(q.get("label") or "")
+            if q.get("twin") and bare != own and bare in run.once and bare in run.once_boxes \
+                    and own in run.once_boxes[bare].places and boxes_of(own, fields):
+                # (answered by its words alone while it was the only one)
+                run.once.pop(bare)
+                run.once_boxes.pop(bare)
+                self._hold_answer(run, own, q, here)
+            for key in {own, pipeline.once_key((), q)}:
+                boxes = boxes_of(key, fields)
+                mine = [x for x in questions if pipeline.once_key({key}, x) == key]
+                ids = {str(x.get("id")) for x in mine} & {str(f["id"]) for f in boxes}
+                others = [f for f in boxes if str(f["id"]) not in ids]
+                drawn = len(mine) - len(ids)  # (asked under an id the page has drawn again since)
+                again = [f for f in others if would_fill(run, f)][:drawn]
+                if run.once_page.get(key, here) != here:
+                    # (the same question on a later step: the earlier step's answer stays there, and one given now is
+                    # this step's; kept to the earlier page, it never went in and the card came back for ever)
+                    run.once.pop(key, None)
+                    run.once_page.pop(key, None)
+                if key in run.once and (now := [f for f in boxes if f in again or f not in others]) \
+                        and not _the_asked(run, key, fields, now):
+                    self._hold_answer(run, key, now[0], here)  # (an earlier answer, for another box than these)
+                run.once_boxes[key] = AskedBoxes(len(boxes), len(mine), ids | {str(f["id"]) for f in again}, {
+                    str(f["id"]): str(f.get("value") or "") for f in others if f not in again},
+                    {pipeline.own_key(x) for x in mine})
+                page, times = run.once_held.get(key, ((), 0))
+                if len(boxes) > 1 and (page == here and (q.get("twin") or times > 2) or times > 3):
+                    q = {**q, "in_browser": True}
+            if q.get("twin"):
+                q = {**q, "alike": sum(pipeline.own_key(f) == own and would_fill(run, f) for f in fields)}
+            out.append(q)
+        return out
 
     async def _autofill(self, run: Run, data: dict[str, Any], own: set[str] | None = None,
                         replacing: set[str] | None = None) -> dict[str, Any]:
@@ -326,7 +455,8 @@ class FillingMixin:
         # (the desk's own No to a sign-up never goes over what the person answered for this application, nor into a
         # question already put to them on its card: autofill's `answered`)
         asked = {pipeline.once_key((), q) for q in run.questions or [] if isinstance(q, dict)}
-        answered = {*(run.ends_looked - set(ends)), *run.once, *run.asked_once, *run.asked_once.values(), *asked} - {""}
+        answered = {*(run.ends_looked - set(ends)), *run.once, *run.once_held, *asked, *run.asked_once,
+                    *run.asked_once.values()} - {""}
         self._keep_heading(run)  # (before the resume goes in: a tab or a desk that ends midway forgets nothing)
         made, over, result = self.srv.browser.made_resumes, run.went_in.over, dict[str, Any]()
         made.pop(run.page, None)
@@ -606,6 +736,84 @@ class FillingMixin:
         self._log(run, f"deleted {last} ({school}): its Degree list has no choice for classes without a degree, and "
                   "the desk never picks a degree you didn't earn (your resume still shows the classes)")
         return True
+
+    async def _take_out_row(self, run: Run, data: dict[str, Any]) -> _Then:
+        """One skill row the person chose on the card to take out (Run.take_out), with that row's own delete: looked at
+        again and pressed in one step in the page, once, and never while the person is at work in it. ON where nothing
+        was pressed and the page goes on as ever (the row is asked about again), AGAIN once it's gone, STOP where
+        what the press led to is the person's."""
+        if not any(f.get("skill_row") for f in data.get("fields") or []):
+            return pipeline._Then.ON  # (another step: the rows aren't here yet)
+        if run.row_pressed:
+            # (a delete pressed before, whose window the desk may not have known for one: no other row's is pressed
+            # until that row is gone from the page. The rest is asked again)
+            names = {" ".join(n.split())[:80] for n in _skill_rows(data["fields"])[0]}
+            if run.row_pressed in names | {f.get("skill_row") for f in data["fields"]}:
+                if run.take_out:
+                    run.take_out.clear()
+                    run.rows_left = True
+                    self._log(run, "I took out no other row under Skills / Certifications: the one I pressed Delete "
+                              "beside before is still listed")
+                return pipeline._Then.ON
+            run.row_pressed = ""
+        if not run.take_out:
+            return pipeline._Then.ON
+        key, name = next(iter(run.take_out.items()))
+
+        def left_as_it_is() -> _Then:
+            run.take_out.pop(key, None)
+            self._log(run, "I left a row under Skills / Certifications as it is: it isn't as your card showed it")
+            return pipeline._Then.AGAIN
+
+        if _row_to_take_out(data, key, name) is None:
+            return left_as_it_is()
+        hands = Hands(run.page)
+        try:
+            await hands.listen()
+            until = time.monotonic() + pipeline.HANDS_WAIT
+            await asyncio.sleep(pipeline.HANDS_STILL)
+            while True:
+                while hands.busy(pipeline.HANDS_STILL) and time.monotonic() < until:
+                    await asyncio.sleep(pipeline.WAIT_STEP)
+                # (the page as it is now: the person's levels, given on the same card, went in since `data` was read)
+                data, _ = await self._look(text=False)
+                if not hands.busy(pipeline.HANDS_STILL) or time.monotonic() >= until:
+                    break
+            if hands.busy(pipeline.HANDS_STILL):
+                self._pause(run, "stuck", "You were at work in the page, so the desk hasn't taken out the skill you "
+                            "chose. Press Carry on once you're done, and it will.", code="skill_theirs")
+                return pipeline._Then.STOP
+            if run.status in ("skipped", "submitted"):
+                return pipeline._Then.STOP
+            row = _row_to_take_out(data, key, name)
+            run.take_out.pop(key, None)  # (before the press: never a second one)
+            if row is None or not await self.srv.browser.take_out_row(str(row["id"]), str(row["skill_box"]), name):
+                return left_as_it_is()
+        finally:
+            await hands.let_go()
+        run.took_out.add(name)
+        was, others = _skill_rows(data.get("fields") or []), _skill_rows(
+            f for f in data.get("fields") or [] if str(f.get("id")) not in (str(row["id"]), str(row["skill_box"])))
+        until = time.monotonic() + ROW_GONE_WAIT
+        while True:
+            await asyncio.sleep(pipeline.WAIT_STEP)
+            window = await self.srv.browser.new_window()
+            now = _skill_rows((await self._look(text=False))[0].get("fields") or [])
+            if window is not None or now == others or time.monotonic() > until:
+                break
+        if window is None and now == others:
+            self._log(run, "took a row out of Skills / Certifications, as you chose on the card")
+            return pipeline._Then.AGAIN
+        said = ", ".join(w for w in window or [] if norm(name) not in norm(w))
+        gone = (was[0] - others[0]).keys().isdisjoint(now[0])
+        what = (" and the site opened a window" + (f" (its buttons: {said})" if said else "") + ". Answer it"
+                if window is not None else
+                " and the other skills on the form changed too. Look them over" if gone else
+                " but the skill is still listed. Delete it yourself")
+        run.row_pressed = name
+        self._pause(run, "stuck", f"The desk pressed Delete beside the skill you chose,{what} in the desk's browser "
+                    "window, then press Carry on here. The desk won't press Delete there again.", code="skill_theirs")
+        return pipeline._Then.STOP
 
     async def _drop_added_extra(self, run: Run, data: dict[str, Any], pending: list[dict[str, Any]],
                                 added: dict[str, int], tried: set[str], filled: set[str] | None = None,
