@@ -45,6 +45,8 @@ FLOORS: dict[str, float] = {
     "job_apply.fixtures": 91.1,
     "job_apply.formjs": 98.0,
     "job_apply.from_before": 86.2,  # (tests/test_from_before.py and test_from_before_page.py alone, Jan 1)
+    "job_apply.people": 93.0,  # (tests/test_people*.py alone, Jan 1, as relay's)
+    "job_apply.relay": 95.0,
     "job_apply.hand_over": 95.0,  # (tests/test_hand_over.py and test_desk_link.py alone, Jan 1)
     "job_apply.history": 95.0,
     "job_apply.tally": 95.0,

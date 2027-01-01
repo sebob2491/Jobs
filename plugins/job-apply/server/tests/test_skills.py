@@ -135,3 +135,14 @@ def test_indeed_is_searched_in_one_message_and_handed_back_once():
     text = words("find-jobs/SKILL.md")
     assert "`add_job(url, title, company, location=<its place>, salary=<its pay>" in text
     assert "never type its description out again" in text
+
+
+def test_claude_says_whose_jobs_they_are_where_two_people_use_the_computer():
+    """Jobs handed over for the wrong person are filled in as that person: every skill that acts for somebody says so."""
+    for page in ("desk/SKILL.md", "apply/SKILL.md"):
+        assert "ask when it isn't clear" in words(page) and "switch_person(name)" in words(page), page
+    setup, gmail = words("setup/SKILL.md"), words("desk/references/gmail.md")
+    assert "switch_person(name, add=True)" in setup
+    assert "the folder `setup_status` names as `home`" in setup
+    assert "reads the account it is signed in to" in gmail and "search nothing" in gmail
+    assert "the other person's is never read for them" in words("track-responses/SKILL.md")

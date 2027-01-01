@@ -202,7 +202,8 @@ def _never_anothers(path: Path) -> Path:
 
 
 def own_file(url: str) -> bool:
-    """A file: link into the desk's own folder (~/.job-apply: its settings, saved pages, the tracker, secrets).
+    """A file: link into the desk's own folder (~/.job-apply: its settings, saved pages, the tracker, secrets), or into
+    that of anyone else who uses this computer (people.py).
     Never opened as a page or read as a posting, which would save its text where Claude reads it. In every
     spelling the browser opens: file:///home/x/..., file:/home/x/..., file:home/x/... and file://C:/Users/x/...
     (the review of 0.3.174: the last three got past a check for "file://" alone)."""
@@ -214,7 +215,7 @@ def own_file(url: str) -> bool:
         if re.fullmatch(r"[A-Za-z]:", parsed.netloc):  # file://C:/Users/... (the drive read as the host)
             path = f"/{parsed.netloc}{path}"
         where = Path(url2pathname(path)).resolve()
-        return where == home().resolve() or home().resolve() in where.parents
+        return where == home().resolve() or home().resolve() in where.parents or _in_a_persons(where) is not None
     except (OSError, ValueError):
         return True
 

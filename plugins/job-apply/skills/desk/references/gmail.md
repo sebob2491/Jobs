@@ -24,6 +24,12 @@ password. `open_job_desk()` returns `emailed_codes`: `email_codes` (the setting)
   Gmail**, under Settings, Email codes). On a no, leave it: they type the codes themselves.
 - **No Gmail tools**, or an app password that works: nothing to do here.
 
+**Two people on this computer:** the Gmail connector reads the account it is signed in to. The watch and the requests are
+those of the person you work for (`for` in each answer). Where `account` in `mail_requests()` isn't an account the
+connector has, their codes aren't there: search nothing, hand back `messages=[]`, and say that they can save an app
+password on their own desk (Settings, **Email codes**) or type the codes themselves. Before you ask to turn
+`email_codes` on for the second person, say the same. Their profile is in the folder `setup_status` names as `home`.
+
 Each time the watch ends (and whatever it printed):
 
 1. Call `mail_requests()`. Each request has the job, the employer, what it waits for

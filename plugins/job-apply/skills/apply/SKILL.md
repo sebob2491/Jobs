@@ -13,6 +13,8 @@ the user's own Submit. Don't read, save or open a posting first, and don't fill 
 1. Call `desk_apply(urls=[...], job_ids=[...])`, 25 jobs a call at most, with only the jobs the user wants to apply to.
    `list_jobs` gives the number of a job they name. If you have already read a posting here and it asks for
    something they don't have (a degree, citizenship, a clearance), say so and ask before you hand it over.
+   Where two people use this computer (answers say who they are `for`), be sure whose jobs these are first:
+   `switch_person(name)` on the user's word, and ask when it isn't clear.
 2. Tell them in one or two sentences what was queued, what was left out and why, and what will stop these jobs
    (`asks`) with where on the desk to settle it.
    - **On Indeed:** they open it there and apply themselves.

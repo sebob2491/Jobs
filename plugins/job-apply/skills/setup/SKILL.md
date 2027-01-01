@@ -5,7 +5,11 @@ description: Set up the job-apply plugin in two stages. First what the first app
 
 # Set up job-apply
 
-All of the user's data lives in `~/.job-apply/`, outside the plugin:
+All of the user's data lives in `~/.job-apply/`, outside the plugin. A second person on the same computer has a folder
+of their own, `~/.job-apply-<name>/`: `switch_person(name, add=True)` makes it, on the user's word that someone else will
+use the desk here. With two people, say whose setup this is before you start, and ask when it isn't clear. Wherever this
+skill says `~/.job-apply`, use the folder `setup_status` names as `home`. Take nothing from the other person's folder, and
+no resume from an Indeed or Gmail connector that is signed in as the other person.
 
 | Path | What |
 |---|---|

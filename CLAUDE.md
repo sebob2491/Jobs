@@ -22,9 +22,18 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     (its watch file, 127.0.0.1 alone) and hands it the tools named in `LINKED` (`POST /api/claude`); `open_job_desk` has it
     open its window (`POST /api/window/open`), and the page's key and any address holding it never reach Claude: the
     watch file holds a second key, which only the routes asked from there take (`Desk._allowed`'s `link`; another
-    refuses it unless it says so). Of two started at once one has the turn (`Turn`, `desk_starting.json`), and the
+    refuses it unless it says so). Each call names the folder it's meant for by a mark, which the desk of any other
+    refuses. Of two started at once one has the turn (`Turn`, `desk_starting.json`), and the
     other opens that one's window; while that desk has its browser open or a job
     going, no other process starts one on its profile (`browser_taken`, asked in `BrowserSession._launch`);
+  - `people.py`: who uses the desk on this computer: the first person's folder is `~/.job-apply`, another's
+    `~/.job-apply-<name>` beside it, found by looking; who was chosen last (`~/.job-apply/person.json`, read by the
+    shortcut, the doctor and the mail watch, which then run again over that folder); there are no people where
+    `JOB_APPLY_HOME` names any other folder (a test's, the live check's). The page's menu opens another's desk in a
+    process of its own (`desk_open.open_for`, `POST /api/people/open`);
+  - `relay.py`: Claude's tools for another person than this process's: each call handed whole to a second job-apply server
+    over their folder, started at the first call that needs it (`server._for_whom` settles whose call it is before
+    anything here is read, for every tool; `switch_person`);
   - `hand_over.py`: Claude's `desk_apply` and `desk_jobs`, run in the desk's own process: a job handed over is the
     person's own, queued with its Submit theirs whatever "Submit for me" says, one the desk has a card for is left as it
     is, and what is told of a card is never an answer, a code or its log;
@@ -638,6 +647,22 @@ words stored again after a wait of more than 5 minutes. No test, check or review
   is given only for a job recorded as sent, from its own folder, when the person presses for it, on a desk opened on its
   own (never inside Claude); it is never in the state, a log, a report or a tool's answer. "Apply to the best 10" only
   ticks openings (`/api/pick`, which reads and saves nothing): Apply stays the person's press.
+- **Two people on one computer:** a person is a folder and a process (`people.py`), and nothing of one's ever reaches
+  another's application, page, log or Claude's answer about them. `JOB_APPLY_HOME` never changes in a running process, and
+  none reads another person's folder for more than the first name in its profile and where their desk is running.
+  - Somebody added starts with nothing of anyone's: no key, password, employer list, setting or file. A password or key
+    set in one's environment never goes along to another's process, and a path in a profile that leads into another
+    person's folder is read as the same place in their own (`config.expand`). What the page keeps in the browser is kept
+    for each, as two desks may have the same address at different times.
+  - Every consent, switch and limit (making passwords, autopilot, "Submit for me") is each folder's own, asked of each
+    person on their own desk.
+  - Claude works for one person at a time. It changes only at `switch_person` or `open_job_desk`, never in the middle of a
+    piece of work by a press on a page; each answer says who it is `for` once there are two. A name that means nobody, or
+    two, changes nothing, and nobody is added but on the page or on the user's word. A call whose second server died
+    is never made again by itself.
+  - Only the page's key opens another person's desk, never the link's. An update waits until no person's desk is filling a
+    job, or can't say, and an installer until each other desk running from its files is closed. Starting at sign-in is the
+    first person's desk alone.
 - **Updating:** the desk's Update button fetches only this repository's own Release (the repository named in the
   installed `plugin.json`; nothing the page or the network's answer says changes where from), over https, and runs the
   installer only after its SHA-256 matches the Release's checksum file. It runs with the person's own rights, never

@@ -72,6 +72,11 @@
   the email app password's limits, `email_tracking`, Jobs at once, Troubleshooting, bot
   checks (always the user's) and passwords. It's worked out from the same settings the desk
   acts on, so when the user asks "what will the desk do for me?", point them there.
+- **Two people on one computer**: each has a desk of their own, in its own window, over their own folder. With two,
+  "For <name>" stands under the page's name, and pressing it lists the people: choosing one opens their desk, and this
+  one goes on with its jobs. Someone is added there or in Settings, Updates and about (**Add a person**): their desk
+  starts at setup, with nothing of anyone else's. Both can fill at once. **Update now** waits until the other person's
+  desk is closed, or done filling. Starting at sign-in is the first person's desk alone.
 - **A newer version**: the desk looks at the plugin's published version when it starts and
   every few hours, and says when a newer one is out: the user presses **Update now** under
   Settings, Updates and about (or, in a copy inside Claude, runs the two update commands, then

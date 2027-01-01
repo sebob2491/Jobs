@@ -161,6 +161,25 @@ def test_one_persons_resume_is_never_anothers(home, monkeypatch):
     assert config.expand("~/.job-apply-sam/resume.pdf") == home / ".job-apply" / "resume.pdf"
 
 
+def test_no_page_of_anybodys_folder_is_opened_as_a_posting(home, tmp_path, monkeypatch):
+    sam = made(home, ".job-apply-sam", "Sam")
+    for folder in (sam, home / ".job-apply"):
+        assert config.own_file((folder / "profile.yaml").as_uri())
+    assert not config.own_file((home / "posting.html").as_uri())
+    monkeypatch.setenv("JOB_APPLY_HOME", str(made(tmp_path, "anywhere", "Test")))
+    assert config.own_file((sam / "profile.yaml").as_uri())
+
+
+def test_a_second_persons_first_run_is_told_from_their_own_template(srv, home, monkeypatch):
+    """The template's own resume line, with nothing at it, is no file the person named."""
+    from job_apply.desk import Desk
+
+    monkeypatch.setenv("JOB_APPLY_HOME", str(people.add("Sam").folder))
+    desk = Desk(srv)
+    said = desk.state()["profile"]
+    assert said["first_run"] and desk._no_resume(config.Profile.load())
+
+
 def test_a_password_set_for_one_person_does_not_go_along_to_another(home, monkeypatch):
     sam = people.Person("sam", made(home, ".job-apply-sam", "Sam"), "Sam")
     monkeypatch.setenv("JOB_APPLY_SECRET_WORKDAY_PASSWORD", "alex-only")

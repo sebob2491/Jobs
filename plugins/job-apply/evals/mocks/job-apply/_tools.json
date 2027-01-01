@@ -729,13 +729,18 @@
   },
   {
    "name": "open_job_desk",
-   "description": "Open the Job Desk: a page on this computer that lists recommended openings from\n    every employer, ranked against the profile, and applies to the ones the user picks\n    with one button. It fills each application in the automation browser up to its\n    review page, pauses for anything that needs the user (questions it can't answer,\n    sign-ins, bot checks, emailed codes), and submits only when they press Submit or turn\n    on \"Submit for me\". It stays up while Claude Code runs. Where a Job Desk is already running\n    (the Start menu's, or another Claude session's), its window is opened and no second desk is\n    started: the answer says `already_open`. `opened_in_browser` says whether the window opened;\n    the page's address is never given, as it holds a private key.",
+   "description": "Open the Job Desk: a page on this computer that lists recommended openings from\n    every employer, ranked against the profile, and applies to the ones the user picks\n    with one button. It fills each application in the automation browser up to its\n    review page, pauses for anything that needs the user (questions it can't answer,\n    sign-ins, bot checks, emailed codes), and submits only when they press Submit or turn\n    on \"Submit for me\". It stays up while Claude Code runs. Where a Job Desk is already running\n    (the Start menu's, or another Claude session's), its window is opened and no second desk is\n    started: the answer says `already_open`. `opened_in_browser` says whether the window opened;\n    the page's address is never given, as it holds a private key.\n\n    person: whose desk, where more than one person uses this computer (switch_person lists them): Claude works for them\n    from here on. With none, whoever was chosen last. Each has a desk and a window of their own.",
    "inputSchema": {
     "properties": {
      "open_browser": {
       "default": true,
       "title": "Open Browser",
       "type": "boolean"
+     },
+     "person": {
+      "default": "",
+      "title": "Person",
+      "type": "string"
      }
     },
     "type": "object",
@@ -1083,6 +1088,26 @@
     },
     "type": "object",
     "title": "submit_applicationArguments"
+   }
+  },
+  {
+   "name": "switch_person",
+   "description": "Who Claude works for, where more than one person uses the Job Desk on this computer (each has their own profile,\n    answers, passwords, jobs and desk). With no name: who there are, and who it is now. With a name (as `people` gives\n    it, or their first name): every tool works for that person from here on, until this or open_job_desk says otherwise.\n    Use it when the user says whose jobs these are, and ask them when it isn't clear; never guess.\n\n    add: make a new person of that name. Only on the user's word: it makes an empty folder for them, and setting up\n    their profile comes next (the setup skill).",
+   "inputSchema": {
+    "properties": {
+     "person": {
+      "default": "",
+      "title": "Person",
+      "type": "string"
+     },
+     "add": {
+      "default": false,
+      "title": "Add",
+      "type": "boolean"
+     }
+    },
+    "type": "object",
+    "title": "switch_personArguments"
    }
   },
   {

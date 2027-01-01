@@ -9,6 +9,11 @@ A web page on the user's computer, served by this plugin, that they drive with b
 against their profile, **Apply** fills in the ones they ticked, each up to its review page, and **Submit** sends one.
 There is one desk, whoever opened it (the Start menu or Claude): your tools work with the one that's open.
 
+**Two people on one computer** each have their own desk, profile and jobs, and every answer says who it is `for`. Say
+whose jobs they are before you hand any over, and ask when it isn't clear. `switch_person(name)` or
+`open_job_desk(person=name)` changes it, on the user's word alone. Their files are in the folder `setup_status` names as
+`home`: never put one person's in the other's.
+
 ## Open it
 
 1. Run `setup_status`. If the profile is missing required fields, run the `setup` skill first: the desk fills forms

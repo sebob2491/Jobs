@@ -2175,7 +2175,7 @@ class Desk:
             text = config.profile_path().read_text(encoding="utf-8")
         except OSError:
             return False
-        return re.search(r"^\s*resume:\s*~/\.job-apply/resume\.pdf\s*(#.*)?$", text, re.M) is not None
+        return re.search(r"^\s*resume:\s*~/\.job-apply(?:-[^/\s]+)?/resume\.pdf\s*(#.*)?$", text, re.M) is not None
 
     def _missing(self, prof: config.Profile) -> list[str]:
         """What the page's notices say the profile lacks: config's list, but for someone who set up for hourly work

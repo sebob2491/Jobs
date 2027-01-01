@@ -19,6 +19,9 @@ only read messages that mention companies in their tracker. If they agree, set
 off themselves on the Job Desk: **Let Claude look for replies in my email**, under Settings, Job
 search). If they decline, stop.
 
+Where two people use this computer (answers say who they are `for`), search only the inbox of the person you work for:
+one the Gmail connector isn't signed in to isn't there to search, and the other person's is never read for them.
+
 ## Steps
 
 1. `list_jobs` with no filter. Keep jobs whose status is `applied`,

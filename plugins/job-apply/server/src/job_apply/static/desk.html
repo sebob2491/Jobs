@@ -6194,7 +6194,7 @@ function announce() {
     if (checksWaiting.size && (!state.work_going || Date.now() - Math.min(...checksWaiting.values()) >= CHECKS_WAIT_MS)) {
       checksWaiting.clear();
       try {
-        const n = new Notification("Job Desk", {body: checksNotice(waitingChecks.length), tag: "jobdesk-checks"});
+        const n = new Notification("Job Desk" + forWhom(), {body: checksNotice(waitingChecks.length), tag: "jobdesk-checks"});
         n.onclick = () => { window.focus(); n.close(); };
       } catch (e) { /* as above */ }
     }
