@@ -222,6 +222,33 @@ def test_a_change_to_one_goes_in_this_application(srv, desk):
     assert desk.applier.runs[job_id].once[question_key(WEEKENDS)] == "No"
 
 
+def test_a_change_left_empty_says_what_goes_in(srv, desk):
+    config.save_answer(START, "The first of May")
+    _stopped(srv, desk, "Example Fab", [_ask(START), _ask(WELD)])
+
+    async def body(page):
+        await page.click(f"{CARD} details.before summary")
+        await page.click(f"{CARD} details.before li button")
+        await page.evaluate("refresh()")
+        said = await _seen(page, f"{CARD} .kept")
+        ids = (await page.get_attribute(f'{CARD} input[data-q="{START}"]', "aria-describedby")).split()
+        return said, await page.evaluate("(id) => document.getElementById(id).innerText", ids[-1])
+    said = "Left empty, \u201cThe first of May\u201d goes in as before."
+    assert _page(desk, body) == ([said], said)
+
+
+def test_a_paused_queue_is_said_where_a_resume_lets_a_job_go_on(srv, desk, no_resume):  # noqa: F811
+    _with_a_job(JOB)
+    run = _wants_resume(srv, desk)
+    desk.applier.paused = True
+
+    async def body(page):
+        await _pick(page, f'.task[data-task="{run.job_id}"] [data-job-act=pick_resume]')
+        await page.wait_for_function("document.querySelector('#toast').innerText.includes('resume now')")
+        return await page.inner_text("#toast")
+    assert "1 job that waited for it can go on once you carry on with the queue." in _page(desk, body)
+
+
 def test_what_is_being_typed_is_never_folded_away_nor_lost(srv, desk):
     """An answer given on another card while the person types theirs here."""
     job_id = _stopped(srv, desk, "Example Fab", [_ask(START), _ask(WEEKENDS, YES_NO), _ask(WELD)])

@@ -3724,7 +3724,7 @@ class Desk:
             self.applier.pressed.add(run.job_id)  # (answered on its card: it goes even while the queue is paused)
 
     def _answered(self, run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any],
-                  kept: set[str] | None = None) -> bool:
+                  kept: set[str] | None = None, looked: from_before.Looked | None = None) -> bool:
         """Is this question of a stopped job's card answered now: by the person (an answer of theirs for this
         application, or one just remembered: `kept`), or by autofill.resolve_field, the very function the fill uses,
         with an answer the box's own choices have (a tick box: one that says yes or no)? Fills nothing."""
@@ -3733,7 +3733,7 @@ class Desk:
                 or kept and not autofill.one_entrys(q) and question_key(label) in kept \
                 and not autofill.not_asked(q, run.remembered):
             return True
-        ans = from_before.found(run, q, prof, job)
+        ans = from_before.found(run, q, prof, job, looked)
         if ans is None:
             return False
         if q.get("options"):
@@ -3763,37 +3763,44 @@ class Desk:
             if run.job_id == but or not self._waits_for_this(run, prof):
                 continue
             job = self._run_job(run)
-            if not all(self._answered(run, q, prof, job) for q in run.questions):
+            # (_given: never round again for one the page didn't take, which its card asks)
+            if not all(self._given(run, q, prof, job) for q in run.questions):
                 continue
             if self._carry(run):
                 sent.append(run.job_id)
         return sent
 
-    @staticmethod
-    def _waits_for_this(run: Any, prof: config.Profile) -> bool:
+    @classmethod
+    def _waits_for_this(cls, run: Any, prof: config.Profile) -> bool:
         """Does a waiting job wait for answers alone, or for a resume the profile has by now and nothing else but
-        answers? Never one held for the queue, restarted, waiting to try again, sent on from this stop before, or whose
-        card holds a question that is the person's alone; nor, stopped for a resume, one that may have been sent."""
+        answers (_may_carry)?"""
+        return cls._may_carry(run) and (not run.wants_resume or bool(prof.document_files("resume")))
+
+    @staticmethod
+    def _may_carry(run: Any) -> bool:
+        """May a waiting job go on by itself once its questions are answered, or once there is a resume where it stopped
+        for one? Never one held for the queue, restarted, waiting to try again, sent on from this stop before, that may
+        have been sent or was led off its application, or whose card holds a question that is the person's alone."""
         if run.status != "needs_you" or run.blocking or run.left_at_restart or run.retry_at \
-                or run.rechecked == run.paused_at:
+                or run.rechecked == run.paused_at or run.maybe_sent or run.led_off:
             return False
         if any(q.get(k) for q in run.questions for k in ("error", "account", "about", "employer_id")):
             return False
         if run.need == "questions" and run.code == "questions":
             return bool(run.questions)
-        return run.wants_resume == "only" and bool(prof.document_files("resume")) \
-            and not any(q.get("in_browser") for q in run.questions) \
-            and not (run.maybe_sent or run.pressed_before or run.looks_sent or run.seen_sent)
+        return run.wants_resume == "only" and not any(q.get("in_browser") for q in run.questions) \
+            and not (run.pressed_before or run.looks_sent or run.seen_sent)
 
     def _carry(self, run: Any) -> bool:
         """Send a waiting job on by itself, once a stop: False where it was marked finished or skipped meanwhile."""
         run.rechecked = run.paused_at
+        said = ("you have a resume now, so it carries on by itself" if run.wants_resume else
+                "every question on its card is answered now, so it carries on by itself")
         try:
-            self.applier._log(run, "you have a resume now, so it carries on by itself" if run.wants_resume else
-                              "every question on its card is answered now, so it carries on by itself")
             self._go_on(run, set(), pressed=False)
         except (KeyError, ValueError):  # (it stays as it is)
             return False
+        self.applier._log(run, said)
         return True
 
     def _answered_meanwhile(self, run: Any) -> None:
@@ -3824,14 +3831,15 @@ class Desk:
             return True
         return self._answered(run, q, prof, job)
 
-    def _given(self, run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any]) -> bool:
+    def _given(self, run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any],
+               looked: from_before.Looked | None = None) -> bool:
         """Is this question of a waiting job's card answered (the Questions sheet leaves it out)? An account form's
         security question by the answers given for that form; any other as _answered, but an optional ID left empty."""
         if q.get("account"):
             return self._settled(run, q, prof, job)
         # (nor one whose answer the fill had and the page didn't take: asked, here and on its card)
-        return self._answered(run, q, prof, job) and (
-            own_key(q) not in run.wont_take or from_before.answer(run, q, prof, job) is not None)
+        return self._answered(run, q, prof, job, looked=looked) and (
+            own_key(q) not in run.wont_take or from_before.answer(run, q, prof, job, looked) is not None)
 
     def _card_answered(self, run: Any, question: dict[str, Any]) -> bool:
         """Is this question of a card's answered for its application already (the day's summary doesn't time it)?"""
@@ -4163,13 +4171,15 @@ class Desk:
                 # itself, so the card folds it away with its answer to see (from_before_view) and its words count the
                 # rest. On public()'s copies: never the answer)
                 asked_for = self._run_job(stop, t)
-                before = from_before.answers(stop, prof, asked_for)
+                looked: from_before.Looked = {}  # (each question looked up once for all of this)
+                before = from_before.answers(stop, prof, asked_for, looked)
                 mine["questions"] = [
                     {**q, "sheet": similar.sheet_key(q, mine.get("company") or ""),
-                     **({"given": True} if i in before or self._given(stop, q, prof, asked_for) else {}),
+                     **({"given": True} if i in before or self._given(stop, stop.questions[i], prof, asked_for, looked)
+                        else {}),
                      **({"before": True} if i in before else {})}
                     for i, q in enumerate(mine["questions"])]
-                mine["reason"] = reason_now(stop, before, resume)
+                mine["reason"] = reason_now(stop, before, resume, self._may_carry(stop))
                 if stop.wants_resume and not resume:  # (its card's two ways to add one)
                     mine["no_resume"] = "make" if self._can_make(prof) else "pick"
         for waiting, shown in runs.items():  # (a job whose emailed code Claude is looking for in the person's Gmail)

@@ -2873,7 +2873,9 @@ async function sendResume(file) {
 }
 function resumeSaved(out) {
   const n = (out.carried || []).length;
-  toast("That is your resume now." + (!n ? "" : n === 1 ? " 1 job that waited for it carries on." : ` ${n} jobs that waited for it carry on.`));
+  const jobs = n === 1 ? "1 job that waited for it" : `${n} jobs that waited for it`;
+  toast("That is your resume now." + (!n ? "" : state.paused ? ` ${jobs} can go on once you carry on with the queue.`
+    : ` ${jobs} ${n === 1 ? "carries" : "carry"} on.`));
 }
 
 // Apply to selected: what will stop these jobs, said once before they go (the same list isn't asked about twice), then
@@ -4302,7 +4304,7 @@ function turnsSaid(list) {
 // folded into one line above the rest: each question with its answer, fetched as the line is opened (/api/before, never
 // in the state), and Change, which asks it as ever. Set on the cards as they are, never written in their HTML, so what
 // is being typed stays: a box the person is in, or has typed in, is never folded away
-const beforeChange = new Set();  // (a question whose Change was pressed: its job, stop and place)
+const beforeChange = new Map();  // (a question whose Change was pressed: its job, stop and place, and its answer)
 const firstBox = (card) => card && [...card.querySelectorAll("[data-body] [data-q]")].find((el) => !el.closest("[data-asked][hidden]"));
 function beforeSync(runs = allRuns()) {
   const stops = new Set();
@@ -4317,6 +4319,7 @@ function beforeSync(runs = allRuns()) {
       const fold = !!q.before && !!box && !beforeChange.has(key) && !box.value && box !== document.activeElement;
       if (ask && ask.hidden !== fold) ask.hidden = fold;
       if (fold) folded.push(i);
+      beforeKept(ask, box, beforeChange.get(key));
     });
     const n = folded.length, all = n === (r.questions || []).length;
     const said = `${n}${all ? "" : " more"} ${n === 1 ? "is" : "are"} answered from before. See ${n === 1 ? "it" : "them"}`;
@@ -4324,7 +4327,19 @@ function beforeSync(runs = allRuns()) {
     if (line.firstElementChild.textContent !== said) line.firstElementChild.textContent = said;
     if (line.dataset.folded !== folded.join()) { line.dataset.folded = folded.join(); if (line.open) beforeFill(line); }
   }
-  for (const key of [...beforeChange]) if (!stops.has(key)) beforeChange.delete(key);
+  for (const key of [...beforeChange.keys()]) if (!stops.has(key)) beforeChange.delete(key);
+}
+// Under a box whose Change was pressed: what goes in if it is left empty, as the answer from before still does
+function beforeKept(ask, box, answer) {
+  const had = ask && ask.querySelector(".kept");
+  if (answer === undefined || !box) { if (had) had.remove(); return; }
+  if (had) return;
+  const said = document.createElement("p");
+  said.className = "small kept";
+  said.id = `kept-${beforeKept.n = (beforeKept.n || 0) + 1}`;
+  said.textContent = `Left empty, \u201c${answer}\u201d goes in as before.`;
+  ask.append(said);
+  box.setAttribute("aria-describedby", [box.getAttribute("aria-describedby"), said.id].filter(Boolean).join(" "));
 }
 async function beforeFill(line) {
   const job = line.dataset.before, list = line.querySelector("ul"), folded = () => (line.dataset.folded || "").split(",");
@@ -4339,7 +4354,7 @@ async function beforeFill(line) {
     change.textContent = "Change";
     change.setAttribute("aria-label", `Change your answer to ${a.label}`);
     change.addEventListener("click", () => {
-      if (r) beforeChange.add(`${r.job_id}:${r.paused_at}:${a.i}`);
+      if (r) beforeChange.set(`${r.job_id}:${r.paused_at}:${a.i}`, a.answer);
       beforeSync();
       line.closest("form").querySelector(`[data-asked="${a.i}"] [data-q]`)?.focus();
     });

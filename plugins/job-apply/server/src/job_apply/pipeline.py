@@ -2493,6 +2493,7 @@ def _count(n: int, noun: str) -> str:
 # What a card stopped for a missing resume alone says to do: its buttons add one (desk.html's makeResume, pickResume)
 ADD_RESUME = "Add one here, and the job carries on by itself."
 ADD_RESUME_ASKS = "Add one here, and answer the rest."
+ADD_RESUME_THEN = "Add one here, then press Carry on."  # (a job that doesn't go on by itself: Desk._may_carry)
 
 
 def _a_resume(f: dict[str, Any]) -> bool:
@@ -2534,10 +2535,11 @@ def _asks_said(asks: list[dict[str, Any]]) -> str:
                "Save and carry on." if optional else ""))
 
 
-def reason_now(run: Run, before: Collection[int], resume: bool) -> str:
+def reason_now(run: Run, before: Collection[int], resume: bool, by_itself: bool = True) -> str:
     """A waiting job's words as its card says them now: counting only the questions it still asks, without those
     answered from before (`before`, their places: from_before.answers), and, where it stopped for a resume the profile
-    has by now (`resume`), saying so. The stop's own words (Run.reason) stay as they are."""
+    has by now (`resume`), saying so; `by_itself`: whether it goes on by itself once it does. The stop's own words
+    (Run.reason) stay as they are."""
     asked = [q for q in run.questions if not q.get("in_browser")]
     left = [q for i, q in enumerate(run.questions) if i not in before and not q.get("in_browser")]
     said = run.reason
@@ -2552,7 +2554,7 @@ def reason_now(run: Run, before: Collection[int], resume: bool) -> str:
         said = said.replace(f" {ADD_RESUME_ASKS}", "").replace(f" {ADD_RESUME}", "")
     elif run.wants_resume and not left:
         said = said.replace(ADD_RESUME_ASKS, ADD_RESUME)
-    return said
+    return said if by_itself else said.replace(ADD_RESUME, ADD_RESUME_THEN)
 
 
 _ROBOT = re.compile(r"not a robot|captcha|verify (?:that )?you(?:'re| are) (?:a )?human", re.I)
