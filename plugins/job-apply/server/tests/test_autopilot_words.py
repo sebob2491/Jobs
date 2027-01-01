@@ -170,7 +170,7 @@ ROOT = Path(__file__).resolve().parents[4]
 @pytest.mark.parametrize("doc, said", [
     ("README.md", ["click in one of its boxes, or click anywhere once the desk has filled the page",
                    "press **Carry on** and the desk fills that step"]),
-    ("CLAUDE.md", ["A key, a press in a box, or a press anywhere once the desk has filled the page"]),
+    ("docs/RULES.md", ["A key, a press in a box, or a press anywhere once the desk has filled the page"]),
     ("plugins/job-apply/skills/desk/references/applying.md", [
         "clicks in one of its boxes, or clicks anywhere on a page once the desk has filled it"]),
     ("plugins/job-apply/skills/desk/references/autopilot.md", ["**Carry on** has the desk fill that step"])])
