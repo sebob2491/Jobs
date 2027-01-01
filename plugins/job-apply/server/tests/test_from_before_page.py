@@ -287,3 +287,13 @@ def test_a_card_stopped_for_something_else_folds_its_answered_questions_too(srv,
     line, asked, turns, row = _page(desk, body)
     assert line == ["1 is answered from before. See it"] and asked == [] and "question" not in turns, turns
     assert "Answer" not in row
+
+
+@pytest.mark.parametrize("hint, like", [("dd/mm/yyyy", "31/01/2027"), ("mm/dd/yyyy", "01/04/2027")])
+def test_a_date_box_is_asked_in_its_own_order(srv, desk, hint, like):
+    """Where the site reads the day first, a hint in the US order had 3 May typed for March 5."""
+    _stopped(srv, desk, "Example Fab", [{**_ask(START), "date": hint}])
+
+    async def body(page):
+        return await page.get_attribute(f'{CARD} input[data-q="{START}"]', "placeholder")
+    assert _page(desk, body) == f"a date, like {like}"

@@ -3378,7 +3378,7 @@ function question(jobId, q, i, repeated = false, company = "") {
     const dated = (q.date || q.input_type === "date" || q.input_type === "month")
       && !/^(month|day|year)$/i.test(q.sublabel || "");
     input = `<input type="text" data-q="${esc(key)}" autocomplete="off"${dated
-      ? ` placeholder="a date, like 01/04/2027"` : ""}>`;
+      ? ` placeholder="a date, like ${/^d/i.test(q.date || "") ? "31/01/2027" : "01/04/2027"}"` : ""}>`;
   }
   // where it is, for a box whose words alone don't say ("Contact Details: Phone", "Date (Month)")
   // (and, for the entries a group opened, whose they are: "Citizenship Status* (for Canada)", the statuses of the
