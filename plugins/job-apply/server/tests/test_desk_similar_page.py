@@ -80,6 +80,7 @@ async def _card(srv, monkeypatch, state, offers=None, *, hold=None, decline=None
             await page.route("**/api/answer", answered)
             await open_desk(page, desk, "home")
             await page.wait_for_selector("#needs [data-open]")
+            await page.evaluate("() => document.getElementById('needs-more').click()")  # (Show N more: every card)
             await page.evaluate(
                 "() => document.querySelectorAll('[data-open][aria-expanded=false]').forEach((b) => b.click())")
             await page.wait_for_selector('form[data-answer="1"] [data-q]')

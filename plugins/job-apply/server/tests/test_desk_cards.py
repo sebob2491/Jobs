@@ -156,6 +156,8 @@ def _cards(srv, monkeypatch, state: dict, storage: dict | None = None, press: li
                         await page.wait_for_selector("#remembered-card[data-loaded]", state="attached")
                     if at == "settings/applying":  # (What the desk has learned, asked of the desk when the panel opens)
                         await page.wait_for_selector("#learned[data-loaded]", state="attached")
+                    # (and Needs you's "Show N more" pressed)
+                    await page.evaluate("() => document.getElementById('needs-more').click()")
                     await page.evaluate("() => document.querySelectorAll('details:not(.handoff)')"
                                         ".forEach((d) => { d.open = true; })")
                     # (and every job's card opened, as a person would, by its chevron: four or more in a list start

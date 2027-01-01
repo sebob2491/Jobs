@@ -64,7 +64,7 @@ All
 4
 Not interested
 1
-Apply to the best 10
+Pick the best 10
 10
 25
 All

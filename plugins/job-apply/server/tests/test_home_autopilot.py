@@ -282,6 +282,7 @@ def test_with_autopilot_off_home_is_as_it_was(srv, job_apply_home, monkeypatch):
 
     async def body(page):
         await page.wait_for_selector("#needs > .task")
+        await page.evaluate("() => { document.getElementById('home-more').open = true; }")  # (jobs wait)
         return [await page.is_visible("#tiles"), await page.is_visible("#home-cols"), await page.is_hidden("#ap-home"),
                 await page.inner_text("#next-h"), await page.locator("[data-act=ap-see]").count()]
 

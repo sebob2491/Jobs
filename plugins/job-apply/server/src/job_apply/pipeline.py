@@ -6582,7 +6582,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 got = formseen.check(_learn_place(run, run.url), _form_shape(run.page_info), time.strftime("%Y-%m-%d"))
                 if got is not None:
                     run.form_check = {"last": got}
-        if need in NOTED or need == "questions" and any(q.get("error") for q in run.questions):
+        # (what the profile itself lacks, a resume say, is no fault of the desk's: nothing to file)
+        failed_fill = need == "questions" and any(q.get("error") for q in run.questions)
+        if code != "profile_gap" and (need in NOTED or failed_fill):
             self._take_note(run)
         if need == "questions" or self._similar_tasks or run.similar:
             self._suggest_soon(run, need)

@@ -59,6 +59,8 @@ async def _page(srv, monkeypatch, state_name: str, answers: list | None = None, 
             page.on("dialog", on_dialog)
             await open_desk(page, desk)
             await page.wait_for_selector("#plugin-version:not(:empty)")
+            # (Show N more pressed: every card)
+            await page.evaluate("() => document.getElementById('needs-more').click()")
             await page.evaluate(_OPEN_ALL)
             await page.wait_for_timeout(100)
             yield page, calls
@@ -127,20 +129,20 @@ def test_each_card_has_one_main_button(srv, job_apply_home, monkeypatch):
     for name, controls in {**stops, **ready}.items():
         outside = [c for c in controls if c[2] != "more"]
         assert len([c for c in outside if c[3] and c[1] != "link"]) <= 1, (name, controls)
-        # (at most one plain button beside the main: the card's next)
+        # (at most two buttons in view: the card's main one and its next. Only Submit has the main colour)
         if name != "Example Refusing#0":
-            assert len([c for c in outside if not c[3] and c[1] not in ("report", "letter")]) <= 1, (name, controls)
+            assert len([c for c in outside if c[1] not in ("report", "letter")]) <= 2, (name, controls)
+        assert all(c[1] == "submit" for c in controls if c[3]), (name, controls)
     mains = {name.split("#")[0]: _main(c) for name, c in {**stops, **ready}.items()}
-    assert mains["Example Questions"] == ["Save and carry on"], mains
-    assert mains["Example Sign In"] == ["Show in browser"], mains
-    assert mains["Example Captcha"] == ["Submit"], mains
-    assert mains["Example Failed"] == ["Try again"], mains
-    assert mains["Example Letter"] == ["Use it"], mains
-    assert mains["Example Ready"] == ["Submit"], mains
-    assert mains["Example Site Error"] == ["Try now"], mains
-    # (a watched stop whose tab came to say it went in: its main button is the person's own press marking it applied,
-    # and the Carry on its words name for "if not" is in view)
-    assert mains["Example Looks Sent"] == ["Looks sent: mark as applied"], mains
+    assert mains["Example Captcha"] == ["Submit"] and mains["Example Ready"] == ["Submit"], mains
+    # (what was the card's main button is still there in view, plain: in its row or beside it, never under More)
+    for who, label in (("Example Questions", "Save and carry on"), ("Example Sign In", "Show in browser"),
+                       ("Example Failed", "Try again"), ("Example Letter", "Use it"), ("Example Site Error", "Try now"),
+                       ("Example Looks Sent", "Looks sent: mark as applied")):
+        card = {c[0]: c for c in {**stops, **ready}[who + "#0"]}
+        assert card[label][2] != "more", (who, card)
+    # (a watched stop whose tab came to say it went in: the person's own press marking it applied, and the Carry on its
+    # words name for "if not", are in view)
     looks_sent = {c[0]: c for c in stops["Example Looks Sent#0"]}
     assert looks_sent["Looks sent: mark as applied"][1] == "applied", looks_sent
     assert looks_sent["Carry on"][2] != "more", looks_sent
