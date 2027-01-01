@@ -262,6 +262,7 @@ def test_a_switch_the_person_has_not_touched_follows_the_profile(srv, job_apply_
 
     async def body(page, d):
         await _go(page, 7)
+        await page.click("#setup-rest-said")
         await page.uncheck("[data-sw-switch=indeed_search]")
         config.set_setting("quiet_browser", False)
         await page.wait_for_function("!document.querySelector('[data-sw-switch=quiet_browser]').checked")

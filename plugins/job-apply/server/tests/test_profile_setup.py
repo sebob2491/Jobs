@@ -417,7 +417,7 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 await page.click("#setup-next")
                 await page.wait_for_function("!window.setupBusy")
                 await page.wait_for_function("!window.setupBusy")  # (the desk reads the town first)
-                assert "Step 3 of 5" in await page.inner_text("#setup-steps")
+                assert "Step 3 of 6" in await page.inner_text("#setup-steps")
                 await page.set_input_files("#setup-file", str(resume))
                 await page.wait_for_selector("#setup [data-act=setup-read]:not([disabled])")
                 assert (template_home / "resume.pdf").read_bytes() == PDF
@@ -435,13 +435,17 @@ def test_the_page_walks_a_new_person_through_setting_up(srv, template_home, fake
                 await page.check("[data-sf-age][value='21']")
                 await page.click("#setup-next")
                 await page.wait_for_function("!window.setupBusy")
+                # (the quick questions: each may be left)
+                assert await page.inner_text("#setup-h") == "A few quick questions"
+                await page.click("#setup-next")
+                await page.wait_for_function("!window.setupBusy")
                 assert await page.locator("#setup-schools .setup-row").count() == 2
                 assert await page.locator("#setup-schools input:checked").count() == 0
                 # Next with the schools' Yes or No unanswered: the window stays on their step and says why, under it
                 await page.click("#setup-next")
                 await page.wait_for_function("!window.setupBusy")
                 await page.wait_for_selector("#setup-error:not([hidden])")
-                assert "Step 4 of 5" in await page.inner_text("#setup-steps")
+                assert "Step 5 of 6" in await page.inner_text("#setup-steps")
                 said = await page.inner_text("#setup-error")
                 assert "finished it" in said, said
                 assert await page.get_attribute("[data-k=finished][data-i='0'][value=yes]", "aria-invalid") == "true"

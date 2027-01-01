@@ -845,8 +845,12 @@ button.pickbtn .small { display: block; font-weight: 400; max-width: 100%; white
 #setup .consent { margin: 12px 0; display: block; }
 #setup iframe.resume-shown { width: 100%; height: 420px; border: 1px solid var(--control-line); background: #fff; }
 #setup .consent label { display: flex; gap: 8px; align-items: baseline; }
+.card .setrow details.meaning { margin: 2px 0 0; padding: 0; border: 0; font-size: 13px; }
+.setrow details.meaning summary { width: fit-content; cursor: pointer; color: var(--accent); }
 #setup details.meaning { margin: 4px 0 0 26px; }
 #setup details.meaning summary { cursor: pointer; color: var(--accent); }
+#setup-rest { margin: 14px 0 0; }
+#setup-rest > summary { cursor: pointer; font-size: 15px; font-weight: 600; min-height: 24px; }
 #setup-lists label { display: flex; gap: 8px; align-items: baseline; margin-top: 8px; }
 #setup-lists input { align-self: flex-start; margin-top: 4px; }
 #setup .chip.pick { font-size: 15px; }
@@ -877,7 +881,8 @@ button.pickbtn .small { display: block; font-weight: 400; max-width: 100%; white
 .setup-row > .wide { grid-column: 1 / -1; }
 fieldset.yesno { border: 0; padding: 0; margin: 10px 0; }
 fieldset.yesno legend { font-size: 14px; padding: 0; margin-bottom: 4px; }
-fieldset.yesno label { margin-right: 18px; }
+fieldset.yesno:has([aria-invalid=true]) legend { color: var(--bad); }
+fieldset.yesno label { display: inline-block; margin-right: 18px; }
 label.consent { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0; }
 label.consent input { margin-top: 3px; }
 
@@ -1264,6 +1269,7 @@ body.stopped > :not(#stopped) { display: none; }
           <p class="small" style="margin: 12px 18px 0">Most applications ask these, and your profile doesn't say. Answer once:
             the desk fills them in at every employer from then on (kept with your other answers, lower on this page).</p>
           <div id="bank"></div>
+          <details id="bank-more" hidden><summary id="bank-more-said"></summary><div id="bank-rest"></div></details>
           <details id="bank-done" hidden><summary>Your answers</summary><div id="bank-given"></div></details>
         </section>
         <p class="page-none" id="bank-none" hidden>No common questions to show yet.</p>
@@ -1374,8 +1380,9 @@ body.stopped > :not(#stopped) { display: none; }
               <div class="card-head"><h3 id="ap-h">Autopilot</h3></div>
               <div class="setrow">
                 <div><p class="t" id="ap-on-name">Let the desk find, fill and send applications by itself, every day</p>
-                  <p class="s" id="ap-on-said">Each day the desk searches, fills up to 10 openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake.</p></div>
-                <input type="checkbox" class="switch" id="ap-on" aria-labelledby="ap-on-name" aria-describedby="ap-on-said">
+                  <p class="s" id="ap-on-short">It looks for jobs, fills them in and sends the ones it is sure of. The rest wait for you.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="ap-on-said">Each day the desk searches, fills up to 10 openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake.</p></details></div>
+                <input type="checkbox" class="switch" id="ap-on" aria-labelledby="ap-on-name" aria-describedby="ap-on-short">
               </div>
               <div class="setrow">
                 <div><label class="t" for="ap-at">When it searches each day</label></div>
@@ -1407,39 +1414,46 @@ body.stopped > :not(#stopped) { display: none; }
                    asked before either turns it on) -->
               <div class="setrow">
                 <div><p class="t" id="set-auto-name">Submit for me</p>
-                  <p class="s" id="set-auto-said">Off: the desk stops at every review page, and you press Submit. On: an application is submitted without asking when every required answer on it is your profile's or yours and nothing else on it needs a look. Any other waits for you, with what to look at.</p></div>
-                <input type="checkbox" class="switch" id="set-auto" aria-labelledby="set-auto-name" aria-describedby="set-auto-said">
+                  <p class="s" id="set-auto-short">On, it sends an application when nothing on it needs a look from you.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-auto-said">Off: the desk stops at every review page, and you press Submit. On: an application is submitted without asking when every required answer on it is your profile's or yours and nothing else on it needs a look. Any other waits for you, with what to look at.</p></details></div>
+                <input type="checkbox" class="switch" id="set-auto" aria-labelledby="set-auto-name" aria-describedby="set-auto-short">
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-practice-name">Practice mode (nothing is sent)</p>
-                  <p class="s" id="set-practice-said">The desk fills everything in and sends nothing. It makes no accounts and agrees to nothing while this is on. Good for a first try.</p></div>
-                <input type="checkbox" class="switch" id="set-practice" data-setting="submit_mode" data-on="dry_run" data-off="review" aria-labelledby="set-practice-name" aria-describedby="set-practice-said">
+                  <p class="s" id="set-practice-short">The desk fills everything in and sends nothing.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-practice-said">The desk fills everything in and sends nothing. It makes no accounts and agrees to nothing while this is on. Good for a first try.</p></details></div>
+                <input type="checkbox" class="switch" id="set-practice" data-setting="submit_mode" data-on="dry_run" data-off="review" aria-labelledby="set-practice-name" aria-describedby="set-practice-short">
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-accounts-name">Make my accounts</p>
-                  <p class="s" id="set-accounts-said">As jobs are queued, the desk makes a strong password for each job system that has none. It makes your account at each employer with it, and agrees in your name to the site's terms, and to being considered for other open positions where the site requires it, and nothing else. Never job alerts or a newsletter. When a site refuses your password, it resets it through the site's own Forgot password email. Security questions and picture codes are left to you.</p></div>
-                <input type="checkbox" class="switch" id="set-accounts" data-setting="manage_accounts" data-state="manage_accounts_setting" aria-labelledby="set-accounts-name" aria-describedby="set-accounts-said">
+                  <p class="s" id="set-accounts-short">It makes your account at each employer with a strong password, and agrees to the site's terms for you.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-accounts-said">As jobs are queued, the desk makes a strong password for each job system that has none. It makes your account at each employer with it, and agrees in your name to the site's terms, and to being considered for other open positions where the site requires it, and nothing else. Never job alerts or a newsletter. When a site refuses your password, it resets it through the site's own Forgot password email. Security questions and picture codes are left to you.</p></details></div>
+                <input type="checkbox" class="switch" id="set-accounts" data-setting="manage_accounts" data-state="manage_accounts_setting" aria-labelledby="set-accounts-name" aria-describedby="set-accounts-short">
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-notices-name">Agree to required notices and statements for me</p>
-                  <p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment.</p></div>
-                <input type="checkbox" class="switch" id="set-notices" data-setting="accept_notices" aria-labelledby="set-notices-name" aria-describedby="set-notices-said">
+                  <p class="s" id="set-notices-short">Only the ones an application can't go on without.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment.</p></details></div>
+                <input type="checkbox" class="switch" id="set-notices" data-setting="accept_notices" aria-labelledby="set-notices-name" aria-describedby="set-notices-short">
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-cookies-name">Cookie banners</p>
-                  <p class="s" id="set-cookies-said">Declined wherever the site lets you. A banner with no way to decline waits for you, unless you choose to accept those.</p></div>
-                <span class="seg" id="set-cookies" data-setting="accept_cookies" role="group" aria-labelledby="set-cookies-name" aria-describedby="set-cookies-said">
+                  <p class="s" id="set-cookies-short">Declined wherever the site lets you.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-cookies-said">Declined wherever the site lets you. A banner with no way to decline waits for you, unless you choose to accept those.</p></details></div>
+                <span class="seg" id="set-cookies" data-setting="accept_cookies" role="group" aria-labelledby="set-cookies-name" aria-describedby="set-cookies-short">
                   <button data-value="false" aria-pressed="false">Decline</button><button data-value="true" aria-pressed="false">Accept if there is no other way</button></span>
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-quiet-name">Keep the desk's browser in the background</p>
-                  <p class="s" id="set-quiet-said">The desk never brings the desk's browser window or one of its tabs to the front by itself, so it doesn't take over your computer. A job that needs you waits on the desk's page; press Show in browser to see its tab.</p></div>
-                <input type="checkbox" class="switch" id="set-quiet" data-setting="quiet_browser" aria-labelledby="set-quiet-name" aria-describedby="set-quiet-said">
+                  <p class="s" id="set-quiet-short">Its window never comes to the front by itself.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-quiet-said">The desk never brings the desk's browser window or one of its tabs to the front by itself, so it doesn't take over your computer. A job that needs you waits on the desk's page; press Show in browser to see its tab.</p></details></div>
+                <input type="checkbox" class="switch" id="set-quiet" data-setting="quiet_browser" aria-labelledby="set-quiet-name" aria-describedby="set-quiet-short">
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-decline-name">Say No to marketing emails and texts when a site insists on an answer</p>
-                  <p class="s" id="set-decline-said">When a site won't go on until you answer whether you want emails, texts or alerts, and one of its choices is a plain No, the desk picks that No. It never says Yes and never ticks a box. Off: it asks you on the job's card.</p></div>
-                <input type="checkbox" class="switch" id="set-decline" data-setting="decline_sign_ups" aria-labelledby="set-decline-name" aria-describedby="set-decline-said">
+                  <p class="s" id="set-decline-short">It picks a plain No, and never says Yes.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-decline-said">When a site won't go on until you answer whether you want emails, texts or alerts, and one of its choices is a plain No, the desk picks that No. It never says Yes and never ticks a box. Off: it asks you on the job's card.</p></details></div>
+                <input type="checkbox" class="switch" id="set-decline" data-setting="decline_sign_ups" aria-labelledby="set-decline-name" aria-describedby="set-decline-short">
               </div>
               <div class="setrow">
                 <div><p class="t" id="at-once-name">Jobs at once</p>
@@ -1455,15 +1469,17 @@ body.stopped > :not(#stopped) { display: none; }
               </div>
               <div class="setrow">
                 <div><p class="t" id="learn-me-name">Remember the button I press when the desk is stuck</p>
-                  <p class="s" id="learn-me-said">When the desk can't find the button that moves a step on and you press it yourself, it remembers that button's words for that employer's page and presses it next time. It never learns a Submit, an agreement, a sign-in or anything you type.</p></div>
-                <input type="checkbox" class="switch" id="learn-me" aria-labelledby="learn-me-name" aria-describedby="learn-me-said">
+                  <p class="s" id="learn-me-short">The desk presses it for you next time at that employer.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="learn-me-said">When the desk can't find the button that moves a step on and you press it yourself, it remembers that button's words for that employer's page and presses it next time. It never learns a Submit, an agreement, a sign-in or anything you type.</p></details></div>
+                <input type="checkbox" class="switch" id="learn-me" aria-labelledby="learn-me-name" aria-describedby="learn-me-short">
                 <p class="set-ok" id="learn-me-ok" role="status" hidden>Saved</p>
               </div>
               <div class="setrow">
                 <div><p class="t" id="similar-me-name">Suggest answers I've given to similar questions</p>
-                  <p class="s" id="similar-me-said">When a form asks something in new words, the desk asks a model whether it means the same as a question you've answered. Only the questions' words are sent, never your answers or anything about you, and nothing is filled until you say yes.</p>
+                  <p class="s" id="similar-me-short">A model is sent the questions' words, never your answers. Nothing is filled until you say yes.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="similar-me-said">When a form asks something in new words, the desk asks a model whether it means the same as a question you've answered. Only the questions' words are sent, never your answers or anything about you, and nothing is filled until you say yes.</p></details>
                   <p class="s" id="similar-me-by"></p></div>
-                <input type="checkbox" class="switch" id="similar-me" aria-labelledby="similar-me-name" aria-describedby="similar-me-said similar-me-by">
+                <input type="checkbox" class="switch" id="similar-me" aria-labelledby="similar-me-name" aria-describedby="similar-me-short similar-me-by">
                 <p class="set-ok" id="similar-me-ok" role="status" hidden>Saved</p>
               </div>
               <!-- (what the desk has learned: asked of the desk (/api/learned) when this panel opens and after each Forget,
@@ -1478,8 +1494,9 @@ body.stopped > :not(#stopped) { display: none; }
               <details class="setmore"><summary>For fixing the desk</summary>
                 <div class="setrow">
                   <div><p class="t" id="troubleshoot-name">Troubleshooting</p>
-                    <p class="s" id="troubleshoot-said">For getting the desk going at more employers. It searches every list and shows only the openings where the desk doesn't go all the way yet. Nothing is submitted while it is on.</p></div>
-                  <input type="checkbox" class="switch" id="troubleshoot" aria-labelledby="troubleshoot-name" aria-describedby="troubleshoot-said">
+                    <p class="s" id="troubleshoot-short">For getting the desk going at more employers.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="troubleshoot-said">For getting the desk going at more employers. It searches every list and shows only the openings where the desk doesn't go all the way yet. Nothing is submitted while it is on.</p></details></div>
+                  <input type="checkbox" class="switch" id="troubleshoot" aria-labelledby="troubleshoot-name" aria-describedby="troubleshoot-short">
                 </div>
               </details>
             </section>
@@ -1897,7 +1914,7 @@ body.stopped > :not(#stopped) { display: none; }
       <div id="setup-read"></div>
     </section>
     <section data-step="5" hidden>
-      <p class="small">Hourly applications ask these. Skip any you like.</p>
+      <p class="small">Applications ask these most. Skip any you like.</p>
       <div id="setup-basic"></div>
       <div id="setup-work-more"></div>
     </section>
@@ -1949,6 +1966,11 @@ body.stopped > :not(#stopped) { display: none; }
   <form method="dialog">
     <h2 id="preflight-h">Before these go</h2>
     <ul id="preflight-lines"></ul>
+    <div id="preflight-asks" hidden>
+      <p class="small">Applications ask these most. Each one you answer is one stop fewer, here and on later ones.</p>
+      <div id="preflight-questions"></div>
+      <p id="preflight-more-row"><button type="button" class="link" id="preflight-more"></button></p>
+    </div>
     <p class="small bad" id="preflight-said" role="alert" hidden></p>
     <div class="actions">
       <button type="button" class="primary" id="preflight-make" hidden>Make a simple one</button>
@@ -2802,10 +2824,32 @@ function askNotInterested(url) {
 // Enter or Escape never applies. Its answer: "apply" (Apply anyway), "first" (See to these first), or "" when closed
 // any other way (Escape): then it only closes, the person left where they were. `none`: the line that says there is no
 // resume, where that is one of them: the window then offers the two ways to add one ("make", or "picked" once a file
-// was chosen and saved) before anything else
-function askPreflight(lines, none = "") {
+// was chosen and saved) before anything else. `asks`: the common questions the window asks itself, in place of their
+// line (askedFirst); Apply keeps what was picked and then answers, and says why where one couldn't be kept. Its other
+// answer then is "more", the way to all of them on Your answers
+const ASK_FIRST = 4;
+const isCommon = (line) => /common question/i.test(line);
+const asksPicked = new Map();  // (picked there and not kept yet: a question's id, its answer)
+const asksSkipped = new Set();  // (asked this visit, in setup or before Apply, and left: not asked again)
+const askedFirst = () => (state.bank || []).filter((q) => unanswered(q) && q.kind === "choice" && !asksSkipped.has(q.id)).slice(0, ASK_FIRST);
+// What was picked, kept as the Common questions card keeps it; the rest are left for this visit
+async function keepAsked(asks) {
+  for (const q of asks) {
+    const answer = asksPicked.get(q.id);
+    if (!answer) { asksSkipped.add(q.id); continue; }
+    try { await api("/api/bank", {id: q.id, answer}); } catch (e) {
+      throw new Error(`Your answer to \u201c${q.ask}\u201d couldn't be saved, so nothing was queued: ${e.message}`);
+    }
+    changes += 1;
+    if (asksPicked.get(q.id) === answer) asksPicked.delete(q.id);  // (never one picked since, in a window opened later)
+  }
+}
+let preflightTurn = 0;  // (each opening of the window its own: a save begun in one closed since answers for no other)
+function askPreflight(lines, none = "", asks = []) {
+  const turn = preflightTurn += 1;
   const d = $("preflight"), make = $("preflight-make"), pick = $("preflight-pick"), said = $("preflight-said");
-  const rest = lines.filter((line) => line !== none);
+  if (asks.length) lines = lines.filter((line) => !isCommon(line));
+  const rest = lines.filter((line) => line !== none), go = $("preflight-apply");
   make.hidden = !none || !(state.profile || {}).can_make_resume;
   pick.hidden = !none;
   pick.className = none && make.hidden ? "primary" : "";
@@ -2813,9 +2857,28 @@ function askPreflight(lines, none = "") {
   $("preflight-first").hidden = !rest.length;
   $("preflight-first").className = none ? "" : "primary";
   // (only the common questions said: Answer them, or Not now; with other lines too, the first things to see to first)
-  const only = lines.length === 1 && /common question/i.test(lines[0]);
+  const only = lines.length === 1 && isCommon(lines[0]);
   $("preflight-first").textContent = only ? "Answer them" : "See to these first";
-  $("preflight-apply").textContent = only ? "Not now" : none ? "Apply without" : "Apply anyway";
+  go.textContent = only ? "Not now" : none ? "Apply without" : rest.length ? "Apply anyway" : "Apply";
+  const more = common().filter(unanswered).length - asks.length, questions = $("preflight-questions");
+  $("preflight-asks").hidden = !asks.length;
+  questions.innerHTML = asks.map((q) => askRadios(`pf-${q.id}`, q.ask, q.choices || [], asksPicked.get(q.id) || "", `data-ask="${q.id}"`)).join("");
+  questions.onchange = (e) => asksPicked.set(e.target.dataset.ask, e.target.value);
+  questions.onkeydown = (e) => { if (e.key === "Enter") e.preventDefault(); };  // (Enter there presses no button)
+  $("preflight-more-row").hidden = more <= 0;
+  $("preflight-more").textContent = `${more} more on Your answers`;
+  $("preflight-more").onclick = () => d.close("more");
+  go.onclick = async (e) => {
+    if (!asks.length) return;
+    e.preventDefault();
+    if (go.disabled) return;
+    go.disabled = true;
+    said.hidden = true;
+    const here = () => d.open && turn === preflightTurn;
+    try { await keepAsked(asks); if (here()) d.close("apply"); } catch (err) { if (here()) { said.textContent = err.message; said.hidden = false; } }
+    if (turn === preflightTurn) go.disabled = false;
+  };
+  go.disabled = false;
   $("preflight-lines").replaceChildren(...lines.map((line) => {
     const li = document.createElement("li");
     li.textContent = line;
@@ -2826,14 +2889,14 @@ function askPreflight(lines, none = "") {
     const file = await pickResumeFile();
     if (!file || !d.open) return;
     pick.disabled = true;
-    try { resumeSaved(await sendResume(file)); d.close("picked"); } catch (e) { said.textContent = e.message; said.hidden = false; }
+    try { resumeSaved(await sendResume(file)); if (turn === preflightTurn) d.close("picked"); } catch (e) { if (turn === preflightTurn) { said.textContent = e.message; said.hidden = false; } }
     pick.disabled = false;
   };
   return new Promise((resolve) => {
     d.addEventListener("close", () => resolve(d.returnValue), {once: true});
     d.returnValue = "";
     d.showModal();
-    (none ? make.hidden ? pick : make : $("preflight-first")).focus();
+    (none ? make.hidden ? pick : make : rest.length || !asks.length ? $("preflight-first") : questions.querySelector("input:checked")).focus();
   });
 }
 
@@ -2886,23 +2949,31 @@ async function applyTicked(urls, auto) {
   const due = () => (state.profile || {}).first_run || ((state.profile || {}).setup_left || []).includes(7);
   if (due()) await refresh();  // (finished on another open desk since, perhaps)
   if (due()) { await openSetup(false, "consents"); return; }
-  // (that there's no resume is asked once for one press of Apply: with one added, the rest of the lines are asked on
-  // their own, and the same press goes on)
+  // (that there's no resume, and the common questions, are asked once for one press of Apply: with a resume added, the
+  // rest of the lines are asked on their own, and the same press goes on)
+  let asks = askedFirst();
   for (let asked = false; ;) {
     const pre = await api("/api/preflight", {urls}), none = asked ? "" : pre.no_resume || "";
     // (the common questions line is said once a visit: after the person goes ahead with it shown, it's left out)
-    const lines = (pre.lines || []).filter((l) => !(questionsSeen && /common question/i.test(l)) && !(asked && l === pre.no_resume));
+    const lines = (pre.lines || []).filter((l) => !((questionsSeen || asked) && isCommon(l)) && !(asked && l === pre.no_resume));
     const said = lines.join("\n");
-    if (!said || said === preflightSeen) break;
-    const answer = await askPreflight(lines, none);
+    if (!said || said === preflightSeen) {
+      // (what was picked beside the resume's line, before one was added: kept before anything is queued)
+      if (asked) { try { await keepAsked(asks); } catch (e) { alert(e.message); return; } questionsSeen = true; }
+      break;
+    }
+    if (!lines.some(isCommon) && !asked) asks = [];
+    const answer = await askPreflight(lines, none, asked ? [] : asks);
     if (answer === "make" || answer === "picked") {
       asked = true;
       if (answer === "make" && !await makeResume()) { toast("No resume was made. Press Apply again to go on."); return; }
       continue;
     }
+    if (answer === "more") { seeToCommon(); return; }
     if (answer !== "apply") { if (answer === "first") seeToFirst(lines.find((l) => l !== none)); return; }
+    if (asked) { try { await keepAsked(asks); } catch (e) { alert(e.message); return; } }
     preflightSeen = said;
-    if (lines.some((l) => /common question/i.test(l))) questionsSeen = true;
+    if (asked || lines.some(isCommon)) questionsSeen = true;
     break;
   }
   let out;
@@ -2930,15 +3001,15 @@ async function applyTicked(urls, auto) {
 // Accounts and passwords with that job system's form open), on its own page (Your answers, or Settings' Email codes or Accounts and
 // passwords), scrolled to
 function seeToCommon() {
-  bankAll = true;  // (every one unanswered, not only the most asked four: each stops a job)
+  $("bank-more").open = true;  // (every one unanswered, not only the most asked: each stops a job)
   goTo("answers");  // (its card's page)
   renderBank();
   $("bank-card").scrollIntoView({block: "start"});
-  const first = document.querySelector("#bank [data-fact], #bank [data-bank]");
-  if (first) first.focus();  // (the facts come first in the card)
+  const first = document.querySelector("#bank [data-bank], #bank-rest [data-bank], #bank-rest [data-fact]");
+  if (first) first.focus();
 }
 function seeToFirst(line) {
-  if (/common question/i.test(line) && !$("bank-card").hidden) {
+  if (isCommon(line) && !$("bank-card").hidden) {
     seeToCommon();
     return;
   }
@@ -3311,7 +3382,7 @@ function question(jobId, q, i, repeated = false, company = "") {
     const dated = (q.date || q.input_type === "date" || q.input_type === "month")
       && !/^(month|day|year)$/i.test(q.sublabel || "");
     input = `<input type="text" data-q="${esc(key)}" autocomplete="off"${dated
-      ? ` placeholder="a date, like 01/04/2027"` : ""}>`;
+      ? ` placeholder="a date, like ${/^d/i.test(q.date || "") ? "31/01/2027" : "01/04/2027"}"` : ""}>`;
   }
   // where it is, for a box whose words alone don't say ("Contact Details: Phone", "Date (Month)")
   // (and, for the entries a group opened, whose they are: "Citizenship Status* (for Canada)", the statuses of the
@@ -4940,33 +5011,31 @@ function renderStart() {
   if ($("start-lines").dataset.html !== html) { $("start-lines").innerHTML = html; $("start-lines").dataset.html = html; }
 }
 
-// The unanswered ones the card shows until Show all is pressed: the first the desk gives (the most asked, or for hourly
-// work what its forms ask first), so the cards under it stay in sight on a first visit
-const BANK_SHOWN = 4;
-let bankAll = false;
-
+// The card: of the six most asked (the first the desk gives: autofill's for_the_card) the ones not answered yet; the rest
+// in one fold, the yes or no about the person's background last; then the answers given
+const BANK_FIRST = 6;
 function renderBank() {
   const bank = state.bank || [], facts = state.facts || [];
   $("bank-card").hidden = !bank.length && !facts.length;
   $("bank-none").hidden = !!bank.length || !!facts.length;  // (its page says so in a line, while there's no card)
   const open = bank.filter(unanswered), given = bank.filter((q) => !open.includes(q));
   const openFacts = facts.filter(unanswered), givenFacts = facts.filter((f) => !openFacts.includes(f));
-  $("bank-count").textContent = bankSaid();
-  $("bank-count").className = "pill " + (open.length || openFacts.length ? "warn" : "good");
-  // (in the order the desk gives them: the most asked first, or for hourly work what its forms ask first)
-  const shown = bankAll ? open : open.slice(0, BANK_SHOWN);
-  const more = open.length - shown.length;
+  const most = bank.slice(0, BANK_FIRST), first = most.filter(unanswered), rest = open.filter((q) => !first.includes(q));
+  const others = rest.length + openFacts.length, other = `${others} other${others === 1 ? "" : "s"}`;
+  $("bank-count").textContent = first.length ? `${first.length} of the most asked left${others ? `, ${other}` : ""}`
+    : others ? `${other} left` : "All answered";
+  $("bank-count").className = "pill " + (first.length ? "warn" : "good");
   // (by group, each under its own line: what the desk does with a Yes and a No differs from one group to the next)
   const groups = [...new Set(openFacts.map((f) => f.group))];
   const background = openFacts.length ? [{key: "facts-h", html: `<div class="bankh"><h3 class="t">About your background</h3></div>`},
     ...groups.flatMap((g) => { const of = openFacts.filter((f) => f.group === g);
       return [{key: `note:${g}`, html: `<p class="small factnote" data-note="${esc(g)}">${esc(of[0].note || "")}</p>`},
         ...of.map(factQuestion)]; })] : [];
-  const questions = [...shown.map(bankQuestion), ...(more ? [{key: `more:${open.length}`, html: `<p class="bankq"><button
-    class="link" data-act="bank-all">Show all ${open.length}</button></p>`}] : [])];
-  // (for hourly work those come first: the background questions are the government's and patents among others)
-  patch($("bank"), (state.profile || {}).setup_path === "hourly" ? [...questions, ...background]
-    : [...background, ...questions]);
+  patch($("bank"), first.length || !others ? first.map(bankQuestion)
+    : [{key: "most-done", html: `<p class="small bankq">You have answered the most asked ones.</p>`}]);
+  $("bank-more").hidden = !others;
+  $("bank-more-said").textContent = `More, asked less often (${others})`;
+  patch($("bank-rest"), [...rest.map(bankQuestion), ...background]);
   $("bank-done").hidden = !given.length && !givenFacts.length;
   patch($("bank-given"), [...givenFacts.map(factQuestion), ...given.map(bankQuestion)]);
 }
@@ -6447,26 +6516,27 @@ let setupWork = {path: "", kinds: [], titles: [], miles: null, lists: [], first:
                  listsTouched: false, pathPicked: false, read: null, ageAsked: true};
 var setupBusy = false;  // (a var: tests wait for window.setupBusy)
 let setupOffered = false;
-// Screens: 1 welcome, 2 what kind of work, 3 where, 4 about you, 5 jobs and schools, 6 what the desk may do. The
+// Screens: 1 welcome, 2 what kind of work, 3 where, 4 about you, 5 quick questions, 6 jobs and schools, 7 what the desk may do. The
 // welcome is for a first run alone; the step line counts the rest.
 const SETUP_STEPS = ["What kind of work", "Where", "About you", "A few quick questions", "Your jobs and schools",
                      "What the desk may do for you"];
 const SETUP_LAST = 7;
-// (the quick questions are for the hourly path alone: the others skip that screen)
-const setupHasBasic = () => setupWork.path === "hourly";
+// (the quick questions: a screen with none to ask, a profile having a line for each, is skipped)
+const setupHasBasic = () => setupWork.path === "hourly" || setupBasicShown().length > 0;
 const setupNext = (step, by) => { let n = step + by; if (n === 5 && !setupHasBasic()) n += by; return n; };
 const setupTotal = () => SETUP_STEPS.length - (setupHasBasic() ? 0 : 1);
 const setupNumber = () => setupStep - 1 - (setupStep > 5 && !setupHasBasic() ? 1 : 0);
 // the settings the consents screen adds to the profile's three: each its place (the profile's settings, or the desk's own),
-// a plain sentence, and the id of the Settings row whose wording it shows under What this means
+// a plain sentence, the id of the Settings row whose wording it shows under What this means, and, for the line of the
+// closed fold they're in, what it does in a few words
 const SETUP_SWITCHES = [
-  ["decline_sign_ups", "profile", "Say No to marketing emails and texts when a site insists on an answer.", "set-decline-said"],
-  ["email_codes", "profile", "Let Claude read my sign-in codes through Gmail.", "set-email-codes-said"],
-  ["quiet_browser", "profile", "Keep the desk's browser in the background.", "set-quiet-said"],
-  ["indeed_search", "profile", "Also look for jobs on Indeed.", "set-indeed-said"],
-  ["learn_from_me", "desk", "Remember a button I press when the desk is stuck.", "learn-me-said"],
-  ["suggest_similar", "desk", "Suggest an answer I gave before when a question is worded differently.", "similar-me-said"],
-  ["data_updates", "profile", "Get new employers and towns once a day.", "set-data-said"]];
+  ["decline_sign_ups", "profile", "Say No to marketing emails and texts when a site insists on an answer.", "set-decline-said", "no to marketing"],
+  ["email_codes", "profile", "Let Claude read my sign-in codes through Gmail.", "set-email-codes-said", "sign-in codes read by Claude in Gmail"],
+  ["quiet_browser", "profile", "Keep the desk's browser in the background.", "set-quiet-said", "the desk's browser in the background"],
+  ["indeed_search", "profile", "Also look for jobs on Indeed.", "set-indeed-said", "a look on Indeed too"],
+  ["learn_from_me", "desk", "Remember a button I press when the desk is stuck.", "learn-me-said", "a button you press remembered"],
+  ["suggest_similar", "desk", "Suggest an answer I gave before when a question is worded differently.", "similar-me-said", "questions' words sent to a model to suggest your earlier answers"],
+  ["data_updates", "profile", "Get new employers and towns once a day.", "set-data-said", "new employers once a day"]];
 const SETUP_PATH_LIST = [["hourly", "Hourly work", "Stores, food, warehouses, hotels and more"],
   ["office", "Office work", "Help desk, IT, HR and other desk jobs"],
   ["technician", "Technician and trades", "Equipment, maintenance and field service"]];
@@ -6594,25 +6664,30 @@ const setupBoxSelector = (box) => {
   if (box.startsWith("auth:")) return `${screen}[data-sf-auth="${box.slice(5)}"]`;
   return `${screen}[data-sf="${box}"]`;
 };
-function setupSay(text, box = "") {
+// (`missing`: every box the words are about, where they are about several, `box` the first of them: each is marked)
+function setupSay(text, box = "", missing = [], typing = false) {
   document.querySelectorAll("#setup [aria-invalid]").forEach((x) => { x.removeAttribute("aria-invalid"); x.removeAttribute("aria-describedby"); });
   setupHomeError();
   const err = $("setup-error");
-  setupWork.said = text ? {text, box} : null;
+  setupWork.said = text ? {text, box, missing} : null;
   $("setup-theirs").hidden = true;
   const boxes = text && box ? [...document.querySelectorAll(setupBoxSelector(box))] : [];
   const at = document.activeElement;
   const go = !!boxes.length && (!at || at === document.body || at === $("setup-h") || !!at.closest("#setup-actions"));
   // (said once to a screen reader: with the box, as the focus goes to it, or by itself where the focus stays)
   if (go) err.removeAttribute("role"); else err.setAttribute("role", "alert");
-  setupUnder(boxes);
+  setupUnder(boxes, missing);
   err.textContent = text;
   err.hidden = !text;
   if (go) boxes[0].focus();
-  if (boxes.length) err.scrollIntoView({block: "nearest"});
+  if (boxes.length && !typing) err.scrollIntoView({block: "nearest"});
 }
 // The error put under these boxes (never in a box's label, whose words are its name), a fold they're in opened
-function setupUnder(boxes) {
+function setupUnder(boxes, missing = []) {
+  for (const x of missing.flatMap((b) => [...document.querySelectorAll(setupBoxSelector(b))])) {
+    x.setAttribute("aria-invalid", "true");
+    x.setAttribute("aria-describedby", "setup-error");
+  }
   if (!boxes.length) return;
   const box = boxes[0], cell = box.closest("fieldset.yesno") || box.closest(".cell") || box.parentElement, fold = box.closest("details");
   if (fold) fold.open = setupWork.moreOpen = true;
@@ -6686,7 +6761,7 @@ async function openSetup(byItself = false, how = "walk", kept = false) {
                shut: false, lastBox: null, said: null};
   setupAutoLists();
   const bank = state.bank || [];
-  for (const id of out.form.basic || []) {
+  for (const id of new Set([...(out.form.basic || []), ...(out.form.basic_other || [])])) {
     const q = bank.find((x) => x.id === id), said = q && q.answer ? q.answer : "";
     setupWork.basic[id] = setupWork.basicWas[id] = said;
   }
@@ -6742,7 +6817,7 @@ const setupDiffers = (x, y) => JSON.stringify(x) !== JSON.stringify(y);
 const SETUP_LIST = [[2, "Kind of work", "The job titles and kinds of work Find jobs looks for"],
   [3, "Where", "Your town, how far you will go, and the employer lists"],
   [4, "About you", "Your name, address, age, right to work, self-identification and resume"],
-  [5, "Quick questions", "Yes or No questions hourly applications ask"],
+  [5, "Quick questions", "The questions most applications ask"],
   [6, "Jobs and schools", "The jobs and schools applications ask about"],
   [7, "What the desk may do for you", "Cookies, accounts, notices and other choices"]];
 function renderSetupList() {
@@ -6812,15 +6887,24 @@ function renderSetup() {
       <input type="checkbox" data-sf-consent="${k}" ${f.settings[k] ? "checked" : ""} aria-describedby="setup-says-${k}"> <strong>${esc(label)}</strong></label>
       <p class="small" id="setup-says-${k}">${esc(says)}</p>
       <details class="meaning"><summary>What this means</summary><p class="small">${esc(more)}</p></details></div>`).join("")
-      + SETUP_SWITCHES.map(([k, , label, row]) => `<div class="consent"><label>
+      + `<details id="setup-rest"${setupWork.restOpen ? " open" : ""}><summary id="setup-rest-said"></summary>${SETUP_SWITCHES.map(([k, , label, row]) => `<div class="consent"><label>
       <input type="checkbox" data-sw-switch="${k}" ${setupWork.sw[k] ? "checked" : ""}> <strong>${esc(label)}</strong></label>
-      <details class="meaning"><summary>What this means</summary><p class="small">${esc((document.getElementById(row) || {}).textContent || "")}</p></details></div>`).join("");
+      <details class="meaning"><summary>What this means</summary><p class="small">${esc((document.getElementById(row) || {}).textContent || "")}</p></details></div>`).join("")}</details>`;
+    const rest = $("setup-rest");
+    rest.addEventListener("toggle", () => { setupWork.restOpen = rest.open; });
+    setupRestSaid();
   }
   $("setup-back").hidden = setupStep <= setupMin;
   $("setup-next").hidden = setupIsDone() || setupStep === 0 || setupWork.mode === "resume";  // (there, its own button)
   $("setup-next").textContent = single ? "Save" : setupStep === 1 && !(f.resume || {}).found ? "I don't have one" : "Next";
   $("setup-next").disabled = setupWork.reading;
   $("setup-save").hidden = !setupIsDone();
+}
+// The line of the last screen's fold: which of the other switches are on, in words
+function setupRestSaid() {
+  const on = SETUP_SWITCHES.filter(([k]) => setupWork.sw[k]).map((x) => x[4]), off = SETUP_SWITCHES.length - on.length;
+  $("setup-rest-said").textContent = !on.length ? `${off} more, all off`
+    : `${on.length} more ${on.length === 1 ? "is" : "are"} set for you: ${inWords(on)}${off ? ` (${off} off)` : ""}`;
 }
 // Screen 1, a first run's: the resume, read at once as it's picked, or "I don't have one"
 function renderSetupFirst() {
@@ -6910,23 +6994,32 @@ function setupTownMoved() {
   }
   setupSayFilled();
 }
-// Screen 5, the hourly path's: the few Yes or No questions hourly applications ask most (the Common questions card's own
-// entries, config.SETUP_BASIC), each left alone (nothing written) unless the person picks Yes or No
+// Screen 5: the few questions the applications for this kind of work ask most (the Common questions card's own entries,
+// config.SETUP_BASIC for hourly work and SETUP_BASIC_OTHER for the rest), each left alone (nothing written) unless the
+// person answers it
 // (the work permit is a question for someone under 18: not shown to a person who said they are 18 or older)
 // (the age picked in this window, else the one the profile has)
-const setupBasicShown = () => ((setupForm || {}).basic || []).filter((id) => !(id === "work_permit" && ["18-20", "21"].includes(
-  setupWork.bracket || ageOf((setupForm || {}).work_authorization || {}, (setupForm || {}).age_16))));
+const setupBasicShown = () => ((setupForm || {})[setupWork.path === "hourly" ? "basic" : "basic_other"] || []).filter((id) =>
+  !(id === "work_permit" && ["18-20", "21"].includes(
+    setupWork.bracket || ageOf((setupForm || {}).work_authorization || {}, (setupForm || {}).age_16))));
+// What the start date's buttons type: words a form's date box takes as a day, its list as no other start, and its text
+// box as they are (autofill's _start_on, _another_start; "A month after an offer" makes no day)
+const SETUP_STARTS = ["Immediately", "Two weeks after an offer", "One month after an offer"];
+// A common question as radio buttons: its choices, and Skip where no answer is kept (Skip writes nothing: not offered
+// once an answer is saved, which it wouldn't take back). `attrs`: what each button carries, to tell which it is of
+const askRadios = (name, ask, choices, said, attrs, skip = true) => `<fieldset class="yesno"><legend>${esc(ask)}</legend>${
+  [...choices.map((c) => [c, c]), ...(skip ? [["", "Skip"]] : [])].map(([v, say]) =>
+    `<label><input type="radio" name="${name}" value="${esc(v)}" ${attrs} ${said === v ? "checked" : ""}> ${esc(say)}</label>`).join("")}</fieldset>`;
 function renderSetupBasic() {
   setupHomeError();
   // (their words come with the form: nothing here waits on the desk's state, or goes by one read before the age was)
-  const asks = (setupForm || {}).basic_asks || {};
+  const asks = (setupForm || {}).basic_asks || {}, choices = (setupForm || {}).basic_choices || {};
   $("setup-basic").innerHTML = setupBasicShown().map((id) => {
-    const q = {ask: asks[id]};
-    if (!q.ask) return "";
-    const v = setupWork.basic[id] || "";
-    // (Skip writes nothing: not offered once an answer is saved, which it wouldn't take back)
-    const radio = (val, say) => `<label><input type="radio" name="sb-${id}" value="${val}" data-sf-basic="${id}" ${v === val ? "checked" : ""}> ${say}</label>`;
-    return `<fieldset class="yesno"><legend>${esc(q.ask)}</legend>${radio("Yes", "Yes")}${radio("No", "No")}${setupWork.basicWas[id] ? "" : radio("", "Skip")}</fieldset>`;
+    const ask = asks[id], v = setupWork.basic[id] || "";
+    if (!ask) return "";
+    if ((choices[id] || []).length) return askRadios(`sb-${id}`, ask, choices[id], v, `data-sf-basic="${id}"`, !setupWork.basicWas[id]);
+    return `<div class="cell"><label class="q"><span>${esc(ask)}</span><input type="text" data-sf-basic="${id}" autocomplete="off" value="${esc(v)}"></label>
+      <div class="pickbtns">${SETUP_STARTS.map((x) => `<button type="button" class="pickbtn" data-setup-start="${esc(x)}">${esc(x)}</button>`).join("")}</div></div>`;
   }).join("");
 }
 // Screen 2: three kinds of work; hourly work shows the kinds of hourly work (data/job_kinds.yaml) and one tile for all
@@ -7129,6 +7222,7 @@ function renderSetupMore() {
 }
 function renderSetupWorkMore() {
   setupHomeError();
+  if (setupWork.path !== "hourly") { $("setup-work-more").innerHTML = ""; return; }  // (the others' are in More details)
   const m = setupForm.more;
   const yn = (k, q) => `<fieldset class="yesno"><legend>${q}</legend>${[["yes", "Yes", true], ["no", "No", false],
     ...(setupWork.base.more[k] === null ? [["", "Skip", null]] : [])].map(([v, say, val]) => `<label><input type="radio" name="sm-${k}" value="${v}" data-sf-more-yn="${k}" ${m[k] === val ? "checked" : ""}> ${say}</label>`).join("")}</fieldset>`;
@@ -7191,7 +7285,7 @@ async function setupMake(keep) {
   if (w.shut) { setupEnd(false, setupLost()); return; }
   if (kept && w.mode === "resume") { await setupEnd(true); resumeSaved(out); return; }  // (what it was opened for)
   setupRedraw();
-  if (said) { setupSay(said.text, said.box); $("setup-theirs").hidden = !said.theirs; }
+  if (said) { setupSay(said.text, said.box, said.missing); $("setup-theirs").hidden = !said.theirs; }
   // (only where the person hasn't gone elsewhere meanwhile: a slow answer never takes the keyboard)
   const to = w.preview ? $("setup-make").querySelector("[data-act=setup-make-keep]") : kept ? $("setup-h") : null;
   if (to && (document.activeElement === document.body || $("setup-make").contains(document.activeElement))) to.focus();
@@ -7229,7 +7323,8 @@ function setupInput(e) {
   // (a preview of the resume is of what was there: a change to a job or school takes it away)
   if (t.dataset.sfRow && e.type === "input" && setupWork.preview) { setupWork.preview = null; renderSetupMake(); }
   // (an error goes as its box is changed, or, of no box, as anything is)
-  if (setupWork.said && (t.getAttribute("aria-invalid") || !document.querySelector("#setup [aria-invalid]"))) setupSay("");
+  // (of several missing ones, setupStillMissing says what is left)
+  if (setupWork.said && !setupWork.said.missing.length && (t.getAttribute("aria-invalid") || !document.querySelector("#setup [aria-invalid]"))) setupSay("");
   const box = t.dataset.sf || (t.dataset.sw === "town" ? "town" : "")
     || (t.dataset.sfRow ? `${t.dataset.sfRow}.${t.dataset.i}.${t.dataset.k}` : "");
   if (box && setupWork.marks.delete(box)) {
@@ -7268,6 +7363,7 @@ function setupInput(e) {
     setupWork.basic[t.dataset.sfBasic] = t.value;
   } else if (t.dataset.swSwitch) {
     setupWork.sw[t.dataset.swSwitch] = t.checked;
+    setupRestSaid();
   } else if (t.dataset.sfAge) {
     const [, , over18, over21] = SETUP_AGES.find(([v]) => v === t.value) || [];
     setupForm.work_authorization.over_18 = over18;
@@ -7321,7 +7417,7 @@ function setupRedraw() {
     || x.name === "value" && at.type === "radio").map((x) => `[${x.name}=${JSON.stringify(x.value)}]`).join(""));
   const range = inside && at.type === "text" ? [at.selectionStart, at.selectionEnd] : null;
   renderSetup();
-  if (said && said.box) setupUnder([...document.querySelectorAll(setupBoxSelector(said.box))]);
+  if (said && said.box) setupUnder([...document.querySelectorAll(setupBoxSelector(said.box))], said.missing);
   const box = of && document.querySelector(`#setup [data-step="${setupStep}"] ${of}`);
   if (!box || box === document.activeElement) return;
   box.focus({preventScroll: true});
@@ -7399,31 +7495,57 @@ function readResume(btn) {
     if (said) setupSay(said);
   }, false);
 }
-$("setup-form").addEventListener("input", setupInput);
+// Of the boxes About you said were missing, one answered: its mark goes, and the words say what is left. At its first
+// letter, never as it is left: the words moving then would take the screen from under the press that left it
+function setupStillMissing(e) {
+  const said = setupForm && setupWork.said;
+  if (!said || !said.missing.length || !e.target.closest("[data-step]")) return;
+  const open = setupMissingAbout().map(([box]) => box), left = said.missing.filter((box) => open.includes(box));
+  if (left.length === said.missing.length) return;
+  const now = left.length ? setupMissingSaid(left) : {text: "", box: "", missing: []};
+  setupSay(now.text, now.box, now.missing, true);
+}
+$("setup-form").addEventListener("input", (e) => { setupInput(e); setupStillMissing(e); });
 $("setup-form").addEventListener("focusin", (e) => { if (setupForm && e.target.closest("[data-step]")) setupWork.lastBox = e.target; });
 $("setup-form").addEventListener("change", (e) => { if (e.target.type === "file") setupResume(e.target); else setupInput(e); });
 $("setup-form").addEventListener("keydown", (e) => {  // (Enter in a box doesn't save the window)
   if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); if (e.target.id === "setup-title-new") setupAddTitle(); }
 });
+// What About you still needs, in the order of its boxes: each box, what it's called among others, and what is said of it
+// where it's the only one
+function setupMissingAbout() {
+  const w = setupWork, p = setupForm.personal, a = setupForm.work_authorization, out = [];
+  for (const k of ["first_name", "last_name", "email", "phone"]) {
+    if (!(p[k] || "").trim()) out.push([k, SETUP_CALLED[k], `Fill in ${SETUP_CALLED[k]}: applications ask for it.`]);
+  }
+  if (!setupTown()) out.push(["town", "your town and state", SETUP_TOWN_EMPTY]);
+  if (w.mode !== "walk" && setupPersonal().some(([k]) => k === "country") && !(p.country || "").trim()) {
+    out.push(["country", "your country", "Fill in your country."]);
+  }
+  if (w.ageAsked && a.over_18 === null) out.push(["age", "how old you are", "Pick how old you are."]);
+  if (a.authorized_to_work === null) {
+    out.push(setupAsksOne() ? ["right", "your right to work in the US", "Pick which is true of you."]
+      : ["auth:authorized_to_work", "your right to work in the US", "Answer whether you are allowed to work in the US."]);
+  } else if (setupAsksOne() && a.us_person === false && a.us_citizen === false && a.requires_sponsorship === null) {
+    out.push(["auth:requires_sponsorship", "whether you will need visa sponsorship", "Answer whether you will need visa sponsorship."]);
+  }
+  return out;
+}
+// (all of `boxes`, or of what is missing, said at once: {text, box, missing}, or null for none)
+function setupMissingSaid(boxes = null) {
+  const all = setupMissingAbout().filter(([box]) => !boxes || boxes.includes(box));
+  return !all.length ? null : {text: all.length === 1 ? all[0][2] : `Still to fill in: ${inWords(all.map((x) => x[1]))}.`,
+                               box: all[0][0], missing: all.map((x) => x[0])};
+}
 // What a screen still needs before the next one: {text, box} (said under that box), or null
 function setupCheck(step) {
-  const w = setupWork, p = setupForm.personal, a = setupForm.work_authorization;
+  const w = setupWork;
   const no = (text, box = "") => ({text, box});
   if (step === 2) return !w.path && !w.kinds.length && !w.titles.length ? no("Pick the kind of work you are looking for.")
     : !w.kinds.length && !w.titles.length ? no("Tick at least one kind of work, or type a job title.") : null;
   if (step === 3) return !setupTown() ? no(SETUP_TOWN_EMPTY, "town")
     : !w.lists.length ? no("Tick at least one list of employers.") : null;
-  if (step === 4) {
-    const gone = ["first_name", "last_name", "email", "phone"].find((k) => !(p[k] || "").trim());
-    return gone ? no("Fill in your name, email and phone: applications ask for them.", gone)
-      : !setupTown() ? no(SETUP_TOWN_EMPTY, "town")
-      : w.mode !== "walk" && setupPersonal().some(([k]) => k === "country") && !(p.country || "").trim() ? no("Fill in your country.", "country")
-      : a.authorized_to_work === null ? (setupAsksOne() ? no("Pick which is true of you.", "right")
-        : no("Answer whether you are allowed to work in the US.", "auth:authorized_to_work"))
-      : setupAsksOne() && a.us_person === false && a.us_citizen === false && a.requires_sponsorship === null
-        ? no("Answer whether you will need visa sponsorship.", "auth:requires_sponsorship")
-      : w.ageAsked && a.over_18 === null ? no("Pick how old you are.", "age") : null;
-  }
+  if (step === 4) return setupMissingSaid();
   return null;
 }
 const setupTyped = (step = setupStep) => { if (step > 1) setupWork.typed.add(step); };
@@ -7436,7 +7558,9 @@ function setupUnsaved() {
     const kept = rows ? !setupDiffers(f[rows[1]], w.base[rows[1]]) : k === "town" ? setupTownKept() : f.personal[k] === w.base.personal[k];
     if (!kept && (at === setupStep || !w.first)) out.add(at);
   }
-  if (!setupHasBasic()) out.delete(5);
+  // (the quick questions: only an answer to one the screen still asks, another kind of work picked since)
+  if (!setupBasicShown().some((id) => (w.basic[id] || "").trim() && w.basic[id] !== w.basicWas[id])
+      && !(w.path === "hourly" && setupDiffers(f.more, w.base.more))) out.delete(5);
   return [...out].sort((x, y) => x - y);
 }
 // What isn't saved, said: "What you typed on About you"
@@ -7653,6 +7777,7 @@ function setupSwitchSync(settings) {
     const box = document.querySelector(`#setup [data-sw-switch="${key}"]`);
     if (box) box.checked = now;
   }
+  if ($("setup-rest-said")) setupRestSaid();
 }
 function setupClashSaid(list) {
   return `Changed somewhere else meanwhile: ${inWords(list.map((c) => c.called + (c.theirs ? ` (now ${c.theirs})` : "")))}. `
@@ -7763,15 +7888,17 @@ const SETUP_SAVES = {
     await setupArea(w, at);
   },
   5: async (w) => {
-    // (the quick questions the person answered on the hourly path's screen, as the Common questions card keeps them:
-    // none picked there before choosing another kind of work, nor one the screen no longer shows)
-    for (const id of (setupHasBasic() ? setupBasicShown() : [])) {
-      const said = w.basic[id];
+    // (the quick questions the person answered, as the Common questions card keeps them: none picked there before
+    // choosing another kind of work, nor one the screen no longer shows)
+    for (const id of setupBasicShown()) {
+      const said = (w.basic[id] || "").trim();
+      if (!said && !w.basicWas[id]) asksSkipped.add(id);
+      if (!said) w.basic[id] = w.basicWas[id];  // (a box emptied takes nothing back: the kept answer shows again)
       if (said && said !== w.basicWas[id]) { await setupPost("/api/bank", {id, answer: said}); w.basicWas[id] = said; }
     }
     await setupFresh();
     if (w.clash.some((c) => c.steps.includes(5))) return;  // (said first)
-    if (setupHasBasic() && setupDiffers(setupForm.more, w.base.more)) await setupProfile({more: setupForm.more}, ["more"]);
+    if (w.path === "hourly" && setupDiffers(setupForm.more, w.base.more)) await setupProfile({more: setupForm.more}, ["more"]);
   },
   6: async (w) => {
     const f = setupForm;
@@ -7865,7 +7992,7 @@ async function setupPress() {
   if (w.shut) { setupEnd(false, setupLost()); return; }
   if (said) {
     if (setupStep > 1) setupRedraw();  // (what the profile has now, where only it changed)
-    setupSay(said.text, said.box);
+    setupSay(said.text, said.box, said.missing);
     $("setup-theirs").hidden = !said.theirs;
   }
   if (w.closing) { w.closing = false; setupTryClose(); }
@@ -7922,7 +8049,7 @@ let setupEnding = false;
 async function setupEnd(finished, lost = "") {
   const w = setupWork, walked = finished && w.mode === "walk";
   if (!setupForm) return;
-  const told = resumeMade;
+  const told = resumeMade, hasBasic = setupHasBasic();
   resumeMade = null;
   setupForm = null;
   $("setup").close();
@@ -7931,7 +8058,7 @@ async function setupEnd(finished, lost = "") {
   setupEnding = true;
   try {
     // (opened at the consents by Apply: a screen before them not passed yet is still to come, from Home)
-    const later = w.why && w.left.some((n) => n < 7 && (n !== 5 || w.path === "hourly"));
+    const later = w.why && w.left.some((n) => n < 7 && (n !== 5 || hasBasic));
     if (walked && w.left.length && !later) await api("/api/setup/left", {done: true});
     if (w.saved) await api("/api/setup/done", {});
     let looking = w.searched && ((state || {}).search || {}).status === "running";
@@ -8630,6 +8757,12 @@ document.addEventListener("click", (e) => {
     renderAreaDraft();
     return;
   }
+  if (setupForm && t.dataset.setupStart) {  // the start date's buttons, among setup's quick questions: each types its words
+    const box = t.closest(".cell").querySelector("input");
+    box.value = t.dataset.setupStart;
+    box.dispatchEvent(new Event("input", {bubbles: true}));
+    return;
+  }
   if (setupForm && (t.dataset.setupKind || t.dataset.setupStarters || t.dataset.setupIdea || t.dataset.setupDropTitle)) {
     setupTyped();
     setupTile(t);  // a tile of the kind-of-work screen, or a title of one's own taken out
@@ -8957,7 +9090,6 @@ document.addEventListener("click", (e) => {
     act(() => api(`/api/job/${Number(job)}/status`, {status: t.dataset.status}));
   }
   if (a === "follow-up") followUp(Number(job));
-  if (a === "bank-all") { bankAll = true; renderBank(); }
   if (a === "answer-common") seeToCommon();
   if (a === "ap-see") { apSeeing = !apSeeing; render(); }
   if (a === "ap-more") { apMoreOpen = !apMoreOpen; renderAutopilot(); }

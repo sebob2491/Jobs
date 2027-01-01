@@ -2097,10 +2097,18 @@ class Desk:
         with contextlib.suppress(ValueError, OSError):  # (whose it is can't be told just now: none is offered)
             form["resume"].update(can_make=self.can_make_resume(prof), made=render.made_current(prof))
         # (the answer kept to "Are you 16 or older?": "Under 16" and "16 or 17" are one profile answer, told apart so)
-        form["basic"] = list(config.SETUP_BASIC)
+        bank = {q["id"]: q for q in config.question_bank()}
+        # (what the profile has a line for already, a start date or moving, isn't asked again: its line comes first when
+        # a form is filled. The screen's other questions no line answers)
+        said = {i for i in config.SETUP_BASIC_OTHER if bank[i]["answer"] in (None, "")
+                and autofill.profile_answers_it(prof, bank[i])}
+        form["basic"] = [i for i in config.SETUP_BASIC if i not in said]
+        form["basic_other"] = [i for i in config.SETUP_BASIC_OTHER if i not in said]
         # (their words from here, not from the state: the state may have been read before the age was saved, and leaves
         # out what isn't asked of an adult)
-        form["basic_asks"] = {q["id"]: q["ask"] for q in config.question_bank() if q["id"] in config.SETUP_BASIC}
+        shown = {*config.SETUP_BASIC, *config.SETUP_BASIC_OTHER}
+        form["basic_asks"] = {i: q["ask"] for i, q in bank.items() if i in shown}
+        form["basic_choices"] = {i: q.get("choices") or [] for i, q in bank.items() if i in shown}
         form["age_16"] = next((a.get("answer") for a in config.saved_answers() if a.get("bank") == "age_16"), None)
         return JSONResponse({"form": form, "can_read": letters.api_key() is not None,
                              "resume_most": profile_setup.RESUME_MOST}, headers={"Cache-Control": "no-store"})
@@ -4311,7 +4319,8 @@ class Desk:
             # what's worked: the person's own outcomes by group (the What's working card; None before any is sent)
             "outcomes": made["outcomes"],
             # the common questions, with the person's answers (a profile that doesn't read: worked out each time)
-            "bank": autofill.common_questions(prof) if profile_problem else autofill.common_questions_now(prof),
+            "bank": autofill.for_the_card(autofill.common_questions(prof) if profile_problem
+                                          else autofill.common_questions_now(prof)),
             "facts": config.profile_facts(prof),  # ...and the yes/no facts about the background (the same card)
             "area": search_area(),  # where Find jobs searches
             "current": self.applier.current,

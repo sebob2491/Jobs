@@ -331,14 +331,65 @@ def test_the_age_bracket_writes_the_two_age_answers(srv, fresh, pick, over_18, o
     assert (auth["over_18"], auth["over_21"]) == (over_18, over_21)
 
 
-def test_about_you_asks_for_the_details_before_going_on(srv, fresh):
+MARKED = """() => ({boxes: [...new Set([...document.querySelectorAll('#setup [aria-invalid=true]')].map(
+    (e) => e.dataset.sf || (e.dataset.sw === 'town' ? 'town' : e.dataset.sfAge ? 'age' : 'right')))],
+  said: document.querySelector('#setup-error').hidden ? '' : document.querySelector('#setup-error').innerText,
+  tied: [...document.querySelectorAll('#setup [aria-invalid=true]')].every(
+    (e) => e.getAttribute('aria-describedby') === 'setup-error'),
+  at: document.activeElement.dataset.sf || ''})"""
+
+
+def test_about_you_says_everything_missing_at_once_and_what_is_left_as_it_is_filled(srv, fresh):
+    """It was one at a time: a name, then an email, then an age, a press of Next for each."""
     async def body(page, desk):
         await _to_about(page, "hourly")
         await _next(page)
-        return await page.inner_text("#setup-error"), await page.inner_text("#setup-steps")
+        seen = [await page.evaluate(MARKED)]
+        await page.fill("[data-sf=first_name]", "Sam")
+        await page.fill("[data-sf=last_name]", "Rivera")
+        await page.click("[data-sf-age][value='18-20']")
+        seen.append(await page.evaluate(MARKED))
+        await _next(page)
+        seen.append(await page.evaluate(MARKED))
+        await page.fill("[data-sf=email]", "sam@example.com")
+        # (the press that leaves a box lands where it was aimed: the words under the boxes don't move then)
+        await page.fill("[data-sf=phone]", "480-555-0123")
+        await page.click("[data-sf-right][value=citizen]")
+        seen.append(await page.evaluate(MARKED))
+        await _next(page)
+        return seen, await page.inner_text("#setup-h")
 
-    said, step = _on_page(srv, body)
-    assert "name, email and phone" in said and step == "Step 3 of 6"
+    seen, heading = _on_page(srv, body)
+    first, some, again, none = seen
+    assert first["boxes"] == ["first_name", "last_name", "email", "phone", "age", "right"] and first["tied"], first
+    assert first["said"] == ("Still to fill in: your first name, your last name, your email, your phone number, how "
+                             "old you are and your right to work in the US."), first
+    assert first["at"] == "first_name", first
+    assert some["boxes"] == ["email", "phone", "right"] and "first name" not in some["said"], some
+    assert "your email, your phone number and your right" in some["said"], some
+    assert again["boxes"] == some["boxes"] and again["at"] == "email", again
+    assert none["boxes"] == [] and none["said"] == "" and heading == "A few quick questions", (none, heading)
+
+
+def test_save_on_settings_about_you_says_everything_missing_at_once_too(srv, job_apply_home):
+    _own_profile()
+
+    async def body(page, desk):
+        await page.evaluate("openSetup(false, 'list')")
+        await page.click("[data-go='4']")
+        for key in ("last_name", "phone"):
+            await page.fill(f"[data-sf={key}]", "")
+        await page.click("#setup-next")
+        await page.wait_for_function("!window.setupBusy")
+        several = await page.evaluate(MARKED)
+        await page.press("[data-sf=last_name]", "R")
+        return several, await page.evaluate(MARKED)
+
+    several, one = _open_by_hand(srv, body)
+    assert several["boxes"] == ["last_name", "phone"] and several["at"] == "last_name", several
+    assert several["said"] == "Still to fill in: your last name and your phone number.", several
+    assert one["boxes"] == ["phone"] and one["said"] == "Fill in your phone number: applications ask for it.", one
+    assert _data()["personal"]["phone"]  # (nothing saved)
 
 
 def test_the_resume_is_optional_and_never_shows_a_path(srv, fresh, tmp_path):
@@ -451,7 +502,7 @@ def test_a_finished_profile_is_not_sent_through_setup_and_shows_its_answers_when
         assert not await page.is_visible(".welcome")
         await page.click("button.me")  # (they open it themselves)
         await page.wait_for_selector("#setup[open]")
-        assert await page.inner_text("#setup-steps") == "Step 1 of 5"
+        assert await page.inner_text("#setup-steps") == "Step 1 of 6"
         # (their saved answers are shown: no kind of work is guessed, their own title is there)
         assert await page.locator("[data-sw-path]:checked").count() == 0
         assert "Cook" in await page.inner_text("#setup-own")
@@ -962,7 +1013,7 @@ def _given() -> dict:
     return {a["bank"]: a["answer"] for a in config.saved_answers() if a.get("bank")}
 
 
-def test_the_hourly_path_asks_eight_quick_questions_and_the_others_skip_the_screen(srv, fresh):
+def test_the_hourly_path_asks_ten_quick_questions_the_most_asked_first(srv, fresh):
     async def body(page, desk):
         await _hourly_to_quick_questions(page, bracket="16-17")
         out = {"heading": await page.inner_text("#setup-h"),
@@ -970,33 +1021,103 @@ def test_the_hourly_path_asks_eight_quick_questions_and_the_others_skip_the_scre
                    "els => [...new Set(els.map(e => e.dataset.sfBasic))]"),
                "legends": await page.locator("#setup-basic legend").all_inner_texts(),
                "steps": await page.inner_text("#setup-steps"),
-               "none_picked": await page.locator("#setup-basic input[value='']:checked").count()}
+               "none_picked": await page.locator("#setup-basic input[value='']:checked").count(),
+               "start": await page.input_value("[data-sf-basic=start_date]"),
+               "heard": await page.locator("[data-sf-basic=heard_about]").evaluate_all("els => els.map(e => e.value)")}
         return out
 
     out = _on_page(srv, body)
     assert out["heading"] == "A few quick questions" and out["steps"] == "Step 4 of 6"
-    assert out["ids"] == list(config.SETUP_BASIC) and len(out["ids"]) == 8
-    assert out["none_picked"] == 8  # (each left for later until the person picks)
-    asks = {q["id"]: q["ask"] for q in config.question_bank()}
-    assert out["legends"] == [asks[i] for i in config.SETUP_BASIC]
+    assert out["ids"] == list(config.SETUP_BASIC) and out["ids"][:2] == ["heard_about", "start_date"]
+    assert len(out["ids"]) == 10
+    assert out["none_picked"] == 9 and out["start"] == ""  # (each left for later until the person answers)
+    bank = {q["id"]: q for q in config.question_bank()}
+    assert out["legends"] == [bank[i]["ask"] for i in config.SETUP_BASIC if i != "start_date"]
+    assert out["heard"] == [*bank["heard_about"]["choices"], ""]  # (the bank's own choices, and Skip)
     # (never an age, a consent or a past-job question: those are asked where they belong)
     assert not set(config.SETUP_BASIC) & {"adult", "adult_21", "age_16", "background_check", "drug_test", "terminated"}
 
 
-@pytest.mark.parametrize("path, idea", [("office", "HR Generalist"), ("technician", "Equipment Technician")])
-def test_the_other_paths_have_no_quick_questions_screen(srv, fresh, path, idea):
-    async def body(page, desk):
-        await _to_about(page, path, ideas=[idea])
-        for key, value in (("first_name", "Sam"), ("last_name", "Rivera"), ("email", "sam@example.com"),
-                           ("phone", "480-555-0123")):
-            await page.fill(f"[data-sf={key}]", value)
-        await page.check("[data-sf-age][value='18-20']")
-        await page.check("[data-sf-right][value=citizen]")
-        await _next(page)
-        return await page.inner_text("#setup-h"), await page.inner_text("#setup-steps")
+async def _other_to_quick_questions(page, path, idea):
+    await _to_about(page, path, ideas=[idea])
+    for key, value in (("first_name", "Sam"), ("last_name", "Rivera"), ("email", "sam@example.com"),
+                       ("phone", "480-555-0123")):
+        await page.fill(f"[data-sf={key}]", value)
+    await page.check("[data-sf-age][value='18-20']")
+    await page.check("[data-sf-right][value=citizen]")
+    await _next(page)
 
-    heading, steps = _on_page(srv, body)
-    assert heading == "Your jobs and schools" and steps == "Step 4 of 5"
+
+ASKED_IDS = "els => [...new Set(els.map(e => e.dataset.sfBasic))]"
+
+
+@pytest.mark.parametrize("path, idea", [("office", "HR Generalist"), ("technician", "Equipment Technician")])
+def test_the_other_paths_are_asked_the_four_most_asked(srv, fresh, path, idea):
+    """How they heard, when they could start, moving and travel: each kept as the card keeps it, and a skipped one
+    writes nothing. The hourly screen's own (a license, the lowest hourly pay) aren't there."""
+    async def body(page, desk):
+        await _other_to_quick_questions(page, path, idea)
+        out = {"at": (await page.inner_text("#setup-h"), await page.inner_text("#setup-steps")),
+               "ids": await page.locator("[data-sf-basic]").evaluate_all(ASKED_IDS),
+               "hourly": await page.locator("#setup-work-more input").count()}
+        await page.check("[data-sf-basic=heard_about][value='Company website']")
+        await page.click("[data-setup-start='Two weeks after an offer']")
+        out["typed"] = await page.input_value("[data-sf-basic=start_date]")
+        await page.check("[data-sf-basic=relocate][value=No]")
+        await _next(page)
+        out["next"] = await page.inner_text("#setup-h"), await page.inner_text("#setup-steps")
+        # (back again: each as it was answered)
+        await page.click("#setup-back")
+        out["again"] = (await page.is_checked("[data-sf-basic=relocate][value=No]"),
+                        await page.input_value("[data-sf-basic=start_date]"),
+                        await page.is_checked("[data-sf-basic=travel][value='']"))
+        return out
+
+    out = _on_page(srv, body)
+    assert out["at"] == ("A few quick questions", "Step 4 of 6"), out
+    assert out["ids"] == ["heard_about", "start_date", "relocate", "travel"] and out["hourly"] == 0, out
+    assert out["next"] == ("Your jobs and schools", "Step 5 of 6"), out
+    assert out["typed"] == "Two weeks after an offer" and out["again"] == (True, "Two weeks after an offer", True), out
+    given = {k: v for k, v in _given().items() if k not in ("age_16", "adult", "adult_21")}
+    assert given == {"heard_about": "Company website", "start_date": "Two weeks after an offer", "relocate": "No"}
+
+
+def test_a_start_date_already_kept_is_shown_and_an_emptied_box_takes_nothing_back(srv, fresh):
+    config.save_bank_answer("start_date", "Three weeks after an offer")
+    config.save_bank_answer("heard_about", "Indeed")
+
+    async def body(page, desk):
+        await _other_to_quick_questions(page, "office", "HR Generalist")
+        shown = (await page.input_value("[data-sf-basic=start_date]"),
+                 await page.is_checked("[data-sf-basic=heard_about][value=Indeed]"),
+                 await page.locator("[data-sf-basic=heard_about][value='']").count())  # (no Skip then)
+        await page.fill("[data-sf-basic=start_date]", "")
+        await _next(page)
+        await page.click("#setup-back")
+        return shown, await page.input_value("[data-sf-basic=start_date]")
+
+    shown, after = _on_page(srv, body)
+    assert shown == ("Three weeks after an offer", True, 0) and after == "Three weeks after an offer"
+    assert _given()["start_date"] == "Three weeks after an offer" and _given()["heard_about"] == "Indeed"
+
+
+def test_what_the_profile_has_a_line_for_is_not_asked_again_and_an_empty_screen_is_skipped(srv, fresh):
+    """The profile's own line comes before a common answer when a form is filled: an answer given here would do
+    nothing."""
+    text = config.profile_path().read_text(encoding="utf-8")
+    text = re.sub(r"(?m)^  earliest_start: ~", '  earliest_start: "2 weeks after offer"', text)
+    text = re.sub(r"(?m)^  willing_to_relocate: ~", "  willing_to_relocate: false", text)
+    config.profile_path().write_text(text, encoding="utf-8")
+
+    async def body(page, desk):
+        await _other_to_quick_questions(page, "office", "HR Generalist")
+        ids = await page.locator("[data-sf-basic]").evaluate_all(ASKED_IDS)
+        # (with a line for every one of them, the screen and its step go)
+        return ids, await page.evaluate("""() => { setupForm.basic_other = [];
+            return [setupHasBasic(), setupTotal(), setupNext(4, 1), setupNext(6, -1)]; }""")
+
+    ids, none = _on_page(srv, body)
+    assert ids == ["heard_about", "travel"] and none == [False, 5, 6, 4], (ids, none)
 
 
 def test_quick_answers_are_kept_as_the_common_questions_card_keeps_them_and_a_skipped_one_writes_nothing(srv, fresh):
@@ -1009,7 +1130,7 @@ def test_quick_answers_are_kept_as_the_common_questions_card_keeps_them_and_a_sk
 
     _on_page(srv, body)
     given = {k: v for k, v in _given().items() if k not in ("age_16", "adult", "adult_21")}
-    assert given == {"weekends": "Yes", "lift_50": "No"}  # (the other six wrote nothing)
+    assert given == {"weekends": "Yes", "lift_50": "No"}  # (the others wrote nothing)
     entry = next(a for a in config.saved_answers() if a.get("bank") == "weekends")
     card = next(q for q in config.question_bank() if q["id"] == "weekends")
     assert entry == {"match": card["match"], "answer": "Yes", "bank": "weekends"}  # (the card's own entry)
@@ -1122,6 +1243,64 @@ def test_each_setting_is_one_plain_sentence_with_its_full_wording_one_press_away
         assert by_key[key] == words[row], key
 
 
+def test_the_seven_other_switches_wait_in_one_closed_fold_that_says_what_is_on(srv, fresh):
+    """The last screen was ten boxes in a row. The three that are the person's to decide stand as they are; the seven
+    set already are in a closed fold, its line naming the ones that are on."""
+    config.set_setting("email_codes", True)  # (off on a desk opened on its own)
+
+    async def body(page, desk):
+        await _to_consents(page)
+        seen = {"shown": await page.locator("#setup-consents input:visible").evaluate_all(
+                    "es => es.map(e => e.dataset.sfConsent || e.dataset.swSwitch)"),
+                "line": await page.inner_text("#setup-rest-said"),
+                "on": await page.locator("#setup-rest input:checked").count()}
+        await page.click("#setup-rest-said")
+        seen["boxes"] = await page.locator("#setup-rest input:visible").count()
+        seen["meanings"] = await page.locator("#setup-rest details.meaning summary:visible").count()
+        await page.uncheck("[data-sw-switch=indeed_search]")
+        seen["after"] = await page.inner_text("#setup-rest-said")
+        # (back and here again: as it was left)
+        await page.click("#setup-back")
+        await _next(page)
+        seen["again"] = await page.inner_text("#setup-rest-said")
+        return seen
+
+    seen = _on_page(srv, body)
+    assert seen["shown"] == CONSENT_KEYS[:3] and seen["boxes"] == seen["meanings"] == 7, seen
+    assert seen["on"] == 7 and seen["line"].startswith("7 more are set for you: no to marketing, sign-in codes "
+                                                       "read by Claude in Gmail, "), seen
+    assert "words sent to a model" in seen["line"], seen
+    assert seen["after"].startswith("6 more are set for you: ") and "(1 off)" in seen["after"], seen
+    assert "Indeed" in seen["line"], seen
+    assert "Indeed" not in seen["after"] and seen["again"] == seen["after"], seen
+
+
+def test_the_last_screen_saves_the_same_with_the_fold_never_opened(srv, fresh):
+    """What is saved, and what counts as the person's yes to passwords, is what it was with the seven in view: the
+    three consents as they stand, the yes, and nothing of the seven."""
+    async def body(page, desk):
+        await _to_consents(page)
+        was = config.profile_path().read_text(encoding="utf-8")
+        posts: list = []
+        page.on("request", lambda r: posts.append((r.url.split("/api/")[1], json.loads(r.post_data or "{}")))
+                if r.method == "POST" and re.search(r"/api/(settings|profile)", r.url) else None)
+        closed = not await page.evaluate("(document.querySelector('#setup-rest') || {open: true}).open")
+        await page.click("#setup-save")
+        await page.wait_for_function("!document.querySelector('#setup').open && !setupEnding")
+        return closed, was, posts, desk.makes_passwords
+
+    closed, was, posts, makes = _on_page(srv, body)
+    consents = {"accept_cookies": False, "manage_accounts": True, "accept_notices": True}
+    assert [(at, (body.get("form") or {}).get("settings") or body) for at, body in posts] == [
+        ("profile/save", consents), ("settings", {"makes_passwords": True})], posts
+    settings = _data()["settings"]
+    assert {k: settings[k] for k in consents} == consents and makes is True
+    before = yaml.safe_load(was)["settings"]
+    assert {k: v for k, v in settings.items() if k not in consents} == \
+        {k: v for k, v in before.items() if k not in consents}
+    assert closed
+
+
 def test_pressing_through_the_consents_changes_no_setting_and_a_changed_one_is_kept(srv, fresh):
     before = {}
 
@@ -1147,6 +1326,7 @@ def test_pressing_through_the_consents_changes_no_setting_and_a_changed_one_is_k
 
     async def changing(page, desk):
         await _to_consents(page)
+        await page.click("#setup-rest-said")
         await page.click("[data-sw-switch=quiet_browser]")
         await page.click("[data-sw-switch=learn_from_me]")
         await _to_save(page)
@@ -1243,10 +1423,11 @@ def test_a_minor_is_asked_about_the_work_permit_whatever_the_state_does(srv, fre
         return legends
 
     legends = _on_page(srv, body)
-    assert legends == [q["ask"] for i in config.SETUP_BASIC for q in config.question_bank() if q["id"] == i]
+    assert legends == [q["ask"] for i in config.SETUP_BASIC for q in config.question_bank()
+                       if q["id"] == i and i != "start_date"]
 
 
-@pytest.mark.parametrize("bracket, asked", [("21", 7), ("18-20", 7), ("16-17", 8)])
+@pytest.mark.parametrize("bracket, asked", [("21", 9), ("18-20", 9), ("16-17", 10)])
 def test_the_quick_questions_opened_later_go_by_the_age_given_before(srv, fresh, bracket, asked):
     """An adult who opened them again was asked about a work permit: only the age picked in that window counted."""
     async def body(page, desk):
@@ -1260,4 +1441,4 @@ def test_the_quick_questions_opened_later_go_by_the_age_given_before(srv, fresh,
         return await page.locator("[data-sf-basic]").evaluate_all("els => els.map(e => e.dataset.sfBasic)")
 
     ids = set(_on_page(srv, body))
-    assert (len(ids), "work_permit" in ids) == (asked, asked == 8), ids
+    assert (len(ids), "work_permit" in ids) == (asked, asked == 10), ids

@@ -49,6 +49,18 @@ def found(run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any]
         return None
 
 
+_IDS: tuple[Any, frozenset[str]] = (None, frozenset())
+
+
+def _ids(prof: config.Profile) -> frozenset[str]:
+    """autofill.remembered_ids, kept until the profile or the answers change: asked for each question of each card at
+    the page's every poll."""
+    global _IDS
+    if prof.made_from is None or _IDS[0] != prof.made_from:
+        _IDS = (prof.made_from, frozenset(autofill.remembered_ids(prof)))
+    return _IDS[1]
+
+
 def answer(run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any] | None,
            looked: Looked | None = None) -> str | None:
     """The answer the fill puts in this question's box by itself, as the card shows it; None where the card asks it."""
@@ -67,7 +79,7 @@ def answer(run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any
         value, major = ans.value, autofill.degree_major(ans.rule, prof)
     if value in (None, "", autofill.SKIP) or isinstance(value, (list, dict)) \
             or agrees_to({**q, "words_before": str(q.get("words_before") or "")}, value) \
-            or str(value).strip() in autofill.remembered_ids(prof):
+            or str(value).strip() in _ids(prof):
         return None
     said: str | None
     if q.get("kind") == "checkbox":

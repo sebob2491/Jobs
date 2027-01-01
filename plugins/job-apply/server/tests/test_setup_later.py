@@ -333,7 +333,7 @@ def test_make_my_accounts_switched_on_in_settings_is_a_yes(srv, job_apply_home):
         assert await page.locator(OFFERED).count() == 0
         await page.check("#set-accounts")
         await page.wait_for_function("state.settings.makes_passwords")
-        return desk.makes_passwords, await page.inner_text("#set-accounts-said")
+        return desk.makes_passwords, await page.text_content("#set-accounts-said")
 
     mark, said = _page(srv, body)
     assert mark is True and "makes a strong password" in said, said

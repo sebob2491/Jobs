@@ -1,6 +1,7 @@
 """The common questions (data/question_bank.yaml): asked once on the Job Desk, each answer kept in answers.yaml with
 the bank's pattern fills that question however an employer words it. Wordings from the nightly live check, Oct 11."""
 
+import json
 import re
 from pathlib import Path
 
@@ -933,6 +934,68 @@ def test_a_common_answer_for_the_start_date_goes_into_the_new_wordings_box():
     assert ans is not None and (ans.value, ans.rule) == ("Two weeks after an offer", _rule("start_date")), ans
 
 
+STARTS = ("Immediately", "Two weeks after an offer", "One month after an offer")
+# Each of setup's three starts: the day it makes in a date box, and what it picks in a list that has its words, and in
+# one that has others (None: asked)
+START_LISTS = {
+    "Immediately": [(["Immediately", "Within 2 weeks", "Within 1 month"], "Immediately"),
+                    (["Immediately after two weeks' notice", "Later"], None), (["ASAP", "2 weeks"], None),
+                    (["Immediately, no notice required", "2 weeks"], "Immediately, no notice required"),
+                    (["Immediately with two weeks' notice", "In a month"], None),
+                    (["Immediately, 2 weeks notice required", "In a month"], None),
+                    (["Immediately but need 2 weeks", "In a month"], None),
+                    (["Immediately if notice is given", "In a month"], None),
+                    (["Immediately upon offer, no notice needed", "In a month"],
+                     "Immediately upon offer, no notice needed"),
+                    (["Immediately (0-2 weeks)", "2-4 weeks"], "Immediately (0-2 weeks)")],
+    "Two weeks after an offer": [(["As soon as possible", "Two weeks from offer", "One month from offer"],
+                                  "Two weeks from offer"),
+                                 (["Immediately", "Two weeks", "A month"], "Two weeks"),
+                                 (["Three weeks after an offer", "Six weeks after an offer"], None),
+                                 (["Immediately", "Two months after an offer"], None),
+                                 (["Immediately", "More than two weeks after an offer"], None),
+                                 (["Two weeks after an offer and a background check"], None),
+                                 (["Immediately after an offer", "1-2 weeks after an offer", "2-4 weeks after an offer",
+                                   "More than 4 weeks after an offer"], None),
+                                 (["Immediately after an offer", "Two to four weeks after an offer",
+                                   "More than a month after an offer"], None),
+                                 (["Upon an offer", "After an offer", "Later"], None),
+                                 (["Immediately", "Within 2 weeks", "Within 1 month"], None)],
+    "One month after an offer": [(["As soon as possible", "Two weeks from offer", "One month from offer"],
+                                  "One month from offer"),
+                                 (["Two weeks after an offer", "Three months after an offer"], None),
+                                 (["Immediately after an offer", "1-2 weeks after an offer", "2-4 weeks after an offer",
+                                   "More than 4 weeks after an offer"], None),
+                                 (["Less than one month after an offer", "More than one month after an offer"], None)]}
+
+
+@pytest.mark.parametrize("said", STARTS)
+def test_a_start_kept_picks_no_other_start_in_a_list(said):
+    """"Two weeks after an offer" picked "Three weeks after an offer", and "Immediately" "Immediately after two weeks'
+    notice": a list with no such start is asked."""
+    for options, picked in START_LISTS[said]:
+        assert autofill.choose_option(said, options) == picked, (said, options)
+        for prof in (_kept("start_date", said), config.Profile({"preferences": {"earliest_start": said}})):
+            ans = autofill.resolve_field({"id": "x", "kind": "select", "label": "When can you start?",
+                                          "options": options}, prof)
+            chosen = ans and autofill.choose_option(ans.value, options)
+            assert chosen is None or not autofill._another_start(said, chosen), (said, options, ans)
+
+
+def test_what_setups_three_starts_put_into_a_date_box_and_a_text_box():
+    """The words setup's buttons type (desk.html's SETUP_STARTS): the day each makes, and themselves."""
+    from datetime import date, timedelta
+    page = (Path(autofill.__file__).parent / "static/desk.html").read_text(encoding="utf-8")
+    assert f"const SETUP_STARTS = {json.dumps(list(STARTS))};" in page
+    for said, wait in zip(STARTS, (0, 14, 30)):
+        prof = _kept("start_date", said)
+        for kind in ("text", "textarea"):
+            ans = _resolve("When can you start?", prof, kind)
+            assert ans is not None and ans.value == said, (said, kind, ans)
+        ans = _resolve("Date available to start", prof, "text", date="mm/dd/yyyy")
+        assert ans is not None and ans.value == (date.today() + timedelta(days=wait)).strftime("%m/%d/%Y"), (said, ans)
+
+
 def test_a_combined_background_and_drug_test_label_is_never_answered_from_either_entry():
     """Albertsons' "you must successfully complete a background and/or a drug test ... A criminal conviction will not
     necessarily disqualify you": neither the background check's answer nor the drug test's is given for it, and the
@@ -1675,3 +1738,23 @@ def test_a_bracket_that_makes_the_age_a_minors_is_asked(label):
 def test_full_time_never_takes_longer_hours_and_the_exact_words_win(options, picked):
     value = _value("Type of Employment Desired", _sections(answers=[_own("schedule_type", "Full Time")]), options)
     assert (value and autofill.choose_option(value, options)) == picked, value
+
+
+@pytest.mark.parametrize("path", ["hourly", "technician"])
+def test_the_card_asks_the_rare_ones_and_the_ones_never_seen_last(job_apply_home, path):
+    """The card's order and Apply's window's, alone: what no application asked (`seen` 0) comes after what some did,
+    but for what hourly forms ask first, and the government's, a board's and Medicare's come last of all. The bank
+    and common_questions keep theirs."""
+    job_apply_home.mkdir(parents=True, exist_ok=True)
+    (job_apply_home / "desk.json").write_text(json.dumps({"setup_path": path}), encoding="utf-8")
+    asked = autofill.common_questions(config.Profile({"personal": {"first_name": "Sam"}}))
+    card = autofill.for_the_card(asked)
+    ids = [q["id"] for q in card]
+    assert sorted(ids) == sorted(q["id"] for q in asked) and ids != [q["id"] for q in asked]
+    rare = {"government_employee", "board_of_directors", "prominent_government_position", "medicare_exclusion"}
+    assert set(ids[-4:]) == rare, ids
+    first = set(autofill._HOURLY_FIRST) if path == "hourly" else set()
+    seen = [q["seen"] for q in card[:-4] if q["id"] not in first]
+    never = seen.count(0)
+    assert not any(seen[len(seen) - never:]) and bool(never) == (path != "hourly"), seen
+    assert ids[0] == ("weekends" if path == "hourly" else "heard_about"), ids

@@ -113,19 +113,27 @@ def test_apply_with_no_resume_asks_once_and_the_same_press_goes_on(srv, desk, no
     assert bool(config.Profile.load().document_files("resume")) == (way not in ("without", "make, given up"))
 
 
-def test_what_else_will_stop_the_jobs_is_asked_on_its_own_once_there_is_a_resume(srv, desk, no_resume):  # noqa: F811
+def test_the_questions_are_asked_beside_the_resume_and_never_in_a_second_window(srv, desk, no_resume):  # noqa: F811
+    """What was picked beside "You have no resume" is kept once there is one, before the job is queued."""
     job = _opening(srv)
 
     async def body(page):
         await _press_apply(page, job["url"])
-        both = await _seen(page, "#preflight li, #preflight button")
+        lines, buttons = await _seen(page, "#preflight li"), await _seen(page, "#preflight .actions button")
+        asked = await page.evaluate("[...document.querySelectorAll('#preflight-questions input')]"
+                                    ".map((e) => e.dataset.ask)")
+        await page.check(f"#preflight-questions [data-ask={asked[-1]}][value=No]")
+        await page.evaluate("""() => { window.opened = 0; new MutationObserver(() => {
+            if (document.querySelector('#preflight').open) window.opened += 1;
+        }).observe(document.querySelector('#preflight'), {attributes: true, attributeFilter: ['open']}); }""")
         await _pick(page, "#preflight-pick")
-        await page.wait_for_function("document.querySelectorAll('#preflight[open] li').length === 1")
-        return both, await _seen(page, "#preflight li, #preflight button")
-    both, rest = _page(desk, body, "openings")
-    assert both[0].startswith("You have no resume") and both[1].startswith("Answer ") and both[2:] == [
-        "Make a simple one", "Choose a file", "See to these first", "Apply without"]
-    assert rest == [both[1], "Answer them", "Not now"]
+        await page.wait_for_function("!document.querySelector('dialog[open]') && !selected.size && !applying")
+        return lines, buttons, asked[-1], await page.evaluate("window.opened")
+    lines, buttons, picked, opened = _page(desk, body, "openings")
+    assert len(lines) == 1 and lines[0].startswith("You have no resume"), lines
+    assert buttons == ["Make a simple one", "Choose a file", "Apply without"] and opened == 0, buttons
+    assert list(desk.applier.runs) == [job["id"]] and config.Profile.load().document_files("resume")
+    assert {a["bank"]: a["answer"] for a in config.saved_answers() if a.get("bank")} == {picked: "No"}
 
 
 @pytest.mark.parametrize("way", ["a file", "make"])
@@ -279,3 +287,13 @@ def test_a_card_stopped_for_something_else_folds_its_answered_questions_too(srv,
     line, asked, turns, row = _page(desk, body)
     assert line == ["1 is answered from before. See it"] and asked == [] and "question" not in turns, turns
     assert "Answer" not in row
+
+
+@pytest.mark.parametrize("hint, like", [("dd/mm/yyyy", "31/01/2027"), ("mm/dd/yyyy", "01/04/2027")])
+def test_a_date_box_is_asked_in_its_own_order(srv, desk, hint, like):
+    """Where the site reads the day first, a hint in the US order had 3 May typed for March 5."""
+    _stopped(srv, desk, "Example Fab", [{**_ask(START), "date": hint}])
+
+    async def body(page):
+        return await page.get_attribute(f'{CARD} input[data-q="{START}"]', "placeholder")
+    assert _page(desk, body) == f"a date, like {like}"

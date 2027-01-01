@@ -2035,13 +2035,15 @@ def save_bank_answer(bank_id: str, answer: Any) -> None:
         _write_answers(data, entries)
 
 
-# The first-run setup's screen of quick questions for hourly work: the question bank's plain Yes or No entries that
-# hourly applications ask most (work on weekends and holidays, standing, lifting, a uniform, the job's essential
-# functions, and the two a young applicant is asked: proof of age and a work permit). Age is asked on its own screen,
-# and a consent
-# (a background check, a drug test) is never here. Each is answered and kept as the Common questions card keeps it.
-SETUP_BASIC = ("weekends", "holidays", "stand_long", "lift_50", "uniform", "essential_functions", "proof_of_age",
-               "work_permit")
+# The first-run setup's screen of quick questions: entries of the question bank, each answered and kept as the Common
+# questions card keeps it. First the two every kind of work is asked: how the person heard of the job (the most asked of
+# all) and when they could start. Then, for hourly work, the plain Yes or No ones its applications ask most (work on
+# weekends and holidays, standing, lifting, a uniform, the job's essential functions, and the two a young applicant is
+# asked: proof of age and a work permit); for the other kinds, moving and travel. Age is asked on its own screen, and a
+# consent (a background check, a drug test) is never here.
+SETUP_BASIC = ("heard_about", "start_date", "weekends", "holidays", "stand_long", "lift_50", "uniform",
+               "essential_functions", "proof_of_age", "work_permit")
+SETUP_BASIC_OTHER = ("heard_about", "start_date", "relocate", "travel")
 
 # The age bracket the setup page asks, as the answers it gives to the question bank's age questions
 AGE_BANK = {"under16": {"age_16": "No", "adult": "No", "adult_21": "No"},
