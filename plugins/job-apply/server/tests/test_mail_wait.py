@@ -162,9 +162,10 @@ def test_a_refused_app_password_is_the_persons_at_once(srv, job_apply_home, monk
     assert a.mail_wait(r) == ("unread", PROBLEM)
 
 
-def _watched(monkeypatch, tmp_path, capsys, answer):
-    """job-apply-wait-mail run on a faked clock against a desk that holds each request as long as it is asked to:
-    the seconds each request asked for, its exit status and its line. `answer` is given the request's number."""
+def _watched(monkeypatch, tmp_path, capsys, answer, held=True):
+    """job-apply-wait-mail run on a faked clock against a desk that holds each request as long as it is asked to
+    (`held` False: answers at once): the seconds each request asked for, its exit status and its line. `answer` is
+    given the request's number."""
     clock = [0.0]
     asked: list[int] = []
     desk = tmp_path / "desk_watch_1.json"
@@ -173,12 +174,16 @@ def _watched(monkeypatch, tmp_path, capsys, answer):
     def opened(request, timeout):
         wait = int(request.full_url.rsplit("wait=", 1)[1])
         asked.append(wait)
-        clock[0] += wait
+        clock[0] += wait if held else 0
         assert len(asked) < 50
         return io.BytesIO(json.dumps(answer(len(asked), desk)).encode("utf-8"))
 
     monkeypatch.setattr(desk_link, "straight_opener", lambda: SimpleNamespace(open=opened))
-    monkeypatch.setattr(mailwatch, "time", SimpleNamespace(monotonic=lambda: clock[0]), raising=False)
+
+    def slept(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr(mailwatch, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=slept), raising=False)
     status = mailwatch.main(["--desk", str(desk)])
     return asked, status, capsys.readouterr().out.strip()
 
@@ -209,3 +214,17 @@ def test_the_watch_ends_when_the_desk_has_gone(monkeypatch, tmp_path, capsys):
 
     asked, status, line = _watched(monkeypatch, tmp_path, capsys, answer)
     assert len(asked) == 2 and status == 1 and "stop watching" in line
+
+
+def test_a_desk_that_answers_at_once_isnt_asked_in_a_tight_loop(monkeypatch, tmp_path, capsys):
+    """A desk that is closing answers every request at once, and was asked again at once: a pause stands between."""
+    said = []
+
+    def answer(n, desk):
+        said.append(mailwatch.time.monotonic())
+        if n == 4:
+            desk.unlink()
+        return NOTHING
+
+    _watched(monkeypatch, tmp_path, capsys, answer, held=False)
+    assert [b - a for a, b in zip(said, said[1:])] == [mailwatch.SOON] * 3

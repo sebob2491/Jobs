@@ -24,6 +24,7 @@ from . import config, desk_link
 
 WAIT = 19 * 60  # seconds the desk is asked to wait at most (pipeline.MAIL_WATCH_MAX)
 SLACK = 60  # and seconds more this waits on its answer
+SOON = 5  # seconds before asking again a desk that answered long before it was asked to
 FOR = 110 * 60  # seconds the watch goes on asking, in all: under the Bash tool's two hours (WATCH_TIMEOUT_MS)
 
 
@@ -40,7 +41,8 @@ def watch(desk: Path | None, wait: int = WAIT, total: int | None = None) -> tupl
     path: Path | None = desk
     end = time.monotonic() + (wait if total is None else total)
     while True:
-        left = max(1, min(wait, int(end - time.monotonic())))
+        asked = time.monotonic()
+        left = max(1, min(wait, int(end - asked)))
         try:
             if path is None:
                 path = _newest_desk()  # (one gone as it's looked at: as none at all)
@@ -74,6 +76,8 @@ def watch(desk: Path | None, wait: int = WAIT, total: int | None = None) -> tupl
             return 0, f"Nothing left to watch ({why}). Call mail_requests() to confirm."
         if end - time.monotonic() < 1:
             return 0, "Nothing yet. Call mail_requests(), then run this watch again in the background."
+        if time.monotonic() - asked < left / 2:  # (a desk that is closing answers at once: not asked in a tight loop)
+            time.sleep(SOON)
 
 
 def main(argv: list[str] | None = None) -> int:
