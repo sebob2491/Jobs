@@ -1821,7 +1821,7 @@ async def _open_running(link: desk_link.Link, open_browser: bool) -> dict[str, A
         notes.append("It is busy and didn't answer just now: try again in a minute.")
     else:
         try:
-            about = await asyncio.to_thread(link.about)
+            about = await asyncio.to_thread(link.about, True)
             said["emailed_codes"] = about.get("emailed_codes")
         except desk_link.LinkError as e:
             notes.append(str(e))

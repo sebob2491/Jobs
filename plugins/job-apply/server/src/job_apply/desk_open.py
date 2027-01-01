@@ -9,6 +9,7 @@ import argparse
 import http.client
 import json
 import re
+import sys
 import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
@@ -60,6 +61,11 @@ def window_address(url: str) -> str | None:
     return coded
 
 
+def on_a_terminal() -> bool:
+    """Is what's printed read by a person at a terminal? (Under pythonw there is no stdout at all.)"""
+    return sys.stdout is not None and sys.stdout.isatty()
+
+
 def main(argv: list[str] | None = None) -> int:
     """Open the Job Desk: the page of the one already running, or else a desk run on its own (without Claude Code)."""
     ap = argparse.ArgumentParser(description="Open the Job Desk")
@@ -67,9 +73,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-browser", action="store_true", help="don't open the Job Desk's window")
     args = ap.parse_args(argv)
     if (url := running_desk(args.port)) is not None:
-        # (never its address: the key in it shows the saved passwords, and what runs this may be Claude's own terminal)
-        print("The Job Desk is already running." + (" Run this without --no-browser to open its window."
-                                                    if args.no_browser else ""), flush=True)
+        # (its address on the person's own terminal alone: the key in it shows the saved passwords, and what runs this
+        # may be Claude's)
+        said = f"The Job Desk is already running: {url}" if on_a_terminal() else "The Job Desk is already running."
+        print(said + (" Run this without --no-browser to open its window." if args.no_browser else ""), flush=True)
         if not args.no_browser:
             coded = window_address(url)
             if coded is not None:

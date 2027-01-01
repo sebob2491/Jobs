@@ -583,7 +583,7 @@ class BrowserHeld(BrowserUnavailable):
 
 
 HELD = ("{name} wouldn't start. Claude may have the desk's browser open, or a window of it was left from before: close "
-        "that window, or ask Claude to close it, then try again.")
+        "that window, or ask Claude to close it, then try again. If it stops here again, press Report a problem.")
 
 
 # The Job Desk fills jobs side by side, each in its own tab, while the person may be at another: a tab behind the one

@@ -138,6 +138,15 @@ def test_a_second_start_from_a_terminal_says_no_key(running, windows_opened, cap
     assert len(windows_opened) == 1
 
 
+def test_a_second_start_on_the_persons_terminal_gives_the_address(running, capsys, monkeypatch):
+    from job_apply import desk_open
+
+    port, key = running
+    monkeypatch.setattr(desk_open, "on_a_terminal", lambda: True)
+    assert desk_open.main(["--port", str(port), "--no-browser"]) == 0
+    assert f"already running: http://127.0.0.1:{port}/?t={key}" in capsys.readouterr().out
+
+
 def test_with_no_code_to_be_had_nothing_is_opened(srv, running, windows_opened, monkeypatch):
     from job_apply import desk_open
 
@@ -473,24 +482,25 @@ def test_with_no_desk_anywhere_the_tools_say_what_they_said(srv, job_apply_home,
 
 
 @contextmanager
-def _something_on_a_port(get=200, post=404, wait=0.0, location="", said=b"{}", about=200):
-    """Something answering on this computer in a desk's place (`about`: its answer to a GET of /api/claude), and the
-    paths it was asked for."""
+def _something_on_a_port(get=200, post=404, wait=0.0, location="", said=b"{}", about=200, desk=True):
+    """Something answering on this computer in a desk's place (`about`: its answer to a GET of /api/claude;
+    with `desk` it answers /api/safety as a desk does), and the paths it was asked for."""
     asked: list[str] = []
 
     class Answer(BaseHTTPRequestHandler):
         def _say(self, status):
             asked.append(self.path)
+            told = b'{"lines": [], "problem": null}' if desk and self.path == "/api/safety" else said
             self.rfile.read(int(self.headers.get("content-length") or 0))
             self.send_response(status)
             if location:
                 self.send_header("location", location)
-            self.send_header("content-length", str(len(said)))
+            self.send_header("content-length", str(len(told)))
             self.end_headers()
-            self.wfile.write(said)
+            self.wfile.write(told)
 
         def do_GET(self):
-            self._say(about if self.path == "/api/claude" else get)
+            self._say(about if self.path.startswith("/api/claude") else get)
 
         def do_POST(self):
             time.sleep(wait)
@@ -508,9 +518,10 @@ def _something_on_a_port(get=200, post=404, wait=0.0, location="", said=b"{}", a
         server.server_close()
 
 
-def _watch_file_for(port):
+def _watch_file_for(port, pid=0):
+    """(`pid`: whose it is, another process that is running unless said)"""
     (config.home() / f"desk_watch_{port}.json").write_text(
-        json.dumps({"port": port, "token": "a-desks-key", "pid": 1}), encoding="utf-8")
+        json.dumps({"port": port, "token": "a-desks-key", "pid": pid or os.getppid()}), encoding="utf-8")
 
 
 def test_an_older_desk_is_said_to_be_one_and_no_second_desk_starts(srv, job_apply_home, monkeypatch, windows_opened):
@@ -548,6 +559,50 @@ def test_a_desk_too_busy_to_answer_is_still_the_desk(srv, job_apply_home, monkey
             os.utime(config.home() / f"desk_watch_{answers}.json", (1, 1))
             assert desk_link.find().port == answers
     assert desk_link.find() is None  # (nothing on either port: no desk)
+
+
+def test_a_desk_that_ended_without_tidying_up_is_none_whatever_has_its_port(srv, job_apply_home, monkeypatch):
+    """A killed desk's watch file stays. With another program on its port by then, one that answers nothing or one that
+    answers anything, no desk could be opened again, from Claude or from the Start menu."""
+    from job_apply import desk_link, desk_open
+
+    monkeypatch.setattr(desk_module, "_desk", None)
+    monkeypatch.setattr(desk_link, "SAFETY_SECONDS", 0.3)
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    ended.wait(30)
+    assert desk_link._ended(ended.pid) and desk_link._ended(99_999_996)  # (the last: no such process)
+    assert not any(desk_link._ended(pid) for pid in (os.getpid(), os.getppid(), None, "1", True, 0, -1))
+    with socket.socket() as held, _something_on_a_port() as (answers, _):
+        held.bind(("127.0.0.1", 0))
+        held.listen(20)
+        for port in (held.getsockname()[1], answers):
+            _watch_file_for(port, ended.pid)
+            assert desk_link.find() is None and desk_open.running_desk(port) is None, port
+            assert desk_link.browser_taken() is None
+            _watch_file_for(port)  # (one whose process runs is a desk)
+            assert desk_link.find() is not None, port
+            (config.home() / f"desk_watch_{port}.json").unlink()
+
+
+@pytest.mark.parametrize("said", [b"{}", b'{"apiVersion": 6}', b"<html>", b"[]", b""])
+def test_another_program_answering_on_the_port_is_no_desk(srv, job_apply_home, monkeypatch, said):
+    from job_apply import desk_link
+
+    monkeypatch.setattr(desk_module, "_desk", None)
+    with _something_on_a_port(said=said, desk=False) as (port, _):
+        _watch_file_for(port)
+        assert desk_link.find() is None and desk_link.browser_taken() is None
+
+
+def test_a_browser_tools_question_doesnt_say_claude_is_linked(running):
+    port, key = running
+    from job_apply import desk_link
+
+    link = desk_link.at(port)
+    assert link.about()["browser"] is False
+    assert json.loads(_raw(port, "/api/state", key)[1])["linked"] is False
+    link.about(linked=True)
+    assert json.loads(_raw(port, "/api/state", key)[1])["linked"] is True
 
 
 def test_a_desk_that_doesnt_answer_in_time_is_said_to_be_late(srv, job_apply_home, monkeypatch):

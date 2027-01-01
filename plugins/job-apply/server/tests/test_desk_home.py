@@ -9,6 +9,7 @@ import pytest
 from conftest import browser_available, open_desk, person_browser, press_menu, run
 from test_desk import _stopped_desk
 from test_desk_cards import _state
+from test_pipeline import until
 
 from job_apply.desk import Desk
 
@@ -285,6 +286,7 @@ def test_going_through_them_one_job_at_a_time(srv, job_apply_home):
                 await page.wait_for_selector("#waits [data-act=bot-next]")
                 await page.click("#waits [data-act=bot-next]")  # (the bot check left for later: the pass)
                 await page.wait_for_function("() => document.querySelector('#needs > .task.now')")
+                await until(lambda: len(shown) > 1)  # (the page marks the card, then asks for its tab)
                 seen["shown at start"] = list(shown)
                 seen["started"] = await page.evaluate(_PASS)
                 seen["cursor"] = await page.evaluate("() => document.activeElement.dataset.jobAct || ''")

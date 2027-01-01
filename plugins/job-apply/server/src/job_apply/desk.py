@@ -24,7 +24,6 @@ import re
 import secrets
 import socket
 import sqlite3
-import sys
 import time
 import webbrowser
 from collections import Counter
@@ -46,7 +45,7 @@ from . import (autofill, autopilot, config, datapack, employers, employment, his
 from . import desk_link
 from . import learned as learned_buttons
 from .browser import _cookie_setting
-from .desk_open import DEFAULT_PORT, _desk_window, main, watch_path
+from .desk_open import DEFAULT_PORT, _desk_window, main, on_a_terminal, watch_path
 from .desk_open import running_desk as running_desk  # (kept here too, where they've always been)
 from .desk_open import window_address as window_address
 from . import render
@@ -1206,7 +1205,8 @@ class Desk:
             return self._forbidden()
         no_store = {"Cache-Control": "no-store"}
         if request.method == "GET":
-            self.claude_linked_at = time.time()
+            if request.query_params.get("linked") == "1":  # (open_job_desk; a browser tool's question is no link)
+                self.claude_linked_at = time.time()
             going = bool(self.srv.browser.is_open or self._filling() or self.applier.work_going())
             return JSONResponse({"emailed_codes": self.mail_watch(), "browser": going,
                                  "never_submit": config.never_submit()}, headers=no_store)
@@ -5099,8 +5099,8 @@ def get_desk(srv: Any) -> Desk:
 
 def say_running(url: str) -> None:
     """Say the desk runs, with its address, which holds the key, on the person's own terminal alone: what else reads
-    this may be Claude's. (Under pythonw there is no stdout at all.)"""
-    where = f"Job Desk: {url}" if sys.stdout is not None and sys.stdout.isatty() else "The Job Desk is running."
+    this may be Claude's."""
+    where = f"Job Desk: {url}" if on_a_terminal() else "The Job Desk is running."
     print(f"{where}\nLeave this window open while you use it; Ctrl+C stops it.", flush=True)
 
 

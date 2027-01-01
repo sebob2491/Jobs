@@ -10,6 +10,7 @@ tools named in LINKED: nothing here changes a setting, shows a password, quits t
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import http.client
 import json
 import os
@@ -109,25 +110,26 @@ class Link:
             raise LinkError(TOO_MUCH)
         return self._ask(data, SLOW_ANSWERS.get(tool, ANSWER_SECONDS))
 
-    def about(self) -> dict[str, Any]:
+    def about(self, linked: bool = False) -> dict[str, Any]:
         """What the desk says of itself (Desk.claude_view's GET): `emailed_codes`, should Claude watch for its mail
         requests (Desk.mail_watch), with the watch command built from this process's server folder; `browser`, has it
-        its browser open or a job going; `never_submit`, is it in practice mode by its own environment."""
-        said = self._ask(None, ANSWER_SECONDS)
+        its browser open or a job going; `never_submit`, is it in practice mode by its own environment. With `linked`,
+        the desk takes it that Claude is at work with it (open_job_desk), and not only a browser tool asking."""
+        said = self._ask(None, ANSWER_SECONDS, "?linked=1" if linked else "")
         if not isinstance(said, dict):
             return {}
         if isinstance(codes := said.get("emailed_codes"), dict):
             codes["watch_command"] = watch_command(self.port)
         return said
 
-    def _ask(self, data: bytes | None, seconds: float) -> Any:
+    def _ask(self, data: bytes | None, seconds: float, query: str = "") -> Any:
         """/api/claude, asked (with `data`: a POST) and read. Every failure is a LinkError in words of this module's or
         the desk's own: an exception's words are never passed on, as one can quote the header that holds the key."""
         late = (f"The Job Desk didn't answer in {seconds:g} seconds. It may still be doing it: look at its page "
                 "before trying again.")
         gone = "The Job Desk stopped answering. Open it again with open_job_desk()."
         try:
-            request = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/claude", data=data,
+            request = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/claude{query}", data=data,
                                              headers={"x-desk-token": self._token, "content-type": "application/json"})
             opener = straight_opener()
             with opener.open(request, timeout=seconds) as answer:
@@ -151,10 +153,41 @@ class Link:
             raise DeskGone(gone) from None
 
 
+def _ended(pid: Any) -> bool:
+    """Is the process `pid` gone, for certain? A desk that was killed, or that the computer was shut down on, leaves its
+    watch file, and another program may have its port by then. (Never os.kill on Windows, which ends the process.)"""
+    if type(pid) is not int or pid <= 0:
+        return False
+    if sys.platform == "win32":
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+        kernel.WaitForSingleObject.restype = wintypes.DWORD
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE: to ask whether it has ended, no more
+        if not handle:
+            return ctypes.get_last_error() == 87  # ERROR_INVALID_PARAMETER: there is no such process
+        try:
+            return kernel.WaitForSingleObject(handle, 0) == 0  # WAIT_OBJECT_0: it has ended
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except (OSError, OverflowError):  # (another person's process, say: there is one)
+        return False
+    return False
+
+
 def at(port: int, other_process: bool = False) -> Link | None:
     """The desk running on `port`, or None: its watch file's key, as the desk answering there takes it (asked
-    /api/safety). One that takes the connection and doesn't answer in time is a desk too busy to, not none (`busy`): a
-    second one beside it would fill from the same queue. With `other_process`, a desk of this very process doesn't
+    /api/safety, whose answer another program's wouldn't be). One that takes the connection and doesn't answer in time
+    is a desk too busy to, not none (`busy`): a second one beside it would fill from the same queue. A desk whose
+    process has ended is none, whatever has its port now. With `other_process`, a desk of this very process doesn't
     count."""
     try:
         said = json.loads(watch_path(port).read_text(encoding="utf-8"))
@@ -163,13 +196,14 @@ def at(port: int, other_process: bool = False) -> Link | None:
         return None
     if not isinstance(token, str) or not token or said.get("port") != port:
         return None
-    if other_process and said.get("pid") == os.getpid():
+    if (other_process and said.get("pid") == os.getpid()) or _ended(said.get("pid")):
         return None
     try:
         ask = urllib.request.Request(f"http://127.0.0.1:{port}/api/safety", headers={"x-desk-token": token})
         opener = straight_opener()
         with opener.open(ask, timeout=SAFETY_SECONDS) as answer:
-            if answer.status != 200:
+            lines = json.loads(answer.read(MOST_BYTES).decode("utf-8")) if answer.status == 200 else None
+            if not isinstance(lines, dict) or not isinstance(lines.get("lines"), list):
                 return None
     except TimeoutError:  # (a connection that couldn't be made in time is a URLError: nothing there)
         return Link(port, token, busy=True)
