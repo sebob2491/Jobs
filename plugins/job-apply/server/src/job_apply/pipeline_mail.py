@@ -288,7 +288,7 @@ class MailMixin:
         # as it pauses, or as its step that may email began on the way there (_mail_from: the code is sent then)
         since = pipeline._mail_from(run)
         others = [pipeline._mail_from(r) for r in self.runs.values() if r is not run and r.status == "needs_you"
-                  and r.need == "email_code" and self._mail_senders(r) & senders]
+                  and r.need == "email_code" and mailbox.senders_meet(self._mail_senders(r), senders)]
         later = [t for t in others if t > since]
         # (a few seconds back still: the site sends the code as the button is pressed, a moment before
         # the desk notices and pauses)
@@ -484,7 +484,7 @@ class MailMixin:
             if at <= run.paused_at or job_id == run.job_id:
                 continue
             other = self.runs.get(job_id)
-            if other is None or self._mail_senders(other) & senders:
+            if other is None or mailbox.senders_meet(self._mail_senders(other), senders):
                 return at
         return None
 

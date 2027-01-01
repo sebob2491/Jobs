@@ -28,7 +28,7 @@ import ssl
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 from urllib.parse import urlparse
 
 from .systems import SYSTEMS
@@ -135,6 +135,13 @@ def site_domain(host: str) -> str:
 def sender_allowed(sender: str, allowed: set[str]) -> bool:
     domain = email.utils.parseaddr(sender)[1].rsplit("@", 1)[-1].lower()
     return bool(domain) and any(domain == d or domain.endswith("." + d) for d in allowed)
+
+
+def senders_meet(one: Iterable[str], other: Iterable[str]) -> bool:
+    """Could one message's sender be allowed by both sets of domains (sender_allowed takes a domain and any address
+    under it: "workday.acme.com" is acme.com's too)? Sets that don't meet never read the same message."""
+    theirs = set(other)
+    return any(a == b or a.endswith("." + b) or b.endswith("." + a) for a in one for b in theirs)
 
 
 def _parts(msg: email.message.EmailMessage) -> tuple[list[str], list[str]]:

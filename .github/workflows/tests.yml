@@ -127,10 +127,20 @@ jobs:
         run: uv run --frozen python -c "import sys; sys.path.insert(0, 'tests'); from conftest import browser_available; sys.exit(not browser_available())"
       - name: The test files read once, for the workers
         run: uv run --frozen python scripts/warm_tests.py
+      # (Windows keeps 16,384 ports for connections, each held a while after it closes: 3 of 16 failed parts, Jan 1, were
+      # a page that couldn't open with net::ERR_NO_BUFFER_SPACE, another test each time. The step after the tests says
+      # how many were held at their end)
+      - name: More ports for the tests' own connections
+        shell: pwsh
+        run: netsh int ipv4 set dynamicport tcp start=10240 num=55295
       - run: uv run --frozen pytest -q -n 8 --maxschedchunk=1 --durations=25
         env:
           JOB_APPLY_TEST_SHARD: ${{ matrix.part }}/4
           JOB_APPLY_SLOW_FIRST: "1"
+      - name: How many connections the tests left
+        if: always()
+        shell: pwsh
+        run: Get-NetTCPConnection | Group-Object State | Sort-Object Count -Descending | Format-Table Count, Name
 
   server:
     # The checks main's ruleset requires, by these names: green only when every part passed.

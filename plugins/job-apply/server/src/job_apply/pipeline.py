@@ -5569,8 +5569,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         return time.monotonic() - began if said else 0.0
 
     def _inbox_holder(self, run: Run) -> Run | None:
-        """Another job under way in a step that may email the person (Run.inbox), if any."""
-        return next((o for o in self._under_way() if o is not run and o.inbox and o.status == "running"), None)
+        """Another job under way in a step that may email the person (Run.inbox), if any. One still "queued" counts
+        too: it takes the inbox as its pass begins, a few looks before it's said to be running (_drive)."""
+        return next((o for o in self._under_way()
+                     if o is not run and o.inbox and o.status in ("queued", "running")), None)
 
     def _reads_mail(self, run: Run) -> bool:
         """Can the desk read this job's emailed code itself: from the inbox (the email app password), or Claude from
