@@ -1,9 +1,14 @@
 """B1: a job waiting on an emailed code the desk reads itself is Working on for its first minutes, then the person's
 (Applier.mail_wait). No browser; made-up names only."""
 
+import io
+import json
 import time
+from types import SimpleNamespace
 
-from job_apply import config, mailbox, pipeline
+import pytest
+
+from job_apply import config, desk_link, mailbox, mailwatch, pipeline
 from job_apply.pipeline import MAIL_READ_QUIET, Applier, Run
 from job_apply.pipeline_mail import MailAsk
 
@@ -155,3 +160,52 @@ def test_a_refused_app_password_is_the_persons_at_once(srv, job_apply_home, monk
     a.mail_problem = PROBLEM
     r.mail_looked = time.time()
     assert a.mail_wait(r) == ("unread", PROBLEM)
+
+
+def _watched(monkeypatch, tmp_path, capsys, answer):
+    """job-apply-wait-mail run on a faked clock against a desk that holds each request as long as it is asked to:
+    the seconds each request asked for, its exit status and its line. `answer` is given the request's number."""
+    clock = [0.0]
+    asked: list[int] = []
+    desk = tmp_path / "desk_watch_1.json"
+    desk.write_text(json.dumps({"port": 1, "token": "a-desks-key"}), encoding="utf-8")
+
+    def opened(request, timeout):
+        wait = int(request.full_url.rsplit("wait=", 1)[1])
+        asked.append(wait)
+        clock[0] += wait
+        assert len(asked) < 50
+        return io.BytesIO(json.dumps(answer(len(asked), desk)).encode("utf-8"))
+
+    monkeypatch.setattr(desk_link, "straight_opener", lambda: SimpleNamespace(open=opened))
+    monkeypatch.setattr(mailwatch, "time", SimpleNamespace(monotonic=lambda: clock[0]), raising=False)
+    status = mailwatch.main(["--desk", str(desk)])
+    return asked, status, capsys.readouterr().out.strip()
+
+
+NOTHING = {"due": False, "watch": True}
+
+
+def test_the_watch_asks_the_desk_again_itself_for_110_minutes(monkeypatch, tmp_path, capsys):
+    asked, status, line = _watched(monkeypatch, tmp_path, capsys, lambda n, desk: NOTHING)
+    assert asked == [19 * 60] * 5 + [15 * 60] and sum(asked) == 110 * 60
+    assert status == 0 and line.startswith("Nothing yet.") and "\n" not in line
+
+
+@pytest.mark.parametrize("last, begins", [
+    ({"due": True, "watch": True}, "A job on the Job Desk is waiting"),
+    ({"due": False, "watch": False, "why": "no job is queued or waiting on the desk"}, "Nothing left to watch"),
+])
+def test_the_watch_ends_at_once_when_something_is_due_or_nothing_is_left(monkeypatch, tmp_path, capsys, last, begins):
+    asked, status, line = _watched(monkeypatch, tmp_path, capsys, lambda n, desk: last if n == 3 else NOTHING)
+    assert len(asked) == 3 and status == 0 and line.startswith(begins)
+
+
+def test_the_watch_ends_when_the_desk_has_gone(monkeypatch, tmp_path, capsys):
+    def answer(n, desk):
+        if n == 2:
+            desk.unlink()  # (a stopping desk takes its watch file away first)
+        return NOTHING
+
+    asked, status, line = _watched(monkeypatch, tmp_path, capsys, answer)
+    assert len(asked) == 2 and status == 1 and "stop watching" in line

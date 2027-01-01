@@ -11,7 +11,8 @@ password. `open_job_desk()` returns `emailed_codes`: `email_codes` (the setting)
 - **Gmail tools here** (`search_threads` and `get_thread` among your tools) **and `watch`
   is true**: start the watch. Run `watch_command` exactly as given with your Bash tool in
   the background (`run_in_background`), with `watch_timeout_ms` as its `timeout`: it waits on
-  the desk (about 19 minutes at most) and ends when a job needs its code, which wakes you. Say in one sentence that you'll
+  the desk (up to 110 minutes, asking it again itself) and ends when a job needs its code or there is nothing left to
+  watch, which wakes you. Say in one sentence that you'll
   read the codes career sites email for the desk's jobs while this chat is open, and that
   if a permission prompt shows for the command, they can choose not to be asked again for
   that one command.
