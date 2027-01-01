@@ -85,6 +85,13 @@ def _read_once(what: str, path: Path, read: Callable[[], _T], by_bytes: bool = F
     return out
 
 
+def file_sha256(path: Path) -> str:
+    """A file's SHA-256, read again only once the file changes."""
+    import hashlib
+
+    return _read_once("sha256", path, lambda: hashlib.sha256(path.read_bytes()).hexdigest())
+
+
 PLUGIN_ROOT = _plugin_root(os.environ.get("CLAUDE_PLUGIN_ROOT"))
 TEMPLATE_PROFILE = PLUGIN_ROOT / "templates" / "profile.example.yaml"
 

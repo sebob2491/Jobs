@@ -8,6 +8,7 @@ import json
 import re
 import threading
 import time
+from datetime import date
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode, urlparse
 
@@ -1860,7 +1861,9 @@ def test_what_went_in_names_the_files_cuts_a_long_answer_short_and_says_what_was
     r = run(go())
     assert r.status == "ready", (r.status, r.reason, r.log)
     went = json.loads(json.dumps(r.public()))["went_in"]
-    assert went["files"] == [{"label": "Resume", "name": "resume.pdf"}], went["files"]
+    # (no name kept of the file the person picked: its day alone)
+    assert went["files"] == [{"label": "Resume", "name": "resume.pdf", "picked": "",
+                              "day": date.today().isoformat()}], went["files"]
     answers = {a["label"]: a["value"] for a in went["answers"]}
     assert answers["First Name"] == "Sam" and answers["Email"] == "sam.rivera@example.com", answers
     long = answers["Tell us about your equipment experience"]

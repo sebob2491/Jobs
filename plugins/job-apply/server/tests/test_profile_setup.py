@@ -279,6 +279,8 @@ def test_the_resume_picked_on_the_page_is_saved_and_the_profile_points_at_it(srv
         assert config.expand(_data()["documents"]["resume"]) == template_home / "resume.pdf"
         assert "# default resume (PDF or DOCX)" in _text()
         form = (await c.get("/api/profile/form", headers=h)).json()
+        said = form["form"]["resume"].pop("file")
+        assert said["name"] == "My Resume.PDF" and said["how"] == "added"
         assert form["form"]["resume"] == {"path": str(template_home / "resume.pdf"), "found": True,
                                         "can_make": False, "made": False}
         assert form["can_read"] is False and KEY not in json.dumps(form)

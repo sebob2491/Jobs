@@ -128,16 +128,27 @@ def _folder_opener() -> list[str]:
     return ["open"] if _system() == "macos" else ["xdg-open"]
 
 
+OPENED_KINDS = (".pdf", ".docx", ".doc", ".odt", ".rtf", ".txt")  # documents alone: nothing that runs
+
+
+def open_document(path: Path) -> bool:
+    """Open the one file `path`, a document, in the program the person reads it with. Whether it started."""
+    target = path.resolve()
+    return target.is_file() and target.suffix.lower() in OPENED_KINDS and _opened(target)
+
+
 def open_folder(folder: Path) -> bool:
     """Show `folder` in the system's file manager: Windows' own (os.startfile, which opens a folder in Explorer), or
     macOS' open and Linux's xdg-open, given the folder's whole path as their one argument. Never through a shell.
     Whether it started."""
     target = folder.resolve()
-    if not target.is_dir():
-        return False
+    return target.is_dir() and _opened(target)
+
+
+def _opened(target: Path) -> bool:
     try:
         if sys.platform == "win32":
-            os.startfile(str(target))  # (Windows alone has it: Explorer opens the folder)
+            os.startfile(str(target))  # (Windows alone has it: Explorer, or the file's own program)
         else:
             subprocess.Popen([*_folder_opener(), str(target)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=subprocess.DEVNULL, start_new_session=True)

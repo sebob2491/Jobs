@@ -7,6 +7,7 @@ import io
 import json
 import time
 import zipfile
+from datetime import date
 
 import pytest
 import yaml
@@ -893,7 +894,8 @@ def test_the_usual_cover_letter_and_the_resume_are_picked_named_and_removed_on_t
             await desk.stop()
 
     seen = run(go())
-    assert seen["first"] == {"resume": "resume.pdf", "button": "Replace", "letter": None, "remove": False,
+    day = f"{date.today():%b} {date.today().day}"
+    assert seen["first"] == {"resume": f"Added {day}", "button": "Replace", "letter": None, "remove": False,
                              "err": []}, seen["first"]
     assert seen["pdf"] == {**seen["first"], "letter": "cover_letter.pdf", "remove": True}, seen["pdf"]
     assert seen["docx"] == {**seen["first"], "letter": "cover_letter.docx", "remove": True}, seen["docx"]
@@ -901,7 +903,7 @@ def test_the_usual_cover_letter_and_the_resume_are_picked_named_and_removed_on_t
     assert seen["refused"] == {**seen["docx"], "err": [refused]}, seen["refused"]
     assert seen["kept"]["cover_letter"].endswith("cover_letter.docx"), seen["kept"]
     assert seen["removed"] == seen["first"], seen["removed"]  # (a save of the row that goes through: its sentence gone)
-    assert seen["resume"] == {**seen["first"], "resume": "resume.docx"}, seen["resume"]
+    assert seen["resume"] == {**seen["first"], "resume": f"My resume.docx, added {day}"}, seen["resume"]
     documents = _profile_documents(job_apply_home)
     assert documents["cover_letter"] == "" and documents["resume"].endswith("resume.docx"), documents
     assert (job_apply_home / "cover_letter.docx").read_bytes() == _docx()  # (removed from the profile, the file kept)

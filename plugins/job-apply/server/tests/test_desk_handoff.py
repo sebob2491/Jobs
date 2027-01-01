@@ -3,6 +3,7 @@ offers the person's details and that application's answers as rows to copy, for 
 route behind it (GET /api/handoff/<job>), and the panel on the page. Made-up people, employers and numbers only."""
 
 import json
+from datetime import date
 
 import pytest
 import yaml
@@ -84,7 +85,7 @@ def test_the_route_gives_the_profiles_details_jobs_schools_and_the_applications_
     assert groups["Education"][1] == {"label": SCHOOL_ONLY, "value": ""}
     answers = [(r["label"], r["value"]) for r in groups["This application's answers"]]
     assert answers == [("Are you able to lift 50 pounds?", "Yes"), ("Preferred start", "<b>x</b>")]
-    assert body["resume"] == "resume.pdf"
+    assert body["resume"] == {"name": "", "day": date.today().isoformat(), "how": "added"}
     said = json.dumps(body)
     for never in (PASSWORD, "000-00-0000", "123456", "Rex", str(job_apply_home)):
         assert never not in said
@@ -172,7 +173,7 @@ def test_opening_the_panel_draws_the_groups_as_text_and_copy_puts_a_value_on_the
 
     drawn, clip = _on_canned_page(desk, "home", body)
     assert drawn["heads"] == ["You", "Work history", "Education", "This application's answers"]
-    assert "<b>x</b>" in drawn["text"] and drawn["elements"] == 0 and "Your resume: resume.pdf" in drawn["text"]
+    assert "<b>x</b>" in drawn["text"] and drawn["elements"] == 0 and "Your resume: added " in drawn["text"]
     assert clip == "sam.rivera@example.com"
 
 

@@ -903,6 +903,7 @@ class Desk:
             r("/api/answers/{action}", self.answers_change_view, methods=["POST"]),
             r("/api/mail/test", self.mail_test_view, methods=["POST"]),
             r("/api/open/home", self.open_home_view, methods=["POST"]),
+            r("/api/open/resume", self.open_resume_view, methods=["POST"]),
             r("/api/mail/wait", self.mail_wait_view),
             r("/api/open", self.open_view, methods=["POST"]),
             r("/api/quit", self.quit_view, methods=["POST"]),
@@ -2233,7 +2234,8 @@ class Desk:
         self._save_settings_quietly()
         # (and the profile's version, for the window's form to go on from: the one it had where the profile was
         # changed since it was made, so that its next save is refused as any stale one is)
-        out: dict[str, Any] = {"resume": {"path": str(saved), "found": True}, "version": version,
+        out: dict[str, Any] = {"resume": {"path": str(saved), "found": True,
+                                          "file": profile_setup.file_said(saved)}, "version": version,
                                "carried": self.carry_on_answered()}  # (the jobs that stopped for want of it)
         try:
             out["read"] = await asyncio.to_thread(profile_setup.read_here, saved, body.get("form"))
@@ -2531,6 +2533,22 @@ class Desk:
         folder = config.ensure_home()
         if not await asyncio.to_thread(window.open_folder, folder):
             return JSONResponse({"error": "The folder couldn't be opened."}, status_code=502)
+        return JSONResponse({"opened": True})
+
+    async def open_resume_view(self, request: Request) -> Response:
+        """Your resume's Open: the one file the profile names as the resume, in the person's own program for it.
+        Nothing in the request is read: it names no path, and the answer doesn't either."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            named = config.Profile.load().get("documents.resume")
+        except (ValueError, OSError) as e:
+            return self._bad(e)
+        path = config.expand(named.strip()) if isinstance(named, str) else None
+        if path is None or not path.is_file():
+            return JSONResponse({"error": "Your resume's file isn't there any more. Pick it again."}, status_code=404)
+        if not await asyncio.to_thread(window.open_document, path):
+            return JSONResponse({"error": "The file couldn't be opened."}, status_code=502)
         return JSONResponse({"opened": True})
 
     async def bank_view(self, request: Request) -> Response:
@@ -4229,6 +4247,8 @@ class Desk:
                         # the resume's and the usual cover letter's file names (never their paths): Settings' Resume
                         # and cover letters
                         "documents": document_names(prof),
+                        # (the resume's as the person knows it: the name of the file they picked, and the day)
+                        "resume_file": profile_setup.file_said(next(iter(prof.document_files("resume")), None)),
                         # (no resume there: may the desk make a simple one?)
                         "can_make_resume": not resume and not profile_problem and self._can_make(prof)},
             "settings": {"submit_mode": settings.submit_mode, "dry_run": settings.dry_run,
@@ -4807,7 +4827,8 @@ def handoff_details(prof: config.Profile, run: Any) -> dict[str, Any]:
     for name, rows in (("Work history", jobs), ("Education", schools), ("This application's answers", answers)):
         if rows:
             groups.append({"name": name, "rows": rows})
-    return {"groups": groups, "resume": document_names(prof).get("resume")}
+    return {"groups": groups,
+            "resume": profile_setup.file_said(next(iter(prof.document_files("resume")), None))}
 
 
 # What a row of "Your details to copy" is never about: a password, a PIN, an emailed or other code, a security question
