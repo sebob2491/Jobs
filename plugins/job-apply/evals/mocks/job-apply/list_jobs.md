@@ -47,9 +47,7 @@
    "status": "applied",
    "ats": "workday",
    "url": "https://examplewafer.wd1.myworkdayjobs.example/jobs/45",
-   "applied_at": "2026-10-08",
-   "last_heard": null,
-   "follow_up_due": null
+   "applied_at": "2026-10-08"
   },
   {
    "id": 50,
@@ -60,9 +58,7 @@
    "ats": "greenhouse",
    "url": "https://careers.examplefab.example/jobs/4050",
    "pay": "$25–$30/hr (≈$52k–$62k/yr)",
-   "applied_at": "2026-10-05",
-   "last_heard": null,
-   "follow_up_due": null
+   "applied_at": "2026-10-05"
   }
  ],
  "by_status": {

@@ -1241,3 +1241,51 @@ def test_log_email_takes_a_list_and_one_bad_entry_does_not_stop_the_others(srv):
     for args in ({"emails": emails[:1] * 31}, {"emails": emails[:1], "job_id": ids[0]}, {"job_id": ids[0]}):
         with pytest.raises(ToolError):
             _claude(srv, "log_email", args)
+
+
+def test_list_jobs_leaves_out_what_it_knows_nothing_of_and_the_folder(srv):
+    job_id = srv.add_job(url="https://example.com/jobs/1", title="Technician", company="Fab")["job"]["id"]
+    srv.update_job(job_id, status="applied")
+    brief = _claude(srv, "list_jobs", {})["jobs"][0]
+    assert brief["id"] == job_id and brief["title"] == "Technician" and brief["status"] == "applied"
+    assert "folder" not in brief and "salary" not in brief and "last_heard" not in brief
+    assert all(v not in (None, "", [], {}) for v in brief.values()), brief
+    full = _claude(srv, "list_jobs", {"full": True})["jobs"][0]
+    assert full["folder"] and full["salary"] == "" and full["last_heard"] is None
+    assert "nothing is known" in " ".join(srv.list_jobs.__doc__.split())
+
+
+def test_a_long_search_is_answered_in_parts_best_first_without_searching_again(srv, monkeypatch):
+    rows = [{"company": f"Fab {c}", "title": f"Technician {n}", "url": f"https://example.com/{c}/{n}",
+             "location": "Chandler, AZ " + "x" * 400, "title_match": n < 150}
+            for c in range(2) for n in range(200)]
+    searched = []
+
+    async def found(*args, **kwargs):
+        searched.append(1)
+        return {"results": [dict(r) for r in rows], "errors": {}}
+
+    monkeypatch.setattr(srv, "search_companies", found)
+    clock = [1000.0]
+    monkeypatch.setattr(srv.time, "monotonic", lambda: clock[0])
+    args = {"query": "technician", "location": None}
+
+    async def call(extra):
+        return await srv.mcp.call_tool("search_company_jobs", {**args, **extra})
+
+    text = run(call({})).content[0].text
+    first = json.loads(text)
+    assert len(text) < 70_000 and first["count"] == 400
+    assert first["more_rows"] == 400 - len(first["results"]) > 0
+    assert f"from_row={len(first['results'])}" in first["how_to_get_more"]
+    assert [r["company"] for r in first["results"][:4]] == ["Fab 0", "Fab 1", "Fab 0", "Fab 1"]
+    got, answer = list(first["results"]), first
+    while "more_rows" in answer:
+        answer = json.loads(run(call({"from_row": len(got)})).content[0].text)
+        got += answer["results"]
+    assert searched == [1] and sorted(r["url"] for r in got) == sorted(r["url"] for r in rows)
+    assert all(r["title_match"] for r in got[:300]) and not any(r["title_match"] for r in got[300:])
+    clock[0] += 31 * 60  # kept half an hour: after that the sites are asked again
+    run(call({"from_row": len(first["results"])}))
+    assert searched == [1, 1]
+    assert len(run(srv.search_company_jobs(**args))["results"]) == 400  # (the desk's own call gets them all)
