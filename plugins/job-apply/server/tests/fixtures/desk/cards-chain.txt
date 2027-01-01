@@ -315,7 +315,7 @@ The desk presses it for you next time at that employer.
 What this means
 When the desk can't find the button that moves a step on and you press it yourself, it remembers that button's words for that employer's page and presses it next time. It never learns a Submit, an agreement, a sign-in or anything you type.
 Suggest answers I've given to similar questions
-Nothing is filled until you say yes.
+A model is sent the questions' words, never your answers. Nothing is filled until you say yes.
 What this means
 When a form asks something in new words, the desk asks a model whether it means the same as a question you've answered. Only the questions' words are sent, never your answers or anything about you, and nothing is filled until you say yes.
 Needs your API key or Claude: with neither, nothing is suggested.
