@@ -138,7 +138,7 @@ def test_indeed_is_searched_in_one_message_and_handed_back_once():
 
 
 def test_claude_says_whose_jobs_they_are_where_two_people_use_the_computer():
-    """Jobs handed over for the wrong person are filled in as that person: every skill that acts for somebody says so."""
+    """Jobs handed over for the wrong person are filled in as them: each skill that acts for somebody says so."""
     for page in ("desk/SKILL.md", "apply/SKILL.md"):
         assert "ask when it isn't clear" in words(page) and "switch_person(name)" in words(page), page
     setup, gmail = words("setup/SKILL.md"), words("desk/references/gmail.md")
