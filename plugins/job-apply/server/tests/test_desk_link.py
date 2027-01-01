@@ -60,21 +60,48 @@ desk.Desk.start = started
 """
 
 
+# The page's key is in no file, nor in anything the desk says: for these tests the desk's process writes it down in a
+# file of theirs, and each page it opens in another, where nothing really opens
+_FOR_THE_TEST = """
+import os
+from job_apply import desk, window
+writes = desk.Desk._write_watch_file
+def told(self):
+    with open(os.environ["TEST_PAGES_KEY"], "w", encoding="utf-8") as f:
+        f.write(self.token)
+    writes(self)
+desk.Desk._write_watch_file = told
+def opened(url, mode):
+    with open(os.environ["TEST_OPENED"], "a", encoding="utf-8") as f:
+        f.write(url + chr(10))
+    return mode
+window.open_window = opened
+"""
+
+
+@pytest.fixture
+def desks_windows(tmp_path):
+    """The address of each page the running desk's own process opened (`running`)."""
+    path = tmp_path / "opened-by-the-desk"
+    return lambda: path.read_text(encoding="utf-8").split() if path.exists() else []
+
+
 @pytest.fixture
 def running(request, srv, job_apply_home, tmp_path, monkeypatch):
-    """A Job Desk run on its own in a second process, as the Start menu's is: its port and key. Given code as its
-    parameter, that process runs it first."""
+    """A Job Desk run on its own in a second process, as the Start menu's is: its port and its page's key. Given code as
+    its parameter, that process runs it first."""
     (job_apply_home / "secrets.yaml").write_text(
         f'workday_password: "{PASSWORD}"\nemail_password: "{EMAIL_PASSWORD}"\n'
         f'ntfy_topic: "{TOPIC}"\nanthropic_api_key: "{API_KEY}"\n', encoding="utf-8")
     monkeypatch.setattr(desk_module, "_desk", None)
-    log = tmp_path / "desk.log"
+    log, told = tmp_path / "desk.log", tmp_path / "pages-key"
+    env = {**os.environ, "TEST_PAGES_KEY": str(told), "TEST_OPENED": str(tmp_path / "opened-by-the-desk")}
     with log.open("w", encoding="utf-8") as out:
         desk = subprocess.Popen([sys.executable, "-c",
-                                 getattr(request, "param", "") + "from job_apply import desk_open\n"
+                                 _FOR_THE_TEST + getattr(request, "param", "") + "from job_apply import desk_open\n"
                                  "raise SystemExit(desk_open.main(['--no-browser', '--port', '0']))\n"],
-                                stdout=out, stderr=subprocess.STDOUT, env={**os.environ})
-    info = None
+                                stdout=out, stderr=subprocess.STDOUT, env=env)
+    info, key = None, ""
     try:
         for _ in range(600):
             try:
@@ -86,11 +113,12 @@ def running(request, srv, job_apply_home, tmp_path, monkeypatch):
             assert desk.poll() is None, log.read_text(encoding="utf-8")
             time.sleep(0.1)
         assert info, log.read_text(encoding="utf-8")
-        yield info["port"], info["token"]
+        key = told.read_text(encoding="utf-8")
+        yield info["port"], key
     finally:
         if info:
             try:
-                _raw(info["port"], "/api/quit", info["token"], b"{}")
+                _raw(info["port"], "/api/quit", key, b"{}")
                 desk.wait(30)
             except (OSError, subprocess.TimeoutExpired):
                 pass
@@ -108,62 +136,253 @@ def windows_opened(monkeypatch):
     return opened
 
 
-def test_open_job_desk_opens_the_running_desk_and_gives_claude_no_key(srv, running, windows_opened, caplog):
+def _link_key():
+    """The key in the running desk's watch file."""
+    return json.loads(_watch_files()[0].read_text(encoding="utf-8"))["token"]
+
+
+def test_open_job_desk_has_the_running_desk_open_its_window_and_gives_claude_no_key(srv, running, windows_opened,
+                                                                                   desks_windows, caplog):
     port, key = running
     with caplog.at_level("DEBUG"):
         said = run(srv.open_job_desk())
     assert len(_watch_files()) == 1, "a second desk was started"
     assert said["already_open"] is True and said["opened_in_browser"] is True and "url" not in said
-    assert len(windows_opened) == 1 and windows_opened[0].startswith(f"http://127.0.0.1:{port}/?c=")
+    # (the desk opened it, in its own process, with a code: this one never had an address to open)
+    assert windows_opened == [] and len(desks_windows()) == 1
+    assert desks_windows()[0].startswith(f"http://127.0.0.1:{port}/?c=")
     told = json.dumps(said) + caplog.text
-    assert key not in told and "?t=" not in told and "?c=" not in told
+    assert key not in told and _link_key() not in told and "?t=" not in told and "?c=" not in told
     assert all(secret not in told for secret in SECRETS)
     # the watch is this process's own server folder and that desk's watch file
     command = said["emailed_codes"]["watch_command"]
     assert (config.PLUGIN_ROOT / "server").as_posix() in command and _watch_files()[0].as_posix() in command
     assert said["emailed_codes"]["watch_timeout_ms"] == 7_200_000  # (the most the Bash tool lets it run)
     quiet = run(srv.open_job_desk(open_browser=False))
-    assert quiet["already_open"] is True and quiet["opened_in_browser"] is False and len(windows_opened) == 1
+    assert quiet["already_open"] is True and quiet["opened_in_browser"] is False and len(desks_windows()) == 1
 
 
-def test_a_second_start_from_a_terminal_says_no_key(running, windows_opened, capsys):
-    """job-apply-desk run again, as Claude's own terminal may: the desk's address, with its key, isn't printed."""
+def test_the_pages_key_is_in_no_file_and_the_watch_files_is_the_links(running, job_apply_home):
+    """Claude's own shell can read every file in the person's folder, the watch file first."""
+    port, key = running
+    link_key = _link_key()
+    assert link_key != key and _raw(port, "/api/claude", link_key)[0] == 200
+    assert json.loads(_raw(port, "/api/safety", link_key)[1]) == {"lines": []}  # (a desk is here, and no more)
+    assert json.loads(_raw(port, "/api/safety", key)[1])["lines"]
+    holding = [path.name for path in job_apply_home.rglob("*") if path.is_file()
+               and key.encode() in path.read_bytes()]
+    assert holding == []
+
+
+@pytest.mark.parametrize("terminal", [False, True])
+def test_a_second_start_has_the_desk_open_its_window_and_says_no_key(running, windows_opened, desks_windows, capsys,
+                                                                     monkeypatch, terminal):
+    """job-apply-desk run again, by the person or as Claude's own terminal may: no address and no key is printed, as it
+    knows none."""
     from job_apply import desk_open
 
+    monkeypatch.setattr(desk_open, "on_a_terminal", lambda: terminal)
     port, key = running
     for more in ([], ["--no-browser"]):
         assert desk_open.main(["--port", str(port), *more]) == 0
     said = capsys.readouterr()
     assert said.out.count("The Job Desk is already running.") == 2
-    assert key not in said.out + said.err and "?c=" not in said.out + said.err
-    assert len(windows_opened) == 1
+    told = said.out + said.err
+    assert key not in told and _link_key() not in told and "?c=" not in told and "?t=" not in told
+    assert said.out.count("Its window was opened.") == 1
+    assert windows_opened == [] and len(desks_windows()) == 1
 
 
-def test_a_second_start_on_the_persons_terminal_gives_the_address(running, capsys, monkeypatch):
+_WITH_NO_BROWSER_TO_OPEN = "window.open_window = lambda url, mode: ''\n"
+
+
+@pytest.mark.parametrize("running", [_WITH_NO_BROWSER_TO_OPEN], indirect=True, ids=["nothing opens it"])
+def test_the_window_is_said_to_be_opened_only_where_something_opened_it(srv, running, windows_opened, capsys):
     from job_apply import desk_open
+
+    said = run(srv.open_job_desk())
+    assert said["already_open"] is True and said["opened_in_browser"] is False
+    assert "Look for its window" in said["note"] and running[1] not in json.dumps(said)
+    assert desk_open.main(["--port", str(running[0])]) == 0
+    assert "Its window couldn't be opened just now." in capsys.readouterr().out and windows_opened == []
+
+
+def _an_older_desks_file(d):
+    """The watch file as a desk from before 0.4.106 writes it: the page's key, and nothing that says which it is."""
+    (config.home() / f"desk_watch_{d.port}.json").write_text(
+        json.dumps({"port": d.port, "token": d.token, "pid": os.getppid()}), encoding="utf-8")
+
+
+def test_an_older_desks_window_is_opened_as_before(srv, monkeypatch, windows_opened, capsys):
+    """Its file has the page's key, and it has no route to open its own window by: a second start and Claude open it
+    from their own process, with the code it gives."""
+    from job_apply import desk_open
+
+    monkeypatch.setattr(desk_module, "_desk", None)
+    d = desk_module.Desk(srv)
+    d.applier.start = lambda: None
+
+    async def older(self, request):
+        from starlette.responses import PlainTextResponse
+        return PlainTextResponse("Not Found", status_code=404)
+
+    monkeypatch.setattr(desk_module.Desk, "window_open_view", older)
+
+    async def go():
+        await d.start(port=0, open_browser=False)
+        try:
+            _an_older_desks_file(d)
+            said = await srv.open_job_desk()
+            assert await asyncio.to_thread(desk_open.main, ["--port", str(d.port)]) == 0
+            monkeypatch.setattr(desk_open, "on_a_terminal", lambda: True)
+            assert await asyncio.to_thread(desk_open.main, ["--port", str(d.port), "--no-browser"]) == 0
+            return said
+        finally:
+            await d.stop()
+
+    said = run(go())
+    assert said["already_open"] is True and said["opened_in_browser"] is True and d.token not in json.dumps(said)
+    assert len(windows_opened) == 2 and all(a.startswith(f"http://127.0.0.1:{d.port}/?c=") for a in windows_opened)
+    printed = capsys.readouterr().out
+    assert printed.count(d.token) == 1 and f"already running: http://127.0.0.1:{d.port}/?t={d.token}" in printed
+
+
+def test_an_older_process_meeting_this_desk_finds_it_and_fails_softly_at_its_window(running):
+    """What 0.4.105 asks with the key it reads in the watch file: whether a desk is there (else it would start a second
+    one), the tools, the watch, and a window's code, which it is refused."""
+    from job_apply import desk_open, mailwatch
 
     port, key = running
-    monkeypatch.setattr(desk_open, "on_a_terminal", lambda: True)
-    assert desk_open.main(["--port", str(port), "--no-browser"]) == 0
-    assert f"already running: http://127.0.0.1:{port}/?t={key}" in capsys.readouterr().out
+    said = json.loads(_watch_files()[0].read_text(encoding="utf-8"))
+    assert said["port"] == port and isinstance(said["pid"], int)
+    status, lines = _raw(port, "/api/safety", said["token"])
+    assert status == 200 and isinstance(json.loads(lines)["lines"], list)
+    assert "emailed_codes" in json.loads(_raw(port, "/api/claude", said["token"])[1])
+    assert _call(port, said["token"], "mail_requests")[0] == 200
+    assert mailwatch.watch(_watch_files()[0], 1)[0] == 0
+    assert desk_open.window_address(f"http://127.0.0.1:{port}/?t={said['token']}") is None
 
 
-def test_with_no_code_to_be_had_nothing_is_opened(srv, running, windows_opened, monkeypatch):
-    from job_apply import desk_open
+def test_the_windows_route_reads_no_address_and_opens_one_window_for_many_asks(srv, monkeypatch, windows_opened):
+    clock = [1000.0]
+    monkeypatch.setattr(desk_module, "_clock", lambda: clock[0])
+    d = desk_module.Desk(srv)
+    d.applier.start = lambda: None
 
-    monkeypatch.setattr(desk_open, "window_address", lambda url: None)
-    said = run(srv.open_job_desk())
-    assert said["already_open"] is True and said["opened_in_browser"] is False and not windows_opened
-    assert "Look for its window" in said["note"] and running[1] not in json.dumps(said)
+    async def go():
+        await d.start(port=0, open_browser=False)
+        try:
+            def asked(body=b"{}"):
+                return asyncio.to_thread(_raw, d.port, "/api/window/open", d.link_key, body)
+
+            elsewhere = b'{"url": "https://careers.example.com/", "mode": "x"}'
+            said = await asyncio.gather(*(asked(elsewhere) for _ in range(6)))
+            first = list(windows_opened)
+            clock[0] += desk_module.WINDOW_GAP - 0.1
+            said.append(await asked())
+            soon = list(windows_opened)
+            clock[0] += 0.2
+            said.append(await asked())
+            return said, first, soon
+        finally:
+            await d.stop()
+
+    said, first, soon = run(go())
+    assert said == [(200, b'{"opened":true}')] * 8, said
+    assert len(first) == 1 and soon == first and len(windows_opened) == 2
+    assert all(a.startswith(f"http://127.0.0.1:{d.port}/?c=") for a in windows_opened), windows_opened
 
 
-def test_the_window_is_said_to_be_opened_only_where_something_opened_it(srv, running, monkeypatch):
-    from job_apply import window
+def test_a_desks_first_window_and_a_second_press_of_the_shortcut_are_one_window(srv, windows_opened):
+    d = desk_module.Desk(srv)
+    d.applier.start = lambda: None
 
-    monkeypatch.setattr(window, "find_browser", lambda: None)
-    monkeypatch.setattr(window.webbrowser, "open", lambda url: False)
-    said = run(srv.open_job_desk())
-    assert said["opened_in_browser"] is False and "Look for its window" in said["note"]
+    async def go():
+        await d.start(port=0, open_browser=True)
+        try:
+            return await asyncio.to_thread(_raw, d.port, "/api/window/open", d.link_key, b"")
+        finally:
+            await d.stop()
+
+    assert run(go()) == (200, b'{"opened":true}') and len(windows_opened) == 1
+
+
+# What the link's key is for (desk_link): is a desk here, Claude's tools and its watch, and the desk's own window
+_THE_LINKS = {("GET", "/api/safety"), ("GET", "/api/claude"), ("POST", "/api/claude"), ("GET", "/api/mail/wait"),
+              ("POST", "/api/window/open")}
+
+
+def test_the_watch_files_key_is_refused_by_every_route_but_the_links(srv, monkeypatch, windows_opened):
+    """Every route of the app's own table, so one added later is asked too: with the watch file's key it answers as with
+    none, byte for byte. Refused before anything is read or done, whatever is sent."""
+    import httpx
+    from starlette.routing import Route
+
+    d = desk_module.Desk(srv)
+    d.applier.start = lambda: None
+    monkeypatch.setattr(desk_module.webbrowser, "open", lambda url: pytest.fail("a browser was opened"))
+
+    async def go():
+        await d.start(port=0, open_browser=False)
+        link_key = _link_key()
+        try:
+            routes = d.app().routes
+            assert routes and all(isinstance(route, Route) for route in routes), "a kind of route this test can't walk"
+            differ, answered, refused = set(), set(), 0
+            async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{d.port}", trust_env=False, timeout=30) as c:
+                for route in routes:
+                    path = route.path_format.format(**{
+                        name: "1" if type(how).__name__ == "IntegerConvertor" else "show"
+                        for name, how in route.param_convertors.items()})
+                    for method in sorted(route.methods - {"HEAD"}):
+                        if (method, path) in _THE_LINKS:
+                            assert (await c.request(method, path)).status_code == 403, path
+                            if method == "GET":
+                                params = {"wait": 1} if path == "/api/mail/wait" else {}
+                                answer = await c.get(path, params=params, headers={"x-desk-token": link_key})
+                                assert answer.status_code == 200, path
+                            answered.add((method, path))
+                            continue
+                        for body in (b"{}", b'{"name": "workday_password", "on": true}', b"not json"):
+                            sent = {"content": body} if method != "GET" else {}
+                            none = await c.request(method, path, **sent)
+                            link = await c.request(method, path, headers={"x-desk-token": link_key}, **sent)
+                            if (none.status_code, none.content) != (link.status_code, link.content):
+                                differ.add((method, path))
+                            if path != "/":
+                                assert (none.status_code, none.json()) == (403, {"error": "forbidden"}), path
+                                refused += 1
+                # the page itself is the same file to everyone, and no code or key of the link's trades for its own
+                plain = (await c.get("/")).content
+                for query in ({"t": link_key}, {"c": link_key}, {"c": link_key, "w": "app"}):
+                    page = await c.get("/", params=query)
+                    assert (page.status_code, page.content) == (200, plain) and d.token.encode() not in page.content
+                cookie = await c.get("/api/state", headers={"cookie": f"desk-token={link_key}"}, params={"t": link_key})
+                assert cookie.status_code == 403
+            return differ, answered, refused
+        finally:
+            await d.stop()
+
+    differ, answered, refused = run(go())
+    assert differ == set() and answered == _THE_LINKS and refused > 150, (differ, answered, refused)
+    assert windows_opened == []
+
+
+def test_open_job_desks_answer_for_a_desk_of_its_own_holds_no_key(srv, monkeypatch, windows_opened):
+    d = desk_module.Desk(srv)
+    d.applier.start = lambda: None
+    monkeypatch.setattr(desk_module, "_desk", d)
+
+    async def go():
+        try:
+            return [await srv.open_job_desk(open_browser=opens) for opens in (True, False)]
+        finally:
+            await d.stop()
+
+    for said in run(go()):
+        told = json.dumps(said)
+        assert d.token not in told and d.link_key not in told and "url" not in said and "?c=" not in told
+    assert len(windows_opened) == 1
 
 
 def test_a_desk_claude_starts_says_its_window_opened_only_where_something_opened_it(srv, monkeypatch):
@@ -222,9 +441,9 @@ def test_the_desk_tools_reach_the_running_desk_and_their_answers_hold_no_secret(
              "give_mail": {"job_id": 1, "messages": []}, "give_indeed": {"results": []}}
     assert set(calls) <= desk_link.LINKED and desk_link.LINKED - set(calls) == set()
     for name, args in calls.items():
-        status, raw = _call(port, key, name, args)
+        status, raw = _call(port, _link_key(), name, args)
         assert status in (200, 400), (name, status, raw)
-        for secret in (*SECRETS, key):
+        for secret in (*SECRETS, key, _link_key()):
             assert secret.encode() not in raw, (name, raw)
     # the MCP server's tools hand their calls to it, and answer as that desk did
     mail = run(srv.mail_requests())

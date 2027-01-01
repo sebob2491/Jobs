@@ -229,7 +229,7 @@ def test_desk_window_is_app_unless_the_profile_says_tab(job_apply_home):
 def test_the_desk_opens_its_page_as_the_profile_says_and_nothing_when_told_not_to(srv, monkeypatch, job_apply_home):
     """Desk.start (Claude's open_job_desk) and a second start of job-apply-desk open the page through open_window, with
     the profile's settings.desk_window as it is then; open_browser=False opens nothing at all. Each time with a new
-    one-time code in the address, never the page's key (/api/window for the second start)."""
+    one-time code in the address, never the page's key (a second start has the desk open it)."""
     opened: list[tuple[str, str]] = []
 
     def nothing_else(*a, **k):
@@ -238,6 +238,7 @@ def test_the_desk_opens_its_page_as_the_profile_says_and_nothing_when_told_not_t
     monkeypatch.setattr(window, "open_window", lambda url, mode: opened.append((url, mode)) or mode)
     monkeypatch.setattr(window.subprocess, "Popen", nothing_else)
     monkeypatch.setattr(window.webbrowser, "open", nothing_else)
+    monkeypatch.setattr(desk_module, "WINDOW_GAP", 0)  # (each asked for on purpose, one right after the other)
     desk = Desk(srv)
     desk.applier.start = lambda: None  # (the queue isn't worked here)
     desk.search.update(status="done", at=time.time())
@@ -281,6 +282,7 @@ def test_the_window_is_never_handed_the_pages_key_and_no_log_line_holds_it_or_a_
     &w=app) once. Nothing the desk logs meanwhile holds the key or a code."""
     caplog.set_level(logging.DEBUG)
     monkeypatch.setattr(window, "find_browser", lambda: "/made/up/browser")
+    monkeypatch.setattr(desk_module, "WINDOW_GAP", 0)  # (the second start comes right after the first)
     desk = Desk(srv)
     desk.applier.start = lambda: None  # (the queue isn't worked here)
     desk.search.update(status="done", at=time.time())

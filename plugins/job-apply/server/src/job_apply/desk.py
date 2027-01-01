@@ -91,6 +91,9 @@ STOP_WAIT = 5  # the seconds a stop waits on a watch slow to end (a look at the 
 ROWS_FOR = 60  # the openings' rows are made again at least this often (seconds), for what goes by the clock
 WINDOW_CODE_LIFE = 60
 WINDOW_CODES_MOST = 5
+# Seconds after the desk's window was opened in which, asked again, the desk opens no other (Desk.open_its_window): a
+# shortcut pressed twice, or Claude asking again before the first has drawn
+WINDOW_GAP = 5
 _clock = time.monotonic  # the clock the codes' age is told by (the tests move it)
 # a job's statuses once it's sent in, or waiting on its review page (APPLICATION_STATUSES): no opening to turn down
 SENT = frozenset(APPLICATION_STATUSES)
@@ -433,7 +436,11 @@ class Desk:
         # host -> when it refused such a read, or a search (not asked so again for an hour, whatever is searched since)
         self._turned_away: dict[str, float] = {}
         self.fetch = fetch_posting  # reads each recommended posting's requirements
-        self.token = secrets.token_urlsafe(18)
+        self.token = secrets.token_urlsafe(18)  # the page's key: in no file, log or tool's answer
+        # the link's key, in the watch file: what another process may ask of this desk (desk_link), and no more
+        self.link_key = secrets.token_urlsafe(18)
+        self._window_opened_at = float("-inf")  # when its window was last opened (_clock)
+        self._opening_window = asyncio.Lock()
         self._window_codes: dict[str, float] = {}  # one-time codes for the desk's window, each with when it was made
         self.port: int | None = None
         self._listed = 0  # (raised each time the openings are replaced: the kept rows' key)
@@ -897,6 +904,7 @@ class Desk:
             r("/api/open", self.open_view, methods=["POST"]),
             r("/api/quit", self.quit_view, methods=["POST"]),
             r("/api/window", self.window_view, methods=["POST"]),
+            r("/api/window/open", self.window_open_view, methods=["POST"]),
             r("/api/claude", self.claude_view, methods=["GET", "POST"]),
             r("/api/update/check", self.update_check_view, methods=["POST"]),
             r("/api/update/start", self.update_start_view, methods=["POST"]),
@@ -960,11 +968,21 @@ class Desk:
         if self._autopilot_task is None or self._autopilot_task.done():
             self._autopilot_task = asyncio.get_running_loop().create_task(self.autopilot.run_loop())
         if open_browser:
-            # in a window of its own, or a tab of the person's usual browser (settings.desk_window: window.py)
-            # (with a one-time code, never the key: window_url; the profile read off the event loop, with the opening)
-            self.window_opened = await asyncio.get_running_loop().run_in_executor(None, _open_window,
-                                                                                  self.window_url())
+            self.window_opened = await self.open_its_window()
         return self.url
+
+    async def open_its_window(self) -> bool:
+        """The desk's own page opened in a window of its own, or a tab of the person's usual browser
+        (settings.desk_window: window.py), with a one-time code, never the key (window_url). Whether anything opened it.
+        Asked again within WINDOW_GAP of opening one, it opens no other: that one is on its way."""
+        async with self._opening_window:
+            if _clock() - self._window_opened_at < WINDOW_GAP:
+                return True
+            # (the profile is read off the event loop, with the opening)
+            opened = await asyncio.get_running_loop().run_in_executor(None, _open_window, self.window_url())
+            if opened:
+                self._window_opened_at = _clock()
+            return opened
 
     def _make_ready(self) -> None:
         """What the page's first state is made from, read before it asks: the profile, the common questions, where Find
@@ -996,8 +1014,10 @@ class Desk:
             await asyncio.sleep(phone.TICK)
 
     def _write_watch_file(self) -> None:
-        """The port and key Claude's watch (job-apply-wait-mail) reaches this desk with: written anew, readable and
-        writable by the person alone (on Windows, a file in their own folder already is)."""
+        """The port and the link's key other processes reach this desk with (desk_link, and Claude's watch,
+        job-apply-wait-mail): written anew, readable and writable by the person alone (on Windows, a file in their own
+        folder already is). Never the page's key: Claude's own shell can read this file. The key stands under "token",
+        where a version before 0.4.106 looks for one; "page_key" tells a newer one that it isn't the page's."""
         if self.port is None:
             return
         config.ensure_home()
@@ -1006,7 +1026,7 @@ class Desk:
             path.unlink()  # (made anew: an older file's wider permissions aren't kept)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"port": self.port, "token": self.token, "pid": os.getpid()}, f)
+            json.dump({"port": self.port, "token": self.link_key, "page_key": False, "pid": os.getpid()}, f)
 
     def _remove_watch_file(self) -> None:
         """This desk's watch file, gone as it stops (one another desk has written since is left)."""
@@ -1014,7 +1034,7 @@ class Desk:
             return
         path = watch_path(self.port)
         try:
-            if json.loads(path.read_text(encoding="utf-8")).get("token") == self.token:
+            if json.loads(path.read_text(encoding="utf-8")).get("token") == self.link_key:
                 path.unlink()
         except (OSError, ValueError, AttributeError):
             pass
@@ -1067,12 +1087,16 @@ class Desk:
         self._serve_task = self._server = None
 
     # ------------------------------------------------------------- views
-    def _allowed(self, request: Request, api: bool) -> bool:
+    def _allowed(self, request: Request, api: bool, link: bool = False) -> bool:
+        """May this be answered: asked of this computer by its own name and, for `api`, with the page's key. Only the
+        routes another process asks take the link's key too (`link`): a route that forgets to say so refuses it."""
         host = (request.headers.get("host") or "").split(":")[0]
         if host not in ("127.0.0.1", "localhost"):
             return False  # DNS rebinding: someone else's name pointing here
         # bytes: compare_digest refuses non-ASCII text, and a stray header must be a 403, not a 500
-        return not api or secrets.compare_digest(request.headers.get("x-desk-token", "").encode(), self.token.encode())
+        key = request.headers.get("x-desk-token", "").encode()
+        return (not api or secrets.compare_digest(key, self.token.encode())
+                or link and secrets.compare_digest(key, self.link_key.encode()))
 
     def _forbidden(self) -> Response:
         return JSONResponse({"error": "forbidden"}, status_code=403)
@@ -1135,7 +1159,7 @@ class Desk:
         `wait` seconds (MAIL_WATCH_MAX at most) with none. `watch` says whether there's anything left to wait for, and
         `why` why not. Only whether there's something to do, never what: mail_requests() says that. Claude counts as
         watching while a wait is open, and a few minutes after."""
-        if not self._allowed(request, api=True):
+        if not self._allowed(request, api=True, link=True):
             return self._forbidden()
         try:
             wait = _count_param(request, "wait", MAIL_WATCH_MAX, MAIL_WATCH_MAX)
@@ -1150,10 +1174,12 @@ class Desk:
         return JSONResponse({"due": False, "watch": why is None, "why": why}, headers={"Cache-Control": "no-store"})
 
     async def safety_view(self, request: Request) -> Response:
-        """The page's Safety window: each setting that decides what the desk does in the person's name, as it is now."""
-        if not self._allowed(request, api=True):
+        """The page's Safety window: each setting that decides what the desk does in the person's name, as it is now.
+        With the link's key it says only that a desk is here (desk_link.at): the window with no line in it."""
+        if not self._allowed(request, api=True, link=True):
             return self._forbidden()
-        return JSONResponse(self.safety(), headers={"Cache-Control": "no-store"})
+        said = self.safety() if self._allowed(request, api=True) else {"lines": []}
+        return JSONResponse(said, headers={"Cache-Control": "no-store"})
 
     async def open_view(self, request: Request) -> Response:
         """A link pressed in the desk's own window (window.py): opened in the person's usual browser, where they're
@@ -1183,12 +1209,21 @@ class Desk:
         return JSONResponse({"quitting": True})
 
     async def window_view(self, request: Request) -> Response:
-        """A second start of the desk (main, finding this one running) opening this desk's page: an address with a
-        one-time code for it (window_url), so the key never goes on a browser's command line."""
+        """An address for this desk's page with a one-time code (window_url), which trades for the page's key: for the
+        page's key alone. (What a second start asked for before 0.4.106, whose watch file had that key.)"""
         if not self._allowed(request, api=True):
             return self._forbidden()
         await request.body()  # (read before the answer, whatever an older second start sent: see window_address)
         return JSONResponse({"url": self.window_url()}, headers={"Cache-Control": "no-store"})
+
+    async def window_open_view(self, request: Request) -> Response:
+        """A second start of the desk, and Claude's open_job_desk in another process: this desk opens its own page
+        itself (open_its_window) and says whether it did. Nothing in the request is read, and no address is given."""
+        allowed = self._allowed(request, api=True, link=True)
+        await request.body()  # (read before the answer: see window_address)
+        if not allowed:
+            return self._forbidden()
+        return JSONResponse({"opened": await self.open_its_window()}, headers={"Cache-Control": "no-store"})
 
     async def claude_view(self, request: Request) -> Response:
         """Claude in another process, linked to this desk (desk_link). A GET says whether Claude should watch for the
@@ -1197,7 +1232,7 @@ class Desk:
         {"tool": name, "args": {...}}, runs that tool of server.py in this process and
         answers its result, for the names in desk_link.LINKED alone: no setting, password, profile, quit, submit or
         browser tool is reached from here. A name outside them is 404, what the tool refuses 400 with its words."""
-        allowed = self._allowed(request, api=True)
+        allowed = self._allowed(request, api=True, link=True)
         # (read before any answer, a refusal's too: Windows resets a connection closed with its body unread, and the
         # caller sees no answer. Only so far: a body past twice the most is answered, and cut off, there)
         raw, size = bytearray(), 0

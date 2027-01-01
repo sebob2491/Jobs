@@ -7371,7 +7371,7 @@ def test_claudes_watch_for_mail_requests_is_a_long_wait_on_the_desk_behind_its_k
 
 def test_starting_the_desk_again_opens_the_one_running_on_its_port(srv, monkeypatch, job_apply_home):
     """The Windows installer's Start-menu Job Desk (the owner, Nov 2), pressed while the desk already runs: the page of
-    the desk on that port opens (its key read from the desk's watch file, and taken by the desk there), and no second
+    the desk on that port opens (it is asked to, with the key in its watch file), and no second
     desk starts on another port with the same queue and browser. A watch file left by a desk that ended without
     tidying up, or one whose key the desk there doesn't take, starts a desk as before."""
     import re
@@ -7407,7 +7407,7 @@ def test_starting_the_desk_again_opens_the_one_running_on_its_port(srv, monkeypa
 
     out = run(go())
     assert out["code"] == out["quiet"] == 0
-    # once (--no-browser opens nothing), with a one-time code from the desk there in place of its key (/api/window)
+    # once (--no-browser opens nothing), by the desk there, with a one-time code in place of its key
     assert len(opened) == 1 and re.fullmatch(rf"http://127\.0\.0\.1:{desk.port}/\?c=[A-Za-z0-9_-]+", opened[0]), opened
     assert out["wrong key"] is None and out["stopped"] is None
     # a watch file left behind, for a port nothing answers on
