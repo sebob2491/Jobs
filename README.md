@@ -157,8 +157,10 @@ Settings, Your profile, opens it any time, with your saved answers shown). A fir
 what kind of work you want (hourly work, office work, or technician and trades), where (your town, how far you will go,
 and the employer lists that fit, ticked for you), and about you (name, email, phone, ZIP code, how old you are, whether
 you may work in the US, and an optional resume). Hourly work is not asked about visa sponsorship or export control: the
-desk asks if a form does, and gets a screen of eight quick Yes or No questions (each can be left for later). The last
-screen tells you what the desk may do for you (each with its full wording one press away), and Done runs Find jobs and
+desk asks if a form does. Then a few quick questions, each of which can be left for later: how you heard of the job and
+when you could start, then, for hourly work, its usual Yes or No ones, and for the rest, moving and travel. The last
+screen tells you what the desk may do for you (the three that are yours to decide, and a fold with the seven set
+already; each with its full wording one press away), and Done runs Find jobs and
 shows the openings. Site passwords are not part of setup: with **Make my accounts** on, queuing a job (your
 Apply, or autopilot's) makes a strong one for each job system that has none. If you set up before this, the desk asks you once first. If you already have an account at an employer, save its password
 under Settings, Accounts and passwords first, or the desk resets it by email. Then list your jobs and schools (each school asks whether you finished it: one

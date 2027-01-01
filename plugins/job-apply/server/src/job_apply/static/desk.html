@@ -847,6 +847,8 @@ button.pickbtn .small { display: block; font-weight: 400; max-width: 100%; white
 #setup .consent label { display: flex; gap: 8px; align-items: baseline; }
 #setup details.meaning { margin: 4px 0 0 26px; }
 #setup details.meaning summary { cursor: pointer; color: var(--accent); }
+#setup-rest { margin: 14px 0 0; }
+#setup-rest > summary { cursor: pointer; font-size: 15px; font-weight: 600; min-height: 24px; }
 #setup-lists label { display: flex; gap: 8px; align-items: baseline; margin-top: 8px; }
 #setup-lists input { align-self: flex-start; margin-top: 4px; }
 #setup .chip.pick { font-size: 15px; }
@@ -6492,15 +6494,16 @@ const setupNext = (step, by) => { let n = step + by; if (n === 5 && !setupHasBas
 const setupTotal = () => SETUP_STEPS.length - (setupHasBasic() ? 0 : 1);
 const setupNumber = () => setupStep - 1 - (setupStep > 5 && !setupHasBasic() ? 1 : 0);
 // the settings the consents screen adds to the profile's three: each its place (the profile's settings, or the desk's own),
-// a plain sentence, and the id of the Settings row whose wording it shows under What this means
+// a plain sentence, the id of the Settings row whose wording it shows under What this means, and, for the line of the
+// closed fold they're in, what it does in a few words
 const SETUP_SWITCHES = [
-  ["decline_sign_ups", "profile", "Say No to marketing emails and texts when a site insists on an answer.", "set-decline-said"],
-  ["email_codes", "profile", "Let Claude read my sign-in codes through Gmail.", "set-email-codes-said"],
-  ["quiet_browser", "profile", "Keep the desk's browser in the background.", "set-quiet-said"],
-  ["indeed_search", "profile", "Also look for jobs on Indeed.", "set-indeed-said"],
-  ["learn_from_me", "desk", "Remember a button I press when the desk is stuck.", "learn-me-said"],
-  ["suggest_similar", "desk", "Suggest an answer I gave before when a question is worded differently.", "similar-me-said"],
-  ["data_updates", "profile", "Get new employers and towns once a day.", "set-data-said"]];
+  ["decline_sign_ups", "profile", "Say No to marketing emails and texts when a site insists on an answer.", "set-decline-said", "no to marketing"],
+  ["email_codes", "profile", "Let Claude read my sign-in codes through Gmail.", "set-email-codes-said", "codes read from Gmail"],
+  ["quiet_browser", "profile", "Keep the desk's browser in the background.", "set-quiet-said", "the desk's browser in the background"],
+  ["indeed_search", "profile", "Also look for jobs on Indeed.", "set-indeed-said", "a look on Indeed too"],
+  ["learn_from_me", "desk", "Remember a button I press when the desk is stuck.", "learn-me-said", "a button you press remembered"],
+  ["suggest_similar", "desk", "Suggest an answer I gave before when a question is worded differently.", "similar-me-said", "your earlier answers suggested"],
+  ["data_updates", "profile", "Get new employers and towns once a day.", "set-data-said", "new employers once a day"]];
 const SETUP_PATH_LIST = [["hourly", "Hourly work", "Stores, food, warehouses, hotels and more"],
   ["office", "Office work", "Help desk, IT, HR and other desk jobs"],
   ["technician", "Technician and trades", "Equipment, maintenance and field service"]];
@@ -6846,15 +6849,24 @@ function renderSetup() {
       <input type="checkbox" data-sf-consent="${k}" ${f.settings[k] ? "checked" : ""} aria-describedby="setup-says-${k}"> <strong>${esc(label)}</strong></label>
       <p class="small" id="setup-says-${k}">${esc(says)}</p>
       <details class="meaning"><summary>What this means</summary><p class="small">${esc(more)}</p></details></div>`).join("")
-      + SETUP_SWITCHES.map(([k, , label, row]) => `<div class="consent"><label>
+      + `<details id="setup-rest"${setupWork.restOpen ? " open" : ""}><summary id="setup-rest-said"></summary>${SETUP_SWITCHES.map(([k, , label, row]) => `<div class="consent"><label>
       <input type="checkbox" data-sw-switch="${k}" ${setupWork.sw[k] ? "checked" : ""}> <strong>${esc(label)}</strong></label>
-      <details class="meaning"><summary>What this means</summary><p class="small">${esc((document.getElementById(row) || {}).textContent || "")}</p></details></div>`).join("");
+      <details class="meaning"><summary>What this means</summary><p class="small">${esc((document.getElementById(row) || {}).textContent || "")}</p></details></div>`).join("")}</details>`;
+    const rest = $("setup-rest");
+    rest.addEventListener("toggle", () => { setupWork.restOpen = rest.open; });
+    setupRestSaid();
   }
   $("setup-back").hidden = setupStep <= setupMin;
   $("setup-next").hidden = setupIsDone() || setupStep === 0 || setupWork.mode === "resume";  // (there, its own button)
   $("setup-next").textContent = single ? "Save" : setupStep === 1 && !(f.resume || {}).found ? "I don't have one" : "Next";
   $("setup-next").disabled = setupWork.reading;
   $("setup-save").hidden = !setupIsDone();
+}
+// The line of the last screen's fold: which of the other switches are on, in words
+function setupRestSaid() {
+  const on = SETUP_SWITCHES.filter(([k]) => setupWork.sw[k]).map((x) => x[4]), off = SETUP_SWITCHES.length - on.length;
+  $("setup-rest-said").textContent = !on.length ? `${off} more, all off`
+    : `${on.length} more ${on.length === 1 ? "is" : "are"} set for you: ${inWords(on)}${off ? ` (${off} off)` : ""}`;
 }
 // Screen 1, a first run's: the resume, read at once as it's picked, or "I don't have one"
 function renderSetupFirst() {
@@ -7312,6 +7324,7 @@ function setupInput(e) {
     setupWork.basic[t.dataset.sfBasic] = t.value;
   } else if (t.dataset.swSwitch) {
     setupWork.sw[t.dataset.swSwitch] = t.checked;
+    setupRestSaid();
   } else if (t.dataset.sfAge) {
     const [, , over18, over21] = SETUP_AGES.find(([v]) => v === t.value) || [];
     setupForm.work_authorization.over_18 = over18;
@@ -7699,6 +7712,7 @@ function setupSwitchSync(settings) {
     const box = document.querySelector(`#setup [data-sw-switch="${key}"]`);
     if (box) box.checked = now;
   }
+  if ($("setup-rest-said")) setupRestSaid();
 }
 function setupClashSaid(list) {
   return `Changed somewhere else meanwhile: ${inWords(list.map((c) => c.called + (c.theirs ? ` (now ${c.theirs})` : "")))}. `

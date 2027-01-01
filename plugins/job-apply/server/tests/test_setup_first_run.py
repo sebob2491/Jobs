@@ -1192,6 +1192,63 @@ def test_each_setting_is_one_plain_sentence_with_its_full_wording_one_press_away
         assert by_key[key] == words[row], key
 
 
+def test_the_seven_other_switches_wait_in_one_closed_fold_that_says_what_is_on(srv, fresh):
+    """The last screen was ten boxes in a row. The three that are the person's to decide stand as they are; the seven
+    set already are in a closed fold, its line naming the ones that are on."""
+    config.set_setting("email_codes", True)  # (off on a desk opened on its own)
+
+    async def body(page, desk):
+        await _to_consents(page)
+        seen = {"shown": await page.locator("#setup-consents input:visible").evaluate_all(
+                    "es => es.map(e => e.dataset.sfConsent || e.dataset.swSwitch)"),
+                "line": await page.inner_text("#setup-rest-said"),
+                "on": await page.locator("#setup-rest input:checked").count()}
+        await page.click("#setup-rest-said")
+        seen["boxes"] = await page.locator("#setup-rest input:visible").count()
+        seen["meanings"] = await page.locator("#setup-rest details.meaning summary:visible").count()
+        await page.uncheck("[data-sw-switch=indeed_search]")
+        seen["after"] = await page.inner_text("#setup-rest-said")
+        # (back and here again: as it was left)
+        await page.click("#setup-back")
+        await _next(page)
+        seen["again"] = await page.inner_text("#setup-rest-said")
+        return seen
+
+    seen = _on_page(srv, body)
+    assert seen["shown"] == CONSENT_KEYS[:3] and seen["boxes"] == seen["meanings"] == 7, seen
+    assert seen["on"] == 7 and seen["line"].startswith("7 more are set for you: no to marketing, codes read from "
+                                                       "Gmail, "), seen
+    assert seen["after"].startswith("6 more are set for you: ") and "(1 off)" in seen["after"], seen
+    assert "Indeed" in seen["line"], seen
+    assert "Indeed" not in seen["after"] and seen["again"] == seen["after"], seen
+
+
+def test_the_last_screen_saves_the_same_with_the_fold_never_opened(srv, fresh):
+    """What is saved, and what counts as the person's yes to passwords, is what it was with the seven in view: the
+    three consents as they stand, the yes, and nothing of the seven."""
+    async def body(page, desk):
+        await _to_consents(page)
+        was = config.profile_path().read_text(encoding="utf-8")
+        posts: list = []
+        page.on("request", lambda r: posts.append((r.url.split("/api/")[1], json.loads(r.post_data or "{}")))
+                if r.method == "POST" and re.search(r"/api/(settings|profile)", r.url) else None)
+        closed = not await page.evaluate("(document.querySelector('#setup-rest') || {open: true}).open")
+        await page.click("#setup-save")
+        await page.wait_for_function("!document.querySelector('#setup').open && !setupEnding")
+        return closed, was, posts, desk.makes_passwords
+
+    closed, was, posts, makes = _on_page(srv, body)
+    consents = {"accept_cookies": False, "manage_accounts": True, "accept_notices": True}
+    assert [(at, (body.get("form") or {}).get("settings") or body) for at, body in posts] == [
+        ("profile/save", consents), ("settings", {"makes_passwords": True})], posts
+    settings = _data()["settings"]
+    assert {k: settings[k] for k in consents} == consents and makes is True
+    before = yaml.safe_load(was)["settings"]
+    assert {k: v for k, v in settings.items() if k not in consents} == \
+        {k: v for k, v in before.items() if k not in consents}
+    assert closed
+
+
 def test_pressing_through_the_consents_changes_no_setting_and_a_changed_one_is_kept(srv, fresh):
     before = {}
 
@@ -1217,6 +1274,7 @@ def test_pressing_through_the_consents_changes_no_setting_and_a_changed_one_is_k
 
     async def changing(page, desk):
         await _to_consents(page)
+        await page.click("#setup-rest-said")
         await page.click("[data-sw-switch=quiet_browser]")
         await page.click("[data-sw-switch=learn_from_me]")
         await _to_save(page)
