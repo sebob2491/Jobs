@@ -678,9 +678,10 @@ words stored again after a wait of more than 5 minutes. No test, check or review
     own accord. The card that asks for its level names the skill and offers "Not one of my skills: take it out"; on that
     word the desk presses that row's own delete once, never while the person is at work in the page, and the choice is
     never kept as an answer (`Applier._take_out_row`, `formjs.ROWDEL_JS`).
-  - An answer given on a card goes only in the boxes that card asked (`pipeline_filling.AskedBoxes`). Where the page has
-    another box of that name by then and the desk can't tell them apart, it fills in neither: the card says so, and the
-    box is the person's in the browser window.
+  - An answer given on a card for that application alone goes only in the boxes that card asked
+    (`pipeline_filling.AskedBoxes`). Where the page has another box of that name by then and the desk can't tell them
+    apart, it fills in neither: the card says so, and the box is the person's in the browser window. Not so yet for a
+    remembered one: it goes by its words, as any remembered answer, so into each box of that name.
   - A resume the desk makes (`render.py`) says only what the person entered in setup, never that a school was finished
     where they didn't say so. It is shown first and kept on their press alone, and never takes the place of a file of
     theirs, in the folder or in the profile. Only one the desk made is made again by itself when the profile changes,
