@@ -22,6 +22,9 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     (its watch file, 127.0.0.1 alone) and hands it the tools named in `LINKED` (`POST /api/claude`); `open_job_desk` opens
     its window, and its key and any address holding it never reach Claude; while that desk has its browser open or a job
     going, no other process starts one on its profile (`browser_taken`, asked in `BrowserSession._launch`);
+  - `hand_over.py`: Claude's `desk_apply` and `desk_jobs`, run in the desk's own process: a job handed over is the
+    person's own, queued with its Submit theirs whatever "Submit for me" says, one the desk has a card for is left as it
+    is, and what is told of a card is never an answer, a code or its log;
   - `window.py`: the desk's own window: the person's Edge or Chrome started with the page's address and a size and
     nothing else (never the browser the desk fills forms in; `settings.desk_window: tab` opens a tab instead);
   - `autofill.py`: answers from the profile;
@@ -143,7 +146,11 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   the review page there), for the desk's "Only where the desk goes all the way" switch. Refresh it before a release
   from the last full nightly (`scripts/nightly_summary.py --handled`), plus employers a probe since has taken there.
 - `skills/`: the plugin's skills (setup, apply, find-jobs, desk, track-responses,
-  interview-prep). `templates/`: profile and companies templates.
+  interview-prep). Each `SKILL.md` is read whole when its skill loads, so it holds the steps and, in a line each, the
+  rules Claude keeps; the rest is in the skill's `references/`, each named there with when to read it
+  (`desk/SKILL.md` at most 6,000 characters: `tests/test_skills.py`). Applying is handing the jobs over
+  (`desk_apply`); filling in by hand is `apply/references/by-hand.md`, for when the person asks for it or the desk
+  can't run. `templates/`: profile and companies templates.
 
 ## Running things (from `plugins/job-apply/server`)
 
@@ -370,6 +377,8 @@ words stored again after a wait of more than 5 minutes. No test, check or review
 
 - **Submitting:** the Job Desk submits only when the person pressed Submit or turned on
   "Submit for me". LinkedIn and Indeed applications are always submitted by the person.
+  A job Claude hands over (`desk_apply`) is queued with "Submit for me" off for it, whatever the switch says, until the
+  person presses Apply for it themselves.
   Practice mode (`submit_mode: dry_run`, `JOB_APPLY_NEVER_SUBMIT=1`) never sends anything: there the browser itself
   refuses the last step's send on Phenom's pages (`browser_lock.py`; from any window they open), and the live check
   fails on one it refused.

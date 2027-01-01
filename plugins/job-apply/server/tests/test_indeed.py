@@ -48,6 +48,8 @@ def test_the_request_holds_the_titles_and_town_alone_and_at_most_eight_titles(sr
     assert request["titles"] == titles[:8], request  # (the person's own first, at most eight)
     assert request["place"] == "Phoenix, AZ"
     assert request["searches"] == [{"title": t, "where": "Phoenix, AZ"} for t in titles[:8]]
+    assert "all in one message, each with that title and place, and nothing else" in asked["note"]
+    assert "in one give_indeed(results) (100 at most)" in asked["note"]  # (and not a call a title)
     assert set(request) == {"titles", "place", "made_at", "searches", "expires_in"}
     said = json.dumps(asked)
     for private in ("Sam", "Rivera", "sam.rivera", "480-555", "100 W Main", "Chandler", "Intel", "RESUME"):

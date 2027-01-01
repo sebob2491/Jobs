@@ -1,7 +1,8 @@
 # Jobs: a Claude Code plugin that applies to jobs for you
 
-`job-apply` is a Claude Code plugin. Paste job links (from LinkedIn, Indeed or a
-company careers site) and Claude does the rest:
+`job-apply` is a Claude Code plugin. Paste job links (from LinkedIn or a company
+careers site) and Claude hands them to the [Job Desk](#the-job-desk-recommended-jobs-and-one-apply-button),
+which does the rest (an opening on Indeed you open and apply to there):
 
 1. **Reads the posting.** It pulls the title, company, location, description,
    and the job system (Workday, say) that runs the application.
@@ -11,9 +12,10 @@ company careers site) and Claude does the rest:
    browser window), which you can watch, and fills it in from your profile. That
    covers contact details, address, work authorization, sponsorship, voluntary EEO
    answers, the resume upload, and answers you've saved before.
-4. **Asks you** about anything your profile doesn't answer. It drafts free-text
-   answers from your resume for you to approve.
-5. **Stops at the review page** and submits when you say so.
+4. **Asks you** about anything your profile doesn't answer. When Claude fills an
+   application in with you in the chat, it drafts free-text answers from your resume for
+   you to approve.
+5. **Stops at the review page**, for you to press Submit.
 6. **Tracks everything** in a local tracker: saved, in progress, applied,
    interviewing and so on. With your permission it can also check your Gmail for
    replies and update the tracker.
@@ -178,6 +180,9 @@ https://www.linkedin.com/jobs/view/<job id>/
 https://<company>.wd1.myworkdayjobs.com/External/job/<location>/<title>_<req id>
 https://job-boards.greenhouse.io/<company>/jobs/<id>
 ```
+
+Claude puts them on the Job Desk, which fills in each one and waits for your Submit. Ask "how are my
+applications going?" at any time. To have Claude fill one in with you in the chat instead, say so.
 
 ```
 /job-apply:find-jobs field service engineer roles in Chandler and Phoenix
@@ -613,11 +618,11 @@ plugins/job-apply/
   .mcp.json                          starts the MCP server with uv
   skills/
     setup/        build the profile from your resume, sign in to sites
-    apply/        the application workflow + per-ATS notes (references/ats-notes.md)
+    apply/        hand jobs to the Job Desk; by hand in the chat, and per-ATS notes, in references/
     find-jobs/    search Indeed (via the Indeed connector) and company career sites
     track-responses/  read replies from Gmail and update the tracker
     interview-prep/   research, likely questions and STAR stories for an interview
-    desk/         open the Job Desk page (recommended jobs, one-button applying)
+    desk/         open the Job Desk page (recommended jobs, one-button applying); what it does, in references/
   data/companies.yaml                semiconductor employers in Arizona, careers URL + ATS
   templates/profile.example.yaml
   setup/install.ps1, install.sh      the one-step installers (Windows; macOS and Linux)

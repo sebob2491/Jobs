@@ -202,6 +202,15 @@ class TabsMixin:
         """The job this tab (or the tab that opened it) was opened for, if any."""
         return next((self.tab_jobs[t] for t in self.lineage(tab) if t in self.tab_jobs), None)
 
+    def pages_open(self) -> list[str]:
+        """The addresses of the tabs that hold a page: not a blank one, unless a job or another tab opened it (a window
+        a site drew itself is at about:blank)."""
+        if self._ctx is None:
+            return []
+        return [p.url for p in self._ctx.pages if not p.is_closed()
+                and (p.url not in ("", "about:blank") and not p.url.startswith(("chrome://new", "edge://new"))
+                     or len(self.lineage(p)) > 1 or self.job_in(p) is not None)]
+
     @property
     def current_tab(self) -> Page | None:
         return self._page if self._page is not None and not self._page.is_closed() else None

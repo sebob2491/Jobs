@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import parse_qs, urlparse
+import unicodedata
+from urllib.parse import parse_qs, unquote, urlparse
 
 from .systems import SYSTEMS
 
@@ -17,6 +18,8 @@ _DOMAINS: list[tuple[str, tuple[str, ...]]] = [(s.key, s.domains) for s in SYSTE
 _ORACLE_HOST = re.compile(r"(^|\.)fa(\.[a-z0-9-]+)?\.oraclecloud\.com$")
 _ORACLE_PATH = re.compile(r"^(?:/hcmui/candidateexperience)?/[a-z]{2}(?:-[a-z]{2})?/sites/[\w-]+/(?:job|"
                           r"requisitions/preview)/\d+")
+# Indeed's hosts: its country sites too (indeed.de, indeed.co.uk, indeed.com.mx), more than the table could name
+INDEED_SITE = re.compile(r"(?:^|\.)indeed\.(?:com|[a-z]{2}|com?\.[a-z]{2})$")
 # Employers whose career site runs a job system on their own address (companies.yaml)
 COMPANY_HOSTS = {h: s.key for s in SYSTEMS for h in s.company_hosts}
 
@@ -27,6 +30,25 @@ def host_of(url: str | None) -> str:
         return (urlparse(url or "").hostname or "").lower()
     except ValueError:
         return ""
+
+
+# Characters a browser drops from a host's name, and its other full stops
+_DROPPED = re.compile("[\u00ad\u034f\u180b-\u180d\u200b-\u200d\u2060\ufe00-\ufe0f\ufeff]")
+_STOPS = re.compile("[\u3002\uff0e\uff61]")
+
+
+def hosts_read(url: str) -> set[str]:
+    """Every host an address may be read to name, lowercased: as Python reads it, and as a browser does, which takes a
+    "\\" for a "/", any number of them after "https:", percent codes ("%69ndeed.com") and letters and digits of other
+    shapes (full-width, in circles) for the plain ones, and what stands before the last "@" for a user name."""
+    text = re.sub(r"[\t\r\n]", "", url.strip())
+    found = {host_of(text)}
+    read = re.match(r"https?:[/\\]*([^/\\?#]*)", text, re.I) or (
+        None if re.match(r"[a-z][a-z\d+.-]*:", text, re.I) else re.match(r"[/\\]*([^/\\?#]*)", text))
+    if read is not None:
+        name = unquote(re.sub(r":\d*$", "", read[1].rpartition("@")[2]))
+        found.add(_STOPS.sub(".", unicodedata.normalize("NFKC", _DROPPED.sub("", name))).lower().strip("[]"))
+    return {host.rstrip(".") for host in found} - {""}
 
 
 def _host_and_path(url: str) -> tuple[str, str]:
@@ -44,6 +66,8 @@ def shared_system(url: str | None) -> str | None:
     if _ORACLE_HOST.search(host) or (host == "oraclecloud.com" or host.endswith(".oraclecloud.com")) \
             and path.lower().startswith("/hcmui"):
         return "oracle_hcm"
+    if INDEED_SITE.search(host):
+        return "indeed"
     return None
 
 

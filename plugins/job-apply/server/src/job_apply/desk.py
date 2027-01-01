@@ -902,6 +902,10 @@ class Desk:
             r("/api/update/start", self.update_start_view, methods=["POST"]),
         ])
 
+    def serving(self) -> bool:
+        """Is its page served now?"""
+        return self._serve_task is not None and not self._serve_task.done()
+
     async def start(self, port: int = DEFAULT_PORT, open_browser: bool = True) -> str:
         """Serve the desk in the running event loop (inside the MCP server)."""
         startup.mend()
@@ -911,7 +915,7 @@ class Desk:
         # the queue before that
         self.applier.restore()
         async with self._starting:  # (a second start meanwhile waits for the port this one is served on)
-            served = self._serve_task is None or self._serve_task.done()  # (a new server, not one asked for again)
+            served = not self.serving()  # (a new server, not one asked for again)
             if served:
                 app = self.app()
                 for _ in range(START_TRIES):  # (another program can take a port found free before it's served on)
@@ -1022,7 +1026,8 @@ class Desk:
 
     def mail_watch(self) -> dict[str, Any]:
         """For Claude (open_job_desk, mail_requests): whether it should watch for the desk's mail requests (`watch`:
-        settings.email_codes on, and no email app password the desk can use), and the command that waits for one."""
+        settings.email_codes on, and no email app password the desk can use), the command that waits for one, and
+        how long to let it run."""
         a = self.applier
         codes = a._email_codes_on()
         before = a.mail_problem  # (a look at the login, said nowhere from here)
@@ -1035,7 +1040,8 @@ class Desk:
         saved = _saved(["email_password"])["email_password"]
         return {"email_codes": codes,
                 "app_password": "saved" if working else "saved, but the desk can't use it" if saved else "not saved",
-                "watch": codes and not working, "watch_command": self.watch_command()}
+                "watch": codes and not working, "watch_command": self.watch_command(),
+                "watch_timeout_ms": desk_link.WATCH_TIMEOUT_MS}
 
     async def stop(self) -> None:
         self._remove_watch_file()
@@ -3182,17 +3188,37 @@ class Desk:
             return (rows if rows is not None else self._row_jobs()).get(url)
         return self.srv.tracker().find_by_url(url)
 
+    def save_opening(self, url: str) -> tuple[dict[str, Any], bool]:
+        """An opening on the list saved as a job, as Apply saves it, and whether it's a new one."""
+        item = self._listing(url) or {"url": url}
+        posting = item.get("posting") or {}
+        return self.srv.tracker().upsert({
+            "url": url, "apply_url": posting.get("apply_url") or "",
+            "title": item.get("title") or posting.get("title"), "company": item.get("company"),
+            "location": item.get("location") or posting.get("location"),
+            "ats": item.get("ats") or posting.get("ats"), "source": "job desk",
+            "external_id": item.get("external_id") or posting.get("external_id"),
+            "salary": posting.get("salary"),
+            "employment_type": posting.get("employment_type") or item.get("employment_type"),
+            "posted_at": posting.get("posted_at") or item.get("posted"), "description": posting.get("description"),
+            **{k: (item if item.get("pay_period") else posting).get(k) for k in PAY_KEYS},
+            **{k: (posting if workplace.better(posting, item) else item).get(k) for k in workplace.FIELDS},
+        })
+
     def apply(self, urls: list[str], job_ids: list[int], submit: bool,
-              notes: dict[str, Any] | None = None, by: str = "person") -> tuple[list[int], list[str]]:
+              notes: dict[str, Any] | None = None, by: str = "person",
+              leave: Callable[[int], str] | None = None) -> tuple[list[int], list[str]]:
         """Queue these jobs. Returns the ids queued, and the titles of any already applied to,
         which are never queued again (with "Submit for me" on, that would apply twice), or
         skipped (queued once the person's Undo puts them back). Never one the person said Not interested in (until its
         Undo): their titles go in `notes["not_interested"]`. Two or more queued together go the likeliest to go all the
         way first (likely_order; `notes["ordered"]` when that changed their order); one alone keeps its place, after
         those queued before it. `by` is who queues them: "person" (their Apply), or "autopilot", which leaves
-        out a job the desk has or took before. A ValueError, with nothing queued, while a first setup's consents
-        haven't been passed (setup_due), whoever asks; nor while desk.json hasn't been readable since the desk started
-        (SettingsUnread), as whether they were is in it."""
+        out a job the desk has or took before. `leave`: why a job is left as it is, or "" (Claude's hand-over,
+        hand_over.take: asked of each job right before it's queued; those left go in `notes["left"]`, each with why). A
+        ValueError, with nothing queued, while a first setup's consents haven't been passed (setup_due), whoever asks;
+        nor while desk.json hasn't been readable since the desk started (SettingsUnread), as whether they were is in
+        it."""
         if self._settings_unloaded and not self.refresh_settings():
             raise SettingsUnread(_SETTINGS_UNREAD)
         if self.setup_due():
@@ -3219,20 +3245,7 @@ class Desk:
             if tracked is not None and self._listing(url) is None:
                 ids.append(tracked["id"])  # added by Claude or by hand
                 continue
-            item = self._listing(url) or {"url": url}
-            posting = item.get("posting") or {}
-            job, created = t.upsert({
-                "url": url, "apply_url": posting.get("apply_url") or "",
-                "title": item.get("title") or posting.get("title"), "company": item.get("company"),
-                "location": item.get("location") or posting.get("location"),
-                "ats": item.get("ats") or posting.get("ats"), "source": "job desk",
-                "external_id": item.get("external_id") or posting.get("external_id"),
-                "salary": posting.get("salary"),
-                "employment_type": posting.get("employment_type") or item.get("employment_type"),
-                "posted_at": posting.get("posted_at") or item.get("posted"), "description": posting.get("description"),
-                **{k: (item if item.get("pay_period") else posting).get(k) for k in PAY_KEYS},
-                **{k: (posting if workplace.better(posting, item) else item).get(k) for k in workplace.FIELDS},
-            })
+            job, created = self.save_opening(url)
             ids.append(job["id"])
             if created:
                 made.add(job["id"])
@@ -3254,6 +3267,10 @@ class Desk:
             notes["not_interested"] = left_out
         queued, refused = [], []
         for job_id in ids:
+            if leave is not None and (why := leave(job_id)):
+                if notes is not None:
+                    notes.setdefault("left", []).append((job_id, why))
+                continue
             begun = self.applier.runs.get(job_id)
             # (autopilot never takes over a job the desk has, the person's Apply during its pass included, nor takes
             # one the ledger holds again: it isn't queued, and whether it's sent stays as it was)
@@ -3286,12 +3303,23 @@ class Desk:
             return "theirs_to_send"
         return "maybe_same" if t.maybe_same(job_id) else ""
 
-    async def add_links(self, links: list[str]) -> list[dict[str, Any]]:
+    async def add_links(self, links: list[str], refuse: Callable[[list[str]], str] | None = None,
+                        unread: Callable[[Posting, list[str]], str] | None = None) -> list[dict[str, Any]]:
         """Pasted job links (LinkedIn, Indeed, a company site): read each posting, save it to
         the tracker, and so to the list, ready for Apply. LinkedIn and Indeed usually turn
         away plain requests, so those are read in a background tab of the browser, where the
-        person may be signed in."""
+        person may be signed in. A link that leads to a posting on Indeed isn't saved: as another site's, it would be
+        filled there (Indeed's own address is the person's to add). For the links Claude gives (hand_over): `refuse`,
+        why a posting just read isn't saved, or "", by its addresses (its own, where it sends the applicant, and those
+        its link led to, in a plain read and in the browser); and `unread`, why what was read in the end, and where,
+        isn't a posting."""
         out: list[dict[str, Any]] = []
+
+        def no(url: str, posting: Posting | None, landed: list[str]) -> str:
+            if refuse is not None:
+                return refuse([a for a in (posting and posting.url, posting and posting.apply_url, *landed) if a])
+            return indeed.ON_INDEED if any(map(indeed.on_indeed, landed)) and not indeed.on_indeed(url) else ""
+
         for url in links:
             if not re.match(r"(?i)^(https?|file)://", url):
                 out.append({"url": url, "error": "not a web address"})
@@ -3300,22 +3328,34 @@ class Desk:
                 out.append({"url": url, "error": "that's one of the desk's own files, not a job posting"})
                 continue
             posting = None
+            landed: list[str] = []  # (where the link led: each read's)
             try:
                 posting = await self.fetch(url)
+                landed += [str(posting.seen["landed"])] if posting.seen.get("landed") else []
                 if not posting.is_useful and detect_ats(url) in ("linkedin", "indeed"):
                     posting = None  # their sign-in page, not the posting
             except Exception:  # FetchError, a timeout, an odd page: the browser gets a go
                 posting = None
+            if landed and (why := no(url, posting, landed)):  # (nor is that address opened in the browser)
+                out.append({"url": url, "error": why})
+                continue
             if posting is None or not posting.is_useful:  # or a page that builds itself with script
                 try:
-                    seen = (await self.srv.read_icims_posting(url) if detect_ats(url) == "icims" else
-                            finalize(parse_html(await self.srv.browser.background_html(url), url)))
+                    if detect_ats(url) == "icims":
+                        seen = await self.srv.read_icims_posting(url)
+                    else:
+                        drawn, address = await self.srv.browser.background_page(url)
+                        landed.append(address)
+                        seen = finalize(parse_html(drawn, url))
                     if posting is None or len(seen.description) > len(posting.description):
                         posting = seen
                 except Exception as e:  # report it on the page; the other links still go in
                     if posting is None:
                         out.append({"url": url, "error": f"couldn't read the posting: {_first_line(e)}"})
                         continue
+            if why := no(url, posting, landed) or (unread(posting, landed) if unread is not None else ""):
+                out.append({"url": url, "error": why})
+                continue
             posting.company = self.srv.listed_employer(url) or posting.company
             job, _ = self.srv.tracker().upsert(posting.to_dict())
             out.append({"url": job["url"], "job_id": job["id"], "title": job.get("title"),
