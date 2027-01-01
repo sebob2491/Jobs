@@ -7584,6 +7584,74 @@ def test_hourly_pay_answers_only_the_plain_question(label):
         assert resolve_field(box, p) is None, (label, box)
 
 
+def _said_pay(said: str, **prefs) -> Profile:
+    """_hourly_person who gave the common question about pay this answer."""
+    from job_apply import config as _config
+    pay = next(q for q in _config.question_bank() if q["id"] == "desired_pay")
+    p = _hourly_person(**prefs)
+    p.data["answers"] = [{"match": pay["match"], "answer": said, "bank": "desired_pay"}]
+    return p
+
+
+@pytest.mark.parametrize("label", [
+    "Desired hourly pay", "Desired hourly rate*", "What is your desired hourly rate?", "Expected pay rate per hour",
+    "What hourly wage are you looking for?", "Hourly rate desired",
+])
+def test_the_plain_hourly_question_takes_a_kept_pay_that_is_by_the_hour(label):
+    """The common question's "$25 per hour", after the profile's desired_hourly; never a pay that doesn't say it is by
+    the hour, nor one that says another unit, nor in a list."""
+    p = _said_pay("$25 per hour")
+    assert _answer(label, p) == "$25 per hour", label
+    assert resolve_field(f(label, input_type="number"), p).value == "25"
+    assert _answer(label, _said_pay("$25 per hour", desired_hourly="$18")) == "$18"
+    for said in ("$60,000 per year", "$25", "$1,000 a week", "$25 per hour or $52,000 a year", "Negotiable"):
+        assert _answer(label, _said_pay(said)) is None, (label, said)
+    assert resolve_field(f(label, "select", options=["$20 - $30", "$25 per hour"]), p) is None
+    assert resolve_field(f(label, section="Work Experience 1"), p) is None
+    assert resolve_field(f(label, section="Reference 1"), p) is None
+
+
+@pytest.mark.parametrize("label", [
+    "What is your desired salary/hourly rate?*", "What is your desired base salary or hourly pay rate?*",
+    "Desired salary or hourly rate", "Desired hourly rate or annual salary",
+    "What are your compensation expectations for this position? Please provide your desired hourly rate or salary "
+    "range.",
+])
+def test_a_question_that_takes_either_unit_takes_a_kept_pay_with_its_unit(label):
+    """"$25 per hour" and "$60,000 per year" as they were written, in a box for words alone: a bare figure, and a
+    number box, which can't say which, are asked."""
+    for said in ("$25 per hour", "$28/hr", "$60,000 per year", "60k annually"):
+        for kind in ("text", "textarea"):
+            assert _answer(label, _said_pay(said), kind=kind) == said, (label, said, kind)
+        assert resolve_field(f(label, input_type="number"), _said_pay(said)) is None
+        assert resolve_field(f(label, "text", numeric=True), _said_pay(said)) is None
+        assert resolve_field(f(label, "number"), _said_pay(said)) is None
+        assert resolve_field(f(label, "select", options=[said, "Other"]), _said_pay(said)) is None
+        assert resolve_field(f(label, section="Employment 1"), _said_pay(said)) is None
+    for said in ("$60,000", "25", "$5,000 a month", "$1,000 per week", "Hourly, negotiable"):
+        assert _answer(label, _said_pay(said)) is None, (label, said)
+    assert _answer(label, _hourly_person()) is None  # (never the profile's yearly one, which doesn't say its unit)
+
+
+@pytest.mark.parametrize("label", [
+    "Desired wages per week?", "Desired weekly salary or hourly rate", "Minimum desired salary/hourly rate",
+    "What is your minimum desired salary or hourly rate?", "What is your current salary/hourly rate?",
+    "What was your salary/hourly rate at your last job?", "Maximum desired salary or hourly rate",
+    "Desired salary or hourly rate for night shift", "Desired monthly salary or hourly rate",
+    "What is your spouse's desired salary/hourly rate?", "Desired salary/hourly rate for overtime",
+    "What is your desired salary/hourly rate and how many hours do you want?",
+    "What are your compensation expectations for this position? Please provide your current hourly rate or salary.",
+    "What are your compensation expectations for the night shift? Please provide your desired hourly rate or salary "
+    "range.",
+    "Maximum desired hourly rate", "Desired hourly rate for night shift", "Minimum hourly rate you would accept",
+    "What was your hourly wage at your previous employer?", "Current hourly rate",
+])
+def test_a_kept_pay_goes_in_no_other_question_about_pay(label):
+    for said in ("$25 per hour", "$60,000 per year"):
+        for box in (f(label), f(label, "textarea"), f(label, input_type="number")):
+            assert resolve_field(box, _said_pay(said)) is None, (label, said, box)
+
+
 @pytest.mark.parametrize("label", [
     "How many hours per week are you available to work on weekends?",
     "How many hours per week are you available to volunteer?", "How many hours per week would you like to volunteer?",

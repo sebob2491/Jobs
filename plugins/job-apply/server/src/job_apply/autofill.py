@@ -3737,6 +3737,21 @@ _HOURLY = r"(?:hourly|per hour|an hour|per hr|an hr)"
 # The slash of a "Salary/Hourly expectations", read as the "or" it stands for before norm() drops it
 _EITHER_UNIT = re.compile(r"(?<=\bsalary)\s*/\s*(?=hourly\b)", re.I)
 _PAY = r"(?:pay rate|rate of pay|pay|wage|rate)"
+# The plain question about the hourly pay wanted, from its first word to its last (hourly_pay, _takes_kept_pay)
+_HOURLY_ASKED = (rf"^(?:(?:what is |what s |whats )?(?:your )?(?:desired|expected) "
+                 rf"(?:hourly {_PAY}|{_PAY} {_HOURLY})"
+                 rf"|what (?:hourly (?:wage|rate|pay)|(?:wage|rate|pay)(?= .* {_HOURLY}$)) are you "
+                 rf"(?:looking for|seeking|expecting)(?: {_HOURLY})?"
+                 r"|hourly (?:pay rate|rate|wage|pay) (?:desired|expected))$")
+# The plain question that takes either unit, whole too: "What is your desired salary/hourly rate?" (TJX), "...desired
+# base salary or hourly pay rate?" (Five Below), and a question about expectations that then asks for one of the two
+# (Marketech). Never the least or the most, one kind of work's, another unit's, or a past job's
+_YEARLY_OR_HOURLY = (rf"(?:(?:base |annual )?salary or (?:desired |expected )?hourly {_PAY}"
+                     rf"|hourly {_PAY} or (?:desired |expected )?(?:base |annual )?salary)")
+_EITHER_ASKED = re.compile(
+    rf"(?:(?:what is |what s |whats )?(?:your )?(?:desired|expected) {_YEARLY_OR_HOURLY}"
+    r"|what are your (?:salary|compensation|pay) expectations(?: for this (?:position|role|job))? (?:please )?"
+    rf"(?:provide|enter|include|state|list) your (?:desired|expected) {_YEARLY_OR_HOURLY})(?: range)?")
 # A named day or shift asked on its own (availability): the whole plain question, from its first word to its last, with
 # one day, one time of day or one day's time, never two ("Saturdays and Sundays"), a clock time, a night or day shift,
 # a weekend, "every", "any" or "if needed"; and always of work ("Are you available on Monday?" may be an interview's
@@ -4115,14 +4130,8 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # its first word to its last ("Desired hourly rate", "What is your expected pay rate per hour?", "What hourly wage
     # are you looking for?", "Hourly rate desired"); never worked out from the yearly desired_salary. Anything more or
     # less ("Maximum desired hourly rate", "...for night shift", a past job's, the least they'd take) is hourly_other's:
-    # the person's. No common question's answer either (_LEAVE_IT: a yearly "desired pay" never goes in it)
-    ("hourly_pay",
-     rf"^(?:(?:what is |what s |whats )?(?:your )?(?:desired|expected) "
-     rf"(?:hourly {_PAY}|{_PAY} {_HOURLY})"
-     rf"|what (?:hourly (?:wage|rate|pay)|(?:wage|rate|pay)(?= .* {_HOURLY}$)) are you "
-     rf"(?:looking for|seeking|expecting)(?: {_HOURLY})?"
-     r"|hourly (?:pay rate|rate|wage|pay) (?:desired|expected))$",
-     _p("preferences.desired_hourly"), 100, {"text", "number"}),
+    # the person's. The common question's pay only after it, and only one that is itself by the hour (_takes_kept_pay)
+    ("hourly_pay", _HOURLY_ASKED, _p("preferences.desired_hourly"), 100, {"text", "number"}),
     # Any other question about an hourly figure ("Maximum desired hourly rate", "Desired hourly rate for night shift"):
     # the person's. Never the yearly desired_salary, nor a common question's pay (_LEAVE_IT); it answers nothing
     # (not a figure said beside a question of another kind, "Pay rate is $16 an hour. Are you willing to relocate?":
@@ -5735,17 +5744,19 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
     # question a rule leaves to the person on purpose: a past job's pay, a move under way: the review of 0.3.187)
     if ans is None and kind not in ("checkbox", "file", "password") \
             and not _PAST_BLOCK.search(norm(field.get("section"))) and not anothers_section(field.get("section")) \
-            and not (kind in ("text", "textarea") and _EXPLAIN.search(norm(label))) and not _left_on_purpose(label) \
+            and not (kind in ("text", "textarea") and _EXPLAIN.search(norm(label))) \
+            and ((pay := _takes_kept_pay(field, label)) or not _left_on_purpose(label)) \
             and not _not_theirs_to_say("", re.sub(r"\bthat you .*", " ", norm(label))):
         # (nor under another person's section: a reference's "Best time to call" isn't the person's own, the review of
         # 0.4.55; nor a question about someone else, or turned round)
         # (a star before and a colon after, SCREEN's "* Are you able to lift up to 35 pounds?:", are marks, not words)
         common = re.sub(r"^\s*\*\s+|\s*:\s*\*?\s*$", "", _without_notes(label))
-        ans = _dated(field, _own_line(prof, common) or _answer_bank(prof, common, job, common=True, field=field)
-                     or _implied_answer(prof, common, re.sub(r"^\s*\*\s+|\s*:\s*\*?\s*$", "", label)))
+        ans = _kept_pay(prof, field, pay) if pay else _dated(
+            field, _own_line(prof, common) or _answer_bank(prof, common, job, common=True, field=field)
+            or _implied_answer(prof, common, re.sub(r"^\s*\*\s+|\s*:\s*\*?\s*$", "", label)))
         if ans is not None:
             ans = _by_its_entry(prof, field, label, ans)
-        if ans is not None and _left_on_purpose(label, _HOURLY_ONLY):
+        if ans is not None and not pay and _left_on_purpose(label, _HOURLY_ONLY):
             ans = _by_the_hour(ans, field)
         if ans is not None and _plain_entry(ans.rule):
             # (a `plain` common question's: never where a note was read out of the label, and in a list only the
@@ -5803,6 +5814,36 @@ def _by_the_hour(ans: Answer, field: dict) -> Answer | None:
         figure = _one_number(said, "hourly_pay")
         return Answer(figure, ans.rule) if figure else None
     return ans
+
+
+# A kept pay that says it is by the hour or by the year, and one that says another unit
+_UNIT_SAID = re.compile(r"(?:/|\b(?:per|an|a))\s*(?:hr|hour|yr|year|annum)\b|\b(?:hourly|yearly|annual(?:ly)?)\b", re.I)
+_NEITHER_UNIT = re.compile(r"\b(?:months?|monthly|weeks?|weekly|bi ?weekly|days?|daily)\b", re.I)
+
+
+def _takes_kept_pay(field: dict, label: str) -> str:
+    """Which unit a box takes of the pay the person gave the common question: "hour" for the plain question about the
+    hourly pay (hourly_pay's own, in its own kinds of box), "either" for the one that takes a yearly or an hourly figure
+    in a box for words, where the kept words say which ("$25 per hour"); never a number box, which can't say it. ""
+    for any other question about an hourly figure: the person's."""
+    kind, said = field.get("kind", "text"), norm(clean_label(_EITHER_UNIT.sub(" or ", _without_notes(label))))
+    number = kind == "number" or bool(field.get("numeric")) or field.get("input_type") == "number"
+    if kind in ("text", "number") and re.search(_HOURLY_ASKED, said):
+        return "hour"
+    return "either" if kind in ("text", "textarea") and not number and _EITHER_ASKED.fullmatch(said) else ""
+
+
+def _kept_pay(prof: Profile, field: dict, takes: str) -> Answer | None:
+    """The common question's pay for a box that takes it (_takes_kept_pay), whatever its wording; None where the kept
+    one doesn't say, in words, a unit the box takes."""
+    entry = next((e for e in config._bank_entries() if e["id"] == "desired_pay"), None)
+    said = _bank_said(prof, "desired_pay")
+    if entry is None or said is None:
+        return None
+    ans = Answer(said, f"answers[{entry['match']}]")
+    if takes == "hour":
+        return _by_the_hour(ans, field)
+    return ans if re.search(r"\d", said) and _UNIT_SAID.search(said) and not _NEITHER_UNIT.search(said) else None
 
 
 def _bank_said(prof: Profile, bank_id: str) -> str | None:
