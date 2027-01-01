@@ -51,6 +51,8 @@ def desk(srv, monkeypatch):
         d.used.append(("a link", url))
 
     async def peek(page, max_chars=4000):
+        if getattr(page, "shown", None):
+            return page.shown, page.words
         code = [{"kind": "text", "label": "Verification code", "id": "c", "value": ""}]
         return {"url": page.url, "fields": [] if "#link" in page.url else code,
                 "errors": getattr(page, "errors", [])}, ""
@@ -411,3 +413,83 @@ def test_after_try_again_later_the_employers_others_wait_for_that_jobs_next_try(
     assert a._site_free(mate.job_id) and mate.reason == ""
     a._slots[mate.job_id] = SimpleNamespace()  # (then one at a time)
     assert not a._site_free(_queued(desk, 4).job_id)
+
+
+# ------------------------------------------- a code's wait that holds the queue for no one
+def _shown(r, code="", errors=(), more=(), words="", headings=("Confirm Your Identity",)):
+    r.page.words = words
+    r.page.shown = {"url": r.page.url, "headings": list(headings), "errors": list(errors), "actions": [], "fields": [
+        {"kind": "text", "label": "Verification code", "id": "c", "value": code}, *more]}
+
+
+def _holding(desk, ago=120):
+    """A job holding the queue for its emailed code, and another employer's queued behind it, never begun here."""
+    a = desk.applier
+    r = desk.job(SAFE.format(1), "Example Market")
+    _waits(a, r, code="email_code", reason="Type the code.")
+    r.paused_at = r.active_at = time.time() - ago
+    desk.srv.browser.lost = lambda tab: ""
+    a.pause_queue()
+    return a, r
+
+
+def _ticks(a, n=1):
+    async def go():
+        for _ in range(n):
+            await a._tick()
+
+    run(go())
+
+
+@pytest.mark.parametrize("why", ["session", "session, its boxes hidden", "refused", "window"])
+def test_a_code_that_isnt_coming_stops_holding_the_other_jobs(desk, monkeypatch, why):
+    """The owner's, Jan 1: a code refused, then "Are You Still With Us?", and 7 jobs waited behind it for 45 minutes."""
+    monkeypatch.setattr(pipeline, "HANDS_ON_IDLE", 3600)  # (not what lets it go here)
+    a, r = _holding(desk, ago=pipeline.MAIL_WINDOW + 60 if why == "window" else 120)
+    _shown(r)
+    if why.startswith("session"):
+        _shown(r, headings=["Are You Still With Us?"], words="End Session Continue Working 03:00")
+        if "hidden" in why:
+            r.page.shown["fields"] = []
+    elif why == "refused":
+        _shown(r, errors=["The code isn't valid. Enter a valid code."])
+        _ticks(a)
+        assert r.blocking  # (a newer one is given a while)
+        r.code_wrong_since -= pipeline.RELEASE_IDLE + 1
+    _ticks(a)
+    assert not r.blocking and r.left and r.status == "needs_you" and r.need == "email_code"
+    assert "the other jobs went ahead" in r.reason and "Carry on" in r.reason
+    assert ("Send New Code" in r.reason) == (why == "refused")
+
+
+def test_a_countdown_or_a_dialog_of_the_pages_own_is_nobody_at_work_and_typing_is(desk, monkeypatch):
+    monkeypatch.setattr(pipeline, "SLOW_POLL_SECONDS", 0.01)
+    a, r = _holding(desk, ago=pipeline.HANDS_ON_IDLE + 60)
+    clock = {"kind": "text", "label": "Time left", "id": "t"}
+    _shown(r, code="111111")
+    run(a._moved_on(r))
+    r.active_at = began = r.paused_at
+    for more in ([{**clock, "value": "03:00"}], [{**clock, "value": "02:59"}], []):
+        _shown(r, code="111111", more=more)
+        run(a._moved_on(r))
+    _shown(r)  # (and the site emptied its box)
+    run(a._moved_on(r))
+    assert r.active_at == began
+    _shown(r, code="22")
+    run(a._moved_on(r))
+    assert r.active_at > began
+    _shown(r, code="22", headings=["Are You Still With Us?"])
+    _ticks(a)
+    assert r.blocking  # (the person is typing there: held for them, whatever the page says)
+    r.active_at = began
+    _ticks(a)
+    assert not r.blocking
+
+
+def test_what_reads_as_a_session_ending():
+    for said in ("Are You Still With Us?", "Your session is about to expire.", "Your session has expired.",
+                 "The session timed out"):
+        assert pipeline._session_ends({}, said), said
+    for said in ("Your session will expire after 30 minutes without use.", "Enter the code. It expires in 10 minutes.",
+                 "Interview session"):
+        assert not pipeline._session_ends({}, said), said

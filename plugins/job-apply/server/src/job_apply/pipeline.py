@@ -307,6 +307,11 @@ def _code_refused(data: dict[str, Any], text: str) -> bool:
     return any(_CODE_WRONG.search(part) and not _ONLY_IF.search(part) for part in said)
 
 
+def _session_ends(data: dict[str, Any], text: str) -> bool:
+    said = [*(str(t or "") for key in ("headings", "errors") for t in data.get(key) or []), text[:4000]]
+    return any(_SESSION_ENDS.search(part) for part in said)
+
+
 def _code_spent(job_id: int, sender: str, code: str, received: float) -> bool:
     """Is a code found in the mail one not to be used for this job: put in for another, or turned down by the site?"""
     return _code_mark(code) in _CODES_REFUSED or _MAIL_TAKEN.get((sender, code, received), job_id) != job_id
@@ -719,6 +724,12 @@ _ACCOUNT_ON = re.compile(r"^(submit|continue|next|agree|i agree|accept|create(?:
 _ONE_TIME_CODE = re.compile(r"^(?:use an? )?(?:one[- ]time (?:pass)?code|e-?mail (?:me )?an? code)(?: instead)?$", re.I)
 _CODE_SENDS = re.compile(r"^submit$", re.I)
 _APPLICATION_WORD = re.compile(r"\bapplication\b|\bapply\b", re.I)
+# A page that says its session is ending or over ("Are You Still With Us?" with End Session and Continue Working:
+# Oracle's, the owner's, Jan 1). Never a page's standing note of how long a session lasts
+_SESSION_ENDS = re.compile(r"\bare you still (?:with us|there|here)\b|"
+                           r"\b(?:your|the|this) session (?:is about to|is going to) (?:end|expire|time ?out|close)\b|"
+                           r"\b(?:your|the|this) session (?:has |was |is )?(?:ended|expired|timed out|over)\b", re.I)
+_A_CLOCK = re.compile(r"^\s*\d{1,2}(?::\d{2}){1,2}\s*$")  # a countdown's ("02:59")
 # A site's words for an emailed code it turned down ("The code you entered isn't valid.", "Invalid verification code")
 _CODE_WRONG = re.compile(r"(?<!zip )(?<!postal )\b(?:pass)?code\b[^.!?\n]{0,60}?"
                          r"(?:\b(?:invalid|incorrect|wrong|expired)\b|"
@@ -1907,6 +1918,12 @@ class Run:
     left_at: float = 0.0  # (when, by time.monotonic())
     active_at: float = 0.0  # when its paused tab last changed: someone at work in it
     captcha: bool = False  # paused on a bot check or CAPTCHA (the person's to solve): marked so on the desk
+    # its boxes then, by what they are, for what the person changed in them (_typed_in); and when something else of its
+    # page last changed (a dialog, a countdown, another address): the site's own doing as likely, never them at work
+    tab_boxes: dict[tuple[Any, Any], str] = field(default_factory=dict)
+    tab_changed: float = 0.0
+    code_wrong_since: float = 0.0  # since when its page says the code put in isn't valid, whoever typed it
+    session_ends: bool = False  # its page says its session is ending, or over
     tab_mark: int = 0  # what its paused tab looked like then (address and box values)
     desk_at: float = 0.0  # when the desk last typed or opened a link in its paused tab itself (its emailed code's)
     desk_code: int = 0  # and the code it typed then, as _code_mark has it (never the code itself, nor in public())
@@ -2154,7 +2171,8 @@ class Run:
 
     def public(self) -> dict[str, Any]:
         return {**{k: v for k, v in self.__dict__.items()
-                   if k not in ("page", "tab_mark", "desk_at", "desk_code", "code_refused_at",
+                   if k not in ("page", "tab_mark", "tab_boxes", "tab_changed", "code_wrong_since",
+                                "session_ends", "desk_at", "desk_code", "code_refused_at",
                                 "mail_mate", "mail_turn_at", "past_mates", "cookies_asked", "resetting", "reset_asked",
                                 "reset_from", "reset_waited", "reset_at", "reset_set", "reset_opened", "reset_spent",
                                 "reset_spent_said", "account_known", "reset_no_mail", "reopened_elsewhere", "reopened",
@@ -3861,9 +3879,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         for run in list(self.runs.values()):
             if not self._may_let_go(run):
                 continue
-            moved = run.active_at > max(run.paused_at, run.idle_seen)  # (someone at work in its tab)
+            # (someone at work in its tab)
+            moved = max(run.active_at, run.tab_changed) > max(run.paused_at, run.idle_seen)
             if moved:
-                run.idle_seen = run.active_at
+                run.idle_seen = max(run.active_at, run.tab_changed)
             # (a time ahead of the clock was made by a wrong one: counted from now)
             if moved or run.idle_since <= 0 or run.idle_since > now:
                 run.idle_since, changed = now, True
@@ -4491,7 +4510,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     self._log(run, "you did that in the desk's browser window, so the desk carried on by itself")
                 self._draft_off(run)
                 run.in_their_hands = True
-                if run.need != "email_code" or run.active_at > run.paused_at:
+                if run.need != "email_code" or max(run.active_at, run.tab_changed) > run.paused_at:
                     run.tab_touched = True
                     run.idle_since = 0.0  # (their own act there: its days start again, let_go_one)
                 solved = run.job_id == self.round_job  # (its check solved in the desk's round, the person at its tab)
@@ -4573,7 +4592,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._log(run, "its page now offers its Submit, so the desk no longer carries on by itself from this stop")
             return False
         return (self._twice(run, _obstacle_gone(watch, data, text))
-                and time.time() - run.active_at >= CARRY_ON_SETTLE)
+                and time.time() - max(run.active_at, run.tab_changed) >= CARRY_ON_SETTLE)
 
     def _watch(self, run: Run, data: dict[str, Any], **marks: Any) -> bool:
         """Called right after a _pause for a stop in WATCHED_STOPS, with the page it stopped on: its tab is watched (by
@@ -5232,7 +5251,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     # skipped (or resumed) while its tab was being looked at: a tab closed by
                     # Skip reads as moved on, and the job would start again by itself
                     return
-                if blocker.need != "email_code" or blocker.active_at > blocker.paused_at:
+                if blocker.need != "email_code" or max(blocker.active_at, blocker.tab_changed) > blocker.paused_at:
                     blocker.tab_touched = True
                     blocker.idle_since = 0.0  # (as in _pick_up_left)
                 try:
@@ -5242,6 +5261,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     self.pressed.add(blocker.job_id)
                 except ValueError:  # marked applied meanwhile
                     pass
+            elif over := self._code_wait_over(blocker):
+                self._go_on_without(blocker, over)
             elif self._dont_wait(blocker) and not self._desk_reads_code(blocker):
                 # (Don't wait for me: held only while the desk read its code itself; in now, or no longer looked for)
                 self._go_on_without(blocker, "Keep other jobs going is on, so the other jobs went ahead"
@@ -6062,11 +6083,34 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # read without taking over the tools' tab: Claude may be using them meanwhile
         data, text = await self.srv.browser.peek(run.page)
         self._note_activity(run, data)
+        if run.need == "email_code":
+            wrong = any(_code_box(f) for f in data.get("fields") or []) and _code_refused(data, text)
+            run.code_wrong_since = (run.code_wrong_since or time.time()) if wrong else 0.0
+            run.session_ends = _session_ends(data, text)
         return self._twice(run, self._looks_past(run, data, text))
+
+    def _code_wait_over(self, run: Run) -> str:
+        """Why a job waiting for its emailed code no longer holds the other jobs: its page says its session is ending,
+        the site turned the code down and no newer one came in a while, or its mail's window is over. "" while it
+        still does, and while the person is at work in its tab."""
+        now = time.time()
+        if run.need != "email_code" or (run.active_at > run.paused_at
+                                        and now - run.active_at < RELEASE_IDLE + SLOW_POLL_SECONDS):
+            return ""
+        if run.session_ends:
+            return "its page says its session is ending or over, so the other jobs went ahead"
+        if run.code_wrong_since and now - max(run.code_wrong_since, run.desk_at) > RELEASE_IDLE:
+            return ("the site turned its code down, so the other jobs went ahead. Press Send New Code there for "
+                    "another")
+        if _mail_waited(run) > MAIL_WINDOW:
+            return f"no code went in within {MAIL_WINDOW // 60} minutes, so the other jobs went ahead"
+        return ""
 
     @staticmethod
     def _note_activity(run: Run, data: dict[str, Any]) -> None:
-        """The address and what's in the boxes of a paused tab, as looked at: a change is the person at work in it (a
+        """The address and what's in the boxes of a paused tab, as looked at: something put in a box that was there
+        before is the person at work in it (Run.active_at); any other change (a dialog with boxes of its own, a
+        countdown, a box the site emptied, another address) may be the page's own (Run.tab_changed). Never either (a
         bot check that reloads itself with a new token in its address isn't, nor the desk's own code typed there or
         link opened, while its page settles: the re-check of jobs at once, the person taken to be at that tab). Its code
         box holding another code than the desk's is the person's, settled or not (one the site turned down, the right
@@ -6076,9 +6120,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if settling and run.desk_code:
             typed = "".join(str(f.get("value") or "") for f in data.get("fields") or [] if _code_box(f))
             settling = not typed.strip() or _code_mark(typed) == run.desk_code  # (emptied by the site: not theirs)
+        boxes = _tab_boxes(data)
         if run.tab_mark and mark != run.tab_mark and not settling:
-            run.active_at = time.time()
-        run.tab_mark = mark
+            run.tab_changed = time.time()
+            if _typed_in(run.tab_boxes, boxes):
+                run.active_at = run.tab_changed
+        run.tab_mark, run.tab_boxes = mark, boxes
 
     # --------------------------- a step's button that may have sent the application
     def _may_send(self, run: Run, data: dict[str, Any], button: str, email: bool = False, over: bool = False,
@@ -6539,6 +6586,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         paused on, not that kind of page any more, and still this job's (see _own_place)."""
         if data.get("loading") or (run.pause_sig is not None and _page_sig(data) == run.pause_sig):
             return False
+        if run.need == "email_code" and _session_ends(data, text):
+            return False  # (the page asks if they're still there, its code's boxes gone behind that, or has ended)
         if run.hold_host and host_of(data.get("url")) == run.hold_host.lower():
             return False  # still on the account site the person is making their account on
         if (run.account_page and not run.accounts_tried and _bare(data.get("url") or "") == run.account_page
@@ -6699,6 +6748,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.mail_told, run.mail_theirs, run.mail_texted, run.mail_looks = False, False, False, 0
         run.mail_looked, run.mail_held, run.mail_held_at = 0.0, 0.0, 0.0
         run.mail_mate, run.mail_turn_at = False, 0.0
+        run.tab_boxes, run.tab_changed, run.code_wrong_since, run.session_ends = {}, 0.0, 0.0, False
         run.paused_host = host_of(run.url)
         run.hold_host = ""
         self._log(run, reason)
@@ -11600,7 +11650,7 @@ def _persons_hands(run: Run) -> bool:
     """Has the person done anything in this job's tab, as far as the desk can tell: Carry on, boxes changed by hand,
     or what its stop waited on there (or a change in a paused tab the desk didn't make)?"""
     return (run.hands_on or bool(run.went_in.over.hand) or run.tab_touched
-            or run.status == "needs_you" and run.active_at > run.paused_at)
+            or run.status == "needs_you" and max(run.active_at, run.tab_changed) > run.paused_at)
 
 
 def tailored_ready(job: dict[str, Any]) -> bool:
@@ -13093,6 +13143,16 @@ def _tab_mark(data: dict[str, Any]) -> int:
     """A tab as looked at, its address and what's in its boxes: another mark later is someone at work in it."""
     return hash((_bare(data.get("url") or ""),
                  tuple((f.get("id"), str(f.get("value"))) for f in data.get("fields") or [])))
+
+
+def _tab_boxes(data: dict[str, Any]) -> dict[tuple[Any, Any], str]:
+    return {(f.get("id"), f.get("label")): str(f.get("value") or "") for f in data.get("fields") or []}
+
+
+def _typed_in(before: dict[tuple[Any, Any], str], now: dict[tuple[Any, Any], str]) -> bool:
+    """Was something put in a box between two looks: one on the page at both, and no countdown's?"""
+    return any(value and box in before and value != before[box] and not _A_CLOCK.match(value)
+               for box, value in now.items())
 
 
 def _page_shape(data: dict[str, Any]) -> tuple[tuple, tuple]:
