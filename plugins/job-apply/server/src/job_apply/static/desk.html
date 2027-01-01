@@ -673,6 +673,12 @@ body.aphome:not(.see)[data-page="home"] #home-cols { display: none; }
 .similar-line { margin: 0; }
 .similar-line .btn { margin: 2px 4px 0 0; }
 .similar-err { color: var(--bad); }
+/* the questions answered from before, folded into one line (beforeSync): each answer with its Change */
+.asked[hidden] { display: none; }
+details.before { padding: 2px 0 8px; border-top: 0; }
+details.before li { margin: 6px 0; overflow-wrap: anywhere; }
+details.before li b { color: var(--text); }
+details.before ul { margin: 6px 0 0; padding-left: 16px; }
 .log { font-size: 12px; color: var(--muted); margin: 6px 0 8px; padding-left: 16px; }
 .log .when, #week .when { font-variant-numeric: tabular-nums; margin-right: 4px; }
 .counts { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 18px; }
@@ -1631,6 +1637,7 @@ body.stopped > :not(#stopped) { display: none; }
                 <div><p class="t" id="set-resume-name">Your resume</p>
                   <p class="s" id="set-resume-said">None yet.</p></div>
                 <div class="acts"><input type="file" id="set-resume-file" accept=".pdf,.docx" hidden>
+                  <button class="btn" id="set-resume-make" data-act="make-resume" aria-describedby="set-resume-name set-resume-said" hidden>Make a simple one</button>
                   <button class="btn" id="set-resume" data-act="set-resume" aria-describedby="set-resume-name set-resume-said">Choose a file</button></div>
               </div>
               <div class="setrow">
@@ -1929,7 +1936,10 @@ body.stopped > :not(#stopped) { display: none; }
   <form method="dialog">
     <h2 id="preflight-h">Before these go</h2>
     <ul id="preflight-lines"></ul>
+    <p class="small bad" id="preflight-said" role="alert" hidden></p>
     <div class="actions">
+      <button type="button" class="primary" id="preflight-make" hidden>Make a simple one</button>
+      <button type="button" id="preflight-pick" hidden>Choose a file</button>
       <button class="primary" id="preflight-first" value="first" autofocus>See to these first</button>
       <button id="preflight-apply" value="apply">Apply anyway</button>
     </div>
@@ -2777,24 +2787,80 @@ function askNotInterested(url) {
 
 // Before Apply: what will stop the ticked jobs, in a window whose default (focused) button is See to these first, so
 // Enter or Escape never applies. Its answer: "apply" (Apply anyway), "first" (See to these first), or "" when closed
-// any other way (Escape): then it only closes, the person left where they were
-function askPreflight(lines) {
-  const d = $("preflight");
+// any other way (Escape): then it only closes, the person left where they were. `none`: the line that says there is no
+// resume, where that is one of them: the window then offers the two ways to add one ("make", or "picked" once a file
+// was chosen and saved) before anything else
+function askPreflight(lines, none = "") {
+  const d = $("preflight"), make = $("preflight-make"), pick = $("preflight-pick"), said = $("preflight-said");
+  const rest = lines.filter((line) => line !== none);
+  make.hidden = !none || !(state.profile || {}).can_make_resume;
+  pick.hidden = !none;
+  pick.className = none && make.hidden ? "primary" : "";
+  said.hidden = true;
+  $("preflight-first").hidden = !rest.length;
+  $("preflight-first").className = none ? "" : "primary";
   // (only the common questions said: Answer them, or Not now; with other lines too, the first things to see to first)
   const only = lines.length === 1 && /common question/i.test(lines[0]);
   $("preflight-first").textContent = only ? "Answer them" : "See to these first";
-  $("preflight-apply").textContent = only ? "Not now" : "Apply anyway";
+  $("preflight-apply").textContent = only ? "Not now" : none ? "Apply without" : "Apply anyway";
   $("preflight-lines").replaceChildren(...lines.map((line) => {
     const li = document.createElement("li");
     li.textContent = line;
     return li;
   }));
+  make.onclick = () => d.close("make");
+  pick.onclick = async () => {
+    const file = await pickResumeFile();
+    if (!file || !d.open) return;
+    pick.disabled = true;
+    try { resumeSaved(await sendResume(file)); d.close("picked"); } catch (e) { said.textContent = e.message; said.hidden = false; }
+    pick.disabled = false;
+  };
   return new Promise((resolve) => {
     d.addEventListener("close", () => resolve(d.returnValue), {once: true});
     d.returnValue = "";
     d.showModal();
-    $("preflight-first").focus();
+    (none ? make.hidden ? pick : make : $("preflight-first")).focus();
   });
+}
+
+// A resume for someone who has none, from Apply's window, a card stopped for want of one, or Settings: made by the one
+// maker the setup has, on its screen of jobs and schools, which shows it first (or asks for a job or a school, where
+// there are none); or a file of theirs. The jobs that stopped for it carry on by themselves once it's saved
+let resumeMade = null;  // (told once that window closes: was one kept?)
+async function makeResume() {
+  const held = busy;
+  busy = false;  // (an Apply under way holds the page's refresh, which the window goes by)
+  try {
+    await openSetup(false, "resume");
+    return await new Promise((done) => { resumeMade = done; });
+  } finally { busy = held; }
+}
+// A file chosen for the resume; null where the person closed the chooser
+function pickResumeFile() {
+  return new Promise((done) => {
+    const box = document.createElement("input");
+    box.type = "file";
+    box.accept = ".pdf,.docx";
+    box.addEventListener("change", () => done(box.files[0] || null), {once: true});
+    box.addEventListener("cancel", () => done(null), {once: true});
+    box.click();
+  });
+}
+const fileData = (file) => new Promise((done, failed) => {
+  const reader = new FileReader();
+  reader.onload = () => done(String(reader.result).split(",")[1] || "");
+  reader.onerror = () => failed(new Error("That file couldn't be read."));
+  reader.readAsDataURL(file);
+});
+async function sendResume(file) {
+  const out = await api("/api/profile/resume", {name: file.name, data: await fileData(file)});
+  changes += 1;
+  return out;
+}
+function resumeSaved(out) {
+  const n = (out.carried || []).length;
+  toast("That is your resume now." + (!n ? "" : n === 1 ? " 1 job that waited for it carries on." : ` ${n} jobs that waited for it carry on.`));
 }
 
 // Apply to selected: what will stop these jobs, said once before they go (the same list isn't asked about twice), then
@@ -2805,15 +2871,24 @@ async function applyTicked(urls, auto) {
   const due = () => (state.profile || {}).first_run || ((state.profile || {}).setup_left || []).includes(7);
   if (due()) await refresh();  // (finished on another open desk since, perhaps)
   if (due()) { await openSetup(false, "consents"); return; }
-  const pre = await api("/api/preflight", {urls});
-  // (the common questions line is said once a visit: after the person goes ahead with it shown, it's left out)
-  const lines = (pre.lines || []).filter((l) => !(questionsSeen && /common question/i.test(l)));
-  const said = lines.join("\n");
-  if (said && said !== preflightSeen) {
-    const answer = await askPreflight(lines);
-    if (answer !== "apply") { if (answer === "first") seeToFirst(lines[0]); return; }
+  // (that there's no resume is asked once for one press of Apply: with one added, the rest of the lines are asked on
+  // their own, and the same press goes on)
+  for (let asked = false; ;) {
+    const pre = await api("/api/preflight", {urls}), none = asked ? "" : pre.no_resume || "";
+    // (the common questions line is said once a visit: after the person goes ahead with it shown, it's left out)
+    const lines = (pre.lines || []).filter((l) => !(questionsSeen && /common question/i.test(l)) && !(asked && l === pre.no_resume));
+    const said = lines.join("\n");
+    if (!said || said === preflightSeen) break;
+    const answer = await askPreflight(lines, none);
+    if (answer === "make" || answer === "picked") {
+      asked = true;
+      if (answer === "make" && !await makeResume()) { toast("No resume was made. Press Apply again to go on."); return; }
+      continue;
+    }
+    if (answer !== "apply") { if (answer === "first") seeToFirst(lines.find((l) => l !== none)); return; }
     preflightSeen = said;
     if (lines.some((l) => /common question/i.test(l))) questionsSeen = true;
+    break;
   }
   let out;
   try {
@@ -3423,6 +3498,8 @@ function jobMakers(r, row = false, menu = false, main = undefined) {
     // applied)
     looks_sent: () => b("applied", "Looks sent: mark as applied", "primary", "", "looks_sent"),
     show: () => b("show", "Show in browser"),
+    make_resume: () => b("make_resume", "Make a simple one"),
+    pick_resume: () => b("pick_resume", "Choose a file"),
     save: () => b("save", "Save and carry on", "primary"),
     apply_anyway: () => b("apply_anyway", "Apply anyway", "primary"),
     submit: () => b("submit", "Submit", "primary"),
@@ -3739,6 +3816,10 @@ function cardActs(r, form) {
   if (r.status !== "needs_you") return {main: "", next: "", more: [], plain: tail()};  // sent: Report alone
   if (r.left_at_restart) return r.need === "check_submit" ? {main: "applied", next: "resume", more: tail("skip")}
     : {main: "resume", next: "", more: tail("skip", "already")};
+  // (stopped for want of a resume: the two ways to add one, in place of Show in browser. Where the desk can make none,
+  // a file of theirs gone from its place, the file alone. Its questions' own button stays in view)
+  if (r.no_resume) return {main: r.no_resume === "make" ? "make_resume" : "pick_resume", next: r.no_resume === "make" ? "pick_resume" : "",
+    show: form ? ["save"] : [], more: tail("show", "resume", "skip", "already")};
   // (questions on a card stopped on something else, a file to add or a section short, say "then press Carry on": Carry
   // on is its next button, Show in browser goes under More)
   if (form || r.need === "questions") {
@@ -3775,11 +3856,11 @@ function cardActs(r, form) {
 const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const wordsName = (words, label) => new RegExp(`(?<![A-Za-z])${reEsc(label)}(?![A-Za-z])`).test(words);
 function inView(r, plan, words) {
-  if (!plan.more || !plan.more.length) return {...plan, also: []};
+  if (!plan.more || !plan.more.length) return {...plan, also: plan.show || []};
   const labels = actLabels(r), pointed = tabSaid.get(r.job_id);
   const up = plan.more.filter((a) => a !== "submit" && (labels[a] && wordsName(words, labels[a])
     || pointed && pointed.act === a && pointed.at === (r.paused_at || 0)));
-  return {...plan, also: up, more: plan.more.filter((a) => !up.includes(a))};
+  return {...plan, also: [...(plan.show || []), ...up], more: plan.more.filter((a) => !up.includes(a))};
 }
 // "Its tab is closed" on Show in browser: the act that opens it again on that card (Save and carry on on a card with
 // questions, Try again on a failed one, else Carry on), by job, with the stop it was said at; brought into view if it
@@ -4124,7 +4205,7 @@ function turnKind(r) {
   if (r.need === "bot_check") return {group: "bot", kind: "bot", time: "bot_check"};
   if (r.need === "sign_in") return {group: "signin", kind: "signin", time: "sign_in"};
   if (r.need === "email_code") return {group: "signin", kind: "code", time: "sign_in"};
-  if (r.need === "questions" || (r.questions || []).length) return {group: "questions", kind: "questions", time: "questions"};
+  if (r.need === "questions" || (r.questions || []).some((q) => !q.before)) return {group: "questions", kind: "questions", time: "questions"};
   if (SITE_WORDS[r.code]) return {group: "site", kind: r.code, time: ""};
   return {group: "look", kind: "look", time: "look"};
 }
@@ -4190,6 +4271,59 @@ function turnsSaid(list) {
   return `${waits}${who}${about}: ${joinParts(parts)}.`;
 }
 
+// A card's questions answered from before (`before`, from the desk: the next fill puts the answer in by itself) are
+// folded into one line above the rest: each question with its answer, fetched as the line is opened (/api/before, never
+// in the state), and Change, which asks it as ever. Set on the cards as they are, never written in their HTML, so what
+// is being typed stays: a box the person is in, or has typed in, is never folded away
+const beforeChange = new Set();  // (a question whose Change was pressed: its job, stop and place)
+const firstBox = (card) => card && [...card.querySelectorAll("[data-body] [data-q]")].find((el) => !el.closest("[data-asked][hidden]"));
+function beforeSync(runs = allRuns()) {
+  const stops = new Set();
+  for (const form of document.querySelectorAll("form[data-answer]")) {
+    const r = runs.find((x) => String(x.job_id) === form.dataset.answer), line = form.querySelector("[data-before]");
+    if (!r || !line) continue;
+    const folded = [];
+    (r.questions || []).forEach((q, i) => {
+      const ask = form.querySelector(`[data-asked="${i}"]`), box = ask && ask.querySelector("[data-q]");
+      const key = `${r.job_id}:${r.paused_at}:${i}`;
+      stops.add(key);
+      const fold = !!q.before && !!box && !beforeChange.has(key) && !box.value && box !== document.activeElement;
+      if (ask && ask.hidden !== fold) ask.hidden = fold;
+      if (fold) folded.push(i);
+    });
+    const n = folded.length, all = n === (r.questions || []).length;
+    const said = `${n}${all ? "" : " more"} ${n === 1 ? "is" : "are"} answered from before. See ${n === 1 ? "it" : "them"}`;
+    if (line.hidden !== !n) line.hidden = !n;
+    if (line.firstElementChild.textContent !== said) line.firstElementChild.textContent = said;
+    if (line.dataset.folded !== folded.join()) { line.dataset.folded = folded.join(); if (line.open) beforeFill(line); }
+  }
+  for (const key of [...beforeChange]) if (!stops.has(key)) beforeChange.delete(key);
+}
+async function beforeFill(line) {
+  const job = line.dataset.before, list = line.querySelector("ul"), folded = () => (line.dataset.folded || "").split(",");
+  let got = [];
+  try { got = (await api(`/api/before?job_id=${encodeURIComponent(job)}`)).answers; } catch (e) { list.textContent = "Couldn't load them."; return; }
+  const r = allRuns().find((x) => String(x.job_id) === job);
+  list.replaceChildren(...got.filter((a) => folded().includes(String(a.i))).map((a) => {
+    const li = document.createElement("li"), said = document.createElement("b"), change = document.createElement("button");
+    said.textContent = a.answer;
+    change.type = "button";
+    change.className = "link";
+    change.textContent = "Change";
+    change.setAttribute("aria-label", `Change your answer to ${a.label}`);
+    change.addEventListener("click", () => {
+      if (r) beforeChange.add(`${r.job_id}:${r.paused_at}:${a.i}`);
+      beforeSync();
+      line.closest("form").querySelector(`[data-asked="${a.i}"] [data-q]`)?.focus();
+    });
+    li.append(`${a.label}: `, said, " ", change);
+    return li;
+  }));
+}
+document.addEventListener("toggle", (e) => {
+  if (e.target instanceof HTMLDetailsElement && e.target.dataset.before && e.target.open) beforeFill(e.target);
+}, true);
+
 // A job's card (C3): its row, always shown, and its body, everything the card held before less the row's button. The
 // row's icon and button follow what it waits on. Its HTML never says whether it's open (applyOpen does, after each
 // draw) and never holds a running clock (tickClocks writes the wait into its data-since)
@@ -4206,7 +4340,7 @@ function taskCard(r, list) {
     ? `<p class="small" data-mail-wait="${esc(r.mail_wait)}">${esc(r.mail_said)}</p>` : "";
   const qs = r.status === "needs_you" ? r.questions || [] : [];
   const repeated = new Set(qs.map((q) => q.label).filter((l, i, all) => all.indexOf(l) !== i));
-  const form = qs.length ? `<form data-answer="${r.job_id}">${qs.map((q, i) => question(r.job_id, q, i, repeated.has(q.label), r.need === "questions" ? r.company : "")).join("")}</form>` : "";
+  const form = qs.length ? `<form data-answer="${r.job_id}"><details class="before" data-before="${r.job_id}" hidden><summary></summary><ul></ul></details>${qs.map((q, i) => `<div class="asked" data-asked="${i}">${question(r.job_id, q, i, repeated.has(q.label), r.need === "questions" ? r.company : "")}</div>`).join("")}</form>` : "";
   let before = form;
   // (the first cover letter written, for the person's say: its text, drawn as text, above its buttons)
   if (r.status === "needs_you" && !r.left_at_restart && !form && r.need === "cover_letter")
@@ -4223,7 +4357,8 @@ function taskCard(r, list) {
   // (in Ready to submit: Submit where the card has it, else Show me; a card with neither, left by a restart with no
   // tab to show, its first button)
   else if (list === "done") [icon, tint, act] = ["i-checkc", "green", has("submit") ? "submit" : has("show") ? "show" : which[0]];
-  else if (form || r.need === "questions") [icon, tint, open, focus] = ["i-ask", "indigo", "Answer", true];
+  else if (r.no_resume) [icon, tint, act] = ["i-file", "red", plan.main];
+  else if (r.need === "questions" || qs.some((q) => !q.before)) [icon, tint, open, focus] = ["i-ask", "indigo", "Answer", true];
   else if (r.need === "restarted" || r.left_at_restart) [icon, tint, act] = ["i-refresh", "gray", "resume"];
   else if (["sign_in", "email_code", "bot_check"].includes(r.need)) [icon, tint, act] = [...ROW_ICON[r.need], "show"];
   else if (r.need === "tailor") [icon, tint, act] = [...ROW_ICON.tailor, "usual_resume"];
@@ -4294,7 +4429,7 @@ document.addEventListener("click", (e) => {
   const task = (chev || row).closest(".task");
   cardOpen.set(task.dataset.task, row ? true : !task.classList.contains("open"));
   applyOpen();
-  if (row && row.dataset.focus) task.querySelector("[data-body] [data-q]")?.focus();
+  if (row && row.dataset.focus) firstBox(task)?.focus();
 });
 document.addEventListener("focusin", (e) => {  // (a card typed in stays open, whatever comes into its list)
   const body = e.target.closest?.("[data-body]");
@@ -4359,6 +4494,7 @@ function renderSide() {
   $("finished-h").closest("section").hidden = !finished.length;
   patch($("finished"), finished.map((r) => taskCard(r, "finished")));
   nameCards(["needs", "work", "done", "finished"]);
+  beforeSync(runs);
   const arrived = passStep(counted, going);
   renderPass(counted, done);
   wentFill(runs);
@@ -4372,7 +4508,7 @@ function renderSide() {
     c.arrive = false;
     const keyboard = c.focus || (passOn && passOn.at === id);
     c.focus = false;
-    if (keyboard) $("needs").querySelector(`.task[data-task="${id}"] [data-body] [data-q]`)?.focus();
+    if (keyboard) firstBox($("needs").querySelector(`.task[data-task="${id}"]`))?.focus();
   }
   renderTiles(runs, counted, done, queued);
   renderThisWeek();
@@ -4407,7 +4543,7 @@ document.addEventListener("toggle", (e) => { if (e.target.id === "queue-list") q
 const KIND_SAID = {questions: "questions", sign_in: "a sign-in", email_code: "an emailed code", bot_check: "a bot check",
   stuck: "something stuck"};
 const kindOf = (r) => r.status === "failed" ? KIND_SAID.stuck
-  : (r.questions || []).length || r.need === "questions" ? KIND_SAID.questions : KIND_SAID[r.need] || "something to decide";
+  : (r.questions || []).some((q) => !q.before) || r.need === "questions" ? KIND_SAID.questions : KIND_SAID[r.need] || "something to decide";
 function renderTiles(runs, needs, done, waiting) {
   const s = state.settings || {}, apps = state.applications || [], week = weekDays();
   const held = heldAmong(runs.filter((r) => r.status === "queued")).length, queued = waiting - held;
@@ -5659,7 +5795,7 @@ function passArrive(r) {
   const was = passWas === null ? null : $("needs").querySelector(`.task[data-task="${passWas}"]`);
   if (!card) return;
   card.scrollIntoView({block: "nearest"});
-  const box = card.querySelector("[data-body] [data-q]");
+  const box = firstBox(card);
   if (!box) passFocus(card, was);
   else if (passMayTake(card, was)) box.focus();
   if (r.status === "needs_you" && (r.need === "sign_in" || r.need === "email_code")) {
@@ -5706,7 +5842,7 @@ function sheetId(key) {
 function renderSheet(needs) {
   const {rows, jobs} = sheetRows(needs || homeLists().needs);
   $("qsheet-line").textContent = rows.length
-    ? `${rows.length} ${rows.length === 1 ? "question" : "questions"} from ${jobs} ${jobs === 1 ? "job" : "jobs"}. One answer fills every job that asks it.` : "";
+    ? `${rows.length} ${rows.length === 1 ? "question" : "questions"} from ${jobs} ${jobs === 1 ? "job" : "jobs"}. One answer fills every job that asks it. Some are asked once for each employer.` : "";
   const going = goingRuns();
   $("qsheet-none").hidden = rows.length > 0 || going.length > 0;
   $("qsheet-save").hidden = !rows.length;
@@ -6396,7 +6532,8 @@ function setupPathOf(area) {
 const setupDefaultMiles = (path) => path === "hourly" ? 25 : 50;
 // (opened by itself: never over a window the person opened meanwhile, while the form was on its way). `how`: "list"
 // (Settings' short list of screens), "fix" (the screen something is missing on), "consents" (Apply, before a first
-// setup's consents were passed) or "walk" (screen after screen). A first run always walks, and one begun and not
+// setup's consents were passed), "resume" (the screen that makes a resume, alone: makeResume) or "walk" (screen after
+// screen). A first run always walks, and one begun and not
 // finished (setup_left) goes on from its first screen not passed
 async function openSetup(byItself = false, how = "walk", kept = false) {
   // (a window closed by a second Escape while it saved; or closed just now, its end not saved and read back yet: opened
@@ -6410,7 +6547,7 @@ async function openSetup(byItself = false, how = "walk", kept = false) {
   setupCanRead = !!out.can_read;
   setupMost = out.resume_most || setupMost;
   const p = state.profile || {}, area = state.area || {}, search = state.search || {}, left = p.setup_left || [];
-  const mode = p.first_run ? "walk" : how === "list" ? "list" : left.length ? "walk"
+  const mode = p.first_run ? "walk" : how === "list" || how === "resume" ? how : left.length ? "walk"
     : how === "fix" && (p.missing || []).length ? "fix" : "walk";
   const first = !!p.first_run || mode === "walk" && left.length > 0;
   const path = p.setup_path || setupPathOf(area);
@@ -6449,7 +6586,7 @@ async function openSetup(byItself = false, how = "walk", kept = false) {
   }
   for (const [key] of SETUP_SWITCHES) setupWork.sw[key] = setupWork.swWas[key] = !!(state.settings || {})[key];
   const found = !!(out.form.resume || {}).found, next = left.find((n) => n !== 5 || setupHasBasic());
-  setupMin = mode === "list" ? 0 : mode === "fix" ? 4 : first ? 1 : 2;
+  setupMin = mode === "list" ? 0 : mode === "resume" ? 6 : mode === "fix" ? 4 : first ? 1 : 2;
   setupStep = !first || !next ? setupMin : how === "consents" && left.includes(7) ? 7 : next === 2 && !found ? 1 : next;
   setupSay("");
   for (const id of ["setup-kinds", "setup-paths", "setup-lists"]) { $(id).innerHTML = ""; $(id).dataset.drawn = ""; }
@@ -6460,6 +6597,8 @@ async function openSetup(byItself = false, how = "walk", kept = false) {
   if (!$("setup").open) $("setup").showModal();
   setupShow(setupStep);
   if (mode === "fix") setupToMissing(p.missing);
+  // (jobs or schools there to make one of: shown at once)
+  if (mode === "resume" && out.form.resume.can_make && (out.form.jobs.length || out.form.schools.length)) setupMake(false);
   // (a first setup's resume on file already, picked before the window was closed or by the installer: read again, so
   // its boxes are filled without picking it twice)
   const row = setupReadsRows(), own = setupReadsOwn();
@@ -6572,7 +6711,7 @@ function renderSetup() {
       <details class="meaning"><summary>What this means</summary><p class="small">${esc((document.getElementById(row) || {}).textContent || "")}</p></details></div>`).join("");
   }
   $("setup-back").hidden = setupStep <= setupMin;
-  $("setup-next").hidden = setupIsDone() || setupStep === 0;
+  $("setup-next").hidden = setupIsDone() || setupStep === 0 || setupWork.mode === "resume";  // (there, its own button)
   $("setup-next").textContent = single ? "Save" : setupStep === 1 && !(f.resume || {}).found ? "I don't have one" : "Next";
   $("setup-next").disabled = setupWork.reading;
   $("setup-save").hidden = !setupIsDone();
@@ -6917,7 +7056,7 @@ function renderSetupMake() {
   } else if (r.can_make) {
     box.innerHTML = `<p class="small">No resume? The desk can make a simple one from your name, contact details, jobs and schools,
       as you entered them. It goes to employers whose form asks for a resume. You see it before it is kept.</p>
-      <p class="pw-row"><button type="button" data-act="setup-make">Make a simple one from what I entered</button></p>`;
+      <p class="pw-row"><button type="button"${w.mode === "resume" ? ` class="primary"` : ""} data-act="setup-make">Make a simple one from what I entered</button></p>`;
   } else box.innerHTML = "";
 }
 // Shown (`keep` false) or kept (true): the screen is saved first, so that it's made of what is there
@@ -6925,14 +7064,14 @@ async function setupMake(keep) {
   const w = setupWork;
   if (!setupForm || setupBusy || w.reading) return;
   const seen = keep && w.preview ? w.preview.seen : "";
-  let said = null, kept = false;
+  let said = null, kept = false, out = {};
   setupFreeze(true);
   try {
     said = await setupSaveScreen(6);
     changes += 1;
     if (!said) {
       w.typed.delete(6);
-      if (keep) { await setupPost("/api/profile/simple-resume", {keep: seen}); kept = true; await setupFresh(); w.preview = null; }
+      if (keep) { out = await setupPost("/api/profile/simple-resume", {keep: seen}); kept = w.made = true; await setupFresh(); w.preview = null; }
       else w.preview = await api("/api/profile/simple-resume", {});
     }
   } catch (err) {
@@ -6944,12 +7083,13 @@ async function setupMake(keep) {
   setupFreeze(false);
   if (!setupForm || setupWork !== w) return;
   if (w.shut) { setupEnd(false, setupLost()); return; }
+  if (kept && w.mode === "resume") { await setupEnd(true); resumeSaved(out); return; }  // (what it was opened for)
   setupRedraw();
   if (said) { setupSay(said.text, said.box); $("setup-theirs").hidden = !said.theirs; }
   // (only where the person hasn't gone elsewhere meanwhile: a slow answer never takes the keyboard)
   const to = w.preview ? $("setup-make").querySelector("[data-act=setup-make-keep]") : kept ? $("setup-h") : null;
   if (to && (document.activeElement === document.body || $("setup-make").contains(document.activeElement))) to.focus();
-  if (kept) toast("That is your resume now.");
+  if (kept) resumeSaved(out);
   if (w.closing) { w.closing = false; setupTryClose(); }
 }
 // (drawn again when a row is added or removed; never as the person types or picks)
@@ -7676,6 +7816,8 @@ let setupEnding = false;
 async function setupEnd(finished, lost = "") {
   const w = setupWork, walked = finished && w.mode === "walk";
   if (!setupForm) return;
+  const told = resumeMade;
+  resumeMade = null;
   setupForm = null;
   $("setup").close();
   // (at once, not after the saving: a page the person opens meanwhile is theirs to stay on)
@@ -7692,7 +7834,7 @@ async function setupEnd(finished, lost = "") {
     else if (lost || w.saved) toast([lost, finished ? "Saved." : w.saved ? "What you saved is kept." : ""].filter(Boolean).join(" "));
   } catch (err) { toast(err.message); }
   changes += 1;  // (as above: one asked before Done would bring the finished setup back)
-  try { await refresh(); } finally { setupEnding = false; }
+  try { await refresh(); } finally { setupEnding = false; if (told) told(!!w.made); }
 }
 // Escape or Close: asked about only where something isn't saved. `back`: the short list's Back, asked the same
 function setupTryClose(back = false) {
@@ -8054,6 +8196,7 @@ function renderSettingsRows() {
   const docs = p.documents || {};
   $("set-resume-said").textContent = docs.resume || "None yet.";
   $("set-resume").textContent = docs.resume ? "Replace" : "Choose a file";
+  $("set-resume-make").hidden = !p.can_make_resume;
   $("set-letter-file").textContent = docs.cover_letter || "";
   $("set-letter-file").hidden = !docs.cover_letter;
   $("set-letter-remove").hidden = !docs.cover_letter;
@@ -8603,6 +8746,7 @@ document.addEventListener("click", (e) => {
     (was === "anthropic" ? $("pw-key").querySelector("[data-act=pw-key-save]")
       : $("pw-rows").querySelector(`[data-pw="${CSS.escape(was)}"] [data-pw-act=type], [data-pw="${CSS.escape(was)}"] summary`))?.focus();
   }
+  if (a === "make-resume") makeResume().catch((e) => alert(e.message));
   if (a === "set-resume") $("set-resume-file").click();  // (the file picked: documentPicked)
   if (a === "set-letter") $("set-letter-pick").click();
   if (a === "set-doc") $(`set-${t.dataset.docKind}-pick`).click();  // (the file picked: documentPicked)
@@ -8796,6 +8940,10 @@ document.addEventListener("click", (e) => {
     const answers = all.filter((x) => x.value || x.optional || x.similar)
       .map(({optional, similar, ...x}) => similar ? {label: x.label, use_similar: true, remember: x.remember} : x);
     act(async () => { const out = await api("/api/answer", {job_id: Number(job), answers}); markCarried(job, keyboardIn(job)); carriedToast(out); if (out.note) alert(out.note); });
+  } else if (jobAct === "make_resume") {  // (its card, and the others like it, carry on once one is saved)
+    makeResume().catch((err) => alert(err.message));
+  } else if (jobAct === "pick_resume") {
+    pickResumeFile().then((file) => { if (file) act(async () => resumeSaved(await sendResume(file))); });
   } else if (jobAct === "report") {
     makeReport(job);
   } else if (jobAct === "unskip") {  // back where it was: queued again, or in the list unticked
@@ -8953,14 +9101,8 @@ function documentPicked(input) {
   if (!file) return;
   const resume = input.id === "set-resume-file", kind = input.dataset.docKind;
   saveRow($(kind ? `set-${kind}` : resume ? "set-resume" : "set-letter"), async () => {
-    const data = await new Promise((done, failed) => {
-      const reader = new FileReader();
-      reader.onload = () => done(String(reader.result).split(",")[1] || "");
-      reader.onerror = () => failed(new Error("That file couldn't be read."));
-      reader.readAsDataURL(file);
-    });
-    await (resume ? api("/api/profile/resume", {name: file.name, data})
-      : api("/api/profile/document", {kind: kind || "cover_letter", name: file.name, data}));
+    if (resume) resumeSaved(await sendResume(file));
+    else await api("/api/profile/document", {kind: kind || "cover_letter", name: file.name, data: await fileData(file)});
   });
 }
 // A file taken out of the transcripts, reference list or certificates (the file itself stays on the computer): the

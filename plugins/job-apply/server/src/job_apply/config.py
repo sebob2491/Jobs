@@ -642,6 +642,12 @@ def file_key(path: Path) -> tuple[str, int, int, int] | tuple[str]:
     return str(path), st.st_mtime_ns, st.st_size, st.st_ino
 
 
+def answers_key() -> tuple[Any, ...]:
+    """What the answers a form is filled from were read from, without reading it: the same while neither the profile nor
+    the remembered answers change."""
+    return file_key(profile_path()), file_key(answers_path())
+
+
 class Profile:
     """Thin wrapper over the profile YAML with dotted-path lookup."""
 
