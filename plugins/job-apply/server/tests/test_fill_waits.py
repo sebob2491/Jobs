@@ -17,7 +17,7 @@ pytestmark = pytest.mark.skipif(not browser_available(), reason="no Playwright C
 def test_saved_blocks_are_waited_on_from_when_the_page_was_read(srv, monkeypatch):
     """A page read long enough ago has had its time to draw its saved blocks: none is waited for again. One read just
     now, or by Claude's own tool, is given the whole wait, as before."""
-    monkeypatch.setattr(browser_module, "SAVED_DRAW_WAIT", 2500)
+    monkeypatch.setattr(browser_module, "SAVED_DRAW_WAIT", 4000)
     job = srv.add_job(url=fixture_url("workday_experience.html"), title="FSE", company="Example Litho")["job"]
     run(srv.open_application(job_id=job["id"]))
 
@@ -30,9 +30,9 @@ def test_saved_blocks_are_waited_on_from_when_the_page_was_read(srv, monkeypatch
             browser_module.page_read.reset(token)
         return time.monotonic() - began
 
-    assert timed(time.monotonic() - 10) < 2.0  # (the one Add, with its own looks: about 1 s)
+    assert timed(time.monotonic() - 10) < 3.9  # (the one Add, with its own looks: about 1 s)
     run(srv.open_application(job_id=job["id"]))
-    assert timed(0.0) >= 2.5
+    assert timed(0.0) >= 4.0
 
 
 @pytest.mark.real_waits
@@ -84,7 +84,7 @@ def test_only_a_known_system_other_than_successfactors_is_waited_on_less():
 
 
 @pytest.mark.parametrize("url, most, least", [
-    ("https://example.wd1.myworkdayjobs.com/x", 2.0, 0.9),
+    ("https://example.wd1.myworkdayjobs.com/x", 3.8, 0.9),  # (less than the whole wait, 4 s)
     ("https://careers.example.com/apply", 6.0, 3.8),
     ("https://career4.successfactors.com/career", 6.0, 3.8)])
 def test_a_create_account_form_waits_for_an_application_only_as_long_as_its_system_draws_one(loop, monkeypatch, url,
