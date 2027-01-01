@@ -39,9 +39,9 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import (autofill, autopilot, config, datapack, employers, employment, hand_over, history, indeed, letters,
-               mailbox, never_reached, outcomes, pay, phone, picks, places, profile_setup, report, resume_local,
-               same_job, similar, startup, vault, window, workplace)
+from . import (autofill, autopilot, config, datapack, employers, employment, from_before, hand_over, history, indeed,
+               letters, mailbox, never_reached, outcomes, pay, phone, picks, places, profile_setup, report,
+               resume_local, same_job, similar, startup, vault, window, workplace)
 from . import desk_link
 from . import learned as learned_buttons
 from .browser import _cookie_setting
@@ -55,7 +55,7 @@ from .systems import SYSTEMS
 from .pipeline import (_CLOSED_IF, _KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, FINISHED, MAIL_WATCH_MAX, OFFERS_GONE,
                        QUEUE_NO_LOCK, TAKE_OUT, Applier, _closed_notice, _keep_asked_once, _maintenance_page,
                        _may_accept_notices, _may_manage_accounts, _secret, _test_identity, once_key, own_key,
-                       password_for, placed_key, question_key)
+                       password_for, placed_key, question_key, reason_now)
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board
 from .postings import FetchError, Posting, fetch_posting, finalize, moved, names_a_job, own_apply, parse_html, titled
 from .recommend import (applicant_degree, days_since, keep_last, not_interested_in, read_again, recommend, reread,
@@ -430,6 +430,7 @@ class Desk:
         self.srv = srv
         # (its queue kept as it changes, and picked up again as the desk starts after a restart: pipeline.QUEUE_FILE)
         self.applier = Applier(srv, keep_queue=True)
+        self.applier.stopped = self._answered_meanwhile
         self.applier.listed = lambda: self.listings  # (the openings listed here: for its Not interested check)
         self.applier.still_posted = self.still_posted
         self.gone: set[str] = set()  # openings read again and found gone since the last search began
@@ -896,6 +897,7 @@ class Desk:
             r("/api/learned", self.learned_view),
             r("/api/learned/forget", self.learned_forget_view, methods=["POST"]),
             r("/api/similar", self.similar_view),
+            r("/api/before", self.from_before_view),
             r("/api/similar/decline", self.similar_decline_view, methods=["POST"]),
             r("/api/answers", self.answers_view),
             r("/api/answers/{action}", self.answers_change_view, methods=["POST"]),
@@ -1571,7 +1573,9 @@ class Desk:
                 raise ValueError("urls should be a list of web addresses")
         except ValueError as e:
             return self._bad(e)
-        return JSONResponse({"lines": self.preflight(urls), "questions": self.questions_left()})
+        lines = self.preflight(urls)
+        return JSONResponse({"lines": lines, "questions": self.questions_left(),
+                             "no_resume": NO_RESUME if NO_RESUME in lines else ""})
 
     async def answer_view(self, request: Request) -> Response:
         if not self._allowed(request, api=True):
@@ -2128,6 +2132,12 @@ class Desk:
                        and (self.resume_given or not m.startswith("documents.resume") or not self._no_resume(prof))]
         return missing
 
+    def _can_make(self, prof: config.Profile) -> bool:
+        """can_make_resume, False where whose the resume is can't be told just now."""
+        with contextlib.suppress(ValueError, OSError):
+            return self.can_make_resume(prof)
+        return False
+
     def can_make_resume(self, prof: config.Profile) -> bool:
         """May the desk make a resume? Only where the person gave none: none named, the template's own line with no file
         there, or one the desk made (still its own, or gone). Never over a file of theirs, wherever it is."""
@@ -2173,12 +2183,13 @@ class Desk:
                 return changed
             if await render.make_resume(prof, page) is None:  # (saved meanwhile: theirs, or other jobs and schools)
                 return changed if self.can_make_resume(config.Profile.load()) else theirs
+            carried = self.carry_on_answered()
         except ValueError as e:
             return self._bad(e)
         except Exception as e:
             logging.getLogger(__name__).warning("couldn't make the simple resume (%s)", type(e).__name__)
             return JSONResponse({"error": "The desk couldn't make the resume just now. Try again."}, status_code=500)
-        return JSONResponse({"ok": True})
+        return JSONResponse({"ok": True, "carried": carried})
 
     async def setup_town_view(self, request: Request) -> Response:
         """The setup's Where screen asks about the town the person typed ({town}, a few words): the same reading the
@@ -2211,7 +2222,8 @@ class Desk:
         self._save_settings_quietly()
         # (and the profile's version, for the window's form to go on from: the one it had where the profile was
         # changed since it was made, so that its next save is refused as any stale one is)
-        out: dict[str, Any] = {"resume": {"path": str(saved), "found": True}, "version": version}
+        out: dict[str, Any] = {"resume": {"path": str(saved), "found": True}, "version": version,
+                               "carried": self.carry_on_answered()}  # (the jobs that stopped for want of it)
         try:
             out["read"] = await asyncio.to_thread(profile_setup.read_here, saved, body.get("form"))
         except (ValueError, OSError) as e:  # (resume_local's own words; an OSError's would name the file alone)
@@ -2398,6 +2410,25 @@ class Desk:
                     offers.append({"label": q.get("label") or "", "earlier": offer["earlier"],
                                    "answer": offer["answer"]})
         return JSONResponse({"offers": offers}, headers={"Cache-Control": "no-store"})
+
+    async def from_before_view(self, request: Request) -> Response:
+        """What answers a job's questions from before (from_before.answers): {"answers": [{"i": its place among the
+        card's questions, "label", "answer"}]}, for "See them" on its card, asked as the person opens it: never in
+        /api/state, nor a report."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        try:
+            job_id = int(request.query_params.get("job_id", ""))
+        except ValueError:
+            return self._bad(ValueError("job_id should be a job number"))
+        run = self.applier.runs.get(job_id)
+        shown: dict[int, str] = {}
+        if run is not None and run.status == "needs_you" and run.questions:
+            with contextlib.suppress(ValueError):  # (a profile that doesn't read answers nothing)
+                shown = from_before.answers(run, config.Profile.load(), self._run_job(run))
+        return JSONResponse({"answers": [{"i": i, "label": run.questions[i].get("label") or "", "answer": said}
+                                         for i, said in shown.items()] if run is not None else []},
+                            headers={"Cache-Control": "no-store"})
 
     async def similar_decline_view(self, request: Request) -> Response:
         """The person said no to an offer: {job_id, label}. That pair is kept (similar.decline) and never offered again,
@@ -3084,7 +3115,7 @@ class Desk:
         """What will stop these jobs, said before Apply sends them off (the review of Oct 15: a batch of 30 found it
         out one stop at a time): a job system with no password saved that Apply won't make one for (its jobs stop at
         the sign-in), no email app password while one of them is on a system that mails a sign-up code or link, and the
-        common questions not answered yet. None when nothing will."""
+        common questions not answered yet; and, first, that there's no resume to send. None when nothing will."""
         by_system: dict[str, int] = {}
         mailing = False
         for ats in (self._system_of(url) for url in urls):
@@ -3094,7 +3125,7 @@ class Desk:
         saved = _saved([*by_system, "email_password"])
         # (those Apply makes itself aren't listed; with the vault out of use none can be made, so they still are)
         made = self._makes_passwords() and config.vault_unreachable() is None
-        lines = []
+        lines = [NO_RESUME] if self._without_resume() else []
         for name, n in sorted(by_system.items(), key=lambda kv: (-kv[1], kv[0])):
             if not saved[name] and not made:
                 lines.append(f"{DESK_PASSWORDS[name]}: no password saved, so {n} of these jobs "
@@ -3107,6 +3138,14 @@ class Desk:
         if left:
             lines.append(f"Answer {left} common question{'s' if left != 1 else ''} first? Each is one stop fewer.")
         return lines
+
+    @staticmethod
+    def _without_resume() -> bool:
+        """Has the profile no resume, or is its file gone? (No for one that doesn't read: the page says that.)"""
+        try:
+            return not config.Profile.load().document_files("resume")
+        except ValueError:
+            return False
 
     def _system_of(self, url: str) -> str:
         """The job system an opening or a saved job's address is on, or ""."""
@@ -3418,11 +3457,29 @@ class Desk:
         if run is None or run.status != "needs_you":
             # nothing is remembered for a job that isn't asking (a stale page)
             raise ValueError("That job isn't waiting for answers any more.")
+        before = self._from_before(run)
         problem = self._take_answers(run, answers)
+        self._changed_here(run, answers, before)
         self._go_on(run, {question_key(str(a.get("label") or "")) for a in answers
                           if a.get("value") not in (None, "")}, pressed=True)
         self.last_carried = self.carry_on_answered(but=job_id)  # (for answer_view's "carried")
         return problem
+
+    def _from_before(self, run: Any) -> dict[str, str]:
+        """The answers a card shows as answered from before, by their questions' keys."""
+        with contextlib.suppress(Exception):
+            return {question_key(run.questions[i].get("label") or ""): said for i, said in
+                    from_before.answers(run, config.Profile.load(), self._run_job(run)).items()}
+        return {}
+
+    @staticmethod
+    def _changed_here(run: Any, answers: list[dict[str, Any]], before: dict[str, str]) -> None:
+        """An answer from before the person changed on the card, remembered: this application gets it all the same,
+        where what answered the question before (a common question, the profile) would still come first."""
+        for a in answers:
+            key, value = question_key(str(a.get("label") or "")), a.get("value")
+            if key in before and value not in (None, "", before[key]):
+                run.once[key] = value
 
     def _take_answers(self, run: Any, answers: list[dict[str, Any]], kept_keys: set[str] | None = None,
                       keep_account: bool = False) -> str | None:
@@ -3676,18 +3733,7 @@ class Desk:
                 or kept and not autofill.one_entrys(q) and question_key(label) in kept \
                 and not autofill.not_asked(q, run.remembered):
             return True
-        # (with what the page says over and round it, which may be why the fill gives it no remembered answer; and never
-        # one remembered from this job's card for another box with the same words)
-        field = {k: q[k] for k in ("id", "label", "kind", "options", "section", "sublabel", "role", "group", "around",
-                                   "above", "heading", "named_by", "skill_row",
-                                   *(autofill.PHENOMS if q.get("phenom") else ()))
-                 if k in q}
-        if autofill.not_asked(q, run.remembered):
-            field["unasked"] = True
-        try:
-            ans = autofill.resolve_field(field, prof, job)
-        except Exception:  # (a box the rules can't read: the person's)
-            return False
+        ans = from_before.found(run, q, prof, job)
         if ans is None:
             return False
         if q.get("options"):
@@ -3698,11 +3744,13 @@ class Desk:
 
     def carry_on_answered(self, but: int | None = None) -> list[int]:
         """Carry on the waiting jobs whose every question is answered now (an answer remembered on another card, a
-        common question or a fact about the person's background saved, the sheet). Only a job stopped for its
-        questions alone (code "questions"), not held for the queue, restarted or waiting to try again, whose card
-        holds no question that is the person's alone (a refused answer, an account form's, an ID at this employer, one
-        about their own details). Each question is answered when the person answered it or the fill's own
-        resolve_field answers it, so nothing is answered that the fill wouldn't. Sent on once a stop (Run.rechecked),
+        common question or a fact about the person's background saved, the sheet), or which have the resume they
+        stopped for (one just made or picked on the page). Only a job stopped for its questions alone (code
+        "questions") or for a missing resume with nothing else wanting but those (_waits_for_this), not held for the
+        queue, restarted or waiting to try again, whose card holds no question that is the person's alone (a refused
+        answer, an account form's, an ID at this employer, one about their own details). Each question is answered when
+        the person answered it or the fill's own resolve_field answers it, so nothing is answered that the fill
+        wouldn't. Sent on once a stop (Run.rechecked),
         at the front of the queue but not pressed: it waits while the queue is paused. Returns the jobs sent on."""
         if self.applier.updating:
             return []
@@ -3712,23 +3760,58 @@ class Desk:
             return []
         sent: list[int] = []
         for run in list(self.applier.runs.values()):
-            if (run.status != "needs_you" or run.need != "questions" or run.code != "questions"
-                    or run.job_id == but or run.blocking or run.left_at_restart or run.retry_at
-                    or not run.questions or run.rechecked == run.paused_at):
-                continue
-            if any(q.get(k) for q in run.questions for k in ("error", "account", "about", "employer_id")):
+            if run.job_id == but or not self._waits_for_this(run, prof):
                 continue
             job = self._run_job(run)
             if not all(self._answered(run, q, prof, job) for q in run.questions):
                 continue
-            run.rechecked = run.paused_at
-            try:
-                self.applier._log(run, "every question on its card is answered now, so it carries on by itself")
-                self._go_on(run, set(), pressed=False)
-            except (KeyError, ValueError):  # (a job marked finished or skipped meanwhile: it stays as it is)
-                continue
-            sent.append(run.job_id)
+            if self._carry(run):
+                sent.append(run.job_id)
         return sent
+
+    @staticmethod
+    def _waits_for_this(run: Any, prof: config.Profile) -> bool:
+        """Does a waiting job wait for answers alone, or for a resume the profile has by now and nothing else but
+        answers? Never one held for the queue, restarted, waiting to try again, sent on from this stop before, or whose
+        card holds a question that is the person's alone; nor, stopped for a resume, one that may have been sent."""
+        if run.status != "needs_you" or run.blocking or run.left_at_restart or run.retry_at \
+                or run.rechecked == run.paused_at:
+            return False
+        if any(q.get(k) for q in run.questions for k in ("error", "account", "about", "employer_id")):
+            return False
+        if run.need == "questions" and run.code == "questions":
+            return bool(run.questions)
+        return run.wants_resume == "only" and bool(prof.document_files("resume")) \
+            and not any(q.get("in_browser") for q in run.questions) \
+            and not (run.maybe_sent or run.pressed_before or run.looks_sent or run.seen_sent)
+
+    def _carry(self, run: Any) -> bool:
+        """Send a waiting job on by itself, once a stop: False where it was marked finished or skipped meanwhile."""
+        run.rechecked = run.paused_at
+        try:
+            self.applier._log(run, "you have a resume now, so it carries on by itself" if run.wants_resume else
+                              "every question on its card is answered now, so it carries on by itself")
+            self._go_on(run, set(), pressed=False)
+        except (KeyError, ValueError):  # (it stays as it is)
+            return False
+        return True
+
+    def _answered_meanwhile(self, run: Any) -> None:
+        """A job's pass has just stopped for the person (Applier.stopped). Where all it waits for came while it was
+        being filled (an answer given on another card, a resume), it carries on by itself as if it had stopped before
+        that: only on answers its card shows as answered from before (from_before.answers), so never on one the fill
+        had and the page didn't take, and never twice on the same answers."""
+        if self.applier.updating or run.need not in ("questions", "stuck") or not (run.questions or run.wants_resume):
+            return
+        prof = config.Profile.load()
+        if not self._waits_for_this(run, prof) or run.wants_resume and run.filled_with == config.answers_key():
+            return
+        given = from_before.answers(run, prof, self._run_job(run))
+        now = {f"{own_key(run.questions[i])} | {said}" for i, said in given.items()}
+        if len(given) < len(run.questions) or now and now <= run.carried_for:
+            return
+        run.carried_for |= now
+        self._carry(run)
 
     def _settled(self, run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any]) -> bool:
         """A question on a card the sheet's answers settle: an account form's security question the person answered
@@ -3746,7 +3829,9 @@ class Desk:
         security question by the answers given for that form; any other as _answered, but an optional ID left empty."""
         if q.get("account"):
             return self._settled(run, q, prof, job)
-        return self._answered(run, q, prof, job)
+        # (nor one whose answer the fill had and the page didn't take: asked, here and on its card)
+        return self._answered(run, q, prof, job) and (
+            own_key(q) not in run.wont_take or from_before.answer(run, q, prof, job) is not None)
 
     def _card_answered(self, run: Any, question: dict[str, Any]) -> bool:
         """Is this question of a card's answered for its application already (the day's summary doesn't time it)?"""
@@ -4068,17 +4153,25 @@ class Desk:
                tracker_problem: str | None) -> dict[str, Any]:
         settings = prof.settings
         runs = {jid: r.public() for jid, r in self.applier.runs.items()}
+        resume = bool(prof.document_files("resume"))
         for asked_job, mine in runs.items():
-            if mine.get("need") == "questions" and mine.get("questions"):
+            stop = self.applier.runs[asked_job]
+            if mine.get("status") == "needs_you" and (mine.get("questions") or stop.wants_resume):
                 # (the Questions sheet: the key a question shares with other jobs' that one answer may fill, and
                 # whether it's answered for this application: by the person, for it or remembered where the fill gives
-                # it here, or an account form's security answers for that form. On public()'s copies: never the answer)
-                asking = self.applier.runs[asked_job]
-                asked_for = self._run_job(asking, t)
+                # it here, or an account form's security answers for that form. And `before`: the fill puts it in by
+                # itself, so the card folds it away with its answer to see (from_before_view) and its words count the
+                # rest. On public()'s copies: never the answer)
+                asked_for = self._run_job(stop, t)
+                before = from_before.answers(stop, prof, asked_for)
                 mine["questions"] = [
                     {**q, "sheet": similar.sheet_key(q, mine.get("company") or ""),
-                     **({"given": True} if self._given(asking, q, prof, asked_for) else {})}
-                    for q in mine["questions"]]
+                     **({"given": True} if i in before or self._given(stop, q, prof, asked_for) else {}),
+                     **({"before": True} if i in before else {})}
+                    for i, q in enumerate(mine["questions"])]
+                mine["reason"] = reason_now(stop, before, resume)
+                if stop.wants_resume and not resume:  # (its card's two ways to add one)
+                    mine["no_resume"] = "make" if self._can_make(prof) else "pick"
         for waiting, shown in runs.items():  # (a job whose emailed code Claude is looking for in the person's Gmail)
             shown["mail_wait"], shown["mail_said"] = self.applier.mail_wait(self.applier.runs[waiting])
             shown["gmail"] = self.applier.gmail_looking(waiting)
@@ -4114,7 +4207,9 @@ class Desk:
                         "home": home.label if home else None, "home_problem": home_problem,
                         # the resume's and the usual cover letter's file names (never their paths): Settings' Resume
                         # and cover letters
-                        "documents": document_names(prof)},
+                        "documents": document_names(prof),
+                        # (no resume there: may the desk make a simple one?)
+                        "can_make_resume": not resume and not profile_problem and self._can_make(prof)},
             "settings": {"submit_mode": settings.submit_mode, "dry_run": settings.dry_run,
                          "manage_accounts": settings.may_manage_accounts,
                          "manage_accounts_chosen": settings.manage_accounts_chosen,
@@ -4519,6 +4614,8 @@ class Desk:
 # job systems with no saved password of their own that email a sign-up code or link (Oracle Recruiting's codes), beside
 # the ones the desk keeps a password for, whose accounts are made with an emailed link or code
 MAILS_CODES = {"oracle_hcm"}
+# What the page's window says before Apply where there's no resume to send (Desk.preflight)
+NO_RESUME = "You have no resume. Many forms ask for one."
 
 
 _UNREAD = object()  # (a profile.yaml that doesn't read just now)

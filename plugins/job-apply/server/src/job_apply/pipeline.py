@@ -39,7 +39,7 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator,
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
-from . import (autofill, config, formseen, history, mailbox, never_reached, report, similar, tally, vault)
+from . import (autofill, config, formseen, from_before, history, mailbox, never_reached, report, similar, tally, vault)
 from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
 from .systems import SYSTEMS
@@ -1980,6 +1980,17 @@ class Run:
     # The stop (paused_at) the desk last carried the job on from by itself, its questions all answered (Desk.
     # carry_on_answered): once for each stop. Never in public()
     rechecked: float = 0.0
+    # What the profile and the remembered answers were as its page was last filled (config.answers_key), and the
+    # questions of its stop that they answer all the same, by their own keys, with that answer: the fill had it and it
+    # didn't go in, so the card asks them (from_before.py). Never in public()
+    filled_with: Any = None
+    wont_take: dict[str, str] = field(default_factory=dict)
+    # Stopped for a resume the profile hasn't got (_stop_for_what_is_left): "only" where its page wants nothing else but
+    # the questions on its card, "more" where it does; "" for any other stop. The card then offers to make one or to
+    # choose a file, and with "only" the job carries on by itself once there is one (Desk.carry_on_answered)
+    wants_resume: str = ""
+    # The answers from before it has carried on with by itself as its pass stopped (Desk._answered_meanwhile)
+    carried_for: set[str] = field(default_factory=set)
     # Its reload for "Something went wrong" brought back only the site's header and footer, and that was said: a Resume
     # on that page, still so, is said the same (Northern Trust's and Axcelis' Workday, runs 88 and 90)
     came_back_empty: bool = False
@@ -2141,6 +2152,7 @@ class Run:
                                 "hand_bound", "learned_tried", "similar", "stop_boxes",
                                 "offer_n", "mail_told", "mail_theirs",
                                 "mail_texted", "form_shapes", "rechecked", "before_apply",
+                                "filled_with", "wont_take", "wants_resume", "carried_for",
                                 # (the person's answers for this application alone, as typed on its card: never sent
                                 # to the page, which has no use for them, on every poll of the state)
                                 "once", "once_page", "once_boxes", "once_held", "remembered", "ids_typed")},
@@ -2477,6 +2489,72 @@ def _count(n: int, noun: str) -> str:
     """'1 question', '3 questions'."""
     return f"{n} {noun}{'' if n == 1 else 's'}"
 
+
+# What a card stopped for a missing resume alone says to do: its buttons add one (desk.html's makeResume, pickResume)
+ADD_RESUME = "Add one here, and the job carries on by itself."
+ADD_RESUME_ASKS = "Add one here, and answer the rest."
+
+
+def _a_resume(f: dict[str, Any]) -> bool:
+    """Is this required file box one for a resume, and for nothing else?"""
+    said = norm(f"{clean_label(f.get('label') or '')} {clean_label(f.get('section') or '')}")
+    return re.search(r"\b(?:resume|cv|curriculum)\b", said) is not None and "cover" not in said
+
+
+_NO_RESUME = re.compile(r" and your profile doesn't have one\.(?: Add it in Settings, under Resume and documents, then "
+                        r"press Carry on\.)?")
+
+
+def _also_asks(n: int, noun: str = "question") -> str:
+    """What a card stopped for something else says of its questions too; nothing for none."""
+    return "" if not n else f" It also has {_count(n, noun)}" + (
+        ", here." if noun != "question" else " your profile doesn't answer.")
+
+
+def _asks_said(asks: list[dict[str, Any]]) -> str:
+    """What a questions card says of the questions it asks: how many, and what becomes of the answers."""
+    them = "it" if len(asks) == 1 else "them"
+    # (an optional question of theirs alone, an ID at this employer: Save and carry on with it left empty leaves it
+    # empty)
+    optional = all(q.get("employer_id") and not q.get("required") for q in asks)
+    # (what's asked about one past job or school is never remembered, Desk._take_answers, nor is an answer that agrees
+    # to what the desk never agrees to: the card says each)
+    of_one = [one_entrys(q) for q in asks]
+    # (nor is one of several boxes with the same words, a row's)
+    never = [one or named_by_its_choices(q) or bool(q.get("twin")) for q, one in zip(asks, of_one)]
+    keeps = ", for this application only." if all(never) else "." if all(
+        n or yes_agrees(q) for q, n in zip(asks, never)) else (
+        f", and remembers {them} for next time unless you untick that."
+        + (" What's asked about one past job or school is for this application only." if any(of_one) else "")
+        + (" What's asked about one row of the form is for this application only."
+           if any(q.get("twin") for q in asks) else ""))
+    return (f"{_count(len(asks), 'question')} your profile doesn't answer. Answer {them} here: the desk fills "
+            f"{them} in{keeps}"
+            + (f" {'It is' if len(asks) == 1 else 'They are'} optional: to leave {them} empty, press "
+               "Save and carry on." if optional else ""))
+
+
+def reason_now(run: Run, before: Collection[int], resume: bool) -> str:
+    """A waiting job's words as its card says them now: counting only the questions it still asks, without those
+    answered from before (`before`, their places: from_before.answers), and, where it stopped for a resume the profile
+    has by now (`resume`), saying so. The stop's own words (Run.reason) stay as they are."""
+    asked = [q for q in run.questions if not q.get("in_browser")]
+    left = [q for i, q in enumerate(run.questions) if i not in before and not q.get("in_browser")]
+    said = run.reason
+    if before and run.need == "questions":
+        said = said.replace(_asks_said(asked), _asks_said(left) if left else
+                            "Everything it asks is answered from before. Press Save and carry on.")
+    elif before:
+        for noun in ("question", "other question"):
+            said = said.replace(_also_asks(len(asked), noun), _also_asks(len(left), noun))
+    if run.wants_resume and resume:
+        said = _NO_RESUME.sub(". You have a resume now: press Carry on, and it goes in.", said)
+        said = said.replace(f" {ADD_RESUME_ASKS}", "").replace(f" {ADD_RESUME}", "")
+    elif run.wants_resume and not left:
+        said = said.replace(ADD_RESUME_ASKS, ADD_RESUME)
+    return said
+
+
 _ROBOT = re.compile(r"not a robot|captcha|verify (?:that )?you(?:'re| are) (?:a )?human", re.I)
 # A page that still asks the person to prove they're one (not a "protected by reCAPTCHA" badge's words): a bot
 # check waiting on them isn't past it while it does (a form's "please verify you're not a robot" error, say)
@@ -2666,6 +2744,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._began = 0
         # the jobs whose steps hold the browser's tools now (Claude's acting tools wait meanwhile: current)
         self._driving: list[int] = []
+        # the desk's look at each job as its pass has stopped for the person (Desk._answered_meanwhile)
+        self.stopped: Callable[[Run], None] | None = None
         # jobs that paused for the person's hands while they were at another job's: theirs next, its tab brought up then
         self._behind: set[int] = set()
         self._shown: set[int] = set()  # jobs whose tab the person brought up themselves (focus)
@@ -5328,6 +5408,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 run.auto_trying = False  # (its try is over, however it ended: a pass that raised too)
             if self._slots.get(run.job_id) is asyncio.current_task():
                 del self._slots[run.job_id]
+            if self.stopped is not None and not cancelled and run.status == "needs_you":
+                try:
+                    self.stopped(run)
+                except Exception:  # (its card waits for the person, as it would have)
+                    logging.getLogger(__name__).warning("couldn't look over job %s's stop", run.job_id, exc_info=True)
             if not cancelled:  # (cut short: the queue stays as it was kept, this job under way in it)
                 if run.status == "failed" and kind != "submit" and (run.maybe_in
                                                                     or run.maybe_sent and run.maybe_yours):
@@ -5699,7 +5784,6 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         more = _more_boxes_said(pending)
         couldnt = (f" {more}, then press Carry on." if more else "") + (
             f" {_couldnt_fill(unfilled)}" if unfilled else "")
-        them = "it" if len(asks) == 1 else "them"
         # a file for one of the profile's other documents (transcripts, a reference list, certificates: NSHE's Workday
         # and Las Vegas Valley Water District's, the live check) that it has none of: the slot to fill is named, or the
         # person attaches it
@@ -5722,7 +5806,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         held = any(prof.document_files(s) or s == "references" and prof.references()
                    for f in others for s in documents_named(f))
         noplace = "a file the desk doesn't attach by itself" if held else "a file your profile has no place for"
-        if missing_files:
+        # (a resume the profile hasn't got: none, or saved only since the page was filled)
+        resumes = [f for f in documents if _a_resume(f)] if (
+            not prof.document_files("resume") or run.filled_with not in (None, config.answers_key())) else []
+        only = bool(resumes) and len(resumes) == len(missing_files) and not gaps and not couldnt
+        if only:
+            self._pause(run, "stuck", "The form wants a file (" + ", ".join(str(f["label"]) for f in documents)
+                        + ") and your profile doesn't have one." + _also_asks(len(asks))
+                        + f" {ADD_RESUME_ASKS if asks else ADD_RESUME}", pending, code="profile_gap")
+        elif missing_files:
             self._pause(run, "stuck", ("The form wants a file (" + ", ".join(f["label"] for f in documents)
                                        + ") and your profile doesn't have one. Add it in Settings, under "
                                        "Resume and documents, then press Carry on."
@@ -5736,35 +5828,17 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                        f"The form wants {noplace}: {named}. "
                                        f"{attach[0].upper()}{attach[1:]}, then press Carry on.")
                         + (f" {gaps}" if gaps else "")
-                        + (f" It also has {_count(len(asks), 'question')} your profile doesn't answer."
-                           if asks else "")
+                        + _also_asks(len(asks))
                         + couldnt, pending, code="profile_gap")
         elif gaps:
             self._pause(run, "stuck",
-                        gaps + (f" It also has {_count(len(asks), 'other question')}, here." if asks else "")
+                        gaps + _also_asks(len(asks), "other question")
                         + couldnt, pending, code=gap_code)
         elif pending and not asks:
             self._pause(run, "stuck", (f"{_couldnt_fill(unfilled)} " if unfilled else "")
                         + f"{more}, then press Carry on.", pending, code="questions")
         elif pending:
-            # (an optional question of theirs alone, an ID at this employer: Save and carry on with it left empty
-            # leaves it empty)
-            optional = all(q.get("employer_id") and not q.get("required") for q in asks)
-            # (what's asked about one past job or school is never remembered, Desk._take_answers, nor is an answer that
-            # agrees to what the desk never agrees to: the card says each)
-            of_one = [one_entrys(q) for q in asks]
-            # (nor is one of several boxes with the same words, a row's)
-            never = [one or named_by_its_choices(q) or bool(q.get("twin")) for q, one in zip(asks, of_one)]
-            keeps = ", for this application only." if all(never) else "." if all(
-                n or yes_agrees(q) for q, n in zip(asks, never)) else (
-                f", and remembers {them} for next time unless you untick that."
-                + (" What's asked about one past job or school is for this application only." if any(of_one) else "")
-                + (" What's asked about one row of the form is for this application only."
-                   if any(q.get("twin") for q in asks) else ""))
-            self._pause(run, "questions", f"{_count(len(asks), 'question')} your profile doesn't answer. Answer "
-                        f"{them} here: the desk fills {them} in" + keeps
-                        + (f" {'It is' if len(asks) == 1 else 'They are'} optional: to leave {them} empty, press "
-                           "Save and carry on." if optional else "")
+            self._pause(run, "questions", _asks_said(asks)
                         + couldnt, pending, code="questions")
         elif unfilled:
             late = _fill_timed_out(unfilled)
@@ -5775,6 +5849,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         code="box_not_filled")
         else:
             return False
+        if resumes:
+            run.wants_resume = "only" if only else "more"
         return True
 
     def _stop_for_left_empty(self, run: Run, data: dict[str, Any], left: list[dict[str, Any]],
@@ -6447,6 +6523,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.pause_sig = _page_sig(seen) if seen else None
         run.entries_told = {}  # (the card that says a section is short sets it again, after this)
         run.status, run.need, run.reason, run.code = "needs_you", need, reason, code
+        run.wants_resume = ""  # (a stop for a missing resume says so after this)
         run.watch_for, run.looks_sent = None, ""  # (a stop that is watched says so after this: Applier._watch)
         # (the pass a watch carried on by itself, stopped again by the same on the same page: said by _watch, which
         # reads Run.carried_from, as it watches the stop again; any other stop is a new one, alerted)
@@ -6469,6 +6546,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.reason = reason = f"{reason} {SITE_ADDS}"
         for mark, says in (("one_entrys", one_entrys), ("each_time", yes_agrees), ("unnamed", named_by_its_choices)):
             run.questions = [{**q, mark: True} if says(q) else q for q in run.questions]
+        run.wont_take = {}
+        if run.questions and run.filled_with == config.answers_key():
+            with contextlib.suppress(Exception):  # (a profile that doesn't read answers nothing)
+                from_before.keep_refused(run, self.srv.tracker().get(run.job_id, with_description=False))
         if not any(q.get("account") for q in run.questions):
             run.account_answers = {}  # (answers from an account form's card go into that form alone, on the way back)
         # (paused for their hands while they're at another job's tab, filled at once with it: its turn comes next, its
@@ -7601,6 +7682,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.went_in.still_in(lap.data)
         run.went_in.words = _words_of(words)
         run.came_back_empty = False  # (the site's back: an empty page later is another's, the review of 0.3.171)
+        run.filled_with = config.answers_key()
         once_failed = await self._fill_once(run, lap.data)
         ps.filled_values |= {norm(v) for v in run.once.values() if isinstance(v, str) and v.strip()}
         if _EXPERIENCE_PAGE.search(" ".join(lap.data.get("headings") or [])):

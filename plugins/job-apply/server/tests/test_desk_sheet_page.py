@@ -96,7 +96,8 @@ def test_answer_them_all_shows_with_two_question_jobs_and_the_sheet_says_each_qu
     assert seen[1] == 0 and seen[3] == 1
     assert seen["order"] == ["Answer them all"]  # (Go through them is Start now, in the strip)
     assert seen["heading"] == "Questions"
-    assert seen["line"] == "6 questions from 3 jobs. One answer fills every job that asks it."
+    assert seen["line"] == "6 questions from 3 jobs. One answer fills every job that asks it. Some are " \
+        "asked once for each employer."
     merged = [r for r in seen["rows"] if HEARD in r]
     assert len(merged) == 1 and "Asked by Acme, Example Fab and 1 more" in merged[0]
     assert len([r for r in seen["rows"] if "Employee ID" in r]) == 2
