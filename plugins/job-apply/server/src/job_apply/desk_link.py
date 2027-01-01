@@ -25,6 +25,8 @@ from . import config
 
 # The tools of server.py a running desk will run for another process, by name (desk.Desk.claude_view). No other.
 LINKED = frozenset({
+    "desk_apply",
+    "desk_jobs",
     "mail_requests",
     "give_mail",
     "indeed_requests",
@@ -34,14 +36,13 @@ MOST_BYTES = 2 * 1024 * 1024  # the largest call the desk reads
 TOO_MUCH = "That is too much to hand the Job Desk at once."
 SAFETY_SECONDS = 5  # how long a desk is given to say it's there (at)
 ANSWER_SECONDS = 20  # how long a call waits for the desk's answer
-# and the tools that are given longer (give_mail: the desk itself waits pipeline.GIVE_MAIL_WAIT for its answer)
+# and the tools that are given longer (give_mail: the desk itself waits pipeline.GIVE_MAIL_WAIT for its answer;
+# desk_apply: it reads postings for hand_over.READING_SECONDS)
 SLOW_ANSWERS = {"give_mail": 60, "desk_apply": 120}
 OLDER = ("The Job Desk that's open is an older version. Press Update now in its Settings, under Updates and about. "
          "If it was opened from Claude, restart the Claude app.")
 # what a tool that would start the desk's browser in this process says while that desk has it (browser_taken)
-TAKEN = ("The Job Desk is open and has the browser. "
-         + ("Hand it the job with desk_apply" if "desk_apply" in LINKED else "Add the job on its page")
-         + ", or quit the desk first.")
+TAKEN = "The Job Desk is open and has the browser. Hand it the job with desk_apply, or quit the desk first."
 
 
 class LinkError(Exception):

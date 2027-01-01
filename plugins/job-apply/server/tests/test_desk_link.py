@@ -217,7 +217,7 @@ def test_the_desk_tools_reach_the_running_desk_and_their_answers_hold_no_secret(
     from job_apply import desk_link
 
     port, key = running
-    calls = {"mail_requests": {}, "indeed_requests": {},
+    calls = {"mail_requests": {}, "indeed_requests": {}, "desk_jobs": {}, "desk_apply": {"job_ids": [999]},
              "give_mail": {"job_id": 1, "messages": []}, "give_indeed": {"results": []}}
     assert set(calls) <= desk_link.LINKED and desk_link.LINKED - set(calls) == set()
     for name, args in calls.items():
@@ -436,9 +436,10 @@ def test_a_desk_whose_browser_claude_has_says_what_to_do(srv, monkeypatch):
 
 @pytest.mark.real_waits
 def test_every_linked_tool_is_given_longer_than_the_desks_own_longest_wait_in_it():
-    from job_apply import desk_link, pipeline
+    from job_apply import desk_link, hand_over, pipeline
 
-    waits = {"mail_requests": 0, "give_mail": pipeline.GIVE_MAIL_WAIT, "indeed_requests": 0, "give_indeed": 0}
+    waits = {"mail_requests": 0, "give_mail": pipeline.GIVE_MAIL_WAIT, "indeed_requests": 0, "give_indeed": 0,
+             "desk_apply": hand_over.READING_SECONDS, "desk_jobs": 0}
     assert set(waits) == desk_link.LINKED  # (one added says its own here)
     for tool, longest in waits.items():
         assert desk_link.SLOW_ANSWERS.get(tool, desk_link.ANSWER_SECONDS) >= longest + 15, tool
@@ -603,6 +604,90 @@ def test_a_browser_tools_question_doesnt_say_claude_is_linked(running):
     assert json.loads(_raw(port, "/api/state", key)[1])["linked"] is False
     link.about(linked=True)
     assert json.loads(_raw(port, "/api/state", key)[1])["linked"] is True
+
+
+_WITH_NOTHING_BEGUN = """
+from job_apply import pipeline
+pipeline.Applier.start = lambda self: None
+"""
+
+
+@pytest.mark.parametrize("running", [_WITH_NOTHING_BEGUN], indirect=True, ids=["begins nothing"])
+def test_jobs_are_handed_to_the_desk_that_is_running_and_told_of_from_it(srv, running):
+    from job_apply import pipeline
+
+    port, key = running
+    job = srv.add_job(url="https://jobs.example.com/1", title="Technician", company="Example Fab")["job"]
+    indeed = "https://www.indeed.com/viewjob?jk=1"
+    said = run(srv.desk_apply(urls=[indeed], job_ids=[job["id"]]))
+    assert said["queued"] == [{"job_id": job["id"], "title": "Technician", "company": "Example Fab"}]
+    assert [left["url"] for left in said["left_out"]] == [indeed] and "opened" not in said["note"]
+    there = run(srv.desk_jobs())
+    assert there["open"] is True and there["waiting_their_turn"] == 1 and there["needs_you"] == []
+    assert run(srv.desk_jobs(job_id=job["id"]))["status"] == "queued"
+    with pytest.raises(ValueError, match="No job with id 999"):
+        run(srv.desk_jobs(job_id=999))
+    with pytest.raises(ValueError, match="At most 25 jobs"):
+        run(srv.desk_apply(job_ids=list(range(1, 27))))
+    assert desk_module._desk is None and len(_watch_files()) == 1, "a second desk was started"
+    told = json.dumps([said, there])
+    assert key not in told and str(port) not in told and all(secret not in told for secret in SECRETS)
+    queue = json.loads((config.home() / pipeline.QUEUE_FILE).read_text(encoding="utf-8"))
+    assert queue["jobs"] == [{"id": job["id"], "state": "queued"}], queue  # (no "submit", nor autopilot's mark)
+
+
+@pytest.mark.parametrize("running", [_WITH_NOTHING_BEGUN], indirect=True, ids=["begins nothing"])
+def test_claudes_own_browser_is_closed_for_the_desk_only_with_nothing_in_it(srv, running, tmp_path):
+    """One browser profile serves both: with Claude's open, the desk couldn't start its own."""
+    (tmp_path / "form.html").write_text("<title>Apply</title><input aria-label='Town'>", encoding="utf-8")
+    job = srv.add_job(url="https://jobs.example.com/1", title="Technician", company="Example Fab")["job"]
+
+    async def go():
+        page = await srv.browser.page()
+        await page.goto((tmp_path / "form.html").as_uri())
+        await page.fill("input", "Tempe")
+        with pytest.raises(ValueError, match="Nothing was handed over: the browser Claude opened still has a page"):
+            await srv.desk_apply(job_ids=[job["id"]])
+        kept = srv.browser.is_open and await page.input_value("input") == "Tempe"
+        there = await srv.desk_jobs()  # (looking needs no browser, and closes none)
+        await page.goto("about:blank")
+        said = await srv.desk_apply(job_ids=[job["id"]])
+        return kept, there, said, srv.browser.is_open
+
+    kept, there, said, still = run(go())
+    assert kept and there["waiting_their_turn"] == 0
+    assert len(said["queued"]) == 1 and still is False
+
+
+def test_a_busy_or_older_desk_is_handed_nothing_and_no_second_one_starts(srv, job_apply_home, monkeypatch):
+    from job_apply import desk_link
+
+    monkeypatch.setattr(desk_module, "_desk", None)
+    with _something_on_a_port(post=404) as (port, asked):
+        _watch_file_for(port)
+        with pytest.raises(ValueError, match="an older version"):
+            run(srv.desk_apply(job_ids=[1]))
+        monkeypatch.setattr(desk_link, "find", lambda: desk_link.Link(port, "a-desks-key", busy=True))
+        before = len(asked)
+        with pytest.raises(ValueError, match="too busy to answer just now. Nothing was handed over"):
+            run(srv.desk_apply(job_ids=[1]))
+        assert len(asked) == before
+    assert desk_module._desk is None
+
+
+def test_practice_mode_in_claude_alone_is_said_where_jobs_are_handed_over(srv, job_apply_home, monkeypatch):
+    from job_apply import desk_link
+
+    monkeypatch.setattr(desk_module, "_desk", None)
+    monkeypatch.setattr(desk_link.Link, "call", lambda self, tool, args: {"queued": [], "note": "Queued."})
+    notes = []
+    for said, mine in ((b'{"never_submit": false}', "1"), (b'{"never_submit": true}', "1"),
+                       (b'{"never_submit": false}', "0")):
+        monkeypatch.setenv("JOB_APPLY_NEVER_SUBMIT", mine)
+        with _something_on_a_port(said=said) as (port, _):
+            _watch_file_for(port)
+            notes.append(run(srv.desk_apply(job_ids=[1]))["note"])
+    assert ["not for the desk that's open" in note for note in notes] == [True, False, False], notes
 
 
 def test_a_desk_that_doesnt_answer_in_time_is_said_to_be_late(srv, job_apply_home, monkeypatch):

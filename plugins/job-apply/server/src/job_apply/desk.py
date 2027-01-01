@@ -902,6 +902,10 @@ class Desk:
             r("/api/update/start", self.update_start_view, methods=["POST"]),
         ])
 
+    def serving(self) -> bool:
+        """Is its page served now?"""
+        return self._serve_task is not None and not self._serve_task.done()
+
     async def start(self, port: int = DEFAULT_PORT, open_browser: bool = True) -> str:
         """Serve the desk in the running event loop (inside the MCP server)."""
         startup.mend()
@@ -911,7 +915,7 @@ class Desk:
         # the queue before that
         self.applier.restore()
         async with self._starting:  # (a second start meanwhile waits for the port this one is served on)
-            served = self._serve_task is None or self._serve_task.done()  # (a new server, not one asked for again)
+            served = not self.serving()  # (a new server, not one asked for again)
             if served:
                 app = self.app()
                 for _ in range(START_TRIES):  # (another program can take a port found free before it's served on)
@@ -3183,16 +3187,19 @@ class Desk:
         return self.srv.tracker().find_by_url(url)
 
     def apply(self, urls: list[str], job_ids: list[int], submit: bool,
-              notes: dict[str, Any] | None = None, by: str = "person") -> tuple[list[int], list[str]]:
+              notes: dict[str, Any] | None = None, by: str = "person",
+              leave: Callable[[int], str] | None = None) -> tuple[list[int], list[str]]:
         """Queue these jobs. Returns the ids queued, and the titles of any already applied to,
         which are never queued again (with "Submit for me" on, that would apply twice), or
         skipped (queued once the person's Undo puts them back). Never one the person said Not interested in (until its
         Undo): their titles go in `notes["not_interested"]`. Two or more queued together go the likeliest to go all the
         way first (likely_order; `notes["ordered"]` when that changed their order); one alone keeps its place, after
         those queued before it. `by` is who queues them: "person" (their Apply), or "autopilot", which leaves
-        out a job the desk has or took before. A ValueError, with nothing queued, while a first setup's consents
-        haven't been passed (setup_due), whoever asks; nor while desk.json hasn't been readable since the desk started
-        (SettingsUnread), as whether they were is in it."""
+        out a job the desk has or took before. `leave`: why a job is left as it is, or "" (Claude's hand-over,
+        hand_over.take: asked of each job right before it's queued; those left go in `notes["left"]`, each with why). A
+        ValueError, with nothing queued, while a first setup's consents haven't been passed (setup_due), whoever asks;
+        nor while desk.json hasn't been readable since the desk started (SettingsUnread), as whether they were is in
+        it."""
         if self._settings_unloaded and not self.refresh_settings():
             raise SettingsUnread(_SETTINGS_UNREAD)
         if self.setup_due():
@@ -3254,6 +3261,10 @@ class Desk:
             notes["not_interested"] = left_out
         queued, refused = [], []
         for job_id in ids:
+            if leave is not None and (why := leave(job_id)):
+                if notes is not None:
+                    notes.setdefault("left", []).append((job_id, why))
+                continue
             begun = self.applier.runs.get(job_id)
             # (autopilot never takes over a job the desk has, the person's Apply during its pass included, nor takes
             # one the ledger holds again: it isn't queued, and whether it's sent stays as it was)
@@ -3286,11 +3297,13 @@ class Desk:
             return "theirs_to_send"
         return "maybe_same" if t.maybe_same(job_id) else ""
 
-    async def add_links(self, links: list[str]) -> list[dict[str, Any]]:
+    async def add_links(self, links: list[str],
+                        refuse: Callable[[list[str]], str] | None = None) -> list[dict[str, Any]]:
         """Pasted job links (LinkedIn, Indeed, a company site): read each posting, save it to
         the tracker, and so to the list, ready for Apply. LinkedIn and Indeed usually turn
         away plain requests, so those are read in a background tab of the browser, where the
-        person may be signed in."""
+        person may be signed in. `refuse`: why a posting just read isn't saved, or "", by its addresses: its own, the
+        one it was found at, and where it sends the applicant (hand_over, for the links Claude gives)."""
         out: list[dict[str, Any]] = []
         for url in links:
             if not re.match(r"(?i)^(https?|file)://", url):
@@ -3316,6 +3329,10 @@ class Desk:
                     if posting is None:
                         out.append({"url": url, "error": f"couldn't read the posting: {_first_line(e)}"})
                         continue
+            if refuse is not None and (why := refuse([a for a in (posting.url, posting.apply_url,
+                                                                  str(posting.seen.get("landed") or "")) if a])):
+                out.append({"url": url, "error": why})
+                continue
             posting.company = self.srv.listed_employer(url) or posting.company
             job, _ = self.srv.tracker().upsert(posting.to_dict())
             out.append({"url": job["url"], "job_id": job["id"], "title": job.get("title"),

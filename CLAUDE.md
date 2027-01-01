@@ -22,6 +22,9 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
     (its watch file, 127.0.0.1 alone) and hands it the tools named in `LINKED` (`POST /api/claude`); `open_job_desk` opens
     its window, and its key and any address holding it never reach Claude; while that desk has its browser open or a job
     going, no other process starts one on its profile (`browser_taken`, asked in `BrowserSession._launch`);
+  - `hand_over.py`: Claude's `desk_apply` and `desk_jobs`, run in the desk's own process: a job handed over is the
+    person's own, queued with its Submit theirs whatever "Submit for me" says, one the desk has a card for is left as it
+    is, and what is told of a card is never an answer, a code or its log;
   - `window.py`: the desk's own window: the person's Edge or Chrome started with the page's address and a size and
     nothing else (never the browser the desk fills forms in; `settings.desk_window: tab` opens a tab instead);
   - `autofill.py`: answers from the profile;
