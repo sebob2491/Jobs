@@ -288,6 +288,104 @@ GATE_PAGE = frozenset({"arbitration", "waiver"})
 # opportunities sent (Kforce's privacy agreement, run 147)
 GATE_OWN = frozenset({JOB_NEWS})
 
+# ------------------------------------------------------------------ employment at will, said and nothing more
+# With settings.accept_notices the desk takes a statement that employment is at will, for no fixed term, or may end at
+# any time with or without cause or notice, as it does the terms and the attestation it stands with (the owner's call,
+# Jan 1 2027: Albertsons' stopped an application). _never_for_them still names every one of them "at-will", so no path
+# agrees to one by itself: the paths that act for that setting take the plain ones out first (without_at_will), and a
+# caller asks at_will_alone (review_check.py) of what stands beside them. An allowlist: a sentence with a word that
+# isn't one of a plain statement's stays, and is the person's.
+# (the terms of the job themselves, an employment agreement or contract: the person's, but where the sentence says
+# there is none, or names one as what alone could change it, "unless otherwise provided by a ... written employment
+# agreement")
+_ITS_TERMS = re.compile(r"\b(?:terms|conditions)\b[^.]{0,30}\bof (?:my |your |this |the )?employment\b|"
+                        r"\bemployment (?:agreement|contract)\b|\bcontract of employment\b", re.I)
+_A_CONTRACT = r"\b(?:employment (?:agreement|contract)|contract of employment)s?\b"
+_NO_CONTRACT = re.compile(
+    r"\b(?:no|not|nor|neither|nothing|unless|except|other than)\b"
+    r"(?:(?!\bbut\b|\b(?:i|you|and|hereby) (?:\w+ )?(?:agree|accept|sign)\w*\b)[^.;!?\n]){0,160}?" + _A_CONTRACT, re.I)
+_AT_WILL_SAID = re.compile(
+    r"\bat[-\s\u2010-\u2015]will\b|"
+    r"\b(?:end|terminate)\w* (?:my |your |the )?employment(?: relationship)? at any time\b|"
+    r"\bfor no (?:specific|specified|fixed|definite|set|particular) (?:term|period|duration|length)\b|"
+    rf"\b{_EMPLOYED}\b.{{0,100}}\b{_AT_WILL_WORDS}\b|\b{_AT_WILL_WORDS}\b.{{0,100}}\b{_EMPLOYED}\b", re.I | re.S)
+# The words of a plain statement (beside them only a name: a word with a capital)
+_PLAIN_WORDS = frozenset("""
+    a about above accept acceptance accepted accepting accordance accurate acknowledge acknowledgement acknowledging
+    acknowledgment act advance agree agreed agreeing agreement agreements all also alter altered am an and any
+    applicable applicant applicants application applied apply applying are arrangement as associate associates
+    assurance at at-will authority authorized aware bank bargaining basis be been being below between both but by
+    can cannot cause ceo certify changed check checking chief clicking collective company conditions considered
+    constitute constitutes construed continuance continue continued contract contracts contractual contrary
+    corporation correct could create created creates definite designee director discretion dismiss dismissal
+    dismissed district do document does duly duration during each either employ employed employee employees employer
+    employment end ended ending ends enter entered entitled except exception execute executed executive exist
+    existence express expressed false fixed follow following for foregoing form from further future given guarantee
+    guaranteed guarantees had handbook has have he her hereby herein him hire hired hiring his however human i if
+    implied in indefinite indicate intended interpreted interview into is it its job law lawful laws legal legally
+    length made make makes making manager manual mark marking may me member mere modified modify must mutual my
+    myself nature neither no none nor not nothing notice notices notwithstanding of offer offered officer on only
+    option or oral orally organization other otherwise our own part particular parties party period permitted person
+    policies policy position practice practices president prior privacy procedure procedures prohibited promise
+    promises provided purpose put read reason reasons receive received recognize regardless relationship remain
+    representation representations representative representatives resign resignation resources said school selecting
+    set shall she should sign signed signing sole specific specified state stated statement statements status store
+    subject submit submitting such supervisor team term terminable terminate terminated terminates termination terms
+    than that the their them there therefore these they this those time to true under undersigned understand
+    understanding understood unless until upon us valid verbal vice voluntarily warning was we when whenever where
+    whether which while who will with within without would writing written yes you your yourself
+    """.split())
+# What is never a plain statement's, in any sentence beside one: pay, its cuts and what is taken from it or paid back,
+# the work changed, what the person knows, makes or owes the employer after
+_PAY = r"(?:pay|paychecks?|payroll|wages?|salary|salaries|compensation|earnings|bonus\w*|commissions?|benefits|tips)"
+_ITS_WORK = r"(?:hours|duties|schedules?|shifts?|positions?|job title|location|working conditions|responsibilities)"
+_CHANGED = (r"(?:chang\w*|reduc\w*|cut|cuts|cutting|modif\w*|decreas\w*|lower\w*|adjust\w*|alter\w*|reassign\w*|"
+            r"demot\w*)")
+OTHER_JOB_TERMS = re.compile("|".join((
+    rf"\b{_PAY}\b[^.;!?\n]{{0,80}}\b{_CHANGED}\b", rf"\b{_CHANGED}\b[^.;!?\n]{{0,80}}\b{_PAY}\b",
+    rf"\b{_ITS_WORK}\b[^.;!?\n]{{0,60}}\b{_CHANGED}\b", rf"\b{_CHANGED}\b[^.;!?\n]{{0,60}}\b{_ITS_WORK}\b",
+    r"\bdeduct\w*", r"\bgarnish\w*", rf"\bwithh(?:o|e)ld\w*\b[^.;!?\n]{{0,60}}\b{_PAY}\b", r"\bforfeit\w*",
+    r"\brepay\w*", r"\bpa(?:y|id|ying) back\b", r"\bclaw(?:ed|ing)?[- ]?back\b", r"\brecoup\w*",
+    r"\bliquidated damages\b",
+    r"\breimburs\w*\b[^.;!?\n]{0,40}\b(?:company|employer|us|cost)", r"\btraining costs?\b",
+    r"\bconfidential\w* (?:agreement|obligation|and proprietary|or proprietary|information|business)",
+    r"\bconfidentiality\b",
+    r"\b(?:keep|hold|maintain|treat)\b[^.;!?\n]{0,80}\b(?:confiden\w*|secret)", r"\bnon[-\s\u2010-\u2015]?disclos",
+    r"\b(?:will|shall|must|may|agree) not (?:to )?(?:\w+ )?(?:disclose|divulge|reveal)\b", r"\btrade secrets?\b",
+    r"\bproprietary\b", r"\binventions?\b", r"\bintellectual property\b", r"\bpatent", r"\bwork product\b",
+    r"\bworks? (?:made )?for hire\b", r"\bassign\w*\b[^.;!?\n]{0,60}\b(?:rights?|title|interest)\b",
+    r"\bmoonlight", r"\boutside (?:employment|work|business)\b", r"\bcompet(?:e|es|ing|itors?)\b")), re.I)
+_PIECE = re.compile(r"((?<=[.!?;])\s+|\n+)")
+_TERMINATED_TOO = re.compile(r"\band (?:my |your )?compensation(?= (?:can|may) be (?:terminated|ended)\b)", re.I)
+
+
+def _plain_at_will(said: str) -> bool:
+    """Is this one sentence a statement that employment is at will, and nothing else: every word of it one of such a
+    statement's (_PLAIN_WORDS) or a name's, no terms of the job beside it, and no employment contract but one it says
+    there isn't, or that alone could change it?"""
+    said = said.replace("\u2019", "'")
+    if not _AT_WILL_SAID.search(said) or OTHER_JOB_TERMS.search(said) or said.rstrip(" *").endswith("?") \
+            or _ITS_TERMS.search(_NO_CONTRACT.sub(" ", said)) \
+            or _never_for_them(said, but={"at-will", BOX_WORDS}):  # (a right given up by a name: "Arbitration")
+        return False
+    words = re.findall(r"[^\W_]+(?:['-][^\W_]+)*", _TERMINATED_TOO.sub(" ", said))
+    others = [w for w in words
+              if not {re.sub(r"'s?$", "", part) for part in re.split(r"(?<!\bat)-", w.lower())} <= _PLAIN_WORDS]
+    # (a name has a capital where the words around it have none: in a line all in capitals it can't be told)
+    return not others or len(others) <= 6 and all(w[0].isupper() for w in others) \
+        and sum(w[0].islower() for w in words) > 2 * len(others)
+
+
+def says_at_will(text: str) -> bool:
+    """Do these words hold a plain at-will statement (_plain_at_will)?"""
+    return any(_plain_at_will(piece) for piece in _PIECE.split(text or ""))
+
+
+def without_at_will(text: str) -> str:
+    """These words less their plain at-will statements (_plain_at_will), every other sentence as it was."""
+    return "".join("" if _plain_at_will(piece) else piece for piece in _PIECE.split(text or ""))
+
+
 
 def _about_the_application(tail: str) -> bool:
     """Do the words after "receive emails" say they're about the application itself, and nothing more ("... about my

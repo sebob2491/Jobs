@@ -10,6 +10,7 @@ page it saved with the same rules (page_findings)."""
 
 from __future__ import annotations
 
+import bisect
 import hashlib
 import itertools
 import functools
@@ -28,8 +29,8 @@ from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _asks_how_heard, _degree_w
                        still_to_come, typed_id, unset_choice)
 from .config import Profile
 from .formjs import Unopened
-from .never import (_RESTRICTS, BEYOND_CHECK, EMAILS, FUTURE_ROLES, JOB_NEWS, MAIL, PARAGRAPH_WORDS, PRECISE,
-                    _never_for_them)
+from .never import (_RESTRICTS, BEYOND_CHECK, EMAILS, FUTURE_ROLES, JOB_NEWS, MAIL, OTHER_JOB_TERMS, PARAGRAPH_WORDS,
+                    PRECISE, _never_for_them, says_at_will, without_at_will)
 
 MAY_SEND_SAYS = "may send the application"  # (how a job's card tells such a page from its review page: Run.at_a_step)
 # What a Look may be, each with its words for the person ({label}, {shows}, {yours} and {why} as Look has them)
@@ -934,7 +935,12 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
             yield fid, Look("unagreed", label, _words(value), section=where)
             continue
         shows = "" if typed_id(f) or str(value).strip() in ("(set)", "(unconfirmed)") else _words(value)
-        if not left_so and (kind := _agreed_to(f)) and not (kind == UNSAID and attests(f)):
+        # (an at-will statement the desk would take itself: what else the box says is read as of any other)
+        kind = None if left_so else _agreed_to(f)
+        if kind == "at-will" and attests(f):
+            kind = _agreed_to({k: without_at_will(v) if isinstance(v, str) else v for k, v in f.items()})
+            kind = None if kind == UNSAID else kind
+        if kind and not (kind == UNSAID and attests(f)):
             chose = "" if f.get("kind") == "checkbox" or norm(shows) in _ON else shows
             yield fid, Look("consent", label, chose, why=kind, section=where)
             continue
@@ -1527,13 +1533,52 @@ def _agreements(text: str, fields: Collection[dict[str, Any]], signed_to: int = 
                 goes_on, how = (LIST_GOES_ON, 2) if far else (max(goes_on, GO_ON), max(how if goes_on else 1, 1))
 
 
-def applying_agrees(text: str, fields: Collection[dict[str, Any]] = ()) -> str:
+# What stands beside an at-will statement that leaves it the person's: never.py's kinds, but cookies (their own rule)
+_BESIDE_AT_WILL = _ABOVE - {"at-will"}
+# (and the site's terms accepted beside it, which are no more than the setting takes by themselves; a button drawn right
+# after a box comes with no space between: "the Terms and ConditionsSubmit")
+_SITE_TERMS = re.compile(r"\bterms (?:and|&) conditions(?:\b(?! of\b)|(?=(?-i:[A-Z])))", re.I)
+NEAR_AT_WILL = 1500  # characters either side of such a statement that are read for it
+
+
+def at_will_alone(text: str, own: Collection[str] = (), apart: Collection[str] = ()) -> bool:
+    """Do these words hold a plain at-will statement (never.says_at_will), and nothing beside it that is the person's:
+    no other terms of the job anywhere (never.OTHER_JOB_TERMS: pay cut or taken back, confidentiality, inventions), and
+    near it nothing the desk never agrees to, nor a sentence that binds them to more than an application's own statement
+    does (_binds_to_more)? `own`: other questions' words, which their answers give; `apart`: the words that can't be
+    placed on the page. What stands there is the person's with the statement, as it was before the desk took one."""
+    whole = "\n".join([text, *apart])
+    if OTHER_JOB_TERMS.search(whole):
+        return False
+    said, near = list(_sentences(whole)), set[int]()
+    starts = [0, *itertools.accumulate(len(s) + 1 for s in said)][:-1]
+    here = [i for i, s in enumerate(said) if says_at_will(s)]
+    for i in here:
+        near.update(range(bisect.bisect_left(starts, starts[i] - NEAR_AT_WILL),
+                          bisect.bisect_right(starts, starts[i] + len(said[i]) + NEAR_AT_WILL)))
+    return bool(here) and not any(
+        _never_for_them(rest, only=_BESIDE_AT_WILL | {"at-will"})
+        or _binds_to_more(_SITE_TERMS.sub("terms of use ", rest))
+        for n in near if not _asked(said[n]) and not _is_a_questions(said[n], own)
+        and (rest := _NOT_AGREEING.sub(" ", without_at_will(said[n]))).strip())
+
+
+def _but_at_will(found: Iterable[str]) -> list[str]:
+    """Sentences that agree, less those that say only that employment is at will."""
+    return [s for s in found if re.search(r"\w", without_at_will(s))]
+
+
+def applying_agrees(text: str, fields: Collection[dict[str, Any]] = (), at_will: bool = False) -> str:
     """The sentence of a page that says applying, or giving a detail there, agrees to what the desk never agrees to
     for the person (texts or automated calls, marketing, a talent community, a legal waiver), or that says it in their
     name over their signature; "" where none does. The first of them, or the first that waives a right. An agreement to
     the site's terms or privacy notice, or that the answers are true, isn't one, nor is a question's own words, which
-    its answer agrees to or not. `fields`: the page's boxes."""
-    said = _the_first_that_counts(_agreements(text or "", fields))
+    its answer agrees to or not. `fields`: the page's boxes. `at_will`: a statement that employment is at will, with
+    nothing of the person's beside it (at_will_alone), isn't one either (settings.accept_notices)."""
+    found = list(_agreements(text or "", fields))
+    if at_will and found and at_will_alone(text, _questions_words(fields)):
+        found = _but_at_will(found)
+    said = _the_first_that_counts(found)
     return said if len(said) <= WHY_SAID else said[:WHY_SAID - 1].rstrip() + "\u2026"
 
 
@@ -1671,7 +1716,8 @@ def _making_it_signs_up(above: str) -> str:
     return ""
 
 
-def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any], apart: Collection[str] = ()) -> str:
+def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any], apart: Collection[str] = (),
+               at_will: bool = False) -> str:
     """What ticking a box, or picking its agreement, would agree to that the desk never agrees to for the person: a
     sentence of the page (a waiver first), or "" where none does. The words above the box are read as they would be with
     it ticked, whatever kind of box it is: a sentence the page only has with the box ticked, or one it has either way
@@ -1679,7 +1725,8 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
     sentence is above the box; or the sentence says that the box is what agrees). A box that answers to the terms is
     also read for what they say in the employer's voice (_terms_say): above it, between its heading and it, below it
     where it says so or they come right after, and in the frames, shadow roots, read-only boxes, folded sections and
-    unopened windows (`apart`), which can't be placed on the page. A right given up counts past the boxes between."""
+    unopened windows (`apart`), which can't be placed on the page. A right given up counts past the boxes between.
+    `at_will`: as applying_agrees's."""
     at = _box_at(text, box)
     if _ACCOUNT_BOX.search(clean_label(box.get("label") or "")) and (said := _making_it_signs_up(text[:at])):
         return said[:ABOUT_WHOLE]
@@ -1737,6 +1784,8 @@ def box_agrees(text: str, fields: Collection[dict[str, Any]], box: dict[str, Any
         unopened = "\n".join(part for part in apart if isinstance(part, Unopened))
         covered += [s for s in [*_terms_say(unopened, own), *_terms_say(unopened, own, rights=True)]
                     if _gives_up(s)]
+    if at_will and covered and at_will_alone(text, _questions_words(others), apart):
+        covered = _but_at_will(covered)
     return _the_first_that_counts(covered)[:ABOUT_WHOLE]
 
 
@@ -1750,6 +1799,20 @@ def words_above(text: str, box: dict[str, Any], most: int, apart: Collection[str
 def from_the_box_before(text: str, box: dict[str, Any], others: Collection[dict[str, Any]]) -> str:
     """A page's words from the last other box above this one: what stands above that one is that box's."""
     return text[_boxes_before(text, _box_at(text, box), [f for f in others if f.get("id") != box.get("id")]):]
+
+
+_HOW_TO = re.compile(r"\W*(?:please (?:read|review|indicate)|fields marked|required fields)\b", re.I)
+
+
+def only_at_will_above(text: str, box: dict[str, Any], others: Collection[dict[str, Any]]) -> bool:
+    """Is a plain at-will statement all that stands above a box that says only that it agrees, from the box before it
+    down: that, headings (a few words with no full stop) and how to fill the form in?"""
+    at = _box_at(text, box)
+    above = text[_boxes_before(text, at, [f for f in others if f.get("id") != box.get("id")],
+                               (*_TICKS, "text", "textarea", "file")):at]
+    rest = [s for s in _sentences(without_at_will(above)) if re.search(r"\w", s)]
+    return says_at_will(above) and all(
+        _HOW_TO.match(s) or len(s.split()) < A_CLAUSE and not s.rstrip().endswith((".", ";", "!", "?")) for s in rest)
 
 
 def waiver_above(text: str, box: dict[str, Any], others: Collection[dict[str, Any]] = ()) -> str:

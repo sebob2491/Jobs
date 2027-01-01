@@ -1,0 +1,244 @@
+"""A statement that employment is at will no longer stops an application (the owner's call, Jan 1 2027): with
+settings.accept_notices the desk takes a plain one as it does the terms it stands with. Every other agreement beside it,
+and the statement with the setting off, stays the person's."""
+
+import time
+import urllib.parse
+
+import pytest
+
+from job_apply import config, never, pipeline, review_check
+from job_apply.desk import Desk
+
+from conftest import person_browser
+from test_pages_looked_over import _TICK, box_page, goes_through, quick  # noqa: F401 (quick: a fixture)
+from test_pipeline import TRUTH, TRUTH_WORDS, notice_settings, run as run_loop
+
+pytestmark = pytest.mark.usefixtures("quick")
+
+# Albertsons' card, as the owner was shown it
+ALBERTSONS = (
+    "I understand that if I am employed by the Company, my employment is at will and for no specific term unless "
+    "otherwise provided by an applicable collective bargaining agreement or written employment agreement "
+    "executed by the CEO or his/her designee.")
+TERMS = "I agree with the Terms and Conditions and Applicant Privacy Notice"
+PLAIN = [
+    ALBERTSONS,
+    "Employment with Example Fab is at will and may be terminated at any time, with or without cause.",
+    "I understand that my employment is for no definite period and may be ended at any time, with or without notice.",
+    "All employees are employed at-will and employment may be terminated either by the employee or by the Company, "
+    "at any time and for any reason.",
+    "I understand that my employment and compensation can be terminated, with or without cause, and with or without "
+    "notice, at any time, at the option of either the Company or myself.",
+    "Nothing in this application creates a contract of employment for any definite period.",
+]
+# What stays the person's, each a sentence that stands beside an at-will line
+THEIRS = {
+    "arbitration": "Any dispute is decided by binding arbitration.",
+    "jury": "I waive my right to a jury trial.",
+    "class": "I agree to bring claims only in my individual capacity and not in a class action.",
+    "release": "I release the Company from all liability for giving this information.",
+    "non-compete": "I agree not to compete with the Company for one year after I leave.",
+    "confidentiality": "I agree to keep all Company information confidential during and after my employment.",
+    "secrets": "Employees will not disclose trade secrets.",
+    "inventions": "All inventions made by employees belong to the Company.",
+    "pay cut": "The Company may reduce my wages at any time.",
+    "deductions": "The cost of uniforms is deducted from the final paycheck.",
+    "repayment": "Employees who leave within one year repay the cost of training.",
+    "job terms": "I accept the terms and conditions of my employment.",
+    "contract": "I have read and agree to the Employment Agreement.",
+    "schedule": "I agree to work every Sunday and holiday.",
+    "sign-up": "You will be added to our mailing list and receive our newsletter.",
+    "marketing": "You agree to receive marketing from the Company.",
+    "texts": "You agree to receive text messages from the Company.",
+    "calls": "You will receive automated calls at this number.",
+    "job alerts": "You will receive job alerts by email.",
+    "talent": "You will join our Talent Community.",
+    "credit": "I authorize the Company to obtain a consumer credit report about me.",
+    "sharing": "You agree that the Company may share my details with its affiliates.",
+}
+
+
+def plan(**query):
+    return "atwill&" + urllib.parse.urlencode(query)
+
+
+def test_albertsons_terms_are_taken_and_the_application_sent(srv):
+    """The box itself, and a review page that says sending takes the same: filled, looked over and sent."""
+    r, sent = goes_through(srv, plan(closing=f"By submitting this application, {ALBERTSONS}"))
+    assert r.status == "submitted", (r.status, r.reason, r.look_at, r.log)
+    assert sent["tc"] == "Yes", sent
+    assert any(line.startswith("picked \u201cYes\u201d for \u201cI agree with the Terms") and "accept_notices" in line
+               for line in r.log), r.log
+    [agreed] = [a for a in r.agreed if a["what"] == "attestation"]
+    assert "my employment is at will" in agreed["words"], agreed
+
+
+def test_with_the_setting_off_it_is_asked_as_before(srv, job_apply_home):
+    notice_settings(job_apply_home, accept_notices=False)
+    r, sent = goes_through(srv, plan())
+    assert sent is None and (r.status, r.need) == ("needs_you", "questions"), (r.reason, r.log)
+    assert [q["label"].rstrip(" *") for q in r.questions] == [TERMS] and r.agreed == [], r.questions
+
+
+def test_with_the_setting_off_a_send_that_takes_it_waits_for_the_person(srv, job_apply_home):
+    notice_settings(job_apply_home, accept_notices=False)
+    page = f"By submitting this application, {ALBERTSONS}"
+    from job_apply import pipeline_sending
+
+    assert "at will" in pipeline_sending._applying_agrees(page, [])
+    notice_settings(job_apply_home, accept_notices=True)
+    assert pipeline_sending._applying_agrees(page, []) == ""
+
+
+@pytest.mark.parametrize("words", PLAIN)
+def test_a_plain_at_will_statement_over_the_terms_is_taken(srv, words):
+    for page in (f"<p>{words}</p>" + _TICK.format(TERMS),
+                 f"<p>{words}</p>" + _TICK.format("I agree to the Terms and Conditions"),
+                 _TICK.format(f"{words} I understand and agree.")):
+        r, left, ticked = box_page(srv, page)
+        assert ticked and left == [], (page, left)
+
+
+@pytest.mark.parametrize("kind", THEIRS)
+def test_what_stands_beside_it_is_still_the_persons(srv, kind):
+    """In a sentence of its own after the statement and before it, in the box's own words, and in a statement of its."""
+    words = THEIRS[kind]
+    for page in (f"<p>{ALBERTSONS} {words}</p>" + _TICK.format(TERMS),
+                 f"<p>{words}</p><p>{ALBERTSONS}</p>" + _TICK.format(TERMS),
+                 f"<p>{ALBERTSONS}</p><p>{words}</p>" + _TICK.format("I understand and agree"),
+                 _TICK.format(f"{ALBERTSONS} {words}")):
+        r, left, ticked = box_page(srv, page)
+        assert not ticked and len(left) == 1 and r.agreed == [], (page, r.log)
+    joined = f"{PLAIN[1][:-1]}, and {words[0].lower() if words[:2] != 'I ' else 'I'}{words[1:]}"
+    assert never.without_at_will(joined) == joined
+    for label in (f"{ALBERTSONS} {words}", joined):
+        for box in ({"kind": "checkbox"}, {"kind": "select", "options": ["Yes", "No"]},
+                    {"kind": "radio_group", "options": ["Yes", "No"]}):
+            assert pipeline._attestation({**box, "label": label, "required": True}) is None, (label, box)
+
+
+@pytest.mark.parametrize("kind", THEIRS)
+def test_a_send_that_takes_more_beside_it_still_waits(kind):
+    page = f"By submitting this application, {ALBERTSONS} {THEIRS[kind]}"
+    assert review_check.applying_agrees(page, [], at_will=True), page
+
+
+def test_the_application_with_arbitration_beside_it_is_asked_and_not_sent(srv):
+    r, sent = goes_through(srv, plan(beside=THEIRS["arbitration"]))
+    assert sent is None and (r.status, r.need) == ("needs_you", "questions"), (r.reason, r.log)
+    assert "arbitration" in r.questions[0]["about"], r.questions
+
+
+STATEMENT = "I understand that my employment is at will and may be ended at any time."
+
+
+@pytest.mark.parametrize("box, given", [
+    ({"kind": "checkbox"}, True),
+    ({"kind": "select", "options": ["Select...", "Yes", "No"]}, "Yes"),
+    ({"kind": "radio_group", "options": ["Yes", "No"]}, "Yes"),
+    ({"kind": "radio_group", "options": ["I agree", "I disagree"]}, "I agree"),
+    ({"kind": "checkbox", "required": False}, None),
+    ({"kind": "radio_group", "options": ["Yes", "No", "Not sure"]}, None),
+    ({"kind": "select", "options": ["No"]}, None),
+    ({"kind": "select", "options": ["Yes, and text me about jobs", "No"]}, None),
+])
+def test_each_kind_of_required_box_that_says_it(box, given):
+    assert pipeline._attestation({"label": STATEMENT, "required": True, **box}) == given
+
+
+@pytest.mark.parametrize("label", [
+    "Is your current job at will?", f"{STATEMENT} I am a US citizen.", "Employment is at will. Can you work nights?",
+    "I understand employment is at will and agree to work overtime", "I agree to the Employment Agreement"])
+def test_a_question_or_a_claim_beside_it_is_no_agreement(label):
+    for kind in ("checkbox", "select", "radio_group"):
+        assert pipeline._attestation({"kind": kind, "label": label, "required": True,
+                                      "options": [] if kind == "checkbox" else ["Yes", "No"]}) is None, kind
+
+
+def test_a_bare_i_agree_is_ticked_under_the_statement_alone(srv):
+    for page, expected in ((f"<p>{ALBERTSONS}</p>" + _TICK.format("I understand and agree"), True),
+                           (f"<p>{ALBERTSONS} Uniforms are worn at all times on the floor.</p>"
+                            + _TICK.format("I understand and agree"), False)):
+        r, left, ticked = box_page(srv, page)
+        assert ticked is expected and bool(left) is not expected, (page, left)
+
+
+def test_an_agree_button_over_the_statement():
+    """A dialog, a terms page and a Statement of Truth that hold it: agreed to; with a waiver beside it, not."""
+    accept = {"id": "b1", "text": "I Accept"}
+    waiver = " I waive my right to a jury trial."
+    secret = " I agree to keep what I learn confidential."
+    for more, agreed in (("", True), (waiver, False), (secret, False)):
+        said = ALBERTSONS + more
+        assert pipeline._agreeable_notice("Employment At-Will Statement", said, False)[0] is agreed, more
+        assert pipeline._terms_gate(accept, {"headings": ["Employment At Will"]}, said) is agreed, more
+        assert pipeline._attestation_gate(
+            accept, TRUTH, TRUTH_WORDS.replace("\nNotice -", f" {said}\nNotice -")) is agreed, more
+    # (one cut short can't be read whole)
+    assert not pipeline._agreeable_notice("Employment At-Will Statement", (ALBERTSONS + " ") * 15, False)[0]
+    assert not pipeline._terms_gate(accept, {"headings": ["Employment At Will"]}, "")
+
+
+def test_a_signature_under_a_right_given_up_beside_it_is_still_held():
+    text = f"{ALBERTSONS}\nI waive my right to a jury trial.\nSignature"
+    fields = [{"id": "s", "kind": "text", "label": "Signature"}]
+    assert review_check.signs_away(text, fields, (), [], ["Submit"])
+
+
+def test_a_yes_to_it_is_never_kept_and_its_card_has_no_remember(srv, job_apply_home):
+    desk = Desk(srv)
+    job = srv.add_job(url="https://example.com/c", title="Clerk", company="Example Fab")["job"]
+    run = pipeline.Run(job["id"], "Clerk", "Example Fab")
+    desk.applier.runs[job["id"]] = run
+    desk.applier._pause(run, "questions", "Answer this.", [
+        {"id": "t", "kind": "select", "label": TERMS, "options": ["Yes", "No"], "about": ALBERTSONS}], code="questions")
+    assert run.questions[0]["each_time"]
+    desk.answer(job["id"], [{"label": TERMS, "value": "Yes", "remember": True}])
+    assert not (job_apply_home / "answers.yaml").exists() or TERMS not in str(config.remembered_answers())
+
+
+def test_a_box_the_site_ticked_itself_that_says_it_holds_no_send(job_apply_home):
+    from job_apply.pipeline_sending import _would_attest
+
+    def found(label):
+        data = {"fields": [{"id": "t", "kind": "checkbox", "label": label, "value": True, "required": True}]}
+        return [look.why for _, look in review_check.boxes(data, config.Profile.load(), None, mine={},
+                                                           attests=_would_attest) if look.code == "consent"]
+
+    assert found(STATEMENT) == []
+    assert found(f"{STATEMENT} I waive my right to a jury trial.") == ["waiver"]
+    notice_settings(job_apply_home, accept_notices=False)
+    assert found(STATEMENT) == ["at-will"]
+
+
+def test_remember_isnt_offered_for_an_answer_the_desk_wont_keep(srv, job_apply_home):
+    """The owner's screenshot: its "Remember for later applications" was ticked, and then the desk said the answer was
+    used for this application only. Another question's stays."""
+    desk = Desk(srv)
+    desk.applier.start = lambda: None
+    desk.search.update(status="done", at=time.time())
+    job = srv.add_job(url="https://example.com/c", title="Clerk", company="Example Fab")["job"]
+    run = pipeline.Run(job["id"], "Clerk", "Example Fab")
+    desk.applier.runs[job["id"]] = run
+    desk.applier._pause(run, "questions", "Answer these.", [
+        {"id": "t", "kind": "select", "label": TERMS, "options": ["Yes", "No"], "about": ALBERTSONS},
+        {"id": "n", "kind": "text", "label": "Requisition number"},
+        {"id": "s", "kind": "text", "label": "Desired shift"}], code="questions")
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await page.goto(desk.url)
+                await page.wait_for_selector("[data-remember]", state="attached")
+                seen = await page.evaluate("() => [...document.querySelectorAll('[data-remember]')].map(b => "
+                                           "[b.dataset.remember, b.getClientRects().length > 0, b.checked])")
+                return seen, await page.evaluate("() => document.querySelector('form[data-answer]').innerText")
+        finally:
+            await desk.stop()
+
+    seen, words = run_loop(go())
+    assert seen == [[TERMS, False, False], ["Requisition number", False, False], ["Desired shift", True, True]], seen
+    assert words.count("Remember for later applications") == 1 and "For this application only." in words, words

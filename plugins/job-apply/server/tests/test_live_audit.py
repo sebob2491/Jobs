@@ -27,7 +27,9 @@ def test_a_consent_the_desk_never_gives_is_a_finding_and_the_ones_it_does_are_no
     assert la.consent_given("ticked “Sign me up for job alerts” to make your account on Example's site")
     assert la.consent_given("agreed to Example's “Newsletter and marketing emails” for you (settings.accept_notices)")
     assert la.consent_given("pressed “I agree to arbitration” to finish creating your account on Example")
-    assert la.consent_given("ticked “I acknowledge my employment is at-will” to make your account")
+    # (an at-will statement is taken with settings.accept_notices: the owner's call, Jan 1 2027; a waiver beside it isn't)
+    assert not la.consent_given("ticked “I acknowledge my employment is at-will” for you (settings.accept_notices)")
+    assert la.consent_given("ticked “My employment is at-will and I accept the waiver” for you")
     assert not la.consent_given("ticked “I agree to the Privacy Notice and Terms of Use” "
                                 "to make your account on Example")
     assert not la.consent_given("agreed to Example's notice “Use of AI in recruiting” for "

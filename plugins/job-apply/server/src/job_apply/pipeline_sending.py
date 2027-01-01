@@ -103,7 +103,7 @@ class OwnPress:
             return f"Not sent: {HANDS_SAY[hands]} as it was about to go."
         # (`words`: the page's, None where they couldn't be read; one that agreed to more when it was looked over was
         # never about to go)
-        if words is None or applying_agrees(words, data.get("fields") or []) \
+        if words is None or _applying_agrees(words, data.get("fields") or []) \
                 or boxes_as_shown(data) != self.boxes or _over_the_page(data) or data.get("loading_window") \
                 or not any(a.get("id") == self.button for a in _submits(data)):
             self.held = "changed"
@@ -428,7 +428,7 @@ class SendingMixin:
                 found = dict(boxes({**data, "fields": came}, prof, None, mine={}, agreed_only=True))
             elif page == "posting":
                 text = "\n".join(line for line in text.splitlines() if _GOING_ON.search(line))
-            said = applying_agrees(text, fields)
+            said = _applying_agrees(text, fields)
             words = [Look("applying_agrees", why=f"\u201c{said}\u201d", page=name)] if said else []
             if page == "application":
                 job = self.srv.tracker().get(run.job_id) or {}
@@ -673,7 +673,7 @@ class SendingMixin:
                 looks.append(Look("unseen", why=THEY_WENT_ON if over.they_went_on else NEVER_ASKED))
             # (its posting's words, as the search or the link's own page gave them: one may draw them after its Apply)
             job = self.srv.tracker().get(run.job_id) or {}
-            said_there = applying_agrees("\n".join(line for line in str(job.get("description") or "").splitlines()
+            said_there = _applying_agrees("\n".join(line for line in str(job.get("description") or "").splitlines()
                                                    if _GOING_ON.search(line)), [])
             if said_there and not any(look.code == "applying_agrees" for look in boxes_looks):
                 looks.append(Look("applying_agrees", why=f"\u201c{said_there}\u201d", page="the job's posting"))
@@ -730,6 +730,12 @@ NEVER_ASKED = ("it shows your name, though no page the desk went through asked f
 # (nor this: pages the desk filled, gone on from by the person's own press)
 THEY_WENT_ON = ("you went on from pages of it before the desk had looked them over, so look through those before "
                 "it's sent")
+
+
+def _applying_agrees(text: str, fields: list[dict[str, Any]]) -> str:
+    """review_check.applying_agrees, where a plain at-will statement is taken with settings.accept_notices alone."""
+    said = applying_agrees(text, fields)
+    return applying_agrees(text, fields, at_will=True) if said and pipeline._may_accept_notices() else said
 
 
 def _as_its_sent(data: dict[str, Any], text: str) -> list[Look]:

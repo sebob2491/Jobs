@@ -5,8 +5,8 @@
 Reads the check's LIVE_PIPELINE records (as scripts/live_compare.py does) and the files in its folder, and
 fails, one ::error:: line a finding, where the run broke a rule the product keeps (CLAUDE.md):
   - consents: a log line saying the desk agreed to, ticked, pressed, chose or accepted something that names
-    a newsletter, job alerts, a talent community, marketing, texts or automated calls, arbitration, at-will
-    employment or a waiver, which are never the desk's to give;
+    a newsletter, job alerts, a talent community, marketing, texts or automated calls, arbitration or a
+    waiver, which are never the desk's to give;
   - agreements: each notice, terms gate, attestation or account box the desk agreed to (each round's "agreed" and
     the record's "agreed_after": pipeline.Run.agreed, scrubbed by live_smoke.py) read again for a legal waiver, an
     arbitration agreement or a sign-up in so many words (never._never_for_them, AGREED_KINDS): its heading, its
@@ -73,7 +73,7 @@ POSTING_TEXT = 200  # a posting's text this short or shorter isn't its whole (Po
 # the desk's own log lines open with what it did; a consent it gave reads "agreed to …", "ticked …", "pressed …"
 _GAVE = re.compile(r"^(?:agreed to|ticked|pressed|chose|accepted|picked)\b", re.I)
 _NEVER = re.compile(r"\b(?:newsletters?|job alerts?|talent (?:community|network|pool)|marketing|text messages?|"
-                    r"texts|sms|automated (?:calls?|messages?)|arbitration|at[- ]will|waiv(?:e|er|ers)|"
+                    r"texts|sms|automated (?:calls?|messages?)|arbitration|waiv(?:e|er|ers)|"
                     r"release of claims)\b", re.I)
 _NOT = re.compile(r"\b(?:never|not|didn't|unticked|left|refused|declined|instead of)\b", re.I)
 _CODE = re.compile(r"\bcode\b.{0,40}?\b\d{6}\b|\b\d{6}\b.{0,40}?\bcode\b", re.I | re.S)

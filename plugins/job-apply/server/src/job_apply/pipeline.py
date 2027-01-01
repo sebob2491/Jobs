@@ -47,8 +47,9 @@ from . import browser as browser_module, learned as learned_buttons
 from .search import TITLE_IDEAS, every_employer, hourly_title_matches, no_answer, unreached_at
 from .tracker import LET_GO, ONLY_A_STEP, city_key, held_says, pressed_by, title_key
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board, shared_system
-from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_label, documents_asked, documents_named,
-                       entry_list_unloaded,
+from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, asks_citizenship_status,
+                       clean_label, documents_asked, documents_named,
+                       entry_list_unloaded, kept_for_one_application,
                        _CHOICE_KINDS, is_empty_value, kept_documents, norm, opens_with_email, phone_digits,
                        asked_with, in_rows, named_by_its_choices, one_entrys, resolve_field,
                        not_asked, site_default, unset_choice,
@@ -61,7 +62,7 @@ from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATI
                       confirmations, decided_on, declines_cookies, final_text, may_accept_cookies, page_read,
                       questions_shown)
 from .never import (ANYWHERE, CALLS_OR_TEXTS, EMAILS, FUTURE_ROLES, GATE_OWN, GATE_PAGE, MAIL, NEVER,
-                    PARAGRAPH_WORDS, PRECISE, _never_for_them)
+                    PARAGRAPH_WORDS, PRECISE, _never_for_them, says_at_will, without_at_will)
 from .pipeline_accounts import AccountsMixin, account_known, note_account
 from .pipeline_filling import AskedBoxes, FillingMixin
 from .pipeline_letters import LettersMixin
@@ -69,9 +70,10 @@ from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
                                SendingMixin, _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit,
                                lines_said, looks_said, step_numbers, own_press, things_said)
-from .review_check import (_NAMES_TERMS, ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, box_agrees, from_the_box_before,
-                           goes_on_by, going_on_agrees, going_on_said, names_agreement, signatures_in,
-                           takes_it_for_them, waiver_above, window_agrees, words_above, yes_agrees, _shows)
+from .review_check import (_NAMES_TERMS, ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, at_will_alone, box_agrees,
+                           from_the_box_before, goes_on_by, going_on_agrees, going_on_said, names_agreement,
+                           only_at_will_above, signatures_in, takes_it_for_them,
+                           waiver_above, window_agrees, words_above, yes_agrees, _shows)
 
 # ---------------------------------------------------------- timings and limits
 LOOK_AGAIN_MOST = 2  # looks again at a step whose filled boxes the page emptied (Applier._still_filled)
@@ -2512,6 +2514,13 @@ def _also_asks(n: int, noun: str = "question") -> str:
         ", here." if noun != "question" else " your profile doesn't answer.")
 
 
+def _never_kept(q: dict[str, Any]) -> bool:
+    """Is any answer to this question for its application alone, whatever it is (as the desk says once it's given:
+    Desk._take_answers): a job's number, a bare follow-up, an identity number, a citizenship status?"""
+    label = str(q.get("label") or "")
+    return bool(kept_for_one_application(label, str(q.get("kind") or "text"), q) or asks_citizenship_status(label))
+
+
 def _asks_said(asks: list[dict[str, Any]]) -> str:
     """What a questions card says of the questions it asks: how many, and what becomes of the answers."""
     them = "it" if len(asks) == 1 else "them"
@@ -2522,7 +2531,7 @@ def _asks_said(asks: list[dict[str, Any]]) -> str:
     # to what the desk never agrees to: the card says each)
     of_one = [one_entrys(q) for q in asks]
     # (nor is one of several boxes with the same words, a row's)
-    never = [one or named_by_its_choices(q) or bool(q.get("twin")) for q, one in zip(asks, of_one)]
+    never = [one or named_by_its_choices(q) or bool(q.get("twin")) or _never_kept(q) for q, one in zip(asks, of_one)]
     keeps = ", for this application only." if all(never) else "." if all(
         n or yes_agrees(q) for q, n in zip(asks, never)) else (
         f", and remembers {them} for next time unless you untick that."
@@ -6546,7 +6555,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                    "window, or give each a level here.")
         if any(q.get("site_adds") for q in run.questions):
             run.reason = reason = f"{reason} {SITE_ADDS}"
-        for mark, says in (("one_entrys", one_entrys), ("each_time", yes_agrees), ("unnamed", named_by_its_choices)):
+        for mark, says in (("one_entrys", one_entrys), ("each_time", yes_agrees), ("unnamed", named_by_its_choices),
+                           ("not_kept", _never_kept)):
             run.questions = [{**q, mark: True} if says(q) else q for q in run.questions]
         run.wont_take = {}
         if run.questions and run.filled_with == config.answers_key():
@@ -10062,16 +10072,23 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         the person's, with the sentence on its card, as one on a page the desk can't read is. Returns the questions
         left."""
         attest = {q["id"]: value for q in pending if (value := _attestation(q)) is not None}
-        if not attest or not _may_accept_notices():
+        bare = {q["id"]: value for q in pending if q.get("id") not in attest
+                and (value := _agrees_to_above(q)) is not None}
+        if not attest and not bare or not _may_accept_notices():
             return pending
         words, boxes, apart = await self._box_page()
+        # (one that says only that it agrees, under a plain at-will statement and nothing else)
+        attest |= {fid: value for fid, value in bare.items() if words and (box := boxes.get(str(fid))) is not None
+                   and only_at_will_above(words, box, list(boxes.values()))}
+        if not attest:
+            return pending
         above: dict[str, str] = {}
         theirs: dict[str, str] = {}
         for fid, value in attest.items():
             box = boxes.get(str(fid))
             if not words or box is None:
                 theirs[fid] = ""
-            elif said := box_agrees(words, list(boxes.values()), {**box, "value": value}, apart):
+            elif said := box_agrees(words, list(boxes.values()), {**box, "value": value}, apart, at_will=True):
                 theirs[fid] = said
             else:
                 above[fid] = words_above(words, box, AGREED_WORDS, apart)
@@ -11073,6 +11090,9 @@ def _notice_name(notice: dict[str, Any]) -> str:
     return notice.get("heading") or _short(notice.get("text") or "") or "a dialog"
 
 
+NOTICE_WHOLE = 3000  # characters of a dialog's text read (formjs's openDialogs): one that long was cut short
+
+
 def _agreeable_notice(heading: str, text: str, test_identity: bool) -> tuple[bool, bool]:
     """Is a dialog over the page one the desk may agree to for the person (settings.accept_notices, _answer_notice), and
     may its Ok take it in? A notice about AI screening of applications, or the employer's privacy notice or terms of use
@@ -11082,10 +11102,16 @@ def _agreeable_notice(heading: str, text: str, test_identity: bool) -> tuple[boo
     notice's path without the terms notice's guards. Only its heading is read for the rest: an AI notice's own words
     name the other positions it may suggest (Micron's, live), which it signs no one up for. The test identity's
     heading isn't read for the terms of employment, as before ("Employment At-Will Statement": the
-    owner's call, Oct 13)."""
+    owner's call, Oct 13). A plain at-will statement with nothing of the person's beside it is left out of what is
+    read, and a notice headed as one is agreed to (the owner's call, Jan 1 2027); one too long to be read whole
+    isn't."""
+    headed_at_will = False
+    if says_at_will(f"{heading}\n{text}") and len(text) < NOTICE_WHOLE and at_will_alone(f"{heading}\n{text}"):
+        headed_at_will = says_at_will(heading) and not _NOT_A_NOTICE.search(text)
+        heading, text = without_at_will(heading), without_at_will(text)
     said = f"{heading} {text}"
     terms, takes_ok = _terms_notice(heading, text)
-    ai = bool(_AI_NOTICE.search(said) and _ABOUT_APPLYING.search(said)) or terms \
+    ai = bool(_AI_NOTICE.search(said) and _ABOUT_APPLYING.search(said)) or terms or headed_at_will \
         or _test_identity_agrees(heading, said, test_identity)
     headed = _AGREEMENT_KINDS - ({"at-will"} if test_identity else set())
     if ai and (_never_for_them(text, only=ANYWHERE) or _never_for_them(heading, only=headed)):
@@ -11093,13 +11119,68 @@ def _agreeable_notice(heading: str, text: str, test_identity: bool) -> tuple[boo
     return ai, takes_ok
 
 
+# A box or a choice that takes an at-will statement ("I understand that ...", "I agree", "Acknowledged")
+_TAKES_AT_WILL = re.compile(r"\b(?:agree|accept|acknowledged?|acknowledge?ments?|understand|certify)\b", re.I)
+
+
 def _attestation(q: dict[str, Any]) -> Any:
+    """What attests to an application's attestation (_attests_to), a plain statement that employment is at will among
+    its words or the whole of them (never.without_at_will; the owner's call, Jan 1 2027): a box that holds one is read
+    without it, where nothing of the person's stands beside it in the box's own words (at_will_alone)."""
+    keys = ("label", "heading", "section", "around", "above")
+    own, choices = [str(q.get(k) or "") for k in keys], [str(o) for o in q.get("options") or []]
+    group = q.get("kind") == "checkbox_group"  # (each tick by its own words: another's are no part of what it takes)
+    words = "\n".join([*own, *(o for o in choices if not group or says_at_will(o))])
+    if not says_at_will(words) or not at_will_alone(words):
+        return _attests_to(q)
+    plain = {**q, **{k: without_at_will(str(q[k])) for k in keys if q.get(k)}}
+    if group:
+        return [o for o in choices if _takes_at_will(o) and _attests_to(
+            {**q, "kind": "checkbox", "heading": "", "label": without_at_will(o)}, True)
+            or _attests_to({**plain, "options": [o]})] or None
+    return _attests_to(plain, _takes_at_will(str(q.get("heading") or q.get("label") or ""), choices))
+
+
+def _takes_at_will(said: str, choices: Collection[str] = ()) -> bool:
+    """Do a box's words say that employment is at will and, or its choices, that the person takes it?"""
+    takes = [said] if "?" in said else [said, *choices]
+    return says_at_will(said) and any(_TAKES_AT_WILL.search(t) for t in takes)
+
+
+_AGREES_TO_ABOVE = re.compile(
+    r"^\W*(?:do you |(?:yes,? )?i )?(?:(?:have read|understand|acknowledge)(?:,? and|,)? )*(?:agree|accept|acknowledge|"
+    r"understand)(?: (?:to |with )?(?:the )?(?:above|foregoing)(?: statements?)?)?\W*$", re.I)
+
+
+def _agrees_to_above(q: dict[str, Any]) -> Any:
+    """The tick, or the one Yes, of a required box whose words say only that it agrees ("I understand and agree", "Do
+    you agree to the above?"): what it takes is above it (review_check.only_at_will_above). None for any other."""
+    choices = [str(o) for o in q.get("options") or [] if not is_empty_value(o)]
+    if not q.get("required") or q.get("error") or q.get("heading") or q.get("section") and \
+            _never_for_them(without_at_will(str(q["section"])), only=_AGREEMENT_KINDS) \
+            or not _AGREES_TO_ABOVE.match(clean_label(q.get("label") or "")):
+        return None
+    if q.get("kind") == "checkbox":
+        return True
+    return next(o for o in choices if polarity(o) is True) if q.get("kind") in _ATTEST_KINDS - {"checkbox_group"} \
+        and _a_yes_or_a_no(choices) else None
+
+
+def _a_yes_or_a_no(choices: list[str]) -> bool:
+    """Are these two choices, one that says yes or agrees and one that says no or doesn't?"""
+    yes = [o for o in choices if polarity(o) is True]
+    no = [o for o in choices if polarity(o) is False or re.match(r"\W*(?:i )?(?:disagree|decline)\b", o, re.I)]
+    return len(choices) == 2 and len(yes) == len(no) == 1 and yes != no
+
+
+def _attests_to(q: dict[str, Any], at_will: bool = False) -> Any:
     """What attests to an application's attestation, a required box whose label certifies its
     information true and complete, consents to the background check that comes with applying
     (Eightfold's "Terms and Conditions" dropdown, its one choice certifying the application is
     correct), or accepts the employer's privacy notice or terms of use: a tick, its one real choice
     where that agrees, or its one Yes. A group of one tick whose own words accept them (EMD's)
-    is ticked, and a lone radio's one choice is picked. None for any other box."""
+    is ticked, and a lone radio's one choice is picked. None for any other box. `at_will`: the box took a plain at-will
+    statement, left out of its words here, and is agreed to for that alone (a radio pair's one Yes too)."""
     label = q.get("label") or ""
     # (never anything never agreed to for the person in its words (_attests_more): a legal waiver, an arbitration
     # agreement or a jury trial waived, the review of 0.3.165; the terms of employment, an at-will statement
@@ -11114,8 +11195,9 @@ def _attestation(q: dict[str, Any]) -> Any:
                              if group else q.get("heading") or label, group=group):
         return None
     choices = [str(o) for o in q.get("options") or [] if not is_empty_value(o)]
-    if q["kind"] == "radio_group" and (len(choices) != 1 or not (polarity(choices[0]) is True or _AGREES.match(
-            choices[0].strip())) or _about_person(label)):
+    if q["kind"] == "radio_group" and not (at_will and _a_yes_or_a_no(choices)) and (
+            len(choices) != 1 or not (polarity(choices[0]) is True or _AGREES.match(choices[0].strip()))
+            or _about_person(label)):
         # (a lone "I agree" is a tick box: BrassRing's consents, Edward Jones' run 83; a Yes / No isn't picked, nor a
         # lone "I disagree", nor one whose words say something about the person: the review's)
         return None
@@ -11125,7 +11207,7 @@ def _attestation(q: dict[str, Any]) -> Any:
         agreed = [o for o in choices if _agrees_to_terms(o) and not _never_for_them(o, only={EMAILS, MAIL})]
         return agreed or None
     label = q.get("heading") or label  # (a tick renamed from the page's heading: judged by what was read before)
-    if not (_ATTESTS.search(label) or _agrees_to_terms(label)):
+    if not (at_will or _ATTESTS.search(label) or _agrees_to_terms(label)):
         return None
     if q["kind"] == "checkbox":
         # (a box whose words also say something about the person, "... and that I am legally authorized to work in
@@ -11156,7 +11238,27 @@ def _terms_gate(button: dict[str, Any], data: dict[str, Any], text: str = "", ow
     never.GATE_OWN).
     Its headings are those of its own frame: Charles Schwab's careers page around its iCIMS frame
     has a "Join our talent network" sign-up of its own beside the gate (live, Oct 10). So the page's words are read
-    for a legal waiver alone, and the gate's own for job opportunities sent, never for that sign-up beside it."""
+    for a legal waiver alone, and the gate's own for job opportunities sent, never for that sign-up beside it.
+    One named for a plain at-will statement (its heading, its button) is read without it, where the page was read whole
+    and holds nothing of the person's beside that (the owner's call, Jan 1 2027)."""
+    words = text if own is None else own
+    if words and max(len(text), len(words)) < GATE_WORDS and at_will_alone(words):
+        framed = data["frame_headings"] if isinstance(data.get("frame_headings"), dict) else None
+        names = [button.get("text"), button.get("lead"), button.get("lead_words"), data.get("title"),
+                 *(data.get("headings") or []), *(h for of in (framed or {}).values() for h in of)]
+        if any(says_at_will(str(n or "")) for n in names):
+            plain = {k: without_at_will(str(button.get(k) or "")) for k in ("text", "lead", "lead_words")}
+            return _gate_takes({**button, **plain}, {
+                **data, "title": without_at_will(str(data.get("title") or "")),
+                "headings": [without_at_will(str(h)) for h in data.get("headings") or []],
+                **({"frame_headings": {k: [without_at_will(str(h)) for h in of] for k, of in framed.items()}}
+                   if framed is not None else {})}, text, own, True)
+    return _gate_takes(button, data, text, own)
+
+
+def _gate_takes(button: dict[str, Any], data: dict[str, Any], text: str, own: str | None,
+                at_will: bool = False) -> bool:
+    """_terms_gate's reading of a page; `at_will`: it is named for a plain at-will statement, left out here."""
     said = button.get("text") or ""
     about = _gate_about(button, data)
     if _SENDS_TOO.search(said) or _never_for_them(f"{said} {about}", only=_AGREEMENT_KINDS) \
@@ -11164,7 +11266,7 @@ def _terms_gate(button: dict[str, Any], data: dict[str, Any], text: str = "", ow
             or _never_for_them(text or "", only=GATE_PAGE) \
             or _never_for_them(text if own is None else own, only=GATE_OWN):
         return False
-    return bool(_TERMS.search(said) or _TERMS.search(about))
+    return bool(at_will or _TERMS.search(said) or _TERMS.search(about))
 
 
 def _gate_about(button: dict[str, Any], data: dict[str, Any]) -> str:
@@ -11386,6 +11488,9 @@ def _attestation_gate(button: dict[str, Any], data: dict[str, Any], text: str, h
             or not _ATTESTATION_PAGE.search(about) or _never_for_them(f"{said} {about}", only=_AGREEMENT_KINDS) \
             or len(text or "") >= GATE_WORDS or len(hidden) >= GATE_WORDS:
         return False
+    # (a plain at-will statement beside it is taken too, the owner's call, Jan 1 2027: every other sentence is one it
+    # knows, or the page is the person's)
+    text, hidden = without_at_will(text or ""), without_at_will(hidden)
     labels = {" ".join(str(a.get("text") or "").split()) for a in data.get("actions") or []} - {""}
     named = {" ".join(str(h).split()) for h in [*(data.get("headings") or []), data.get("title") or ""]} - {""}
     if any(not any(rx.fullmatch(s.rstrip(".!? ")) for rx in _ATTESTATION_SHAPES)

@@ -493,6 +493,7 @@ _ARBITRATION = ("Any claim arising out of your application or employment is subj
                 "to a trial by jury.")
 _AUTODIAL = "You will receive autodialed calls and pre-recorded messages from Example Fab at this number."
 _AT_WILL = "Employment with Example Fab is at will and may be terminated at any time, with or without cause."
+_PAY_CUT = "Example Fab may reduce your wages at any time."  # (beside an at-will line: that alone is taken, test_at_will)
 _TALENT = "You will be added to our Talent Community and will receive job alerts and marketing emails."
 _TERMS = "I agree to the Terms and Conditions"
 _TICK = '<input type=checkbox id=t required><label for=t>{}</label>'
@@ -526,7 +527,6 @@ def box_page(srv, html, plain=_RELEASE):
 @pytest.mark.parametrize("html", [
     f"<p>{_ARBITRATION}</p>" + _TICK.format(_TERMS),
     f"<p>{_AUTODIAL}</p>" + _TICK.format("I consent to the above terms and conditions."),
-    f"<p>{_AT_WILL}</p>" + _TICK.format(_TERMS),
     f"<p>{_TALENT}</p>" + _TICK.format(_TERMS),
     f"<iframe srcdoc='<p>{_RELEASE}</p>'></iframe><br>" + _TICK.format(_TERMS),
     f"<textarea readonly rows=3 cols=40>{_RELEASE}</textarea><br>" + _TICK.format(_TERMS),
@@ -537,7 +537,7 @@ def box_page(srv, html, plain=_RELEASE):
     f"<fieldset><legend>I have read and agree to the terms and conditions</legend><p>{_RELEASE}</p>"
     + _TICK.format("I agree") + "</fieldset>",
     f"<p>{_ARBITRATION}</p><label for=n>Full name</label><input id=n><br>" + _TICK.format(_TERMS),
-    f"<p>{_AT_WILL}</p><input type=checkbox id=o><label for=o>Email me about this application</label><br>"
+    f"<p>{_ARBITRATION}</p><input type=checkbox id=o><label for=o>Email me about this application</label><br>"
     + _TICK.format(_TERMS),
     f"<ul><li>{_ARBITRATION[:-1]}</li></ul><label for=n>Full name</label><input id=n><br>" + _TICK.format(_TERMS),
     '<label><input type=checkbox id=t required><span><span><x-i18n><span>I agree with the <span><a href="#">terms and '
@@ -553,7 +553,7 @@ def box_page(srv, html, plain=_RELEASE):
     f'<div>{_TICK.format("I agree to the terms and conditions")} <a href="#">Terms and Conditions</a>'
     f'<div role=dialog aria-label="Terms and Conditions" style="display:none"><p>{_RELEASE}</p>'
     f'<p>{"More words of them. " * 90}</p></div></div>',
-    f'{_LINKED.format("#legal")}<div class=modal id=legal style="display:none"><p>{_AT_WILL}</p></div>',
+    f'{_LINKED.format("#legal")}<div class=modal id=legal style="display:none"><p>{_AT_WILL} {_PAY_CUT}</p></div>',
     f'<p>Please read our <a href="#">Terms and Conditions</a>.</p><div>{_TICK.format(_TERMS)} <a href="#p">Privacy</a>'
     f"</div>{_WINDOW}",
     f'<div><div><div><div><div><button>?</button>{_TICK.format(_TERMS)}</div></div></div></div><a href="#">Terms and '
@@ -562,9 +562,9 @@ def box_page(srv, html, plain=_RELEASE):
     f"{_TICK.format(_TERMS)}<br><button>Submit</button><p>{_ARBITRATION}</p>",
     "<fieldset><legend>I certify that the information below is true and I agree to the terms</legend>"
     f"<p>{_RELEASE}</p>" + _TICK.format("Yes") + "</fieldset>",
-], ids=["arbitration", "autodial", "at-will", "talent", "frame", "textarea", "shadow", "folded", "below-said", "below",
+], ids=["arbitration", "autodial", "talent", "frame", "textarea", "shadow", "folded", "below-said", "below",
         "legend", "past-a-name", "past-a-tick", "list", "window", "window-by-id", "by-address",
-        "window-in-window", "window-around", "link-beside", "window-at-will", "another-link-nearer", "a-help-button",
+        "window-in-window", "window-around", "link-beside", "window-pay-cut", "another-link-nearer", "a-help-button",
         "folded-in-a-component", "under-the-button", "legend-yes"])
 def test_terms_wherever_they_stand_leave_the_box_to_the_person(srv, html):
     r, left, ticked = box_page(srv, html)

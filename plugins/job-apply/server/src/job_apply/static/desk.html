@@ -1433,7 +1433,7 @@ body.stopped > :not(#stopped) { display: none; }
               <div class="setrow">
                 <div><p class="t" id="set-notices-name">Agree to required notices and statements for me</p>
                   <p class="s" id="set-notices-short">Only the ones an application can't go on without.</p>
-                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment.</p></details></div>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment, other than that it is at will.</p></details></div>
                 <input type="checkbox" class="switch" id="set-notices" data-setting="accept_notices" aria-labelledby="set-notices-name" aria-describedby="set-notices-short">
               </div>
               <div class="setrow">
@@ -3402,8 +3402,10 @@ function question(jobId, q, i, repeated = false, company = "") {
     + "forget it on the Your answers page." : "";
   // (said to the keyboard, touch and screen reader too: the checkbox is described by the same words, unseen)
   const said = `rem-${jobId}-${i}`;
-  const once = q.id_unsure || q.one_entrys || q.unnamed ? " For this application only." : "";
+  const once = q.id_unsure || q.one_entrys || q.unnamed || (q.not_kept && !q.each_time) ? " For this application only." : "";
   const eachTime = q.unnamed ? `<span class="small">${once.trim()}</span>` : q.each_time ? `<span class="small">An answer that agrees to this is asked every time, never remembered.</span>` : "";
+  // (no Remember to tick where the desk says it won't: unseen and off, so the answer is this application's alone)
+  const noKeep = !!(q.each_time || q.not_kept);
   const about = q.about ? `<span class="small">“${esc(q.about)}”</span>${eachTime}`
     : eachTime ? eachTime
     : q.account ? `<span class="small">For this account only: never remembered.</span>`
@@ -3419,7 +3421,7 @@ function question(jobId, q, i, repeated = false, company = "") {
   if (q.in_browser) return `<p class="q"><span>${where}</span><span class="small">Fill this in yourself in the desk's browser window.</span></p>`;
   const slot = repeated ? "" : `<div class="similar" data-similar-for="${esc(q.label)}" hidden></div>`;
   return `${slot}<label class="q"${q.employer_id ? ` data-optional-id="1"` : ""}><span>${where}${q.error ? ` <span class="small">(${esc(q.error)})</span>` : ""}</span>${about}${input}
-    ${repeated || q.id_unsure || q.unnamed ? "" : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
+    ${repeated || q.id_unsure || q.unnamed ? "" : noKeep ? `<input type="checkbox" data-remember="${esc(q.label)}" hidden>` : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
       here ? ` aria-describedby="${said}"` : ""}> ${keep}</span>`}</label>${here && !repeated && !q.id_unsure ? `<span class="vh" id="${said}">${esc(here)}</span>` : ""}`;
 }
 
@@ -6642,7 +6644,7 @@ const SETUP_CONSENTS = [
    "The desk agrees in your name to an employer's AI screening notice, privacy notice and terms of use. It states that your "
    + "information is true and complete, or consents to the background check that comes with applying.",
    "Every answer comes from your profile or from you. Each is noted in the job's log. Never a newsletter, job alerts, a "
-   + "talent community, texts or calls, a legal waiver or the terms of your employment. Off: it stops at each one for you."],
+   + "talent community, texts or calls, a legal waiver or the terms of your employment, other than that it is at will. Off: it stops at each one for you."],
 ];
 // The words of a refusal, under the box they're about (focus there, unless the person has moved on) or above the
 // buttons. The one element moves: redrawing a screen's boxes first puts it home, so it is never thrown away

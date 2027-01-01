@@ -3190,8 +3190,8 @@ def test_a_statement_of_truth_is_accepted_for_the_person(srv, monkeypatch, job_a
     are "I Accept" and "I Decline", its words an application's attestation that its information is true (and what a
     false statement costs, and what's needed before employment begins). With settings.accept_notices the desk accepts
     it for the person and says so, as CLAUDE.md's attestation; it stopped for them before (agreement_theirs). With
-    the setting off, in practice mode, or where its words also make employment at will, bind them to arbitration or
-    say something of them (a license held), it's theirs; so is a page with words the person can see or open that its
+    the setting off, in practice mode, or where its words also bind them to arbitration or (an at-will line beside
+    them is taken with it: the owner's call, Jan 1 2027) say something of them (a license held), it's theirs; so is a page with words the person can see or open that its
     drawn text doesn't hold (a read-only box, a closed section, a shadow root), one that can't be read whole (a closed
     shadow root, a canvas, words in ::after, a frame, a read that fails or hangs), and one off Oracle Taleo's hosts
     (the reviews of fix-accept-gates). The fixture is a local file: on Taleo's host but for "not-taleo"."""
@@ -3219,7 +3219,7 @@ def test_a_statement_of_truth_is_accepted_for_the_person(srv, monkeypatch, job_a
             await applier.stop()
 
     r = run(go())
-    if settings or query or how:
+    if settings or query not in ("", "?atwill=1") or how:
         assert (r.status, r.need, r.code) == ("needs_you", "stuck", "agreement_theirs"), (r.reason, r.log)
         assert "“I Accept”" in r.reason and r.url.endswith("statement-of-truth.html" + query), (r.reason, r.url)
         assert not any(line.startswith("agreed") for line in r.log), r.log
@@ -3323,7 +3323,7 @@ def test_an_attestation_gate_is_one_that_certifies_the_application_and_no_more()
             "If you decline to agree to a two-year service commitment, you will not be allowed to edit your "
             "application.",
             "If you decline, you will be logged out and your service bond is forfeited.",
-            "Either party may end the relationship at any time, with or without cause."):
+            "Either party may end the relationship at any time, with or without cause, and you repay your training."):
         words = TRUTH_WORDS.replace("\nNotice -", f"\n{more}\nNotice -")
         assert words != TRUTH_WORDS and not gate(accept, TRUTH, words), more
     label = "I agree to a two-year service commitment"  # (a sentence that is an action's label too)
@@ -3373,13 +3373,8 @@ def test_an_attestation_gate_is_one_that_certifies_the_application_and_no_more()
 
 
 @pytest.mark.parametrize("more", [
-    # the terms of employment, in any words
-    "I understand that my employment is at will and may be ended at any time.",
-    "Employment with Example School District is at-will.",
-    "I understand that my employment may be terminated at any time, with or without cause or notice.",
-    "Employment is terminable at the will of either party.",
-    "The District may end my employment at any time for any reason.",
-    "I understand that nothing in this application creates a contract of employment for any definite period.",
+    # the terms of employment, in any words (but that it is at will and no more: test_at_will)
+    "I understand that my employment is at will and that my pay may be reduced at any time.",
     "I understand that new employees serve a probationary period and may be dismissed without cause.",
     # a right waived or released
     "I agree that any dispute goes to binding arbitration.",
@@ -19025,7 +19020,9 @@ def test_the_terms_of_employment_are_never_agreed_as_a_sites_terms():
                  "I acknowledge my employment with Example Corp is at-will and I agree",
                  "I have read and agree to the Employment Agreement"):
         assert not pipeline._agrees_to_terms(said), said
-        assert not pipeline._attestation({"label": said, "required": True, "kind": "checkbox"}), said
+        # (but a box that says it is at will and no more is taken: the owner's call, Jan 1 2027, test_at_will)
+        assert bool(pipeline._attestation({"label": said, "required": True, "kind": "checkbox"})) is (
+            "my employment with" in said), said
     # nor acknowledged as "accurate" through an attestation's words (the second review's); an application's own
     # information certified true still is, an at-will sentence beside it or not
     for said in ("I acknowledge that the statement above regarding at-will employment is accurate",
