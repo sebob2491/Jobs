@@ -845,6 +845,8 @@ button.pickbtn .small { display: block; font-weight: 400; max-width: 100%; white
 #setup .consent { margin: 12px 0; display: block; }
 #setup iframe.resume-shown { width: 100%; height: 420px; border: 1px solid var(--control-line); background: #fff; }
 #setup .consent label { display: flex; gap: 8px; align-items: baseline; }
+.setrow details.meaning { margin: 2px 0 0; font-size: 13px; }
+.setrow details.meaning summary { width: fit-content; cursor: pointer; color: var(--accent); }
 #setup details.meaning { margin: 4px 0 0 26px; }
 #setup details.meaning summary { cursor: pointer; color: var(--accent); }
 #setup-rest { margin: 14px 0 0; }
@@ -1377,8 +1379,9 @@ body.stopped > :not(#stopped) { display: none; }
               <div class="card-head"><h3 id="ap-h">Autopilot</h3></div>
               <div class="setrow">
                 <div><p class="t" id="ap-on-name">Let the desk find, fill and send applications by itself, every day</p>
-                  <p class="s" id="ap-on-said">Each day the desk searches, fills up to 10 openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake.</p></div>
-                <input type="checkbox" class="switch" id="ap-on" aria-labelledby="ap-on-name" aria-describedby="ap-on-said">
+                  <p class="s" id="ap-on-short">It looks for jobs, fills them in and sends the ones it is sure of. The rest wait for you.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="ap-on-said">Each day the desk searches, fills up to 10 openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake.</p></details></div>
+                <input type="checkbox" class="switch" id="ap-on" aria-labelledby="ap-on-name" aria-describedby="ap-on-short">
               </div>
               <div class="setrow">
                 <div><label class="t" for="ap-at">When it searches each day</label></div>
@@ -1410,39 +1413,46 @@ body.stopped > :not(#stopped) { display: none; }
                    asked before either turns it on) -->
               <div class="setrow">
                 <div><p class="t" id="set-auto-name">Submit for me</p>
-                  <p class="s" id="set-auto-said">Off: the desk stops at every review page, and you press Submit. On: an application is submitted without asking when every required answer on it is your profile's or yours and nothing else on it needs a look. Any other waits for you, with what to look at.</p></div>
-                <input type="checkbox" class="switch" id="set-auto" aria-labelledby="set-auto-name" aria-describedby="set-auto-said">
+                  <p class="s" id="set-auto-short">On, it sends an application when nothing on it needs a look from you.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-auto-said">Off: the desk stops at every review page, and you press Submit. On: an application is submitted without asking when every required answer on it is your profile's or yours and nothing else on it needs a look. Any other waits for you, with what to look at.</p></details></div>
+                <input type="checkbox" class="switch" id="set-auto" aria-labelledby="set-auto-name" aria-describedby="set-auto-short">
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-practice-name">Practice mode (nothing is sent)</p>
-                  <p class="s" id="set-practice-said">The desk fills everything in and sends nothing. It makes no accounts and agrees to nothing while this is on. Good for a first try.</p></div>
-                <input type="checkbox" class="switch" id="set-practice" data-setting="submit_mode" data-on="dry_run" data-off="review" aria-labelledby="set-practice-name" aria-describedby="set-practice-said">
+                  <p class="s" id="set-practice-short">The desk fills everything in and sends nothing.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-practice-said">The desk fills everything in and sends nothing. It makes no accounts and agrees to nothing while this is on. Good for a first try.</p></details></div>
+                <input type="checkbox" class="switch" id="set-practice" data-setting="submit_mode" data-on="dry_run" data-off="review" aria-labelledby="set-practice-name" aria-describedby="set-practice-short">
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-accounts-name">Make my accounts</p>
-                  <p class="s" id="set-accounts-said">As jobs are queued, the desk makes a strong password for each job system that has none. It makes your account at each employer with it, and agrees in your name to the site's terms, and to being considered for other open positions where the site requires it, and nothing else. Never job alerts or a newsletter. When a site refuses your password, it resets it through the site's own Forgot password email. Security questions and picture codes are left to you.</p></div>
-                <input type="checkbox" class="switch" id="set-accounts" data-setting="manage_accounts" data-state="manage_accounts_setting" aria-labelledby="set-accounts-name" aria-describedby="set-accounts-said">
+                  <p class="s" id="set-accounts-short">It makes your account at each employer with a strong password, and agrees to the site's terms for you.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-accounts-said">As jobs are queued, the desk makes a strong password for each job system that has none. It makes your account at each employer with it, and agrees in your name to the site's terms, and to being considered for other open positions where the site requires it, and nothing else. Never job alerts or a newsletter. When a site refuses your password, it resets it through the site's own Forgot password email. Security questions and picture codes are left to you.</p></details></div>
+                <input type="checkbox" class="switch" id="set-accounts" data-setting="manage_accounts" data-state="manage_accounts_setting" aria-labelledby="set-accounts-name" aria-describedby="set-accounts-short">
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-notices-name">Agree to required notices and statements for me</p>
-                  <p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment.</p></div>
-                <input type="checkbox" class="switch" id="set-notices" data-setting="accept_notices" aria-labelledby="set-notices-name" aria-describedby="set-notices-said">
+                  <p class="s" id="set-notices-short">Only the ones an application can't go on without.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-notices-said">The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment.</p></details></div>
+                <input type="checkbox" class="switch" id="set-notices" data-setting="accept_notices" aria-labelledby="set-notices-name" aria-describedby="set-notices-short">
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-cookies-name">Cookie banners</p>
-                  <p class="s" id="set-cookies-said">Declined wherever the site lets you. A banner with no way to decline waits for you, unless you choose to accept those.</p></div>
-                <span class="seg" id="set-cookies" data-setting="accept_cookies" role="group" aria-labelledby="set-cookies-name" aria-describedby="set-cookies-said">
+                  <p class="s" id="set-cookies-short">Declined wherever the site lets you.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-cookies-said">Declined wherever the site lets you. A banner with no way to decline waits for you, unless you choose to accept those.</p></details></div>
+                <span class="seg" id="set-cookies" data-setting="accept_cookies" role="group" aria-labelledby="set-cookies-name" aria-describedby="set-cookies-short">
                   <button data-value="false" aria-pressed="false">Decline</button><button data-value="true" aria-pressed="false">Accept if there is no other way</button></span>
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-quiet-name">Keep the desk's browser in the background</p>
-                  <p class="s" id="set-quiet-said">The desk never brings the desk's browser window or one of its tabs to the front by itself, so it doesn't take over your computer. A job that needs you waits on the desk's page; press Show in browser to see its tab.</p></div>
-                <input type="checkbox" class="switch" id="set-quiet" data-setting="quiet_browser" aria-labelledby="set-quiet-name" aria-describedby="set-quiet-said">
+                  <p class="s" id="set-quiet-short">Its window never comes to the front by itself.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-quiet-said">The desk never brings the desk's browser window or one of its tabs to the front by itself, so it doesn't take over your computer. A job that needs you waits on the desk's page; press Show in browser to see its tab.</p></details></div>
+                <input type="checkbox" class="switch" id="set-quiet" data-setting="quiet_browser" aria-labelledby="set-quiet-name" aria-describedby="set-quiet-short">
               </div>
               <div class="setrow">
                 <div><p class="t" id="set-decline-name">Say No to marketing emails and texts when a site insists on an answer</p>
-                  <p class="s" id="set-decline-said">When a site won't go on until you answer whether you want emails, texts or alerts, and one of its choices is a plain No, the desk picks that No. It never says Yes and never ticks a box. Off: it asks you on the job's card.</p></div>
-                <input type="checkbox" class="switch" id="set-decline" data-setting="decline_sign_ups" aria-labelledby="set-decline-name" aria-describedby="set-decline-said">
+                  <p class="s" id="set-decline-short">It picks a plain No, and never says Yes.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="set-decline-said">When a site won't go on until you answer whether you want emails, texts or alerts, and one of its choices is a plain No, the desk picks that No. It never says Yes and never ticks a box. Off: it asks you on the job's card.</p></details></div>
+                <input type="checkbox" class="switch" id="set-decline" data-setting="decline_sign_ups" aria-labelledby="set-decline-name" aria-describedby="set-decline-short">
               </div>
               <div class="setrow">
                 <div><p class="t" id="at-once-name">Jobs at once</p>
@@ -1458,15 +1468,17 @@ body.stopped > :not(#stopped) { display: none; }
               </div>
               <div class="setrow">
                 <div><p class="t" id="learn-me-name">Remember the button I press when the desk is stuck</p>
-                  <p class="s" id="learn-me-said">When the desk can't find the button that moves a step on and you press it yourself, it remembers that button's words for that employer's page and presses it next time. It never learns a Submit, an agreement, a sign-in or anything you type.</p></div>
-                <input type="checkbox" class="switch" id="learn-me" aria-labelledby="learn-me-name" aria-describedby="learn-me-said">
+                  <p class="s" id="learn-me-short">The desk presses it for you next time at that employer.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="learn-me-said">When the desk can't find the button that moves a step on and you press it yourself, it remembers that button's words for that employer's page and presses it next time. It never learns a Submit, an agreement, a sign-in or anything you type.</p></details></div>
+                <input type="checkbox" class="switch" id="learn-me" aria-labelledby="learn-me-name" aria-describedby="learn-me-short">
                 <p class="set-ok" id="learn-me-ok" role="status" hidden>Saved</p>
               </div>
               <div class="setrow">
                 <div><p class="t" id="similar-me-name">Suggest answers I've given to similar questions</p>
-                  <p class="s" id="similar-me-said">When a form asks something in new words, the desk asks a model whether it means the same as a question you've answered. Only the questions' words are sent, never your answers or anything about you, and nothing is filled until you say yes.</p>
+                  <p class="s" id="similar-me-short">Nothing is filled until you say yes.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="similar-me-said">When a form asks something in new words, the desk asks a model whether it means the same as a question you've answered. Only the questions' words are sent, never your answers or anything about you, and nothing is filled until you say yes.</p></details>
                   <p class="s" id="similar-me-by"></p></div>
-                <input type="checkbox" class="switch" id="similar-me" aria-labelledby="similar-me-name" aria-describedby="similar-me-said similar-me-by">
+                <input type="checkbox" class="switch" id="similar-me" aria-labelledby="similar-me-name" aria-describedby="similar-me-short similar-me-by">
                 <p class="set-ok" id="similar-me-ok" role="status" hidden>Saved</p>
               </div>
               <!-- (what the desk has learned: asked of the desk (/api/learned) when this panel opens and after each Forget,
@@ -1481,8 +1493,9 @@ body.stopped > :not(#stopped) { display: none; }
               <details class="setmore"><summary>For fixing the desk</summary>
                 <div class="setrow">
                   <div><p class="t" id="troubleshoot-name">Troubleshooting</p>
-                    <p class="s" id="troubleshoot-said">For getting the desk going at more employers. It searches every list and shows only the openings where the desk doesn't go all the way yet. Nothing is submitted while it is on.</p></div>
-                  <input type="checkbox" class="switch" id="troubleshoot" aria-labelledby="troubleshoot-name" aria-describedby="troubleshoot-said">
+                    <p class="s" id="troubleshoot-short">For getting the desk going at more employers.</p>
+                  <details class="meaning"><summary>What this means</summary><p class="s" id="troubleshoot-said">For getting the desk going at more employers. It searches every list and shows only the openings where the desk doesn't go all the way yet. Nothing is submitted while it is on.</p></details></div>
+                  <input type="checkbox" class="switch" id="troubleshoot" aria-labelledby="troubleshoot-name" aria-describedby="troubleshoot-short">
                 </div>
               </details>
             </section>

@@ -153,7 +153,7 @@ def test_the_keyboard_goes_through_settings_menu_and_into_the_panel_in_reading_o
                       || el.textContent.trim(); }"""
                 await page.focus(".snav a[href='#settings/profile']")
                 order = []
-                for _ in range(len(PANELS) + 25):  # (four switches more: Quiet, Decline sign-ups, Learn, Suggest)
+                for _ in range(len(PANELS) + 35):
                     order.append(await page.evaluate(focused))
                     await page.keyboard.press("Tab")
                 # (Shift+Tab back up to Accounts and passwords, the menu's fourth link; Enter: its panel shows, and
@@ -175,11 +175,12 @@ def test_the_keyboard_goes_through_settings_menu_and_into_the_panel_in_reading_o
             await desk.stop()
 
     order, pressed, ring, then = run(go())
-    assert order == [*(f"#settings/{panel}" for panel in PANELS), "ap-on", "ap-at", "ap-at", "ap-at", "ap-at",
-                     "ap-cap", "ap-week", "set-auto", "set-practice", "set-accounts",
-                     "set-notices", "Decline", "Accept if there is no other way", "set-quiet", "set-decline",
-                     "at-once-1", "at-once-2", "at-once-3", "at-once-4", "at-once-5", "dont-wait", "learn-me",
-                     "similar-me", "safety-btn", "For fixing the desk"], order
+    means = "What this means"  # (the fold beside a row's words, before its switch)
+    assert order == [*(f"#settings/{panel}" for panel in PANELS), means, "ap-on", "ap-at", "ap-at", "ap-at", "ap-at",
+                     "ap-cap", "ap-week", means, "set-auto", means, "set-practice", means, "set-accounts", means,
+                     "set-notices", means, "Decline", "Accept if there is no other way", means, "set-quiet", means,
+                     "set-decline", "at-once-1", "at-once-2", "at-once-3", "at-once-4", "at-once-5", "dont-wait",
+                     means, "learn-me", means, "similar-me", "safety-btn", "For fixing the desk"], order
     assert pressed == "#settings/passwords", pressed
     assert ring == "solid", ring  # (the focus ring shows on a menu link reached by the keyboard)
     # (the panel's first control: Make my passwords, where the job systems' list was: the design's E4)
@@ -1148,3 +1149,46 @@ def test_the_list_updates_switch_is_on_the_about_panel_and_says_the_lists_in_use
                             "you is sent.")
     assert none["status"] == "Using the lists that came with this version." and none["after"] == "update-card"
     assert some["status"] == "Lists updated Dec 3."
+
+
+def test_settings_applying_says_each_row_in_a_short_sentence_with_the_rest_closed(srv, job_apply_home):
+    """The page was a wall of small print. Each row has its name, one short sentence and its switch; what it means in
+    full is under "What this means", closed, every word of it kept (and read there by setup's last screen)."""
+    desk = _idle_desk(srv)
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page(viewport={"width": 1200, "height": 900})
+                await open_desk(page, desk, "settings/applying")
+                await page.wait_for_selector("#set-auto")
+                rows = await page.evaluate("""() => [...document.querySelectorAll(
+                    '#panel-applying details.meaning')].map((d) => {
+                      const r = d.closest('.setrow'), s = r.querySelector('.s'),
+                      on = r.querySelector('[aria-describedby]'), name = d.querySelector('summary').textContent;
+                      return {
+                        said: s.textContent, closed: !d.open && name === 'What this means',
+                        id: d.querySelector('p').id, more: d.querySelector('p').textContent,
+                        told: on.getAttribute('aria-describedby').split(' ')[0] === s.id}; })""")
+                await page.click("#panel-applying .setrow:has(#set-accounts) summary")
+                opened = await page.is_visible("#set-accounts-said")
+                await browser.close()
+                return rows, opened
+        finally:
+            await desk.stop()
+
+    rows, opened = run(go())
+    by_id = {r["id"]: r for r in rows}
+    assert set(by_id) == {"ap-on-said", "set-auto-said", "set-practice-said", "set-accounts-said", "set-notices-said",
+                          "set-cookies-said", "set-quiet-said", "set-decline-said", "learn-me-said", "similar-me-said",
+                          "troubleshoot-said"}, sorted(by_id)
+    for r in rows:
+        assert r["closed"] and r["told"] and len(r["said"]) <= 110 and len(r["more"]) > len(r["said"]), r
+    assert opened
+    # (what the desk agrees to and never does, said in full as before)
+    accounts, notices = by_id["set-accounts-said"]["more"], by_id["set-notices-said"]["more"]
+    assert "agrees in your name to the site's terms, and to being considered for other open positions" in accounts
+    assert "Security questions and picture codes are left to you." in accounts
+    assert "a legal waiver or the terms of your employment" in notices and "the background check" in notices
+    assert by_id["set-decline-said"]["more"].endswith("Off: it asks you on the job's card.")
