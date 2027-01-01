@@ -1136,7 +1136,7 @@ body.stopped > :not(#stopped) { display: none; }
             </div>
             <span class="spacer"></span>
             <!-- the day's batch in one press: it only ticks (/api/pick), and Apply stays the person's own press -->
-            <span class="best"><button class="btn sm primary" id="best" data-act="best">Apply to the best 10</button><span class="seg" role="group" aria-label="How many to pick"><button data-best="10" aria-pressed="true">10</button><button data-best="25" aria-pressed="false">25</button><button data-best="all" aria-pressed="false">All</button></span></span>
+            <span class="best"><button class="btn sm primary" id="best" data-act="best">Pick the best 10</button><span class="seg" role="group" aria-label="How many to pick"><button data-best="10" aria-pressed="true">10</button><button data-best="25" aria-pressed="false">25</button><button data-best="all" aria-pressed="false">All</button></span></span>
             <details class="f f-end" id="add-drop"><summary><span class="f-said">Add job links</span><svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></summary>
               <div class="f-panel">
                 <form class="addbar" id="add-form">
@@ -3177,7 +3177,7 @@ function renderRows() {
   }
   const hint = n ? batchSaid(n) : rows.some((r) => selectable(r.url)) ? "Tick the jobs to apply to." : "";
   if ($("apply-hint").textContent !== hint) $("apply-hint").textContent = hint;
-  const best = bestN === "all" ? "Apply to all that fit" : `Apply to the best ${bestN}`;
+  const best = bestN === "all" ? "Pick all that fit" : `Pick the best ${bestN}`;
   if ($("best").textContent !== best) $("best").textContent = best;
   document.querySelectorAll("[data-best]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.best === bestN)));
 }
@@ -4552,7 +4552,7 @@ function startLines() {
     {name: "Set up your profile", said: "Your details, your work history and your resume.",
       act: "setup", button: "Set up", done: !(p.missing || []).length && !(p.setup_left || []).length},
     {name: "Choose what to look for, and where", said: "The job titles and the places Find jobs searches.",
-      act: "area", button: "Choose", done: !!(area.titles || []).length && !!(area.places || []).length},
+      act: "area", button: "Choose", done: !!((area.titles || []).length || (area.kinds || []).length) && !!(area.places || []).length},
     // (no line for the job systems' passwords: Apply says which job system has none saved, and Settings, Accounts and
     // passwords makes them at one press)
     {name: "Let the desk read emailed codes",
@@ -5227,11 +5227,11 @@ function renderHeader() {
   const mode = s.dry_run ? ["Practice mode: nothing is sent", "warn"] : s.troubleshoot ? ["Troubleshooting: nothing submitted", "warn"] : state.settings.auto_submit ? ["Submits for you", "bad"] : ["You press Submit", "good"];
   $("mode").innerHTML = `<span class="pill ${mode[1]}">${esc(mode[0])}</span>`;
   const sr = state.search;
-  const find = sr.status === "running" ? `<span class="spin"></span> Searching…`
-    : `<svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg>Find jobs`;
-  if ($("find").dataset.html !== find) { $("find").innerHTML = find; $("find").dataset.html = find; }  // (focus kept)
-  $("find").disabled = sr.status === "running";
-  $("stop-search").hidden = sr.status !== "running";
+  // (while a search runs, "Searching, started ..." says so, beside Stop search: no greyed button too)
+  const searching = sr.status === "running", onFind = document.activeElement === $("find");
+  $("stop-search").hidden = !searching;
+  $("find").hidden = searching;
+  if (searching && onFind) $("stop-search").focus();
   // Pause queue while jobs are queued or running; Carry on with the queue (with how many wait) while paused
   const lined = allRuns(), lineWaits = lined.filter((r) => r.status === "queued").length;
   $("pause-btn").hidden = !state.paused && !lineWaits && !lined.some((r) => r.status === "running");
@@ -5258,7 +5258,7 @@ function renderHeader() {
   const auto = $("auto");
   if (document.activeElement !== auto) auto.checked = !!s.auto_submit;
   auto.disabled = s.dry_run;
-  $("auto-hint").textContent = s.dry_run ? "Off while Practice mode (nothing is sent) is on." : s.auto_submit ? "On: an application is submitted without asking when nothing on it needs a look from you." : "Off: you press Submit for each one.";
+  $("auto-hint").textContent = s.dry_run ? "Off while Practice mode (nothing is sent) is on." : s.auto_submit ? "On: an application is submitted without asking when nothing on it needs a look from you." : "You press Submit for each one.";
   document.querySelectorAll("[data-at-once]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.atOnce) === s.jobs_at_once)));
   const dontWait = $("dont-wait");
   if (document.activeElement !== dontWait) dontWait.checked = !!s.dont_wait;
@@ -5315,9 +5315,9 @@ function renderHeader() {
     $("plugin-version").innerHTML = version;
     $("plugin-version").dataset.html = version;
   }
-  $("tailor-hint").textContent = state.standalone ? "" : s.tailor_resumes ? "On: each job waits for Claude to write a resume for it." : "Off: your usual resume goes with every application.";
+  $("tailor-hint").textContent = state.standalone ? "" : s.tailor_resumes ? "On: each job waits for Claude to write a resume for it." : s.auto_submit && !s.dry_run ? "Off: your usual resume goes with every application." : "";
   const writer = state.letters_by || "your Claude login";
-  $("letters-hint").textContent = !s.cover_letters ? "Off: your usual cover letter, if you have one, goes in."
+  $("letters-hint").textContent = !s.cover_letters ? s.auto_submit && !s.dry_run ? "Off: your usual cover letter, if you have one, goes in." : ""
     : s.cover_letters_approved ? `On: Claude writes one for each job, with ${writer}.`
     : `On: Claude writes one for each job, with ${writer}; the first waits for your OK.`;
   const notes = [];
@@ -5355,7 +5355,7 @@ function renderHeader() {
     : {cls: "notice info", k: "queue", html: esc(state.queue_note)});
   if (p.missing && p.missing.length && !p.first_run) notes.push({cls: "notice bad", k: "missing", html: `<span>Problem: ${esc(needsSaid(p.missing).replace(/^Y/, "y"))}</span> <button class="link" data-act="setup">Finish your profile</button>`});
   // notes waiting to be sent (3 or more): their count alone, and the button that opens them (Help's Notes)
-  if ((state.notes || 0) >= 3 && !nudgeAway()) notes.push({cls: "notice info", tip: NOTES_NUDGE, html: `${state.notes}
+  if ((state.notes || 0) >= 3 && !nudgeAway() && document.body.dataset.page === "help") notes.push({cls: "notice info", tip: NOTES_NUDGE, html: `${state.notes}
     notes about stops that looked like the desk's fault are waiting to be filed. <button class="link" data-act="notes">File them</button>`});
   if (p.gaps && p.gaps.length && !p.first_run) {
     // (the background questions are the Common questions card's: counted with the bank's unanswered ones, on Home only)

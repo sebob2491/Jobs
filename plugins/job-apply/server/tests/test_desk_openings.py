@@ -846,7 +846,8 @@ def test_a_desk_without_claude_offers_no_tailoring_prep_me_or_follow_up(srv, job
         assert seen["bar"] == {"tailor": False, "hint": "", "switches": ["auto", "letters"]}, seen
         assert seen["apps"] == {"prep": 0, "follow": 0, "due": [["Follow-up due 2026-10-11", tip]], "menus": 9}, seen
     else:
-        assert seen["bar"] == {"tailor": True, "hint": "Off: your usual resume goes with every application.",
+        # (with Submit for me off the bar says one line, "You press Submit for each one.": no "Off:" lines)
+        assert seen["bar"] == {"tailor": True, "hint": "",
                                "switches": ["auto", "tailor", "letters"]}, seen
         assert seen["apps"] == {"prep": 4, "follow": 1, "menus": 9, "due": [[
             "Follow-up due 2026-10-11",
