@@ -2,10 +2,15 @@
 there is one desk whoever opened it: Claude's tools that have no desk of their own hand their calls to that one, and
 open_job_desk opens its window rather than starting a second desk over the same folder, queue and browser.
 
-A running desk keeps its port and key in its watch file (watch_path), in this folder and nowhere else. The key shows
-saved passwords on a desk run on its own, so it never leaves this module for anything Claude reads: not in an answer,
-an error, a log or a repr. The link speaks to 127.0.0.1 alone, with no proxy and no redirect. The desk runs only the
-tools named in LINKED: nothing here changes a setting, shows a password, quits the desk or submits."""
+A running desk keeps its port and a second key, the link's, in its watch file (watch_path). That key is good for what
+this module asks and nothing else (desk.Desk._allowed: is there a desk, the tools named in LINKED, the wait for mail
+requests, open your own window): nothing here changes a setting, shows a password, quits the desk or submits. The page's
+own key, which does all of that, is in no file. A desk from before 0.4.106 has the page's key in its file (page_key), so
+no key ever leaves this module for anything Claude reads: not in an answer, an error, a log or a repr. The link speaks
+to 127.0.0.1 alone, with no proxy and no redirect.
+
+What this can't keep from a program run as the person: the window it opens is a browser started with a one-time code on
+its command line (window.py), which whoever reads that line first, within its minute, could trade for the page."""
 
 from __future__ import annotations
 
@@ -14,9 +19,12 @@ import ctypes
 import http.client
 import json
 import os
+import secrets
 import sys
+import time
 import urllib.error
 import urllib.request
+from collections.abc import AsyncIterator
 from email.message import Message
 from pathlib import Path
 from typing import IO, Any
@@ -45,6 +53,13 @@ OLDER = ("The Job Desk that's open is an older version. Press Update now in its 
 TAKEN = "The Job Desk is open and has the browser. Hand it the job with desk_apply, or quit the desk first."
 
 
+START_FILE = "desk_starting.json"  # which process is starting a desk over this folder now (Turn)
+START_WAIT = 30  # seconds a start waits on one that runs and doesn't finish, before it starts beside it
+START_LOOK = 0.25  # seconds between its looks
+NO_FILE_WAIT = 3  # and seconds a folder that takes no such file at all holds a start up
+_clock = time.monotonic  # (the tests move it)
+
+
 class LinkError(Exception):
     """Why the running desk didn't do what was asked, in words for the person: never with its key or address."""
 
@@ -59,7 +74,7 @@ WATCH_TIMEOUT_MS = 7_200_000
 
 
 def watch_path(port: int) -> Path:
-    """Where a running desk keeps its port and key, for this link and Claude's watch of its mail requests
+    """Where a running desk keeps its port and the link's key, for this link and Claude's watch of its mail requests
     (job-apply-wait-mail): the person's alone to read, and gone as the desk stops. Never on a command line, where other
     programs see it."""
     return config.home() / f"desk_watch_{port}.json"
@@ -71,6 +86,16 @@ def watch_command(port: int) -> str:
     is this process's own: the one Claude's uv runs."""
     server = (config.PLUGIN_ROOT / "server").as_posix()
     return f'uv run --quiet --frozen --project "{server}" job-apply-wait-mail --desk "{watch_path(port).as_posix()}"'
+
+
+def how_to_see_it() -> str:
+    """What to say of a desk that was asked for its window and opened none (it runs where no browser is found, as
+    Claude's process can): asking it again never would, and nor would its shortcut, which asks the same desk. The whole
+    command, as the plugin's copy has no shortcut and by then Claude, which could tell them, is closed."""
+    server = (config.PLUGIN_ROOT / "server").as_posix()
+    return ("It couldn't open its window. If there is none to be found, close the Claude that opened it (or quit that "
+            "desk), then open it from its Start menu shortcut, if there is one, or run this in a terminal: "
+            f'uv run --project "{server}" job-apply-desk')
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -86,28 +111,50 @@ def straight_opener() -> urllib.request.OpenerDirector:
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
 
+def _let_it_in_front() -> None:
+    """Windows lets a window come to the front only from the program the person is at, or one that program allows: the
+    desk, asked from a start the person just made, is a program in the background, and its window would open behind the
+    others. Where Windows refuses this (Claude's own process asking), the window may."""
+    if sys.platform == "win32":
+        with contextlib.suppress(OSError, AttributeError):
+            # (ASFW_ANY: any program, until the person's next press)
+            ctypes.WinDLL("user32").AllowSetForegroundWindow(ctypes.c_ulong(0xFFFFFFFF))
+
+
 class Link:
-    """A running desk, by its port and key. `busy`: it took the connection and didn't answer in time (at)."""
+    """A running desk, by its port and the key in its watch file. `busy`: it took the connection and didn't answer in
+    time (at). `page_key`: that key is the page's own, as in the file of a desk from before 0.4.106."""
 
-    __slots__ = ("_token", "busy", "port")
+    __slots__ = ("_token", "busy", "page_key", "port")
 
-    def __init__(self, port: int, token: str, busy: bool = False) -> None:
+    def __init__(self, port: int, token: str, busy: bool = False, page_key: bool = False) -> None:
         self.port = port
         self.busy = busy
+        self.page_key = page_key
         self._token = token
 
     def __repr__(self) -> str:
         return f"Link(port={self.port})"
 
-    def page_address(self) -> str:
-        """The desk's page with its key in it: for the person's own second start (desk_open), never for Claude."""
-        return f"http://127.0.0.1:{self.port}/?t={self._token}"
+    def page_address(self) -> str | None:
+        """An older desk's page with its key in it (page_key), or None for any other, whose page's key is its own: for
+        the person's own second start (desk_open), never for Claude."""
+        return f"http://127.0.0.1:{self.port}/?t={self._token}" if self.page_key else None
 
-    def window_address(self) -> str | None:
-        """An address with a one-time code to open the desk's window with, or None (desk_open.window_address)."""
-        from . import desk_open
+    def open_window(self) -> bool:
+        """Have the desk open its own window (or tab: settings.desk_window), and say whether it did. An older desk can't
+        be asked that: its window is opened from here, with the one-time code it gives (desk_open.window_address)."""
+        if (url := self.page_address()) is not None:
+            from . import desk_open, window
 
-        return desk_open.window_address(self.page_address())
+            coded = desk_open.window_address(url)
+            return coded is not None and bool(window.open_window(coded, desk_open._desk_window()))
+        _let_it_in_front()
+        try:
+            said = self._ask(b"", ANSWER_SECONDS, path="/api/window/open")
+        except LinkError:
+            return False
+        return isinstance(said, dict) and said.get("opened") is True
 
     def call(self, tool: str, args: dict[str, Any]) -> Any:
         """What the desk's `tool` answered when run with `args` in the desk's own process."""
@@ -128,14 +175,15 @@ class Link:
             codes.update(watch_command=watch_command(self.port), watch_timeout_ms=WATCH_TIMEOUT_MS)
         return said
 
-    def _ask(self, data: bytes | None, seconds: float, query: str = "") -> Any:
-        """/api/claude, asked (with `data`: a POST) and read. Every failure is a LinkError in words of this module's or
-        the desk's own: an exception's words are never passed on, as one can quote the header that holds the key."""
+    def _ask(self, data: bytes | None, seconds: float, query: str = "", path: str = "/api/claude") -> Any:
+        """`path` (the tools' route, unless said), asked (with `data`: a POST) and read. Every failure is a LinkError in
+        words of this module's or the desk's own: an exception's words are never passed on, as one can quote the header
+        that holds the key."""
         late = (f"The Job Desk didn't answer in {seconds:g} seconds. It may still be doing it: look at its page "
                 "before trying again.")
         gone = "The Job Desk stopped answering. Open it again with open_job_desk()."
         try:
-            request = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/claude{query}", data=data,
+            request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}{query}", data=data,
                                              headers={"x-desk-token": self._token, "content-type": "application/json"})
             opener = straight_opener()
             with opener.open(request, timeout=seconds) as answer:
@@ -204,6 +252,7 @@ def at(port: int, other_process: bool = False) -> Link | None:
         return None
     if (other_process and said.get("pid") == os.getpid()) or _ended(said.get("pid")):
         return None
+    page_key = said.get("page_key") is not False  # (a file that doesn't say is an older desk's)
     try:
         ask = urllib.request.Request(f"http://127.0.0.1:{port}/api/safety", headers={"x-desk-token": token})
         opener = straight_opener()
@@ -212,10 +261,10 @@ def at(port: int, other_process: bool = False) -> Link | None:
             if not isinstance(lines, dict) or not isinstance(lines.get("lines"), list):
                 return None
     except TimeoutError:  # (a connection that couldn't be made in time is a URLError: nothing there)
-        return Link(port, token, busy=True)
+        return Link(port, token, busy=True, page_key=page_key)
     except (OSError, ValueError, http.client.HTTPException):
         return None  # nothing on the port (a desk that ended without tidying up), or something else there
-    return Link(port, token)
+    return Link(port, token, page_key=page_key)
 
 
 def find() -> Link | None:
@@ -257,3 +306,111 @@ def browser_taken() -> str | None:
         return None
     except LinkError as e:
         return OLDER if str(e) == OLDER else TAKEN
+
+
+class Turn:
+    """This process's turn to start a desk over the folder. Two started within a second of each other (the shortcut
+    pressed twice, or it and Claude) each found no desk running and both started one, over one queue and one browser.
+    Whoever makes START_FILE, which only one can, has the turn until its desk is there to be found (find); the file says
+    whose it is. It never keeps every desk from opening: the file of a process that has ended is let go at once, one
+    that runs and doesn't finish is waited on for START_WAIT, and a folder that takes no file is started in without."""
+
+    _held: set[str] = set()  # (the turns this very process has: its pid in an older file is a dead process's)
+
+    def __init__(self) -> None:
+        self.path = config.home() / START_FILE
+        self.mark = secrets.token_hex(8)
+        self.held = False
+        self._blank = False  # its file is made, but took no words (a full disk)
+        self._began = _clock()
+        self._before: object = self  # whose turn it waits on (a file's mark), and since when
+        self._since = self._began
+        self._no_file: float | None = None  # since when the folder has taken no file
+
+    def take(self) -> bool:
+        """Is it this start's turn now: it has made the file, or has waited as long as it will?"""
+        now = _clock()
+        try:
+            config.ensure_home()
+            file = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            self._no_file = None
+        except OSError:  # (no file goes in this folder; or Windows is still taking the last one away)
+            self._no_file = now if self._no_file is None else self._no_file
+            return now - self._no_file >= NO_FILE_WAIT
+        else:
+            self.held = True
+            self._held.add(self.mark)
+            try:
+                with os.fdopen(file, "w", encoding="utf-8") as f:
+                    json.dump({"pid": os.getpid(), "mark": self.mark}, f)
+            except OSError:
+                self._blank = True
+            return True
+        pid, mark = self._read()
+        if mark != self._before:
+            self._before, self._since = mark, now
+        if (pid == os.getpid() and mark not in self._held) or _ended(pid) or now - self._since >= START_WAIT:
+            self._let_go(mark)
+        return now - self._began >= 3 * START_WAIT  # (whatever keeps the file there: a desk all the same)
+
+    def give_back(self) -> None:
+        """The turn is over: its own file goes. (Windows keeps one that another start is reading at that moment: tried
+        a few times, and one that stays goes once this process ends.)"""
+        if not self.held:
+            return
+        self.held = False
+        self._held.discard(self.mark)
+        for _ in range(5):
+            if (mark := self._read()[1]) != self.mark and not (self._blank and mark is None):
+                return
+            try:
+                return self.path.unlink()
+            except OSError:
+                time.sleep(0.02)
+
+    def _read(self) -> tuple[Any, Any]:
+        """The pid and the mark in the file; None for what can't be read (one just made, and not written yet)."""
+        try:
+            said = json.loads(self.path.read_text(encoding="utf-8"))
+            return said["pid"], said["mark"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None, None
+
+    def _let_go(self, mark: Any) -> None:
+        """Take the file with this `mark` away. One start at a time does, and looks at whose it is again first: of two
+        that saw the same dead one, the second would else take away the file the first has made since."""
+        one = self.path.with_suffix(".over")
+        try:
+            os.close(os.open(one, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except OSError:
+            if _clock() - self._began >= 2 * START_WAIT:  # (left by one that ended as it did this)
+                with contextlib.suppress(OSError):
+                    one.unlink()
+            return
+        with contextlib.suppress(OSError):
+            if self._read()[1] == mark:
+                self.path.unlink()
+        with contextlib.suppress(OSError):
+            one.unlink()
+
+
+@contextlib.asynccontextmanager
+async def turn_to_start() -> AsyncIterator[Link | None]:
+    """Before a desk is made in this process (its queue, port and browser): the desk another process has, or has just
+    finished starting, whose window is then the one to open; or None, and this process starts one before it lets go."""
+    import asyncio  # (a second start that finds a desk needs none of it: desk_open)
+
+    turn = Turn()
+    try:
+        link = await asyncio.to_thread(find)
+        while link is None and not turn.take():
+            await asyncio.sleep(START_LOOK)
+            link = await asyncio.to_thread(find)
+        if link is None:  # (one started between the look and the turn)
+            link = await asyncio.to_thread(find)
+        if link is not None:
+            turn.give_back()
+        yield link
+    finally:
+        turn.give_back()

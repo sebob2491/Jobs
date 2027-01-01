@@ -159,8 +159,8 @@ jobs:
         # The desk opens in a window of the person's own Edge (0.4.0: window.py). If Edge wasn't running, the Edge
         # started there is the person's whole browser from then on, so it must not go down with the program that
         # started it (uv's launcher holds what it starts in a job: the review of Nov 9 couldn't check that from
-        # Linux). A second start, as the Start menu makes it, opens the running desk's window and ends: the browser
-        # it started has to be there after it. Where no browser comes up on this machine at all, that's said and
+        # Linux). A second start, as the Start menu makes it, has the running desk open its window and ends: the
+        # browser that came has to be there after it. Where no browser comes up on this machine at all, that's said and
         # nothing is checked (it isn't the installer's to fail for).
         run: |
           $ErrorActionPreference = 'Stop'

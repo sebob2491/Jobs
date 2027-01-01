@@ -6,6 +6,7 @@ on the page for the test. Made-up employers only: the repo is public."""
 import asyncio
 import contextlib
 import json
+import os
 import socket
 import threading
 from urllib.parse import parse_qs, urlsplit
@@ -201,8 +202,8 @@ def test_a_windows_code_opens_the_page_once_within_a_minute_and_otherwise_is_a_w
 
 
 def test_api_window_needs_the_pages_key_and_gives_a_new_code_each_time(srv):
-    """/api/window, which a second start asks for the window's address: an address with a new one-time code each time,
-    and no key in it. Without the page's key, or under another site's name, 403, as every route is."""
+    """/api/window, which an older second start asks for the window's address. An address with a new one-time
+    code each time, and no key in it. Without the page's key, or under another site's name, 403, as every route is."""
     desk = _idle_desk(srv)
 
     async def go():
@@ -228,10 +229,10 @@ def test_api_window_needs_the_pages_key_and_gives_a_new_code_each_time(srv):
 
 def test_a_second_start_opens_with_a_code_or_the_keyed_address_where_the_running_desk_has_no_api_window(srv,
                                                                                                         monkeypatch):
-    """A second start opens the running desk's page with the one-time code /api/window gives. A desk from before
-    /api/window (Not Found there) has its page opened at the address with its key, as before, rather than not at
-    all: in a tab, whatever the profile says, as a window's address goes on the browser's command line, where the key
-    must never be (the second look of Nov 9)."""
+    """A second start meeting a desk from before 0.4.106, whose watch file has the page's key, opens its page with the
+    one-time code /api/window gives. A desk from before /api/window (Not Found there) has its page opened at the
+    address with its key, as before, rather than not at all: in a tab, whatever the profile says, as a window's address
+    goes on the browser's command line, where the key must never be (the second look of Nov 9)."""
     opened: list[tuple[str, str]] = []
     monkeypatch.setattr(window, "open_window", lambda url, mode: opened.append((url, mode)) or mode)
     older = [False]
@@ -251,6 +252,8 @@ def test_a_second_start_opens_with_a_code_or_the_keyed_address_where_the_running
     async def go():
         await desk.start(port=0, open_browser=False)
         try:
+            watch_path(desk.port).write_text(json.dumps({"port": desk.port, "token": desk.token, "pid": os.getpid()}),
+                                             encoding="utf-8")
             assert await asyncio.to_thread(desk_module.main, ["--port", str(desk.port)]) == 0
             older[0] = True
             async with _client(desk) as c:
@@ -681,3 +684,33 @@ def test_open_the_posting_on_the_last_card_goes_to_the_usual_browser_from_the_de
     own, tab = run(go())
     assert own == ([("POST", "/api/open", {"url": "https://example.com/0"})], ["https://example.com/0"], 1), own
     assert tab == ([], ["https://example.com/0"]), tab
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_a_tab_an_older_copy_opened_has_the_desk_open_its_window_and_says_so(srv, monkeypatch):
+    """A second start from before 0.4.106 reads the link's key as the page's, and opens the page with it in a tab. The
+    desk tells that tab nothing; it asks for the desk's own window once, and says what happened."""
+    opened: list[str] = []
+    monkeypatch.setattr(window, "open_window", lambda url, mode: opened.append(url) or mode)
+    desk = _idle_desk(srv)
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await page.goto(f"http://127.0.0.1:{desk.port}/?t={desk.link_key}")
+                await page.wait_for_selector("#notices .notice")
+                said = await page.inner_text("#notices")
+                # (a page whose key is no desk's: as it always said)
+                other = await browser.new_page()
+                await other.goto(f"http://127.0.0.1:{desk.port}/?t=a-key-of-before")
+                await other.wait_for_selector("#notices .notice")
+                return said, await page.evaluate("state"), await other.inner_text("#notices")
+        finally:
+            await desk.stop()
+
+    said, state, before = run(go())
+    assert "The Job Desk opened beside this page. You can close this one." in said and "update that copy" in said
+    assert state is None and "this window's key is out of date" in before
+    assert len(opened) == 1 and opened[0] == f"http://127.0.0.1:{desk.port}/?c={_code(opened[0])}", opened

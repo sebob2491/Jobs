@@ -7854,6 +7854,7 @@ function refresh() {
 // version before after an update that didn't finish) and that this window can be closed (and stops asking); a desk that answers any other way is this one again, and the page reloads. A desk
 // that hasn't answered UPDATE_LONG seconds on says how to open it
 let updateDown = false, updateDownAt = 0;
+let askedForWindow = false;  // (load: a refused page asks the desk for its window once)
 const UPDATE_LONG = 180;
 // Each opening's own run put on its row, and New off once it has one (the desk's state() does the same): the rows come
 // without them, and are kept from one refresh to the next
@@ -7922,6 +7923,17 @@ async function load(at = changes) {
         ? `<p class="notice info">The Job Desk is updating. This window will show it again when it is back.</p>`
         : `<p class="notice bad">Problem: the Job Desk hasn't come back from its update yet. Open the Job Desk again.</p>`;
       return;
+    }
+    // (a tab an older copy of the Job Desk opened, with the only key it can read, the watch file's: the page is refused
+    // to it, but it may ask the desk to open its window. Asked once, before anything has been shown)
+    if (e.status === 403 && token && !state && !askedForWindow) {
+      askedForWindow = true;
+      if ((await api("/api/window/open", {}).catch(() => ({}))).opened) {
+        stopped = true;
+        $("notices").innerHTML = `<p class="notice info">The Job Desk opened beside this page. You can close this one. `
+          + `An older copy of the Job Desk opened it: update that copy, and it opens the right one.</p>`;
+        return;
+      }
     }
     $("notices").innerHTML = e.status === 403
       ? `<p class="notice bad">Problem: the desk was restarted, and this window's key is out of date. Close it and open the Job Desk again.</p>`

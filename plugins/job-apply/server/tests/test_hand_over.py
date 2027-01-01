@@ -348,13 +348,14 @@ def test_before_setup_nothing_is_queued_and_no_desk_is_started(srv, handed, job_
     assert not handed.applier.runs and handed.read == [] and not list(config.home().glob("desk_watch_*.json"))
 
 
-def test_with_no_desk_running_one_is_opened_with_its_window_and_given_the_jobs(srv, monkeypatch):
+@pytest.mark.parametrize("window_opens", [True, False])
+def test_with_no_desk_running_one_is_opened_with_its_window_and_given_the_jobs(srv, monkeypatch, window_opens):
     from job_apply import window
 
     monkeypatch.setattr(desk_module, "_desk", None)
     monkeypatch.setattr(pipeline.Applier, "start", lambda self: None)
     opened = []
-    monkeypatch.setattr(window, "open_window", lambda url, mode: opened.append(url) or mode)
+    monkeypatch.setattr(window, "open_window", lambda url, mode: opened.append(url) or (mode if window_opens else ""))
     job = saved(srv)
     assert run(srv.desk_jobs()) == {"open": False, "why": "The Job Desk isn't open: open it with open_job_desk()."}
     assert desk_module._desk is None and not opened
@@ -367,7 +368,8 @@ def test_with_no_desk_running_one_is_opened_with_its_window_and_given_the_jobs(s
 
     said, again = run(go())
     assert [q["job_id"] for q in said["queued"]] == [job["id"]] and len(opened) == 1
-    assert said["note"].endswith("The Job Desk was opened, with its window.") and "opened" not in again["note"]
+    assert said["note"].endswith("The Job Desk was opened, with its window.") is window_opens
+    assert ("close the Claude that opened it" in said["note"]) is not window_opens and "opened" not in again["note"]
     assert whys(again) == [hand_over._HAS["queued"]] and "emailed_codes" not in again
     assert said["emailed_codes"] == desk_module._desk.mail_watch()  # (as open_job_desk answers, which no one called)
     assert "watch_command" in said["emailed_codes"]
@@ -567,6 +569,66 @@ def test_a_link_that_led_to_the_sites_list_of_jobs_isnt_queued(srv, handed, monk
     said = run(srv.desk_apply(urls=[url]))
     assert (len(said["queued"]), len(jobs_in(srv))) == ((1, 1) if queued else (0, 0)), said
     assert [u["why"] for u in said["unread"]] == ([] if queued else [hand_over.NO_POSTING])
+
+
+def _added_on_the_page(srv, d, text):
+    """What the page's Add job links is answered."""
+    from types import SimpleNamespace
+
+    async def body():
+        return {"text": text}
+
+    asked = SimpleNamespace(headers={"host": "127.0.0.1", "x-desk-token": d.token}, json=body)
+    return json.loads(run(d.add_view(asked)).body)["added"]
+
+
+_LANDED = [
+    (LIST, SITE + "/job/77-technician", SITE + "/careers", False), (LIST, SITE + "/job/77", SITE + "/", False),
+    (LIST, "https://short.example.org/a1", SITE + "/careers", False),
+    (LIST, "https://jobs.example.com/job/77", SITE + "/en-us/jobs/", False),
+    (page_of("Careers", "<h1>This job is no longer available</h1>" + WALL), SITE + "/job/77", SITE + "/careers", False),
+    # every other is added, as it was: a list of jobs itself, another address of the job, another job, a list with a
+    # job named in its address, a page that is the posting wherever it stands, and what is the person's to pass
+    (LIST, SITE + "/careers", SITE + "/careers", True), (LIST, SITE + "/job/77", SITE + "/job/77-technician", True),
+    (LIST, SITE + "/job/77", SITE + "/job/88", True), (LIST, SITE + "/job/77", SITE + "/careers?gh_jid=77", True),
+    (LIST, SITE + "/job/77", SITE + "/careers#job-77", True),
+    # (a site's home or list asked for as such, whose own address the site tidies: a small shop's one posting)
+    (LIST, SITE + "/careers?utm_source=li", SITE + "/careers", True), (LIST, SITE + "/", SITE + "/en/", True),
+    (LIST, "https://careers.example.com/", SITE + "/careers", True),
+    (LIST, SITE + "/careers?gh_jid=77", SITE + "/careers", False),
+    (page_of("Technician", LOOKS_REAL, {"description": "Repairs tools."}), SITE + "/job/77", SITE + "/careers", True),
+    (page_of("Sign in to your account", WALL), SITE + "/job/77", SITE + "/", True),
+    (page_of("Just a moment...", "Verify you are human. " * 20), SITE + "/job/77", SITE + "/", True),
+    (page_of("Page not found", WALL), SITE + "/job/77", SITE + "/job/77", True),
+    (page_of("1,000+ Technician jobs", WALL), "https://www.linkedin.com/jobs/view/4012345678",
+     "https://www.linkedin.com/jobs", True)]
+
+
+@pytest.mark.parametrize("page, url, at, added", _LANDED, ids=[
+    "the list", "the home page", "from a short link", "from another host", "a list that says it closed",
+    "the list asked for", "its new address", "another job", "the list, its number named", "the list, its place named",
+    "the list, from somewhere", "the home asked for", "a careers host asked for", "a job in the list's query",
+    "its own data", "a sign-in", "a bot check", "an error page", "LinkedIn"])
+@pytest.mark.parametrize("plain", [True, False], ids=["the plain read", "the browser alone"])
+def test_a_closed_jobs_link_the_person_adds_that_led_to_the_sites_list_is_said_to_be_no_posting(
+        srv, handed, monkeypatch, page, url, at, added, plain):
+    """It was added under the careers page's title, and Apply filled in the first job there. Only that link: the page is
+    where Claude's tool sends the person with the ones it can't read."""
+    refused(handed)
+    if plain:
+        async def fetch(asked):
+            posting = postings.finalize(postings.parse_html(page, asked))
+            posting.seen["landed"] = at
+            return posting
+        handed.fetch = fetch
+    drawn(srv, monkeypatch, page, at=at)
+    (said,) = _added_on_the_page(srv, handed, url)
+    if added:
+        assert said.get("job_id") and "error" not in said and len(jobs_in(srv)) == 1, said
+    else:
+        assert "job_id" not in said and jobs_in(srv) == [], said
+        assert said == {"url": url, "error": hand_over.LED_TO_LIST}
+        assert said["error"].startswith("no job posting was found at that address")
 
 
 @pytest.mark.parametrize("title, words, why", [

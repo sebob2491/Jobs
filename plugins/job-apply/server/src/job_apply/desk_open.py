@@ -28,19 +28,19 @@ def _desk_window() -> str:
         return config.DESK_WINDOW_DEFAULT
 
 
-def running_desk(port: int) -> str | None:
-    """The page of a Job Desk already running on this port, or None: its watch file's key (watch_path), as the desk
-    answering on the port takes it (desk_link.at). A second start (the Start menu's Job Desk pressed again, or one
-    Claude's plugin serves) opens that desk's page, never a second desk on another port with the same queue and
+def running_desk(port: int) -> desk_link.Link | None:
+    """The Job Desk already running on this port, or None: its watch file's key (watch_path), as the desk answering on
+    the port takes it (desk_link.at). A second start (the Start menu's Job Desk pressed again, or one Claude's plugin
+    serves) has that desk open its window, and never starts a second desk on another port with the same queue and
     browser."""
-    link = desk_link.at(port)
-    return None if link is None else link.page_address()
+    return desk_link.at(port)
 
 
 def window_address(url: str) -> str | None:
-    """For a second start: the running desk at `url` (running_desk's, with its key) asked for an address with a
-    one-time code (/api/window), to open its window with. None where it can't give one (a desk from before
-    /api/window, or one that doesn't answer in time): main then opens `url` itself, in a tab."""
+    """For a desk from before 0.4.106, whose watch file has the page's key: the running desk at `url` (with that key)
+    asked for an address with a one-time code (/api/window), to open its window with. None where it can't give one (a
+    desk from before /api/window, or one that doesn't answer in time): open_running then opens `url` itself, in a
+    tab."""
     parts = urlsplit(url)
     token = parse_qs(parts.query).get("t", [""])[0]
     # (nothing is sent after the headers: an answer that came before what was sent had been read made Windows reset
@@ -66,25 +66,32 @@ def on_a_terminal() -> bool:
     return sys.stdout is not None and sys.stdout.isatty()
 
 
+def open_running(link: desk_link.Link, open_browser: bool) -> None:
+    """A second start's whole work: have the desk already running open its window, and say so. Nothing it says or is
+    told holds the page's key, but for an older desk's: its address on the person's own terminal alone (what runs this
+    may be Claude's)."""
+    said, url = "The Job Desk is already running", link.page_address()
+    said += f": {url}" if url is not None and on_a_terminal() else "."
+    if not open_browser:
+        said += " Run this without --no-browser to open its window."
+    # (an older desk with no code to give: the address with the key, in a tab of the usual browser, never on a browser's
+    # command line, where a window's address goes: the review of Nov 9)
+    elif link.open_window() or (url is not None and window.open_window(url, "tab")):
+        said += " Its window was opened."
+    else:
+        said += f" {desk_link.how_to_see_it()}"
+    print(said, flush=True)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Open the Job Desk: the page of the one already running, or else a desk run on its own (without Claude Code)."""
     ap = argparse.ArgumentParser(description="Open the Job Desk")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--no-browser", action="store_true", help="don't open the Job Desk's window")
     args = ap.parse_args(argv)
-    if (url := running_desk(args.port)) is not None:
-        # (its address on the person's own terminal alone: the key in it shows the saved passwords, and what runs this
-        # may be Claude's)
-        said = f"The Job Desk is already running: {url}" if on_a_terminal() else "The Job Desk is already running."
-        print(said + (" Run this without --no-browser to open its window." if args.no_browser else ""), flush=True)
-        if not args.no_browser:
-            coded = window_address(url)
-            if coded is not None:
-                window.open_window(coded, _desk_window())
-            else:
-                # (no code to be had: the address with the key, in a tab of the usual browser, never on a browser's
-                # command line, where a window's address goes: the review of Nov 9)
-                window.open_window(url, "tab")
+    # (on that port, or on another where that one was taken: one desk over this folder)
+    if (link := running_desk(args.port) or desk_link.find()) is not None:
+        open_running(link, not args.no_browser)
         return 0
     from . import desk
 
