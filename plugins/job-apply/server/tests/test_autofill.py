@@ -7227,6 +7227,40 @@ def test_the_desk_still_answers_where_the_profile_plainly_says(prof, label, job,
     assert _worked(label, prof, job) == want, label
 
 
+_CARVANA = {"company": "Carvana"}
+
+
+@pytest.mark.parametrize("label, job", [
+    ("Are you a former Carvana employee?*", _CARVANA), ("Are you a former Carvana team member?", _CARVANA),
+    ("Are you a former Texas Roadhouse employee?", {"company": "Texas Roadhouse"}),
+])
+def test_are_you_a_former_employee_here_is_answered_as_have_you_worked_here(label, job):
+    """No and Yes as the plain wording's; someone there now isn't a former employee, and has worked there: asked."""
+    here = job["company"]
+    assert _worked(label, _WHOLE_FAB, job) == "No" and _worked(label, _at(here), job) == "Yes"
+    for p in (_at(here, end="present"), _fab(), Profile(
+            {**_WHOLE_FAB.data, "history": {**_WHOLE, "agency_or_contract_work": True}})):
+        assert _worked(label, p, job) is None, label
+
+
+@pytest.mark.parametrize("label", [
+    "Are you a former Carvana Detailing employee?", "Are you a former DriveTime employee?",
+    "Are you a former Carvana or DriveTime employee?", "Are you a former Carvana contractor?",
+    "Are you a former Carvana employee's spouse?", "Are you a former Carvana employee in good standing?",
+    "Is your spouse a former Carvana employee?", "Are you not a former Carvana employee?",
+    "Are you a former Carvana brand employee?", "Are you a former Carvana employee eligible for rehire?",
+    "Are you a former company employee?",
+])
+def test_a_former_employees_question_that_says_more_is_asked(label):
+    for p in (_WHOLE_FAB, _at("Carvana"), _at("Carvana", end="present")):
+        assert _worked(label, p, _CARVANA) is None, label
+
+
+def test_any_company_of_the_employers_is_still_asked():
+    assert _worked("Are you a former Texas employee?", _WHOLE_FAB, {"company": "Texas Roadhouse"}) is None
+    assert _worked("Have you previously been employed by any Micron Company?", _WHOLE_FAB) is None
+
+
 def test_a_yes_for_a_time_holds_only_inside_it():
     """A job there that ended a month ago is in "the past 12 months"; one that ended two years ago isn't (asked)."""
     from datetime import date, timedelta
@@ -7582,6 +7616,75 @@ def test_hourly_pay_answers_only_the_plain_question(label):
     p.data["answers"] = [{"match": pay["match"], "answer": "$85,000 per year", "bank": "desired_pay"}]
     for box in (f(label), f(label, input_type="number"), f(label, "textarea")):
         assert resolve_field(box, p) is None, (label, box)
+
+
+def _said_pay(said: str, **prefs) -> Profile:
+    """_hourly_person who gave the common question about pay this answer."""
+    from job_apply import config as _config
+    pay = next(q for q in _config.question_bank() if q["id"] == "desired_pay")
+    p = _hourly_person(**prefs)
+    p.data["answers"] = [{"match": pay["match"], "answer": said, "bank": "desired_pay"}]
+    return p
+
+
+@pytest.mark.parametrize("label", [
+    "Desired hourly pay", "Desired hourly rate*", "What is your desired hourly rate?", "Expected pay rate per hour",
+    "What hourly wage are you looking for?", "Hourly rate desired",
+])
+def test_the_plain_hourly_question_takes_a_kept_pay_that_is_by_the_hour(label):
+    """The common question's "$25 per hour", after the profile's desired_hourly; never a pay that doesn't say it is by
+    the hour, nor one that says another unit, nor in a list."""
+    p = _said_pay("$25 per hour")
+    assert _answer(label, p) == "$25 per hour", label
+    assert resolve_field(f(label), p).rule == f"answers[{p.data['answers'][0]['match']}]"  # (that question's, by name)
+    assert resolve_field(f(label, input_type="number"), p).value == "25"
+    assert _answer(label, _said_pay("$25 per hour", desired_hourly="$18")) == "$18"
+    for said in ("$60,000 per year", "$25", "$1,000 a week", "$25 per hour or $52,000 a year", "Negotiable"):
+        assert _answer(label, _said_pay(said)) is None, (label, said)
+    assert resolve_field(f(label, "select", options=["$20 - $30", "$25 per hour"]), p) is None
+    assert resolve_field(f(label, section="Work Experience 1"), p) is None
+    assert resolve_field(f(label, section="Reference 1"), p) is None
+
+
+@pytest.mark.parametrize("label", [
+    "What is your desired salary/hourly rate?*", "What is your desired base salary or hourly pay rate?*",
+    "Desired salary or hourly rate", "Desired hourly rate or annual salary",
+    "What are your compensation expectations for this position? Please provide your desired hourly rate or salary "
+    "range.",
+])
+def test_a_question_that_takes_either_unit_takes_a_kept_pay_with_its_unit(label):
+    """"$25 per hour" and "$60,000 per year" as they were written, in a box for words alone: a bare figure, and a
+    number box, which can't say which, are asked."""
+    for said in ("$25 per hour", "$28/hr", "$60,000 per year", "60k annually"):
+        for kind in ("text", "textarea"):
+            assert _answer(label, _said_pay(said), kind=kind) == said, (label, said, kind)
+        assert resolve_field(f(label, input_type="number"), _said_pay(said)) is None
+        assert resolve_field(f(label, "text", numeric=True), _said_pay(said)) is None
+        assert resolve_field(f(label, "number"), _said_pay(said)) is None
+        assert resolve_field(f(label, "select", options=[said, "Other"]), _said_pay(said)) is None
+        assert resolve_field(f(label, section="Employment 1"), _said_pay(said)) is None
+    for said in ("$60,000", "25", "$5,000 a month", "$1,000 per week", "Hourly, negotiable"):
+        assert _answer(label, _said_pay(said)) is None, (label, said)
+    assert _answer(label, _hourly_person()) is None  # (never the profile's yearly one, which doesn't say its unit)
+
+
+@pytest.mark.parametrize("label", [
+    "Desired wages per week?", "Desired weekly salary or hourly rate", "Minimum desired salary/hourly rate",
+    "What is your minimum desired salary or hourly rate?", "What is your current salary/hourly rate?",
+    "What was your salary/hourly rate at your last job?", "Maximum desired salary or hourly rate",
+    "Desired salary or hourly rate for night shift", "Desired monthly salary or hourly rate",
+    "What is your spouse's desired salary/hourly rate?", "Desired salary/hourly rate for overtime",
+    "What is your desired salary/hourly rate and how many hours do you want?",
+    "What are your compensation expectations for this position? Please provide your current hourly rate or salary.",
+    "What are your compensation expectations for the night shift? Please provide your desired hourly rate or salary "
+    "range.",
+    "Maximum desired hourly rate", "Desired hourly rate for night shift", "Minimum hourly rate you would accept",
+    "What was your hourly wage at your previous employer?", "Current hourly rate",
+])
+def test_a_kept_pay_goes_in_no_other_question_about_pay(label):
+    for said in ("$25 per hour", "$60,000 per year"):
+        for box in (f(label), f(label, "textarea"), f(label, input_type="number")):
+            assert resolve_field(box, _said_pay(said)) is None, (label, said, box)
 
 
 @pytest.mark.parametrize("label", [
@@ -8764,6 +8867,38 @@ def test_the_us_persons_question_with_its_definition_in_brackets_is_answered():
     # (a refugee is a U.S. person and may have such an application pending: the note is a citizen's alone)
     assert _person_said(_US_NOTE, holder) is None
     assert _person_said(_US_LISTED, _persons(False, False)) is None  # (a temporary resident isn't in the profile)
+
+
+_US_DEFINED_AS = ("* Are you a U.S. person? (which is defined as a U.S. Citizen, a U.S. Lawful Permanent Resident "
+                  "(i.e. 'Green Card Holder'), a Political Asylee, or a Refugee under the U.S. Export Control Laws.)")
+
+
+@pytest.mark.parametrize("label", [
+    _US_DEFINED_AS, _US_DEFINED_AS + "*", _US_DEFINED_AS.replace("which is defined", "defined"),
+    _US_DEFINED_AS.replace("'Green Card Holder'", "\u2018Green Card Holder\u2019"),
+])
+def test_a_us_person_defined_as_the_four_is_the_bare_question(label):
+    yes = "Yes, I am a U.S. person"
+    said = [_person_said(label, p) for p in (_persons(True, None), _persons(False, True), _persons(None, None))]
+    assert said == [yes, yes, None], label
+    assert _person_said(label, _persons(False, False)) == "No, I am not a U.S. person"
+
+
+@pytest.mark.parametrize("old, new", [
+    ("Laws.)", "Laws, and have never held another citizenship.)"), ("Laws.)", "Laws, and who resides in Arizona.)"),
+    ("Laws.)", "Laws.) Do you hold an active clearance?"), ("a Political Asylee", "a citizen of Canada"),
+    ("a U.S. Citizen,", "a U.S. Citizen by birth,"), ("which is defined", "which is not defined"),
+    ("a U.S. Lawful Permanent Resident (i.e. 'Green Card Holder'), a Political Asylee, or a Refugee",
+     "a U.S. National"),
+    (", a Political Asylee, or a Refugee", ""), ("(i.e. 'Green Card Holder')", "(not a 'Green Card Holder')"),
+    ("Are you a", "Is your spouse a"), ("Are you a", "Are you not a"), ("under the U.S.", "under the Canadian"),
+    ("(i.e. 'Green Card Holder')", "(i.e. 'Green Card Holder' for five years)"),
+])
+def test_a_us_person_defined_as_anything_else_is_asked(old, new):
+    label = _US_DEFINED_AS.replace(old, new)
+    assert label != _US_DEFINED_AS
+    for p in (_persons(True, True), _persons(False, True), _persons(False, False)):
+        assert _person_said(label, p) is None, label
 
 
 @pytest.mark.parametrize("label", [
