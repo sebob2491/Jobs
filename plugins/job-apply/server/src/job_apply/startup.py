@@ -43,6 +43,11 @@ def anothers() -> bool:
     return whose is not None and bool(whose.slug)
 
 
+def only_the_firsts() -> bool:
+    """Is the switch left off the page because this is a second person's desk, where the first's would have it?"""
+    return _windows() and updates.installed_copy() and anothers()
+
+
 def command() -> str:
     """The installer's "Job Desk" shortcut's command, with --no-browser: the desk starts out of sight."""
     uvw = config.PLUGIN_ROOT.parent / "bin" / "uvw.exe"

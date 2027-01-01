@@ -9,7 +9,9 @@ import argparse
 import http.client
 import json
 import re
+import subprocess
 import sys
+import time
 import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
@@ -17,6 +19,9 @@ from . import config, desk_link, people, window
 from .desk_link import watch_path as watch_path  # (kept here too, where it's always been)
 
 DEFAULT_PORT = 8765
+OPEN_SECONDS = 60  # how long another person's desk is given to start before the page says it is taking long (open_for)
+OPEN_LOOK = 0.25  # seconds between the looks for it
+_clock = time.monotonic  # (the tests move it)
 
 
 def _desk_window() -> str:
@@ -81,6 +86,40 @@ def open_running(link: desk_link.Link, open_browser: bool) -> None:
     else:
         said += f" {desk_link.how_to_see_it()}"
     print(said, flush=True)
+
+
+def open_for(person: people.Person) -> None:
+    """`person`'s own Job Desk in front of whoever asked: the one running over their folder opens its window, and where
+    none is, one is started over it, on its own (window.start_detached), which opens its window itself. It is waited for
+    until it answers. LinkError, in words for the person, where it didn't come."""
+    link = desk_link.find(person.folder)
+    if link is not None:
+        if link.busy:
+            raise desk_link.LinkError(f"{person.name}'s Job Desk is running and too busy to answer just now. Try "
+                                      "again in a minute.")
+        if not link.open_window():
+            raise desk_link.LinkError(f"{person.name}'s Job Desk is running, but it couldn't open its window. Try "
+                                      "again in a minute.")
+        return
+    try:
+        process, _ = window.start_detached(
+            [sys.executable, "-m", "job_apply.desk_open"], env=people.environment(person), cwd=str(person.folder),
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError as e:
+        raise desk_link.LinkError(f"{person.name}'s Job Desk couldn't be started ({type(e).__name__}). Try again in a "
+                                  "minute.") from None
+    until = _clock() + OPEN_SECONDS
+    while True:
+        ended = process.poll() is not None  # (asked first: one that ended may have found another just started)
+        if desk_link.find(person.folder) is not None:
+            return
+        if ended:
+            raise desk_link.LinkError(f"{person.name}'s Job Desk stopped as it started. Try again. If it stops again, "
+                                      "restart the computer and open it once more.")
+        if _clock() > until:
+            raise desk_link.LinkError(f"{person.name}'s Job Desk is taking long to open. Its window may still come: "
+                                      "wait a minute before you try again.")
+        time.sleep(OPEN_LOOK)
 
 
 def main(argv: list[str] | None = None) -> int:

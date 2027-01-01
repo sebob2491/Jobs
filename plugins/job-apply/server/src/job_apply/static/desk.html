@@ -6,6 +6,8 @@
 <!-- (the page's address carries its access token: no link out of it takes the address along, the review of Oct 15) -->
 <meta name="referrer" content="no-referrer">
 <title>Job Desk</title>
+<!-- (whose page this is, where it is a second person's: a mark the desk writes in as it gives the page) -->
+<meta name="desk-folder" content="">
 <!-- Look (Settings, Updates and about): Light or Dark, kept in this browser (localStorage's desk-theme), set on <html>
      here, before the page draws, so it never shows the wrong colors first; Match my computer keeps none -->
 <script>try { const look = localStorage.getItem("desk-theme"); if (look === "light" || look === "dark") document.documentElement.dataset.theme = look; } catch (e) {}</script>
@@ -81,6 +83,18 @@ body > .app { display: grid; grid-template-columns: 244px minmax(0, 1fr); height
 .brand { display: flex; align-items: center; gap: 10px; padding: 2px 8px 16px; }
 .brand .logo { width: 30px; height: 30px; }
 .brand b { font-size: 15.5px; font-weight: 700; letter-spacing: -.01em; }
+.brand-w { display: grid; flex: 1; min-width: 0; }
+/* who the desk is for, under its name (two people on one computer) */
+.more.people { display: block; min-width: 0; }
+/* (fixed, where it stands: the side menu, narrower than it on a small window, would cut it off) */
+.more.people .menu-panel { position: fixed; top: auto; left: auto; margin-top: 4px; max-width: calc(100vw - 32px); }
+button.forwho { display: flex; align-items: center; justify-content: flex-start; gap: 4px; max-width: 100%; height: auto; min-height: 24px;
+  margin: 0 0 0 -4px; padding: 1px 4px; border: 0; border-radius: 6px; background: none; box-shadow: none; color: var(--body); font-size: 12.5px; }
+button.forwho:hover { background: var(--hover); }
+button.forwho > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.forwho .ico { width: 12px; height: 12px; flex: none; }
+.people .menu-panel [aria-current="true"] { color: var(--text); font-weight: 600; cursor: default; }
+.people .menu-panel hr { width: 100%; margin: 4px 0; border: 0; border-top: 1px solid var(--line); }
 .nav { display: flex; flex-direction: column; gap: 2px; }
 .nav a { display: flex; align-items: center; gap: 11px; height: 36px; padding: 0 10px; border-radius: 8px;
   color: var(--body); text-decoration: none; font-weight: 500; font-size: 13.5px; flex: none; }
@@ -938,6 +952,10 @@ body.stopped > :not(#stopped) { display: none; }
   .side { padding: 14px 10px 10px; align-items: center; }
   .brand { padding: 2px 0 14px; }
   .brand b, .nav a .label { display: none; }
+  .brand { flex-direction: column; gap: 4px; }
+  .brand-w { flex: none; }
+  button.forwho { max-width: 52px; margin: 0; padding: 1px 2px; font-size: 11px; }
+  button.forwho .ico, button.forwho .wide { display: none; }
   .queue { align-self: stretch; padding: 0; border: 0; background: none; box-shadow: none; }
   .queue:has(#pause-btn[hidden]) { display: none; }  /* (only Clear the queue to show: nothing to show here) */
   .queue .r1, .queue p, .queue .bar, #clear-queue-btn { display: none; }
@@ -1023,7 +1041,12 @@ body.stopped > :not(#stopped) { display: none; }
   <!-- the side menu: the seven pages (route shows the one in the address), how the queue is doing, and the person.
        Each link's number, the queue's words and the person are drawn by renderMenu -->
   <aside class="side">
-    <div class="brand"><svg class="logo" aria-hidden="true"><use href="#logo"/></svg><b>Job Desk</b></div>
+    <div class="brand"><svg class="logo" aria-hidden="true"><use href="#logo"/></svg><span class="brand-w"><b>Job Desk</b>
+      <!-- who the desk is for, once two people use this computer: a card's More menu's own kind of menu (.more, below),
+           drawn by renderPeople -->
+      <span class="more people" id="people" data-more="people" hidden>
+        <button class="forwho" id="people-btn" data-more-button aria-haspopup="menu" aria-expanded="false" aria-controls="people-menu"><span id="people-for"></span><svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></button>
+        <span class="menu-panel" role="menu" id="people-menu" aria-labelledby="people-btn" hidden></span></span></span></div>
     <nav class="nav" aria-label="Pages">
       <a href="#home" title="Home" aria-label="Home"><svg class="ico" aria-hidden="true"><use href="#i-home"/></svg><span class="label">Home</span><span class="count warn" id="nav-home" hidden></span></a>
       <a href="#openings" title="Openings" aria-label="Openings"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg><span class="label">Openings</span><span class="count" id="nav-openings" hidden></span></a>
@@ -1407,6 +1430,7 @@ body.stopped > :not(#stopped) { display: none; }
                   <p class="s" id="ap-start-said"></p></div>
                 <input type="checkbox" class="switch" id="ap-start" aria-labelledby="ap-start-name" aria-describedby="ap-start-said">
               </div>
+              <div class="setrow" id="ap-start-other" hidden><div><p class="s">Starting when you sign in to Windows is for the first person's desk alone. Open this one yourself.</p></div></div>
               <div class="setrow" id="ap-open-row" hidden><div><p class="s">Autopilot works while the desk is open.</p></div></div>
             </section>
             <section class="card" aria-labelledby="panel-applying-h">
@@ -1584,8 +1608,9 @@ body.stopped > :not(#stopped) { display: none; }
               </div>
               <div class="setrow" id="set-email-codes-row">
                 <div><p class="t" id="set-email-codes-name">Let Claude read codes through Gmail</p>
-                  <p class="s" id="set-email-codes-said">Without an app password, Claude reads the code through its Gmail connector while your chat is open, and the desk puts it in.</p></div>
-                <input type="checkbox" class="switch" id="set-email-codes" data-setting="email_codes" aria-labelledby="set-email-codes-name" aria-describedby="set-email-codes-said">
+                  <p class="s" id="set-email-codes-said">Without an app password, Claude reads the code through its Gmail connector while your chat is open, and the desk puts it in.</p>
+                  <p class="s" id="set-email-codes-two" hidden></p></div>
+                <input type="checkbox" class="switch" id="set-email-codes" data-setting="email_codes" aria-labelledby="set-email-codes-name" aria-describedby="set-email-codes-said set-email-codes-two">
               </div>
               <!-- (the Site passwords card's paragraph about email, moved here: Plain wording, Version D) -->
               <details class="setmore"><summary>How this works</summary>
@@ -1763,6 +1788,17 @@ body.stopped > :not(#stopped) { display: none; }
                 <div><p class="t" id="files-name">Your files</p>
                   <p class="s" id="files-said"></p></div>
                 <button class="btn" id="open-home" data-act="open-home" aria-describedby="files-name files-said">Open the folder</button>
+              </div>
+            </section>
+            <!-- (who uses the desk here: each person a folder and a desk of their own, people.py; a name adds one and opens
+                 their desk, which begins at setup) -->
+            <section class="card" id="people-card" aria-labelledby="people-h" hidden>
+              <div class="setrow">
+                <div><p class="t" id="people-h">Someone else uses this computer</p>
+                  <p class="s" id="people-said">Add a person and they get a Job Desk of their own, in its own window: their profile, answers, passwords and jobs. Nothing of yours goes into it, and nothing of theirs comes into yours.</p></div>
+                <form class="acts" id="person-form">
+                  <input type="text" id="person-name" maxlength="40" autocomplete="off" spellcheck="false" placeholder="First name" aria-label="Their first name">
+                  <button class="btn" id="person-add" aria-describedby="people-h people-said">Add a person</button></form>
               </div>
             </section>
             <!-- the version, and what closing the window does: a desk run on its own (state.standalone) carries on in the
@@ -2066,6 +2102,12 @@ body.stopped > :not(#stopped) { display: none; }
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <script>
 "use strict";
+// What this page keeps in the browser is one person's: two people's desks can have the same address at different times
+// (127.0.0.1 and its port), and the browser keeps by address. A second person's page says whose it is (desk-folder, a
+// mark the desk writes in), and keeps under names of its own. The look, light or dark, is the computer's
+const WHOSE = document.querySelector('meta[name="desk-folder"]').content;
+const keptAs = (key) => WHOSE ? `${key}:${WHOSE}` : key;
+const pageStore = {getItem: (key) => localStorage.getItem(keptAs(key)), setItem: (key, value) => localStorage.setItem(keptAs(key), value)};
 const params = new URLSearchParams(location.search);
 let token = params.get("t") || "";
 try { if (token) sessionStorage.setItem("desk-token", token); else token = sessionStorage.getItem("desk-token") || ""; } catch (e) {}
@@ -2080,15 +2122,15 @@ let filter = "recommended";
 // Where each opening stands, for the bar over the list (kept in this browser only): every one, or one group
 const STOP_KEY = "desk-stop-filter";
 let stopFilter = "any";
-try { stopFilter = localStorage.getItem(STOP_KEY) || "any"; } catch (e) {}
+try { stopFilter = pageStore.getItem(STOP_KEY) || "any"; } catch (e) {}
 // And My applications' group picked (kept in this browser only): every application, or one group
 const APP_GROUP_KEY = "desk-app-group";
 let appGroup = "all";
-try { appGroup = localStorage.getItem(APP_GROUP_KEY) || "all"; } catch (e) {}
+try { appGroup = pageStore.getItem(APP_GROUP_KEY) || "all"; } catch (e) {}
 // The openings' order (kept in this browser only): fit, pay or newest
 const SORT_KEY = "desk-sort";
 let sortBy = "fit";
-try { sortBy = localStorage.getItem(SORT_KEY) || "fit"; } catch (e) {}
+try { sortBy = pageStore.getItem(SORT_KEY) || "fit"; } catch (e) {}
 let state = null;
 let busy = false;
 let stopped = false;  // Quit the Job Desk went through: the desk is stopping, and the page no longer refreshes (stopPage)
@@ -2123,20 +2165,20 @@ document.addEventListener("visibilitychange", () => { if (document.visibilitySta
 // Tips the person closed, kept in this browser only: a tip comes back once what it says changes
 const DISMISSED_KEY = "desk-dismissed";
 function dismissed() {
-  try { return new Set(JSON.parse(localStorage.getItem(DISMISSED_KEY) || "[]")); } catch (e) { return new Set(); }
+  try { return new Set(JSON.parse(pageStore.getItem(DISMISSED_KEY) || "[]")); } catch (e) { return new Set(); }
 }
 function dismiss(key) {
   if (key === NOTES_NUDGE) return nudgeClosed();
-  try { localStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissed(), key].slice(-50))); } catch (e) {}
+  try { pageStore.setItem(DISMISSED_KEY, JSON.stringify([...dismissed(), key].slice(-50))); } catch (e) {}
 }
 // The notice that notes are waiting (renderHeader): closed, it comes back 7 days after (the time it was closed is kept)
 const NOTES_NUDGE = "notes-nudge", NUDGE_KEY = "desk-notes-nudge", NUDGE_AGAIN = 7 * 864e5;
 function nudgeClosed() {
-  try { localStorage.setItem(NUDGE_KEY, String(Date.now())); } catch (e) {}
+  try { pageStore.setItem(NUDGE_KEY, String(Date.now())); } catch (e) {}
 }
 function nudgeAway() {
   let at = 0;
-  try { at = Number(localStorage.getItem(NUDGE_KEY)) || 0; } catch (e) {}
+  try { at = Number(pageStore.getItem(NUDGE_KEY)) || 0; } catch (e) {}
   return Date.now() - at < NUDGE_AGAIN;
 }
 
@@ -3751,6 +3793,7 @@ function renderAutopilot() {
   const start = state.startup || {};
   $("ap-start-row").hidden = !start.can;
   $("ap-open-row").hidden = !!start.can;
+  $("ap-start-other").hidden = !start.anothers;
   if (free($("ap-start"))) $("ap-start").checked = !!start.on;
   set($("ap-start-said"), s.autopilot && !start.on
     ? "After a restart, autopilot waits until the desk is opened. Turn this on so it goes on by itself."
@@ -4990,7 +5033,7 @@ function renderStart() {
   // folded to one line while anything waits (or as the person left it: kept in this browser, "open" or "folded")
   const left = lines.filter((l) => !l.done).length, busy = waitingOnYou() > 0;
   let choice = "";
-  try { choice = localStorage.getItem(START_FOLD) || ""; } catch (e) {}
+  try { choice = pageStore.getItem(START_FOLD) || ""; } catch (e) {}
   const folded = choice === "open" || choice === "folded" ? choice === "folded" : busy;
   $("start").classList.toggle("folded", folded);
   $("start-lines").hidden = folded;
@@ -5639,7 +5682,7 @@ function renderHeader() {
     <span>Find jobs searches every list's employers, and only the openings where the desk doesn't go all the way yet show. The desk still makes accounts and fills each step, which the sites keep. Turn it off to apply for real.</span>
     ${TROUBLESHOOT_OFF}`});
   const needing = waitingOnYou();
-  document.title = needing ? `(${needing}) Needs you · Job Desk` : "Job Desk";
+  document.title = (needing ? `(${needing}) Needs you · Job Desk` : "Job Desk") + forWhom();
   // the jobs back in the queue after a restart of the desk wait for the person's Carry on with the queue; and why the queue isn't
   // kept here, if it isn't (another desk keeps it, or the folder allows no lock)
   if (state.restored) notes.push({cls: "waiting", k: "restored", html: `<strong>${esc(state.restored)}</strong>
@@ -5709,6 +5752,8 @@ function renderHeader() {
     + `(${esc(state.tracker_problem)}): it may be in use. The desk tries again by itself.`});
   for (const w of state.settings_warnings || []) notes.push({cls: "notice bad", html: `Problem: a line in your profile's settings does nothing: ${esc(w)}`});
   if (!token) notes.push({cls: "notice bad", html: "Problem: this window has lost its key. Close it and open the Job Desk again."});
+  // (two people: this desk opened for the first, as who was chosen last couldn't be told; it goes once one is chosen)
+  if ((state.people || {}).problem) notes.push({cls: "notice info", k: "person", tip: state.people.problem, html: esc(state.people.problem)});
   const closed = dismissed();
   // (Home with autopilot on: problems are the status line's to say, and of the rest only what may never have reached an
   // employer, and that the desk makes accounts, stay above it)
@@ -5717,7 +5762,7 @@ function renderHeader() {
   apProblems = asLine ? notes.filter(trouble).map((n) => ({k: n.k || "other", html: n.html.replace('class="primary"', 'class="btn sm"')})) : [];
   // (on Home, Next says what's missing: not said a second time above it)
   const said = !asLine ? notes.filter((n) => !(n.k === "missing" && document.body.dataset.page === "home"))
-    : notes.filter((n) => !trouble(n) && (n.tip === "accounts" || n.cls.includes("offer") || n.cls.includes("never-reached")));
+    : notes.filter((n) => !trouble(n) && (n.tip === "accounts" || n.k === "person" || n.cls.includes("offer") || n.cls.includes("never-reached")));
   // (the question about passwords never stands over a problem's line, autopilot's red one too, nor beside another
   // question with its own answers: it's asked once those are gone)
   const hushed = notes.some((n) => n.cls === "notice bad" || n.k === "restored"
@@ -6097,7 +6142,7 @@ let announced = null;  // "job:status:need" already seen (null until the first s
 
 function alertsOn() {
   try {
-    return "Notification" in window && Notification.permission === "granted" && localStorage.getItem(ALERTS_KEY) !== "off";
+    return "Notification" in window && Notification.permission === "granted" && pageStore.getItem(ALERTS_KEY) !== "off";
   } catch (e) { return false; }
 }
 
@@ -6237,6 +6282,47 @@ function renderMenu() {
   if ($("me-avatar").dataset.html !== avatar) { $("me-avatar").innerHTML = avatar; $("me-avatar").dataset.html = avatar; }
   $("who").textContent = name || "Set up your profile";
 }
+
+// Who the desk is for (state.people: none where there are no people to tell apart, and its list one long until somebody is
+// added): under the page's name with a menu of the others, in the window's title, and in Settings a box to add one.
+// Choosing one opens their own desk's window (/api/people/open); this page stays as it is, and its jobs go on
+const everyone = () => ((state || {}).people || {}).list || [];
+const forWhom = () => everyone().length > 1 ? ` for ${state.people.name}` : "";
+function renderPeople() {
+  const all = everyone(), two = all.length > 1, menu = $("people-menu");
+  $("people").hidden = !two;
+  $("people-card").hidden = !all.length;
+  $("people-for").innerHTML = two ? `<span class="wide">For </span>${esc(state.people.name)}` : "";
+  $("people-btn").title = two ? `This Job Desk is for ${state.people.name}` : "";
+  const html = all.map((p, i) => `<button role="menuitem" tabindex="-1" data-more-item="person-${i}" ${p.here
+    ? 'aria-current="true"' : `data-act="person-open" data-person="${esc(p.slug)}"`}>${esc(p.name)}${p.here ? " (this desk)" : ""}</button>`).join("")
+    + `<hr role="separator"><button role="menuitem" tabindex="-1" data-more-item="person-add" data-act="person-add">Add a person</button>`;
+  if (two && menu.dataset.html !== html) { menu.innerHTML = html; menu.dataset.html = html; }
+  $("set-email-codes-two").hidden = !two;
+  $("set-email-codes-two").textContent = two ? `Claude reads only the Gmail account its connector is signed in to. If that isn't `
+    + `${state.people.name}'s own, codes sent to ${state.people.name} aren't there: save an app password above instead.` : "";
+}
+// One person's desk opened (or a new one added and opened), with what came of it said; a refusal is said as any is (act)
+let peopleBusy = false;
+async function openPerson(path, body, name) {
+  if (peopleBusy) return;
+  peopleBusy = true;
+  $("person-add").disabled = true;
+  toast(`Opening ${name}'s Job Desk. This can take a little while.`);
+  await act(async () => {
+    try {
+      const out = await api(path, body);
+      if (path.endsWith("/add")) $("person-name").value = "";
+      toast(`${out.opened}'s Job Desk is open in its own window.`);
+    } catch (e) { $("toast").textContent = ""; throw e; }
+  }, false);
+  $("person-add").disabled = peopleBusy = false;
+}
+$("person-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const name = $("person-name").value.trim();
+  if (name) openPerson("/api/people/add", {name}, name); else $("person-name").focus();
+});
 
 // Settings' This program card: the version, and what closing the window does. A desk run on its own carries on in
 // the background, so the card says so and offers Quit the Job Desk; one inside Claude stops with Claude
@@ -8179,6 +8265,7 @@ function render() {
   renderPhone();
   renderNotes();
   renderMenu();
+  renderPeople();
   renderProgram();
   renderUpdate();
   renderSettingsRows();
@@ -8207,7 +8294,7 @@ let loadingAt = -1;  // the changes the refresh under way was asked after
 function stopPage() {
   stopped = true;
   pwLetGo();  // (a password shown on Accounts and passwords let go, and the form closed)
-  document.title = "Job Desk";
+  document.title = "Job Desk" + forWhom();
   document.body.classList.add("stopped");
   $("stopped").hidden = false;
   window.close();
@@ -8516,10 +8603,10 @@ function selectRecommended() {
 const BEST_KEY = "desk-best";
 let bestN = "10", picking = false;
 let batch = {urls: new Set(), each: null, atOnce: 1};
-try { bestN = ["10", "25", "all"].includes(localStorage.getItem(BEST_KEY)) ? localStorage.getItem(BEST_KEY) : "10"; } catch (e) {}
+try { bestN = ["10", "25", "all"].includes(pageStore.getItem(BEST_KEY)) ? pageStore.getItem(BEST_KEY) : "10"; } catch (e) {}
 function chooseBest(n) {
   bestN = n;
-  try { localStorage.setItem(BEST_KEY, n); } catch (e) {}
+  try { pageStore.setItem(BEST_KEY, n); } catch (e) {}
   renderRows();
 }
 async function pickBest() {
@@ -8562,7 +8649,7 @@ function selectable(url) {
 // listed, or whose site gives no date, always stays (as does what the person already had to do with). And the top
 // bar's search box hides each one whose title and company together don't hold every word typed, whatever the case
 let showIndeed = true;  // (the filter row's "Show Indeed openings", kept in this browser)
-try { showIndeed = localStorage.getItem("desk-show-indeed") !== "no"; } catch (e) {}
+try { showIndeed = pageStore.getItem("desk-show-indeed") !== "no"; } catch (e) {}
 const shown = (r) => typed(r) && filtered(r) && (!r.indeed || showIndeed);
 let query = "";  // what's typed in the search box (kept in memory only: a reload empties it)
 function typed(r) {
@@ -8796,7 +8883,7 @@ document.addEventListener("click", (e) => {
   }
   if (t.dataset.stop) {
     stopFilter = t.dataset.stop;
-    try { localStorage.setItem(STOP_KEY, stopFilter); } catch (err) {}
+    try { pageStore.setItem(STOP_KEY, stopFilter); } catch (err) {}
     renderRows();
     return;
   }
@@ -8829,7 +8916,7 @@ document.addEventListener("click", (e) => {
   }
   if (t.dataset.sort) {
     sortBy = t.dataset.sort;
-    try { localStorage.setItem(SORT_KEY, sortBy); } catch (err) {}
+    try { pageStore.setItem(SORT_KEY, sortBy); } catch (err) {}
     document.querySelectorAll("[data-sort]").forEach((b) => b.setAttribute("aria-pressed", String(b === t)));
     closeFilter(t);
     renderRows();
@@ -8870,7 +8957,7 @@ document.addEventListener("click", (e) => {
   }
   if (t.dataset.appGroup) {
     appGroup = t.dataset.appGroup;
-    try { localStorage.setItem(APP_GROUP_KEY, appGroup); } catch (err) {}
+    try { pageStore.setItem(APP_GROUP_KEY, appGroup); } catch (err) {}
     renderApps();
     return;
   }
@@ -8991,6 +9078,8 @@ document.addEventListener("click", (e) => {
   if (a === "set-doc") $(`set-${t.dataset.docKind}-pick`).click();  // (the file picked: documentPicked)
   if (a === "doc-remove") documentRemove(t);
   if (a === "set-letter-remove") saveRow(t, () => api("/api/profile/document", {kind: "cover_letter", remove: true}));
+  if (a === "person-open") openPerson("/api/people/open", {person: t.dataset.person}, t.textContent);
+  if (a === "person-add") { location.hash = "#settings/about"; route(); $("person-name").focus(); }
   if (a === "quit" && confirm("Quit the Job Desk? Jobs it is working on stop where they are. The queue is kept for next time."
     + ((state.settings || {}).autopilot ? " Autopilot does nothing until you open the desk again." : ""))) {
     act(async () => { await api("/api/quit", {}); stopPage(); });
@@ -9031,7 +9120,7 @@ document.addEventListener("click", (e) => {
   if ((a === "review-submit" || a === "review-applied") && !asShown) renderHeader();
   if (a === "start-fold") {
     const now = $("start-fold").getAttribute("aria-expanded") === "true";  // (open now: the next press folds it)
-    try { localStorage.setItem(START_FOLD, now ? "folded" : "open"); } catch (e) {}
+    try { pageStore.setItem(START_FOLD, now ? "folded" : "open"); } catch (e) {}
     renderStart();
   }
   if (a === "dismiss") {
@@ -9127,13 +9216,13 @@ document.addEventListener("click", (e) => {
   }
   if (a === "alerts" && "Notification" in window) {
     if (Notification.permission === "granted") {
-      try { localStorage.setItem(ALERTS_KEY, alertsOn() ? "off" : "on"); } catch (err) { /* stays as it was */ }
+      try { pageStore.setItem(ALERTS_KEY, alertsOn() ? "off" : "on"); } catch (err) { /* stays as it was */ }
       renderAlerts();
     } else if (Notification.permission === "denied") {
       alert("Your browser is blocking notifications from this page. Allow them in its site settings, then press Alert me again.");
     } else {
       Notification.requestPermission().then(() => {
-        try { localStorage.setItem(ALERTS_KEY, "on"); } catch (err) { /* on by default once allowed */ }
+        try { pageStore.setItem(ALERTS_KEY, "on"); } catch (err) { /* on by default once allowed */ }
         renderAlerts();
       });
     }
@@ -9460,7 +9549,7 @@ document.addEventListener("change", (e) => {
   }
   if (t.id === "show-indeed") {  // (this browser's filter: nothing is sent)
     showIndeed = t.checked;
-    try { localStorage.setItem("desk-show-indeed", showIndeed ? "yes" : "no"); } catch (e) {}
+    try { pageStore.setItem("desk-show-indeed", showIndeed ? "yes" : "no"); } catch (e) {}
     renderRows();
     return;
   }

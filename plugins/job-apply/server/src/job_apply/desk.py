@@ -40,9 +40,9 @@ from starlette.responses import FileResponse, HTMLResponse, JSONResponse, Redire
 from starlette.routing import Route
 
 from . import (autofill, autopilot, config, datapack, employers, employment, from_before, hand_over, history, indeed,
-               letters, mailbox, never_reached, outcomes, pay, phone, picks, places, profile_setup, report,
+               letters, mailbox, never_reached, outcomes, pay, people, phone, picks, places, profile_setup, report,
                resume_local, same_job, similar, startup, vault, window, workplace)
-from . import desk_link
+from . import desk_link, desk_open
 from . import learned as learned_buttons
 from .browser import _cookie_setting
 from .desk_open import DEFAULT_PORT, _desk_window, main, on_a_terminal, watch_path
@@ -903,6 +903,7 @@ class Desk:
             r("/api/answers/{action}", self.answers_change_view, methods=["POST"]),
             r("/api/mail/test", self.mail_test_view, methods=["POST"]),
             r("/api/open/home", self.open_home_view, methods=["POST"]),
+            r("/api/people/{action}", self.people_view, methods=["POST"]),
             r("/api/mail/wait", self.mail_wait_view),
             r("/api/open", self.open_view, methods=["POST"]),
             r("/api/quit", self.quit_view, methods=["POST"]),
@@ -1143,7 +1144,11 @@ class Desk:
             own = request.query_params.get("w") == "app"
             return RedirectResponse(self.url + ("&w=app" if own else ""), status_code=303,
                                     headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
-        return HTMLResponse(PAGE.read_text(encoding="utf-8"), headers={"Cache-Control": "no-store"})
+        words = PAGE.read_text(encoding="utf-8")
+        if (whose := people.here()) is not None and whose.slug:  # (what the page keeps in the browser is theirs alone)
+            words = words.replace('<meta name="desk-folder" content="">',
+                                  f'<meta name="desk-folder" content="{config.folder_mark()}">')
+        return HTMLResponse(words, headers={"Cache-Control": "no-store"})
 
     async def state_view(self, request: Request) -> Response:
         if not self._allowed(request, api=True):
@@ -2535,6 +2540,48 @@ class Desk:
         if not await asyncio.to_thread(window.open_folder, folder):
             return JSONResponse({"error": "The folder couldn't be opened."}, status_code=502)
         return JSONResponse({"opened": True})
+
+    async def people_view(self, request: Request) -> Response:
+        """Another person's Job Desk, for the page's key alone: `open` ({"person": slug}, one people.found gave) opens
+        its window, `add` ({"name": first name}) makes a new person's folder first. This desk goes on as it is, whoever
+        is opened: theirs is a process of its own over their own folder (desk_open.open_for). Who was chosen last is
+        kept once their desk is open."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        action = request.path_params["action"]
+        if action not in ("open", "add"):
+            return JSONResponse({"error": f"unknown action {action!r}"}, status_code=404)
+        try:
+            body = await self._body(request)
+            said = body.get("person" if action == "open" else "name")
+            if not isinstance(said, str):
+                raise ValueError("Choose a person in the list." if action == "open"
+                                 else "Type the person's first name.")
+            return JSONResponse({"opened": await asyncio.to_thread(self._open_person, action == "add", said)},
+                                headers={"Cache-Control": "no-store"})
+        except (ValueError, OSError, desk_link.LinkError) as e:
+            return self._bad(e)
+
+    @staticmethod
+    def _open_person(add: bool, said: str) -> str:
+        """The person added or chosen, their desk's window open: their name. What goes wrong is said for the person."""
+        everyone = people.found()
+        if add:
+            person = people.add(said)
+        else:
+            chosen = next((p for p in everyone if p.slug == said), None)
+            if chosen is None:
+                raise ValueError("That person isn't on this computer any more.")
+            person = chosen
+        if config.same_folder(person.folder, config.home()):
+            raise ValueError(f"This is {person.name}'s Job Desk already.")
+        try:
+            desk_open.open_for(person)
+        except desk_link.LinkError as e:
+            raise ValueError(f"{person.name} was added. {e}" if add else str(e)) from None
+        with contextlib.suppress(OSError):  # (their desk is open: where that can't be kept, only the shortcut differs)
+            people.choose(person)
+        return person.name
 
     async def bank_view(self, request: Request) -> Response:
         """An answer to one of the common questions (data/question_bank.yaml), kept in answers.yaml for
@@ -4001,6 +4048,17 @@ class Desk:
             return head + body[1:]
         return head + b'"listings":' + listed + b"," + body[1:]
 
+    @staticmethod
+    def _people() -> dict[str, Any] | None:
+        """The state's `people`: whose desk this is (`name`), everybody (`list`, one long until somebody is added), and
+        what to say where who was chosen last couldn't be told (`problem`). Nothing of anybody's but a name."""
+        everyone = people.found()
+        whose = people.here(everyone)
+        if whose is None:
+            return None
+        return {"name": whose.name, "problem": people.chosen(everyone)[1],
+                "list": [{"slug": p.slug, "name": p.name, "here": p == whose} for p in everyone]}
+
     def _restored(self) -> str | None:
         """The notice about jobs back in the queue after a restart, with a line before it when the restart was an
         update this desk's Update button installed (said in that desk alone, which noted it as it started)."""
@@ -4271,7 +4329,9 @@ class Desk:
             "autopilot": {**self.autopilot.state(prof, profile_problem),
                           **({"day": self.day_line(), "left_out": self.autopilot.left_out()}
                              if self.autopilot.on else {})},
-            "startup": {"can": startup.can(), "on": startup.is_on()},
+            "startup": {"can": startup.can(), "on": startup.is_on(), "anothers": startup.only_the_firsts()},
+            # who uses the desk on this computer: names alone, None where there is nobody to tell apart
+            "people": self._people(),
             "tailoring": len(self.applier.tailoring()),
             # why no cover letter is being written (the switch on), said once at the top of the page
             "letters_problem": self.applier.letters_problem if self.applier.letters else None,

@@ -1,7 +1,11 @@
 """Two people's desks at once (people.py, desk_link, desk_open): each holds only its own, and no link crosses over."""
 
 import json
+import os
 import shutil
+import signal
+import sys
+import time
 
 import pytest
 from two_people import RunningDesk, person, raw
@@ -85,3 +89,40 @@ def test_a_folder_copied_with_a_running_desks_watch_file_is_not_linked_to_it(top
         assert status == 200 and json.loads(said) == {"lines": [], "folder": config.folder_mark(alex.folder)}
     finally:
         alex.stop()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="what the person's browser is can't be said there")
+def test_another_persons_desk_really_opens_from_the_page(top, tmp_path, monkeypatch):
+    """Started over their own folder, in a process of its own that outlives the one that started it, with nothing of the
+    first person's in its environment; asked again, that one opens its window."""
+    opened = tmp_path / "opened"
+    browser = tmp_path / "browser"
+    browser.write_text(f'#!/bin/sh\necho "$1 ${{JOB_APPLY_SECRET_WORKDAY_PASSWORD:-none}}" >> "{opened}"\n',
+                       encoding="utf-8")
+    browser.chmod(0o755)
+    profile = top / ".job-apply-sam" / "profile.yaml"
+    profile.write_text(profile.read_text(encoding="utf-8").replace("browser_channel: chromium",
+                                                                   "browser_channel: chromium\n  desk_window: tab"),
+                       encoding="utf-8")
+    monkeypatch.setenv("BROWSER", str(browser))
+    monkeypatch.setenv("JOB_APPLY_SECRET_WORKDAY_PASSWORD", "alex-only")
+    alex, sam = RunningDesk(top, top / ".job-apply"), None
+    try:
+        assert alex.post("/api/people/open", person="sam") == (200, {"opened": "Sam"})
+        sam = desk_link.find(top / ".job-apply-sam")
+        assert sam is not None and sam.port != alex.port
+        for _ in range(100):  # (its window is opened a moment after it answers)
+            if opened.exists():
+                break
+            time.sleep(0.1)
+        address, secret = opened.read_text(encoding="utf-8").split()
+        assert address.startswith(f"http://127.0.0.1:{sam.port}/?c=") and secret == "none"
+        assert json.loads((top / ".job-apply" / "person.json").read_text(encoding="utf-8")) == {"person": "sam"}
+        assert json.loads((top / ".job-apply-sam" / f"desk_watch_{sam.port}.json").read_text(encoding="utf-8"))["pid"] \
+            != alex.process.pid
+        alex.stop()
+        assert desk_link.find(top / ".job-apply-sam") is not None
+    finally:
+        alex.stop()
+        for file in (top / ".job-apply-sam").glob("desk_watch_*.json"):
+            os.kill(json.loads(file.read_text(encoding="utf-8"))["pid"], signal.SIGTERM)
