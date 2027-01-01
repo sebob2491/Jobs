@@ -54,6 +54,7 @@ FLOORS: dict[str, float] = {
     # (the pipeline's own tests alone, Oct 19: the full suite runs at least as much)
     "job_apply.pipeline_accounts": 85.2,
     "job_apply.pipeline_filling": 94.3,
+    "job_apply.one_tick": 90.0,  # (tests/test_one_tick.py alone, Jan 1)
     "job_apply.pipeline_mail": 87.9,
     "job_apply.autopilot": 95.0,  # (tests/test_autopilot.py alone, Dec 23)
     "job_apply.picks": 97.0,  # (tests/test_picks.py alone, Dec 23)

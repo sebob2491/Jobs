@@ -17,6 +17,7 @@ from conftest import open_desk, person_browser
 from job_apply import config, desk_link, pipeline
 from job_apply.desk import Desk
 from test_pipeline import run, state, until
+from test_sign_agreements import THEIR_DETAILS
 
 CLAUSE = "Zebrawood clause: each of us pays our own fees."  # (words that no card, log or state may ever hold)
 SAYS = ("You and Example Fab agree that any dispute between you, whether it began before or after this application, "
@@ -281,10 +282,10 @@ def test_it_is_never_sent_by_the_desk_after_that(srv, monkeypatch, by):
         offer = await offered(desk, job)
         assert await press(desk, job, offer) == {"ok": True}
         await settled(desk, r)
-        # (the step alone; autopilot's leaves that to them too, as it may be what sends it)
-        sent = 1 if by == "person" else 0
+        sent = 1  # (the step alone)
         assert r.status == "ready" and len(firm.posted) == sent, (state(r)(), firm.posted)
-        assert "Submit is yours to press" in r.reason or by == "autopilot"
+        assert "Submit is yours to press" in r.reason
+        assert not r.look_at and firm.posted[0][-1] == ["arb", True], (r.look_at, firm.posted)  # (nothing else holds it)
         said = await srv.submit_application(job) if asyncio.iscoroutinefunction(srv.submit_application) else \
             srv.submit_application(job)
         assert said.get("submitted") is not True and len(firm.posted) == sent, said
@@ -292,7 +293,7 @@ def test_it_is_never_sent_by_the_desk_after_that(srv, monkeypatch, by):
         a.submit_now(job)
         await until(lambda: len(firm.posted) == sent + 1, about=state(r))
 
-    driven(srv, monkeypatch, go, AGREES)
+    driven(srv, monkeypatch, go, "<p>Step 1 of 2</p>" + THEIR_DETAILS + AGREES)
 
 
 def test_a_restart_keeps_its_submit_the_persons(srv, monkeypatch):
