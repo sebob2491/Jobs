@@ -112,8 +112,10 @@ def test_a_phone_box_that_speaks_of_codes_isnt_an_emailed_codes():
 def _no_mail_taken():
     """Each test starts with no code from the inbox put in yet (the desk keeps them for its whole process)."""
     pipeline._MAIL_TAKEN.clear()
+    pipeline._CODES_REFUSED.clear()
     yield
     pipeline._MAIL_TAKEN.clear()
+    pipeline._CODES_REFUSED.clear()
 
 
 def test_what_a_page_flags_is_named():
