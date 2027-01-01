@@ -1875,7 +1875,7 @@ async def desk_apply(urls: list[str] | None = None, job_ids: list[int] | None = 
     def handed(link: desk_link.Link) -> Any:
         alone = config.never_submit() and not link.about().get("never_submit")
         said = link.call("desk_apply", {"urls": urls or [], "job_ids": job_ids or []})
-        if alone:
+        if alone and hand_over.PRACTICE not in said["note"]:
             said["note"] += (" Practice mode is on for Claude alone (JOB_APPLY_NEVER_SUBMIT), not for the desk that's "
                              "open: an application the user submits there is sent.")
         return said
@@ -1887,12 +1887,15 @@ async def desk_apply(urls: list[str] | None = None, job_ids: list[int] | None = 
         if await asyncio.to_thread(hand_over.not_set_up):
             raise ValueError(hand_over.SETUP)
         desk = job_desk.get_desk(sys.modules[__name__])
-    opened = ""
-    if not desk.serving():  # (none was open, or one that couldn't start the last time)
-        await desk.start()
-        opened = " The Job Desk was opened" + (", with its window." if desk.window_opened else ".")
+    if desk.serving():
+        return await hand_over.take(desk, urls, job_ids)
+    await desk.start()  # (none was open, or one that couldn't start the last time)
     said = await hand_over.take(desk, urls, job_ids)
-    return {**said, "note": said["note"] + opened}
+    codes = desk.mail_watch()  # (as open_job_desk says it, which no one called)
+    opened = " The Job Desk was opened" + (", with its window." if desk.window_opened else ".")
+    if codes["watch"]:
+        opened += " For its emailed codes, run emailed_codes' watch_command in the background."
+    return {**said, "note": said["note"] + opened, "emailed_codes": codes}
 
 
 async def _browser_for_desk(link: desk_link.Link) -> None:

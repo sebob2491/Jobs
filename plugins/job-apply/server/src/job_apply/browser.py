@@ -1596,8 +1596,12 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 await tab.close()
 
     async def background_html(self, url: str) -> str:
-        """The HTML of `url`, read in a background tab so the tab an application is in
-        stays where it is (the Job Desk adds pasted links while it applies)."""
+        """The HTML of `url`, read in a background tab (background_page)."""
+        return (await self.background_page(url))[0]
+
+    async def background_page(self, url: str) -> tuple[str, str]:
+        """The HTML of `url` and the address the tab was at by then (after any redirect), read in a background tab so
+        the tab an application is in stays where it is (the Job Desk adds pasted links while it applies)."""
         async with self._lock:
             await self._ensure_ctx()
             assert self._ctx is not None
@@ -1608,7 +1612,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     await tab.wait_for_load_state("networkidle", timeout=8000)
                 except PlaywrightTimeout:
                     pass  # pages that keep polling: what's drawn by now is enough
-                return await tab.content()
+                drawn = await tab.content()
+                return drawn, tab.url
             finally:
                 await tab.close()
 

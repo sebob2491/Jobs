@@ -3,7 +3,9 @@ the person's own and stops for their Submit, one the desk has is left as it is, 
 
 import asyncio
 import copy
+import http.server
 import json
+import threading
 import time
 
 import pytest
@@ -12,7 +14,7 @@ from conftest import fixture_url, run
 from test_pipeline import state, until
 
 import job_apply.desk as desk_module
-from job_apply import config, hand_over, pipeline
+from job_apply import config, hand_over, pipeline, postings
 from job_apply.pipeline import Run
 from job_apply.postings import FetchError, Posting
 
@@ -37,6 +39,7 @@ def handed(srv, monkeypatch):
 
     d.fetch = fetch
     monkeypatch.setattr(srv.browser, "background_html", no_browser)
+    monkeypatch.setattr(srv.browser, "background_page", no_browser, raising=False)
     return d
 
 
@@ -111,7 +114,12 @@ def test_submit_for_me_never_sends_a_job_claude_handed_over(srv, handed, monkeyp
 @pytest.mark.parametrize("url", [
     "https://www.indeed.com/viewjob?jk=1", "http://indeed.com/viewjob?jk=1", "https://to.indeed.com/abc",
     "https://WWW.Indeed.com./viewjob?jk=1", "https://uk.indeed.com:443/viewjob?jk=1",
-    "https://someone:@www.indeed.com/viewjob?jk=1", "https://www.indeed.co.uk/viewjob?jk=1"])
+    "https://someone:@www.indeed.com/viewjob?jk=1", "https://www.indeed.co.uk/viewjob?jk=1",
+    "https://www.%69ndeed.com/viewjob?jk=1", "https://\uff49\uff4e\uff44\uff45\uff45\uff44.com/viewjob?jk=1",
+    "https://indeed\u3002com/viewjob?jk=1", "https://in\u00addeed.com/viewjob?jk=1",
+    "https:/www.indeed.com/viewjob?jk=1",
+    "https://www.indeed.com\\@example.com/viewjob?jk=1", "https://www.indeed.de/viewjob?jk=1",
+    "https://www.indeed.com.mx/viewjob?jk=1", "https://fr.indeed.fr/viewjob?jk=1"])
 def test_an_indeed_link_is_left_out_before_anything_is_read_or_saved(srv, handed, url):
     said = run(srv.desk_apply(urls=[url]))
     assert whys(said) == [hand_over.ON_INDEED] and said["queued"] == said["unread"] == [], said
@@ -217,7 +225,9 @@ def test_a_job_the_person_presses_while_the_links_are_read_keeps_what_they_chose
     ("http://[::ffff:192.168.1.1]/", hand_over.NEARBY), ("http://192.168.1.1/jobs", hand_over.NEARBY),
     ("http://10.0.0.8/", hand_over.NEARBY), ("http://169.254.169.254/latest", hand_over.NEARBY),
     ("http://router/", hand_over.NEARBY), ("http://printer.local./", hand_over.NEARBY),
-    ("http://desk.localhost/", hand_over.NEARBY), ("file:///etc/passwd", hand_over.NOT_WEB),
+    ("http://desk.localhost/", hand_over.NEARBY), ("http://\u2460\u2461\u2466.0.0.1/", hand_over.NEARBY),
+    ("http://1%32%37.0.0.1/", hand_over.NEARBY), ("http://127.0.0.1\\@example.com/", hand_over.NEARBY),
+    ("file:///etc/passwd", hand_over.NOT_WEB),
     ("javascript:alert(1)", hand_over.NOT_WEB), ("jobs.example.com/1", hand_over.NOT_WEB),
     ("https://jobs.example.com/a b", hand_over.NOT_WEB)])
 def test_an_address_on_this_computer_or_its_network_is_never_read(srv, handed, url, why):
@@ -358,8 +368,302 @@ def test_with_no_desk_running_one_is_opened_with_its_window_and_given_the_jobs(s
     said, again = run(go())
     assert [q["job_id"] for q in said["queued"]] == [job["id"]] and len(opened) == 1
     assert said["note"].endswith("The Job Desk was opened, with its window.") and "opened" not in again["note"]
-    assert whys(again) == [hand_over._HAS["queued"]]
+    assert whys(again) == [hand_over._HAS["queued"]] and "emailed_codes" not in again
+    assert said["emailed_codes"] == desk_module._desk.mail_watch()  # (as open_job_desk answers, which no one called)
+    assert "watch_command" in said["emailed_codes"]
     assert desk_module._desk.token not in json.dumps(said) and "127.0.0.1" not in json.dumps(said)
+
+
+# ------------------------------------------------------------------ where a link leads, and what is read there
+
+
+def drawn(srv, monkeypatch, html, at=None):
+    """The browser's read of any page in a background tab: this page, at the address asked or `at`."""
+    async def page(url):
+        return html, at or url
+
+    async def only(url):
+        return html
+
+    monkeypatch.setattr(srv.browser, "background_page", page, raising=False)
+    monkeypatch.setattr(srv.browser, "background_html", only)
+
+
+def refused(d, why="HTTP 403"):
+    async def fetch(url):
+        d.read.append(url)
+        raise FetchError(why)
+
+    d.fetch = fetch
+
+
+def page_of(title, words, data=None):
+    said = "" if data is None else ("<script type='application/ld+json'>" + json.dumps(
+        {"@context": "https://schema.org", "@type": "JobPosting", "title": title, **data}) + "</script>")
+    return f"<html><head><title>{title}</title>{said}</head><body>{words}</body></html>"
+
+
+def serve(answer):
+    """A site on this computer: `answer(headers)` gives its status, its page, and where it sends the reader."""
+    class Site(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_GET(self):
+            status, page, to = answer(self.headers)
+            self.send_response(status)
+            if to:
+                self.send_header("location", to)
+            self.send_header("content-type", "text/html; charset=utf-8")
+            self.send_header("content-length", str(len(page.encode())))
+            self.end_headers()
+            self.wfile.write(page.encode())
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+@pytest.fixture
+def led(monkeypatch):
+    """A short link that leads to a posting at "localhost", whose site answers a plain read or only a browser."""
+    monkeypatch.setenv("NO_PROXY", "*")
+    sites = []
+
+    def make(plain):
+        posting = page_of("Technician", f"<h1>Technician</h1><p>{LOOKS_REAL}</p>")
+        there = serve(lambda headers: (200, posting, "") if plain or headers.get("Sec-Fetch-Mode") else (403, "no", ""))
+        short = serve(lambda headers: (302, "", f"http://localhost:{there.server_port}/viewjob?jk=1"))
+        sites.extend((there, short))
+        return f"http://127.0.0.1:{short.server_port}/s"
+
+    yield make
+    for site in sites:
+        site.shutdown()
+        site.server_close()
+
+
+@pytest.mark.parametrize("plain", [True, False], ids=["a plain read", "the browser alone"])
+@pytest.mark.parametrize("place", ["indeed", "nearby", "indeed, on the page"])
+def test_where_a_short_link_leads_is_looked_at_before_anything_is_saved(srv, handed, monkeypatch, led, plain, place):
+    """The reads are the desk's own; "localhost" stands for Indeed, or for an address on this network."""
+    from job_apply import indeed
+
+    for name in ("background_page", "background_html"):  # (the browser's own, which the fixture took)
+        if own := getattr(type(srv.browser), name, None):
+            monkeypatch.setattr(srv.browser, name, own.__get__(srv.browser))
+    at = lambda url: "//localhost" in url  # noqa: E731
+    handed.fetch = postings.fetch_posting
+    monkeypatch.setattr(indeed, "on_indeed", at if "indeed" in place else lambda url: False, raising=False)
+    monkeypatch.setattr(hand_over, "on_indeed", at if "indeed" in place else lambda url: False)
+    monkeypatch.setattr(hand_over, "nearby", at if place == "nearby" else lambda url: False)
+    link = led(plain)
+    if "page" in place:  # (Add job links: as another site's posting, Apply would fill it on Indeed)
+        assert run(handed.add_links([link])) == [{"url": link, "error": hand_over.ON_INDEED}]
+    else:
+        said = run(srv.desk_apply(urls=[link]))
+        [left] = said["left_out" if place == "indeed" else "unread"]
+        assert left["why"] == (hand_over.ON_INDEED if place == "indeed" else hand_over.NEARBY) and not said["queued"]
+    assert jobs_in(srv) == [] and not handed.applier.runs
+
+
+def test_a_plain_reads_address_still_counts_once_the_browser_has_read_the_page(srv, handed, monkeypatch):
+    async def fetch(url):
+        return Posting(url=url, title="Technician", description="Loading", seen={"landed": "https://to.indeed.com/x"})
+
+    handed.fetch = fetch
+    drawn(srv, monkeypatch, page_of("Technician", LOOKS_REAL))
+    assert whys(run(srv.desk_apply(urls=["https://bit.ly/abc"]))) == [hand_over.ON_INDEED] and jobs_in(srv) == []
+
+
+def test_indeeds_own_link_added_on_the_page_goes_as_it_did(srv, handed, monkeypatch):
+    refused(handed)
+    url = "https://www.indeed.com/viewjob?jk=1"
+    drawn(srv, monkeypatch, page_of("Technician", LOOKS_REAL), at=url)
+    assert run(handed.add_links([url]))[0]["job_id"] and srv.tracker().list()[0]["ats"] == "indeed"
+
+
+def test_what_counts_as_indeed_is_no_wider_than_its_own_names():
+    from job_apply import indeed
+
+    for url in ("https://indeed.com.example.org/x", "https://careers.notindeed.com/x", "mailto:a@indeed.x",
+                "https://example.com/indeed.com", "https://indeed.example.com/x",
+                "https://example.com/?to=https://www.indeed.com/x"):
+        assert not hand_over.on_indeed(url), url
+    for url in ("https://www.indeed.de/x", "https://www.%69ndeed.com/x", "https://www.indeed.com\\@example.com/x"):
+        assert hand_over.on_indeed(url) and indeed.indeed_url(url) is None, url  # (what may be listed: as strict)
+
+
+WALL = "Stay updated on your professional world. By clicking Agree you accept the User Agreement. " * 6
+
+
+@pytest.mark.parametrize("url, title, words, why", [
+    ("https://www.linkedin.com/jobs/view/4012345678", "LinkedIn Login, Sign in | LinkedIn", "Sign in", "ON_LINKEDIN"),
+    ("https://www.linkedin.com/jobs/view/4012345678", "Sign Up | LinkedIn", WALL, "ON_LINKEDIN"),
+    ("https://jobs.example.com/x/1", "Example careers", "<h1>This job is no longer available</h1>", "CLOSED"),
+    ("https://jobs.example.com/x/1", "Example careers", "<h1>This position has been filled.</h1>" + WALL, "CLOSED"),
+    ("https://jobs.example.com/x/2", "", "", "NO_POSTING"),
+    ("https://jobs.example.com/x/2", "Page not found", WALL, "NO_POSTING"),
+    ("https://jobs.example.com/x/3", "Just a moment...", "Verify you are human", "CHECK"),
+    ("https://jobs.example.com/x/3", "Just a moment...", "Verify you are human. " * 20, "CHECK"),
+    ("https://jobs.example.com/x/4", "Sign in to your account", WALL, "SIGN_IN")])
+@pytest.mark.parametrize("plain", [True, False], ids=["both reads", "the browser alone"])
+def test_a_page_that_is_no_posting_isnt_saved_and_what_to_do_is_said(srv, handed, monkeypatch, url, title, words, why,
+                                                                     plain):
+    page = page_of(title, words)
+    refused(handed)
+    if plain:
+        async def fetch(asked):
+            return postings.finalize(postings.parse_html(page, asked))
+        handed.fetch = fetch
+    drawn(srv, monkeypatch, page)
+    said = run(srv.desk_apply(urls=[url]))
+    assert said["queued"] == said["left_out"] == [] and jobs_in(srv) == [], said
+    assert [u["why"] for u in said["unread"]] == [getattr(hand_over, why)]
+    assert "on the desk's page" in said["unread"][0]["why"]
+
+
+def test_a_linkedin_posting_that_led_to_a_list_or_was_refused_is_said_to_need_a_sign_in(srv, handed, monkeypatch):
+    url = "https://www.linkedin.com/jobs/view/4012345678"
+    refused(handed, "LinkedIn requires sign-in for this posting")
+    assert [u["why"] for u in run(srv.desk_apply(urls=[url]))["unread"]] == [hand_over.ON_LINKEDIN]
+    drawn(srv, monkeypatch, page_of("1,000+ Technician jobs", WALL), at="https://www.linkedin.com/jobs/technician-jobs")
+    assert [u["why"] for u in run(srv.desk_apply(urls=[url]))["unread"]] == [hand_over.ON_LINKEDIN]
+    assert jobs_in(srv) == []
+    drawn(srv, monkeypatch, page_of("Example careers", "This job is no longer available."), at="https://example.com/7")
+    assert [u["why"] for u in run(srv.desk_apply(urls=["https://lnkd.in/abc"]))["unread"]] == [hand_over.CLOSED]
+    assert jobs_in(srv) == []
+    drawn(srv, monkeypatch, page_of("Example Fab hiring Technician | LinkedIn", LOOKS_REAL), at=url)
+    assert len(run(srv.desk_apply(urls=[url]))["queued"]) == 1
+
+
+@pytest.mark.parametrize("page", [
+    page_of("Technician", "<h1>Technician</h1><p>Nights.</p>", {"description": "Repairs tools at night."}),
+    page_of("Technician", "<h1>Technician</h1><p>Repairs tools.</p><a href='/apply/7'>Apply now</a>"),
+    page_of("Sign Installer", "<h1>Sign Installer</h1>" + LOOKS_REAL),
+    page_of("Technician", LOOKS_REAL * 2 + "<h2>Other jobs</h2><p>Cook: this position has been filled.</p>"),
+], ids=["its own data", "its own Apply", "a title like a sign-in's", "another job closed"])
+def test_a_real_posting_that_reads_thin_is_queued_all_the_same(srv, handed, monkeypatch, page):
+    refused(handed)
+    drawn(srv, monkeypatch, page)
+    said = run(srv.desk_apply(urls=["https://jobs.example.com/x/7"]))
+    assert len(said["queued"]) == 1 and not said["unread"], said
+
+
+def test_what_the_desk_says_of_a_link_isnt_cut_short():
+    for why in (hand_over.ON_LINKEDIN, hand_over.CHECK, hand_over.SIGN_IN, hand_over.CLOSED, hand_over.NO_POSTING):
+        assert hand_over.indeed.plain(why, hand_over.WHY) == why
+
+
+# ------------------------------------------------------------------ each item said once, and what may change meanwhile
+
+
+def test_every_job_handed_in_is_queued_left_out_or_unread_and_once(srv, handed, monkeypatch):
+    """Whatever the person presses, or a search clears, while the links are read."""
+    site = "https://jobs.example.com/"
+    t = srv.tracker()
+    saved(srv, 1), saved(srv, 2), saved(srv, 3), saved(srv, 4)
+    t.update(t.find_by_url(site + "3")["id"], status="applied")
+    handed.listings = [{"url": f"{site}listed/{n}", "title": f"Operator {n}", "company": "Example Litho"}
+                       for n in range(3)]
+    read, done = handed.fetch, []
+
+    async def fetch(url):
+        if not done:
+            done.append(True)
+            handed.not_interested(site + "listed/0")
+            handed.not_interested(site + "2")
+            t.update(t.find_by_url(site + "4")["id"], status="skipped")
+            handed.listings = []
+        if "gone" in url:
+            raise FetchError("HTTP 404")
+        return await read(url)
+
+    handed.fetch = fetch
+    enqueue = handed.applier.enqueue
+
+    def refusing(job_id, **how):
+        if job_id == t.find_by_url(site + "listed/2")["id"]:
+            raise ValueError("no")
+        return enqueue(job_id, **how)
+
+    monkeypatch.setattr(handed.applier, "enqueue", refusing)
+    urls = [site + "listed/0", site + "listed/1", site + "listed/2", site + "new", site + "gone", "nonsense",
+            "http://127.0.0.1/", "https://www.indeed.com/viewjob?jk=1", site + "1"]
+    ids = [t.find_by_url(f"{site}{n}")["id"] for n in (2, 3, 4)] + [999]
+    said = run(srv.desk_apply(urls=urls, job_ids=ids))
+    told = []
+    for part in ("queued", "left_out", "unread"):
+        for entry in said[part]:
+            told.append((entry.get("url") or entry["job_id"], part))
+    of = {url: (t.find_by_url(url) or {}).get("id", url) for url in urls}
+    want = {**{of[site + k]: "queued" for k in ("listed/1", "new", "1")},
+            **{k: "left_out" for k in (*ids, of[site + "listed/0"], of[site + "listed/2"], urls[7])},
+            **{k: "unread" for k in urls[4:7]}}
+    assert sorted(told, key=str) == sorted(want.items(), key=str), said
+    assert all(entry["why"] for part in ("left_out", "unread") for entry in said[part])
+
+
+def test_a_listed_opening_keeps_its_details_when_a_search_clears_the_list_meanwhile(srv, handed):
+    url, leads = "https://jobs.example.com/listed", "https://apply.example.com/7"
+    handed.listings = [{"url": url, "title": "Technician", "company": "Example Litho",
+                        "posting": {"apply_url": leads, "description": LOOKS_REAL}}]
+    read = handed.fetch
+
+    async def fetch(asked):
+        handed.listings = []
+        return await read(asked)
+
+    handed.fetch = fetch
+    said = run(srv.desk_apply(urls=[url, "https://jobs.example.com/new"]))
+    job = srv.tracker().find_by_url(url)
+    assert (job["title"], job["company"], job["apply_url"]) == ("Technician", "Example Litho", leads)
+    assert len(said["queued"]) == 2
+
+
+def test_the_lists_rows_are_worked_out_once_a_call(srv, handed, monkeypatch):
+    handed.listings = [{"url": f"https://jobs.example.com/l/{n}", "title": f"Technician {n}",
+                        "company": f"Example Fab {n}"} for n in range(30)]
+    rows, asked = handed._row_jobs, []
+    monkeypatch.setattr(handed, "_row_jobs", lambda: asked.append(1) or rows())
+    said = run(srv.desk_apply(urls=[item["url"] for item in handed.listings[:25]]))
+    assert len(said["queued"]) == 25 and len(asked) == 1
+
+
+def test_settings_that_cant_be_read_stop_it_before_anything_is_read_or_saved(srv, handed, job_apply_home):
+    (job_apply_home / "desk.json").unlink(missing_ok=True)
+    (job_apply_home / "desk.json").mkdir()
+    with pytest.raises(ValueError, match="can't read its settings just now, so nothing was read or queued"):
+        run(srv.desk_apply(urls=["https://jobs.example.com/new"]))
+    assert handed.read == [] and jobs_in(srv) == []
+
+
+@pytest.mark.parametrize("how", ["environment", "profile", ""])
+def test_practice_mode_in_the_desk_is_said(srv, handed, job_apply_home, monkeypatch, how):
+    monkeypatch.setenv("JOB_APPLY_NEVER_SUBMIT", "1" if how == "environment" else "0")
+    path = job_apply_home / "profile.yaml"
+    profile = yaml.safe_load(path.read_text(encoding="utf-8"))
+    profile.setdefault("settings", {})["submit_mode"] = "dry_run" if how == "profile" else "review"
+    path.write_text(yaml.safe_dump(profile), encoding="utf-8")
+    note = run(srv.desk_apply(job_ids=[saved(srv)["id"]]))["note"]
+    assert ("nothing will be sent" in note) is bool(how), note
+
+
+def test_a_number_no_job_can_have_is_refused_in_words(srv, handed):
+    for job_id in (2**70, 0, -1):
+        with pytest.raises(ValueError, match="job_ids should be job numbers .* Nothing was queued"):
+            run(srv.desk_apply(job_ids=[saved(srv)["id"], job_id]))
+        with pytest.raises(ValueError, match="There is no job with that number"):
+            run(srv.desk_jobs(job_id=job_id))
+    assert not handed.applier.runs
+
+
+def test_during_an_update_the_jobs_are_said_to_start_after_it(srv, handed):
+    undo = handed._pause_for_update()
+    said = run(srv.desk_apply(job_ids=[saved(srv)["id"]]))
+    assert len(said["queued"]) == 1 and "these start once it has finished" in said["note"], said["note"]
+    undo()
+    assert "updating" not in run(srv.desk_apply(job_ids=[saved(srv, 2)["id"]]))["note"]
 
 
 # ------------------------------------------------------------------ what Claude is told

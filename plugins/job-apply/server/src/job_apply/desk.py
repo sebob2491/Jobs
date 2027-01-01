@@ -3186,6 +3186,23 @@ class Desk:
             return (rows if rows is not None else self._row_jobs()).get(url)
         return self.srv.tracker().find_by_url(url)
 
+    def save_opening(self, url: str) -> tuple[dict[str, Any], bool]:
+        """An opening on the list saved as a job, as Apply saves it, and whether it's a new one."""
+        item = self._listing(url) or {"url": url}
+        posting = item.get("posting") or {}
+        return self.srv.tracker().upsert({
+            "url": url, "apply_url": posting.get("apply_url") or "",
+            "title": item.get("title") or posting.get("title"), "company": item.get("company"),
+            "location": item.get("location") or posting.get("location"),
+            "ats": item.get("ats") or posting.get("ats"), "source": "job desk",
+            "external_id": item.get("external_id") or posting.get("external_id"),
+            "salary": posting.get("salary"),
+            "employment_type": posting.get("employment_type") or item.get("employment_type"),
+            "posted_at": posting.get("posted_at") or item.get("posted"), "description": posting.get("description"),
+            **{k: (item if item.get("pay_period") else posting).get(k) for k in PAY_KEYS},
+            **{k: (posting if workplace.better(posting, item) else item).get(k) for k in workplace.FIELDS},
+        })
+
     def apply(self, urls: list[str], job_ids: list[int], submit: bool,
               notes: dict[str, Any] | None = None, by: str = "person",
               leave: Callable[[int], str] | None = None) -> tuple[list[int], list[str]]:
@@ -3226,20 +3243,7 @@ class Desk:
             if tracked is not None and self._listing(url) is None:
                 ids.append(tracked["id"])  # added by Claude or by hand
                 continue
-            item = self._listing(url) or {"url": url}
-            posting = item.get("posting") or {}
-            job, created = t.upsert({
-                "url": url, "apply_url": posting.get("apply_url") or "",
-                "title": item.get("title") or posting.get("title"), "company": item.get("company"),
-                "location": item.get("location") or posting.get("location"),
-                "ats": item.get("ats") or posting.get("ats"), "source": "job desk",
-                "external_id": item.get("external_id") or posting.get("external_id"),
-                "salary": posting.get("salary"),
-                "employment_type": posting.get("employment_type") or item.get("employment_type"),
-                "posted_at": posting.get("posted_at") or item.get("posted"), "description": posting.get("description"),
-                **{k: (item if item.get("pay_period") else posting).get(k) for k in PAY_KEYS},
-                **{k: (posting if workplace.better(posting, item) else item).get(k) for k in workplace.FIELDS},
-            })
+            job, created = self.save_opening(url)
             ids.append(job["id"])
             if created:
                 made.add(job["id"])
@@ -3297,14 +3301,23 @@ class Desk:
             return "theirs_to_send"
         return "maybe_same" if t.maybe_same(job_id) else ""
 
-    async def add_links(self, links: list[str],
-                        refuse: Callable[[list[str]], str] | None = None) -> list[dict[str, Any]]:
+    async def add_links(self, links: list[str], refuse: Callable[[list[str]], str] | None = None,
+                        unread: Callable[[Posting, list[str]], str] | None = None) -> list[dict[str, Any]]:
         """Pasted job links (LinkedIn, Indeed, a company site): read each posting, save it to
         the tracker, and so to the list, ready for Apply. LinkedIn and Indeed usually turn
         away plain requests, so those are read in a background tab of the browser, where the
-        person may be signed in. `refuse`: why a posting just read isn't saved, or "", by its addresses: its own, the
-        one it was found at, and where it sends the applicant (hand_over, for the links Claude gives)."""
+        person may be signed in. A link that leads to a posting on Indeed isn't saved: as another site's, it would be
+        filled there (Indeed's own address is the person's to add). For the links Claude gives (hand_over): `refuse`,
+        why a posting just read isn't saved, or "", by its addresses (its own, where it sends the applicant, and those
+        its link led to, in a plain read and in the browser); and `unread`, why what was read in the end, and where,
+        isn't a posting."""
         out: list[dict[str, Any]] = []
+
+        def no(url: str, posting: Posting | None, landed: list[str]) -> str:
+            if refuse is not None:
+                return refuse([a for a in (posting and posting.url, posting and posting.apply_url, *landed) if a])
+            return indeed.ON_INDEED if any(map(indeed.on_indeed, landed)) and not indeed.on_indeed(url) else ""
+
         for url in links:
             if not re.match(r"(?i)^(https?|file)://", url):
                 out.append({"url": url, "error": "not a web address"})
@@ -3313,24 +3326,32 @@ class Desk:
                 out.append({"url": url, "error": "that's one of the desk's own files, not a job posting"})
                 continue
             posting = None
+            landed: list[str] = []  # (where the link led: each read's)
             try:
                 posting = await self.fetch(url)
+                landed += [str(posting.seen["landed"])] if posting.seen.get("landed") else []
                 if not posting.is_useful and detect_ats(url) in ("linkedin", "indeed"):
                     posting = None  # their sign-in page, not the posting
             except Exception:  # FetchError, a timeout, an odd page: the browser gets a go
                 posting = None
+            if landed and (why := no(url, posting, landed)):  # (nor is that address opened in the browser)
+                out.append({"url": url, "error": why})
+                continue
             if posting is None or not posting.is_useful:  # or a page that builds itself with script
                 try:
-                    seen = (await self.srv.read_icims_posting(url) if detect_ats(url) == "icims" else
-                            finalize(parse_html(await self.srv.browser.background_html(url), url)))
+                    if detect_ats(url) == "icims":
+                        seen = await self.srv.read_icims_posting(url)
+                    else:
+                        drawn, address = await self.srv.browser.background_page(url)
+                        landed.append(address)
+                        seen = finalize(parse_html(drawn, url))
                     if posting is None or len(seen.description) > len(posting.description):
                         posting = seen
                 except Exception as e:  # report it on the page; the other links still go in
                     if posting is None:
                         out.append({"url": url, "error": f"couldn't read the posting: {_first_line(e)}"})
                         continue
-            if refuse is not None and (why := refuse([a for a in (posting.url, posting.apply_url,
-                                                                  str(posting.seen.get("landed") or "")) if a])):
+            if why := no(url, posting, landed) or (unread(posting, landed) if unread is not None else ""):
                 out.append({"url": url, "error": why})
                 continue
             posting.company = self.srv.listed_employer(url) or posting.company

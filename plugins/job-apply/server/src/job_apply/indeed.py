@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 from . import pay as paylib
 from . import places
+from .ats import hosts_read
 from .autofill import norm, same_employer_as
 
 MAX_TITLES = 8  # the titles one request holds
@@ -30,12 +31,21 @@ URL_LONGEST = 2000
 LONGEST = {"title": 150, "company": 100, "location": 100, "pay": 100, "posted": 40, "job_type": 40}
 INDEED_HOSTS = ("indeed.com",)  # these and their subdomains (to.indeed.com, uk.indeed.com)
 TAG = "On Indeed"
+ON_INDEED = "On Indeed: open it there and apply."  # (why a posting there isn't taken)
+# Indeed's hosts for telling that a posting is there: its country sites too (indeed.de, indeed.co.uk, indeed.com.mx)
+_INDEED_SITE = re.compile(r"(?:^|\.)indeed\.(?:com|[a-z]{2}|com?\.[a-z]{2})$")
 
 _MARKUP = re.compile(r"<[^>]*>")
 _BAD_CHARS = re.compile("[\x00-\x1f\x7f-\x9f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff"
                         "\U000e0000-\U000e007f\ud800-\udfff]")
 PRIVATE_TITLE = re.compile(r"@|\d{4}")  # (a title holding an email or a run of digits is never sent)
 TITLE_ASKED_LONGEST = 60
+
+
+def on_indeed(url: str) -> bool:
+    """Is this address on Indeed, by any of its names and however it's written? Wider than indeed_url, on purpose: this
+    says what is left to the person, that one what may be listed."""
+    return any(_INDEED_SITE.search(host) for host in hosts_read(url))
 
 
 def indeed_url(url: Any) -> str | None:

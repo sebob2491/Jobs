@@ -17,25 +17,42 @@ import socket
 import time
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable
-from urllib.parse import urlsplit
 
 from . import config, indeed, pipeline, report
-from .ats import detect_ats
+from .ats import detect_ats, hosts_read, linkedin_job_id
+from .browser import _CHALLENGE_TITLE
 from .fixtures import REDACTED, scrub_others
+from .indeed import ON_INDEED, on_indeed
 
 if TYPE_CHECKING:
     from .desk import Desk
+    from .postings import Posting
 
 AT_ONCE = 25  # jobs in one call
 READING_SECONDS = 90  # how long one call may spend reading postings: its answer comes before the link gives up on it
 TITLE, COMPANY, WHY = 60, 40, 160  # characters of a title, an employer's name and a reason that Claude is given
 LABELS, LABEL = 5, 80  # questions of a card, and characters of each
 CARDS = 20  # cards told of in one answer
-ON_INDEED = "On Indeed: open it there and apply."
 NEARBY = "That address is on this computer or its own network, not a job posting."
 NOT_WEB = "That isn't a web address."
 LATER = "Not read yet: there wasn't time. Hand it over again."
+# what was read isn't a posting (_no_posting): each says what the person can do, in WHY characters at most
+ON_LINKEDIN = ("LinkedIn shows it only to someone signed in, or it has closed. The person can add it on the desk's "
+               "page and sign in when the desk opens it.")
+CHECK = ("The site asked for a check that a person is there. The person can add it on the desk's page and pass it when "
+         "the desk opens it.")
+SIGN_IN = "The site asks to sign in first. The person can add it on the desk's page and sign in when the desk opens it."
+CLOSED = "Its page says the job has closed. If it hasn't, the person can add it on the desk's page."
+NO_POSTING = "No job posting was found at that address. If it is one, the person can add it on the desk's page."
+TRY_LATER = " Try it again later, or the person can apply on its site."
+UNTAKEN = "The desk couldn't queue it. The person can press Apply for it on the desk."
+UNREAD = "The desk can't read its settings just now, so nothing was read or queued. Try again in a minute."
+PRACTICE = "Practice mode is on for the desk, so nothing will be sent, even when they press Submit."
+UPDATING = ("The desk is updating: these start once it has finished. If its queue is paused then, they press Carry on "
+            "with the queue.")
+MOST_ID = 2**63 - 1  # the largest number the tracker can give a job
 PRIVATE_BOX = "A question kept private: it is on the job's card."
+NOT_INTERESTED = "The person marked it Not interested."
 CARD_SAYS = "Its card says why."
 SETUP = ("The desk isn't set up yet, so nothing was queued. Open it with open_job_desk(): it asks the person for their "
          "details first.")
@@ -52,27 +69,25 @@ _PAIRS = (("\u201c", "\u201d", "\u2026"), ("(", ")", ""))
 # a number of 4 digits or more, however it's spaced (a code, an ID, a phone)
 _NUMBER = re.compile(r"\d(?:[ .\-/]?\d){3,}")
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+")
-
-
-def on_indeed(url: str) -> bool:
-    """Is this address on Indeed, by any of its names and however it's written?"""
-    try:
-        host = (urlsplit(url.strip()).hostname or "").rstrip(".")
-    except ValueError:
-        return False
-    return detect_ats(url.strip()) == "indeed" or any(host == h or host.endswith("." + h) for h in indeed.INDEED_HOSTS)
+# A page's title that is a sign-in's or an error's, never a job's ("Sign Installer", "Login Systems Engineer")
+_SIGN_IN_TITLE = re.compile(r"(?:linkedin )?(?:log ?in|sign ?in|sign ?up)(?=\s*(?:$|[,|:\u2013\u2014-])|"
+                            r"\s+(?:to|or|for|with|page)\b)|join linkedin\b", re.I)
+_ERROR_TITLE = re.compile(r"(?:http |error )?[45]\d\d(?: -)? (?:error|not found|forbidden|bad gateway|service)|"
+                          r"access denied|forbidden|(?:page |job |posting )?not found", re.I)
+_TOP = 400  # characters a page says that its job has closed in: further down it may be another's
 
 
 def nearby(url: str) -> bool:
     """Does this address name this computer or its own network: a name only it knows, or a number that isn't the
     internet's, in any of the ways a browser reads one (127.1, 2130706433)? By what it says: no name is looked up."""
-    try:
-        parts = urlsplit(url.strip())
-        host = (parts.hostname or "").rstrip(".").lower()
-    except ValueError:
-        return True
-    if not host:
-        return parts.scheme in ("http", "https", "file")  # (never a mailto: or the like, which names no place)
+    hosts = hosts_read(url)
+    if not hosts:
+        # (never a mailto: or the like, which names no place)
+        return url.strip().partition(":")[0].lower() in ("http", "https", "file")
+    return any(map(_nearby_host, hosts))
+
+
+def _nearby_host(host: str) -> bool:
     number: ipaddress.IPv4Address | ipaddress.IPv6Address | None = None
     try:
         number = ipaddress.ip_address(host.split("%")[0])
@@ -90,6 +105,29 @@ def _not_read(addresses: list[str]) -> str:
     if any(on_indeed(a) for a in addresses):
         return ON_INDEED
     return NEARBY if any(nearby(a) for a in addresses) else ""
+
+
+def _no_posting(posting: Posting, landed: list[str]) -> str:
+    """Why what was read at a link, and where it led, is no posting to queue, or "" for one: a site's own data of a job
+    (its API's answer, a JobPosting in its page) is one however short; a page's words are where they're long enough
+    (Posting.is_useful) or stand beside an Apply of their own, and aren't a sign-in, a bot check or a closed job's."""
+    title = posting.title.strip()
+    if title and posting.parse_method not in ("", "page-text"):
+        return ""
+    wall, real = _SIGN_IN_TITLE.match(title), posting.is_useful or title and posting.seen.get("apply")
+    if detect_ats((landed or [posting.url])[-1]) == "linkedin":  # (lnkd.in leads to other sites too)
+        job = linkedin_job_id(posting.url)
+        led_off = job and landed and not any(job in a for a in landed)  # (a list of jobs, where one has closed)
+        return ON_LINKEDIN if wall or not real or led_off else ""
+    if _CHALLENGE_TITLE.search(title):
+        return CHECK
+    if wall:
+        return SIGN_IN
+    if not posting.seen.get("apply") and pipeline._closed_notice({}, f"{title}\n{posting.description[:_TOP]}"):
+        return CLOSED
+    if _ERROR_TITLE.match(title):
+        return NO_POSTING
+    return "" if real else NO_POSTING
 
 
 def not_set_up() -> bool:
@@ -127,7 +165,7 @@ def _left(desk: Desk, job_id: int) -> str:
     if status in pipeline.FINISHED:
         return f"Applied to already (marked {status})."
     if t.marked_not_interested(job_id=job_id, listed=desk.listings) is not None:
-        return "The person marked it Not interested."
+        return NOT_INTERESTED
     if (run := desk.applier.runs.get(job_id)) is not None:
         return _HAS.get(run.status, "On the desk already.")
     if status == "skipped":
@@ -143,9 +181,23 @@ async def _read(desk: Desk, url: str, until: float) -> dict[str, Any]:
     if left <= 0:
         return {"error": LATER}
     try:
-        return (await asyncio.wait_for(desk.add_links([url], refuse=_not_read), left))[0]
+        said = (await asyncio.wait_for(desk.add_links([url], refuse=_not_read, unread=_no_posting), left))[0]
     except (asyncio.TimeoutError, TimeoutError):
         return {"error": LATER}
+    if str(said.get("error") or "").startswith("couldn't read"):
+        return {"error": ON_LINKEDIN if detect_ats(url) == "linkedin" else
+                indeed.plain(said["error"], WHY - len(TRY_LATER)).rstrip(" .") + "." + TRY_LATER}
+    return said
+
+
+def practice() -> bool:
+    """Does this desk send nothing, whoever presses Submit: by its environment, or the profile's practice mode?"""
+    if config.never_submit():
+        return True
+    try:
+        return config.Profile.load().settings.dry_run
+    except ValueError:
+        return False
 
 
 async def take(desk: Desk, urls: list[str] | None, job_ids: list[int] | None) -> dict[str, Any]:
@@ -159,20 +211,24 @@ async def take(desk: Desk, urls: list[str] | None, job_ids: list[int] | None) ->
         raise ValueError("urls should be a list of web addresses.")
     if not isinstance(job_ids, list) or not all(type(j) is int for j in job_ids):
         raise ValueError("job_ids should be a list of job numbers.")
+    if not all(0 < j <= MOST_ID for j in job_ids):
+        raise ValueError("job_ids should be job numbers as list_jobs gives them. Nothing was queued.")
     urls, job_ids = list(dict.fromkeys(u.strip() for u in urls)), list(dict.fromkeys(job_ids))
     if not urls and not job_ids:
         raise ValueError("Give the jobs to hand over: urls (posting links) or job_ids.")
     if len(urls) + len(job_ids) > AT_ONCE:
         raise ValueError(f"At most {AT_ONCE} jobs in one call. Nothing was queued: hand them over in parts.")
-    desk.refresh_settings()  # (setup finished on another open desk)
+    if not desk.refresh_settings():  # (read again: setup may be finished on another open desk)
+        raise ValueError(UNREAD)
     if desk.setup_due() or desk._first_run(*desk._profile()):
         raise ValueError(SETUP)
 
     left_out: list[dict[str, Any]] = []
     unread: list[dict[str, Any]] = []
-    listed: list[str] = []  # (openings on the page's list that aren't saved yet: read already, saved as Apply does)
-    ids: list[int] = []
-    until, read = time.monotonic() + READING_SECONDS, 0
+    found: dict[str, int] = {}  # (the job at each link)
+    new: list[str] = []
+    # every link placed before the first is read: a search may clear the page's list meanwhile
+    rows = desk._row_jobs() if any(desk._listing(url) is not None for url in urls) else {}
     for url in urls:
         shown = indeed.plain(url, 200)
         if on_indeed(url):  # (before anything of it is read or saved, or looked up)
@@ -181,47 +237,54 @@ async def take(desk: Desk, urls: list[str] | None, job_ids: list[int] | None) ->
             unread.append({"url": shown, "why": NOT_WEB})
         elif nearby(url):
             unread.append({"url": shown, "why": NEARBY})
-        elif desk.unwanted(url) is not None:
-            left_out.append({"url": shown, "why": "The person marked it Not interested."})
-        elif (job := desk._job_of(url)) is not None:
-            ids.append(job["id"])
-        elif (item := desk._listing(url)) is not None:
+        elif desk.unwanted(url, rows) is not None:
+            left_out.append({"url": shown, "why": NOT_INTERESTED})
+        elif (job := desk._job_of(url, rows)) is not None:
+            found[url] = job["id"]
+        elif (item := desk._listing(url)) is not None:  # (not saved yet: read already, saved as Apply does)
             leads = str((item.get("posting") or {}).get("apply_url") or "")
             if leads and (why := _not_read([leads])):
                 left_out.append({"url": shown, "why": why})
             else:
-                listed.append(url)
-        elif read == MAX_LINKS:
+                found[url] = desk.save_opening(url)[0]["id"]
+        else:
+            new.append(url)
+    until = time.monotonic() + READING_SECONDS
+    for n, url in enumerate(new):
+        shown = indeed.plain(url, 200)
+        if n >= MAX_LINKS:
             unread.append({"url": shown, "why": f"Only {MAX_LINKS} new links are read at once. Hand it over again."})
+            continue
+        said = await _read(desk, url, until)
+        if said.get("job_id") is not None:
+            found[url] = said["job_id"]
+        elif said.get("error") == ON_INDEED:
+            left_out.append({"url": shown, "why": ON_INDEED})
         else:
-            read += 1
-            said = await _read(desk, url, until)
-            if said.get("job_id") is not None:
-                ids.append(said["job_id"])
-            elif said.get("error") == ON_INDEED:
-                left_out.append({"url": shown, "why": ON_INDEED})
-            else:
-                unread.append({"url": shown, "why": indeed.plain(said.get("error"), WHY)})
+            unread.append({"url": shown, "why": indeed.plain(said.get("error"), WHY)})
 
-    ids = list(dict.fromkeys([*job_ids, *ids]))
+    ids = list(dict.fromkeys([*job_ids, *(found[url] for url in urls if url in found)]))
     # (made only where the person has said yes to that on the page: Desk.ready_passwords asks it itself)
-    password_problem = await desk.ready_passwords(listed, [j for j in ids if not _left(desk, j)])
-    # from here to the queue nothing waits, so what the person presses meanwhile is never met half way
+    password_problem = await desk.ready_passwords([], [j for j in ids if not _left(desk, j)])
+    # from here to the queue nothing waits, so what the person presses meanwhile is never met half way: each job is
+    # queued, or left out with why
     t = desk.srv.tracker()
-    going = []
-    for job_id in ids:
-        if why := _left(desk, job_id):
-            job = t.get(job_id, with_description=False)
-            left_out.append({**(_named(job) if job is not None else {"job_id": job_id}), "why": why})
-        else:
-            going.append(job_id)
     notes: dict[str, Any] = {}
-    queued, _ = desk.apply(urls=listed, job_ids=going, submit=False, notes=notes, leave=lambda j: _left(desk, j))
-    left_out += [{**_named(t.get(job_id, with_description=False)), "why": why} for job_id, why in notes.get("left", [])]
+    queued, _ = desk.apply(urls=[], job_ids=ids, submit=False, notes=notes, leave=lambda j: _left(desk, j))
+    whys = dict(notes.get("left", []))
+    for job_id in ids:
+        if job_id not in queued:
+            job = t.get(job_id, with_description=False)
+            left_out.append({**(_named(job) if job is not None else {"job_id": job_id}),
+                             "why": whys.get(job_id) or _left(desk, job_id) or UNTAKEN})
     jobs = [t.get(job_id, with_description=False) for job_id in queued]
     note = ["Nothing was queued." if not queued else
             "Each stops on its review page for the person's own Submit, or sooner if it needs them (see desk_jobs)."]
-    if queued and desk.applier.paused:
+    if queued and practice():
+        note.append(PRACTICE)
+    if queued and desk.applier.updating:
+        note.append(UPDATING)
+    elif queued and desk.applier.paused:
         note.append("The queue is paused, so none starts until they press Carry on with the queue on the desk.")
     if password_problem:
         note.append(password_problem)
@@ -306,6 +369,8 @@ def _sent_today(desk: Desk) -> int:
 def now(desk: Desk, job_id: int | None = None) -> dict[str, Any]:
     """What is on the desk now, in few words; with a job's number, that job alone."""
     runs = desk.applier.runs
+    if job_id is not None and not 0 < job_id <= MOST_ID:
+        raise ValueError("There is no job with that number.")
     if job_id is not None:
         run = runs.get(job_id)
         if run is not None:

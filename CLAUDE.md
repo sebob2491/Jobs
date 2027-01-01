@@ -373,6 +373,8 @@ words stored again after a wait of more than 5 minutes. No test, check or review
 
 - **Submitting:** the Job Desk submits only when the person pressed Submit or turned on
   "Submit for me". LinkedIn and Indeed applications are always submitted by the person.
+  A job Claude hands over (`desk_apply`) is queued with "Submit for me" off for it, whatever the switch says, until the
+  person presses Apply for it themselves.
   Practice mode (`submit_mode: dry_run`, `JOB_APPLY_NEVER_SUBMIT=1`) never sends anything: there the browser itself
   refuses the last step's send on Phenom's pages (`browser_lock.py`; from any window they open), and the live check
   fails on one it refused.

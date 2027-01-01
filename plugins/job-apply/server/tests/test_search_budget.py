@@ -236,7 +236,7 @@ def measure(persona: str, *, limiter: bool = False, miles: int | None = None, of
         await asyncio.sleep(BROWSER_PAGE)
         raise RuntimeError("no browser in the mock")
 
-    for name in ("capture_json", "frames_html", "listing_pages", "background_html"):
+    for name in ("capture_json", "frames_html", "listing_pages", "background_html", "background_page"):
         patch.setattr(server.browser, name, page)
 
     async def one() -> dict:
