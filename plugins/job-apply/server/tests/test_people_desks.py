@@ -5,9 +5,12 @@ import os
 import shutil
 import signal
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from conftest import browser_available
 from two_people import RunningDesk, person, raw
 
 from job_apply import config, desk_link, mailwatch
@@ -126,3 +129,67 @@ def test_another_persons_desk_really_opens_from_the_page(top, tmp_path, monkeypa
         alex.stop()
         for file in (top / ".job-apply-sam").glob("desk_watch_*.json"):
             os.kill(json.loads(file.read_text(encoding="utf-8"))["pid"], signal.SIGTERM)
+
+
+FORM = """<!doctype html><title>Technician at Example Fab</title><h1>Technician</h1><p>Example Fab, Phoenix, AZ.
+ Keep the tools of a small workshop running, two shifts a week, with training on the job.</p>
+<form onsubmit="return false"><label>First name <input name=first required></label>
+<label>Last name <input name=last required></label><label>Email <input type=email name=email required></label>
+<label>Phone <input type=tel name=phone required></label>
+<label>What is your favourite tool? <input name=tool required></label>
+<label>Resume <input type=file name=resume required></label><button type=submit>Submit application</button></form>
+<script>document.addEventListener("change", async (e) => { const t = e.target;
+ const said = t.type === "file" ? await t.files[0].text() : t.value;
+ fetch("/typed" + location.search, {method: "POST", body: t.name + "=" + said}); });</script>"""
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_two_desks_fill_at_once_each_with_its_own_persons(top):
+    typed: dict[str, list[str]] = {"?for=alex": [], "?for=sam": []}
+
+    class Site(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("content-type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(FORM.encode("utf-8"))
+
+        def do_POST(self):
+            typed["?" + self.path.partition("?")[2]].append(
+                self.rfile.read(int(self.headers["content-length"])).decode("utf-8", "replace"))
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    site = ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    desks = []
+    try:
+        for folder, who in ((".job-apply", "alex"), (".job-apply-sam", "sam")):
+            desks.append(RunningDesk(top, top / folder, "from job_apply import server\n"
+                                     f"server.add_job(url='http://127.0.0.1:{site.server_port}/apply/12345?for={who}',"
+                                     " title='Technician', company='Example Fab', description='Keep the tools.')"))
+        for desk in desks:
+            status, said = desk.post("/api/apply", job_ids=[1])
+            assert status == 200 and said["queued"], said
+        for _ in range(900):
+            runs = [desk.runs() for desk in desks]
+            if all(len(r) == 1 and r[0]["status"] in ("ready", "needs_you", "failed") for r in runs):
+                break
+            time.sleep(0.1)
+        assert [r[0]["status"] for r in runs] == ["ready", "ready"], runs
+    finally:
+        site.shutdown()
+        for desk in desks:
+            desk.stop()
+    for words, own, other in ((typed["?for=alex"], "Alex", "Sam"), (typed["?for=sam"], "Sam", "Alex")):
+        said = "\n".join(words)
+        for value in (f"first={own}", f"{own.lower()}@example.com", f"{own}s-wrench", f"{own}'s resume"):
+            assert value in said, said
+        assert other not in said and other.lower() not in said
+    for desk, other in zip(desks, ("Sam", "Alex")):  # (nor in a job's folder, a saved page or the desk's log)
+        for file in [*desk.folder.glob("applications/**/*"), *desk.folder.glob("*.json*"), desk.log]:
+            if file.is_file() and file.suffix in (".json", ".jsonl", ".html", ".txt", ".md", ".log", ".yaml"):
+                assert other not in file.read_text(encoding="utf-8", errors="replace"), file

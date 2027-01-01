@@ -25,7 +25,7 @@ from urllib.parse import urlparse, urlsplit, urlunsplit
 import httpx
 from playwright.async_api import Error as PlaywrightError
 
-from . import config, desk_link, letters, never_reached, pay
+from . import config, desk_link, letters, never_reached, pay, people
 from . import employment
 from . import places as towns
 from . import workplace as wplace
@@ -65,8 +65,9 @@ Tailored documents: render_document(kind, markdown, job_id), before the job is h
 The Job Desk's tailoring switch holds jobs for a tailored resume: tailoring_queue() lists them.
 Rules: never invent facts about the applicant; answers must come from the profile or the
 user. LinkedIn and Indeed applications are always submitted by the user clicking the
-button themselves. Never ask for a password in the chat: it goes in the desk's page. By hand,
-passwords go through fill_secret, never fill_form."""
+button themselves. Where two people use this computer, each answer says who it is `for`: be sure
+whose job it is before handing it over (switch_person). Never ask for a password in the chat: it
+goes in the desk's page. By hand, passwords go through fill_secret, never fill_form."""
 
 # the plugin's own version (plugin.json), what /mcp shows; pyproject's isn't the release's (the review of Oct 18)
 _VERSION = config.plugin_version() or "0"
@@ -88,9 +89,116 @@ def _made_server() -> MCPServer:
 
             made = MCPServer("job-apply", instructions=INSTRUCTIONS, version=_VERSION)
             for options, fn in _TOOLS:
-                made.tool(**options)(fn)
+                made.tool(**options)(_for_whom(fn))
             _server = made
         return _server
+
+
+# Two people on one computer (people.py): who this Claude session works for, by the slug of their folder. Settled at its
+# first tool call (JOB_APPLY_HOME's person, else who was chosen last), and changed only by switch_person and
+# open_job_desk: somebody chosen on a desk's page meanwhile never turns a piece of work already begun to another person
+_working_for: str | None = None
+_person_lock = threading.Lock()
+_SWITCHES, _OPENS = "switch_person", "open_job_desk"
+ONE_PERSON = "This Job Desk runs over a folder of its own, so there is nobody else to work for here."
+
+
+def _work_for(person: people.Person) -> people.Person:
+    """Claude works for `person` from here on, and they are who was chosen last."""
+    global _working_for
+    people.choose(person)
+    _working_for = person.slug
+    return person
+
+
+def _switch_to(said: str, everyone: list[people.Person]) -> people.Person:
+    """_work_for the person `said` names. ValueError, naming who there are, where it means nobody or more than one:
+    nothing changes then."""
+    may = people.matching(said, everyone)
+    if len(may) != 1:
+        who = ", ".join(p.name for p in may or everyone)
+        raise ValueError(f"{said.strip()[:60]!r} could be any of these: {who}. Nothing was changed: say which, as "
+                         "written here." if may else
+                         f"Nobody called {said.strip()[:60]!r} uses the Job Desk on this computer. There is: {who}. "
+                         "Nothing was changed.")
+    return _work_for(may[0])
+
+
+def _whose_call(tool: str, args: dict[str, Any]) -> tuple[people.Person | None, bool, str]:
+    """Whose a call of Claude's is, whether there is more than one person here, and a note for its answer. open_job_desk
+    settles it again: the person it names (taken out of `args`), else who was chosen last."""
+    global _working_for
+    everyone = people.found()
+    if not everyone:
+        return None, False, ""
+    with _person_lock:
+        outside = people.set_outside()
+        last, problem = people.chosen(everyone)
+        assert last is not None
+        if _working_for is None or tool == _OPENS and not outside:
+            own = people.here(everyone)
+            _working_for = own.slug if outside and own is not None else last.slug
+        if tool == _OPENS and (said := str(args.pop("person", "") or "").strip()):
+            _switch_to(said, everyone)
+            problem = ""
+        person = next((p for p in everyone if p.slug == _working_for), None)
+        if tool == _SWITCHES:
+            return person, len(everyone) > 1, ""  # (it says who it is itself)
+        if person is None:
+            raise ValueError("The folder of the person this chat worked for is gone, so nothing was done. "
+                             "switch_person() says who there is.")
+        note = problem if tool == _OPENS and not outside else ""
+        if last.slug != person.slug and not outside and tool != _OPENS:
+            note = (f"{last.name} was chosen on the Job Desk since this chat began. This was for {person.name}, and so "
+                    f"is what follows until open_job_desk() or switch_person({last.name!r}).")
+        return person, len(everyone) > 1, note
+
+
+def _for_whom(fn: Any) -> Any:
+    """A tool as Claude calls it, every one of them: whose call it is settled first, before anything of this
+    process's own is read, and one for another person than this process's handed whole to the server
+    over their folder (relay.py). Once two people use this computer, an answer with keys of its own says who it is
+    `for`."""
+    import anyio.to_thread
+
+    name, keyed = fn.__name__, str(inspect.signature(fn).return_annotation).startswith("dict")
+
+    def told(answer: Any, two: bool, person: people.Person | None, note: str) -> Any:
+        more = {**({"for": person.name} if two and person is not None else {}), **({"for_note": note} if note else {})}
+        if not more or not keyed:
+            return answer
+        if isinstance(answer, dict):
+            return {**more, **answer, **more}
+        from mcp.types import TextContent  # (the other server's: the same answer, in both its forms)
+
+        if answer.is_error or not isinstance(answer.structured_content, dict):
+            return answer
+        said = {**more, **answer.structured_content, **more}
+        words = TextContent(type="text", text=json.dumps(said, indent=2, ensure_ascii=False))
+        return answer.model_copy(update={"structured_content": said, "content": [words]})
+
+    @functools.wraps(fn)
+    async def call(**kwargs: Any) -> Any:
+        try:
+            person, two, note = await asyncio.to_thread(_whose_call, name, kwargs)
+        except (ValueError, OSError) as e:
+            raise _tool_error(str(e)) from None
+        if person is None or name == _SWITCHES or config.same_folder(person.folder, config.home()):
+            if inspect.iscoroutinefunction(fn):
+                answer = await fn(**kwargs)
+            else:  # (in a thread, as the mcp package runs one that isn't async)
+                answer = await anyio.to_thread.run_sync(functools.partial(fn, **kwargs))
+            if name == _SWITCHES:
+                person = next((p for p in people.found() if p.slug == _working_for), person)
+                two = len(answer.get("people", [])) > 1
+            return told(answer, two, person, note)
+        from . import relay
+
+        try:
+            return told(await relay.call(person, name, kwargs), two, person, note)
+        except relay.RelayError as e:
+            raise _tool_error(str(e)) from None
+    return call
 
 
 def __getattr__(name: str) -> Any:
@@ -1911,8 +2019,40 @@ async def close_browser() -> dict[str, Any]:
     return {"closed": True}
 
 
+@tool()
+def switch_person(person: str = "", add: bool = False) -> dict[str, Any]:
+    """Who Claude works for, where more than one person uses the Job Desk on this computer (each has their own profile,
+    answers, passwords, jobs and desk). With no name: who there are, and who it is now. With a name (as `people` gives
+    it, or their first name): every tool works for that person from here on, until this or open_job_desk says otherwise.
+    Use it when the user says whose jobs these are, and ask them when it isn't clear; never guess.
+
+    add: make a new person of that name. Only on the user's word: it makes an empty folder for them, and setting up
+    their profile comes next (the setup skill)."""
+    with _person_lock:
+        everyone = people.found()
+        if not everyone:
+            raise ValueError(ONE_PERSON)
+        made = False
+        if not person.strip():
+            if add:
+                raise ValueError("Say the name of the person to add.")
+            now = next((p for p in everyone if p.slug == _working_for), everyone[0])
+            note = (f"Claude works for {now.name}." if len(everyone) > 1 else "One person uses the Job Desk here. "
+                    "Another is added on its page (Settings, Updates and about), or here with add=True on the user's "
+                    "word.")
+        else:
+            if add and not people.matching(person, everyone):
+                now, made = _work_for(people.add(person)), True
+                everyone = people.found()
+            else:
+                now = _switch_to(person, everyone)
+            note = (f"{now.name} was added, with nothing set up yet: the setup skill comes next, and its files go in "
+                    "the folder named here. " if made else "") + f"Every tool works for {now.name} from here on."
+    return {"now": now.name, "folder": str(now.folder), "people": [p.name for p in everyone], "note": note}
+
+
 @tool(meta=ALWAYS_LOADED)
-async def open_job_desk(open_browser: bool = True) -> dict[str, Any]:
+async def open_job_desk(open_browser: bool = True, person: str = "") -> dict[str, Any]:
     """Open the Job Desk: a page on this computer that lists recommended openings from
     every employer, ranked against the profile, and applies to the ones the user picks
     with one button. It fills each application in the automation browser up to its
@@ -1921,8 +2061,14 @@ async def open_job_desk(open_browser: bool = True) -> dict[str, Any]:
     on "Submit for me". It stays up while Claude Code runs. Where a Job Desk is already running
     (the Start menu's, or another Claude session's), its window is opened and no second desk is
     started: the answer says `already_open`. `opened_in_browser` says whether the window opened;
-    the page's address is never given, as it holds a private key."""
+    the page's address is never given, as it holds a private key.
+
+    person: whose desk, where more than one person uses this computer (switch_person lists them): Claude works for them
+    from here on. With none, whoever was chosen last. Each has a desk and a window of their own."""
     import sys
+
+    if person.strip():  # (_whose_call takes it, where there are people to tell apart)
+        raise ValueError(ONE_PERSON)
 
     from . import desk as job_desk
     from .desk import get_desk

@@ -66,7 +66,10 @@ def environment(top: Path, folder: Path | None = None) -> dict[str, str]:
     """A process's environment over `folder` in the home folder `top` (None: nothing said, as a shortcut starts one)."""
     env = {k: v for k, v in os.environ.items() if k != "JOB_APPLY_HOME"}
     env |= {"HOME": str(top), "USERPROFILE": str(top), "JOB_APPLY_NO_UPDATE_CHECK": "1", "JOB_APPLY_HEADLESS": "1",
-            "JOB_APPLY_NO_VAULT": "1"}
+            "JOB_APPLY_NO_VAULT": "1",
+            # (nothing outside this computer is asked: a proxy that isn't there)
+            "HTTP_PROXY": "http://127.0.0.1:9", "HTTPS_PROXY": "http://127.0.0.1:9", "NO_PROXY": "127.0.0.1,localhost"}
+    env = {k: v for k, v in env.items() if k not in ("http_proxy", "https_proxy", "no_proxy", "ALL_PROXY", "all_proxy")}
     return env if folder is None else {**env, "JOB_APPLY_HOME": str(folder)}
 
 
@@ -112,6 +115,11 @@ class RunningDesk:
     def post(self, path, **body):
         status, said = raw(self.port, path, self.key, body)
         return status, json.loads(said)
+
+    def runs(self) -> list[dict]:
+        """The jobs on it, each as its card has it."""
+        state = self.get("/api/state")
+        return [r["run"] for r in [*state["others"], *state["listings"]] if r.get("run")]
 
     def stop(self) -> None:
         if self.process.poll() is None:
