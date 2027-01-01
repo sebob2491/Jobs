@@ -551,7 +551,8 @@ def test_the_hourly_common_questions_ask_a_yes_or_no_and_lift_50_says_it_is_aske
     assert {q["id"] for q in BANK.values() if q.get("plain")} == {
         *HOURLY_IDS, "drug_test", "military_service", "government_employee", "board_of_directors", "medicare_exclusion",
         "travel", "prominent_government_position", "work_permit", "background_and_drug", "other_name",
-        "restaurant_experience", "second_job", "notice_period"}
+        "restaurant_experience", "second_job", "notice_period", "climb_ladder", "confined_spaces",
+        "work_with_chemicals", "wear_ppe", "cleanroom_attire", "ppe_and_cleanroom", "felony"}
     assert all("plain" not in q for q in autofill.common_questions(config.Profile({})))  # (the desk's own)
     assert BANK["lift_50"]["ask"] == "Can you lift up to 50 pounds? (Asked again for heavier weights.)"
 
@@ -1069,7 +1070,7 @@ def test_the_profile_answers_a_common_question_first_so_the_desk_doesnt_ask_it()
     bare = {q["id"] for q in af.common_questions(config.Profile({}))}
     # (never by itself; hourly work's alone; only while a job is held)
     not_asked = {i for i, q in BANK.items() if q.get("all_of") or q.get("hourly_only") or q.get("job_held_only")}
-    assert set(NEW_IDS) <= bare and bare == set(BANK) - not_asked and len(BANK) == 40
+    assert set(NEW_IDS) <= bare and bare == set(BANK) - not_asked and len(BANK) == 47
     assert "current_pay" not in BANK  # (a rule leaves one's current pay to the person on purpose: `other_salary`)
 
 
@@ -1778,7 +1779,8 @@ def test_the_card_asks_the_rare_ones_and_the_ones_never_seen_last(job_apply_home
     and common_questions keep theirs."""
     job_apply_home.mkdir(parents=True, exist_ok=True)
     (job_apply_home / "desk.json").write_text(json.dumps({"setup_path": path}), encoding="utf-8")
-    asked = autofill.common_questions(config.Profile({"personal": {"first_name": "Sam"}}))
+    asked = [q for q in autofill.common_questions(config.Profile({"personal": {"first_name": "Sam"}}))
+             if not q.get("card_only")]  # (the card's own: the test after this one)
     card = autofill.for_the_card(asked)
     ids = [q["id"] for q in card]
     assert sorted(ids) == sorted(q["id"] for q in asked) and ids != [q["id"] for q in asked]
@@ -1789,3 +1791,120 @@ def test_the_card_asks_the_rare_ones_and_the_ones_never_seen_last(job_apply_home
     never = seen.count(0)
     assert not any(seen[len(seen) - never:]) and bool(never) == (path != "hourly"), seen
     assert ids[0] == ("weekends" if path == "hourly" else "heard_about"), ids
+
+
+# The questions the card alone asks: what the work is like, and one about a record
+
+CARD_ONLY = ("climb_ladder", "confined_spaces", "work_with_chemicals", "wear_ppe", "cleanroom_attire", "felony")
+_FELONY_TR = ("Have you ever been convicted of a felony? *Conviction of a crime does not necessarily bar you from "
+              "employment. *")
+
+
+@pytest.mark.parametrize("path, order", [
+    ("technician", CARD_ONLY), ("hourly", ("felony", *CARD_ONLY[:-1])), (None, ("felony", *CARD_ONLY[:-1]))])
+def test_the_cards_own_questions_come_after_every_other_and_are_asked_nowhere_else(srv, job_apply_home, path, order):
+    """Last on the card, by the kind of work; not in setup's list or counts, nor in what Apply says is left. One the
+    person answered is theirs to see and change anywhere."""
+    from job_apply.desk import Desk
+    (job_apply_home / "desk.json").write_text(json.dumps({"setup_path": path}), encoding="utf-8")
+    card = autofill.for_the_card(autofill.common_questions(config.Profile({"personal": {"first_name": "Sam"}})))
+    assert tuple(q["id"] for q in card[-len(order):]) == order
+    assert all(q.get("card_only") is True for q in card[-len(order):])  # (the page reads it: never asked before Apply)
+    assert "ppe_and_cleanroom" not in {q["id"] for q in card}  # (worked out from the two)
+    assert all("no_only" not in q for q in card)
+    told = srv.common_questions()
+    assert not set(CARD_ONLY) & {q["id"] for q in told["questions"]}
+    assert srv.setup_status()["common_questions_unanswered"] == told["unanswered"]
+    left = Desk(srv).questions_left()
+    config.save_bank_answer("climb_ladder", "Yes")
+    assert Desk(srv).questions_left() == left
+    assert "climb_ladder" in {q["id"] for q in srv.common_questions()["questions"]}
+    assert not set(CARD_ONLY) & {*config.SETUP_BASIC, *config.SETUP_BASIC_OTHER}
+
+
+@pytest.mark.parametrize("bank_id, label", [
+    ("climb_ladder", "* Are you able to climb a ladder?:"), ("climb_ladder", "Can you climb ladders?"),
+    ("climb_ladder", "Are you physically able to climb up a ladder?*"),
+    ("confined_spaces", "* Are you able to work in confined or small spaces?:"),
+    ("confined_spaces", "Can you work in confined spaces?"),
+    ("confined_spaces", "Are you able to work in small/confined spaces?"),
+    ("confined_spaces", "Are you able to work in a confined space?"),
+    ("work_with_chemicals", "* Are you able to work around or with chemicals?:"),
+    ("work_with_chemicals", "Can you work with or around chemicals?"),
+    ("wear_ppe", "Are you able to wear PPE?"), ("wear_ppe", "Can you wear personal protective equipment (PPE)?"),
+    ("cleanroom_attire", "Are you able to wear cleanroom attire?"),
+    ("cleanroom_attire", "Can you wear a clean room suit?"),
+    ("felony", "Have you ever been convicted of a felony?"), ("felony", "Have you been convicted of a felony?*"),
+    ("felony", _FELONY_TR),
+])
+def test_a_card_only_answer_goes_in_the_plain_question(bank_id, label):
+    """Yes and No as given, but a Yes to a felony: that one is asked each time. Never in a list that says more, with a
+    note, in a box for words, or about someone else or a past job."""
+    for said in YES_NO:
+        prof = _kept(bank_id, said)
+        want = None if (bank_id, said) == ("felony", "Yes") else said
+        for kind, options in (("radio_group", YES_NO), ("select", ["Please Select", *YES_NO])):
+            ans = _resolve(label, prof, kind, options=options)
+            assert (ans and ans.value) == want, (label, said, kind, ans)
+            assert ans is None or ans.rule == _rule(bank_id)
+        assert _resolve(label, prof, options=["Yes, with training", "No, never, not at all"]) is None
+        assert _resolve(label, prof, "textarea") is None
+        for section in ("Reference 1", "Emergency contact", "Work Experience 2"):
+            assert _resolve(label, prof, section=section) is None, (label, section)
+    for said in YES_NO:  # (and by no other answer of theirs)
+        others = config.Profile({"answers": [a for a in _all_answered(said).data["answers"] if a["bank"] != bank_id]})
+        assert _resolve(label, others) is None, label
+
+
+def test_ppe_and_cleanroom_attire_together_is_worked_out_from_the_two():
+    label = "* Are you able to wear PPE and cleanroom attire?:"
+
+    def said(ppe, suit):
+        kept = [{"match": BANK[i]["match"], "answer": v, "bank": i}
+                for i, v in (("wear_ppe", ppe), ("cleanroom_attire", suit)) if v]
+        ans = _resolve(label, config.Profile({"answers": kept}))
+        return ans and ans.value
+    assert said("Yes", "Yes") == "Yes"
+    assert said("Yes", "No") == said("No", "Yes") == said("No", "No") == said("No", None) == said(None, "No") == "No"
+    assert said("Yes", None) is None and said(None, "Yes") is None and said(None, None) is None
+    assert _resolve("Can you wear a cleanroom suit and PPE?", _all_answered()).value == "Yes"
+
+
+@pytest.mark.parametrize("label", [
+    "Are you able to climb a ladder up to 20 feet?", "Are you able to climb a ladder while carrying 50 pounds?",
+    "Are you able to climb ladders and work at heights?", "Are you able to work at heights?",
+    "Are you comfortable climbing a 30-foot ladder?", "Are you willing to climb a ladder?",
+    "Are you able to climb a ladder repeatedly throughout a shift?", "Are you unable to climb a ladder?",
+    "Do you need help to climb a ladder?", "Are you able to climb stairs and ladders?",
+    "Are you able to work in small spaces?", "Are you claustrophobic?",
+    "Are you able to work in confined spaces for long periods?",
+    "Are you certified to work in confined spaces?", "Are you able to work in permit-required confined spaces?",
+    "Are you able to work in confined spaces and at heights?", "Do you have confined space training?",
+    "Are you able to work with chemicals?", "Are you able to work around chemicals?",
+    "Are you able to work with or around hazardous chemicals?", "Have you worked with or around chemicals?",
+    "Are you able to work around or with chemicals and biological agents?", "Are you allergic to any chemicals?",
+    "Are you able to wear PPE for 12 hours?", "Are you able to wear PPE, including a respirator?",
+    "Are you able to wear a respirator?", "Are you willing to wear PPE at your own expense?",
+    "Are you able to wear cleanroom attire for an entire shift?", "Are you able to wear attire?",
+    "Are you able to wear cleanroom attire without makeup or perfume?",
+    "Are you able to wear PPE or cleanroom attire?", "Are you able to wear PPE, cleanroom attire and steel toes?",
+    "Have you ever been convicted of a felony or misdemeanor?", "Have you ever been convicted of a misdemeanor?",
+    "Have you ever been convicted of a crime?", "Have you ever been arrested?",
+    "Have you ever been convicted of a felony in the last 7 years?",
+    "In the last 7 years, have you been convicted of a felony?",
+    "Have you ever been charged with or convicted of a felony?", "Do you have any pending felony charges?",
+    "Have you ever pled guilty to or been convicted of a felony?",
+    "Have you ever been convicted of a felony in Arizona?",
+    "Have you ever been convicted of a felony? If yes, explain.",
+    "Have you ever been convicted of a felony? Do not include sealed or expunged records.",
+    "Have you ever been convicted of a felony? By answering you agree to a background check.",
+    "Have you ever been convicted of a felony involving theft, fraud or violence?",
+    "Has anyone in your household ever been convicted of a felony?", "Have you never been convicted of a felony?",
+    "Has your spouse ever been convicted of a felony?", "Have you not been convicted of a felony?",
+    "Are you willing to work flexible work schedule? Overtime? Nights and weekend shifts?",
+    "Are you able to pass Background and Drug Screenings?", "Are you able to pass a background check and drug test?",
+])
+def test_the_cards_own_answers_leave_everything_near_them_to_the_person(label):
+    for said in YES_NO:
+        for kind in ("radio_group", "select", "text"):
+            assert _resolve(label, _all_answered(said), kind) is None, (label, said, kind)

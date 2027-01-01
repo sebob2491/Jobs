@@ -5941,12 +5941,14 @@ def _kind_of_work(words: Any) -> str:
 
 def _by_its_entry(prof: Profile, field: dict, label: str, ans: Answer) -> Answer | None:
     """A common question's answer as its entry says it goes (question_bank.yaml): none for a job_held_only one once no
-    job is held; a numeric one as the number in a box to type in, or the one range of a list that holds it, and only
-    where no note was read out of the label."""
+    job is held, nor a no_only one's Yes; a numeric one as the number in a box to type in, or the one range of a list
+    that holds it, and only where no note was read out of the label."""
     entry = next((e for e in config.question_bank() if ans.rule == f"answers[{e['match']}]"), {})
     if entry.get("job_held_only") and (not _holds_a_job(prof)
                                         or field.get("numeric") or field.get("input_type") == "number"):
         return None  # (nor a length of notice in words into a number box, whose unit isn't known)
+    if entry.get("no_only") and polarity(str(ans.value)) is not False:
+        return None  # (a Yes to having a record: asked each time, never given by itself)
     if entry.get("id") == "start_date" and norm(clean_label(label)) == "date available" \
             and _OTHER_DAY.search(norm(field.get("section"))):
         return None  # (a bare "Date available" under "Interview": that day, not the day to start work)
@@ -7542,17 +7544,29 @@ def _asked_order(q: dict[str, Any], hourly: bool) -> tuple[int, int]:
 
 # What an application hardly ever asks (the government's, a board's, Medicare's): last on the card
 _RARELY = ("government_employee", "board_of_directors", "prominent_government_position", "medicare_exclusion")
+# A question about a record, of those only the card asks (for_the_card)
+_A_RECORD = ("felony",)
 
 
 def for_the_card(questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The common questions (common_questions, in their order) as the Your answers card and Apply's window ask them: the
-    ones no application of the nightly's asked (`seen` 0) after the others, but for what hourly forms ask first, and
-    the rare ones last of all."""
-    hourly = config.desk_setup()["path"] == "hourly"
+    ones no application of the nightly's asked (`seen` 0) after the others, but for what hourly forms ask first, then
+    the rare ones, and last of all the card's own (`card_only`), those about the work itself first for a technician and
+    the one about a record first for the rest, whose forms ask it more."""
+    path = config.desk_setup()["path"]
 
-    def place(q: dict[str, Any]) -> int:
-        return 2 if q["id"] in _RARELY else int(not q.get("seen") and not (hourly and q["id"] in _HOURLY_FIRST))
+    def place(q: dict[str, Any]) -> tuple[int, int]:
+        if q.get("card_only"):
+            return 3, int((q["id"] in _A_RECORD) == (path == "technician"))
+        return (2 if q["id"] in _RARELY
+                else int(not q.get("seen") and not (path == "hourly" and q["id"] in _HOURLY_FIRST))), 0
     return sorted(questions, key=place)
+
+
+def not_the_cards_own(questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The common questions asked anywhere but on the card (setup, before Apply): none the card alone asks
+    (`card_only`), but one of those the person has answered, which is theirs to see."""
+    return [q for q in questions if not q.get("card_only") or q.get("answer") not in (None, "")]
 
 
 def _oldest_first(questions: list[dict[str, Any]]) -> list[dict[str, Any]]:

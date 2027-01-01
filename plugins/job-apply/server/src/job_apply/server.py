@@ -32,6 +32,7 @@ from . import workplace as wplace
 from .never import _never_for_them
 from .ats import ATS_NAMES, detect_ats, greenhouse_form_url, host_of, shared_system, workday_parts
 from .autofill import common_questions as bank_questions
+from .autofill import not_the_cards_own
 from .autofill import (SIGN_UP_DECLINED, asked_with, degree_major, documents_asked, in_rows, is_eeo_rule,
                        is_empty_value, is_how_heard, is_name_rule, is_school_rule, norm, place_words,
                        plan_autofill, profile_entries, resolve_field)
@@ -386,7 +387,8 @@ def setup_status() -> dict[str, Any]:
         **({"employer_list_problem": problem} if (problem := _employer_list_problem()) else {}),
         "jobs_by_status": tracker().counts(),
         # the common questions the desk would stop to ask (common_questions lists them, and saves the answers)
-        "common_questions_unanswered": sum(1 for q in bank_questions(prof) if q.get("answer") in (None, "")),
+        "common_questions_unanswered": sum(
+            1 for q in not_the_cards_own(bank_questions(prof)) if q.get("answer") in (None, "")),
     }
 
 
@@ -441,7 +443,7 @@ def common_questions(answers: list[dict[str, Any]] | None = None) -> dict[str, A
             errors[bank_id or "?"] = str(e)
         else:
             saved.append(bank_id)
-    asked = bank_questions(config.Profile.load())
+    asked = not_the_cards_own(bank_questions(config.Profile.load()))  # (the card's own are the card's to ask)
     return {"questions": asked, "unanswered": sum(1 for q in asked if q.get("answer") in (None, "")),
             "saved": saved, **({"errors": errors} if errors else {})}
 

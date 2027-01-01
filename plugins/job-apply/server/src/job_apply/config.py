@@ -1929,7 +1929,8 @@ def kind_titles(prof: Profile) -> list[str]:
 
 # A bank entry's keys that say when it is asked and what else answers it (question_bank.yaml's head notes): the desk's,
 # never the page's
-BANK_RULES = ("no_from", "yes_from", "all_of", "minors_only", "hourly_only", "job_held_only", "numeric", "from_profile")
+BANK_RULES = ("no_from", "yes_from", "all_of", "minors_only", "hourly_only", "job_held_only", "numeric", "from_profile",
+              "no_only")
 
 
 def _bank_entries() -> list[dict[str, Any]]:
@@ -1962,7 +1963,7 @@ def question_bank() -> list[dict[str, Any]]:
     with the person's answer from answers.yaml where they gave one ("answer"), and how many of the nightly's
     applications asked it ("seen": the desk's card shows the most asked first)."""
     given = {a.get("bank"): a.get("answer") for a in saved_answers() if a.get("bank")}
-    keys = ("id", "ask", "kind", "choices", "match", "example", "seen", "plain", *BANK_RULES)
+    keys = ("id", "ask", "kind", "choices", "match", "example", "seen", "plain", "card_only", *BANK_RULES)
     return [{k: e[k] for k in keys if k in e} | {"answer": given.get(e["id"])} for e in _bank_entries()]
 
 
