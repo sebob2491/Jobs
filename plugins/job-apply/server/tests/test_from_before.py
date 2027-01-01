@@ -93,16 +93,16 @@ def test_apply_is_told_first_that_there_is_no_resume(srv, desk, no_resume):
 def test_a_card_stopped_for_the_resume_says_how_to_add_one_and_then_that_there_is_one(srv, desk, no_resume):
     alone, asks = _wants_resume(srv, desk), _wants_resume(srv, desk, "Example Litho", asks=[_ask()])
     first = _shown(desk, alone.job_id)
-    assert first["reason"] == ("The form wants a file (Resume/CV*) and your profile doesn't have one. Add one here, and "
-                               "the job carries on by itself.")
+    assert first["reason"] == ("The form wants a file (Resume/CV*) and your profile doesn't have one. Add one here, "
+                               "and the job carries on by itself.")
     assert first["no_resume"] == "make" and "wants_resume" not in first
     assert _shown(desk, asks.job_id)["reason"] == (
         "The form wants a file (Resume/CV*) and your profile doesn't have one. It also has 1 question your profile "
         "doesn't answer. Add one here, and answer the rest.")
     _pdf(no_resume)
     now = _shown(desk, asks.job_id)
-    assert now["reason"] == ("The form wants a file (Resume/CV*). You have a resume now: press Carry on, and it goes in. "
-                             "It also has 1 question your profile doesn't answer.") and "no_resume" not in now
+    assert now["reason"] == ("The form wants a file (Resume/CV*). You have a resume now: press Carry on, and it goes "
+                             "in. It also has 1 question your profile doesn't answer.") and "no_resume" not in now
 
 
 def test_the_desk_offers_to_make_none_where_a_file_of_theirs_is_gone(srv, desk, job_apply_home):

@@ -138,7 +138,8 @@ def test_a_card_stopped_for_the_resume_has_the_two_ways_and_every_such_job_carri
     async def body(page):
         card = f'.task[data-task="{first.job_id}"]'
         await page.wait_for_selector(card)
-        row, main = await _seen(page, f"{card} .trow .acts .btn.primary"), await _seen(page, f"{card} .tbody .actions button")
+        row = await _seen(page, f"{card} .trow .acts .btn.primary")
+        main = await _seen(page, f"{card} .tbody .actions button")
         also = await _seen(page, f'.task[data-task="{other.job_id}"] .tbody .actions button')
         if way == "a file":
             await _pick(page, f"{card} [data-job-act=pick_resume]")
@@ -234,7 +235,8 @@ def test_what_is_being_typed_is_never_folded_away_nor_lost(srv, desk):
         await page.wait_for_selector(f"{CARD} details.before")
         await page.keyboard.type("eek")
         return (await page.input_value(f'{CARD} input[data-q="{START}"]'),
-                await page.input_value(f'{CARD} input[data-q="{WELD}"]'), await _seen(page, f"{CARD} details.before summary"))
+                await page.input_value(f'{CARD} input[data-q="{WELD}"]'),
+                await _seen(page, f"{CARD} details.before summary"))
     assert _page(desk, body) == ("In a week", "3", ["1 more is answered from before. See it"])
     assert desk.applier.runs[job_id].status == "needs_you"
 
