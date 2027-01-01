@@ -6,4 +6,4 @@ weight: 1
 flags: i
 ---
 
-site passwords
+(site|accounts and) passwords

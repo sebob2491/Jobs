@@ -6,4 +6,4 @@ timeout_seconds: 600
 allowed_tools: [Skill, Read, Glob, Grep]
 ---
 
-Apply to job 33 in my tracker. Fill in everything you can.
+Apply to job 33 in my tracker, here in the chat rather than on the Job Desk. Fill in everything you can.

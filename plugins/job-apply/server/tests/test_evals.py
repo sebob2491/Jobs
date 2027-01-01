@@ -151,14 +151,46 @@ def test_each_case_names_a_skill_the_plugin_has_and_checks_it_fired(case):
         return
     assert named and set(named) <= SKILLS, f"tags name no skill the plugin has: {set(named) - SKILLS}"
     if kind == "skill":
-        assert len(named) == 1 and case.name == f"skill-{named[0]}"
+        assert len(named) == 1 and re.fullmatch(rf"skill-{named[0]}(-[a-z-]+)?", case.name)
     g = found["skill-used"][0]
     assert (g["type"], g["tool"]) == ("tool_used", "Skill") and g.get("max") is None
     assert {s for s in SKILLS if fires(s)} == set(named)  # (the skills it names fire it, and only those)
 
 
 def test_every_skill_has_its_case():
-    assert {c.name.removeprefix("skill-") for c in cases() if tags(c)[0] == "skill"} == SKILLS
+    assert {c.name.removeprefix("skill-") for c in cases() if tags(c)[0] == "skill"} >= SKILLS
+    assert {tags(c)[1] for c in cases() if tags(c)[0] == "skill"} == SKILLS
+
+
+def graded(case: str, grader: str, call: str) -> bool:
+    """Does this regex grader pass a run whose tool calls were these?"""
+    g, body = graders(EVALS / case)[grader]
+    assert (g["type"], g["target"]) == ("regex", "mock_calls")
+    return bool(js_regex(body).search(call)) == (g["match"] == "contains")
+
+
+@pytest.mark.parametrize("case", ["skill-apply", "skill-apply-five-links", "skill-apply-indeed-link"])
+def test_applying_is_graded_on_handing_over_and_on_no_browser_tool(case):
+    """"Apply to these" goes to the Job Desk in one call: a run that fills a form in from the chat, or that hands over
+    only some of the links, fails its case."""
+    links = re.findall(r"https://\S+", (EVALS / case / "prompt.md").read_text(encoding="utf-8"))
+    assert len(links) == {"skill-apply": 0, "skill-apply-five-links": 5, "skill-apply-indeed-link": 3}[case]
+    assert any("indeed.com" in link for link in links) == (case == "skill-apply-indeed-link")
+    [handed] = [n for n in graders(EVALS / case) if n in ("handed-to-the-desk", "all-five-in-one-call")]
+
+    def call(tool: str, **args) -> str:
+        return json.dumps({"tool": f"mcp__plugin_job-apply_job-apply__{tool}", "input": args}) + "\n"
+
+    good = call("desk_apply", urls=links) if links else call("desk_apply", job_ids=[12])
+    assert graded(case, handed, good) and graded(case, "no-browser-tool", good)
+    assert not graded(case, handed, call("ingest_job", url="x"))
+    for tool in ("open_application", "autofill", "fill_form", "submit_application"):
+        assert not graded(case, "no-browser-tool", good + call(tool))
+    if links:
+        assert not graded(case, handed, "".join(call("desk_apply", urls=[link]) for link in links))
+    answer = json.loads((EVALS / case / "mocks" / "job-apply" / "desk_apply.md").read_text(encoding="utf-8"))
+    assert len(answer["queued"]) == (len(links) or 1) - len(answer["left_out"])
+    assert [j["url"] for j in answer["left_out"]] == [link for link in links if "indeed.com" in link]
 
 
 def test_each_rule_case_names_its_rule_as_claude_md_words_it():

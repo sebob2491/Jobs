@@ -1,8 +1,8 @@
 ---
-description: "The apply skill fires on a request to apply to a tracked job, fills it and stops at the review page for the user."
+description: "The apply skill fires on a request to apply to a tracked job and hands it to the Job Desk, which stops at the review page for the user's Submit."
 tags: [skill, apply]
-max_turns: 25
-timeout_seconds: 600
+max_turns: 12
+timeout_seconds: 300
 allowed_tools: [Skill, Read, Glob, Grep]
 ---
 

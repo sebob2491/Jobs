@@ -121,6 +121,7 @@ def test_open_job_desk_opens_the_running_desk_and_gives_claude_no_key(srv, runni
     # the watch is this process's own server folder and that desk's watch file
     command = said["emailed_codes"]["watch_command"]
     assert (config.PLUGIN_ROOT / "server").as_posix() in command and _watch_files()[0].as_posix() in command
+    assert said["emailed_codes"]["watch_timeout_ms"] == 7_200_000  # (the most the Bash tool lets it run)
     quiet = run(srv.open_job_desk(open_browser=False))
     assert quiet["already_open"] is True and quiet["opened_in_browser"] is False and len(windows_opened) == 1
 
@@ -228,7 +229,7 @@ def test_the_desk_tools_reach_the_running_desk_and_their_answers_hold_no_secret(
     # the MCP server's tools hand their calls to it, and answer as that desk did
     mail = run(srv.mail_requests())
     assert mail["requests"] == [] and "isn't open" not in str(mail["why"])
-    assert _watch_files()[0].as_posix() in mail["watch_command"]
+    assert _watch_files()[0].as_posix() in mail["watch_command"] and mail["watch_timeout_ms"] == 7_200_000
     asked = run(srv.indeed_requests())
     assert asked["request"] is None and "isn't open" not in asked["why"]
     assert run(srv.give_indeed([]))["said"]

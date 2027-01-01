@@ -388,7 +388,7 @@ def test_the_templates_settings_are_the_ones_the_desk_reads():
 
     template = yaml.safe_load(config.TEMPLATE_PROFILE.read_text(encoding="utf-8"))
     assert set(template["settings"]) == set(config.KNOWN_SETTINGS)
-    named = {(p.parent.name, key) for p in sorted((config.PLUGIN_ROOT / "skills").glob("*/SKILL.md"))
+    named = {(p.name, key) for p in sorted((config.PLUGIN_ROOT / "skills").rglob("*.md"))
              for key in re.findall(r"\bsettings\.([a-z_]+)", p.read_text(encoding="utf-8"))}
     assert len({key for _, key in named}) >= 10  # (the skills' are read)
     assert {(skill, key) for skill, key in named if key not in config.KNOWN_SETTINGS} == set()

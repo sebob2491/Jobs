@@ -171,9 +171,9 @@ ROOT = Path(__file__).resolve().parents[4]
     ("README.md", ["click in one of its boxes, or click anywhere once the desk has filled the page",
                    "press **Carry on** and the desk fills that step"]),
     ("CLAUDE.md", ["A key, a press in a box, or a press anywhere once the desk has filled the page"]),
-    ("plugins/job-apply/skills/desk/SKILL.md", [
-        "clicks in one of its boxes, or clicks anywhere on a page once the desk has filled it",
-        "**Carry on** has the desk fill that step"])])
+    ("plugins/job-apply/skills/desk/references/applying.md", [
+        "clicks in one of its boxes, or clicks anywhere on a page once the desk has filled it"]),
+    ("plugins/job-apply/skills/desk/references/autopilot.md", ["**Carry on** has the desk fill that step"])])
 def test_the_docs_say_what_is_waited_for(doc, said):
     text = " ".join((ROOT / doc).read_text(encoding="utf-8").split())
     assert [words for words in said if words not in text] == []
