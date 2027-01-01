@@ -689,6 +689,7 @@ def test_change_status_sets_each_of_the_five_through_the_route_and_closes_as_the
     quiet, offer = ids["Quiet Fab"], ids["Offer Fab"]
     menu = "#app-rows details[data-menu='{}']"
     posted: list = []
+    held: list[bool] = []
     alerts: list[str] = []
 
     async def on_dialog(d):
@@ -702,6 +703,9 @@ def test_change_status_sets_each_of_the_five_through_the_route_and_closes_as_the
                 page = await browser.new_page(viewport={"width": 1440, "height": 900})
                 page.on("request", lambda r: posted.append(r.post_data_json) if r.url.endswith("/status") else None)
                 page.on("dialog", on_dialog)
+                # (the page's refreshes, held off further down by this switch. Taking a route off while it still aborts
+                # a request can leave that request with no answer, and the page waiting on it)
+                await page.route("**/api/state*", lambda route: route.abort() if held else route.continue_())
                 await open_desk(page, desk, "applications")
                 await page.wait_for_selector("#app-rows li.row >> nth=9")
                 seen = {"first": await page.evaluate(_MENUS)}
@@ -753,13 +757,13 @@ def test_change_status_sets_each_of_the_five_through_the_route_and_closes_as_the
                                         srv.tracker().get(quiet)["status"]))
                 # (the route refuses: Offer Fab was put back to filled and never sent since its row was drawn, the
                 # page's refreshes held off meanwhile so its row stays as it was)
-                await page.route("**/api/state*", lambda route: route.abort())
+                held.append(True)
                 await page.wait_for_timeout(1700)  # (a refresh under way when it began has landed)
                 srv.update_job(offer, status="ready_to_submit")
                 await page.click(menu.format(offer) + " > summary")
                 async with page.expect_response(f"**/api/job/{offer}/status"):
                     await page.click(menu.format(offer) + " [data-status=rejected]")
-                await page.unroute("**/api/state*")
+                held.clear()
                 await page.wait_for_function(_PILL_IS, arg=["Offer Fab", "Ready to submit"])  # (drawn again)
                 seen["refused"] = (await page.evaluate(_MENUS))["Offer Fab"]
                 await browser.close()

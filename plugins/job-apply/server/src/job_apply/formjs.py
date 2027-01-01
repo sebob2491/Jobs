@@ -3263,6 +3263,22 @@ COVERED_JS = r"""
 }
 """
 
+# Is that something a CAPTCHA (its frame, or a block that holds one), of any size? Never reCAPTCHA's own badge, which
+# checks nothing by itself
+CAPTCHA_OVER_JS = r"""
+(el) => {
+  const r = el.getBoundingClientRect(), top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  if (!top || el.contains(top) || top.contains(el)) return false;
+  const one = (f) => /hcaptcha\.com|recaptcha|challenges\.cloudflare\.com|captcha-delivery\.com/i.test(f.getAttribute('src') || '')
+    || /captcha|datadome/i.test(f.getAttribute('title') || '');
+  for (let n = top; n && !n.contains(el); n = n.parentElement) {
+    if (n.closest('.grecaptcha-badge')) return false;
+    if ((n.localName === 'iframe' ? [n] : [...n.querySelectorAll('iframe')]).some(one)) return true;
+  }
+  return false;
+}
+"""
+
 # The resume's file boxes, each with the file sent into it (by the desk, or one that reads a value) and the hidden
 # fields beside it that the page keeps the upload in (EMD's Phenom: #isResume, #resumeBucketId, #resumeFileSize,
 # #resumeName, #resumePath). The body of the scripts below: `uploads`, and `filled` for a hidden field with a value

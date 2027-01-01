@@ -2682,12 +2682,15 @@ async def check_pipeline(company: dict[str, Any], out: Path, rec: dict[str, Any]
         resumes = RESUME_ROUNDS
         for n in range(rounds):
             retried = await wait_for_round(run, on_retry=None if rec.get("first_stop") else keep_first_stop)
+            await pass_ended(applier, run)
             rec["rounds"].append({
                 # the stop the site's error made before the desk's try by itself, where it made one (live_compare's
                 # detail says "tried again")
                 **({"retried": retried} if retried else {}),
                 "status": run.status, "need": run.need, "code": _stop_code(run), "reason": run.reason, "url": run.url,
                 "log": list(run.log),
+                # where the round's (last) pass spent its time, in seconds (tally.py): nightly_summary.py --timing
+                **({"parts": dict(run.parts)} if getattr(run, "parts", None) else {}),
                 "questions": [{k: q.get(k)
                                for k in ("label", "kind", "required", "section", "options", "error", "account")
                                if k not in ("account", "section") or q.get(k)} for q in run.questions],
@@ -2829,6 +2832,15 @@ def refused_at_oracle(run: Any) -> bool:
     """A stop on an Oracle site's "Try again later" (its email step's, at 18 employers on the check's machine): a
     Resume there is another press the site refuses, so the check makes none."""
     return run.code == "try_later" and detect_ats(str(run.url or "")) == "oracle_hcm"
+
+
+async def pass_ended(applier: Any, run: Any, seconds: float = 30) -> None:
+    """Wait for the pass that stopped the job to end: it saves the stop's page after the card is up, and only then
+    notes where its time went (Run.parts)."""
+    until = time.monotonic() + seconds
+    while (run.job_id in getattr(applier, "_slots", {}) and run.status not in ("queued", "running")
+           and time.monotonic() < until):
+        await asyncio.sleep(0.2)
 
 
 async def wait_for_round(run: Any, poll: float = 0.5,

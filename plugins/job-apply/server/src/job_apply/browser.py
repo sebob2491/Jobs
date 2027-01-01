@@ -36,7 +36,7 @@ from playwright.async_api import (
     async_playwright,
 )
 
-from . import config
+from . import config, tally
 from .ats import detect_ats
 from .autofill import (asks_citizenship_status, choose_option, choose_place, date_form, is_empty_value, names_a_status,
                        norm, parse_date, polarity, row_says, still_says)
@@ -46,11 +46,12 @@ from .browser_lock import LockMixin
 from .browser_menus import MenusMixin
 from .browser_tabs import TabsMixin, own_click
 from .browser_uploads import AGAIN, NotShown, UploadsMixin
-from .formjs import (ACTED_JS, ALL_WORDS_JS, CARDS_TOUCHED_JS, STILL_THERE_JS, CHALLENGE_JS, CHOICE_ON_JS, CLICK_AS_JS,
-                     CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS, LOST_BOXES_JS,
-                     MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS, SITE_WORDS_JS,
-                     STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS, TOUCH_MARK_JS, TOUCHED_JS, TWIN_TICKED_JS,
-                     UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS, WORKDAY_PROMPT_JS, Unopened)
+from .formjs import (ACTED_JS, ALL_WORDS_JS, CAPTCHA_OVER_JS, CARDS_TOUCHED_JS, STILL_THERE_JS, CHALLENGE_JS,
+                     CHOICE_ON_JS, CLICK_AS_JS, CLICK_CHOICE_JS, COVERED_JS, ELEMENT_INFO_JS, EXTRACT_JS, GATE_READ_JS,
+                     LOST_BOXES_JS, MARK_SQUARE_JS, NOTICE_OVER_JS, PEEK_JS, PRESS_ONCE_JS, PRESS_ONLY_AS_JS, QUIET_JS,
+                     SITE_WORDS_JS, STEP_READ_JS, STEPS_BAR_JS, STEPS_LEFT_JS, TOUCH_MARK_JS,
+                     TOUCHED_JS, TWIN_TICKED_JS, UNOPENED_TERMS_JS, UNREAD_LINES_JS, VISIBLE_TEXT_JS,
+                     WORKDAY_PROMPT_JS, Unopened)
 from .review_check import _is_own, going_on_agrees, might_sign, sending_takes, signs_away, unfilled_signature
 
 SUBMIT_RE = re.compile(r"\bsubmit\b|send (my )?application|finish (my )?application|complete (my )?application", re.I)
@@ -302,6 +303,9 @@ LOST_FILL_WAIT = 0.5  # seconds after filling for a page to mark the boxes whose
 LOST_FILL_TRIES = 3  # times a box is typed again on a page, at most (one the page refuses stays marked)
 BLOCK_DRAW_WAIT = 6000  # ms for blocks just added (Workday's Education 2) to draw their boxes, at most
 SAVED_DRAW_WAIT = 2500  # ms an experience page is given to draw its saved blocks before any is added
+# when the desk first read the page it is adding blocks to (time.monotonic()), from which SAVED_DRAW_WAIT is counted:
+# once for the work blocks and the education ones. 0.0 (Claude's tools): from the add itself
+page_read: contextvars.ContextVar[float] = contextvars.ContextVar("job_apply_page_read", default=0.0)
 CARD_EDIT_WAIT = 8000  # ms a saved job card's editor is given to open, and to save and close (end_job_card), at most
 # A section's Add button that a click can't reach (a toast or a re-render drawn over it for a moment, Workday's My
 # Experience, issue #112, note 32): pressed up to this many times, each for this many ms, and between them
@@ -314,6 +318,8 @@ PRESSED_WAIT = 3  # seconds the page is given, after a click, to say whether the
 _PAGE_WENT_ON = re.compile(r"Execution context was destroyed")
 CHANGED_AS_PRESSED = ("The button or the page's step became another one just as it was to be pressed, so nothing was "
                       "pressed. Look at the page again (inspect_form).")
+CHALLENGED_AS_PRESSED = ("The page shows a check that the user is a person (a CAPTCHA), so nothing was pressed. It's "
+                         "the user's to pass, in the browser window; then look at the page again (inspect_form).")
 # The reading of the page (its "reading") that the press the desk is making was decided on; 0 for none (Claude's tools)
 decided_on: contextvars.ContextVar[int] = contextvars.ContextVar("decided_on", default=0)
 # Asked as a press of the desk's own lands (Browser.click): may it still? No where the person has been at work in the
@@ -640,6 +646,10 @@ def launch_attempts(settings: config.Settings) -> list[dict[str, Any]]:
             attempts.append({"channel": "msedge"})
     attempts.append({})
     return attempts
+
+
+class ChallengeOver(KeyError):
+    """Nothing pressed: a check that the person is one (a CAPTCHA) shows on the page. Theirs to pass."""
 
 
 class SubmitBlocked(Exception):
@@ -1126,6 +1136,12 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 summary["navigation_error"] = failure
             return summary
 
+    async def settle(self) -> None:
+        """Wait, as after a press, for the page in the tools' tab to stop drawing."""
+        async with self._lock:
+            await self._settle(await self.page())
+
+    @tally.timed("settle")
     async def _settle(self, page: Page, timeout: int = 6000) -> None:
         try:
             await page.wait_for_load_state(SETTLE_STATE, timeout=timeout)
@@ -1579,14 +1595,28 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         """Is a CAPTCHA challenge showing on the current tab, in any of its frames? It's
         for the person to solve; this only notices it."""
         async with self._lock:
-            page = await self.page()
-            for frame in page.frames:
-                try:
-                    if await _bounded(frame.evaluate(CHALLENGE_JS)):
-                        return True
-                except (PlaywrightError, _Hung):  # a frame that went away meanwhile, or hung
-                    continue
-            return False
+            return await self._challenged(await self.page())
+
+    @staticmethod
+    async def _challenged(page: Page, loc: Locator | None = None) -> bool:
+        """Is a CAPTCHA challenge showing on this tab, in any of its frames; or, with `loc`, a CAPTCHA of any kind over
+        that button (CAPTCHA_OVER_JS)?"""
+        # (all at once: one that went away meanwhile, or hung, says nothing, and holds the others up no longer)
+        if True in await asyncio.gather(*(_bounded(frame.evaluate(CHALLENGE_JS)) for frame in page.frames),
+                                        return_exceptions=True):
+            return True
+        if loc is not None:
+            with contextlib.suppress(PlaywrightError, PlaywrightTimeout):
+                return bool(await loc.evaluate(CAPTCHA_OVER_JS, timeout=5000))
+        return False
+
+    async def words_now(self) -> str:
+        """The words the page and its frames show, whole: what was drawn there since, as it's read again. A frame that
+        went away or never answers says none, and holds the others up no longer."""
+        async with self._lock:
+            read = await asyncio.gather(*(_bounded(f.evaluate(VISIBLE_TEXT_JS), 2) for f in (await self.page()).frames),
+                                        return_exceptions=True)
+            return "\n".join(said for said in read if isinstance(said, str))
 
     async def peek(self, tab: Page, max_chars: int = 4000) -> tuple[dict[str, Any], str]:
         """What a tab shows (its fields, buttons, text and any CAPTCHA), read without making it
@@ -1984,6 +2014,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 break  # two boxes with its label: waiting won't tell them apart
         raise KeyError(f"{field.get('label')!r} was drawn again and can't be told apart; call inspect_form")
 
+    @tally.timed("fill")
     async def fill(self, values: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Fill fields by id. Each item: {"id": ..., "value": ...}. A file box that sends its form as the file is given
         (and so loads its page again: iCIMS's resume) goes first, the rest into the form as it is after it; every other
@@ -2210,8 +2241,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             again = False
             for frame in [f for f in page.frames if not f.is_detached()]:
                 try:
-                    lost = await frame.evaluate(LOST_BOXES_JS)
-                except PlaywrightError:
+                    lost = await _bounded(frame.evaluate(LOST_BOXES_JS))
+                except (PlaywrightError, _Hung):  # (a frame that never answers: a CAPTCHA's, still on its way)
                     continue
                 for box in lost:
                     key = (page.url, box["id"], norm(box["value"]))
@@ -2232,6 +2263,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if not again:
                 return
 
+    @tally.timed("fill")
     async def retype(self, field_ids: list[str], settle: float = 0) -> list[str]:
         """Type again, key by key, what text boxes show: emptied first (a framework ignores a box set to the value
         it already shows), then blurred (`settle` seconds after the last key: a page that takes a change a moment
@@ -2310,6 +2342,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 "el => el.value !== undefined ? String(el.value) : (el.innerText || '')", timeout=FOCUS_TIMEOUT)
                 for field_id in field_ids]
 
+    @tally.timed("fill")
     async def fill_secret(self, field_id: str, secret: str, site_ok: Callable[[str], bool] | None = None) -> None:
         """Type a secret into a password box, on a page `site_ok` accepts (by its frame's
         address): never into a text box, where the next inspect_form would read it back."""
@@ -2568,6 +2601,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     return str(info.get("text") or info.get("label") or "").strip()
         return ""
 
+    @tally.timed("answer")
     async def click(self, target: str, allow_submit: bool = False, *, agreement: bool = False) -> dict[str, Any]:
         """Click an action/field by id, or the first visible button/link with that text.
 
@@ -2576,7 +2610,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         practice mode (_check_clickable). Only the desk's own presses say so, never the click tool.
 
         The press is made only while the page is still on the step it was decided on (formjs.STEP_JS): the reading's
-        that decided_on names, else the one it's on as the click begins. KeyError where it isn't."""
+        that decided_on names, else the one it's on as the click begins. KeyError where it isn't; ChallengeOver, one of
+        those, while a CAPTCHA challenge shows on the page or a CAPTCHA is over the button."""
         async with self._lock:
             page = await self.page()
             marked = page  # (a report of the person's press heard meanwhile in this tab is this click's)
@@ -2597,6 +2632,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 # (a new tab from now on is this press's: set under the lock, so a click waiting for it never claims
                 # another's tab, the review of Oct 15)
                 self._follow_until = time.monotonic() + POPUP_FOLLOW
+                if await self._challenged(page):  # (never pressed beside one, nor under it: the person's first)
+                    raise ChallengeOver(CHALLENGED_AS_PRESSED)
                 try:
                     was = {"info": info, "step": await self._step_of(loc, steps)}
                     await self._press_as_it_was(page, loc, was, button)
@@ -2610,6 +2647,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                         loc, info = await self._clickable(
                             page, loc if present else None, info["text"] or text, allow_submit, target, agreement)
                         was = {"info": info, "step": await self._step_of(loc, steps)}
+                        if await self._challenged(page, loc):  # (a direct click would go in under a bot check)
+                            raise ChallengeOver(CHALLENGED_AS_PRESSED) from None
                         if (may := at_press.get()) is not None and not may():
                             raise KeyError(CHANGED_AS_PRESSED) from None
                         if not await loc.evaluate(CLICK_AS_JS, was, timeout=5000):

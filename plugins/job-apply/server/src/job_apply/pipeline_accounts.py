@@ -194,6 +194,8 @@ class AccountsMixin:
         run.did("pressed", button)
         try:
             await srv.browser.click(button["id"], allow_submit=True)  # (the form's own button: it creates the account)
+        except pipeline.ChallengeOver:  # (theirs first: _drive_again_if_redrawn)
+            raise
         except Exception:
             return False
         run.accounts_tried += 1
@@ -272,6 +274,8 @@ class AccountsMixin:
             run.did("pressed", link)
             try:
                 await self.srv.browser.click(link["id"])
+            except pipeline.ChallengeOver:  # (theirs first: _drive_again_if_redrawn)
+                raise
             except Exception as e:  # gone, or it won't take a click: the person's, as without the setting
                 self._log(run, f"the click on “{said}” failed: {pipeline._error_said(e)}")
                 return False
@@ -359,6 +363,8 @@ class AccountsMixin:
                 run.did("pressed", pressable)
                 try:
                     await srv.browser.click(pressable["id"], allow_submit=True)  # (it creates the account)
+                except pipeline.ChallengeOver:  # (theirs first: _drive_again_if_redrawn)
+                    raise
                 except Exception as e:  # (said in the log: Nikon's UKG Pro, live, Oct 2026, gave no clue why)
                     why = f"“{said}” wouldn't take a click"
                     self._log(run, f"the click on “{said}” failed: {pipeline._error_said(e)}")
@@ -453,6 +459,9 @@ class AccountsMixin:
         run.did("pressed", create)
         try:
             await self.srv.click(create["id"])
+        except pipeline.ChallengeOver:  # (theirs first: _drive_again_if_redrawn)
+            run.accounts_tried -= 1
+            raise
         except Exception:  # gone, or it won't take a click: the person's, as without the setting
             return await self._account_theirs(run, data, f"{pipeline._cap(site)} has no account for your email yet, "
                 f"and its "
@@ -542,6 +551,8 @@ class AccountsMixin:
         try:
             # (its agreement's "Submit" sends that agreement only: the application isn't on the page yet)
             await srv.browser.click(button["id"], allow_submit=True)
+        except pipeline.ChallengeOver:  # (theirs first: _drive_again_if_redrawn)
+            raise
         except Exception:
             return await self._account_theirs(run, data, f"{pipeline._cap(whose)} “{button['text'].strip()}” didn't "
                 f"take my click "
@@ -561,9 +572,13 @@ class AccountsMixin:
             again = self._account_button(now.get("actions") or [], pipeline._ACCOUNT_ON)
             if again is not None and await self._give_other_positions(run, now, wanted, refused=True):
                 run.did("pressed", again)
-                with contextlib.suppress(Exception):
+                try:
                     await srv.browser.click(again["id"], allow_submit=True)
                     now, _ = await self._after_press(now)
+                except pipeline.ChallengeOver:  # (theirs first: _drive_again_if_redrawn)
+                    raise
+                except Exception:
+                    pass
         if pipeline._email_account_view(now) not in (view, None) or pipeline._page_sig(now) != pipeline._page_sig(data):
             return True  # on to its next step (the main loop's next look); a page that stayed (BrassRing's email
             # step, which has no view of its own) is said, never pressed again
@@ -701,6 +716,9 @@ class AccountsMixin:
             try:
                 out = await (srv.browser.click(action["id"], allow_submit=True) if allow_submit
                              else srv.click(action["id"]))
+            except pipeline.ChallengeOver:  # (theirs first, and the reset not asked for: _drive_again_if_redrawn)
+                run.reset_asked = False
+                raise
             except Exception:  # gone (a page drawn again after the failed sign-in) or won't take a click
                 return False
             return out.get("clicked") is not False
@@ -782,8 +800,8 @@ class AccountsMixin:
         run.did("typed", boxes[:1])
         if not (await srv.fill_form([{"id": boxes[0]["id"], "value": address}])).get("ok"):
             return await instead("opened its password reset, which didn't take your email", data)
-        if captcha:  # (and no new account to go back for: the site said the email has one)
-            run.resetting = True
+        async def theirs() -> str:
+            run.resetting = run.reset_asked = True
             run.reset_at = time.time()  # (the person's press, past its picture code, comes after this)
             await self._bring_forward(run)
             self._pause(run, "bot_check",
@@ -792,12 +810,19 @@ class AccountsMixin:
                         "your inbox for the reset email and sets your saved password as the new one.", seen=data,
                         code="captcha")
             return "paused"
+
+        if captcha:  # (and no new account to go back for: the site said the email has one)
+            return await theirs()
         # (the email box's own form's button: "Email me jobs like this" around it matches as well, and a sign-up's
         # "Submit" in another form beside it)
         button = named or self._account_button(pipeline._box_buttons(mine["actions"], boxes[0], mine["fields"]),
                                                pipeline._RESET_ASK, full=False)
         run.reset_at = time.time()  # (its email is sent as the button is pressed: none from before is this reset's)
-        if button is None or not await press(button, allow_submit=True):  # (asks for the email: sends no application)
+        try:  # (asks for the email: sends no application)
+            asked = button is not None and await press(button, allow_submit=True)
+        except pipeline.ChallengeOver:  # (on the reset's own page, which is never driven as an application)
+            return await theirs()
+        if not asked:
             return await instead("filled in your email on its password reset, but couldn't press its button", data)
         data, text = await self._look()
         if data.get("errors") and not pipeline._RESET_SENT.search(text):  # "No account found for this email"
@@ -870,6 +895,8 @@ class AccountsMixin:
         run.did("pressed", way)
         try:
             clicked = await self.srv.click(way["id"])
+        except pipeline.ChallengeOver:  # (theirs first: _drive_again_if_redrawn)
+            raise
         except KeyError:  # the page changed between looking and clicking
             return False
         if clicked.get("clicked") is False:
@@ -936,6 +963,8 @@ class AccountsMixin:
                     run.did("pressed", resend)
                     await self.srv.browser.click(resend["id"])
                     pressed = True
+                except pipeline.ChallengeOver:  # (theirs first: _drive_again_if_redrawn)
+                    raise
                 except Exception:  # gone (the page drawn again) or won't take a click
                     pressed = False
                 if pressed:
@@ -1021,6 +1050,8 @@ class AccountsMixin:
         try:
             pressed = (button is not None
                        and (await srv.browser.click(button["id"], allow_submit=True)).get("clicked") is not False)
+        except pipeline.ChallengeOver:  # (theirs first: _drive_again_if_redrawn)
+            raise
         except Exception:
             pressed = False
         after, after_text = await self._look()
@@ -1169,6 +1200,8 @@ class AccountsMixin:
             run.did("pressed", create)
             try:
                 await srv.click(create["id"])
+            except pipeline.ChallengeOver:  # (theirs first: _drive_again_if_redrawn)
+                raise
             except KeyError:
                 return None
             if not tried.get("create_account"):
@@ -1207,6 +1240,8 @@ class AccountsMixin:
                 run.did("pressed", way)
                 try:
                     await srv.click(way["id"])
+                except pipeline.ChallengeOver:  # (theirs first: _drive_again_if_redrawn)
+                    raise
                 except KeyError:
                     return None
                 self._log(run, "your account there is made already, so I went to its Sign In")

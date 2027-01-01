@@ -789,11 +789,26 @@ SLOWER = live_compare.SLOWER
 SLOWER_FLOOR = 30  # seconds: a system that took less than this in the middle isn't said, however much slower
 
 
-def timing(recs: list[dict[str, Any]], slowest: int = 5, earlier: list[dict[str, Any]] | None = None) -> list[str]:
+def reached_review(recs: list[dict[str, Any]], folder: Path | None = None) -> list[dict[str, Any]]:
+    """The records that truly reached their review page: the last round ready, and (with the run's saved pages in
+    `folder`) not a posting's own page or a sign-up box called ready (live_audit.not_applications). A run stopped at
+    a bot check or a refusal took no application's time."""
+    ready = [r for r in recs if (r.get("rounds") or [{}])[-1].get("status") == "ready"]
+    if folder is None:
+        return ready
+    by_name = {str(r.get("company")): r for r in ready}
+    false = {name for name, _ in live_audit.not_applications("timing", by_name, folder)}
+    return [r for r in ready if str(r.get("company")) not in false]
+
+
+def timing(recs: list[dict[str, Any]], slowest: int = 5, earlier: list[dict[str, Any]] | None = None,
+           folder: Path | None = None, earlier_folder: Path | None = None) -> list[str]:
     """How long each job system's employers took in a run (the seconds each record keeps): the middle and the 90th
-    percentile, and the rounds, per system; then the slowest employers. The review of Oct 15: the time was recorded and
-    never summarised, so a site growing slower showed nowhere. With `earlier` (a run of the week before, say), a system
-    whose middle is SLOWER times that run's, and SLOWER_FLOOR seconds or more, says so."""
+    percentile, and the rounds, per system, of the runs that reached their review page (reached_review), with the
+    middle of where their passes spent it (each round's "parts"); then the slowest employers. The review of Oct 15:
+    the time was recorded and never summarised, so a site growing slower showed nowhere. With `earlier` (a run of the
+    week before, say), a system whose middle is SLOWER times that run's, and SLOWER_FLOOR seconds or more, says so."""
+    from job_apply import tally
     from job_apply.ats import detect_ats
 
     def system(r: dict[str, Any]) -> str:
@@ -812,11 +827,20 @@ def timing(recs: list[dict[str, Any]], slowest: int = 5, earlier: list[dict[str,
                 grouped.setdefault(system(r), []).append(float(r["seconds"]))
         return {name: pct(secs, 0.5) for name, secs in grouped.items()}
 
+    def parts(r: dict[str, Any]) -> dict[str, float]:
+        """A record's seconds by part, its rounds added together."""
+        out: dict[str, float] = {}
+        for rnd in r.get("rounds") or []:
+            for key, value in (rnd.get("parts") or {}).items():
+                if key in tally.PARTS and isinstance(value, (int, float)):
+                    out[key] = out.get(key, 0.0) + value
+        return out
+
     timed = [r for r in recs if isinstance(r.get("seconds"), (int, float))]
     by: dict[str, list[dict[str, Any]]] = {}
-    for r in timed:
+    for r in reached_review(timed, folder):
         by.setdefault(system(r), []).append(r)
-    before = middles(earlier) if earlier is not None else {}
+    before = middles(reached_review(earlier, earlier_folder)) if earlier is not None else {}
     out = []
     for name, group in sorted(by.items(), key=lambda kv: -pct([r["seconds"] for r in kv[1]], 0.5)):
         secs = [float(r["seconds"]) for r in group]
@@ -826,7 +850,13 @@ def timing(recs: list[dict[str, Any]], slowest: int = 5, earlier: list[dict[str,
                   if was and middle >= SLOWER_FLOOR and middle >= SLOWER * was else "")
         out.append(f"{name}: {len(group)} employer(s), {middle:.0f} s middle, {pct(secs, 0.9):.0f} s at 90%, "
                    f"{pct([float(x) for x in rounds], 0.5):.0f} round(s) middle{slower}")
+        spent = [p for r in group if (p := parts(r))]
+        if spent:
+            middle_of = {key: pct([p.get(key, 0.0) for p in spent], 0.5) for key in tally.PARTS}
+            out.append(f"  {name}'s parts, each in the middle: "
+                       + ", ".join(f"{key} {s:.1f} s" for key, s in middle_of.items() if s >= 0.05))
     if timed:
+        out.append("(a job system's times are of the runs that reached their review page only)")
         out.append("slowest: " + ", ".join(f"{r.get('company')} ({float(r['seconds']):.0f} s)"
                                             for r in sorted(timed, key=lambda r: -float(r["seconds"]))[:slowest]))
     return out
@@ -1043,8 +1073,11 @@ def main(argv: list[str] | None = None) -> int:
             print(line)
         return 0
     if args.timing:
-        for line in timing(list(records(args.timing)), earlier=list(records(args.against)) if args.against else None):
-            print(line)
+        with contextlib.ExitStack() as stack:  # (the saved pages say which "ready" runs were no application's)
+            for line in timing(list(records(args.timing)), folder=_as_folder(args.timing, stack),
+                               earlier=list(records(args.against)) if args.against else None,
+                               earlier_folder=_as_folder(args.against, stack) if args.against else None):
+                print(line)
         return 0
     if args.import_fixtures:
         wanted = [re.sub(r"[^a-z0-9]+", "-", w.strip().lower()).strip("-") for w in args.companies.split(",")

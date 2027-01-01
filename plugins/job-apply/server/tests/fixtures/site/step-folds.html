@@ -1,0 +1,95 @@
+<!doctype html>
+<!-- A made-up application whose steps change because they were answered, with nothing lost (the review of 0.4.101). ?case=:
+     blocks (a job's block folds to a card with its title ?d= ms after it's typed in), reload (the page saves the jobs,
+     loads again and shows them as cards, ?late= ms after the load; ?dates: by their dates alone), chips (the city typed is drawn as a chip elsewhere and its box emptied; ?as=:
+     in other words; ?more: beside other boxes), named (a list named by its own choice: "State Arizona", or ?as=:
+     "Selected: $"), noted (a note, ?as=, drawn where the box's name stood), goes (each box goes once it's answered;
+     ?steps= of them; ?stay: none goes), one (one question a screen, each moving on by itself).
+     window.ev says what happened: each box typed in, block added and press, with the boxes as they were. -->
+<meta charset="utf-8"><title>Apply - Example Fab</title><main id="app"></main>
+<script>
+const Q = new URLSearchParams(location.search), C = Q.get('case'), D = Number(Q.get('d') || 50);
+const STEPS = Number(Q.get('steps') || 1), app = document.getElementById('app');
+window.ev = JSON.parse(sessionStorage.ev || '[]');
+const log = (x) => { window.ev.push(x); sessionStorage.ev = JSON.stringify(window.ev); };
+const box = (l) => `<p class="b"><label>${l} <input name="${l}" autocomplete="off"></label></p>`;
+const shown = () => [...app.querySelectorAll('input')].map((i) => `${i.name}=${i.value}`).join('|');
+let step = 1;
+function page(heading, inner, next) {
+  app.innerHTML = `<h1>${heading}</h1><p>Step ${step} of ${STEPS + 2}</p>${inner}<button type="button" id="go">Save and Continue</button>`;
+  document.getElementById('go').onclick = () => { log(`press ${heading} ${shown()}`); step++; setTimeout(next, 200); };
+}
+function review() {
+  app.innerHTML = '<h1>Review</h1><p>Sam Rivera, check your answers.</p><button type="submit" id="send">Submit</button>';
+}
+const typed = (f) => app.addEventListener('change', (e) => { log(`typed ${e.target.name}=${e.target.value}`); f(e.target); }, true);
+const LABELS = ['First Name', 'Last Name', 'Phone', 'City', 'Zip Code', 'LinkedIn'];
+const JOB = ['Job Title', 'Company', 'Location', 'From', 'To', 'Role Description'];
+const card = (title) => `<div class="card"><p>${title}</p></div>`;
+if (C === 'blocks' || C === 'reload') {
+  const saved = JSON.parse(sessionStorage.jobs || '[]');
+  let n = 0;
+  page('My Experience', '<section aria-labelledby="w"><h3 id="w">Work Experience</h3>'
+    + '<div id="rows"></div>'
+    + '<button type="button" id="add" aria-label="Add Work Experience">Add</button></section>'
+    + box('Anything else we should know'), review);
+  setTimeout(() => document.getElementById('rows').insertAdjacentHTML('afterbegin',
+    saved.map((j, i) => card(Q.has('dates') ? `Position ${i + 1}: 2021 - now` : j)).join('')), Number(Q.get('late') || 0));
+  document.getElementById('add').onclick = () => {
+    n++;
+    log('added a block');
+    document.getElementById('rows').insertAdjacentHTML('beforeend',
+      `<div role="group" aria-labelledby="g${n}" class="blk"><h4 id="g${n}">Work Experience ${n}</h4>${JOB.map(box).join('')}</div>`);
+  };
+  typed((t) => { if (t.closest('.blk')) t.closest('.blk').dataset.t = Date.now(); });
+  setInterval(() => {
+    const blocks = [...document.querySelectorAll('.blk')];
+    const done = blocks.filter((b) => b.dataset.t && Date.now() - b.dataset.t > D);
+    if (C === 'blocks') for (const b of done) b.outerHTML = card(b.querySelector('input').value);
+    else if (blocks.length && done.length === blocks.length) {
+      sessionStorage.jobs = JSON.stringify(blocks.map((b) => b.querySelector('input').value));
+      location.reload();
+    }
+  }, 50);
+}
+if (C === 'chips') {
+  page('Contact', `<div id="chips"></div>${Q.has('more') ? box('Phone') + box('Zip Code') : ''}${box('City')}`, review);
+  typed((t) => {
+    if (t.name !== 'City' || !t.value) return;
+    setTimeout(() => {
+      document.getElementById('chips').insertAdjacentHTML('beforeend', `<span class="chip">${Q.get('as') || t.value}</span>`);
+      t.value = '';
+    }, D);
+  });
+}
+if (C === 'named') {
+  page('Address', `${box('City')}<p><button type="button" id="st" aria-haspopup="listbox" aria-expanded="false"
+    aria-label="State Select One">Select One</button></p><ul role="listbox" id="lb" hidden>${['Arizona', 'California', 'Nevada']
+      .map((o) => `<li role="option">${o}</li>`).join('')}</ul>`, review);
+  const st = document.getElementById('st'), lb = document.getElementById('lb');
+  const open = (on) => { lb.hidden = !on; st.setAttribute('aria-expanded', on); };
+  st.onclick = () => open(lb.hidden);
+  lb.onclick = (e) => {
+    if (e.target.localName !== 'li') return;
+    st.textContent = e.target.textContent;
+    st.setAttribute('aria-label', (Q.get('as') || 'State $').replace('$', e.target.textContent));
+    open(false);
+    log(`chose ${st.textContent}`);
+  };
+}
+if (C === 'noted') {
+  page('Contact', ['Phone', 'City'].map((l) => `<div class="b"><div>${l}</div><div class="h"></div><input name="${l}"></div>`).join(''), review);
+  typed((t) => setTimeout(() => { t.closest('.b').querySelector('.h').textContent = Q.get('as'); }, 40));
+}
+if (C === 'goes') {
+  const go = (k) => page(`Part ${k}`, [0, 1].map((i) => box(LABELS[(2 * (k - 1) + i) % 6])).join(''), k < STEPS ? () => go(k + 1) : review);
+  go(1);
+  typed((t) => { if (!Q.has('stay')) setTimeout(() => t.closest('.b').remove(), 60); });
+}
+if (C === 'one') {
+  let on;
+  const go = (k) => { on = k < 6 ? () => go(k + 1) : review; page(`Question ${k}`, box(LABELS[k - 1]), on); };
+  go(1);
+  typed((t) => { if (t.value) setTimeout(on, 150); });
+}
+</script>

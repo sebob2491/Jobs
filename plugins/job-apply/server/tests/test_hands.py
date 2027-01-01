@@ -15,6 +15,8 @@ from test_autopilot import (STEP, THANKED, _form, needs_browser, next_start, sen
 
 from job_apply import browser_hands, pipeline
 from job_apply.browser_tabs import own_click
+from job_apply.pipeline import Applier
+from job_apply.review_check import Look
 
 BOXES = ('<label for="fn">First Name *</label><input id="fn" name="fn" required><label for="ln">Last Name *</label>'
          '<input id="ln" name="ln" required>')
@@ -208,6 +210,31 @@ def test_their_press_as_soon_as_the_boxes_are_full_goes_once(srv, job_apply_home
     # (a plain form's page after it may be there before the desk is done looking: then its own words say that it went)
     assert (r.status, r.need) == ("needs_you", "check_submit") or how == "a form" and (
         r.status == "submitted" and r.marked and "says" in r.reason), (r.reason, r.look_at, r.log)
+
+
+@needs_browser
+def test_their_press_during_the_last_look_is_never_called_ready(srv, job_apply_home, monkeypatch):
+    """The page's Submit pressed by the person while the desk looks the page over right before it sends: the look finds
+    a page on its way out, and the card said "press Submit" of an application already sent."""
+    real, looks = Applier._to_look_at, []
+
+    async def pressed_meanwhile(self, r, data):
+        looks.append(await real(self, r, data))
+        if len(looks) < 2:
+            return looks[-1]
+        await r.page.click("#s", no_wait_after=True)
+        await asyncio.sleep(0.5)
+        return [Look("unread")]
+
+    monkeypatch.setattr(Applier, "_to_look_at", pressed_meanwhile)
+    site = Site({"/apply/1": page(script=PRESSED["a form"][0]), "POST /sent": THANKED}, {"/sent": 3})
+
+    async def person(srv, a):
+        await as_its_filled(srv)
+
+    r = goes(srv, job_apply_home, site, "person", person)
+    assert len(looks) == 2 and len(site.sent()) == 1, (looks, site.posts, r.log)
+    assert (r.status, r.need) == ("needs_you", "check_submit") or r.status == "submitted", (r.reason, r.log)
 
 
 @needs_browser

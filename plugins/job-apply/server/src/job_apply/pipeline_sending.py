@@ -371,6 +371,8 @@ class SendingMixin:
 
         def _log(self, run: Run, text: str) -> None: ...
 
+        async def _gone(self, run: Run, now: dict[str, Any], filled: dict[str, Any]) -> Any: ...
+
     async def _look_over(self, run: Run, data: dict[str, Any], page: str = "application",
                          asked: Collection[str] = ()) -> None:
         """A page as the desk is about to leave it, or to send the application from it: what on it didn't come from the
@@ -653,6 +655,9 @@ class SendingMixin:
             boxes_looks = [*changed, *over.looks.values()]
             shown = await self.srv.browser.all_words(WORDS_READ)
             looks += _as_its_sent(data, shown)
+            looks += [look for lost in run.went_in.emptied.values() for look in lost]
+            if (gone := await self._gone(run, data, {})).matters():
+                looks += gone.looks()
             if signs := await self.srv.browser.unfilled_signature(data):  # (one the desk can't fill, nor see filled)
                 looks.append(Look("applying_agrees", why=f"\u201c{signs}\u201d"))
             elif not any(look.code == "applying_agrees" for look in boxes_looks):

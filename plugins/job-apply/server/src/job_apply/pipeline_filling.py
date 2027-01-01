@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
-from . import config
+from . import config, tally
 from .autofill import (SIGN_UP_DECLINED, asked_with, classes_only, clean_label, degree_kinds_listed, degree_not_listed,
                        entry_named, entry_of, held_job_of, held_jobs_end, is_empty_value, month_missing,
                        no_choice_for_no_degree, norm, parse_month_year, past_places, profile_entries,
@@ -148,6 +148,7 @@ class FillingMixin:
 
         async def _look(self, text: bool = True) -> tuple[dict[str, Any], str]: ...
 
+    @tally.timed("fill")
     async def _fill_once(self, run: Run, data: dict[str, Any]) -> dict[str, dict[str, Any]]:
         """Answers the person gave for this application only (not remembered). Returns the
         ones that didn't go in, by question: the field, the reason, and the entries to
@@ -301,6 +302,7 @@ class FillingMixin:
             out.append(q)
         return out
 
+    @tally.timed("fill")
     async def _autofill(self, run: Run, data: dict[str, Any], own: set[str] | None = None,
                         replacing: set[str] | None = None) -> dict[str, Any]:
         """The profile's answers into the page's empty boxes (srv.autofill). On a saved draft's pages (Run.draft: gone
@@ -448,6 +450,7 @@ class FillingMixin:
                       + (f"; {len(emptied)} left empty, so they're asked" if emptied else ""))
         return result
 
+    @tally.timed("fill")
     async def _profile_fill(self, run: Run, ends: Collection[str] = (), **how: Any) -> dict[str, Any]:
         """The profile's answers into the job's page (srv.autofill, with `how`: redo, refresh, keep; `ends`: the end
         dates of jobs still held that no pass has been over yet, the only ones taken out), and the profile's
@@ -723,6 +726,9 @@ class FillingMixin:
         run.did("pressed", delete)
         try:
             await self.srv.click(delete["id"])
+        except pipeline.ChallengeOver:  # (theirs first: _drive_again_if_redrawn)
+            run.schools_tried.remove(last)
+            raise
         except Exception:  # gone, or it won't take a click: the person's, as before
             return False
         await asyncio.sleep(0.5)  # (the block goes from the page)
@@ -890,6 +896,8 @@ class FillingMixin:
             run.did("pressed", delete)
             try:
                 await self.srv.click(delete["id"])
+            except pipeline.ChallengeOver:  # (theirs first: _drive_again_if_redrawn)
+                raise
             except Exception:  # gone, or it won't take a click: the person's, as before
                 return False
             await asyncio.sleep(0.5)  # (the block goes from the page)

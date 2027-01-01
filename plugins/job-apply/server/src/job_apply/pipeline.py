@@ -39,25 +39,27 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator,
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
-from . import autofill, config, formseen, history, mailbox, never_reached, report, similar, vault
-from playwright.async_api import TimeoutError as PlaywrightTimeout
+from . import (autofill, config, formseen, history, mailbox, never_reached, report, similar, tally, vault)
+from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
 from .systems import SYSTEMS
-from . import learned as learned_buttons
+from . import browser as browser_module, learned as learned_buttons
 from .search import TITLE_IDEAS, every_employer, hourly_title_matches, no_answer, unreached_at
 from .tracker import LET_GO, ONLY_A_STEP, city_key, held_says, pressed_by, title_key
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board, shared_system
 from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_label, documents_asked, documents_named,
                        entry_list_unloaded,
                        _CHOICE_KINDS, is_empty_value, kept_documents, norm, opens_with_email, phone_digits,
-                       asked_with, in_rows, named_by_its_choices, one_entrys, resolve_field, unset_choice,
+                       asked_with, in_rows, named_by_its_choices, one_entrys, resolve_field,
+                       unset_choice,
                        polarity, tailored_document,
                        works_there_now)
 from .browser_hands import Hands
 from .browser_tabs import doc_status, limited_at, sent_since
-from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATION_RE, SUBMIT_RE, SubmitBlocked,
-                      TabClosed, _accepts_cookies, _bounded, _Hung, _cookie_setting, at_press,
-                      confirmations, decided_on, declines_cookies, final_text, may_accept_cookies, questions_shown)
+from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATION_RE, SUBMIT_RE, ChallengeOver,
+                      SubmitBlocked, TabClosed, _accepts_cookies, _bounded, _Hung, _cookie_setting, at_press,
+                      confirmations, decided_on, declines_cookies, final_text, may_accept_cookies, page_read,
+                      questions_shown)
 from .never import (ANYWHERE, CALLS_OR_TEXTS, EMAILS, FUTURE_ROLES, GATE_OWN, GATE_PAGE, MAIL, NEVER,
                     PARAGRAPH_WORDS, PRECISE, _never_for_them)
 from .pipeline_accounts import AccountsMixin, account_known, note_account
@@ -69,11 +71,13 @@ from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, 
                                lines_said, looks_said, step_numbers, own_press, things_said)
 from .review_check import (_NAMES_TERMS, ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, box_agrees, from_the_box_before,
                            goes_on_by, going_on_agrees, going_on_said, names_agreement, signatures_in,
-                           takes_it_for_them, waiver_above, window_agrees, words_above, yes_agrees)
+                           takes_it_for_them, waiver_above, window_agrees, words_above, yes_agrees, _shows)
 
 # ---------------------------------------------------------- timings and limits
+LOOK_AGAIN_MOST = 2  # looks again at a step whose filled boxes the page emptied (Applier._still_filled)
 TAKEN_BACK_MOST = 3  # presses on one step taken back as they landed that count as none (_Pass.taken_back)
 NEW_TAB_WAIT = 4  # seconds to wait for a tab opened late by a click before calling it a stall
+PRESS_LOOK = 0.25  # seconds between looks, in that wait, at whether a form's next step has been drawn (_drawn_next)
 ONCE_SETTLE = 1.0  # seconds after filling the person's answers before checking they stayed in
 # seconds after typing again a box the review says is blank though it shows its answer, before leaving it (a page
 # that takes a change a moment after it's made), and after leaving it, before the page is read again
@@ -100,6 +104,8 @@ BLANK_RELOADS = 2
 SIGN_IN_STEP_WAIT = 25  # Workday's sign-in step can take longer to draw its buttons (Applied's)
 LEFT_SIGN_IN_SETTLE = 3  # seconds before a sign-in page that led elsewhere is taken for one with no sign-in
 ACCOUNT_DRAW_WAIT = 4  # for the application below a Create Account form to be drawn (Qorvo's)
+# and on a job system that isn't SuccessFactors, whose alone draws one there, how long the page stays quiet instead
+ACCOUNT_QUIET_WAIT = 1
 LOADING_WAIT = 20  # for a window that says the site is loading to go, before the page is looked over
 # seconds between the looks of the waits above (a page's change, its step, a sign-in settling, an account made: half
 # this for a change and an emailing step's answer, a quarter for a new tab). The tests look more often (conftest's
@@ -1197,7 +1203,19 @@ class WentIn:
     put_in: dict[str, Put | None] = field(default_factory=dict)
     put_asks: dict[str, str] = field(default_factory=dict)  # and what each of them asked
     over: LookedOver = field(default_factory=LookedOver)
+    # What the desk's fills put in the boxes of the step it is on, by the box's id: the box as it was read then, and
+    # what went in (None for one never kept): whether the page still holds it is looked at before its button is pressed
+    # (_answers_gone). A lap's fill begins with those still there (still_in); `words`: the page's, as that fill began
+    fresh: dict[str, tuple[dict[str, Any], Any]] = field(default_factory=dict)
+    words: Counter[str] = field(default_factory=Counter)
+    # the boxes of a step the person's Carry on went on from with what the desk filled in gone: said on the ready card
+    emptied: dict[tuple[Any, ...], list[Look]] = field(default_factory=dict)
     declined: bool = False  # the desk gave a No of its own to a sign-up (settings.decline_sign_ups)
+
+    def still_in(self, data: dict[str, Any]) -> None:
+        """The page as a lap's fill begins on it: what went in before and shows no more is that fill's to put in."""
+        full = {str(f.get("id")) for f in data.get("fields") or [] if isinstance(f, dict) and not _no_answer(f)}
+        self.fresh = {fid: put for fid, put in self.fresh.items() if fid in full}
 
     def key_for(self, url: str, box_id: str, base: str, page: str) -> str:
         """The place a box is kept under: its first one, by its page's address and its id (an id alone is its page
@@ -1757,6 +1775,9 @@ class Run:
     # re-review of 0.3.209)
     in_their_hands: bool = False
     invalid_redone: bool = False  # the review page's invalid lists answered again from the profile (once a job)
+    # steps the page emptied again after each fill, said on a card: gone on with after it, that's the person's word
+    emptied_told: set[tuple[Any, ...]] = field(default_factory=set)
+    checks_met: int = 0  # presses in a row not made for a CAPTCHA drawn just before them (Applier._check_met)
     review_retyped: set[str] = field(default_factory=set)  # boxes the review typed again (_shown_but_lost: once a box)
     # the step a fill last went over, and the boxes its plan left empty on purpose (a current job's end date):
     # _form_lap's, never counted as left empty by the check before the job is called ready (_unready)
@@ -2000,6 +2021,8 @@ class Run:
     # pass (_step_key's, each once), and how many times one of the desk's rounds took the person to it and they pressed
     # its Resume, since it came to the desk
     pass_steps: set[tuple] = field(default_factory=set)
+    # where its last pass spent its time, in seconds (tally.Tally.said): numbers only
+    parts: dict[str, float | int] = field(default_factory=dict)
     rounds: int = 0
     resumes: int = 0
     # The person's own presses for this job since its last line in the history (Applier.touched), and the seconds of
@@ -2095,7 +2118,8 @@ class Run:
                                 "sending", "cut_short", "started", "pass_steps", "rounds", "resumes", "marked",
                                 "maybe_shown", "kept_replaced", "once_left", "opened_tabs", "letter_tried",
                                 "letter_text", "letter_wait", "asked_once", "skipped_on", "site_retries",
-                                "sign_told", "sign_empty", "sends_refused", "refused_told",
+                                "emptied_told", "checks_met", "sign_told", "sign_empty", "sends_refused",
+                                "refused_told",
                                 "fresh_retry", "retry_stop", "retry_mark", "no_retry", "retry_tabs", "email_step",
                                 "seen_sent", "refused_at", "restart_retry", "retry_on_start", "site_gave_up",
                                 "pass_presses", "refused_depth", "count_restarted", "auto_tries", "auto_trying",
@@ -2218,6 +2242,14 @@ class _Pass:
     # presses on each step taken back as they landed, the page having gone on by then: no press of the desk's (the first
     # few of a step, so a page that never holds still ends as one that doesn't go on)
     taken_back: Counter[tuple[Any, ...]] = field(default_factory=Counter)
+    # the page as the lap's fill read it, and the looks again since the last press for what went in (_still_filled)
+    filling: dict[str, Any] = field(default_factory=dict)
+    looked_again: Counter[tuple[Any, ...]] = field(default_factory=Counter)
+    # the presses made by the time a lap last filled a form, how often a page was loaded again by itself, and the
+    # sections ("work", "education") whose blocks the page took away since, as a card, say: never added again
+    filled_at: int = -1
+    loaded_again: int = 0
+    folded: set[str] = field(default_factory=set)
     lap_presses: int = 0  # the buttons pressed on this pass as the lap began (len(pressed)): a lap that pressed none
     email_carried: bool = False  # the lap began with the mark of an email step before it (email_lap, or carried on)
     entries_done: set[tuple[Any, ...]] = field(default_factory=set)
@@ -2289,6 +2321,9 @@ class _Lap:
     finish: dict[str, Any] | None  # the button of the rest of a Create Account, on a page of its own (_finish_button)
     entry_here: bool  # a way into the application on the page (_way_in)
     manage: bool = False  # the account's steps are the desk's on this page (settings.manage_accounts): _site_lap's
+    # when the lap read the page: an experience page's saved blocks are given their time to be drawn from here
+    # (browser.page_read), so a page loaded again is given it again
+    read: float = field(default_factory=time.monotonic)
     action: dict[str, Any] | None = None  # the button the lap presses: _pick_action's
     key: tuple[Any, ...] = ()  # and its press, as the circle and stall checks compare them: _before_press's
 
@@ -3298,6 +3333,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                     "kind": str(f.get("kind")), "value": "" if value is None else str(value)}
         return boxes
 
+    @tally.timed("save")
     async def _keep_stop_boxes(self, run: Run) -> None:
         """A CORRECTABLE stop's page, its boxes as the desk left them, to see at Carry on what the person changed in the
         browser (Applier.corrections); and, from now on, which boxes the person changes there by hand (Browser's
@@ -3749,6 +3785,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         others = [t for r in self.runs.values() if r is not run for t in [r.page, *r.opened_tabs] if t is not None]
         return any(t in others or browser.tab_jobs.get(t, run.job_id) != run.job_id for t in browser.lineage(tab))
 
+    @tally.timed("save")
     async def _mark_as_left(self, run: Run) -> None:
         """Its tab as the pass just ended leaves it (_as_left): autopilot's job that now waits for the person."""
         run.left_mark, run.left_tabs, run.left_at = (), [], time.monotonic()
@@ -4116,6 +4153,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.reason = _refused_says(run, run.site_retries < SITE_RETRIES)
         self._log(run, "the site refused the desk on another job too, so the desk won't try this one again by itself")
 
+    @tally.timed("save")
     async def _mark_stop_tab(self, run: Run) -> None:
         """Its tab as the stop left it (Run.retry_mark: its whole address, title, headings, boxes and words), and the
         tabs open then (Run.retry_tabs): a change since calls the try off. One that can't be read: no try by itself."""
@@ -4912,6 +4950,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                          jobs_at_once=at_once if at_once is not None else self.at_once(),
                          touches=run.touches, active_seconds=round(run.active_seconds), by=run.by,
                          version=config.plugin_version())
+            if began is not None and run.parts:
+                entry["parts"] = run.parts
             run.touches, run.active_seconds = 0, 0.0  # (each line carries the touches since the line before)
             if (system := detect_ats(url)) and system != "company_site":
                 entry["system"] = system
@@ -5191,6 +5231,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """One job's pass (or the Submit the person pressed), in a task and a browser view of its own: up to
         settings.jobs_at_once go at once, each in its own tab."""
         cancelled = False  # (the desk stopping, or the program ending: kept as it was, for the next start)
+        spent = tally.begin()  # (where the pass's time goes, for its line in the history)
         cut = False  # (and its pass cut short by that, not ended by itself)
         broke = False  # (the browser closed, or the site didn't answer: autopilot's job is tried once more)
         began, at_once = time.time(), self.at_once()  # (for the pass's line in the desk's history)
@@ -5304,6 +5345,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 with contextlib.suppress(Exception):
                     formseen.keep(_learn_place(run, run.url), run.form_shapes, time.strftime("%Y-%m-%d"))
                 run.form_shapes = []
+            run.parts = spent.said()
             if outcome in history.OUTCOMES:
                 self._note_history(run, outcome, began, kind, at_once, need, reason, code)
             self._wake.set()
@@ -5496,6 +5538,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         return next((o for o in self._under_way() if o is not run and o.site == site
                      and (o.site_since, o.began) < (run.site_since, run.began)), None)
 
+    @tally.timed("turn")
     async def _hold_for_site(self, run: Run) -> float:
         """Before each step of a job under way: wait while another job got to this one's site first (never one in a
         step that may email the person: _site_holder). The person's pauses and rounds hold no job under way: those go
@@ -5578,6 +5621,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         return min((r for r in self.runs.values() if r is not run and r.blocking and r.need in HANDS_ON),
                    key=lambda r: r.paused_at, default=None)
 
+    @tally.timed("inbox")
     async def _take_inbox(self, run: Run, step: bool = True) -> float:
         """Before a step that may email the person (a sign-in, making an account, a password reset, an emailed code):
         one job at a time is in such steps, one under way until it's into its application (or its pass ends), or one
@@ -6463,6 +6507,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         except Exception:
             logging.getLogger(__name__).warning("couldn't take a note on job %s's stop", run.job_id, exc_info=True)
 
+    @tally.timed("save")
     async def _save_stop(self, run: Run) -> None:
         """Save the page a job stopped on for the person in its folder's debug/, beside the pages a
         failed fill saves, so a problem report holds it (scrubbed) among its pages. The newest few
@@ -6494,6 +6539,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         data["challenge"] = await self.srv.browser.challenge_showing()
         return data, said
 
+    @tally.timed("open")
     async def _open(self, run: Run, fresh: bool = False) -> bool:
         """Open the job's application: in its own tab as it is, or opened again in a new one. `fresh`: tried again
         after the site's error, its own tab (as the stop left it: _touched_since_stop) opened afresh at the posting."""
@@ -6641,6 +6687,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """Drive the job, and once more, from its tab as it is, when a button went from the page as it was
         clicked and nothing like it was there to find (APS's SuccessFactors sign-in, live run 17, Oct 11:
         "KeyError: Nothing clickable matches 'ewr4'")."""
+        run.checks_met = 0
         try:
             await self._drive(run)
         except _NotKept:
@@ -6648,11 +6695,21 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         "application (is the disk full?), so it didn't press it: a restart could have sent it twice. "
                         "Make some room on the disk, then press Carry on.", code="not_submitted")
         except KeyError as e:
-            if "Nothing clickable matches" not in str(e) or run.status in ("skipped", "submitted"):
+            if not ("Nothing clickable matches" in str(e) or isinstance(e, ChallengeOver)) or run.status in (
+                    "skipped", "submitted"):
                 raise
             logging.getLogger(__name__).warning("job %s: a button went as it was clicked", run.job_id, exc_info=True)
-            self._log(run, "the page changed as I clicked one of its buttons, so I looked at it again")
-            await self._drive(run)
+            if isinstance(e, ChallengeOver):
+                if await self._check_met(run) is _Then.STOP:
+                    return
+                self._log(run, "a check that you're a person came up before I pressed a button, so I looked again")
+            else:
+                self._log(run, "the page changed as I clicked one of its buttons, so I looked at it again")
+            try:
+                await self._drive(run)
+            except ChallengeOver:
+                run.checks_met = 1  # (the second, whatever the first was)
+                await self._check_met(run)
         finally:
             if run.status == "running" and not run.maybe_sent and (words := self._their_send(run)):
                 # (cut short right after their own press: it may have gone in, as after a step's press of the desk's)
@@ -6775,7 +6832,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         anew = not run.started or bool(run.held_why) and run.by == "autopilot" and not _persons_hands(run) and (
             run.page is None or run.page.is_closed())
         if self.still_posted is not None and anew and not run.closed_undone:
-            what, said = await self.still_posted(run.job_id) or ("", "")
+            with tally.part("open"):
+                what, said = await self.still_posted(run.job_id) or ("", "")
             if run.status != "running":  # (Skip, or "I submitted it", pressed while it was read)
                 return
             if what == "gone":
@@ -6798,6 +6856,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.pass_presses = 0
         while ps.steps < MAX_STEPS + ps.more:
             ps.steps += 1
+            ps.filling = {}
             # (this lap's page a step that may email the person, or the last one's one that asked for an email or a
             # code: _may_email, below; or a lap since that pressed nothing, a page reloaded or still loading, after one
             # that was so: a stop after the email step's NEXT and a reload is still never tried again by itself)
@@ -6999,7 +7058,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if _closed_notice(lap.data, lap.text):
             return _Then.ON  # (the site says the posting closed: said, and skipped, as it is: the review)
         ps.list_returns += 1
-        with contextlib.suppress(Exception):
+        with contextlib.suppress(Exception), tally.part("answer"):
             await run.page.go_back(wait_until="load")
         if _bare(run.page.url) != _bare(came_from):
             # (Back that doesn't get there: a list the site went to with location.replace, or in a tab of its own)
@@ -7055,7 +7114,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             ps.refreshed_at = len(ps.pressed)
             self._log(run, f"{_site(run, lap.data)} said something went wrong and asked for the page to be "
                       "refreshed, so I reloaded it")
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(Exception), tally.part("answer"):
                 await run.page.reload(wait_until="load")
             return _Then.AGAIN
         # (on a page with nothing to fill but its language, and its later headings only where the page is a job
@@ -7101,7 +7160,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     and not run.reset_from and run.page is not None):
                 run.start_reloaded = True
                 self._log(run, f"{whose} page came back as its web server's error page ({words}), so I reloaded it")
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(Exception), tally.part("answer"):
                     await run.page.reload(wait_until="load")
                 return _Then.AGAIN
             again = (", even after I reloaded it" if run.start_reloaded and run.opened_fresh and not ps.pressed
@@ -7146,7 +7205,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 and sum(f.get("kind") == "password" and not _code_box(f) for f in lap.data.get("fields") or []) >= 2):
             # A Create Account form: Qorvo's draws its application below it a moment later
             ps.account_waited = True
-            await self._wait_for_application()
+            await self._wait_for_application(lap.data)
             return _Then.AGAIN
         if lap.kind == "sign_in" and _account_and_application(lap.data):
             await self._apply_with_account(run, lap.data)
@@ -7523,6 +7582,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.form_at = run.form_at or str(lap.data.get("url") or "")
         run.seen_form = True
         await self._hear(run, lap.data)
+        if (ps.filled_at == len(ps.pressed) and _loaded_again(run.went_in.fresh, lap.data)
+                and _EXPERIENCE_PAGE.search(" ".join(lap.data.get("headings") or []))):
+            await asyncio.sleep(browser_module.SAVED_DRAW_WAIT / 1000)  # (cards the site kept are drawn a moment later)
+        ps.filling, words = lap.data, await self.srv.browser.words_now()
+        self._since_filled(run, ps, lap.data, words)
+        ps.filled_at = len(ps.pressed)
+        run.went_in.still_in(lap.data)
+        run.went_in.words = _words_of(words)
         run.came_back_empty = False  # (the site's back: an empty page later is another's, the review of 0.3.171)
         once_failed = await self._fill_once(run, lap.data)
         ps.filled_values |= {norm(v) for v in run.once.values() if isinstance(v, str) and v.strip()}
@@ -7532,8 +7599,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             key = (_fingerprint(lap.data), step)
             if key not in ps.entries_done:
                 ps.entries_done.add(key)
-                for section in ("work", "education"):
-                    await self._add_blocks(run, ps, section, lap.data, step, words)
+                drawing, had = page_read.set(lap.read), _words_of(await self.srv.browser.words_now())
+                try:
+                    for section in ("work", "education"):
+                        if section not in ps.folded:
+                            await self._add_blocks(run, ps, section, lap.data, step, words)
+                finally:
+                    page_read.reset(drawing)
+                # (the blocks' own words are none drawn for an answer)
+                run.went_in.words += _words_of(await self.srv.browser.words_now()) - had
         # a cover letter box while the job's letter is still being written: waited for (no part of the pass's own time)
         ps.began += await self._letter_ready(run, lap.data)
         # a skill row the person chose on the card to take out, before the profile's answers go in
@@ -7638,10 +7712,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             # filled again, its blocks added again; still empty, it's said for what it is (_entry_gaps). Before
             # a school's block is deleted for having no fitting choice: an empty list has none for anything
             run.list_reloaded = True
-            ps.entries_done.clear()  # (the blocks it added are gone with the reload)
-            run.entries_closed = {s: v for s, v in run.entries_closed.items() if v[0] == "wrong"}
-            run.entries_whole.clear()
-            ps.blocks_added.clear()
+            self._blocks_went(run, ps)
             ps.filled_ids.clear()
             ps.filled_values.clear()
             ps.refilled.discard(page_key)
@@ -7651,7 +7722,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             ps.since, ps.more = len(ps.pressed), ps.steps
             self._log(run, f"{_whose(run, lap.data)} {_unloaded_said(unloaded)} showed no choices at all, so I "
                       "reloaded the page")
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(Exception), tally.part("answer"):
                 await run.page.reload(wait_until="load")
             return _Then.AGAIN
         if await self._drop_unfit_school(run, lap.data, pending):
@@ -7691,6 +7762,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if empty:
             self._stop_for_left_empty(run, lap.data, empty, ps.filled_ids)
             return _Then.STOP
+        if await self._still_filled(run, ps, lap.data) is _Then.AGAIN:
+            return _Then.AGAIN
         if ps.back_from is not None:
             (back_page, stuck), ps.back_from = ps.back_from, None
             if back_page == _step_page(lap.data):
@@ -7702,6 +7775,131 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         lap.entry_here = any(_action_in(a) and not a.get("disabled") for a in actions)
         await self._desk_done(run, lap.data, (str(f.get("id")) for f in result.get("failed") or []))
         return _Then.ON
+
+    @staticmethod
+    def _blocks_went(run: Run, ps: _Pass) -> None:
+        """The page was loaded again, and the blocks the desk added to it are gone: they're added again."""
+        ps.entries_done.clear()
+        run.entries_closed = {s: v for s, v in run.entries_closed.items() if v[0] == "wrong"}
+        run.entries_whole.clear()
+        ps.blocks_added.clear()
+
+    def _since_filled(self, run: Run, ps: _Pass, data: dict[str, Any], words: str) -> None:
+        """A lap's page before its fill, where nothing was pressed since the last one: loaded again, its blocks are
+        added again (LOOK_AGAIN_MOST times); never those of a section whose filled boxes went from the page as it
+        stands, nor any on a page loaded again that says something new (a card of a job it kept, in whatever words:
+        added again, the job would be entered twice)."""
+        ps.folded = ps.folded if ps.filled_at == len(ps.pressed) else set()
+        if ps.filled_at != len(ps.pressed) or not run.went_in.fresh:
+            return
+        loaded = _loaded_again(run.went_in.fresh, data)
+        drew = _drawn_since(run.went_in.words, words, {}, data)
+        here = {str(f.get("id")) for f in data["fields"]}
+        went = [] if loaded else [str(box.get("section") or "") for fid, (box, _) in run.went_in.fresh.items()
+                                  if fid not in here]
+        for section, names in _BLOCK_KINDS.items():
+            if loaded and drew or any(re.search(rf"\b(?:{names})\b", name, re.I) for name in went):
+                ps.folded.add(section)
+        if loaded and ps.loaded_again < LOOK_AGAIN_MOST:
+            ps.loaded_again += 1
+            self._blocks_went(run, ps)
+
+    async def _still_filled(self, run: Run, ps: _Pass, now: dict[str, Any], button: dict[str, Any] | None = None
+                            ) -> _Then:
+        """The step as it is `now`, about to be gone on from: does it still hold what the desk filled in there, and is
+        it the step that was filled? Only on proof that it isn't (_gone); on any doubt, ON. AGAIN where it lost an
+        answer, or where another step came in its place while it was filled: looked at and filled again, LOOK_AGAIN_MOST
+        times a step till a press. After that, about to press `button`: STOP, said on a card, once a step, where it lost
+        a required answer, most of what went in or all of its boxes. Anything less is the form's own doing (a box an
+        answer empties: a "None" ticked last), and it's gone on with, said in the log. STOP at once where a box asks
+        another question now, over the answer to the last one. With no `button` (the page may hold the application's
+        Submit, which this never holds back), never STOP."""
+        gone = await self._gone(run, now, ps.filling)
+        step = _step_page(now), frozenset(_app_labels(now))
+        lost, told = [f for f, _ in gone.empty], step in run.emptied_told
+        if gone.asks_other and not told:
+            if button is None:
+                return _Then.ON
+            return await self._stop_for_gone(run, now, step, button, "page asks another question now where I filled "
+                                             f"in {_left_said(gone.asks_other)}, and still shows what I filled in")
+        if not (lost or gone.another or gone.loaded):
+            run.went_in.emptied.pop(step, None)
+            return _Then.ON
+        if ps.looked_again[step] < LOOK_AGAIN_MOST:
+            ps.looked_again[step] += 1
+            self._log(run, f"another step came up while I was filling {_where(ps.filling)}" if gone.another else
+                      f"the page no longer shows what I filled in for {_left_said(lost)}" if lost else
+                      f"{_where(ps.filling)} was loaded again, without the blocks I filled in")
+            return _Then.AGAIN
+        if button is None:
+            return _Then.ON
+        if told:
+            run.went_in.emptied[step] = gone.looks(_page_name(now))
+        elif gone.another or gone.loaded:
+            return await self._stop_for_gone(run, now, step, button, "page kept changing as I filled it in")
+        elif gone.matters():
+            run.emptied_told.add(step)
+            pressed, them = _short(str(button.get("text") or "").strip()), "it" if len(lost) == 1 else "them"
+            self._pause(run, "questions", f"Answer {them} here and the desk fills {them} in, or fill {them} in in the "
+                        f"desk's browser window and press Carry on. {_cap(_whose(run, now))} page lost what I filled "
+                        f"in for {_left_said(lost)} each time, so I didn't press “{pressed}”.",
+                        [{**asked_with(f, _QUESTION_KEYS), "required": bool(f.get("required")),
+                          "error": "the page didn't keep what was filled in"} for f in lost], code="box_not_filled")
+            return _Then.STOP
+        else:
+            self._log(run, f"the page empties {_left_said(lost)} each time I fill the step in, so it's left empty")
+        return _Then.ON
+
+    async def _stop_for_gone(self, run: Run, now: dict[str, Any], step: tuple[Any, ...], button: dict[str, Any],
+                             what: str) -> _Then:
+        """A step that isn't the one that was filled any more: the person's to check, once a step."""
+        run.emptied_told.add(step)
+        await self._bring_forward(run)
+        self._pause(run, "stuck", f"{_cap(_whose(run, now))} {what}, so I didn't press “"
+                    f"{_short(str(button.get('text') or '').strip())}”. Check its answers in the desk's browser "
+                    "window, then press Carry on.", code="box_not_filled")
+        return _Then.STOP
+
+    async def _gone(self, run: Run, now: dict[str, Any], filled: dict[str, Any]) -> _Gone:
+        """What the step no longer holds of what the desk filled in there, on proof alone (_answers_gone): never a box
+        the person has been in or one the fill left empty on purpose; and in a page not loaded again, nothing once it
+        shows any word it didn't before the fill (a chip, a card, an error: typed again, the answer would be there
+        twice), nor, in one loaded again, an answer drawn there so."""
+        hands = self._hears.get(run.job_id)
+        leave = set(hands.wrote) if hands is not None else set[str]()
+        if run.skipped_on and run.skipped_on[0] == _step_page(now):
+            leave |= run.skipped_on[1]
+        prof, job = config.Profile.load(), self.srv.tracker().get(run.job_id) or {}
+
+        def says(box: dict[str, Any]) -> Any:
+            with contextlib.suppress(Exception):  # (not told: as a question the profile has no answer to)
+                answer = resolve_field({**box, "value": ""}, prof, job)
+                return None if answer is None or answer.value == autofill.SKIP else answer.value
+            return None
+
+        gone = _answers_gone(filled, run.went_in.fresh, now, leave, says)
+        if gone.empty or gone.loaded:
+            words = await self.srv.browser.words_now()
+            drew = _drawn_since(run.went_in.words, words, filled, now)
+            if _loaded_again(run.went_in.fresh, now):
+                gone.empty = [(f, value) for f, value in gone.empty if not _drew(drew, value)]
+                gone.loaded = gone.loaded and not drew
+            elif drew or not words:
+                gone.empty = []
+        return gone
+
+    async def _check_met(self, run: Run) -> Literal[_Then.AGAIN, _Then.STOP]:
+        """A check that the person is one was drawn just as a button was to be pressed, and nothing was: the page is
+        looked at again, where it stops for it; met a second time in a pass, it stops here."""
+        run.checks_met += 1
+        if run.checks_met < 2:
+            return _Then.AGAIN
+        seen = None
+        with contextlib.suppress(Exception):  # (so that the page as it stands never counts as past it)
+            seen, _ = await self._look(text=False)
+        await self._bring_forward(run)
+        self._pause(run, "bot_check", _BOT_CHECK_SAYS, seen=seen, code="bot_check")
+        return _Then.STOP
 
     def _send_refused(self, page: Any, where: str) -> bool:
         """Practice mode's lock (browser_lock.py) kept an application from being sent from a job's tab: said on its
@@ -8136,6 +8334,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             now = _rowed(await srv.browser.read_again())
             if any(f.get("signs") for f in now["fields"]) and not any(f.get("signs") for f in lap.data["fields"]):
                 return _Then.AGAIN  # (an agreement drawn over the name typed: never gone on with, _theirs_to_sign)
+            # (a bot check drawn since the step was read is the person's, and never pressed under; a step that lost what
+            # the desk filled in, or that another took the place of meanwhile, is filled again)
+            then = (await self._check_met(run) if await srv.browser.challenge_showing()
+                    else await self._still_filled(run, ps, now, lap.action))
+            if then is not _Then.ON:
+                ps.pressed.pop()
+                ps.pressed_on.pop()
+                run.pass_presses = len(ps.pressed)
+                return then
             if boxes_as_shown(now) != boxes_as_shown(lap.data) and now["url"] == lap.data.get("url"):
                 await self._look_over(run, now)
             run.went_in.over.keep_asked(now)
@@ -8155,7 +8362,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         try:
             clicked = await self._click_as_read(
                 run, lap.data if lap.kind == "form" or run.seen_form else {}, lap.action["id"])
-        except KeyError:  # the page changed between looking and clicking (a tab opened): look again
+        except KeyError as e:  # the page changed between looking and clicking (a tab opened): look again
             asked = run.maybe_at
             self._sent_nothing(run, before)
             hands = self._hears.get(run.job_id)
@@ -8172,9 +8379,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 run.pass_presses = len(ps.pressed)
             self._log(run, f"{HANDS_SAY['typing']} as I was about to press “{lap.action['text']}”, so I look again"
                       if (hands := self._hears.get(run.job_id)) is not None and hands.busy(HANDS_STILL) else
+                      f"a check that you're a person came up before I pressed “{lap.action['text']}”, so I didn't"
+                      if isinstance(e, ChallengeOver) else
                       f"“{lap.action['text']}” was gone by the time I clicked; looking again")
             run.page = srv.browser.current_tab or run.page
-            return _Then.AGAIN
+            return await self._check_met(run) if isinstance(e, ChallengeOver) else _Then.AGAIN
         if clicked.get("clicked") is False:  # (a guard stopped the press)
             self._sent_nothing(run, before)
         if clicked.get("clicked") is False and str(clicked.get("blocked") or "").startswith("Dry run"):
@@ -8202,6 +8411,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         "This is as far as practice mode goes here: skip the job, or turn practice mode off to go on.",
                         code="practice_stop")
             return _Then.STOP
+        ps.looked_again.clear()
+        run.checks_met = 0  # (that step is gone on from: a check at the next one is the first there)
         self._log(run, f"clicked “{lap.action['text']}”")
         # (a way in pressed on a page: where it lands is looked at, _off_to_the_list)
         ps.entry_from = ((str(lap.data.get("url") or ""), lap.action["text"].strip())
@@ -8220,9 +8431,22 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if run.hands_on:  # (gone on with on the person's Resume: the draft is theirs, kept so for a restart)
                 self._draft_off(run)
         run.page = srv.browser.current_tab or run.page
-        if _fingerprint(clicked) == looked and await self._new_tab_soon(run, NEW_TAB_WAIT):
-            return _Then.AGAIN  # asml.com's Apply Now opens Workday in a new tab a moment after the click
         said = set(lap.data.get("errors") or [])  # what the page said before the press
+        if _fingerprint(clicked) == looked:
+            # (the next step drawn ends the wait early only for a form's step whose page said that another follows: any
+            # other may have sent the application, and a screen passing by would read as a further step of it, so that
+            # its button was pressed three times: the review of 0.4.99. Never a posting's way in, which may open its tab
+            # late, nor a step that may email, which has its own wait below; nor after an error the press drew)
+            watched = (lap.data if lap.kind == "form" and follows and _app_labels(lap.data)
+                       and not _may_email(run, lap.data, lap.kind, lap.view, lap.finish)
+                       and not set(clicked.get("errors") or []) - said else None)
+            came = await self._new_tab_or_next_step(run, watched, NEW_TAB_WAIT)
+            if came == "tab":
+                return _Then.AGAIN  # asml.com's Apply Now opens Workday in a new tab a moment after the click
+            if came == "step":
+                _note_shape(run, lap.data)
+                ps.stalls = ps.stalled_in_a_row = 0
+                return _Then.ON
         # (Oracle's email step is waited on whatever the click drew: a page that changed a little, a spinner say, is
         # still that step, and a second press there asks for a second code or meets "Try again later" again)
         oracle = _oracle_email_step(lap.data)
@@ -8336,7 +8560,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 ps.since, ps.more = len(ps.pressed), ps.steps
                 self._log(run, f"{_whose(run, data)} page was still loading after {STEP_LOAD_WAIT} seconds, so I "
                           "reloaded it")
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(Exception), tally.part("answer"):
                     await run.page.reload(wait_until="load")
                 return _Then.AGAIN
             await self._bring_forward(run)
@@ -8462,9 +8686,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     clicked = await self._press_agreement(agree["id"])
                     if clicked.get("clicked") is False:  # (a guard stopped the press)
                         self._sent_nothing(run, before)
-                except KeyError:  # the page changed between looking and clicking: look again
+                except KeyError as e:  # the page changed between looking and clicking: look again
                     self._sent_nothing(run, before)
-                    return _Then.AGAIN
+                    return await self._check_met(run) if isinstance(e, ChallengeOver) else _Then.AGAIN
                 except Exception:  # it won't take a click: the person's, as without the setting
                     clicked = {"clicked": False}
                 if clicked.get("clicked"):
@@ -8583,7 +8807,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             # form again
             run.start_reloaded = True
             self._log(run, f"{_whose(run, data)} page showed no way on to the application, so I reloaded it")
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(Exception), tally.part("answer"):
                 await run.page.reload(wait_until="load")
             return _Then.AGAIN
         if (gone := _gone_notice(data, text)) and not ps.pressed and not run.seen_form and not run.pressed_before \
@@ -8742,6 +8966,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if (then := await self._theirs_first(run, data, button)) is not _Then.ON:
             run.learned_tried.discard(key)  # (not tried yet: the page is looked at again first)
             return then
+        shown = _rowed(await srv.browser.read_again())
+        then = (await self._check_met(run) if await srv.browser.challenge_showing()
+                else await self._still_filled(run, ps, shown, button))
+        if then is not _Then.ON:
+            run.learned_tried.discard(key)
+            return then
         if (then := await self._at_the_press(run, data, follows)) is not _Then.ON:
             return then if then is _Then.STOP else None  # (theirs to press by now, as above)
         run.went_in.over.keep_asked(data)
@@ -8751,13 +8981,18 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._may_send(run, data, words, follows=follows)
         try:
             clicked = await self._click_as_read(run, data, button["id"])
-        except KeyError:  # (gone between looking and clicking: not this press's trouble)
+        except KeyError as e:  # (gone between looking and clicking: not this press's trouble)
             self._sent_nothing(run, was)
+            if isinstance(e, ChallengeOver):  # (theirs to pass first)
+                run.learned_tried.discard(key)
+                return await self._check_met(run)
             return None
         if clicked.get("clicked") is False:  # a guard of the driver's click refused it: never learned from again
             self._sent_nothing(run, was)
             learned_buttons.forget(place, key)
             return None
+        ps.looked_again.clear()
+        run.checks_met = 0
         run.learned_press = {"button": words, "on": entry["on"], "id": learned_buttons.entry_id(place, key)}
         self._log(run, f"pressed \u201c{words}\u201d, as you did here on {_day_said(entry['on'])}")
         run.page = srv.browser.current_tab or run.page
@@ -8905,7 +9140,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 ps.reloaded.add(looked)
                 self._log(run, f"{_site(run, clicked)} said what it saved a moment ago is already there, so I "
                           "reloaded the page")
-                with contextlib.suppress(Exception):
+                with contextlib.suppress(Exception), tally.part("answer"):
                     await run.page.reload(wait_until="load")
                 ps.stalls, ps.fixed_at = 0, len(ps.pressed)
                 return _Then.AGAIN
@@ -9296,6 +9531,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         return False
 
     # --------------------------------------------------------------- waits
+    @tally.timed("answer")
     async def _new_tab_soon(self, run: Run, seconds: float) -> bool:
         """Follow a tab that opens a little after a click (the browser makes it current)."""
         deadline = time.monotonic() + seconds
@@ -9306,9 +9542,49 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 self._log(run, "followed the application into a new tab")
                 return True
             await asyncio.sleep(WAIT_STEP / 4)
+        tally.new_tab_waited()
         return False
 
+    @tally.timed("answer")
+    async def _new_tab_or_next_step(self, run: Run, pressed: dict[str, Any] | None, seconds: float) -> str:
+        """After a press that left the page as it was: wait up to `seconds` for a tab opened late, which is followed
+        ("tab"), or, with `pressed` (the form's step pressed on), for the page to draw the step after it (_drawn_next,
+        twice running and still so once the page is quiet: "step"). "" when neither came. An error the page draws, or
+        a CAPTCHA, ends the looking at the page and leaves the wait for a tab, as before. Only reads the page."""
+        deadline, look_at = time.monotonic() + seconds, time.monotonic() + PRESS_LOOK
+        seen: tuple[Any, ...] | None = None
+        while time.monotonic() < deadline:
+            tab = self.srv.browser.current_tab
+            if tab is not None and tab is not run.page:
+                run.page = tab
+                self._log(run, "followed the application into a new tab")
+                return "tab"
+            if pressed is not None and time.monotonic() >= look_at:
+                look_at = time.monotonic() + PRESS_LOOK
+                now = None
+                with contextlib.suppress(PlaywrightError, PlaywrightTimeout):  # (read as the page went on)
+                    now = (await self._look(text=False))[0]
+                if now is not None and (now.get("challenge")
+                                        or set(_flagged(now)) - set(_flagged(pressed))):
+                    pressed = None  # (something wrong said: what came of the press is read as after the whole wait)
+                elif now is None or not _drawn_next(pressed, now):
+                    seen = None
+                elif seen != _fingerprint(now):
+                    seen = _fingerprint(now)
+                else:
+                    with contextlib.suppress(PlaywrightError, PlaywrightTimeout):
+                        await self.srv.browser.settle()
+                        now = (await self._look(text=False))[0]
+                        if (self.srv.browser.current_tab is run.page and _drawn_next(pressed, now)
+                                and _fingerprint(now) == seen):
+                            return "step"
+                    seen = None
+            await asyncio.sleep(WAIT_STEP / 4)
+        tally.new_tab_waited()
+        return ""
+
     @staticmethod
+    @tally.timed("answer")
     async def _until(seconds: float, step: float, check: Callable[[], Awaitable[bool]]) -> bool:
         """Look every `step` seconds, for `seconds`: True once `check` says so (first looked at after a wait, never
         before it), False when the time runs out first."""
@@ -9319,12 +9595,26 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 return True
         return False
 
-    async def _wait_for_application(self) -> None:
-        """Give a Create Account form a moment to draw an application below it."""
-        async def drawn() -> bool:
-            return _account_and_application((await self._look(text=False))[0])
+    async def _wait_for_application(self, data: dict[str, Any]) -> None:
+        """Give a Create Account form (`data`) a moment to draw an application below it, as SuccessFactors does
+        (Qorvo's). On a job system known to be another, only until the page has been quiet for ACCOUNT_QUIET_WAIT
+        with no loading sign."""
+        elsewhere = _not_successfactors(data)
+        quiet_since, last = time.monotonic(), None
 
-        await self._until(ACCOUNT_DRAW_WAIT, WAIT_STEP, drawn)
+        async def drawn() -> bool:
+            nonlocal quiet_since, last
+            now = (await self._look(text=False))[0]
+            if _account_and_application(now):
+                return True
+            if not elsewhere:
+                return False
+            seen = (_fingerprint(now), _box_labels(now))
+            if seen != last or now.get("busy") or now.get("loading_window") or now.get("empty_frame"):
+                quiet_since, last = time.monotonic(), seen
+            return time.monotonic() - quiet_since >= ACCOUNT_QUIET_WAIT
+
+        await self._until(ACCOUNT_DRAW_WAIT, WAIT_STEP / 4 if elsewhere else WAIT_STEP, drawn)
 
     async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False) -> list[dict[str, Any]]:
         """A Create Account form's terms boxes, less a bare one ("I agree", "I consent") or one agreeing to "the
@@ -9384,6 +9674,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     "do. When the site brings you back to the application, press Carry on here.", code="assessment")
         self._watch(run, data)
 
+    @tally.timed("answer")
     async def _wait_for_step(self, seconds: float, before: dict[str, Any]) -> bool:
         """Wait for a form still being drawn: its step button enabled, or more boxes to fill, or
         (a page showing a loading indicator) the indicator gone, and then, with nothing to press yet, a
@@ -9484,7 +9775,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                                               or _NAMES_COOKIES.search(a.get("text", ""))))), None)
         if button is not None:
             run.did("pressed", button)
-            result = await self.srv.click(button["id"])
+            try:
+                result = await self.srv.click(button["id"])
+            except ChallengeOver:  # (the page's own stop: the lap reads it next)
+                return None
             if result.get("clicked"):
                 self._log(run, f"declined cookies (\u201c{button['text']}\u201d)")
                 return True
@@ -9498,7 +9792,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return None
         if may_accept_cookies(banner):
             run.did("pressed", accept)
-            result = await self.srv.click(accept["id"])  # (its guard checks the banner again)
+            try:
+                result = await self.srv.click(accept["id"])  # (its guard checks the banner again)
+            except ChallengeOver:  # (the page's own stop: the lap reads it next)
+                return None
             if result.get("clicked"):
                 self._log(run, f"accepted cookies (\u201c{accept['text'].strip()}\u201d), as your settings allow: "
                                "the banner had no way to decline")
@@ -9552,6 +9849,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     self._sent_nothing(run, before)
                 elif run.maybe_in and self.srv.browser.lost(run.page):  # (as any press its tab went with)
                     raise
+                if isinstance(e, ChallengeOver):
+                    raise
                 clicked = {"clicked": False, "blocked": _error_said(e)}
             if not clicked.get("clicked"):
                 self._log(run, f"the click on “{agree.get('text') or ''}” didn't go through: {clicked.get('blocked')}")
@@ -9604,6 +9903,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.did("pressed", enter)
         try:
             pressed = await self.srv.click(enter["id"])
+        except ChallengeOver:  # (theirs first: looked at again, _drive_again_if_redrawn)
+            raise
         except KeyError:  # the dialog went by itself meanwhile: looked at again
             return "started"
         except Exception as e:  # (still drawing, covered): said, and the dialog is the person's as before
@@ -10047,6 +10348,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         + "). Fill them in the desk's browser window, then press Carry on.", code="review_errors")
             return False
         looks = await self._to_look_at(run, data)
+        if looks and press.in_their_hands() == "theirs":  # (pressed during the look: it found the page that led to)
+            await self._hands_off(run, press, time.monotonic())
+            return False
         if looks and run.status not in ("skipped", "submitted"):
             self._log(run, f"not sent, to look at first: {looks_said(looks)}")
             run.look_at = lines_said(looks, _page_name(data))
@@ -11284,6 +11588,16 @@ def _box_labels(data: dict[str, Any]) -> set[str]:
     return {re.sub(r"\d+", "#", norm(str(f.get("label") or ""))) for f in data.get("fields") or []}
 
 
+def _not_successfactors(data: dict[str, Any]) -> bool:
+    """Is the job system of a page, or of the frame holding its password boxes, known, and neither SuccessFactors?
+    A company's own address says nothing of which it is."""
+    urls = data.get("frame_urls") or {}
+    frames = {m.group(1) if (m := re.match(r"(f\d+-)", str(f.get("id") or ""))) else ""
+              for f in data.get("fields") or [] if f.get("kind") == "password"}
+    systems = {detect_ats(url) for url in [data.get("url"), *(urls.get(prefix) for prefix in frames)] if url}
+    return "successfactors" not in systems and bool(systems - {"company_site"})
+
+
 def _may_email(run: Run, data: dict[str, Any], kind: str, view: str | None, finish: dict[str, Any] | None) -> bool:
     """A step that may email the person, or waits on an email: a sign-in (a site may email a code for one), making an
     account, a password reset, a verification, an emailed code, or a step asking for the email alone. Jobs filled at
@@ -12333,6 +12647,179 @@ def _app_labels(data: dict[str, Any]) -> set[str]:
     return {norm(f.get("label") or "") for f in _application_boxes(data)}
 
 
+def _no_answer(f: dict[str, Any]) -> bool:
+    """Does the box show nothing, or a list its placeholder?"""
+    return is_empty_value(f.get("value")) or unset_choice(f)
+
+
+@dataclass
+class _Gone:
+    """What a step no longer holds of what the desk filled in there (_answers_gone). Each box as it is now, named as it
+    was when filled (_as_filled): an answer is in no label here."""
+    # the boxes empty now, each with what went in; those that show what went in for another question than they ask now
+    empty: list[tuple[dict[str, Any], Any]] = field(default_factory=list)
+    asks_other: list[dict[str, Any]] = field(default_factory=list)
+    another: bool = False  # none of the boxes is one of the page that was filled, and one is empty: another step's
+    loaded: bool = False  # the page was loaded again, with none of the boxes that were filled (blocks added to it)
+    missing: list[Any] = field(default_factory=list)  # what went in the boxes that are nowhere on the page any more
+    of: int = 0  # how many boxes were filled, and are still there, or were drawn again
+
+    def matters(self) -> bool:
+        """Did it lose a required answer, or most of them? One or two of several may be the form's own doing: a box that
+        an answer empties."""
+        return (any(f.get("required") or f.get("missing") or f.get("invalid") for f, _ in self.empty)
+                or 2 * len(self.empty) > self.of)
+
+    def looks(self, page: str = "") -> list[Look]:
+        """Each box emptied, for the card of a job that is ready."""
+        return [Look("emptied", clean_label(str(f.get("label") or "")), quiet=value is None,
+                     section=str(f.get("section") or ""), page=page) for f, value in self.empty]
+
+
+def _answers_gone(filled: dict[str, Any], put: dict[str, tuple[dict[str, Any], Any]], now: dict[str, Any],
+                  theirs: Collection[str], says: Callable[[dict[str, Any]], Any] = lambda box: None) -> _Gone:
+    """What of the desk's fills (`put`, WentIn.fresh) the page `now` no longer holds, `filled` being the page as the
+    last fill read it, and `says` the profile's answer to a box. A box drawn again under a new id is the one of its
+    section and label. Never a file's (its name may stand elsewhere, or nowhere), a password's, a tick for a No, a box
+    greyed since (an answer's doing), one the person has been in (`theirs`, by id), nor one whose value reads "(set)";
+    nor a box that went, or whose question can't be told from the last one."""
+    out, boxes = _Gone(), [f for f in now.get("fields") or [] if isinstance(f, dict) and f.get("id") is not None]
+    here = {str(f["id"]): f for f in boxes}
+    bare_ids = {fid for fid, f in here.items()
+                if _no_answer(f) and not (f.get("readonly") or f.get("disabled")) and fid not in theirs}
+    redrawn: dict[str, list[tuple[dict[str, Any], Any]]] = {}
+    for fid, (box, value) in put.items():
+        if (fid in theirs or box.get("kind") in ("file", "password") or value is False
+                or box.get("kind") == "checkbox" and value is not None and norm(value) in ("no", "false")):
+            continue
+        f = here.get(fid)
+        if f is None:
+            redrawn.setdefault(placed_key(box), []).append((box, value))
+            continue
+        asks = _asks_now(box, f, value, says)
+        if asks == "another" and not _no_answer(f) and value is not None and _shows(f, f.get("value"), value):
+            out.asks_other.append(_as_filled(f, box, value))
+        if asks != "the same":
+            continue
+        out.of += 1
+        if fid in bare_ids:
+            out.empty.append((_as_filled(f, box, value), value))
+    kept = out.of > len(out.empty)
+    for place, were in redrawn.items():
+        same = [f for f in boxes if placed_key(f) == place and str(f["id"]) not in put]
+        bare = [f for f in same if str(f["id"]) in bare_ids]
+        gone = max(len(were) - (len(same) - len(bare)), 0)
+        kept = kept or len(same) > len(bare)
+        out.of += min(len(were), len(same))
+        out.empty += [(_as_filled(f, box, value), value) for f, (box, value) in list(zip(bare, were))[:gone]]
+        out.missing += [value for _, value in were[len(same):]]
+    old, new = ({re.sub(r"\d+", "#", label) for label in _app_labels(d) if label} for d in (filled, now))
+    out.another = bool(
+        old and new and not old & new and bare_ids and not out.empty and not out.asks_other and not any(
+            str(f.get("id")) in here and _asks_now(f, here[str(f["id"])], None, says) != "another"
+            for f in filled.get("fields") or []))
+    out.loaded = bool(out.missing and not kept and not out.empty and not out.another and _loaded_again(put, now)
+                      and _step_page(filled) == _step_page(now))
+    return out
+
+
+def _loaded_again(put: Iterable[str], now: dict[str, Any]) -> bool:
+    """Is the page `now` another load of it than the one that had the boxes `put` (by id)? An id begins with letters of
+    its page load's own (formjs.EXTRACT_JS: __jaDoc)."""
+    was, here = ({m[1] for i in ids if (m := re.match(r"(?:f\d+-)?([a-z]+)", i))}
+                 for ids in (put, [str(f.get("id") or "") for f in now.get("fields") or []]))
+    return bool(was and here) and not was & here
+
+
+def _words_of(said: str) -> Counter[str]:
+    return Counter(norm(said).split())
+
+
+def _drawn_since(before: Counter[str], said: str, filled: dict[str, Any], now: dict[str, Any]) -> Counter[str]:
+    """The words a page shows (`said`) that it didn't `before` it was filled, but those a list's own button or a file's
+    box says of what was chosen in it."""
+    drew, was = _words_of(said) - before, {f.get("id"): f.get("value") for f in filled.get("fields") or []}
+    for f in now.get("fields") or []:
+        if f.get("kind") in ("listbox", "combobox", "file") and f.get("value") and f["value"] != was.get(f.get("id")):
+            drew -= _words_of(_told(f["value"]))
+    return drew
+
+
+def _drew(drew: Counter[str], value: Any) -> bool:
+    """Is this answer among the words drawn since?"""
+    words = _words_of(_told(value))
+    return bool(words) and not words - drew
+
+
+def _told(value: Any) -> str:
+    """An answer as words; "" for none, or a tick's."""
+    return "" if value is None or isinstance(value, bool) else (
+        " ".join(map(str, value)) if isinstance(value, (list, tuple)) else str(value))
+
+
+def _as_filled(f: dict[str, Any], box: dict[str, Any], value: Any) -> dict[str, Any]:
+    """A box as it is now, named as it was when the desk filled it (`box`), for whatever is said of it: a list that is
+    named by its own choice ("State Arizona") says the answer in its label."""
+    return {**f, **{k: _unvalued(str(box.get(k) or ""), box, f, value) for k in ("label", "sublabel") if box.get(k)}}
+
+
+def _unvalued(label: str, *answers: Any) -> str:
+    """A label without any of these answers in it (a box's: what it shows). A short one only at its end: a "no" may be
+    the question's own word."""
+    for a in answers:
+        for v in (a if isinstance(a, (list, tuple)) else [a.get("value") if isinstance(a, dict) else a]):
+            if said := _told(v).strip():
+                ends = r"(?!\w)" if len(said) > 3 else r"\s*$"
+                label = re.sub(rf"(?<!\w){re.escape(said)}{ends}", " ", label, flags=re.I)
+    return " ".join(label.split())
+
+
+# Words that say nothing of what a box asks, left out as two questions are told apart
+_SAY_NOTHING = frozenset(
+    "a an and any are as at be by can choose could did do does enter error field fill for from has have here how i if "
+    "in invalid is it its may missing must my no not of on one only optional or our out please provide required "
+    "select should tell that the there these this to type us valid value was we were what when where which will with "
+    "would yes you your".split())
+
+
+def _asks_now(was: dict[str, Any], now: dict[str, Any], value: Any, says: Callable[[dict[str, Any]], Any]
+              ) -> Literal["the same", "another", ""]:
+    """Does a box ask what it did when it was filled with `value`? "the same" for a label that only grew or shrank (a
+    star, a count, its own answer). "another" on proof alone: the profile answers it otherwise now (`says`: "First Name"
+    then "Phone"), or has no answer to what is plainly a question, and not a word of the two is the same. "" where that
+    can't be told (its words changed: "Mobile number", "Phone number"; a note in their place: "Looks good")."""
+    old, new = (" ".join(re.sub(r"\d+", " ", norm(_unvalued(
+        f"{f.get('label') or ''} {f.get('sublabel') or ''}", was, now, value))).split()) for f in (was, now))
+    if not old or not new or old in new or new in old:
+        return "the same"
+    before, asks = says(was), says(now)
+    if asks is not None:
+        return "another" if _told(before) != _told(asks) and not _shows(now, now.get("value"), asks) else ""
+    if "?" not in str(now.get("label") or ""):
+        return ""
+    mine, other = (set(q.split()) - _SAY_NOTHING for q in (old, new))
+    return "another" if mine and other and not mine & other else ""
+
+
+def _drawn_next(pressed: dict[str, Any], now: dict[str, Any]) -> bool:
+    """Is `now` plainly the step after the form `pressed`, drawn: another address or heading, none of the boxes that
+    were there, boxes of its own, and a way on that isn't greyed? Anything less (a note or a window over the same step,
+    a "Saving" screen, a new address or heading over the old boxes, a step half drawn, a page still loading, one with no
+    boxes, as a review page is) is not, and the press's whole wait is waited out: ending it on such a page would press
+    the same step again."""
+    if (now.get("busy") or now.get("loading_window") or now.get("challenge") or now.get("hung")
+            or len(now.get("dialogs") or []) > len(pressed.get("dialogs") or [])
+            or set(_flagged(now)) - set(_flagged(pressed)) or _step_page(now) == _step_page(pressed)):
+        return False
+    old, new = ({re.sub(r"\d+", "#", label) for label in _app_labels(d) if label} for d in (pressed, now))
+    if not old or not new or old & new:
+        return False
+    actions = now.get("actions") or []
+    # (one that offers its Submit is no such step: with the rest of its boxes still to be drawn, it was called ready)
+    return pick_next(actions, in_form=True) is not None and not any(
+        a.get("is_submit") and not a.get("aside") for a in actions)
+
+
 def _step_page(data: dict[str, Any]) -> tuple:
     """A step, as it is before and after it's pressed with something wrong: its bare address and headings, without
     any heading that says what's wrong ("Errors Found", "There are 2 errors on this page": the review of 0.3.165)."""
@@ -12865,6 +13352,7 @@ def _nothing_drawn(data: dict[str, Any], text: str, job_title: str = "") -> bool
                 or _applied_before(data, said))
 
 
+@tally.timed("answer")
 async def _load_again(page: Any) -> None:
     """Load a page again by its address: a fresh GET, so nothing a form's POST sent is sent again, as a reload of the
     page that POST answered would. One whose address has a fragment (a single-page app's route, which a visit to the
@@ -13538,6 +14026,9 @@ def _went_in(run: Run, filled: list[dict[str, Any]], *pages: dict[str, Any],
         private = fid in guarded or _kept_out(box, value, secrets)
         run.went_in.put_in[key] = None if private else Put(value, (after.get(fid) or f).get("value"), own=own)
         run.went_in.put_asks[key] = _asks(box)
+        run.went_in.fresh.pop(fid, None)
+        if not f.get("unread"):  # (a date the box shows in a way the desk can't read)
+            run.went_in.fresh[fid] = (box, None if private else value)
         if rule == "documents.resume":
             run.went_in.over.resume_asked = run.went_in.over.resume_in = True
         if private:

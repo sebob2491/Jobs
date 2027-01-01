@@ -6,10 +6,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
+import time
 from typing import TYPE_CHECKING, Any
 
 from playwright.async_api import Error as PlaywrightError, Frame, Locator, Page, TimeoutError as PlaywrightTimeout
 
+from . import tally
 from .formjs import ADDED_BLOCKS_JS, ADDED_ROW_JS, ADD_UNWATCH_JS, ADD_WATCH_JS, ENTRIES_JS, ROWDEL_JS
 
 
@@ -123,6 +125,7 @@ class BlocksMixin:
         with_button = [r for r in read if r[2]["buttons"]]
         return max(with_button or read, key=lambda r: (r[2]["entries"], r[2].get("boxes", 0)))
 
+    @tally.timed("fill")
     async def add_entries(self, kind_pattern: str, count: int) -> dict[str, Any]:
         """Click a section's Add button until it has `count` numbered entries, in the frame that holds it. A frame that
         goes away meanwhile (the careers page drew it again) ends the adding with what was done, as a page with no Add
@@ -153,10 +156,11 @@ class BlocksMixin:
                 # a page opened again draws the blocks saved earlier a moment after itself (Baker Tilly's and U.S.
                 # Bank's Workday My Experience, run 52, Oct 13: none counted, one added, and the saved one came beside
                 # it): looked for again a moment before any is added
-                waited = 0
+                waited = int((time.monotonic() - since) * 1000) if (since := browser.page_read.get()) else 0
                 while state["entries"] < count and state["buttons"] and waited < browser.SAVED_DRAW_WAIT:
-                    await page.wait_for_timeout(500)
-                    waited += 500
+                    step = min(500, browser.SAVED_DRAW_WAIT - waited)
+                    await page.wait_for_timeout(step)
+                    waited += step
                     state = await entries()
                 before = state["entries"]
                 while state["entries"] < count and clicks < count + 2:
