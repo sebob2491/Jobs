@@ -25,7 +25,7 @@ from urllib.parse import urlparse, urlsplit, urlunsplit
 import httpx
 from playwright.async_api import Error as PlaywrightError
 
-from . import config, desk_link, desk_open, letters, never_reached, pay, window
+from . import config, desk_link, letters, never_reached, pay
 from . import employment
 from . import places as towns
 from . import workplace as wplace
@@ -1918,33 +1918,45 @@ async def open_job_desk(open_browser: bool = True) -> dict[str, Any]:
     with one button. It fills each application in the automation browser up to its
     review page, pauses for anything that needs the user (questions it can't answer,
     sign-ins, bot checks, emailed codes), and submits only when they press Submit or turn
-    on "Submit for me". Returns the page's address; it stays up while Claude Code runs.
-    Where a Job Desk is already running (the Start menu's, or another Claude session's), its
-    window is opened and no second desk is started: the answer says `already_open` and holds
-    no address."""
+    on "Submit for me". It stays up while Claude Code runs. Where a Job Desk is already running
+    (the Start menu's, or another Claude session's), its window is opened and no second desk is
+    started: the answer says `already_open`. `opened_in_browser` says whether the window opened;
+    the page's address is never given, as it holds a private key."""
     import sys
 
     from . import desk as job_desk
     from .desk import get_desk
 
-    if job_desk._desk is None and (link := await asyncio.to_thread(desk_link.find)) is not None:
-        return await _open_running(link, open_browser)
-    desk = get_desk(sys.modules[__name__])
-    url = await desk.start(open_browser=open_browser)
-    return {"url": url, "opened_in_browser": open_browser and desk.window_opened,
-            "note": "The address carries a private key; share it with no one. Press Find jobs on the page to search.",
+    desk = job_desk._desk
+    if desk is None or not desk.serving():
+        async with desk_link.turn_to_start() as link:  # (one desk, should another process be starting one too)
+            if link is None:
+                desk = get_desk(sys.modules[__name__])
+                await desk.start(open_browser=open_browser)
+            else:
+                job_desk._desk = None  # (one here that couldn't start: the other desk is the one the tools ask)
+        if link is not None:
+            return await _open_running(link, open_browser)
+    else:
+        await desk.start(open_browser=open_browser)
+    assert desk is not None
+    opened = open_browser and desk.window_opened
+    return {"opened_in_browser": opened,
+            "note": "Press Find jobs on the page to search." if opened else
+            f"{desk_link.how_to_see_it()} (Give the user that command before they close Claude.)"
+            if open_browser else "It runs with no window: open_job_desk() opens one.",
             # whether Claude reads the desk's emailed codes through the Gmail connector, and the watch that waits for
             # them (the desk skill's references/gmail.md)
             "emailed_codes": desk.mail_watch()}
 
 
 async def _open_running(link: desk_link.Link, open_browser: bool) -> dict[str, Any]:
-    """open_job_desk's answer for a desk running in another process: its window opened with a one-time code, and
-    neither its key nor any address of it handed back."""
-    opened = False
-    if open_browser and not link.busy and (address := await asyncio.to_thread(link.window_address)) is not None:
-        opened = bool(await asyncio.to_thread(lambda: window.open_window(address, desk_open._desk_window())))
-    notes = ["The Job Desk is already open.", "Its window was opened." if opened else "Look for its window."]
+    """open_job_desk's answer for a desk running in another process, which opens its own window (Link.open_window):
+    neither a key nor any address of it is handed back."""
+    opened = open_browser and not link.busy and await asyncio.to_thread(link.open_window)
+    notes = ["The Job Desk is already open.", "Its window was opened." if opened else
+             f"{desk_link.how_to_see_it()} (Give the user that command before they close Claude.)"
+             if open_browser and not link.busy else "Look for its window."]
     said: dict[str, Any] = {"already_open": True, "opened_in_browser": opened}
     about: dict[str, Any] | None = None
     if link.busy:
@@ -1996,13 +2008,22 @@ async def desk_apply(urls: list[str] | None = None, job_ids: list[int] | None = 
             return linked
         if await asyncio.to_thread(hand_over.not_set_up):
             raise ValueError(hand_over.SETUP)
-        desk = job_desk.get_desk(sys.modules[__name__])
-    if desk.serving():
+    if desk is not None and desk.serving():
         return await hand_over.take(desk, urls, job_ids)
-    await desk.start()  # (none was open, or one that couldn't start the last time)
+    async with desk_link.turn_to_start() as link:  # (none was open, or one that couldn't start the last time)
+        if link is None:
+            desk = job_desk.get_desk(sys.modules[__name__])
+            await desk.start()
+        else:
+            job_desk._desk = None  # (one here that couldn't start: the other desk is the one the tools ask)
+    if desk is None or link is not None:  # (another process started one meanwhile: that one has them)
+        if (linked := await _linked(handed, ready=_browser_for_desk)) is not None:
+            return linked
+        raise ValueError("The Job Desk that was opening has closed. Nothing was handed over: try again.")
     said = await hand_over.take(desk, urls, job_ids)
     codes = desk.mail_watch()  # (as open_job_desk says it, which no one called)
-    opened = " The Job Desk was opened" + (", with its window." if desk.window_opened else ".")
+    opened = " The Job Desk was opened" + (", with its window." if desk.window_opened else
+                                           f". {desk_link.how_to_see_it()} (Give the user that command.)")
     if codes["watch"]:
         opened += " For its emailed codes, run emailed_codes' watch_command in the background."
     return {**said, "note": said["note"] + opened, "emailed_codes": codes}

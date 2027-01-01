@@ -16,11 +16,14 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `pipeline.py`: the Job Desk's application driver, with its accounts, mail and filling parts in `pipeline_accounts.py`,
     `pipeline_mail.py` and `pipeline_filling.py` (mixins that read pipeline's names as `pipeline.X`);
   - `desk.py` and `static/desk.html`: the Job Desk page;
-  - `desk_open.py`: what `job-apply-desk` runs: a desk already running has its page opened (with config and the
+  - `desk_open.py`: what `job-apply-desk` runs: a desk already running is asked to open its window (with config and the
     window alone imported); otherwise it loads `desk.py` and serves one;
   - `desk_link.py`: one desk whoever opened it: a Claude process with no desk of its own finds this folder's running one
-    (its watch file, 127.0.0.1 alone) and hands it the tools named in `LINKED` (`POST /api/claude`); `open_job_desk` opens
-    its window, and its key and any address holding it never reach Claude; while that desk has its browser open or a job
+    (its watch file, 127.0.0.1 alone) and hands it the tools named in `LINKED` (`POST /api/claude`); `open_job_desk` has it
+    open its window (`POST /api/window/open`), and the page's key and any address holding it never reach Claude: the
+    watch file holds a second key, which only the routes asked from there take (`Desk._allowed`'s `link`; another
+    refuses it unless it says so). Of two started at once one has the turn (`Turn`, `desk_starting.json`), and the
+    other opens that one's window; while that desk has its browser open or a job
     going, no other process starts one on its profile (`browser_taken`, asked in `BrowserSession._launch`);
   - `hand_over.py`: Claude's `desk_apply` and `desk_jobs`, run in the desk's own process: a job handed over is the
     person's own, queued with its Submit theirs whatever "Submit for me" says, one the desk has a card for is left as it

@@ -587,10 +587,11 @@ HELD = ("{name} wouldn't start. Claude may have the desk's browser open, or a wi
 
 
 # The Job Desk fills jobs side by side, each in its own tab, while the person may be at another: a tab behind the one
-# in front must run as one in front does (its timers, its page's own drawing, its renderer's share of the computer),
-# or its waits run out. Playwright's own launch has these too (and its focus emulation keeps each page counted as
-# shown); named here so they hold whatever its defaults become. (Never a --disable-features: Chromium takes only the
-# last one, and Playwright's own would be lost.)
+# in front must run its timers, and have its renderer's share of the computer, as one in front does, or its waits run
+# out. It is still drawn only about once a second, whatever these say: what waits for a drawn frame there (a click's
+# check that its button stands still) waits that long for each. Playwright's own launch has these too (and
+# its focus emulation keeps each page counted as shown); named here so they hold whatever its defaults become. (Never a
+# --disable-features: Chromium takes only the last one, and Playwright's own would be lost.)
 BACKGROUND_TABS_RUN = ("--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
                        "--disable-renderer-backgrounding")
 
