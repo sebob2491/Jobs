@@ -293,8 +293,8 @@ The page's setup does not ask for site passwords: with **Make my accounts** on, 
      terminal and sign in.
    - Jobs at once: tell them the Job Desk fills two applications at the same time, each in its
      own tab of its browser window (`settings.jobs_at_once`, 1 to 5, default 2), which takes a
-     long queue in about half the time. Never two at one employer's site; one at a time signs
-     in, makes an account or waits on an emailed code; and while a sign-in or code needs them,
+     long queue in about half the time. Never two at one employer's site; jobs whose
+     emailed codes could be mixed up take turns to sign in or make an account; and while a sign-in or code needs them,
      or they're in one of the desk's rounds, no new job starts and none comes to the front. Ask
      whether they'd like 1 (one after another), 2 or 3, and write it; the desk's **Jobs at
      once** buttons (Settings, Applying) change it later.

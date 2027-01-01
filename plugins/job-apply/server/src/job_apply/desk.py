@@ -4423,8 +4423,8 @@ class Desk:
         line("jobs_at_once", "Jobs at once", str(n),
              ("The desk fills one application at a time." if n == 1 else
               f"The desk fills up to {n} applications at the same time, each in its own tab.")
-             + " Never two at one employer's site, and only one at a time signs in, makes an account or waits on an "
-               "emailed code.",
+             + " Never two at one employer's site. Jobs whose emailed codes could be mixed up take turns to sign in or "
+               "make an account.",
              applying + "Jobs at once")
         if a.hold_submits:
             said = ("Nothing is submitted, by your Submit or for you. Find jobs searches every list's employers and "

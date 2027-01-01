@@ -45,8 +45,9 @@
   log, a note or a problem report).
 - **Jobs at once** (1 to 5, Settings, Applying; `settings.jobs_at_once` in profile.yaml,
   default 2) is how many applications the desk fills at the same time, each in its own tab.
-  Never two at one employer's site or job-system tenant; one at a time signs in, makes an
-  account, resets a password or waits on an emailed code (the inbox is one); unless **Keep other jobs going while one waits for
+  Never two at one employer's site or job-system tenant; jobs whose emails could
+  be mixed up (on the same job system, at an employer's own site, or wherever the desk can't tell who would
+  email) take turns to sign in, make an account, reset a password or wait on an emailed code; unless **Keep other jobs going while one waits for
   me** is on (under it: for a desk left to go through the list, each sign-in, or emailed code only
   the user can read, then waits on its card as after Later, and no other job at its site starts;
   a code the desk reads itself, from the inbox or through Claude's Gmail, still holds the queue
