@@ -94,7 +94,8 @@ def how_to_see_it() -> str:
     command, as the plugin's copy has no shortcut and by then Claude, which could tell them, is closed."""
     server = (config.PLUGIN_ROOT / "server").as_posix()
     return ("It couldn't open its window. If there is none to be found, close the Claude that opened it (or quit that "
-            f'desk), then run this in a terminal: uv run --project "{server}" job-apply-desk')
+            "desk), then open it from its Start menu shortcut, if there is one, or run this in a terminal: "
+            f'uv run --project "{server}" job-apply-desk')
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

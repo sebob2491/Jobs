@@ -1209,6 +1209,30 @@ def test_a_watch_file_another_start_is_reading_is_written_all_the_same(srv, job_
     assert json.loads(path.read_text(encoding="utf-8"))["token"] == d.link_key and len(refused) == 2
 
 
+def test_a_quit_is_answered_once_what_was_sent_is_read(srv, job_apply_home):
+    """The Windows check of Jan 1: the desk answered and stopped with the call's body unread, and Windows reset the
+    connection, so the caller saw no answer."""
+    from types import SimpleNamespace
+
+    d = desk_module.Desk(srv)
+    d.standalone = True
+    read = []
+
+    async def body():
+        read.append(d.quitting.is_set())
+        return b"{}"
+
+    async def go():
+        for key in (d.token, "another"):
+            asked = SimpleNamespace(headers={"host": "127.0.0.1", "x-desk-token": key}, body=body)
+            yield (await d.quit_view(asked)).status_code
+
+    async def both():
+        return [status async for status in go()]
+
+    assert run(both()) == [200, 403] and read[0] is False and len(read) == 2
+
+
 def test_a_desk_that_fails_to_start_gives_its_turn_back(srv, job_apply_home, monkeypatch):
     from job_apply import desk_link
 

@@ -1210,7 +1210,9 @@ class Desk:
     async def quit_view(self, request: Request) -> Response:
         """The page's Quit the Job Desk: a desk run on its own stops (main, which waits on `quitting`, stops it as
         Ctrl+C does: the queue is kept, as at any restart). One inside Claude's plugin isn't the page's to stop."""
-        if not self._allowed(request, api=True):
+        allowed = self._allowed(request, api=True)
+        await request.body()  # (read before the answer: Windows resets a connection closed with its body unread)
+        if not allowed:
             return self._forbidden()
         if not self.standalone:
             return JSONResponse({"error": "The desk runs inside Claude here: close Claude to stop it."},
