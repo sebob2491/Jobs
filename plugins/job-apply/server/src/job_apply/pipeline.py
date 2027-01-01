@@ -39,7 +39,8 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator,
 from typing import Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlsplit, urlunsplit
 
-from . import (autofill, config, formseen, from_before, history, mailbox, never_reached, report, similar, tally, vault)
+from . import (autofill, config, fair_pay, formseen, from_before, history, mailbox, never_reached, report, similar,
+               tally, vault)
 from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
 from .systems import SYSTEMS
@@ -14141,6 +14142,8 @@ def _went_in(run: Run, filled: list[dict[str, Any]], *pages: dict[str, Any],
             kind = "choice"  # (one of a list's own choices: nothing typed, and no report keeps it out: _report_hidden)
         if rule == SIGN_UP_DECLINED and kind != "file":
             said += " (the desk's choice)"  # (a No the desk said for them, the site wouldn't go on without an answer)
+        if (how := fair_pay.said(rule)) and kind != "file":
+            said += f" ({how})"  # (the person's "fair pay for each job": where this job's figure came from)
         named = _box_said(box)
         if kind == "file":  # (said as the document it is: an upload's own words can be "Accepted file format: .pdf")
             named["label"] = _DOCUMENTS.get(rule) or _document_said(rule).capitalize() or named["label"]

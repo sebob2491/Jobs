@@ -24,6 +24,7 @@ from urllib.request import url2pathname
 
 import yaml
 
+from . import fair_pay
 from .systems import SYSTEMS
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -2013,6 +2014,8 @@ def save_bank_answer(bank_id: str, answer: Any) -> None:
         raise ValueError(f"No common question {bank_id!r}")
     if isinstance(answer, str):
         answer = answer.strip()
+    if bank_id == fair_pay.BANK_ID and isinstance(answer, str) and answer:
+        answer = fair_pay.kept_as(answer)
     if entry.get("kind") == "choice" and answer not in (None, "") and answer not in (entry.get("choices") or []):
         raise ValueError(f"{answer!r} isn't one of that question's choices")
     if entry.get("numeric") and answer not in (None, ""):

@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import fair_pay
 from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _asks_how_heard, _degree_words, _employer_key, _entry_slot,
                        _may_be_employer, _partial_study, _with_context, another_persons, anothers_section,
                        choose_option, clean_label, degree_key, entry_date, entry_dates, held_job_of,
@@ -1078,7 +1079,8 @@ def _due(f: dict[str, Any], prof: Profile, job: dict[str, Any] | None, files: in
     if ans is None or ans.value == SKIP:
         return "", ""
     return _text(ans.value), ("the answer you gave before is" if ans.rule.startswith("answers[") else
-                              "today is" if ans.rule == "signed_date" else "")
+                              "today is" if ans.rule == "signed_date" else
+                              "the fair pay, from the posting, is" if fair_pay.said(ans.rule) else "")
 
 
 # ------------------------------------------------------------------------- a page's words: what applying agrees to

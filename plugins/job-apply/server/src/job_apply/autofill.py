@@ -20,7 +20,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Collection, Iterable, NamedTuple
 
-from . import config
+from . import config, fair_pay, pay
 from .ats import ATS_NAMES
 from .config import Profile, expand, question_core
 from .formjs import FILLER, NUMBERED, PEOPLE, SURE
@@ -4776,6 +4776,8 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
     for item in _listed(prof.get("answers")):
         if not isinstance(item, dict) or not item.get("match") or item.get("answer") in (None, ""):
             continue
+        if fair_pay.chosen(item["answer"]):
+            continue  # (a choice of how the pay is found, not words for a box: _fair_pay)
         if bool(item.get("bank")) != common:
             continue
         if item.get("question") and (once or norm(item.get("section")) != section
@@ -5755,6 +5757,8 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
             or _JOBS_NUMBER.search(str(field.get("section") or "")):
         # (the job's title or number over its form names no one: "Emergency Room Nurse", "Job Reference: JR-20431")
         field = {**field, "section": ""}
+    if (fair := _fair_pay(field, prof, job)) is not None:
+        return fair  # (their choice for every job's pay: before a figure remembered from one job's card)
     ans = _dated(field, _resolve_field(field, prof, job, file_inputs_on_page, unmatched))
     kind = field.get("kind", "text")
     label = field.get("label") or field.get("name") or ""
@@ -5859,12 +5863,37 @@ def _kept_pay(prof: Profile, field: dict, takes: str) -> Answer | None:
     one doesn't say, in words, a unit the box takes."""
     entry = next((e for e in config._bank_entries() if e["id"] == "desired_pay"), None)
     said = _bank_said(prof, "desired_pay")
-    if entry is None or said is None:
+    if entry is None or said is None or fair_pay.chosen(said):
         return None
     ans = Answer(said, f"answers[{entry['match']}]")
     if takes == "hour":
         return _by_the_hour(ans, field)
     return ans if re.search(r"\d", said) and _UNIT_SAID.search(said) and not _NEITHER_UNIT.search(said) else None
+
+
+def _fair_pay(field: dict, prof: Profile, job: dict | None) -> Answer | None:
+    """The pay wanted, from the job's own posting, where the person chose "The fair pay for each job" (fair_pay.py):
+    only in a box to type in, for the plain question alone, never in a block about a past job or under another person's
+    section. None for anything else: the other rules go on as they would."""
+    kept = _bank_said(prof, fair_pay.BANK_ID)
+    kind = field.get("kind", "text")
+    if kept is None or not fair_pay.chosen(kept) or not job or field.get("unasked") \
+            or kind not in ("text", "textarea", "number"):
+        return None
+    section = norm(field.get("section"))
+    if _PAST_BLOCK.search(section) or anothers_section(field.get("section")):
+        return None
+    label = norm(clean_label(re.sub(r"/", " or ", re.sub(r"(?i)\$?\s*/\s*(?=(?:hour|hr|year|yr)\b)", " per ",
+                                                         str(field.get("label") or "")))))
+    beside = norm(" ".join(str(field.get(k) or "") for k in ("section", "sublabel", "around", "above")))
+    unit = fair_pay.asked(label, beside)
+    if unit is None:
+        return None
+    got = fair_pay.figure(job, unit, kept=kept, hourly=pay.desired_hourly(prof.get("preferences.desired_hourly")),
+                          yearly=pay.desired_yearly(prof.get("preferences.desired_salary")),
+                          span=bool(re.search(r"\brange\b", label)), salary="salary" in label.split(),
+                          number=kind == "number" or bool(field.get("numeric")) or field.get("input_type") == "number")
+    return Answer(*got) if got else None
 
 
 def _bank_said(prof: Profile, bank_id: str) -> str | None:
@@ -7602,6 +7631,8 @@ def profile_answers_it(prof: Profile, q: dict[str, Any]) -> bool:
     try:
         if _not_asked(prof, q) or _implied(prof, q) is not None or _line_answers(prof, q):
             return True
+        if q["id"] == fair_pay.BANK_ID:
+            return False  # (the lowest pay the profile names doesn't say whether each job's own is wanted)
         label = q.get("example") or q["ask"]
         # (as a box, and for a question with choices as a list of them too: the profile's background answers
         # only lists, "Have you ever served in the U.S. military?" from background.military: the review of 0.4.55)
@@ -7625,6 +7656,9 @@ def common_questions(prof: Profile) -> list[dict[str, Any]]:
              if q.get("answer") not in (None, "") or not profile_answers_it(prof, q)]
     for q in asked:  # (one answered on the card that the profile has a line for: the line's words, the newest)
         entry = next((e for e in config._bank_entries() if e["id"] == q["id"]), {})
+        if q["id"] == fair_pay.BANK_ID and q.get("answer") in (None, "") and any(
+                prof.get(f"preferences.{k}") for k in ("desired_salary", "desired_hourly")):
+            q["card_only"] = True  # (a figure of theirs goes in already: offered on the card, never before Apply)
         if q.get("answer") not in (None, "") and _line_answers(prof, entry):
             q["answer"] = str(prof.get(entry["from_profile"]))
     return _oldest_first(asked)
@@ -7748,8 +7782,8 @@ def _differs(f: dict, prof: Profile, job: dict | None, file_inputs: int, blocks:
         return None
     ans = resolve_field(f, prof, job, file_inputs)
     if ans is None or ans.value in (None, "", SKIP) or is_eeo_rule(ans.rule) \
-            or is_how_heard(ans.rule, clean_label(f.get("label") or "")):
-        return None
+            or is_how_heard(ans.rule, clean_label(f.get("label") or "")) or fair_pay.said(ans.rule):
+        return None  # (nor a pay already in the draft, which may be the person's: never changed to the posting's)
     if _ENTRY_RULE.fullmatch(ans.rule) and str(f.get("section") or "") not in blocks:
         return None
     shown = f.get("value")
@@ -8066,6 +8100,8 @@ def shows_the_profiles(f: dict, prof: Profile, job: dict | None, file_inputs: in
         return None
     if _ENTRY_RULE.fullmatch(ans.rule) and str(f.get("section") or "") not in blocks:
         return None
+    if fair_pay.said(ans.rule):  # (another figure is no answer of the desk's: _differs leaves it, the look says it)
+        return fair_pay.same(held[0], str(ans.value))
     given = str(ans.value)
     major = degree_major(ans.rule, prof)
     if len(held) == 1 and re.fullmatch(r"degree|education_history\[\d+\]\.degree", ans.rule) \

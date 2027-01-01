@@ -44,7 +44,9 @@ questions:
 
   - id: desired_pay
     example: "What is your desired salary?"
-    ask: What pay are you looking for? Write it as the site would ask, e.g. "$28 per hour" or "$60,000 per year".
+    # (the answer may be "The fair pay for each job", alone or with ", never less than $18 per hour": the desk then puts
+    # in the middle of the pay the job's own posting gives: fair_pay.py. Never those words themselves)
+    ask: What pay should the desk ask for? Either "The fair pay for each job" (the middle of what its posting pays), or one figure for every job, e.g. "$28 per hour" or "$60,000 per year".
     match: "(?:desired|expected|expectations?|target)\\b.{0,40}\\b(?:salary|pay|compensation|earnings|wage|hourly rate)|(?:salary|compensation|pay) expectations?"
     kind: text
     seen: 9
