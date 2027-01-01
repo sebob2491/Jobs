@@ -1379,7 +1379,8 @@ def _citizenship_opened_a_group(result: dict[str, Any], by_id: dict[str, dict[st
 @tool(drives=True)
 async def autofill(job_id: int | None = None, overwrite: bool = False, redo: list[str] | None = None,
                    refresh: bool = False, keep: list[str] | None = None,
-                   answered: list[str] | None = None) -> dict[str, Any]:
+                   answered: list[str] | None = None,
+                   asked_apart: dict[str, list[str]] | None = None) -> dict[str, Any]:
     """Fill every field on the current page that the profile answers with confidence
     (contact details, address, work authorization, sponsorship, EEO choices, resume upload,
     saved answers; the profile's transcripts, reference list and certificates where a file
@@ -1396,7 +1397,8 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
     made = await references_page(data["fields"], prof, job)
     seen = _PRESETS_SEEN.setdefault(job.get("id") or data.get("url"), set())
     plan = plan_autofill(data["fields"], prof, job, overwrite=overwrite, redo=set(redo or []), presets_done=seen,
-                         refresh=refresh, keep=set(keep or []), answered=set(answered or []))
+                         refresh=refresh, keep=set(keep or []), answered=set(answered or []),
+                         asked_apart=asked_apart)
     two_level = _TWO_LEVEL_SEEN.setdefault(job.get("id") or data.get("url"), set())
     held = [f for f in plan["to_fill"] if f.get("rule") == "citizenship" and norm(f.get("label") or "") in two_level]
     if held:  # (asked, as its first try left it: the whole question, the country applied in then the status there)
@@ -1465,6 +1467,11 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
                     results[i] = tried
                     by_id[r["id"]] = {**by_id[r["id"]], "value": other}
                     break
+    if asked_apart:
+        # (a list's first choice, put in from the person's own answer, is never read as the site's default after: it
+        # would count as one more box with the same words for an answer to go in, and no answer could be told for which)
+        await browser.mark_judged([], [r["id"] for r in results if r["ok"]
+                                       and fields.get(r["id"], {}).get("kind") == "select"])
     filled, failed = [], []
     for r in results:
         src = by_id.get(r["id"], {})

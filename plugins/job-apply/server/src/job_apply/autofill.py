@@ -4406,6 +4406,14 @@ def _person_answered(f: dict, answered: set[str] | None) -> bool:
                for w in (where, f.get("row_key")) if w is not None) or label in answered and not one_entrys(f)
 
 
+def not_asked(f: dict, asked: dict[str, Any] | None) -> bool:
+    """Is this one of several boxes with the same words (`twin`) that the card of this application whose answer to those
+    words was remembered didn't ask (`asked`: each such question's key, with the ids of the boxes asked)? That answer
+    is never given to it here (_answer_bank): it may be a second language's level, drawn since."""
+    ids = (asked or {}).get(norm(clean_label(f.get("label") or "")))
+    return ids is not None and bool(f.get("twin")) and str(f.get("id")) not in ids
+
+
 def declinable_sign_up(f: dict, prof: Profile) -> str | None:
     """The No the desk says for the person to a sign-up question a site won't go on without an answer to
     (settings.decline_sign_ups: the owner's call, Dec 16; the one answer that is neither the profile's nor the
@@ -4719,6 +4727,10 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
         if item.get("question") and (once or norm(item.get("section")) != section
                                      and (anothers_section((field or {}).get("section"))
                                           or anothers_section(item.get("section")))):
+            continue
+        # (nor one remembered from a card of this application to another box with the same words: not_asked)
+        if item.get("question") and (field or {}).get("unasked") \
+                and _bare_question(str(item["question"])) == _bare_question(label):
             continue
         # (nor one with no section to a box the profile's own contact rule answers from what it holds; nor, kept before
         # every save said its section, to one that rule is for at all: an emergency contact's "Middle name" isn't the
@@ -8015,15 +8027,17 @@ def kept_documents(fields: list[dict], prof: Profile, job: dict | None) -> list[
 def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, overwrite: bool = False,
                   redo: set[str] | None = None, presets_done: set[str] | None = None, refresh: bool = False,
                   keep: set[str] | None = None, answered: set[str] | None = None,
-                  may_decline: bool = True) -> dict[str, Any]:
+                  may_decline: bool = True, asked_apart: dict[str, Any] | None = None) -> dict[str, Any]:
     """Split fields into ones we can fill and ones that need a decision. Not a sign-up's boxes
     beside the application (a talent community's email and consent: the form reader's aside).
     `refresh`: boxes that show an answer already (a saved draft's, given on an earlier visit) get the
     profile's where it differs (_differs), marked "refreshed"; never those in `keep` (the person's own).
     `answered`: the keys (question_key, placed_key) of questions the person answered for this application or was
     asked on its card: the desk's own No to a sign-up (declinable_sign_up) never goes to one. `may_decline` False: it
-    goes to none (a path that can't say so in the job's log)."""
+    goes to none (a path that can't say so in the job's log). `asked_apart`: the questions this application's cards
+    asked whose answers were remembered, with the boxes asked (not_asked)."""
     fields = _with_context(_with_rows([f for f in fields if not f.get("aside")], prof))
+    fields = [{**f, "unasked": True} if not_asked(f, asked_apart) else f for f in fields]
     file_inputs = sum(1 for f in fields if f.get("kind") == "file")
     to_fill: list[dict] = []
     needs_input: list[dict] = []

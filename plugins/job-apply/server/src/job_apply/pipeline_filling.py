@@ -15,9 +15,9 @@ from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
 from . import config, tally
-from .autofill import (SIGN_UP_DECLINED, asked_with, classes_only, clean_label, degree_kinds_listed, degree_not_listed,
-                       entry_named, entry_of, held_job_of, held_jobs_end, is_empty_value, month_missing,
-                       no_choice_for_no_degree, norm, parse_month_year, past_places, profile_entries,
+from .autofill import (SIGN_UP_DECLINED, anothers_section, asked_with, classes_only, clean_label, degree_kinds_listed,
+                       degree_not_listed, entry_named, entry_of, held_job_of, held_jobs_end, is_empty_value,
+                       month_missing, no_choice_for_no_degree, norm, parse_month_year, past_places, profile_entries,
                        school_not_listed, site_default, typed_id, unset_choice)
 from .browser import final_text
 from .browser_blocks import card_dates, shows_end
@@ -61,6 +61,12 @@ class AskedBoxes:
     places: set[str]  # the asked ones' own keys (pipeline.own_key), for an answer kept by its label alone
 
 
+def _anothers(field: dict[str, Any], places: Collection[str]) -> bool:
+    """Does this box stand under another person's or thing's heading, where the card asked none (`places`)? One drawn
+    since in the asked one's place, with its words, is never taken for it there."""
+    return not field.get("twin") and anothers_section(field.get("section")) and pipeline.own_key(field) not in places
+
+
 def boxes_of(key: str, fields: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     """The boxes of a page that an answer kept under this key alone would be for (pipeline.once_key)."""
     return [f for f in fields if pipeline.once_key({key}, f) == key]
@@ -76,6 +82,7 @@ def _the_asked(run: Run, key: str, fields: list[dict[str, Any]],
     twins = any(f.get("twin") for f in boxes)
     if was is None:  # (an answer no card asked for)
         return [] if twins and len(takes) > 1 else takes
+    takes = [f for f in takes if str(f["id"]) in was.ids or not _anothers(f, was.places)]
     here, new = {str(f["id"]) for f in boxes}, [f for f in takes if str(f["id"]) not in was.ids]
     told = len(boxes) <= was.total and len(takes) <= was.asked and not any(str(f["id"]) in was.others for f in takes)
     if told and new:  # (a box drawn again: only in the place of one that's gone, the others still holding theirs)
@@ -86,6 +93,25 @@ def _the_asked(run: Run, key: str, fields: list[dict[str, Any]],
     if told:
         return takes
     return [] if twins else [f for f in takes if pipeline.own_key(f) in was.places]
+
+
+def _after(q: dict[str, Any], fields: list[dict[str, Any]]) -> str:
+    """Which of several boxes with the same words a question is for, where its row has none of its own (`row_text`):
+    the list or choice just before it in the same part of the form, with what is chosen there ("Language: German",
+    "Have you used a mill: Yes"), for the card alone to say; "" where that is no such box, has nothing chosen, or reads
+    the same before another of them."""
+    def before(at: int) -> str:
+        box, near = fields[at], fields[at - 1] if at else {}
+        label, value = clean_label(near.get("label") or ""), near.get("value")
+        if near.get("kind") not in _KEPT_KINDS or norm(near.get("section")) != norm(box.get("section")) or not label \
+                or norm(label) == norm(clean_label(box.get("label") or "")) or not isinstance(value, str) \
+                or is_empty_value(value) or unset_choice(near):
+            return ""
+        return f"{pipeline._short(label)}: {pipeline._short(value)}"
+
+    said = {str(f["id"]): before(i) for i, f in enumerate(fields) if pipeline.own_key(f) == pipeline.own_key(q)}
+    mine = said.pop(str(q.get("id")), "")
+    return "" if mine in said.values() else mine
 
 
 def _skill_rows(fields: Iterable[dict[str, Any]]) -> tuple[Counter[str], Counter[tuple[str, str]]]:
@@ -265,7 +291,9 @@ class FillingMixin:
         (`data`) says of the boxes its answer would be for: kept beside the answers (Run.once_boxes) for the fill to
         hold it to; `alike` on one of several with the same words, how many the fill would put it in, asked or not
         (Desk._told_apart); and `in_browser` on one whose answer was held back once already, the form still having more
-        than one: the person's to fill in the browser, so the card never asks it in a loop."""
+        than one: the person's to fill in the browser, so the card never asks it in a loop. Asked once more all the same
+        where it's the only one left empty and the card can say which it is, by its row's words or by what stands just
+        before it (`after`: _after)."""
         fields, here = data.get("fields") or [], pipeline._answers_page(data)
         out = []
         for q in questions:
@@ -276,13 +304,15 @@ class FillingMixin:
                 run.once.pop(bare)
                 run.once_boxes.pop(bare)
                 self._hold_answer(run, own, q, here)
+            after = _after(q, fields) if q.get("twin") and not q.get("row_text") else ""
             for key in {own, pipeline.once_key((), q)}:
                 boxes = boxes_of(key, fields)
                 mine = [x for x in questions if pipeline.once_key({key}, x) == key]
                 ids = {str(x.get("id")) for x in mine} & {str(f["id"]) for f in boxes}
                 others = [f for f in boxes if str(f["id"]) not in ids]
+                places = {pipeline.own_key(x) for x in mine}
                 drawn = len(mine) - len(ids)  # (asked under an id the page has drawn again since)
-                again = [f for f in others if would_fill(run, f)][:drawn]
+                again = [f for f in others if would_fill(run, f) and not _anothers(f, places)][:drawn]
                 if run.once_page.get(key, here) != here:
                     # (the same question on a later step: the earlier step's answer stays there, and one given now is
                     # this step's; kept to the earlier page, it never went in and the card came back for ever)
@@ -293,12 +323,16 @@ class FillingMixin:
                     self._hold_answer(run, key, now[0], here)  # (an earlier answer, for another box than these)
                 run.once_boxes[key] = AskedBoxes(len(boxes), len(mine), ids | {str(f["id"]) for f in again}, {
                     str(f["id"]): str(f.get("value") or "") for f in others if f not in again},
-                    {pipeline.own_key(x) for x in mine})
+                    places | {pipeline.own_key(f) for f in boxes if f in again or f not in others})
                 page, times = run.once_held.get(key, ((), 0))
-                if len(boxes) > 1 and (page == here and (q.get("twin") or times > 2) or times > 3):
+                # (one of several with the same words is asked once more where it's the one left empty and the card can
+                # say which it is)
+                once_more = times < 2 and (q.get("row_text") or after) and sum(would_fill(run, f) for f in boxes) < 2
+                if len(boxes) > 1 and (page == here and (q.get("twin") and not once_more or times > 2) or times > 3):
                     q = {**q, "in_browser": True}
             if q.get("twin"):
-                q = {**q, "alike": sum(pipeline.own_key(f) == own and would_fill(run, f) for f in fields)}
+                alike = sum(pipeline.own_key(f) == own and would_fill(run, f) for f in fields)
+                q = {**q, "alike": alike, **({"after": after} if after and alike < 2 else {})}
             out.append(q)
         return out
 
@@ -464,7 +498,8 @@ class FillingMixin:
         made, over, result = self.srv.browser.made_resumes, run.went_in.over, dict[str, Any]()
         made.pop(run.page, None)
         try:
-            result = await self.srv.autofill(job_id=run.job_id, answered=sorted(answered), **how)
+            result = await self.srv.autofill(job_id=run.job_id, answered=sorted(answered), **how, **(
+                {"asked_apart": {k: sorted(ids) for k, ids in run.remembered.items()}} if run.remembered else {}))
         finally:
             # (one the page held already goes by what it was made of when it went in; so does one that may have gone in
             # as the fill failed)
