@@ -1023,8 +1023,17 @@ class Desk:
             return
         config.ensure_home()
         path = watch_path(self.port)
-        with contextlib.suppress(FileNotFoundError):
-            path.unlink()  # (made anew: an older file's wider permissions aren't kept)
+        for left in range(5, 0, -1):
+            try:
+                path.unlink()  # (made anew: an older file's wider permissions aren't kept)
+            except FileNotFoundError:
+                break
+            except OSError:  # (Windows keeps a file another start is reading at that moment)
+                if left == 1:
+                    raise
+                time.sleep(0.02)
+            else:
+                break
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump({"port": self.port, "token": self.link_key, "page_key": False, "pid": os.getpid()}, f)

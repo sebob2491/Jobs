@@ -1933,6 +1933,8 @@ async def open_job_desk(open_browser: bool = True) -> dict[str, Any]:
             if link is None:
                 desk = get_desk(sys.modules[__name__])
                 await desk.start(open_browser=open_browser)
+            else:
+                job_desk._desk = None  # (one here that couldn't start: the other desk is the one the tools ask)
         if link is not None:
             return await _open_running(link, open_browser)
     else:
@@ -1941,8 +1943,9 @@ async def open_job_desk(open_browser: bool = True) -> dict[str, Any]:
     opened = open_browser and desk.window_opened
     return {"opened_in_browser": opened,
             "note": "Press Find jobs on the page to search." if opened else
-            "No window could be opened from here. The user can open it with the Job Desk shortcut in the Start menu or "
-            "with job-apply-desk." if open_browser else "It runs with no window: open_job_desk() opens one.",
+            "No window could be opened from here, and the desk runs in this process. To see it, the user closes Claude "
+            "(which stops this desk), then opens the Job Desk with its Start menu shortcut, or by running "
+            "job-apply-desk in a terminal." if open_browser else "It runs with no window: open_job_desk() opens one.",
             # whether Claude reads the desk's emailed codes through the Gmail connector, and the watch that waits for
             # them (the desk skill's references/gmail.md)
             "emailed_codes": desk.mail_watch()}
@@ -2010,6 +2013,8 @@ async def desk_apply(urls: list[str] | None = None, job_ids: list[int] | None = 
         if link is None:
             desk = job_desk.get_desk(sys.modules[__name__])
             await desk.start()
+        else:
+            job_desk._desk = None  # (one here that couldn't start: the other desk is the one the tools ask)
     if desk is None or link is not None:  # (another process started one meanwhile: that one has them)
         if (linked := await _linked(handed, ready=_browser_for_desk)) is not None:
             return linked

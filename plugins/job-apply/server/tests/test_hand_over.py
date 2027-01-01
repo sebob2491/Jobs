@@ -590,6 +590,10 @@ _LANDED = [
     (LIST, SITE + "/careers", SITE + "/careers", True), (LIST, SITE + "/job/77", SITE + "/job/77-technician", True),
     (LIST, SITE + "/job/77", SITE + "/job/88", True), (LIST, SITE + "/job/77", SITE + "/careers?gh_jid=77", True),
     (LIST, SITE + "/job/77", SITE + "/careers#job-77", True),
+    # (a site's home or list asked for as such, whose own address the site tidies: a small shop's one posting)
+    (LIST, SITE + "/careers?utm_source=li", SITE + "/careers", True), (LIST, SITE + "/", SITE + "/en/", True),
+    (LIST, "https://careers.example.com/", SITE + "/careers", True),
+    (LIST, SITE + "/careers?gh_jid=77", SITE + "/careers", False),
     (page_of("Technician", LOOKS_REAL, {"description": "Repairs tools."}), SITE + "/job/77", SITE + "/careers", True),
     (page_of("Sign in to your account", WALL), SITE + "/job/77", SITE + "/", True),
     (page_of("Just a moment...", "Verify you are human. " * 20), SITE + "/job/77", SITE + "/", True),
@@ -601,6 +605,7 @@ _LANDED = [
 @pytest.mark.parametrize("page, url, at, added", _LANDED, ids=[
     "the list", "the home page", "from a short link", "from another host", "a list that says it closed",
     "the list asked for", "its new address", "another job", "the list, its number named", "the list, its place named",
+    "the list, from somewhere", "the home asked for", "a careers host asked for", "a job in the list's query",
     "its own data", "a sign-in", "a bot check", "an error page", "LinkedIn"])
 @pytest.mark.parametrize("plain", [True, False], ids=["the plain read", "the browser alone"])
 def test_a_closed_jobs_link_the_person_adds_that_led_to_the_sites_list_is_said_to_be_no_posting(

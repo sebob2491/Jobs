@@ -18,7 +18,7 @@ import time
 from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from . import config, indeed, pipeline, report
 from .ats import detect_ats, hosts_read, linkedin_job_id
@@ -134,6 +134,18 @@ def _led_off(posting: Posting, landed: list[str]) -> bool:
     return _is_list(landed) or same and moved(there)
 
 
+def _asks_for_list(url: str) -> bool:
+    """Is this address itself a site's home or its list of jobs, its query saying at most where the reader came from?"""
+    from .postings import _NOT_THE_JOB
+
+    try:
+        asked = urlsplit(url)
+    except ValueError:
+        return False
+    return (not asked.fragment and _LIST_PATH.fullmatch(asked.path) is not None
+            and all(_NOT_THE_JOB.match(k) for k, _ in parse_qsl(asked.query, keep_blank_values=True)))
+
+
 def _is_list(landed: list[str]) -> bool:
     """Whether where a link led is a site's home or its list of jobs, by the address alone (_led_off)."""
     try:
@@ -171,7 +183,10 @@ def _no_posting(posting: Posting, landed: list[str]) -> str:
 def to_the_list(posting: Posting, landed: list[str]) -> str:
     """Of a link the person added on the desk's page: why it is no posting, or "". Only for one that led to the site's
     home or list of jobs, as a closed job's does (the Apply there is another job's). Every other is theirs to add,
-    whatever it read as: a sign-in or a check is theirs to pass, and the page is where Claude's tool sends them."""
+    whatever it read as: a sign-in or a check is theirs to pass, and the page is where Claude's tool sends them. So is
+    a site's home or list asked for as such ("/careers?utm_source=x"): a small shop's is often its one posting."""
+    if _asks_for_list(posting.url):
+        return ""
     no = _no_posting(posting, landed) in (NO_POSTING, CLOSED)
     return LED_TO_LIST if no and _led_off(posting, landed) and _is_list(landed) else ""
 

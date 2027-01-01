@@ -209,7 +209,9 @@ def test_the_window_is_said_to_be_opened_only_where_something_opened_it(srv, run
     assert said["already_open"] is True and said["opened_in_browser"] is False
     assert "Look for its window" in said["note"] and running[1] not in json.dumps(said)
     assert desk_open.main(["--port", str(running[0])]) == 0
-    assert "Its window couldn't be opened just now." in capsys.readouterr().out and windows_opened == []
+    # (asked again, that desk never could: what is said has to end in a window or an address)
+    out = capsys.readouterr().out
+    assert "quit that desk (or close Claude" in out and "job-apply-desk in a terminal" in out and windows_opened == []
 
 
 def _an_older_desks_file(d):
@@ -405,7 +407,8 @@ def test_a_desk_claude_starts_says_its_window_opened_only_where_something_opened
         finally:
             await d.stop()
 
-    assert run(go())["opened_in_browser"] is False
+    said = run(go())
+    assert said["opened_in_browser"] is False and "closes Claude" in said["note"], said
 
 
 def test_practice_mode_in_claude_alone_is_said_not_to_be_the_desks(srv, job_apply_home, monkeypatch, windows_opened):
@@ -1048,6 +1051,21 @@ def test_one_start_at_a_time_has_the_turn_and_gives_it_back(job_apply_home, cloc
     assert list(job_apply_home.glob("desk_starting*")) == []
 
 
+def test_a_turn_whose_file_took_no_words_is_given_back_too(job_apply_home, clock, monkeypatch):
+    """On a full disk the file is made and stays empty: left there, it held up each later start for half a minute."""
+    from job_apply import desk_link
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    with monkeypatch.context() as m:
+        m.setattr(desk_link.json, "dump", full)
+        turn = desk_link.Turn()
+        assert turn.take() and _start_file().read_text(encoding="utf-8") == ""
+    turn.give_back()
+    assert not _start_file().exists()
+
+
 @pytest.mark.parametrize("whose", ["ended", "this pid, before"])
 def test_a_start_that_ended_holds_nothing_up(job_apply_home, clock, whose):
     """Killed, or shut down on, as it started: its file is let go by its pid, one this process has been given since
@@ -1149,6 +1167,41 @@ def test_claude_waits_for_a_desk_that_is_being_started_and_uses_that_one(srv, jo
     else:
         assert run(srv.desk_apply(job_ids=[1]))["queued"] == [1]
     assert json.loads(_start_file().read_text(encoding="utf-8"))["mark"] == "theirs"  # (not this one's to take away)
+
+
+@pytest.mark.parametrize("ask", ["open_job_desk", "desk_apply"])
+def test_a_desk_here_that_couldnt_start_is_let_go_once_another_runs(srv, job_apply_home, monkeypatch, ask):
+    """Claude's process kept its own, which had failed to start: desk_jobs told of that one, empty, not of the one the
+    person was looking at."""
+    from job_apply import desk_link
+
+    monkeypatch.setattr(desk_module, "_desk", desk_module.Desk(srv))
+    monkeypatch.setattr(desk_link, "find", lambda: desk_link.Link(1, "a-desks-key"))
+    monkeypatch.setattr(desk_link.Link, "open_window", lambda self: True)
+    monkeypatch.setattr(desk_link.Link, "about", lambda self, linked=False: {"emailed_codes": None})
+    monkeypatch.setattr(desk_link.Link, "call", lambda self, tool, args: {"queued": [1], "note": "Queued."})
+    run(srv.open_job_desk() if ask == "open_job_desk" else srv.desk_apply(job_ids=[1]))
+    assert desk_module._desk is None
+
+
+def test_a_watch_file_another_start_is_reading_is_written_all_the_same(srv, job_apply_home, monkeypatch):
+    """Windows refuses to take a file away while another program reads it: the desk then wrote none, no start could
+    find it, and a second desk could start."""
+    d = desk_module.Desk(srv)
+    d.port = 8765
+    path = desk_module.watch_path(d.port)
+    path.write_text("{}", encoding="utf-8")
+    unlink, refused = type(path).unlink, []
+
+    def busy(self, *a, **k):
+        if self == path and len(refused) < 2:
+            refused.append(1)
+            raise PermissionError(13, "in use")
+        return unlink(self, *a, **k)
+
+    monkeypatch.setattr(type(path), "unlink", busy)
+    d._write_watch_file()
+    assert json.loads(path.read_text(encoding="utf-8"))["token"] == d.link_key and len(refused) == 2
 
 
 def test_a_desk_that_fails_to_start_gives_its_turn_back(srv, job_apply_home, monkeypatch):

@@ -7,7 +7,10 @@ this module asks and nothing else (desk.Desk._allowed: is there a desk, the tool
 requests, open your own window): nothing here changes a setting, shows a password, quits the desk or submits. The page's
 own key, which does all of that, is in no file. A desk from before 0.4.106 has the page's key in its file (page_key), so
 no key ever leaves this module for anything Claude reads: not in an answer, an error, a log or a repr. The link speaks
-to 127.0.0.1 alone, with no proxy and no redirect."""
+to 127.0.0.1 alone, with no proxy and no redirect.
+
+What this can't keep from a program run as the person: the window it opens is a browser started with a one-time code on
+its command line (window.py), which whoever reads that line first, within its minute, could trade for the page."""
 
 from __future__ import annotations
 
@@ -308,6 +311,7 @@ class Turn:
         self.path = config.home() / START_FILE
         self.mark = secrets.token_hex(8)
         self.held = False
+        self._blank = False  # its file is made, but took no words (a full disk)
         self._began = _clock()
         self._before: object = self  # whose turn it waits on (a file's mark), and since when
         self._since = self._began
@@ -327,8 +331,11 @@ class Turn:
         else:
             self.held = True
             self._held.add(self.mark)
-            with contextlib.suppress(OSError), os.fdopen(file, "w", encoding="utf-8") as f:
-                json.dump({"pid": os.getpid(), "mark": self.mark}, f)
+            try:
+                with os.fdopen(file, "w", encoding="utf-8") as f:
+                    json.dump({"pid": os.getpid(), "mark": self.mark}, f)
+            except OSError:
+                self._blank = True
             return True
         pid, mark = self._read()
         if mark != self._before:
@@ -345,7 +352,7 @@ class Turn:
         self.held = False
         self._held.discard(self.mark)
         for _ in range(5):
-            if self._read()[1] != self.mark:
+            if (mark := self._read()[1]) != self.mark and not (self._blank and mark is None):
                 return
             try:
                 return self.path.unlink()
