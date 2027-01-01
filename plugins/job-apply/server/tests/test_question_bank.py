@@ -213,6 +213,15 @@ def test_an_account_forms_security_questions_are_never_listed_for_the_bank():
     assert [label for label, _, _ in found] == ["Do you have a forklift license"], found
 
 
+def test_a_start_given_before_reaches_the_labels_added_since(job_apply_home):
+    """answers.yaml keeps the pattern of the day it was answered; the bank's own of today is the one read."""
+    config.answers_path().write_text(json.dumps({"answers": [
+        {"match": "(?:desired|earliest|preferred) start", "answer": "Immediately", "bank": "start_date"}]}),
+        encoding="utf-8")
+    ans = _resolve("Date available for work", config.Profile.load(), "text")
+    assert ans is not None and ans.value == "Immediately"
+
+
 def test_an_answer_saved_with_an_older_bank_pattern_takes_the_banks_current_one(job_apply_home):
     """An answer saved on the desk keeps the bank's pattern of that day in answers.yaml, so a pattern corrected since
     (background_check's, 0.3.175: "have you ever refused to consent to a background check?" matched it) never
@@ -932,6 +941,48 @@ def test_a_common_answer_for_the_start_date_goes_into_the_new_wordings_box():
     ans = _resolve("If hired, what is the date you would be able to begin working",
                    _kept("start_date", "Two weeks after an offer"), "text")
     assert ans is not None and (ans.value, ans.rule) == ("Two weeks after an offer", _rule("start_date")), ans
+
+
+BARE_STARTS = ("Date available for work:*", "Available start date", "Date available", "Earliest available start date",
+               "Start date available", "Date available for employment")
+
+
+@pytest.mark.parametrize("label", BARE_STARTS)
+def test_the_start_given_once_goes_into_the_bare_labels_for_it(label):
+    """A box for words gets the words; one that takes a date the day they make, where its label says that it is the
+    start ("Available start date", as "Desired start date"), and else nothing: never the words."""
+    from datetime import date, timedelta
+    prof = _kept("start_date", "Two weeks after an offer")
+    for kind in ("text", "textarea"):
+        ans = _resolve(label, prof, kind)
+        assert ans is not None and (ans.value, ans.rule) == ("Two weeks after an offer", _rule("start_date")), label
+    day = (date.today() + timedelta(days=14)).isoformat()
+    ans = _resolve(label, prof, "text", input_type="date")
+    assert (ans and ans.value) == (day if "available start date" in label.lower() else None), (label, ans)
+    for section in ("Work Experience 1", "Education", "Certification 2", "Reference 1", "Emergency contact"):
+        assert _resolve(label, prof, "text", section=section) is None, (label, section)
+
+
+def test_a_start_kept_never_puts_its_words_in_a_box_that_takes_a_date():
+    prof = _kept("start_date", "Two weeks after an offer")
+    label = "If hired, what is the date you would be able to begin working"
+    assert _resolve(label, prof, "text", date="mm/dd/yyyy") is None
+    assert _resolve(label, prof, "text").value == "Two weeks after an offer"
+
+
+@pytest.mark.parametrize("label, section", [
+    ("Start Date", ""), ("Start date:*", ""), ("Start Date", "Work Experience 1"), ("Available date", ""),
+    ("Date available for interview", ""), ("Date available", "Interview"), ("Date available", "Phone call"),
+    ("Date last available for work", ""), ("Date available for overtime", ""), ("Dates available", ""),
+    ("Date available for work travel", ""), ("Date you were available for work at your last job", ""),
+    ("Available start date for a second shift", ""), ("Available start date of degree", ""),
+    ("Actual start date", ""), ("Position start date", ""), ("Date available for training", ""),
+    ("Is the start date available to you?", ""), ("End date available", ""),
+])
+def test_a_start_kept_goes_to_no_other_date(label, section):
+    prof = _kept("start_date", "Two weeks after an offer")
+    for kw in ({}, {"input_type": "date"}):
+        assert _resolve(label, prof, "text", section=section, **kw) is None, (label, section, kw)
 
 
 STARTS = ("Immediately", "Two weeks after an offer", "One month after an offer")

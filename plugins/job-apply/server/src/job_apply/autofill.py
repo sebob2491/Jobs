@@ -3250,13 +3250,15 @@ def _start_on(value: Any) -> date | None:
 def _dated(field: dict, ans: Answer | None) -> Answer | None:
     """An answer for a box that takes a date: to when the person can start, the day it makes (Eightfold's "Preferred
     Start Date" picker took none of "2 weeks after offer", and was skipped: issue #112, note 41), or none where it
-    makes none; and no answer of the start rule's for another date's box. Any other answer as it is."""
+    makes none; and no answer of the start rule's, nor the common question's words about a start, for another date's box
+    (or one whose words don't say which). Any other answer as it is."""
     if ans is None or ans.value == SKIP or not _takes_date(field):
         return ans
     label = norm(clean_label(_without_notes(field.get("label") or field.get("name") or "")))
     start = bool(_START_DAY.search(label)) and not _OTHER_DAY.search(label) \
         and not _PAST_BLOCK.search(norm(field.get("section")))
-    if ans.rule != "start_date" and not start:
+    kept = next((e["match"] for e in config._bank_entries() if e["id"] == "start_date"), None)
+    if ans.rule not in ("start_date", f"answers[{kept}]") and not start:
         return ans
     day = _start_on(ans.value) if start else None
     return Answer(_date_for(field, day), ans.rule) if day else None
@@ -5933,6 +5935,9 @@ def _by_its_entry(prof: Profile, field: dict, label: str, ans: Answer) -> Answer
     if entry.get("job_held_only") and (not _holds_a_job(prof)
                                         or field.get("numeric") or field.get("input_type") == "number"):
         return None  # (nor a length of notice in words into a number box, whose unit isn't known)
+    if entry.get("id") == "start_date" and norm(clean_label(label)) == "date available" \
+            and _OTHER_DAY.search(norm(field.get("section"))):
+        return None  # (a bare "Date available" under "Interview": that day, not the day to start work)
     if entry.get("id") == "schedule_type" and field.get("kind", "text") in _CHOICE_KINDS:
         # only the choice that is the answer itself: never one that says more ("Full Time Temporary", "Full or Part
         # Time"), which a looser match would pick

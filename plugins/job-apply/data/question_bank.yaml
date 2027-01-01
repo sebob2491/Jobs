@@ -52,7 +52,8 @@ questions:
     ask: When could you start after an offer? (e.g. "Two weeks after an offer")
     # (and "If hired, what is the date you would be able to begin working", "Date available to begin work": run 0455's;
     # never a past job's "Start Date"; the whole label only: never the date to begin training, an assessment or onboarding)
-    match: "(?:desired|earliest|preferred) start|when (?:can|could|would) you (?:start|be available)|available to start|availability to start|^\\s*(?:if\\s+hired,?\\s+)?(?:what\\s+is\\s+the\\s+|what\\s+)?date\\s+(?:(?:(?:that\\s+)?you\\s+(?:are|would\\s+be|will\\s+be|could\\s+be|can\\s+be)|are\\s+you|can\\s+you\\s+be|could\\s+you\\s+be)\\s+)?(?:able|available|ready)\\s+to\\s+(?:begin|start)(?:\\s+(?:work|working|employment))?\\s*\\??\\s*\\*?\\s*$"
+    # (and the bare labels, whole: "Date available for work", "Available start date", "Start date available")
+    match: "(?:desired|earliest|preferred) start|when (?:can|could|would) you (?:start|be available)|available to start|availability to start|^\\s*(?:if\\s+hired,?\\s+)?(?:what\\s+is\\s+the\\s+|what\\s+)?date\\s+(?:(?:(?:that\\s+)?you\\s+(?:are|would\\s+be|will\\s+be|could\\s+be|can\\s+be)|are\\s+you|can\\s+you\\s+be|could\\s+you\\s+be)\\s+)?(?:able|available|ready)\\s+to\\s+(?:begin|start)(?:\\s+(?:work|working|employment))?\\s*\\??\\s*\\*?\\s*$|^\\s*(?:(?:earliest\\s+)?available\\s+start\\s+date|start\\s+date\\s+available|date\\s+available(?:\\s+for\\s+(?:work|employment))?)\\s*\\??\\s*:?\\s*\\*?\\s*$"
     kind: text
     seen: 2
 
