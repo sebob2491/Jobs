@@ -4,19 +4,41 @@ Start with the sign-in at Example Sign In: the other jobs wait until it's done, 
 Start
 Alert me when one comes up
 
-## start-h
-Getting started
-3 setup steps left.
-Show
-Hide this
-
 ## needs-h
 Needs you
-14
 Equipment Technician · Example Sign In Sign in
 12 min
 Show in browser
 Sign in on Example Sign In's site in the desk's browser window, then press Carry on.
+Carry on
+More
+Equipment Technician · Example Bot Bot check
+12 min
+Show in browser
+A bot check: solve it in the desk's browser window. The desk never does.
+If the check keeps coming back here, apply in your own browser: Open the posting
+Your details to copy
+Carry on
+More
+Equipment Technician · Example Code Emailed code
+12 min
+Show in browser
+The site emailed a code: type it in the desk's browser window, then press Carry on.
+Claude is looking in your Gmail for the code. You can still enter it yourself: whichever comes first goes in.
+Carry on
+More
+Process Technician · Example Code Emailed code
+12 min
+Show in browser
+The site emailed a code: type it in the desk's browser window, then press Carry on.
+Claude can't tell this job's code from another job's in your Gmail (one sender emails both, and the other began its own email step after this one paused), so it's yours to enter in the desk's browser window.
+Carry on
+More
+Equipment Technician · Example Late Code Emailed code
+12 min
+Show in browser
+The site emailed a code: type it in the desk's browser window, then press Carry on.
+The code hasn't come in 3 minutes. Look for it in your email (its spam folder too) and enter it in the desk's browser window. The desk keeps looking meanwhile.
 Carry on
 More
 Equipment Technician · Example Questions Questions
@@ -45,46 +67,11 @@ For this application only.
 Save and carry on
 Show in browser
 More
-Equipment Technician · Example Code Emailed code
-12 min
-Show in browser
-The site emailed a code: type it in the desk's browser window, then press Carry on.
-Claude is looking in your Gmail for the code. You can still enter it yourself: whichever comes first goes in.
-Carry on
-More
-Process Technician · Example Code Emailed code
-12 min
-Show in browser
-The site emailed a code: type it in the desk's browser window, then press Carry on.
-Claude can't tell this job's code from another job's in your Gmail (one sender emails both, and the other began its own email step after this one paused), so it's yours to enter in the desk's browser window.
-Carry on
-More
-Equipment Technician · Example Late Code Emailed code
-12 min
-Show in browser
-The site emailed a code: type it in the desk's browser window, then press Carry on.
-The code hasn't come in 3 minutes. Look for it in your email (its spam folder too) and enter it in the desk's browser window. The desk keeps looking meanwhile.
-Carry on
-More
-Equipment Technician · Example Bot Bot check
-12 min
-Show in browser
-A bot check: solve it in the desk's browser window. The desk never does.
-If the check keeps coming back here, apply in your own browser: Open the posting
-Your details to copy
-Carry on
-More
 Equipment Technician · Example Stuck Stuck
 12 min
 Show in browser
 I couldn't find the button that moves this application on. Press the page's Next or Continue button in the desk's browser window, then press Carry on here.
 Carry on
-More
-Equipment Technician · Example Site Error Stuck
-12 min
-Show in browser
-Example Site Error's site had an error. Nothing to do: the desk tries again by itself at HH:MM PM.
-Try now
 More
 Equipment Technician · Example Looks Sent Stuck
 12 min
@@ -139,10 +126,15 @@ Equipment Technician · Example Restart Restarted
 Carry on
 Begun before the desk restarted.
 More
+Equipment Technician · Example Site Error Stuck
+12 min
+Show in browser
+Example Site Error's site had an error. Nothing to do: the desk tries again by itself at HH:MM PM.
+Try now
+More
 
 ## done-h
 Ready to submit
-4 to submit
 Equipment Technician · Example Captcha CAPTCHA
 12 min
 Submit
@@ -202,13 +194,19 @@ answers
 0
 interviews
 
+## start-h
+Getting started
+3 setup steps left.
+Show
+Hide this
+
 ## list-h
 Openings
 Recommended
 20
 All
 20
-Apply to the best 10
+Pick the best 10
 10
 25
 All

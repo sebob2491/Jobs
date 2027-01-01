@@ -401,9 +401,10 @@ def test_notes_opens_the_notes_as_the_one_issue_they_make(srv, job_apply_home):
 _NUDGE = "#notices .notice.info:has-text('notes about stops that looked like')"
 
 
-def test_three_notes_or_more_nudge_on_home_until_closed_for_a_week(srv, job_apply_home):
-    """Nothing reminded the person that notes were waiting under Help. With 3 or more, Home says how many (their count
-    alone) with File them, which opens them as the Notes button does; closed, it stays closed (a reload too) for 7
+def test_three_notes_or_more_nudge_on_help_alone_until_closed_for_a_week(srv, job_apply_home):
+    """Nothing reminded the person that notes were waiting under Help. With 3 or more, Help says how many
+    (their count alone; Home says nothing of them) with File them, which
+    opens them as the Notes button does; closed, it stays closed (a reload too) for 7
     days from the time it was closed (kept as that time: the review of 0.4.14). With 2, nothing is said."""
     for i in range(2):
         _note(i + 1, reason=f"stop {i}")
@@ -414,6 +415,10 @@ def test_three_notes_or_more_nudge_on_home_until_closed_for_a_week(srv, job_appl
             await page.wait_for_selector("#notices", state="attached")
             assert await page.locator(_NUDGE).count() == 0  # (2: not yet)
             _note(3, reason="stop 2")
+            await page.wait_for_function("() => state.notes === 3")
+            await page.wait_for_timeout(200)
+            assert await page.locator(_NUDGE).count() == 0  # (not on Home)
+            await page.evaluate("() => { location.hash = '#help'; }")
             nudge = page.locator(_NUDGE)
             await nudge.wait_for()
             said = " ".join((await nudge.inner_text()).replace("\u2715", "").split())
@@ -446,7 +451,7 @@ def test_the_notes_nudge_comes_back_7_days_after_it_was_closed(srv, job_apply_ho
     desk = _idle_desk(srv)
 
     async def go():
-        async with _desk_page(desk) as (page, _):
+        async with _desk_page(desk, at="help") as (page, _):
             await page.evaluate(f"() => localStorage.setItem('desk-notes-nudge', String(Date.now() - {days} * 864e5))")
             await page.reload()
             await page.wait_for_selector("#plugin-version:not(:empty)", state="attached")

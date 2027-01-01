@@ -1,4 +1,4 @@
-"""A day's batch in one press on Openings: "Apply to the best 10" ticks what /api/pick answers, in the order autopilot
+"""A day's batch in one press on Openings: "Pick the best 10" ticks what /api/pick answers, in the order autopilot
 would take them but with no limit of the day's or a week's; Apply stays the person's press. Made-up employers only."""
 
 import json
@@ -113,9 +113,9 @@ def test_one_press_ticks_the_batch_says_how_long_and_applies_to_nothing(srv, job
             await desk.stop()
 
     first, ten, chose, kept, posted = run(go())
-    assert first == "Apply to the best 10" and chose == ("Apply to the best 25", "11 selected")
+    assert first == "Pick the best 10" and chose == ("Pick the best 25", "11 selected")
     assert ten == ("11 selected", "11 jobs, about 9 minutes to fill. You look each one over before it is sent."), ten
-    assert kept == "Apply to all that fit" and posted == [], (kept, json.dumps(posted))
+    assert kept == "Pick all that fit" and posted == [], (kept, json.dumps(posted))
 
 
 def _on_openings(srv, home, body, **settings):

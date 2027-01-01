@@ -3,15 +3,8 @@ Next
 2 jobs need you, about 2 minutes: 1 to look at and 1 to submit.
 Start
 
-## start-h
-Getting started
-3 setup steps left.
-Show
-Hide this
-
 ## needs-h
 Needs you
-1
 Technician · Example Failed Didn't finish
 Try again
 Example Failed's site didn't answer in time, or the page changed under the desk. Press Try again. If it stops again, press Report a problem.
@@ -21,7 +14,6 @@ More
 
 ## done-h
 Ready to submit
-1 to submit
 Field Service Engineer · Example Ready 2 things to look at
 Submit
 Filled and waiting on the review page. 2 things on it are for you to look at first.
@@ -90,13 +82,19 @@ answers
 0
 interviews
 
+## start-h
+Getting started
+3 setup steps left.
+Show
+Hide this
+
 ## list-h
 Openings
 Recommended
 7
 All
 7
-Apply to the best 10
+Pick the best 10
 10
 25
 All

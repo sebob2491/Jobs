@@ -17704,6 +17704,12 @@ def test_answers_that_didnt_go_in_are_noted_without_the_answer(srv, job_apply_ho
     assert "protected veteran" not in text
 
 
+def test_a_stop_that_is_the_profiles_own_gap_takes_no_note(srv, job_apply_home):
+    """No resume (or anything else the profile lacks) isn't the desk's fault: nothing to file."""
+    applier, r = _paused_run(srv, "stuck", "Your profile has no resume.", code="profile_gap")
+    assert (r.status, r.code) == ("needs_you", "profile_gap") and _notes(job_apply_home) == []
+
+
 def test_a_note_that_cant_be_taken_doesnt_stop_the_pause(srv, job_apply_home, monkeypatch):
     def broken(job, run, profile=None, hide=(), employers=()):
         raise OSError("disk full")

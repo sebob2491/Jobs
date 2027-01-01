@@ -586,6 +586,15 @@ button.score:hover { box-shadow: 0 0 0 2px var(--control-line); }
 #ap-more { flex: 1 1 100%; }
 #ap-more p, #ap-more div { margin: 4px 0; }
 .next-more { margin: 0; padding: 0 18px 12px; }
+/* Home while something waits (homePlace): one column, Needs you first, the rest in a closed "More" */
+body.calm #home-cols { grid-template-columns: minmax(0, 1fr); }
+#home-more { padding: 0; border: 0; color: inherit; font-size: inherit; }  /* (not a details line: whole cards are in it) */
+#home-more > summary { cursor: pointer; font-weight: 600; padding: 8px 4px; }
+.more-in { display: flex; flex-direction: column; gap: 18px; margin-top: 10px; }
+#more-notices:empty { display: none; }
+#more-notices > * { margin: 0 0 8px; }
+button.link.needs-more { display: block; width: 100%; padding: 12px 18px; border-top: 1px solid var(--line); border-radius: 0; }
+button.link.needs-more[hidden] { display: none; }
 /* Home with autopilot on: the status line, the person's part, and what was done. The day's other cards go */
 body.aphome[data-page="home"] :is(#tiles, #start, .welcome, #week-btn),
 body.aphome[data-page="home"] section[aria-labelledby="thisweek-h"] { display: none !important; }
@@ -673,6 +682,12 @@ body.aphome:not(.see)[data-page="home"] #home-cols { display: none; }
 .similar-line { margin: 0; }
 .similar-line .btn { margin: 2px 4px 0 0; }
 .similar-err { color: var(--bad); }
+/* the questions answered from before, folded into one line (beforeSync): each answer with its Change */
+.asked[hidden] { display: none; }
+details.before { padding: 2px 0 8px; border-top: 0; }
+details.before li { margin: 6px 0; overflow-wrap: anywhere; }
+details.before li b { color: var(--text); }
+details.before ul { margin: 6px 0 0; padding-left: 16px; }
 .log { font-size: 12px; color: var(--muted); margin: 6px 0 8px; padding-left: 16px; }
 .log .when, #week .when { font-variant-numeric: tabular-nums; margin-right: 4px; }
 .counts { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 18px; }
@@ -1081,6 +1096,7 @@ body.stopped > :not(#stopped) { display: none; }
               <div class="card-head"><h2 id="needs-h" tabindex="-1">Needs you</h2><span class="pill" id="needs-count"
                 title="The jobs stopped for you on anything but a Submit (a question, a sign-in, an emailed code, a bot check, something stuck), and the ones that didn't finish">0</span><span class="grow"></span><span class="pass" id="needs-pass"></span></div>
               <div id="needs"></div>
+              <button class="link needs-more" id="needs-more" data-act="needs-more" hidden></button>
             </section>
             <section class="card" aria-labelledby="done-h">
               <div class="card-head"><h2 id="done-h" tabindex="-1">Ready to submit</h2><span class="pill info" id="done-count" title="Filled to the review page: each waits on your Submit, or your check" hidden></span><span class="grow"></span><span class="pass" id="done-pass"></span></div>
@@ -1122,6 +1138,9 @@ body.stopped > :not(#stopped) { display: none; }
           </section>
           <p><a href="#openings">Pick jobs myself</a></p>
         </div>
+        <!-- While something waits for the person, what isn't waiting is in here (homePlace): the tips, the tiles, This
+             week, autopilot's offer and Getting started -->
+        <details id="home-more" hidden><summary>More</summary><div class="more-in" id="home-more-in"><div id="more-notices"></div></div></details>
       </div>
       <!-- Openings: the tabs, the filters, the table, and the apply bar while an opening is ticked -->
       <div class="page" data-pages="openings" hidden>
@@ -1136,7 +1155,7 @@ body.stopped > :not(#stopped) { display: none; }
             </div>
             <span class="spacer"></span>
             <!-- the day's batch in one press: it only ticks (/api/pick), and Apply stays the person's own press -->
-            <span class="best"><button class="btn sm primary" id="best" data-act="best">Apply to the best 10</button><span class="seg" role="group" aria-label="How many to pick"><button data-best="10" aria-pressed="true">10</button><button data-best="25" aria-pressed="false">25</button><button data-best="all" aria-pressed="false">All</button></span></span>
+            <span class="best"><button class="btn sm primary" id="best" data-act="best">Pick the best 10</button><span class="seg" role="group" aria-label="How many to pick"><button data-best="10" aria-pressed="true">10</button><button data-best="25" aria-pressed="false">25</button><button data-best="all" aria-pressed="false">All</button></span></span>
             <details class="f f-end" id="add-drop"><summary><span class="f-said">Add job links</span><svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></summary>
               <div class="f-panel">
                 <form class="addbar" id="add-form">
@@ -1631,6 +1650,7 @@ body.stopped > :not(#stopped) { display: none; }
                 <div><p class="t" id="set-resume-name">Your resume</p>
                   <p class="s" id="set-resume-said">None yet.</p></div>
                 <div class="acts"><input type="file" id="set-resume-file" accept=".pdf,.docx" hidden>
+                  <button class="btn" id="set-resume-make" data-act="make-resume" aria-describedby="set-resume-name set-resume-said" hidden>Make a simple one</button>
                   <button class="btn" id="set-resume" data-act="set-resume" aria-describedby="set-resume-name set-resume-said">Choose a file</button></div>
               </div>
               <div class="setrow">
@@ -1929,7 +1949,10 @@ body.stopped > :not(#stopped) { display: none; }
   <form method="dialog">
     <h2 id="preflight-h">Before these go</h2>
     <ul id="preflight-lines"></ul>
+    <p class="small bad" id="preflight-said" role="alert" hidden></p>
     <div class="actions">
+      <button type="button" class="primary" id="preflight-make" hidden>Make a simple one</button>
+      <button type="button" id="preflight-pick" hidden>Choose a file</button>
       <button class="primary" id="preflight-first" value="first" autofocus>See to these first</button>
       <button id="preflight-apply" value="apply">Apply anyway</button>
     </div>
@@ -2777,24 +2800,82 @@ function askNotInterested(url) {
 
 // Before Apply: what will stop the ticked jobs, in a window whose default (focused) button is See to these first, so
 // Enter or Escape never applies. Its answer: "apply" (Apply anyway), "first" (See to these first), or "" when closed
-// any other way (Escape): then it only closes, the person left where they were
-function askPreflight(lines) {
-  const d = $("preflight");
+// any other way (Escape): then it only closes, the person left where they were. `none`: the line that says there is no
+// resume, where that is one of them: the window then offers the two ways to add one ("make", or "picked" once a file
+// was chosen and saved) before anything else
+function askPreflight(lines, none = "") {
+  const d = $("preflight"), make = $("preflight-make"), pick = $("preflight-pick"), said = $("preflight-said");
+  const rest = lines.filter((line) => line !== none);
+  make.hidden = !none || !(state.profile || {}).can_make_resume;
+  pick.hidden = !none;
+  pick.className = none && make.hidden ? "primary" : "";
+  said.hidden = true;
+  $("preflight-first").hidden = !rest.length;
+  $("preflight-first").className = none ? "" : "primary";
   // (only the common questions said: Answer them, or Not now; with other lines too, the first things to see to first)
   const only = lines.length === 1 && /common question/i.test(lines[0]);
   $("preflight-first").textContent = only ? "Answer them" : "See to these first";
-  $("preflight-apply").textContent = only ? "Not now" : "Apply anyway";
+  $("preflight-apply").textContent = only ? "Not now" : none ? "Apply without" : "Apply anyway";
   $("preflight-lines").replaceChildren(...lines.map((line) => {
     const li = document.createElement("li");
     li.textContent = line;
     return li;
   }));
+  make.onclick = () => d.close("make");
+  pick.onclick = async () => {
+    const file = await pickResumeFile();
+    if (!file || !d.open) return;
+    pick.disabled = true;
+    try { resumeSaved(await sendResume(file)); d.close("picked"); } catch (e) { said.textContent = e.message; said.hidden = false; }
+    pick.disabled = false;
+  };
   return new Promise((resolve) => {
     d.addEventListener("close", () => resolve(d.returnValue), {once: true});
     d.returnValue = "";
     d.showModal();
-    $("preflight-first").focus();
+    (none ? make.hidden ? pick : make : $("preflight-first")).focus();
   });
+}
+
+// A resume for someone who has none, from Apply's window, a card stopped for want of one, or Settings: made by the one
+// maker the setup has, on its screen of jobs and schools, which shows it first (or asks for a job or a school, where
+// there are none); or a file of theirs. The jobs that stopped for it carry on by themselves once it's saved
+let resumeMade = null;  // (told once that window closes: was one kept?)
+async function makeResume() {
+  const held = busy;
+  busy = false;  // (an Apply under way holds the page's refresh, which the window goes by)
+  try {
+    await openSetup(false, "resume");
+    return await new Promise((done) => { resumeMade = done; });
+  } finally { busy = held; }
+}
+// A file chosen for the resume; null where the person closed the chooser
+function pickResumeFile() {
+  return new Promise((done) => {
+    const box = document.createElement("input");
+    box.type = "file";
+    box.accept = ".pdf,.docx";
+    box.addEventListener("change", () => done(box.files[0] || null), {once: true});
+    box.addEventListener("cancel", () => done(null), {once: true});
+    box.click();
+  });
+}
+const fileData = (file) => new Promise((done, failed) => {
+  const reader = new FileReader();
+  reader.onload = () => done(String(reader.result).split(",")[1] || "");
+  reader.onerror = () => failed(new Error("That file couldn't be read."));
+  reader.readAsDataURL(file);
+});
+async function sendResume(file) {
+  const out = await api("/api/profile/resume", {name: file.name, data: await fileData(file)});
+  changes += 1;
+  return out;
+}
+function resumeSaved(out) {
+  const n = (out.carried || []).length;
+  const jobs = n === 1 ? "1 job that waited for it" : `${n} jobs that waited for it`;
+  toast("That is your resume now." + (!n ? "" : state.paused ? ` ${jobs} can go on once you carry on with the queue.`
+    : ` ${jobs} ${n === 1 ? "carries" : "carry"} on.`));
 }
 
 // Apply to selected: what will stop these jobs, said once before they go (the same list isn't asked about twice), then
@@ -2805,15 +2886,24 @@ async function applyTicked(urls, auto) {
   const due = () => (state.profile || {}).first_run || ((state.profile || {}).setup_left || []).includes(7);
   if (due()) await refresh();  // (finished on another open desk since, perhaps)
   if (due()) { await openSetup(false, "consents"); return; }
-  const pre = await api("/api/preflight", {urls});
-  // (the common questions line is said once a visit: after the person goes ahead with it shown, it's left out)
-  const lines = (pre.lines || []).filter((l) => !(questionsSeen && /common question/i.test(l)));
-  const said = lines.join("\n");
-  if (said && said !== preflightSeen) {
-    const answer = await askPreflight(lines);
-    if (answer !== "apply") { if (answer === "first") seeToFirst(lines[0]); return; }
+  // (that there's no resume is asked once for one press of Apply: with one added, the rest of the lines are asked on
+  // their own, and the same press goes on)
+  for (let asked = false; ;) {
+    const pre = await api("/api/preflight", {urls}), none = asked ? "" : pre.no_resume || "";
+    // (the common questions line is said once a visit: after the person goes ahead with it shown, it's left out)
+    const lines = (pre.lines || []).filter((l) => !(questionsSeen && /common question/i.test(l)) && !(asked && l === pre.no_resume));
+    const said = lines.join("\n");
+    if (!said || said === preflightSeen) break;
+    const answer = await askPreflight(lines, none);
+    if (answer === "make" || answer === "picked") {
+      asked = true;
+      if (answer === "make" && !await makeResume()) { toast("No resume was made. Press Apply again to go on."); return; }
+      continue;
+    }
+    if (answer !== "apply") { if (answer === "first") seeToFirst(lines.find((l) => l !== none)); return; }
     preflightSeen = said;
     if (lines.some((l) => /common question/i.test(l))) questionsSeen = true;
+    break;
   }
   let out;
   try {
@@ -3177,7 +3267,7 @@ function renderRows() {
   }
   const hint = n ? batchSaid(n) : rows.some((r) => selectable(r.url)) ? "Tick the jobs to apply to." : "";
   if ($("apply-hint").textContent !== hint) $("apply-hint").textContent = hint;
-  const best = bestN === "all" ? "Apply to all that fit" : `Apply to the best ${bestN}`;
+  const best = bestN === "all" ? "Pick all that fit" : `Pick the best ${bestN}`;
   if ($("best").textContent !== best) $("best").textContent = best;
   document.querySelectorAll("[data-best]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.best === bestN)));
 }
@@ -3408,7 +3498,9 @@ function jobButtons(r, which, row = false, menu = false, main = undefined) {
 // The page's table of a job's acts: each act key's maker, drawing its button (or the posting's link)
 function jobMakers(r, row = false, menu = false, main = undefined) {
   const one = (act, key, text, cls, tip) => {
-    const pick = row ? `btn sm${key === main ? " primary" : ""}` : menu ? "" : key === main ? "primary" : cls === "primary" ? "" : cls;
+    // (on a card only Submit has the main colour: Start, on Next, is the other)
+    const lead = key === "submit" ? "primary" : cls === "primary" ? "" : cls;
+    const pick = row ? `btn sm${key === "submit" ? " primary" : ""}` : menu ? "" : lead;
     const attrs = `${menu ? `data-more-item="${key}" role="menuitem" tabindex="-1" ` : ""}data-job="${r.job_id}" data-job-act="${act}"`;
     return `<button${pick ? ` class="${pick}"` : ""} ${attrs}${tip ? ` title="${esc(tip)}"` : ""}>${text}</button>`;
   };
@@ -3423,6 +3515,8 @@ function jobMakers(r, row = false, menu = false, main = undefined) {
     // applied)
     looks_sent: () => b("applied", "Looks sent: mark as applied", "primary", "", "looks_sent"),
     show: () => b("show", "Show in browser"),
+    make_resume: () => b("make_resume", "Make a simple one"),
+    pick_resume: () => b("pick_resume", "Choose a file"),
     save: () => b("save", "Save and carry on", "primary"),
     apply_anyway: () => b("apply_anyway", "Apply anyway", "primary"),
     submit: () => b("submit", "Submit", "primary"),
@@ -3444,7 +3538,7 @@ function jobMakers(r, row = false, menu = false, main = undefined) {
     // (the posting in the person's own browser: a link, which the desk's own window sends to their usual browser)
     open_posting: () => !webUrl(r.posting) ? ""
       : menu ? `<a role="menuitem" tabindex="-1" data-more-item="open_posting" href="${esc(webUrl(r.posting))}" target="_blank" rel="noopener">Open the posting</a>`
-      : link(r.posting, "Open the posting", row ? "btn sm" : "button primary"),
+      : link(r.posting, "Open the posting", row ? "btn sm" : "button"),
     skip: () => b("skip", "Skip job"),
     // (the last card's: the same press as Try now, said as what it does)
     retry_again: () => b("retry", "Try again", "", "Open this job again now, afresh", "retry_again"),
@@ -3739,6 +3833,10 @@ function cardActs(r, form) {
   if (r.status !== "needs_you") return {main: "", next: "", more: [], plain: tail()};  // sent: Report alone
   if (r.left_at_restart) return r.need === "check_submit" ? {main: "applied", next: "resume", more: tail("skip")}
     : {main: "resume", next: "", more: tail("skip", "already")};
+  // (stopped for want of a resume: the two ways to add one, in place of Show in browser. Where the desk can make none,
+  // a file of theirs gone from its place, the file alone. Its questions' own button stays in view)
+  if (r.no_resume) return {main: r.no_resume === "make" ? "make_resume" : "pick_resume", next: r.no_resume === "make" ? "pick_resume" : "",
+    show: form ? ["save"] : [], more: tail("show", "resume", "skip", "already")};
   // (questions on a card stopped on something else, a file to add or a section short, say "then press Carry on": Carry
   // on is its next button, Show in browser goes under More)
   if (form || r.need === "questions") {
@@ -3775,11 +3873,11 @@ function cardActs(r, form) {
 const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const wordsName = (words, label) => new RegExp(`(?<![A-Za-z])${reEsc(label)}(?![A-Za-z])`).test(words);
 function inView(r, plan, words) {
-  if (!plan.more || !plan.more.length) return {...plan, also: []};
+  if (!plan.more || !plan.more.length) return {...plan, also: plan.show || []};
   const labels = actLabels(r), pointed = tabSaid.get(r.job_id);
   const up = plan.more.filter((a) => a !== "submit" && (labels[a] && wordsName(words, labels[a])
     || pointed && pointed.act === a && pointed.at === (r.paused_at || 0)));
-  return {...plan, also: up, more: plan.more.filter((a) => !up.includes(a))};
+  return {...plan, also: [...(plan.show || []), ...up], more: plan.more.filter((a) => !up.includes(a))};
 }
 // "Its tab is closed" on Show in browser: the act that opens it again on that card (Save and carry on on a card with
 // questions, Try again on a failed one, else Carry on), by job, with the stop it was said at; brought into view if it
@@ -4082,7 +4180,11 @@ const placeOf = (r) => r.status === "needs_you" && r.need === "questions" && car
 function withGoing(items, going, runOf) {
   for (const g of going) {
     const c = carried.get(g.job_id);
-    const at = items.findIndex((it) => { const r = runOf(it); return r && (r.status === "failed" || (!r.blocking && placeOf(r) > c.place)); });
+    // (a job carrying on was asked questions: it stays among those)
+    const after = (r) => r.status === "failed" || (!r.blocking && placeOf(r) > c.place);
+    const afterInTurn = (r) => idleTry(r) || groupAt(groupOf(r)) > groupAt("questions")
+      || (groupOf(r) === "questions" && placeOf(r) > c.place);
+    const at = items.findIndex((it) => { const r = runOf(it); return r && (apHome() ? after(r) : afterInTurn(r)); });
     items.splice(at < 0 ? items.length : at, 0, {g});
   }
   return items;
@@ -4094,11 +4196,19 @@ const GMAIL_FOR = {code: "the code", link: "the link", reset: "the password rese
 // anything but a Submit (the ones holding the queue first, then the longest waiting), then the ones that didn't finish;
 // Ready to submit, the ready ones, then the ones stopped on a Submit of some kind (SEND_NEEDS); Done this visit, the
 // ones sent or skipped. The first two together are what waits on the person: the page's title and Home's number
+// (with autopilot off Needs you is in turns()'s order, so that the five it shows are the first in turn; a job waiting
+// for the desk's own next try, which is in no turn, comes last. With autopilot on, as above)
+const idleTry = (r) => !!(r.retry_at || r.retry_on_start);
+const groupOf = (r) => r.blocking && r.status === "needs_you" ? "first" : turnKind(r).group;
+const groupAt = (group) => TURN_ORDER.indexOf(group);
+const inTurn = (a, b) => idleTry(a) - idleTry(b) || groupAt(groupOf(a)) - groupAt(groupOf(b))
+  || (a.status === "failed") - (b.status === "failed") || placeOf(a) - placeOf(b);
 function homeLists(runs = allRuns()) {
   const waited = (a, b) => (b.blocking ? 1 : 0) - (a.blocking ? 1 : 0) || placeOf(a) - placeOf(b);
+  const needs = [...runs.filter((r) => r.status === "needs_you" && !SEND_NEEDS.has(r.need) && !reading(r)).sort(waited),
+    ...runs.filter((r) => r.status === "failed")];
   return {
-    needs: [...runs.filter((r) => r.status === "needs_you" && !SEND_NEEDS.has(r.need) && !reading(r)).sort(waited),
-      ...runs.filter((r) => r.status === "failed")],
+    needs: apHome() ? needs : needs.sort(inTurn),
     done: [...runs.filter((r) => r.status === "ready"), ...runs.filter((r) => r.status === "needs_you" && SEND_NEEDS.has(r.need))],
     finished: runs.filter((r) => r.status === "submitted" || r.status === "skipped"),
   };
@@ -4124,7 +4234,7 @@ function turnKind(r) {
   if (r.need === "bot_check") return {group: "bot", kind: "bot", time: "bot_check"};
   if (r.need === "sign_in") return {group: "signin", kind: "signin", time: "sign_in"};
   if (r.need === "email_code") return {group: "signin", kind: "code", time: "sign_in"};
-  if (r.need === "questions" || (r.questions || []).length) return {group: "questions", kind: "questions", time: "questions"};
+  if (r.need === "questions" || (r.questions || []).some((q) => !q.before)) return {group: "questions", kind: "questions", time: "questions"};
   if (SITE_WORDS[r.code]) return {group: "site", kind: r.code, time: ""};
   return {group: "look", kind: "look", time: "look"};
 }
@@ -4190,6 +4300,72 @@ function turnsSaid(list) {
   return `${waits}${who}${about}: ${joinParts(parts)}.`;
 }
 
+// A card's questions answered from before (`before`, from the desk: the next fill puts the answer in by itself) are
+// folded into one line above the rest: each question with its answer, fetched as the line is opened (/api/before, never
+// in the state), and Change, which asks it as ever. Set on the cards as they are, never written in their HTML, so what
+// is being typed stays: a box the person is in, or has typed in, is never folded away
+const beforeChange = new Map();  // (a question whose Change was pressed: its job, stop and place, and its answer)
+const firstBox = (card) => card && [...card.querySelectorAll("[data-body] [data-q]")].find((el) => !el.closest("[data-asked][hidden]"));
+function beforeSync(runs = allRuns()) {
+  const stops = new Set();
+  for (const form of document.querySelectorAll("form[data-answer]")) {
+    const r = runs.find((x) => String(x.job_id) === form.dataset.answer), line = form.querySelector("[data-before]");
+    if (!r || !line) continue;
+    const folded = [];
+    (r.questions || []).forEach((q, i) => {
+      const ask = form.querySelector(`[data-asked="${i}"]`), box = ask && ask.querySelector("[data-q]");
+      const key = `${r.job_id}:${r.paused_at}:${i}`;
+      stops.add(key);
+      const fold = !!q.before && !!box && !beforeChange.has(key) && !box.value && box !== document.activeElement;
+      if (ask && ask.hidden !== fold) ask.hidden = fold;
+      if (fold) folded.push(i);
+      beforeKept(ask, box, beforeChange.get(key));
+    });
+    const n = folded.length, all = n === (r.questions || []).length;
+    const said = `${n}${all ? "" : " more"} ${n === 1 ? "is" : "are"} answered from before. See ${n === 1 ? "it" : "them"}`;
+    if (line.hidden !== !n) line.hidden = !n;
+    if (line.firstElementChild.textContent !== said) line.firstElementChild.textContent = said;
+    if (line.dataset.folded !== folded.join()) { line.dataset.folded = folded.join(); if (line.open) beforeFill(line); }
+  }
+  for (const key of [...beforeChange.keys()]) if (!stops.has(key)) beforeChange.delete(key);
+}
+// Under a box whose Change was pressed: what goes in if it is left empty, as the answer from before still does
+function beforeKept(ask, box, answer) {
+  const had = ask && ask.querySelector(".kept");
+  if (answer === undefined || !box) { if (had) had.remove(); return; }
+  if (had) return;
+  const said = document.createElement("p");
+  said.className = "small kept";
+  said.id = `kept-${beforeKept.n = (beforeKept.n || 0) + 1}`;
+  said.textContent = `Left empty, \u201c${answer}\u201d goes in as before.`;
+  ask.append(said);
+  box.setAttribute("aria-describedby", [box.getAttribute("aria-describedby"), said.id].filter(Boolean).join(" "));
+}
+async function beforeFill(line) {
+  const job = line.dataset.before, list = line.querySelector("ul"), folded = () => (line.dataset.folded || "").split(",");
+  let got = [];
+  try { got = (await api(`/api/before?job_id=${encodeURIComponent(job)}`)).answers; } catch (e) { list.textContent = "Couldn't load them."; return; }
+  const r = allRuns().find((x) => String(x.job_id) === job);
+  list.replaceChildren(...got.filter((a) => folded().includes(String(a.i))).map((a) => {
+    const li = document.createElement("li"), said = document.createElement("b"), change = document.createElement("button");
+    said.textContent = a.answer;
+    change.type = "button";
+    change.className = "link";
+    change.textContent = "Change";
+    change.setAttribute("aria-label", `Change your answer to ${a.label}`);
+    change.addEventListener("click", () => {
+      if (r) beforeChange.set(`${r.job_id}:${r.paused_at}:${a.i}`, a.answer);
+      beforeSync();
+      line.closest("form").querySelector(`[data-asked="${a.i}"] [data-q]`)?.focus();
+    });
+    li.append(`${a.label}: `, said, " ", change);
+    return li;
+  }));
+}
+document.addEventListener("toggle", (e) => {
+  if (e.target instanceof HTMLDetailsElement && e.target.dataset.before && e.target.open) beforeFill(e.target);
+}, true);
+
 // A job's card (C3): its row, always shown, and its body, everything the card held before less the row's button. The
 // row's icon and button follow what it waits on. Its HTML never says whether it's open (applyOpen does, after each
 // draw) and never holds a running clock (tickClocks writes the wait into its data-since)
@@ -4206,7 +4382,7 @@ function taskCard(r, list) {
     ? `<p class="small" data-mail-wait="${esc(r.mail_wait)}">${esc(r.mail_said)}</p>` : "";
   const qs = r.status === "needs_you" ? r.questions || [] : [];
   const repeated = new Set(qs.map((q) => q.label).filter((l, i, all) => all.indexOf(l) !== i));
-  const form = qs.length ? `<form data-answer="${r.job_id}">${qs.map((q, i) => question(r.job_id, q, i, repeated.has(q.label), r.need === "questions" ? r.company : "")).join("")}</form>` : "";
+  const form = qs.length ? `<form data-answer="${r.job_id}"><details class="before" data-before="${r.job_id}" hidden><summary></summary><ul></ul></details>${qs.map((q, i) => `<div class="asked" data-asked="${i}">${question(r.job_id, q, i, repeated.has(q.label), r.need === "questions" ? r.company : "")}</div>`).join("")}</form>` : "";
   let before = form;
   // (the first cover letter written, for the person's say: its text, drawn as text, above its buttons)
   if (r.status === "needs_you" && !r.left_at_restart && !form && r.need === "cover_letter")
@@ -4223,7 +4399,8 @@ function taskCard(r, list) {
   // (in Ready to submit: Submit where the card has it, else Show me; a card with neither, left by a restart with no
   // tab to show, its first button)
   else if (list === "done") [icon, tint, act] = ["i-checkc", "green", has("submit") ? "submit" : has("show") ? "show" : which[0]];
-  else if (form || r.need === "questions") [icon, tint, open, focus] = ["i-ask", "indigo", "Answer", true];
+  else if (r.no_resume) [icon, tint, act] = ["i-file", "red", plan.main];
+  else if (r.need === "questions" || qs.some((q) => !q.before)) [icon, tint, open, focus] = ["i-ask", "indigo", "Answer", true];
   else if (r.need === "restarted" || r.left_at_restart) [icon, tint, act] = ["i-refresh", "gray", "resume"];
   else if (["sign_in", "email_code", "bot_check"].includes(r.need)) [icon, tint, act] = [...ROW_ICON[r.need], "show"];
   else if (r.need === "tailor") [icon, tint, act] = [...ROW_ICON.tailor, "usual_resume"];
@@ -4294,9 +4471,11 @@ document.addEventListener("click", (e) => {
   const task = (chev || row).closest(".task");
   cardOpen.set(task.dataset.task, row ? true : !task.classList.contains("open"));
   applyOpen();
-  if (row && row.dataset.focus) task.querySelector("[data-body] [data-q]")?.focus();
+  if (row && row.dataset.focus) firstBox(task)?.focus();
 });
 document.addEventListener("focusin", (e) => {  // (a card typed in stays open, whatever comes into its list)
+  const task = e.target.closest?.("#needs > .task");
+  if (task) beenIn.add(task.dataset.task);
   const body = e.target.closest?.("[data-body]");
   if (body && !body.hidden) cardOpen.set(body.dataset.body, true);
 });
@@ -4313,6 +4492,55 @@ function tickClocks() {
     const said = waitSaid(Math.max(0, now - Number(el.dataset.since)));
     if (el.textContent !== said) el.textContent = said;
   }
+}
+
+// Needs you shows the first five in turn, the rest once "Show N more" is pressed (kept open from then on). Always shown:
+// the job Start or a round is at, one carrying on, and a card the person has been in or is in. With autopilot on, all
+const NEEDS_SHOWN = 5;
+let needsAll = false;
+const beenIn = new Set();
+function foldNeeds() {
+  const tasks = [...$("needs").children].filter((t) => t.dataset.task);
+  const at = new Set([passOn && passOn.at, botRound ? botShown : null].map(String));
+  tasks.forEach((t, i) => {
+    const id = t.dataset.task;
+    const hide = !needsAll && !apHome() && i >= NEEDS_SHOWN && !at.has(id) && !beenIn.has(id)
+      && !carried.has(Number(id)) && !t.contains(document.activeElement);
+    if (t.hidden !== hide) t.hidden = hide;
+  });
+  const left = tasks.filter((t) => t.hidden).length, more = $("needs-more");
+  more.hidden = !left;
+  if (left) more.textContent = `Show ${left} more`;
+}
+function showAllNeeds() {
+  const first = [...$("needs").children].find((t) => t.hidden);
+  needsAll = true;
+  foldNeeds();
+  first?.querySelector("[data-open]")?.focus();
+}
+// Home while something waits for the person, autopilot off: Next and Needs you first, and what isn't waiting is moved
+// into "More" (moved, not only drawn elsewhere, so the keyboard takes the page in the order it is seen). It stays so
+// while Start or a round walks, or an answered job carries on, so that nothing jumps under the person
+const calmHome = () => !!state && !apHome() && !welcoming() && (waitingOnYou() > 0 || walking() || goingRuns().length > 0);
+function homePlace() {
+  const calm = calmHome(), more = $("home-more"), inner = $("home-more-in");
+  document.body.classList.toggle("calm", calm);
+  more.hidden = !calm;
+  if (calm === inner.contains($("tiles"))) return;
+  const week = $("thisweek-h").closest("section"), had = document.activeElement;
+  const parts = [$("tiles"), week, $("ap-line"), $("start")];
+  const held = parts.find((el) => el.contains(had));
+  if (calm) {
+    inner.append(...parts);
+    if (held) more.open = true;
+  } else {
+    const waits = $("waits"), page = waits.parentNode;
+    page.insertBefore($("ap-line"), $("next"));
+    page.insertBefore($("start"), waits);
+    page.insertBefore($("tiles"), waits);
+    $("work-h").closest("section").parentNode.append(week);
+  }
+  if (held) had.focus({preventScroll: true});
 }
 
 // A job autopilot put in the queue says so beside its title
@@ -4352,17 +4580,21 @@ function renderSide() {
   const queueList = $("queue-list");
   if (queueList && queueList.open !== queueOpen) queueList.open = queueOpen;
 
-  $("done-count").hidden = !done.length;
+  // (while something waits, the number is Next's and the menu's to say)
+  $("needs-count").hidden = calmHome();
+  $("done-count").hidden = !done.length || calmHome();
   $("done-count").textContent = `${done.length} to submit`;
   $("done-h").closest("section").hidden = !done.length;
   patch($("done"), done.map((r) => taskCard(r, "done")));
   $("finished-h").closest("section").hidden = !finished.length;
   patch($("finished"), finished.map((r) => taskCard(r, "finished")));
   nameCards(["needs", "work", "done", "finished"]);
+  beforeSync(runs);
   const arrived = passStep(counted, going);
   renderPass(counted, done);
   wentFill(runs);
   applyOpen();
+  foldNeeds();
   moreApply();
   moreLeftFocus();
   // (a job back with questions: the cursor in its first new box, if the keyboard was in its card when it was sent, or
@@ -4372,7 +4604,7 @@ function renderSide() {
     c.arrive = false;
     const keyboard = c.focus || (passOn && passOn.at === id);
     c.focus = false;
-    if (keyboard) $("needs").querySelector(`.task[data-task="${id}"] [data-body] [data-q]`)?.focus();
+    if (keyboard) firstBox($("needs").querySelector(`.task[data-task="${id}"]`))?.focus();
   }
   renderTiles(runs, counted, done, queued);
   renderThisWeek();
@@ -4407,7 +4639,7 @@ document.addEventListener("toggle", (e) => { if (e.target.id === "queue-list") q
 const KIND_SAID = {questions: "questions", sign_in: "a sign-in", email_code: "an emailed code", bot_check: "a bot check",
   stuck: "something stuck"};
 const kindOf = (r) => r.status === "failed" ? KIND_SAID.stuck
-  : (r.questions || []).length || r.need === "questions" ? KIND_SAID.questions : KIND_SAID[r.need] || "something to decide";
+  : (r.questions || []).some((q) => !q.before) || r.need === "questions" ? KIND_SAID.questions : KIND_SAID[r.need] || "something to decide";
 function renderTiles(runs, needs, done, waiting) {
   const s = state.settings || {}, apps = state.applications || [], week = weekDays();
   const held = heldAmong(runs.filter((r) => r.status === "queued")).length, queued = waiting - held;
@@ -4552,7 +4784,7 @@ function startLines() {
     {name: "Set up your profile", said: "Your details, your work history and your resume.",
       act: "setup", button: "Set up", done: !(p.missing || []).length && !(p.setup_left || []).length},
     {name: "Choose what to look for, and where", said: "The job titles and the places Find jobs searches.",
-      act: "area", button: "Choose", done: !!(area.titles || []).length && !!(area.places || []).length},
+      act: "area", button: "Choose", done: !!((area.titles || []).length || (area.kinds || []).length) && !!(area.places || []).length},
     // (no line for the job systems' passwords: Apply says which job system has none saved, and Settings, Accounts and
     // passwords makes them at one press)
     {name: "Let the desk read emailed codes",
@@ -4621,8 +4853,10 @@ function renderNext() {
   const common = mine ? commonStops() : "";
   if ($("next-common").dataset.html !== common) { $("next-common").innerHTML = $("next-common").dataset.html = common; }
   $("next-common").hidden = !common;
-  const act = (!n.button ? "" : n.href ? `<a class="btn primary" href="${n.href}">${esc(n.button)}</a>`
-    : `<button class="btn primary" data-act="${n.act}"${n.job ? ` data-next="${n.job}"` : ""}>${esc(n.button)}</button>`)
+  // (while something waits, Start alone has the main colour)
+  const lead = n.act === "start-all" || !calmHome() ? " primary" : "";
+  const act = (!n.button ? "" : n.href ? `<a class="btn${lead}" href="${n.href}">${esc(n.button)}</a>`
+    : `<button class="btn${lead}" data-act="${n.act}"${n.job ? ` data-next="${n.job}"` : ""}>${esc(n.button)}</button>`)
     + (n.alerts && !alertsOn() && "Notification" in window ? ` <button class="link" data-act="alerts">Alert me when one comes up</button>` : "")
     + (n.see ? ` <button class="btn" data-act="ap-see" aria-controls="home-cols" aria-expanded="${apSeeing}">${apSeeing ? "Hide" : "See"} ${n.all ? "the jobs" : "them"}</button>` : "");
   if ($("next-said").textContent !== n.said) $("next-said").textContent = n.said;
@@ -5177,7 +5411,7 @@ function renderWaits() {
   // (where Next says what the profile lacks, the walk's one Start is here)
   const due = profileNext() && !welcoming() && !walking() && !apHome() ? walked() : [];
   if (due.length) lines.push({key: "plan", html: `<strong>${esc(turnsSaid(turns()))}</strong>
-    <span class="acts"><button data-act="start-all">Start</button>${alerts}</span>`});
+    <span class="acts"><button class="primary" data-act="start-all">Start</button>${alerts}</span>`});
   if (botRound) lines.push({key: "bot", html: `<strong>${checks.length} bot check${checks.length === 1 ? "" : "s"} to solve.</strong>
     <span>Solve the one in the desk's browser window; the next comes up by itself (Next leaves this one for later). No other job starts meanwhile.</span>
     <span class="acts"><button data-act="bot-next">Next</button> <button data-act="bot-stop">Stop</button>${alerts}</span>`});
@@ -5227,11 +5461,11 @@ function renderHeader() {
   const mode = s.dry_run ? ["Practice mode: nothing is sent", "warn"] : s.troubleshoot ? ["Troubleshooting: nothing submitted", "warn"] : state.settings.auto_submit ? ["Submits for you", "bad"] : ["You press Submit", "good"];
   $("mode").innerHTML = `<span class="pill ${mode[1]}">${esc(mode[0])}</span>`;
   const sr = state.search;
-  const find = sr.status === "running" ? `<span class="spin"></span> Searching…`
-    : `<svg class="ico" aria-hidden="true"><use href="#i-refresh"/></svg>Find jobs`;
-  if ($("find").dataset.html !== find) { $("find").innerHTML = find; $("find").dataset.html = find; }  // (focus kept)
-  $("find").disabled = sr.status === "running";
-  $("stop-search").hidden = sr.status !== "running";
+  // (while a search runs, "Searching, started ..." says so, beside Stop search: no greyed button too)
+  const searching = sr.status === "running", onFind = document.activeElement === $("find");
+  $("stop-search").hidden = !searching;
+  $("find").hidden = searching;
+  if (searching && onFind) $("stop-search").focus();
   // Pause queue while jobs are queued or running; Carry on with the queue (with how many wait) while paused
   const lined = allRuns(), lineWaits = lined.filter((r) => r.status === "queued").length;
   $("pause-btn").hidden = !state.paused && !lineWaits && !lined.some((r) => r.status === "running");
@@ -5258,7 +5492,7 @@ function renderHeader() {
   const auto = $("auto");
   if (document.activeElement !== auto) auto.checked = !!s.auto_submit;
   auto.disabled = s.dry_run;
-  $("auto-hint").textContent = s.dry_run ? "Off while Practice mode (nothing is sent) is on." : s.auto_submit ? "On: an application is submitted without asking when nothing on it needs a look from you." : "Off: you press Submit for each one.";
+  $("auto-hint").textContent = s.dry_run ? "Off while Practice mode (nothing is sent) is on." : s.auto_submit ? "On: an application is submitted without asking when nothing on it needs a look from you." : "You press Submit for each one.";
   document.querySelectorAll("[data-at-once]").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.atOnce) === s.jobs_at_once)));
   const dontWait = $("dont-wait");
   if (document.activeElement !== dontWait) dontWait.checked = !!s.dont_wait;
@@ -5315,9 +5549,9 @@ function renderHeader() {
     $("plugin-version").innerHTML = version;
     $("plugin-version").dataset.html = version;
   }
-  $("tailor-hint").textContent = state.standalone ? "" : s.tailor_resumes ? "On: each job waits for Claude to write a resume for it." : "Off: your usual resume goes with every application.";
+  $("tailor-hint").textContent = state.standalone ? "" : s.tailor_resumes ? "On: each job waits for Claude to write a resume for it." : s.auto_submit && !s.dry_run ? "Off: your usual resume goes with every application." : "";
   const writer = state.letters_by || "your Claude login";
-  $("letters-hint").textContent = !s.cover_letters ? "Off: your usual cover letter, if you have one, goes in."
+  $("letters-hint").textContent = !s.cover_letters ? s.auto_submit && !s.dry_run ? "Off: your usual cover letter, if you have one, goes in." : ""
     : s.cover_letters_approved ? `On: Claude writes one for each job, with ${writer}.`
     : `On: Claude writes one for each job, with ${writer}; the first waits for your OK.`;
   const notes = [];
@@ -5355,17 +5589,17 @@ function renderHeader() {
     : {cls: "notice info", k: "queue", html: esc(state.queue_note)});
   if (p.missing && p.missing.length && !p.first_run) notes.push({cls: "notice bad", k: "missing", html: `<span>Problem: ${esc(needsSaid(p.missing).replace(/^Y/, "y"))}</span> <button class="link" data-act="setup">Finish your profile</button>`});
   // notes waiting to be sent (3 or more): their count alone, and the button that opens them (Help's Notes)
-  if ((state.notes || 0) >= 3 && !nudgeAway()) notes.push({cls: "notice info", tip: NOTES_NUDGE, html: `${state.notes}
+  if ((state.notes || 0) >= 3 && !nudgeAway() && document.body.dataset.page === "help") notes.push({cls: "notice info", tip: NOTES_NUDGE, html: `${state.notes}
     notes about stops that looked like the desk's fault are waiting to be filed. <button class="link" data-act="notes">File them</button>`});
-  if (p.gaps && p.gaps.length && !p.first_run) {
+  if (p.gaps && p.gaps.length && !p.first_run) {  // (later: a tip, which waits in More while something waits)
     // (the background questions are the Common questions card's: counted with the bank's unanswered ones, on Home only)
     const asked = p.gaps.filter((g) => /^(background|history): /.test(g)), others = p.gaps.filter((g) => !asked.includes(g));
     const n = (state.facts ? state.facts.filter(unanswered).length
       : asked.reduce((sum, g) => sum + g.split(": ")[1].split(", ").length, 0)) + (state.bank || []).filter(unanswered).length;
     const more = others.length ? ` Your profile could also hold ${esc(inWords(others.map(profileField)))}.` : "";
     notes.push(asked.length
-      ? {cls: "notice info", tip: "gaps:" + p.gaps.join(","), home: true, html: `Fewer stops: ${n} common question${n === 1 ? " is" : "s are"} not answered yet.${more} <button class="link" data-act="answer-common">Answer them</button>`}
-      : {cls: "notice info", tip: "gaps:" + p.gaps.join(","), home: true, html: `Fewer stops: your profile could also hold ${esc(inWords(others.map(profileField)))}.`});
+      ? {cls: "notice info", later: true, tip: "gaps:" + p.gaps.join(","), home: true, html: `Fewer stops: ${n} common question${n === 1 ? " is" : "s are"} not answered yet.${more} <button class="link" data-act="answer-common">Answer them</button>`}
+      : {cls: "notice info", later: true, tip: "gaps:" + p.gaps.join(","), home: true, html: `Fewer stops: your profile could also hold ${esc(inWords(others.map(profileField)))}.`});
   }
   // on by default since 0.3.67: said until the profile says either way
   // Make my accounts, on by default since 0.3.67: said until the profile says either way. Where the person was never
@@ -5384,7 +5618,7 @@ function renderHeader() {
   // a newer version out (F2): said, with a link to its card in Settings (Updates and about), which updates it; not while
   // an update is under way or done (the card says so)
   const up = state.update;
-  if (up && up.newer && !UPDATING.includes(up.progress) && up.progress !== "done") notes.push({cls: "notice info",
+  if (up && up.newer && !UPDATING.includes(up.progress) && up.progress !== "done") notes.push({cls: "notice info", later: true,
     html: `Version ${esc(up.latest)} is ready (you have ${esc(up.current)}). <a href="#settings/about">Update</a>`});
   // problems: red, each said "Problem: ..." (yellow is only for what waits for you now)
   // (a sentence for the person; the program's own text, a Python error's name and all, only under Details)
@@ -5419,9 +5653,17 @@ function renderHeader() {
   // question with its own answers: it's asked once those are gone)
   const hushed = notes.some((n) => n.cls === "notice bad" || n.k === "restored"
     || n.cls.includes("never-reached") && document.body.dataset.page === "home") || asLine && apTroubles().length > 0;
-  patch($("notices"), said.filter((n) => !(hushed && n.cls.includes("offer")) && !closed.has(n.tip) && !(n.home && document.body.dataset.page !== "home")).map((n) => ({key: n.cls + ":" + n.html, html: n.tip
+  const shownNotes = said.filter((n) => !(hushed && n.cls.includes("offer")) && !closed.has(n.tip) && !(n.home && document.body.dataset.page !== "home"));
+  // (while something waits, on Home: the tips go into More, and no notice's button has the main colour)
+  const calm = calmHome() && document.body.dataset.page === "home";
+  const drawn = (n) => ({key: n.cls + ":" + n.html, html: n.tip
     ? `<p class="${n.cls} tip"><span>${n.html}</span><button class="link close" data-act="dismiss" data-tip="${esc(n.tip)}" title="Close this tip" aria-label="Close this tip">✕</button></p>`
-    : n.block ? `<div class="${n.cls}">${n.html}</div>` : `<p class="${n.cls}">${n.html}</p>`})));  // (a block: holds a Details, not allowed in a p)
+    // (a block: holds a Details, not allowed in a p)
+    : n.block ? `<div class="${n.cls}">${n.html}</div>` : `<p class="${n.cls}">${calm ? n.html.replace(' class="primary"', "") : n.html}</p>`});
+  patch($("notices"), shownNotes.filter((n) => !(calm && n.later)).map(drawn));
+  patch($("more-notices"), shownNotes.filter((n) => calm && n.later).map(drawn));
+  homePlace();
+  foldNeeds();
   const skipped = sr.browser_only || [], errs = Object.entries(sr.errors || {});
   const sites = skipped.length || errs.length ? `<details><summary>Not searched automatically (${skipped.length + errs.length})</summary>
     ${skipped.map((b) => `<div>${esc(b.company)}: ${link(b.careers_url, "search their site")}</div>`).join("")}
@@ -5659,7 +5901,7 @@ function passArrive(r) {
   const was = passWas === null ? null : $("needs").querySelector(`.task[data-task="${passWas}"]`);
   if (!card) return;
   card.scrollIntoView({block: "nearest"});
-  const box = card.querySelector("[data-body] [data-q]");
+  const box = firstBox(card);
   if (!box) passFocus(card, was);
   else if (passMayTake(card, was)) box.focus();
   if (r.status === "needs_you" && (r.need === "sign_in" || r.need === "email_code")) {
@@ -5706,7 +5948,7 @@ function sheetId(key) {
 function renderSheet(needs) {
   const {rows, jobs} = sheetRows(needs || homeLists().needs);
   $("qsheet-line").textContent = rows.length
-    ? `${rows.length} ${rows.length === 1 ? "question" : "questions"} from ${jobs} ${jobs === 1 ? "job" : "jobs"}. One answer fills every job that asks it.` : "";
+    ? `${rows.length} ${rows.length === 1 ? "question" : "questions"} from ${jobs} ${jobs === 1 ? "job" : "jobs"}. One answer fills every job that asks it. Some are asked once for each employer.` : "";
   const going = goingRuns();
   $("qsheet-none").hidden = rows.length > 0 || going.length > 0;
   $("qsheet-save").hidden = !rows.length;
@@ -6396,7 +6638,8 @@ function setupPathOf(area) {
 const setupDefaultMiles = (path) => path === "hourly" ? 25 : 50;
 // (opened by itself: never over a window the person opened meanwhile, while the form was on its way). `how`: "list"
 // (Settings' short list of screens), "fix" (the screen something is missing on), "consents" (Apply, before a first
-// setup's consents were passed) or "walk" (screen after screen). A first run always walks, and one begun and not
+// setup's consents were passed), "resume" (the screen that makes a resume, alone: makeResume) or "walk" (screen after
+// screen). A first run always walks, and one begun and not
 // finished (setup_left) goes on from its first screen not passed
 async function openSetup(byItself = false, how = "walk", kept = false) {
   // (a window closed by a second Escape while it saved; or closed just now, its end not saved and read back yet: opened
@@ -6410,7 +6653,7 @@ async function openSetup(byItself = false, how = "walk", kept = false) {
   setupCanRead = !!out.can_read;
   setupMost = out.resume_most || setupMost;
   const p = state.profile || {}, area = state.area || {}, search = state.search || {}, left = p.setup_left || [];
-  const mode = p.first_run ? "walk" : how === "list" ? "list" : left.length ? "walk"
+  const mode = p.first_run ? "walk" : how === "list" || how === "resume" ? how : left.length ? "walk"
     : how === "fix" && (p.missing || []).length ? "fix" : "walk";
   const first = !!p.first_run || mode === "walk" && left.length > 0;
   const path = p.setup_path || setupPathOf(area);
@@ -6449,7 +6692,7 @@ async function openSetup(byItself = false, how = "walk", kept = false) {
   }
   for (const [key] of SETUP_SWITCHES) setupWork.sw[key] = setupWork.swWas[key] = !!(state.settings || {})[key];
   const found = !!(out.form.resume || {}).found, next = left.find((n) => n !== 5 || setupHasBasic());
-  setupMin = mode === "list" ? 0 : mode === "fix" ? 4 : first ? 1 : 2;
+  setupMin = mode === "list" ? 0 : mode === "resume" ? 6 : mode === "fix" ? 4 : first ? 1 : 2;
   setupStep = !first || !next ? setupMin : how === "consents" && left.includes(7) ? 7 : next === 2 && !found ? 1 : next;
   setupSay("");
   for (const id of ["setup-kinds", "setup-paths", "setup-lists"]) { $(id).innerHTML = ""; $(id).dataset.drawn = ""; }
@@ -6460,6 +6703,8 @@ async function openSetup(byItself = false, how = "walk", kept = false) {
   if (!$("setup").open) $("setup").showModal();
   setupShow(setupStep);
   if (mode === "fix") setupToMissing(p.missing);
+  // (jobs or schools there to make one of: shown at once)
+  if (mode === "resume" && out.form.resume.can_make && (out.form.jobs.length || out.form.schools.length)) setupMake(false);
   // (a first setup's resume on file already, picked before the window was closed or by the installer: read again, so
   // its boxes are filled without picking it twice)
   const row = setupReadsRows(), own = setupReadsOwn();
@@ -6572,7 +6817,7 @@ function renderSetup() {
       <details class="meaning"><summary>What this means</summary><p class="small">${esc((document.getElementById(row) || {}).textContent || "")}</p></details></div>`).join("");
   }
   $("setup-back").hidden = setupStep <= setupMin;
-  $("setup-next").hidden = setupIsDone() || setupStep === 0;
+  $("setup-next").hidden = setupIsDone() || setupStep === 0 || setupWork.mode === "resume";  // (there, its own button)
   $("setup-next").textContent = single ? "Save" : setupStep === 1 && !(f.resume || {}).found ? "I don't have one" : "Next";
   $("setup-next").disabled = setupWork.reading;
   $("setup-save").hidden = !setupIsDone();
@@ -6917,7 +7162,7 @@ function renderSetupMake() {
   } else if (r.can_make) {
     box.innerHTML = `<p class="small">No resume? The desk can make a simple one from your name, contact details, jobs and schools,
       as you entered them. It goes to employers whose form asks for a resume. You see it before it is kept.</p>
-      <p class="pw-row"><button type="button" data-act="setup-make">Make a simple one from what I entered</button></p>`;
+      <p class="pw-row"><button type="button"${w.mode === "resume" ? ` class="primary"` : ""} data-act="setup-make">Make a simple one from what I entered</button></p>`;
   } else box.innerHTML = "";
 }
 // Shown (`keep` false) or kept (true): the screen is saved first, so that it's made of what is there
@@ -6925,14 +7170,14 @@ async function setupMake(keep) {
   const w = setupWork;
   if (!setupForm || setupBusy || w.reading) return;
   const seen = keep && w.preview ? w.preview.seen : "";
-  let said = null, kept = false;
+  let said = null, kept = false, out = {};
   setupFreeze(true);
   try {
     said = await setupSaveScreen(6);
     changes += 1;
     if (!said) {
       w.typed.delete(6);
-      if (keep) { await setupPost("/api/profile/simple-resume", {keep: seen}); kept = true; await setupFresh(); w.preview = null; }
+      if (keep) { out = await setupPost("/api/profile/simple-resume", {keep: seen}); kept = w.made = true; await setupFresh(); w.preview = null; }
       else w.preview = await api("/api/profile/simple-resume", {});
     }
   } catch (err) {
@@ -6944,12 +7189,13 @@ async function setupMake(keep) {
   setupFreeze(false);
   if (!setupForm || setupWork !== w) return;
   if (w.shut) { setupEnd(false, setupLost()); return; }
+  if (kept && w.mode === "resume") { await setupEnd(true); resumeSaved(out); return; }  // (what it was opened for)
   setupRedraw();
   if (said) { setupSay(said.text, said.box); $("setup-theirs").hidden = !said.theirs; }
   // (only where the person hasn't gone elsewhere meanwhile: a slow answer never takes the keyboard)
   const to = w.preview ? $("setup-make").querySelector("[data-act=setup-make-keep]") : kept ? $("setup-h") : null;
   if (to && (document.activeElement === document.body || $("setup-make").contains(document.activeElement))) to.focus();
-  if (kept) toast("That is your resume now.");
+  if (kept) resumeSaved(out);
   if (w.closing) { w.closing = false; setupTryClose(); }
 }
 // (drawn again when a row is added or removed; never as the person types or picks)
@@ -7676,6 +7922,8 @@ let setupEnding = false;
 async function setupEnd(finished, lost = "") {
   const w = setupWork, walked = finished && w.mode === "walk";
   if (!setupForm) return;
+  const told = resumeMade;
+  resumeMade = null;
   setupForm = null;
   $("setup").close();
   // (at once, not after the saving: a page the person opens meanwhile is theirs to stay on)
@@ -7692,7 +7940,7 @@ async function setupEnd(finished, lost = "") {
     else if (lost || w.saved) toast([lost, finished ? "Saved." : w.saved ? "What you saved is kept." : ""].filter(Boolean).join(" "));
   } catch (err) { toast(err.message); }
   changes += 1;  // (as above: one asked before Done would bring the finished setup back)
-  try { await refresh(); } finally { setupEnding = false; }
+  try { await refresh(); } finally { setupEnding = false; if (told) told(!!w.made); }
 }
 // Escape or Close: asked about only where something isn't saved. `back`: the short list's Back, asked the same
 function setupTryClose(back = false) {
@@ -8054,6 +8302,7 @@ function renderSettingsRows() {
   const docs = p.documents || {};
   $("set-resume-said").textContent = docs.resume || "None yet.";
   $("set-resume").textContent = docs.resume ? "Replace" : "Choose a file";
+  $("set-resume-make").hidden = !p.can_make_resume;
   $("set-letter-file").textContent = docs.cover_letter || "";
   $("set-letter-file").hidden = !docs.cover_letter;
   $("set-letter-remove").hidden = !docs.cover_letter;
@@ -8603,6 +8852,7 @@ document.addEventListener("click", (e) => {
     (was === "anthropic" ? $("pw-key").querySelector("[data-act=pw-key-save]")
       : $("pw-rows").querySelector(`[data-pw="${CSS.escape(was)}"] [data-pw-act=type], [data-pw="${CSS.escape(was)}"] summary`))?.focus();
   }
+  if (a === "make-resume") makeResume().catch((e) => alert(e.message));
   if (a === "set-resume") $("set-resume-file").click();  // (the file picked: documentPicked)
   if (a === "set-letter") $("set-letter-pick").click();
   if (a === "set-doc") $(`set-${t.dataset.docKind}-pick`).click();  // (the file picked: documentPicked)
@@ -8625,6 +8875,7 @@ document.addEventListener("click", (e) => {
   if (a === "bot-next" && botShown !== null) { leaveBot(botShown); botStep(); renderHeader(); }
   if (a === "bot-stop") { endRound(); if (startRun) finishStart(); renderHeader(); }
   if (a === "start-all" && !startRun) startAll();
+  if (a === "needs-more") showAllNeeds();
   if (a === "next-show") nextShow(t.dataset.next);
   // (Go on: not as the line comes up, nor a double press's second: a press meant for the step before)
   if (a === "start-go-on" && startRun && startRun.handOver && e.detail <= 1 && performance.now() - startRun.handAt >= REVIEW_SETTLE) {
@@ -8796,6 +9047,10 @@ document.addEventListener("click", (e) => {
     const answers = all.filter((x) => x.value || x.optional || x.similar)
       .map(({optional, similar, ...x}) => similar ? {label: x.label, use_similar: true, remember: x.remember} : x);
     act(async () => { const out = await api("/api/answer", {job_id: Number(job), answers}); markCarried(job, keyboardIn(job)); carriedToast(out); if (out.note) alert(out.note); });
+  } else if (jobAct === "make_resume") {  // (its card, and the others like it, carry on once one is saved)
+    makeResume().catch((err) => alert(err.message));
+  } else if (jobAct === "pick_resume") {
+    pickResumeFile().then((file) => { if (file) act(async () => resumeSaved(await sendResume(file))); });
   } else if (jobAct === "report") {
     makeReport(job);
   } else if (jobAct === "unskip") {  // back where it was: queued again, or in the list unticked
@@ -8953,14 +9208,8 @@ function documentPicked(input) {
   if (!file) return;
   const resume = input.id === "set-resume-file", kind = input.dataset.docKind;
   saveRow($(kind ? `set-${kind}` : resume ? "set-resume" : "set-letter"), async () => {
-    const data = await new Promise((done, failed) => {
-      const reader = new FileReader();
-      reader.onload = () => done(String(reader.result).split(",")[1] || "");
-      reader.onerror = () => failed(new Error("That file couldn't be read."));
-      reader.readAsDataURL(file);
-    });
-    await (resume ? api("/api/profile/resume", {name: file.name, data})
-      : api("/api/profile/document", {kind: kind || "cover_letter", name: file.name, data}));
+    if (resume) resumeSaved(await sendResume(file));
+    else await api("/api/profile/document", {kind: kind || "cover_letter", name: file.name, data: await fileData(file)});
   });
 }
 // A file taken out of the transcripts, reference list or certificates (the file itself stays on the computer): the

@@ -562,8 +562,9 @@ def sent_elsewhere(posting: Posting) -> bool:
             or not set(parse_qsl(asked.query)) <= set(parse_qsl(landed.query)))
 
 
-# What an address's query says of where the reader came from, or of the language, never of the job
-_NOT_THE_JOB = re.compile(r"utm_|(?:lang|locale|source|src|ref)$", re.I)
+# What an address's query says of where the reader came from (an advert's click: gclid, fbclid), or of the language,
+# never of the job
+_NOT_THE_JOB = re.compile(r"utm_|(?:lang|locale|source|src|ref|gclid|gbraid|wbraid|fbclid|msclkid)$", re.I)
 
 
 def _ids(address: str) -> set[str]:

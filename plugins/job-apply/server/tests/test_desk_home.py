@@ -27,8 +27,10 @@ _OPEN = f"""() => Object.fromEntries([...document.querySelectorAll('#needs > .ta
 
 
 def test_each_list_holds_exactly_its_states_and_the_title_counts_the_first_two(srv, job_apply_home):
-    """C9's test 1. Needs you: the jobs stopped for the person on anything but a Submit (the one holding the queue
-    first, then the longest waiting), then the ones that didn't finish. Ready to submit: the ready ones, then the ones
+    """C9's test 1. Needs you: the jobs stopped for the person on anything but a Submit, in the turn list's order (the
+    one holding the queue first, then by kind,
+    the longest waiting first), the ones that didn't finish with their kind. Ready to submit: the ready ones, then the
+    ones
     stopped on a CAPTCHA, the person's own Submit, a check whether it went in, or a Submit that didn't go. Done this
     visit: sent and skipped. The page's title and the Home menu item count the first two lists together."""
     desk, jobs = _stopped_desk(srv, {
@@ -67,7 +69,7 @@ def test_each_list_holds_exactly_its_states_and_the_title_counts_the_first_two(s
 
     lists, said = run(go())
     assert lists == {
-        "needs": ["Example Blocking", "Example Stuck", "Example Questions", "Example Sign In", "Example Bot",
+        "needs": ["Example Blocking", "Example Bot", "Example Sign In", "Example Questions", "Example Stuck",
                   "Example Failed"],
         "done": ["Example Ready", "Example Captcha", "Example Own Submit", "Example Check", "Example Not Sent"],
         "finished": ["Example Sent", "Example Skipped"]}, lists
@@ -515,7 +517,9 @@ def test_the_tiles_and_this_week_from_fixed_applications_and_a_fixed_clock(srv, 
                 await page.clock.set_fixed_time(friday)
                 await open_desk(page, desk, "home")
                 await page.wait_for_selector("#plugin-version:not(:empty)")
-                await page.wait_for_selector("#week-bars > div")
+                await page.wait_for_selector("#week-bars > div", state="attached")
+                # (with jobs waiting, the tiles and This week are under More)
+                await page.evaluate("() => { document.getElementById('home-more').open = true; }")
                 seen = await page.evaluate(_TILES)
                 await browser.close()
                 return seen
@@ -531,8 +535,8 @@ def test_the_tiles_and_this_week_from_fixed_applications_and_a_fixed_clock(srv, 
                                    ["Working on", "2", "3 more waiting", False],
                                    ["Ready to submit", "2", "Filled in, waiting for your OK", False],
                                    ["Sent this week", "4", "7 sent in all", False]],
-                         **week, "order": ["next", "start", "tile-needs", "tile-work", "tile-ready", "tile-sent",
-                                           "needs-h", "done-h", "finished-h", "work-h", "thisweek-h"]}, busy_seen
+                         **week, "order": ["next", "needs-h", "done-h", "finished-h", "work-h", "tile-needs",
+                                           "tile-work", "tile-ready", "tile-sent", "thisweek-h", "start"]}, busy_seen
     assert quiet_seen["tiles"] == [["Needs you", "0", "Nothing right now", False],
                                    ["Working on", "0", "Nothing waiting", False],
                                    ["Ready to submit", "0", "Nothing yet", False],
@@ -760,7 +764,7 @@ def _on_canned_page(desk, at, body, storage: dict | None = None):
 
 
 def test_home_puts_what_waits_in_one_strip_above_needs_you(srv, job_apply_home, monkeypatch):
-    """C2: what isn't a turn (resumes to tailor) and what a round says is one strip, #waits, between the tiles and
+    """C2: what isn't a turn (resumes to tailor) and what a round says is one strip, #waits, between Next and
     Needs you; #notices holds none of it. What waits for the person, Next says (turns()): the job holding the queue
     first, with how long the others wait, and its card has the way to its tab."""
     desk = _canned_desk(srv, monkeypatch, _state("state-stops.json"))
@@ -776,8 +780,8 @@ def test_home_puts_what_waits_in_one_strip_above_needs_you(srv, job_apply_home, 
               lines: [...waits.querySelectorAll('.waiting')].map((p) => ({
                 text: p.innerText.replace(/\\s+/g, ' ').trim(),
                 acts: [...p.querySelectorAll('button')].map((b) => b.dataset.act || b.dataset.jobAct)})),
-              order: [!!(tiles.compareDocumentPosition(waits) & Node.DOCUMENT_POSITION_FOLLOWING),
-                      !!(waits.compareDocumentPosition(cols) & Node.DOCUMENT_POSITION_FOLLOWING)],
+              order: [!!(waits.compareDocumentPosition(cols) & Node.DOCUMENT_POSITION_FOLLOWING),
+                      !!(cols.compareDocumentPosition(tiles) & Node.DOCUMENT_POSITION_FOLLOWING)],
               above: waits.getBoundingClientRect().bottom <= needs.getBoundingClientRect().top};
         }""")
 
@@ -843,7 +847,8 @@ def test_fewer_stops_shows_on_home_only(srv, job_apply_home, monkeypatch):
 
     async def read(page):
         await page.wait_for_timeout(500)  # (a draw or two)
-        return await page.inner_text("#notices")
+        # (with jobs waiting, Home's tip is under More)
+        return await page.inner_text("#notices") + await page.text_content("#more-notices")
 
     home = _on_canned_page(_canned_desk(srv, monkeypatch, state), "home", read)
     away = _on_canned_page(_canned_desk(srv, monkeypatch, state), "openings", read)
@@ -868,15 +873,19 @@ def test_getting_started_folds_while_jobs_wait_and_remembers_the_persons_choice(
     desk = _canned_desk(srv, monkeypatch, _state("state-stops.json"))
 
     async def body(page):
+        # (Getting started is under More)
+        await page.evaluate("() => { document.getElementById('home-more').open = true; }")
         seen = {"load": await page.evaluate(read)}
         await page.click("#start-fold")
         seen["shown"] = await page.evaluate(read)
         await page.reload()
         await page.wait_for_selector("#plugin-version:not(:empty)")
+        await page.evaluate("() => { document.getElementById('home-more').open = true; }")
         seen["reload open"] = await page.evaluate(read)
         await page.click("#start-fold")
         await page.reload()
         await page.wait_for_selector("#plugin-version:not(:empty)")
+        await page.evaluate("() => { document.getElementById('home-more').open = true; }")
         seen["reload folded"] = await page.evaluate(read)
         seen["stored"] = await page.evaluate("() => localStorage.getItem('desk-start-fold')")
         return seen
@@ -996,7 +1005,8 @@ def test_a_job_answered_keeps_its_card_and_comes_back_in_its_place_open_with_the
         await _now(page, state, 101, status="running", need="")
         seen["going"] = await page.evaluate(_CARDS)
         seen["counts"] = {"needs": await page.inner_text("#needs-count"), "title": await page.title(),
-                          "tile": await page.inner_text("#tile-needs .num"), "menu": await page.inner_text("#nav-home")}
+                          "tile": await page.text_content("#tile-needs .num"),
+                          "menu": await page.inner_text("#nav-home")}
         seen["buttons"] = await page.locator('#needs [data-task="101"] button').count()
         await _back(page, state, 101, 20, "Second page")
         seen["back"] = await page.evaluate(_CARDS)
