@@ -5,6 +5,7 @@ Each test opens the real page in a browser. Made-up employers only: the repo is 
 import asyncio
 import copy
 import json
+import re
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -310,12 +311,12 @@ def test_the_menus_numbers_match_the_cards(srv, job_apply_home):
                        "applications": [str(want["applications"]), "count"],
                        "answers": [str(want["answers"]), "count"], "working": None, "settings": None,
                        "help": [str(want["help"]), "count"]}, numbers
-    answered, total = (int(n) for n in cards["answers"].removesuffix(" answered").split(" of "))
+    left, others = (int(n) for n in re.findall(r"\d+", cards["answers"]))
     assert cards == {"home": str(want["home"]), "openings bar": f"Not started {want['openings']}",
                      "openings": want["openings"], "applications": f"All {want['applications']}",
-                     "answers": f"{total - want['answers']} of {total} answered",
+                     "answers": f"6 of the most asked left, {want['answers'] - 6} others",
                      "help": f"Notes ({want['help']})"}, cards
-    assert answered == total - want["answers"]
+    assert left + others == want["answers"]
 
 
 def test_a_menu_number_is_hidden_at_zero(srv, monkeypatch):

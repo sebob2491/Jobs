@@ -7481,6 +7481,21 @@ def _asked_order(q: dict[str, Any], hourly: bool) -> tuple[int, int]:
     return 2 if hourly and q["id"] in _HOURLY_LAST else 1, -(q.get("seen") or 0)
 
 
+# What an application hardly ever asks (the government's, a board's, Medicare's): last on the card
+_RARELY = ("government_employee", "board_of_directors", "prominent_government_position", "medicare_exclusion")
+
+
+def for_the_card(questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The common questions (common_questions, in their order) as the Your answers card and Apply's window ask them: the
+    ones no application of the nightly's asked (`seen` 0) after the others, but for what hourly forms ask first, and
+    the rare ones last of all."""
+    hourly = config.desk_setup()["path"] == "hourly"
+
+    def place(q: dict[str, Any]) -> int:
+        return 2 if q["id"] in _RARELY else int(not q.get("seen") and not (hourly and q["id"] in _HOURLY_FIRST))
+    return sorted(questions, key=place)
+
+
 def _oldest_first(questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The age questions among these, in the places they have, the oldest first: a Yes to it answers the younger ones
     (yes_from), which are then not asked."""

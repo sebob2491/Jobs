@@ -41,24 +41,24 @@ def test_the_card_asks_the_unanswered_facts_saves_a_choice_and_keeps_the_answere
                 page.on("request", lambda r: posts.append(json.loads(r.post_data))
                         if r.url.endswith("/api/profile/fact") else None)
                 await open_desk(page, desk, "answers")
-                await page.wait_for_selector("#bank-card:not([hidden]) .bankh")
-                seen["heading"] = await page.inner_text("#bank .bankh h3")
-                seen["line"] = " ".join((await page.inner_text("#bank [data-note=background]")).split())
-                seen["facts"] = await page.eval_on_selector_all("#bank [data-fact]",
+                await page.wait_for_selector("#bank-rest .bankh", state="attached")
+                await page.evaluate("document.getElementById('bank-more').open = true")
+                seen["heading"] = await page.inner_text("#bank-rest .bankh h3")
+                seen["line"] = " ".join((await page.inner_text("#bank-rest [data-note=background]")).split())
+                seen["facts"] = await page.eval_on_selector_all("#bank-rest [data-fact]",
                                                                 "s => s.map((e) => e.dataset.fact)")
                 seen["options"] = await page.eval_on_selector_all(f"[data-fact='{FIRST}'] option",
                                                                   "o => o.map((e) => e.textContent)")
-                seen["first_row"] = await page.inner_text("#bank .bankq >> nth=0")
                 seen["count"] = await page.inner_text("#bank-count")
                 await page.select_option(f"[data-fact='{FIRST}']", "No")
                 await page.wait_for_selector(f"#bank-given [data-fact='{FIRST}']", state="attached")
-                seen["still_asked"] = await page.locator(f"#bank > .bankq [data-fact='{FIRST}']").count()
+                seen["still_asked"] = await page.locator(f"#bank-rest > .bankq [data-fact='{FIRST}']").count()
                 seen["given"] = await page.eval_on_selector(f"#bank-given [data-fact='{FIRST}']", "s => s.value")
                 seen["after"] = await page.inner_text("#bank-count")
-                seen["facts_after"] = await page.locator("#bank [data-fact]").count()
+                seen["facts_after"] = await page.locator("#bank-rest [data-fact]").count()
                 await page.click("#bank-done > summary")
                 await page.select_option(f"#bank-given [data-fact='{FIRST}']", "")  # (emptied again)
-                await page.wait_for_selector(f"#bank [data-fact='{FIRST}']", state="attached")
+                await page.wait_for_selector(f"#bank-rest [data-fact='{FIRST}']", state="attached")
                 await browser.close()
                 return seen
         finally:
@@ -68,18 +68,18 @@ def test_the_card_asks_the_unanswered_facts_saves_a_choice_and_keeps_the_answere
     assert seen["heading"] == "About your background" and seen["line"] == LINE, seen
     assert len(seen["facts"]) == 10 and seen["facts"][0] == FIRST, seen  # (the profile says two already)
     assert seen["options"] == ["", "Yes", "No"], seen
-    assert seen["first_row"].startswith("Do you have a relative or close friend"), seen
     assert posts == [{"key": FIRST, "answer": "No"}, {"key": FIRST, "answer": ""}], posts
     assert seen["still_asked"] == 0 and seen["given"] == "No" and seen["facts_after"] == 9, seen
-    total = len(desk.state()["bank"]) + 12
-    assert seen["count"] == f"2 of {total} answered" and seen["after"] == f"3 of {total} answered", seen
+    others = len(desk.state()["bank"]) - 6 + 10
+    assert seen["count"] == f"6 of the most asked left, {others} others", seen
+    assert seen["after"] == f"6 of the most asked left, {others - 1} others", seen
     assert config.Profile.load().get(FIRST) is None  # (emptied)
 
 
-def test_the_fewer_stops_tip_is_homes_alone_and_leads_to_the_first_fact(srv, job_apply_home):
+def test_the_fewer_stops_tip_is_homes_alone_and_leads_to_the_most_asked(srv, job_apply_home):
     """Test 7: the tip about the questions not answered yet shows on Home with Answer them, not on Openings or Your
     answers; its words never send the person to Claude for the background; Answer them lands on Your answers with the
-    focus on the first unanswered fact."""
+    focus on the most asked question, and the rest unfolded."""
     desk = _desk(srv)
     left = sum(1 for q in [*desk.state()["bank"], *desk.state()["facts"]] if q.get("answer") in (None, ""))
 
@@ -101,7 +101,8 @@ def test_the_fewer_stops_tip_is_homes_alone_and_leads_to_the_first_fact(srv, job
                 await page.click("[data-act=answer-common]")
                 await page.wait_for_selector("body[data-page=answers]")
                 seen["page"] = await page.evaluate("document.body.dataset.page")
-                seen["focus"] = await page.evaluate("document.activeElement.dataset.fact || ''")
+                seen["focus"] = await page.evaluate("document.activeElement.dataset.bank || ''")
+                seen["open"] = await page.evaluate("document.getElementById('bank-more').open")
                 await browser.close()
                 return seen
         finally:
@@ -111,7 +112,7 @@ def test_the_fewer_stops_tip_is_homes_alone_and_leads_to_the_first_fact(srv, job
     assert seen["home"] == f"Fewer stops: {left} common questions are not answered yet. Answer them ✕", seen
     assert seen["asks"] == ["Answer them"] and "ask Claude" not in seen["home"], seen
     assert seen["openings"] == 0 and seen["answers"] == 0, seen
-    assert seen["page"] == "answers" and seen["focus"] == FIRST, seen
+    assert seen["page"] == "answers" and seen["focus"] == desk.state()["bank"][0]["id"] and seen["open"], seen
 
 
 def test_the_dialog_with_only_the_questions_line_says_answer_them_or_not_now(srv, job_apply_home):
@@ -265,13 +266,15 @@ def test_each_group_of_facts_has_its_own_line_and_the_employer_list_waits_for_jo
     desk = _desk(srv)
 
     async def card(page) -> dict:
-        await page.wait_for_selector("#bank-card:not([hidden]) .bankh")
+        await page.wait_for_selector("#bank-rest .bankh", state="attached")
+        await page.evaluate("document.getElementById('bank-more').open = true")
         return {"notes": await page.eval_on_selector_all(
-                    "#bank [data-note]", "ns => ns.map((n) => [n.dataset.note, n.innerText.trim()])"),
+                    "#bank-rest [data-note]", "ns => ns.map((n) => [n.dataset.note, n.innerText.trim()])"),
                 "order": await page.eval_on_selector_all(
-                    "#bank [data-note], #bank [data-fact], #bank [data-blocked]",
+                    "#bank-rest [data-note], #bank-rest [data-fact], #bank-rest [data-blocked]",
                     "es => es.map((e) => e.dataset.note || e.dataset.fact || 'blocked:' + e.dataset.blocked)"),
-                "employers": await page.inner_text("#bank .bankq:has([data-fact='history.all_employers_listed']) span")}
+                "employers": await page.inner_text(
+                    "#bank-rest .bankq:has([data-fact='history.all_employers_listed']) span")}
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -283,9 +286,10 @@ def test_each_group_of_facts_has_its_own_line_and_the_employer_list_waits_for_jo
                 data["work_history"], data["history"] = [], {"previous_employers": []}
                 file.write_text(yaml.safe_dump(data), encoding="utf-8")
                 await page.reload()
-                await page.wait_for_selector("#bank [data-blocked]")
-                seen["blocked"] = await page.inner_text("#bank [data-blocked]")
-                seen["choices"] = await page.locator("#bank [data-fact='history.all_employers_listed']").count()
+                await page.wait_for_selector("#bank-rest [data-blocked]", state="attached")
+                await page.evaluate("document.getElementById('bank-more').open = true")
+                seen["blocked"] = await page.inner_text("#bank-rest [data-blocked]")
+                seen["choices"] = await page.locator("#bank-rest [data-fact='history.all_employers_listed']").count()
                 await browser.close()
                 return seen
         finally:
@@ -308,9 +312,9 @@ def test_each_group_of_facts_has_its_own_line_and_the_employer_list_waits_for_jo
 
 
 @pytest.mark.parametrize("path", ["hourly", "office"])
-def test_the_card_shows_hourly_works_questions_above_the_background_in_the_desks_order(srv, job_apply_home, path):
-    """For hourly work the card asks what hourly forms ask first, above About your background (the government's and
-    patents among it, last); any other path keeps the background first and the most asked after it."""
+def test_the_card_shows_the_most_asked_questions_and_folds_the_rest_and_the_background(srv, job_apply_home, path):
+    """The card shows the six most asked (for hourly work what its forms ask first); the others, and About your
+    background last, wait in the fold."""
     job_apply_home.mkdir(parents=True, exist_ok=True)
     (job_apply_home / "desk.json").write_text(json.dumps({"setup_path": path}), encoding="utf-8")
     desk = _desk(srv)
@@ -321,20 +325,23 @@ def test_the_card_shows_hourly_works_questions_above_the_background_in_the_desks
             async with person_browser() as browser:
                 page = await browser.new_page(viewport={"width": 1200, "height": 900})
                 await open_desk(page, desk, "answers")
-                await page.wait_for_selector("#bank-card:not([hidden]) .bankh")
-                got = await page.eval_on_selector_all("#bank [data-bank], #bank [data-fact]",
+                await page.wait_for_selector("#bank-rest .bankh", state="attached")
+                await page.evaluate("document.getElementById('bank-more').open = true")
+                got = await page.eval_on_selector_all("#bank [data-bank], #bank-rest [data-bank], "
+                                                      "#bank-rest [data-fact]",
                                                       "s => s.map((e) => e.dataset.bank || e.dataset.fact)")
+                shown = await page.locator("#bank [data-bank]").count()
                 await browser.close()
-                return got
+                return got, shown
         finally:
             await desk.stop()
 
-    got = run(go())
-    bank = [q["id"] for q in desk.state()["bank"] if q.get("answer") in (None, "")][:4]
+    got, shown = run(go())
+    bank = [q["id"] for q in desk.state()["bank"] if q.get("answer") in (None, "")]
     open_facts = [f for f in desk.state()["facts"] if f["answer"] is None]
     groups = list(dict.fromkeys(f["group"] for f in open_facts))  # (the card draws them a group at a time)
     facts = [f["key"] for f in sorted(open_facts, key=lambda f: groups.index(f["group"]))]
-    assert got == (bank + facts if path == "hourly" else facts + bank), got
+    assert got == bank + facts and shown == 6, got
     if path == "hourly":
         assert got[0] == "weekends" and got.index("background.intellectual_property") \
             > got.index("background.board_member"), got

@@ -3819,13 +3819,14 @@ def test_the_common_questions_are_asked_once_on_the_page_and_kept(srv, job_apply
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await open_desk(page, desk, "answers")
-                await page.click("#bank [data-act=bank-all]")  # (the most asked four show until Show all)
-                await page.wait_for_selector("#bank-card:not([hidden]) select[data-bank=shift]")
-                # (the card counts the profile's background facts with the bank's questions: one more than before)
-                before = int((await page.text_content("#bank-count") or "0").split()[0])
+                await page.click("#bank-more > summary")  # (the six most asked show; the rest in one fold)
+                await page.wait_for_selector("#bank-rest select[data-bank=shift]")
+                # (the card counts the profile's background facts with the bank's questions: one fewer than before)
+                others = "parseInt(/(\\d+) others/.exec(document.getElementById('bank-count').textContent)[1])"
+                before = await page.evaluate(others)
                 await page.select_option("select[data-bank=shift]", "Nights")
                 await page.wait_for_function(
-                    "n => document.getElementById('bank-count').textContent.startsWith(n + ' of')", arg=before + 1)
+                    f"n => {others} === n", arg=before - 1)
                 assert await page.eval_on_selector("#bank-given select[data-bank=shift]", "s => s.value") == "Nights"
                 await browser.close()
         finally:
@@ -7032,16 +7033,17 @@ def test_each_switch_that_is_on_is_said_under_the_openings_head(srv, job_apply_h
     assert searched == [], searched
 
 
-def test_the_common_questions_show_the_most_asked_four_and_site_passwords_only_the_saved(srv, job_apply_home):
+def test_the_common_questions_show_the_most_asked_six_and_site_passwords_only_the_saved(srv, job_apply_home):
     """The review of Oct 18 (U10): twelve open Common questions pushed Site passwords below the fold, and that card
-    showed eight grey "not saved" pills under "0 of 8 saved". The card shows the four questions most applications
-    asked (question_bank.yaml's `seen`) with "Show all N"; Site passwords a pill only for each one saved."""
+    showed eight grey "not saved" pills under "0 of 8 saved". The card shows the six questions most applications
+    asked (question_bank.yaml's `seen`), the rest in one fold; Site passwords a pill only for each one saved."""
     desk = Desk(srv)
     desk.applier.start = lambda: None
     desk.search.update(status="done", at=time.time())
     bank = desk.state()["bank"]
-    assert len(bank) > 4 and all(isinstance(q.get("seen"), int) for q in bank), bank
-    most = [q["id"] for q in sorted(bank, key=lambda q: -q["seen"])][:4]  # (stable: the bank's order among equals)
+    assert len(bank) > 6 and all(isinstance(q.get("seen"), int) for q in bank), bank
+    others = len(bank) - 6 + sum(1 for f in desk.state()["facts"] if f["answer"] is None)
+    most = [q["id"] for q in sorted(bank, key=lambda q: -q["seen"])][:6]  # (stable: the bank's order among equals)
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -7053,15 +7055,17 @@ def test_the_common_questions_show_the_most_asked_four_and_site_passwords_only_t
                 await page.wait_for_selector("#bank-card:not([hidden]) [data-bank]")
                 seen["shown"] = await page.eval_on_selector_all("#bank [data-bank]",
                                                                 "bs => bs.map((b) => b.dataset.bank)")
-                seen["link"] = await page.inner_text("#bank [data-act=bank-all]")
+                seen["fold"] = await page.inner_text("#bank-more > summary")
+                seen["hidden"] = not await page.is_visible("#bank-rest [data-bank]")
+                seen["pill"] = await page.inner_text("#bank-count")
                 await press_menu(page, "settings/passwords")
                 seen["pills"] = await page.inner_text("#pw-state")
                 seen["pills_hidden"] = await page.is_hidden("#pw-state")
                 seen["count"] = await page.inner_text("#pw-count")
                 await press_menu(page, "answers")
-                await page.click("#bank [data-act=bank-all]")
-                await page.wait_for_selector("#bank [data-act=bank-all]", state="detached")
-                seen["all"] = await page.eval_on_selector_all("#bank [data-bank]",
+                await page.click("#bank-more > summary")
+                await page.wait_for_selector("#bank-rest [data-bank]")
+                seen["all"] = await page.eval_on_selector_all("#bank [data-bank], #bank-rest [data-bank]",
                                                               "bs => bs.map((b) => b.dataset.bank)")
                 config.secrets_path().write_text("workday_password: a\n", encoding="utf-8")
                 await press_menu(page, "settings/passwords")
@@ -7080,8 +7084,9 @@ def test_the_common_questions_show_the_most_asked_four_and_site_passwords_only_t
 
     seen = run(go())
     assert seen["shown"] == most, seen
-    assert seen["link"] == f"Show all {len(bank)}", seen
-    assert sorted(seen["all"]) == sorted(q["id"] for q in bank) and seen["all"][:4] == most, seen
+    assert seen["fold"] == f"More, asked less often ({others})" and seen["hidden"], seen
+    assert seen["pill"] == f"6 of the most asked left, {others} others", seen
+    assert sorted(seen["all"]) == sorted(q["id"] for q in bank) and seen["all"][:6] == most, seen
     assert seen["pills"] == "" and seen["pills_hidden"], seen
     # (the job systems' passwords alone: the inbox's app password and the API key aren't in the count)
     systems = len([n for n in desk.state()["passwords"] if n not in ("email", "anthropic")])
@@ -7168,10 +7173,10 @@ def _preflight_desk(srv, url: str, ats: str) -> Desk:
 
 def test_see_to_these_first_for_the_common_questions_shows_them_all(srv, job_apply_home):
     """The review of U11: See to these first, when the common questions came first, went to their card, which showed
-    only the most asked four while every one unanswered stops a job. It shows them all."""
+    only the most asked while every one unanswered stops a job. It shows them all."""
     desk = _preflight_desk(srv, "https://boards.greenhouse.io/example/jobs/1", "greenhouse")  # (no account, no code)
     unanswered = [q["id"] for q in desk.state()["bank"] if q.get("answer") in (None, "")]
-    assert len(unanswered) > 4, unanswered
+    assert len(unanswered) > 6, unanswered
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -7180,8 +7185,8 @@ def test_see_to_these_first_for_the_common_questions_shows_them_all(srv, job_app
             async with person_browser() as browser:
                 page = await browser.new_page(viewport={"width": 1200, "height": 700})
                 await open_desk(page, desk, "answers")
-                await page.wait_for_selector("#bank-card:not([hidden]) [data-act=bank-all]")
-                seen["before"] = await page.locator("#bank [data-bank]").count()
+                await page.wait_for_selector("#bank-more:not([hidden])")
+                seen["before"] = await page.locator("#bank-card [data-bank]:visible").count()
                 await press_menu(page, "openings")
                 await page.evaluate("selectRecommended()")
                 await page.click("#apply")
@@ -7190,8 +7195,8 @@ def test_see_to_these_first_for_the_common_questions_shows_them_all(srv, job_app
                                                                "ls => ls.map((l) => l.innerText)")
                 await page.keyboard.press("Enter")  # (See to these first)
                 await page.wait_for_selector("#preflight", state="hidden")
-                await page.wait_for_selector("#bank [data-act=bank-all]", state="detached")
-                seen["after"] = await page.eval_on_selector_all("#bank [data-bank]",
+                await page.wait_for_selector("#bank-more[open]")
+                seen["after"] = await page.eval_on_selector_all("#bank [data-bank], #bank-rest [data-bank]",
                                                                 "bs => bs.map((b) => b.dataset.bank)")
                 seen["in_view"] = await page.evaluate("(() => { const r = document.getElementById('bank-h')"
                                                       ".getBoundingClientRect(); "
@@ -7204,7 +7209,7 @@ def test_see_to_these_first_for_the_common_questions_shows_them_all(srv, job_app
 
     seen = run(go())
     assert len(seen["said"]) == 1 and "common question" in seen["said"][0], seen
-    assert seen["before"] == 4 and sorted(seen["after"]) == sorted(unanswered) and seen["in_view"], seen
+    assert seen["before"] == 6 and sorted(seen["after"]) == sorted(unanswered) and seen["in_view"], seen
     assert seen["tasks"] == [], seen
 
 

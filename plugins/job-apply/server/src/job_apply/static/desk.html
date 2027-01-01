@@ -1264,6 +1264,7 @@ body.stopped > :not(#stopped) { display: none; }
           <p class="small" style="margin: 12px 18px 0">Most applications ask these, and your profile doesn't say. Answer once:
             the desk fills them in at every employer from then on (kept with your other answers, lower on this page).</p>
           <div id="bank"></div>
+          <details id="bank-more" hidden><summary id="bank-more-said"></summary><div id="bank-rest"></div></details>
           <details id="bank-done" hidden><summary>Your answers</summary><div id="bank-given"></div></details>
         </section>
         <p class="page-none" id="bank-none" hidden>No common questions to show yet.</p>
@@ -2928,12 +2929,12 @@ async function applyTicked(urls, auto) {
 // Accounts and passwords with that job system's form open), on its own page (Your answers, or Settings' Email codes or Accounts and
 // passwords), scrolled to
 function seeToCommon() {
-  bankAll = true;  // (every one unanswered, not only the most asked four: each stops a job)
+  $("bank-more").open = true;  // (every one unanswered, not only the most asked: each stops a job)
   goTo("answers");  // (its card's page)
   renderBank();
   $("bank-card").scrollIntoView({block: "start"});
-  const first = document.querySelector("#bank [data-fact], #bank [data-bank]");
-  if (first) first.focus();  // (the facts come first in the card)
+  const first = document.querySelector("#bank [data-bank], #bank-rest [data-bank], #bank-rest [data-fact]");
+  if (first) first.focus();
 }
 function seeToFirst(line) {
   if (/common question/i.test(line) && !$("bank-card").hidden) {
@@ -4925,33 +4926,31 @@ function renderStart() {
   if ($("start-lines").dataset.html !== html) { $("start-lines").innerHTML = html; $("start-lines").dataset.html = html; }
 }
 
-// The unanswered ones the card shows until Show all is pressed: the first the desk gives (the most asked, or for hourly
-// work what its forms ask first), so the cards under it stay in sight on a first visit
-const BANK_SHOWN = 4;
-let bankAll = false;
-
+// The card: of the six most asked (the first the desk gives: autofill's for_the_card) the ones not answered yet; the rest
+// in one fold, the yes or no about the person's background last; then the answers given
+const BANK_FIRST = 6;
 function renderBank() {
   const bank = state.bank || [], facts = state.facts || [];
   $("bank-card").hidden = !bank.length && !facts.length;
   $("bank-none").hidden = !!bank.length || !!facts.length;  // (its page says so in a line, while there's no card)
   const open = bank.filter(unanswered), given = bank.filter((q) => !open.includes(q));
   const openFacts = facts.filter(unanswered), givenFacts = facts.filter((f) => !openFacts.includes(f));
-  $("bank-count").textContent = bankSaid();
-  $("bank-count").className = "pill " + (open.length || openFacts.length ? "warn" : "good");
-  // (in the order the desk gives them: the most asked first, or for hourly work what its forms ask first)
-  const shown = bankAll ? open : open.slice(0, BANK_SHOWN);
-  const more = open.length - shown.length;
+  const most = bank.slice(0, BANK_FIRST), first = most.filter(unanswered), rest = open.filter((q) => !first.includes(q));
+  const others = rest.length + openFacts.length, other = `${others} other${others === 1 ? "" : "s"}`;
+  $("bank-count").textContent = first.length ? `${first.length} of the most asked left${others ? `, ${other}` : ""}`
+    : others ? `${other} left` : "All answered";
+  $("bank-count").className = "pill " + (first.length ? "warn" : "good");
   // (by group, each under its own line: what the desk does with a Yes and a No differs from one group to the next)
   const groups = [...new Set(openFacts.map((f) => f.group))];
   const background = openFacts.length ? [{key: "facts-h", html: `<div class="bankh"><h3 class="t">About your background</h3></div>`},
     ...groups.flatMap((g) => { const of = openFacts.filter((f) => f.group === g);
       return [{key: `note:${g}`, html: `<p class="small factnote" data-note="${esc(g)}">${esc(of[0].note || "")}</p>`},
         ...of.map(factQuestion)]; })] : [];
-  const questions = [...shown.map(bankQuestion), ...(more ? [{key: `more:${open.length}`, html: `<p class="bankq"><button
-    class="link" data-act="bank-all">Show all ${open.length}</button></p>`}] : [])];
-  // (for hourly work those come first: the background questions are the government's and patents among others)
-  patch($("bank"), (state.profile || {}).setup_path === "hourly" ? [...questions, ...background]
-    : [...background, ...questions]);
+  patch($("bank"), first.length || !others ? first.map(bankQuestion)
+    : [{key: "most-done", html: `<p class="small bankq">You have answered the most asked ones.</p>`}]);
+  $("bank-more").hidden = !others;
+  $("bank-more-said").textContent = `More, asked less often (${others})`;
+  patch($("bank-rest"), [...rest.map(bankQuestion), ...background]);
   $("bank-done").hidden = !given.length && !givenFacts.length;
   patch($("bank-given"), [...givenFacts.map(factQuestion), ...given.map(bankQuestion)]);
 }
@@ -8961,7 +8960,6 @@ document.addEventListener("click", (e) => {
     act(() => api(`/api/job/${Number(job)}/status`, {status: t.dataset.status}));
   }
   if (a === "follow-up") followUp(Number(job));
-  if (a === "bank-all") { bankAll = true; renderBank(); }
   if (a === "answer-common") seeToCommon();
   if (a === "ap-see") { apSeeing = !apSeeing; render(); }
   if (a === "ap-more") { apMoreOpen = !apMoreOpen; renderAutopilot(); }

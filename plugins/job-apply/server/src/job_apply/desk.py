@@ -4309,7 +4309,8 @@ class Desk:
             # what's worked: the person's own outcomes by group (the What's working card; None before any is sent)
             "outcomes": made["outcomes"],
             # the common questions, with the person's answers (a profile that doesn't read: worked out each time)
-            "bank": autofill.common_questions(prof) if profile_problem else autofill.common_questions_now(prof),
+            "bank": autofill.for_the_card(autofill.common_questions(prof) if profile_problem
+                                          else autofill.common_questions_now(prof)),
             "facts": config.profile_facts(prof),  # ...and the yes/no facts about the background (the same card)
             "area": search_area(),  # where Find jobs searches
             "current": self.applier.current,

@@ -1718,3 +1718,23 @@ def test_a_bracket_that_makes_the_age_a_minors_is_asked(label):
 def test_full_time_never_takes_longer_hours_and_the_exact_words_win(options, picked):
     value = _value("Type of Employment Desired", _sections(answers=[_own("schedule_type", "Full Time")]), options)
     assert (value and autofill.choose_option(value, options)) == picked, value
+
+
+@pytest.mark.parametrize("path", ["hourly", "technician"])
+def test_the_card_asks_the_rare_ones_and_the_ones_never_seen_last(job_apply_home, path):
+    """The card's order and Apply's window's, alone: what no application asked (`seen` 0) comes after what some did,
+    but for what hourly forms ask first, and the government's, a board's and Medicare's come last of all. The bank
+    and common_questions keep theirs."""
+    job_apply_home.mkdir(parents=True, exist_ok=True)
+    (job_apply_home / "desk.json").write_text(json.dumps({"setup_path": path}), encoding="utf-8")
+    asked = autofill.common_questions(config.Profile({"personal": {"first_name": "Sam"}}))
+    card = autofill.for_the_card(asked)
+    ids = [q["id"] for q in card]
+    assert sorted(ids) == sorted(q["id"] for q in asked) and ids != [q["id"] for q in asked]
+    rare = {"government_employee", "board_of_directors", "prominent_government_position", "medicare_exclusion"}
+    assert set(ids[-4:]) == rare, ids
+    first = set(autofill._HOURLY_FIRST) if path == "hourly" else set()
+    seen = [q["seen"] for q in card[:-4] if q["id"] not in first]
+    never = seen.count(0)
+    assert not any(seen[len(seen) - never:]) and bool(never) == (path != "hourly"), seen
+    assert ids[0] == ("weekends" if path == "hourly" else "heard_about"), ids

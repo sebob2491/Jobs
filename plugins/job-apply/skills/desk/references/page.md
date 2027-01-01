@@ -47,8 +47,9 @@
   - The emails are the ones the track-responses skill logged, read through the Gmail
     connector with `email_tracking` on (**Let Claude look for replies in my email**, Settings, Job search): never with the desk's email app password.
 - **Common questions** (a card, while any are unanswered) asks the questions most
-  applications ask that the profile doesn't answer (`data/question_bank.yaml`): the four
-  most asked (each entry's `seen`), with **Show all** for the rest. Answered once, each goes to `answers.yaml` and fills that question at every employer from then on;
+  applications ask that the profile doesn't answer (`data/question_bank.yaml`): the six
+  most asked (each entry's `seen`; for hourly work what its forms ask first), with **More, asked less often** for the
+  rest and the background questions. Answered once, each goes to `answers.yaml` and fills that question at every employer from then on;
   **Your answers** under it shows the ones given. Claude can ask them in chat too
   (`common_questions`, as setup does). Below it on the same page (Your answers, in the side menu),
   **Answers the desk remembers** lists each answer remembered from a job's card, with **Change**
