@@ -2106,14 +2106,15 @@ def _write_answers(data: dict[str, Any], entries: list[Any]) -> None:
 
 
 def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched: str = "",
-                section: str = "") -> dict[str, Any]:
+                section: str = "", job: int | None = None) -> dict[str, Any]:
     """Remember the answer to a question for every later application that asks it; with `at`, only for those at that
     employer (the person's ID there: autofill.same_employer_as tells the employer), and with no answer (None) that the
     person left it empty there (it isn't asked at that employer again). `matched`: the earlier question's words this
     one was taken to repeat (the person said yes to a suggested answer: similar.py), kept beside it. `section`: the
     form's section the box was under, kept where it's another person's or thing's (an emergency contact's, a
     reference's): the answer is given under that section alone (autofill._answer_bank); "" otherwise, which says the
-    box was the person's own.
+    box was the person's own. `job`: the application whose card it was typed on, kept for a question about pay, where
+    it goes before the fair pay (autofill._fair_pay).
     Everything else in answers.yaml stays; a file that doesn't parse is left untouched
     (ValueError) rather than overwritten."""
     from .autofill import same_employer_as  # (autofill reads this module)
@@ -2148,6 +2149,8 @@ def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched
             entry["matched"] = matched.strip()
         # (kept on every save, "" for the person's own: an entry with none was saved before, and its section unknown)
         entry["section"] = section.strip()
+        if job is not None:
+            entry["job"] = job
         _put_answer(data, replaced, entry, [entry, *entries])
     return entry
 

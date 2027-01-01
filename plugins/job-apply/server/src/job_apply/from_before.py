@@ -38,7 +38,7 @@ def found(run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any]
     # (with what the page says over and round it, which may be why the fill gives it no remembered answer; and never one
     # remembered from this job's card for another box with the same words)
     field = {k: q[k] for k in ("id", "label", "kind", "options", "section", "sublabel", "role", "group", "around",
-                               "above", "heading", "named_by", "skill_row", *autofill.TAKES,
+                               "above", "heading", "named_by", "skill_row", *autofill.TAKES, *autofill.PAY_TAKES,
                                *(autofill.PHENOMS if q.get("phenom") else ()))
              if k in q}
     if autofill.not_asked(q, run.remembered):

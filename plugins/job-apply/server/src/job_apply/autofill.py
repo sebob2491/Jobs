@@ -5929,19 +5929,26 @@ def _fair_pay(field: dict, prof: Profile, job: dict | None) -> Answer | None:
     if kept is None or not fair_pay.chosen(kept) or not job or field.get("unasked") \
             or kind not in ("text", "textarea", "number"):
         return None
-    section = norm(field.get("section"))
-    if _PAST_BLOCK.search(section) or anothers_section(field.get("section")):
+    if any(isinstance(item, dict) and item.get("job") is not None and item["job"] == job.get("id")
+           and _bare_question(str(item.get("question") or "")) == _bare_question(str(field.get("label") or ""))
+           for item in _listed(prof.get("answers"))):
+        return None  # (typed on this application's own card: theirs goes in)
+    headings = [str(field.get(k) or "") for k in ("section", "pay_under")]
+    if any(_PAST_BLOCK.search(norm(h)) or anothers_section(h) or not fair_pay.plain_heading(norm(h), norm(
+            job.get("title"))) for h in headings):
         return None
     label = norm(clean_label(re.sub(r"/", " or ", re.sub(r"(?i)\$?\s*/\s*(?=(?:hour|hr|year|yr)\b)", " per ",
                                                          str(field.get("label") or "")))))
-    beside = norm(" ".join(str(field.get(k) or "") for k in ("section", "sublabel", "around", "above")))
-    unit = fair_pay.asked(label, beside)
+    beside = norm(" ".join(str(field.get(k) or "") for k in ("sublabel", "around", "above", "pay_near")))
+    number = kind == "number" or bool(field.get("numeric")) or field.get("input_type") == "number" \
+        or bool(re.search(r"\b(?:numbers?|digits|numeric) only\b|\bonly (?:numbers|digits)\b", beside))
+    unit = fair_pay.asked(label, beside, number)
     if unit is None:
         return None
     got = fair_pay.figure(job, unit, kept=kept, hourly=pay.desired_hourly(prof.get("preferences.desired_hourly")),
                           yearly=pay.desired_yearly(prof.get("preferences.desired_salary")),
-                          span=bool(re.search(r"\brange\b", label)), salary="salary" in label.split(),
-                          number=kind == "number" or bool(field.get("numeric")) or field.get("input_type") == "number")
+                          span=bool(re.search(r"\brange\b", label)), number=number,
+                          named=bool(fair_pay.units(label)), room=field.get("max_length"))
     return Answer(*got) if got else None
 
 
@@ -7490,6 +7497,7 @@ def _shows_entrys(f: dict, entry: dict, attr: str) -> bool:
 # What a question about a box of one of Phenom's pages carries beside its words: whose job or school it is about, and
 # that it takes a date
 TAKES = ("date", "input_type", "numeric")  # what a box to type in takes: a date in its own form, a number
+PAY_TAKES = ("max_length", "pay_near", "pay_under")  # what fair_pay.py reads of a box about pay, and no other rule
 PHENOMS = ("phenom", "whose", "row_key", "sublabel", "role", "date", "input_type")
 
 
@@ -8482,6 +8490,7 @@ def _asked(f: dict) -> dict:
     # found its box again)
     return asked_with(f, ("id", "kind", "label", "section", "sublabel", "required", "options", "role", "unseen",
                           "twin", "row_text", "skill_row", "site_adds", "around", "above", *TAKES,
+                          *(PAY_TAKES if "pay_near" in f else ()),
                           *(("heading", "named_by") if f.get("phenom") else ())))
 
 

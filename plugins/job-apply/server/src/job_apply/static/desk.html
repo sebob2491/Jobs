@@ -4815,31 +4815,36 @@ function renderWorking() {
 }
 
 // The common questions: unanswered first (each saved as it's chosen or typed), then the answers given, to change
-// (the pay: each job's own, or one figure for all of them. It opens on the first, and is kept at its Save alone)
+// (the pay: each job's own, or one figure for all of them. Nothing is chosen until they choose, and it's kept, or taken away, at its Save alone)
 const FAIR_PAY = "The fair pay for each job";
 const fairPay = (said) => (said || "").toLowerCase().startsWith(FAIR_PAY.toLowerCase());
 function payQuestion(q) {
-  const own = !!q.answer && !fairPay(q.answer);
-  const figure = own ? q.answer : ((q.answer || "").match(/never (?:less than|under)\s+(.+)$/i) || [, ""])[1];
-  return {key: `${q.id}:${q.answer || ""}`, html: `<div class="bankq" role="group" aria-labelledby="pay-ask"><span id="pay-ask">What pay should the desk ask for?</span>
-    <select data-bank="${esc(q.id)}" data-pay="how" aria-labelledby="pay-ask"><option value="fair"${own ? "" : " selected"}>${FAIR_PAY}</option><option value="own"${own ? " selected" : ""}>Always this</option></select>
-    <p class="small" data-pay-note${own ? " hidden" : ""}>The middle of the pay the job's posting gives. Where it gives none, the desk asks you, or uses the lowest pay in your profile.</p>
-    <input type="text" data-pay="figure" value="${esc(figure)}" autocomplete="off" aria-label="${own ? PAY_FIGURE.own[0] : PAY_FIGURE.fair[0]}" placeholder="${own ? PAY_FIGURE.own[1] : PAY_FIGURE.fair[1]}">
-    <div><button type="button" data-pay="save">Save</button></div></div>`};
+  const how = !q.answer ? "" : fairPay(q.answer) ? "fair" : "own", off = how ? "" : " hidden";
+  const figure = how === "own" ? q.answer : ((q.answer || "").match(/never (?:less than|under)\s+(.+)$/i) || [, ""])[1];
+  const choice = (value, words) => `<option value="${value}"${value === how ? " selected" : ""}>${words}</option>`;
+  const [name, hint] = PAY_FIGURE[how || "fair"];
+  return {key: `${q.id}:${q.answer || ""}`, html: `<div class="bankq" role="group" aria-labelledby="pay-ask"${how ? " data-pay-kept" : ""}><span id="pay-ask">What pay should the desk ask for?</span>
+    <select data-bank="${esc(q.id)}" data-pay="how" aria-labelledby="pay-ask">${choice("", how ? "No answer (take mine away)" : "Choose...")}${choice("fair", FAIR_PAY)}${choice("own", "Always this")}</select>
+    <p class="small" data-pay-note${how === "own" ? " hidden" : ""}>${how ? "" : `Suggested: ${FAIR_PAY}. `}The middle of the pay the job's posting gives. Where it gives none, the desk asks you, or uses the lowest pay in your profile.</p>
+    <input type="text" data-pay="figure" value="${esc(figure)}" autocomplete="off" aria-label="${name}" placeholder="${hint}"${off}>
+    <div><button type="button" data-pay="save"${off}>Save</button></div></div>`};
 }
 const PAY_FIGURE = {fair: ["Never less than (optional)", "Never less than (optional), such as $18 per hour"],
   own: ["The pay for every job", "Such as $28 per hour or $60,000 per year"]};
 function payHow(box) {
   const how = box.querySelector('[data-pay="how"]').value, figure = box.querySelector('[data-pay="figure"]');
-  [figure.ariaLabel, figure.placeholder] = PAY_FIGURE[how];
-  box.querySelector("[data-pay-note]").hidden = how !== "fair";
+  if (how) [figure.ariaLabel, figure.placeholder] = PAY_FIGURE[how];
+  figure.hidden = !how;
+  box.querySelector('[data-pay="save"]').hidden = !how && !("payKept" in box.dataset);
+  box.querySelector("[data-pay-note]").hidden = how === "own" || !how && "payKept" in box.dataset;
 }
 function keepPay(box) {
-  const fair = box.querySelector('[data-pay="how"]').value === "fair";
+  const how = box.querySelector('[data-pay="how"]').value;
   const figure = box.querySelector('[data-pay="figure"]').value.trim();
-  if (!fair && !figure) { box.querySelector('[data-pay="figure"]').focus(); return; }
+  if (!how && !("payKept" in box.dataset)) return;
+  if (how === "own" && !figure) { box.querySelector('[data-pay="figure"]').focus(); return; }
   act(async () => carriedToast(await api("/api/bank", {id: "desired_pay",
-    answer: fair ? FAIR_PAY + (figure ? `, never less than ${figure}` : "") : figure})));
+    answer: how === "fair" ? FAIR_PAY + (figure ? `, never less than ${figure}` : "") : how ? figure : ""})));
 }
 document.addEventListener("click", (e) => { if (e.target.dataset?.pay === "save") keepPay(e.target.closest(".bankq")); });
 document.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.dataset?.pay === "figure") keepPay(e.target.closest(".bankq")); });

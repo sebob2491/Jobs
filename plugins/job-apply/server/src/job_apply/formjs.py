@@ -1093,6 +1093,39 @@ EXTRACT_JS = r"""
     }
     return '';
   };
+  // What stands beside a box about pay, whatever its label says ("/ mo", "In thousands", a placeholder's "per hour"):
+  // its hints, and the words in its own wrapper, or up to the next box, label or heading where many share one. And the
+  // heading it's under ("Night shift"), which sectionOf gives only for a marked section (fair_pay.py reads both)
+  const PAY_ASKED = /\b(?:salary|pay|compensation|wages?|rate)\b/i;
+  const PAY_HEADING = 'h2, h3, h4, h5, h6, legend, [role="heading"]';
+  const nearPay = (el, label) => {
+    const said = [el.placeholder, el.title, ...(el.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean)
+      .map((id) => txt(document.getElementById(id)))];
+    if (/^(?:numeric|decimal)$/i.test(el.inputMode || '')) said.push('numbers only');
+    const controls = (n) => [...(n.matches(CHOICE) ? [n] : []), ...n.querySelectorAll(CHOICE)].filter((x) => x !== el && visible(x));
+    const own = new Set([...(el.labels || []), ...(el.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean)
+      .map((id) => document.getElementById(id)).filter(Boolean)]);
+    for (let n = el, d = 0; n.parentElement && d < 4; n = n.parentElement, d++) {
+      const parent = n.parentElement, shared = parent === document.body || parent.tagName === 'FORM' || controls(parent).length > 0;
+      if (d && shared) break;
+      for (const way of ['nextSibling', 'previousSibling']) {
+        for (let s = n[way]; s; s = s[way]) {
+          if (s.nodeType === Node.TEXT_NODE) { said.push(s.textContent); continue; }
+          if (s.nodeType !== Node.ELEMENT_NODE || /^(?:SCRIPT|STYLE|BUTTON)$/.test(s.tagName)) continue;
+          const mine = [...own].some((l) => s.contains(l));
+          if (shared && (mine || s.tagName === 'LABEL') || s.matches(PAY_HEADING) || controls(s).length) break;
+          if (visible(s)) said.push(mine ? txt(s).replace(label, ' ') : txt(s));
+        }
+      }
+    }
+    return clean([...new Set(said.map(clean))].filter((t) => t && t !== label).join(' ')).slice(0, 300);
+  };
+  const overPay = (el, label) => {
+    const over = Array.from((el.form || document).querySelectorAll(PAY_HEADING)).filter((h) => visible(h)
+      && h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING && !h.contains(el)
+      && (h.tagName !== 'LEGEND' || h.parentElement.contains(el)) && txt(h) && bare(txt(h)) !== bare(label));
+    return over.length ? txt(over[over.length - 1]).slice(0, 120) : '';
+  };
   // The block Workday's ids name ("workExperience-16--location", data-fkit-id
   // "workExperience-16--startDate"): what ties a box to the block of its neighbours
   const BLOCK_ID = /^(.+?-\d+)--/;
@@ -1479,6 +1512,11 @@ EXTRACT_JS = r"""
     }
     if (kind === 'file' && notTaken(el)) f.not_taken = notTaken(el);
     if (el.maxLength > 0 && el.maxLength < 100000) f.max_length = el.maxLength;
+    if ((kind === 'text' || kind === 'textarea') && PAY_ASKED.test(label)) {
+      f.pay_near = nearPay(el, label);
+      const under = overPay(el, label);
+      if (under) f.pay_under = under;
+    }
     // an identity number's box by its own name, whatever its label ("Number", name="ssn"): never shown (_kept_out)
     if (/(?:^|[^a-z])(?:ssn|itin|passport|social[^a-z]?sec)|taxid|tax[^a-z]id/i.test(`${el.name || ''} ${el.id || ''}`)) {
       f.id_number = true;

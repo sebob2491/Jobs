@@ -39,8 +39,8 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import (autofill, autopilot, config, datapack, employers, employment, from_before, hand_over, history, indeed,
-               letters, mailbox, never_reached, outcomes, pay, phone, picks, places, profile_setup, report,
+from . import (autofill, autopilot, config, datapack, employers, employment, fair_pay, from_before, hand_over, history,
+               indeed, letters, mailbox, never_reached, outcomes, pay, phone, picks, places, profile_setup, report,
                resume_local, same_job, similar, startup, vault, window, workplace)
 from . import desk_link
 from . import learned as learned_buttons
@@ -1771,7 +1771,7 @@ class Desk:
         if kept is None:
             raise ValueError("That answer names this employer, so it isn't remembered.")
         try:
-            config.save_answer(label, kept, run.company)
+            config.save_answer(label, kept, run.company, job=run.job_id if fair_pay.about_pay(label) else None)
         except (ValueError, OSError) as e:
             return self._bad(ValueError(f"Couldn't remember it ({e})"))
         self.applier._log(run, f"you said to remember your answer to \u201c{label}\u201d")
@@ -3646,7 +3646,8 @@ class Desk:
                     section = str(card_box.get("section") or "")
                     config.save_answer(label, kept, run.company, at=run.company if own_id else "",
                                        matched=used.get(question_key(label), {}).get("earlier", ""),
-                                       section=section if autofill.anothers_section(section) else "")
+                                       section=section if autofill.anothers_section(section) else "",
+                                       job=run.job_id if fair_pay.about_pay(label) else None)
                     if kept_keys is not None:
                         kept_keys.add(question_key(label))
                     self._remembered_here(run, question_key(label), its)

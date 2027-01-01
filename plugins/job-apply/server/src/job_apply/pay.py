@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
+from dataclasses import field as _field
 from typing import Any
 
 # where pay may be stated: the window round each of these words is read for figures
@@ -129,6 +130,9 @@ class Pay:
     text: str = ""  # what it was read from, as said there
     # structured, or right after a pay label: only a sure pay fails a floor (meets) or earns the ranking's plus
     sure: bool = False
+    # of one figure or range as the text gives it (stated): the words before it in its clause, and where it stands
+    label: str = _field(default="", compare=False, repr=False)
+    at: tuple[int, int] = _field(default=(0, 0), compare=False, repr=False)
 
     @property
     def listed(self) -> bool:
@@ -355,16 +359,10 @@ def _widest(found: list[Pay]) -> Pay:
     return max(merged, key=_top)  # (the first among equals)
 
 
-def parse_pay(text: str, whole: bool = False, source: str = "text") -> Pay | None:
-    """The pay `text` states, or None. `whole`: the text is a pay field (Indeed's "$25 an hour", JSON-LD's printed
-    "USD 80000-110000 per year"), not running text, so no pay word is needed near it, and its pay is sure when its
-    `source` is (structured, indeed). Several ranges (one a state, one a level) are read as one, from the least to the
-    most. Only the first and last _READ_MOST characters of a very long text are read."""
-    text = (text or "").replace(" ", " ")
-    if len(text) > 2 * _READ_MOST:
-        text = text[:_READ_MOST] + "\n" + text[-_READ_MOST:]
-    if not text.strip():
-        return None
+def stated(text: str, whole: bool = False) -> list[Pay]:
+    """Each pay `text` states, one by one, before parse_pay makes them one: several are several states', levels' or
+    shifts', or another thing's. `whole` as parse_pay's."""
+    text = (text or "").replace("\u00a0", " ")
     reader = _Reader(text)
     windows = [(0, len(text))] if whole else _windows(text)
     found: list[Pay] = []
@@ -378,9 +376,25 @@ def parse_pay(text: str, whole: bool = False, source: str = "text") -> Pay | Non
         if start < windows[w][0]:
             i += 1
             continue
+        first = i
         pay, i = reader.read(i)
         if pay is not None:
+            pay.label, pay.at = reader.clause(first), (start, reader.tokens[i - 1].end())
             found.append(pay)
+    return found
+
+
+def parse_pay(text: str, whole: bool = False, source: str = "text") -> Pay | None:
+    """The pay `text` states, or None. `whole`: the text is a pay field (Indeed's "$25 an hour", JSON-LD's printed
+    "USD 80000-110000 per year"), not running text, so no pay word is needed near it, and its pay is sure when its
+    `source` is (structured, indeed). Several ranges (one a state, one a level) are read as one, from the least to the
+    most. Only the first and last _READ_MOST characters of a very long text are read."""
+    text = (text or "").replace(" ", " ")
+    if len(text) > 2 * _READ_MOST:
+        text = text[:_READ_MOST] + "\n" + text[-_READ_MOST:]
+    if not text.strip():
+        return None
+    found = stated(text, whole)
     if found:
         pay = _widest(found)
         pay.source = source
