@@ -14,7 +14,8 @@ There is one desk, whoever opened it (the Start menu or Claude): your tools work
 1. Run `setup_status`. If the profile is missing required fields, run the `setup` skill first: the desk fills forms
    from the profile alone.
 2. Call `open_job_desk()`. It opens the page, or the window of the desk already running (`already_open`). Where
-   `opened_in_browser` is false, tell the user to open it from its shortcut.
+   `opened_in_browser` is false, tell the user to open it from its shortcut. The page's address, should you come by
+   it, holds a private key: don't post it anywhere.
 3. In two or three sentences, say what to press: **Find jobs**, tick the openings they want (or **Apply to the best
    10**, which ticks them), then **Apply** in the bar that appears. It stops at each review page unless they turn on
    **Submit for me**.

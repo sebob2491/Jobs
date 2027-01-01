@@ -598,7 +598,10 @@ _LANDED = [
      "https://www.linkedin.com/jobs", True)]
 
 
-@pytest.mark.parametrize("page, url, at, added", _LANDED)
+@pytest.mark.parametrize("page, url, at, added", _LANDED, ids=[
+    "the list", "the home page", "from a short link", "from another host", "a list that says it closed",
+    "the list asked for", "its new address", "another job", "the list, its number named", "the list, its place named",
+    "its own data", "a sign-in", "a bot check", "an error page", "LinkedIn"])
 @pytest.mark.parametrize("plain", [True, False], ids=["the plain read", "the browser alone"])
 def test_a_closed_jobs_link_the_person_adds_that_led_to_the_sites_list_is_said_to_be_no_posting(
         srv, handed, monkeypatch, page, url, at, added, plain):

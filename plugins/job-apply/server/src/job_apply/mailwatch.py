@@ -7,7 +7,7 @@ and stops it at two hours), and is woken only when there's something to do.
     uv run --project <plugin>/server job-apply-wait-mail --desk <the desk's watch file>
 
 The command open_job_desk() and mail_requests() give names the running desk's watch file (desk.watch_path: its port
-and key, readable by the person alone), so no key is ever on the command line. It answers only whether there's
+and the link's key, readable by the person alone), so no key is ever on the command line. It answers only whether there's
 something to do: never which job, nor anything of the person's mail.
 """
 

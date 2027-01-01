@@ -7313,7 +7313,7 @@ def test_claudes_watch_for_mail_requests_is_a_long_wait_on_the_desk_behind_its_k
         out: dict = {"file": json.loads(path.read_text(encoding="utf-8")), "mode": path.stat().st_mode & 0o777,
                      "command": desk.watch_command()}
         try:
-            h = {"x-desk-token": desk.token}
+            h = {"x-desk-token": out["file"]["token"]}  # (the link's key, as the command reads it)
             async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{desk.port}", timeout=60, trust_env=False) as c:
                 out["no key"] = (await c.get("/api/mail/wait?wait=1")).status_code
                 out["wrong key"] = (await c.get("/api/mail/wait?wait=1", headers={"x-desk-token": "guess"})).status_code
@@ -7351,10 +7351,10 @@ def test_claudes_watch_for_mail_requests_is_a_long_wait_on_the_desk_behind_its_k
         return out
 
     out = run(go())
-    assert out["file"]["port"] and out["file"]["token"] == desk.token
+    assert out["file"]["port"] and out["file"]["token"] == desk.link_key != desk.token
     if os.name != "nt":  # (Windows keeps a file in the person's own folder theirs alone)
         assert out["mode"] == 0o600, oct(out["mode"])
-    assert desk.token not in out["command"] and "job-apply-wait-mail --desk" in out["command"], out["command"]
+    assert desk.link_key not in out["command"] and "job-apply-wait-mail --desk" in out["command"], out["command"]
     assert watch_path(desk.port).as_posix() in out["command"]
     assert out["no key"] == out["wrong key"] == 403
     assert out["off"] == {"due": False, "watch": False, "why": "settings.email_codes is off"} and out["off took"] < 5
