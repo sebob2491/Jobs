@@ -43,14 +43,14 @@ from . import (autofill, config, formseen, history, mailbox, never_reached, repo
 from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
 
 from .systems import SYSTEMS
-from . import learned as learned_buttons
+from . import browser as browser_module, learned as learned_buttons
 from .search import TITLE_IDEAS, every_employer, hourly_title_matches, no_answer, unreached_at
 from .tracker import LET_GO, ONLY_A_STEP, city_key, held_says, pressed_by, title_key
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board, shared_system
 from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_label, documents_asked, documents_named,
                        entry_list_unloaded,
                        _CHOICE_KINDS, is_empty_value, kept_documents, norm, opens_with_email, phone_digits,
-                       asked_with, in_rows, named_by_its_choices, one_entrys, profile_entries, resolve_field,
+                       asked_with, in_rows, named_by_its_choices, one_entrys, resolve_field,
                        unset_choice,
                        polarity, tailored_document,
                        works_there_now)
@@ -1777,7 +1777,7 @@ class Run:
     invalid_redone: bool = False  # the review page's invalid lists answered again from the profile (once a job)
     # steps the page emptied again after each fill, said on a card: gone on with after it, that's the person's word
     emptied_told: set[tuple[Any, ...]] = field(default_factory=set)
-    checks_met: int = 0  # presses of this pass not made for a CAPTCHA drawn just before them (Applier._check_met)
+    checks_met: int = 0  # presses in a row not made for a CAPTCHA drawn just before them (Applier._check_met)
     review_retyped: set[str] = field(default_factory=set)  # boxes the review typed again (_shown_but_lost: once a box)
     # the step a fill last went over, and the boxes its plan left empty on purpose (a current job's end date):
     # _form_lap's, never counted as left empty by the check before the job is called ready (_unready)
@@ -7582,6 +7582,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.form_at = run.form_at or str(lap.data.get("url") or "")
         run.seen_form = True
         await self._hear(run, lap.data)
+        if (ps.filled_at == len(ps.pressed) and _loaded_again(run.went_in.fresh, lap.data)
+                and _EXPERIENCE_PAGE.search(" ".join(lap.data.get("headings") or []))):
+            await asyncio.sleep(browser_module.SAVED_DRAW_WAIT / 1000)  # (cards the site kept are drawn a moment later)
         ps.filling, words = lap.data, await self.srv.browser.words_now()
         self._since_filled(run, ps, lap.data, words)
         ps.filled_at = len(ps.pressed)
@@ -7784,7 +7787,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
     def _since_filled(self, run: Run, ps: _Pass, data: dict[str, Any], words: str) -> None:
         """A lap's page before its fill, where nothing was pressed since the last one: loaded again, its blocks are
         added again (LOOK_AGAIN_MOST times); never those of a section whose filled boxes went from the page as it
-        stands, or whose jobs or schools a page loaded again now names (a card: added again, they'd be saved empty)."""
+        stands, nor any on a page loaded again that says something new (a card of a job it kept, in whatever words:
+        added again, the job would be entered twice)."""
         ps.folded = ps.folded if ps.filled_at == len(ps.pressed) else set()
         if ps.filled_at != len(ps.pressed) or not run.went_in.fresh:
             return
@@ -7793,11 +7797,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         here = {str(f.get("id")) for f in data["fields"]}
         went = [] if loaded else [str(box.get("section") or "") for fid, (box, _) in run.went_in.fresh.items()
                                   if fid not in here]
-        prof = config.Profile.load()
         for section, names in _BLOCK_KINDS.items():
-            shown = loaded and any(_drew(drew, e.get(k)) for k in ("title", "company", "school") for e in
-                                   profile_entries(prof, "work_history" if section == "work" else "education_history"))
-            if shown or any(re.search(rf"\b(?:{names})\b", name, re.I) for name in went):
+            if loaded and drew or any(re.search(rf"\b(?:{names})\b", name, re.I) for name in went):
                 ps.folded.add(section)
         if loaded and ps.loaded_again < LOOK_AGAIN_MOST:
             ps.loaded_again += 1
@@ -7882,7 +7883,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             drew = _drawn_since(run.went_in.words, words, filled, now)
             if _loaded_again(run.went_in.fresh, now):
                 gone.empty = [(f, value) for f, value in gone.empty if not _drew(drew, value)]
-                gone.loaded = gone.loaded and not any(_drew(drew, value) for value in gone.missing)
+                gone.loaded = gone.loaded and not drew
             elif drew or not words:
                 gone.empty = []
         return gone
@@ -8411,6 +8412,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         code="practice_stop")
             return _Then.STOP
         ps.looked_again.clear()
+        run.checks_met = 0  # (that step is gone on from: a check at the next one is the first there)
         self._log(run, f"clicked “{lap.action['text']}”")
         # (a way in pressed on a page: where it lands is looked at, _off_to_the_list)
         ps.entry_from = ((str(lap.data.get("url") or ""), lap.action["text"].strip())
@@ -8990,6 +8992,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             learned_buttons.forget(place, key)
             return None
         ps.looked_again.clear()
+        run.checks_met = 0
         run.learned_press = {"button": words, "on": entry["on"], "id": learned_buttons.entry_id(place, key)}
         self._log(run, f"pressed \u201c{words}\u201d, as you did here on {_day_said(entry['on'])}")
         run.page = srv.browser.current_tab or run.page
@@ -12783,8 +12786,8 @@ def _asks_now(was: dict[str, Any], now: dict[str, Any], value: Any, says: Callab
               ) -> Literal["the same", "another", ""]:
     """Does a box ask what it did when it was filled with `value`? "the same" for a label that only grew or shrank (a
     star, a count, its own answer). "another" on proof alone: the profile answers it otherwise now (`says`: "First Name"
-    then "Phone"), or has no answer, and not a word of the two questions is the same. "" where that can't be told (its
-    words changed: "Mobile number", "Phone number")."""
+    then "Phone"), or has no answer to what is plainly a question, and not a word of the two is the same. "" where that
+    can't be told (its words changed: "Mobile number", "Phone number"; a note in their place: "Looks good")."""
     old, new = (" ".join(re.sub(r"\d+", " ", norm(_unvalued(
         f"{f.get('label') or ''} {f.get('sublabel') or ''}", was, now, value))).split()) for f in (was, now))
     if not old or not new or old in new or new in old:
@@ -12792,6 +12795,8 @@ def _asks_now(was: dict[str, Any], now: dict[str, Any], value: Any, says: Callab
     before, asks = says(was), says(now)
     if asks is not None:
         return "another" if _told(before) != _told(asks) and not _shows(now, now.get("value"), asks) else ""
+    if "?" not in str(now.get("label") or ""):
+        return ""
     mine, other = (set(q.split()) - _SAY_NOTHING for q in (old, new))
     return "another" if mine and other and not mine & other else ""
 

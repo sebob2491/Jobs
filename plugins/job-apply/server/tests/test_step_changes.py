@@ -149,6 +149,28 @@ def test_a_check_met_at_every_press_ends_as_the_bot_check(srv, job_apply_home):
     assert tries == 2, (tries, r.log)
 
 
+def test_a_check_that_passes_by_itself_on_two_steps_stops_neither(srv, monkeypatch, job_apply_home):
+    """One look's check before each step's press, gone at the next look: each step is looked at again, then pressed."""
+    seen, on = set(), []
+    real, look = Applier._theirs_first, srv.browser.challenge_showing
+
+    async def comes_up(self, r, data, button, *typing):
+        out = await real(self, r, data, button, *typing)
+        if (step := str(data.get("headings"))) not in seen:
+            seen.add(step)
+            on.append(step)
+        return out
+
+    async def showing():
+        return bool(on and on.pop()) or await look()
+
+    monkeypatch.setattr(Applier, "_theirs_first", comes_up)
+    monkeypatch.setattr(srv.browser, "challenge_showing", showing)
+    r, ev = _through(srv, "case=goes&steps=3&stay", page="step-folds", presses=False)
+    assert r.status == "ready" and len(seen) >= 3, (r.status, r.reason, r.log)
+    assert len([s for s in ev if s.startswith("press")]) == 3, ev
+
+
 @pytest.mark.parametrize("first", [ChallengeOver("one"), KeyError("Nothing clickable matches 'x'")])
 def test_a_check_met_anywhere_else_never_fails_the_job(srv, monkeypatch, job_apply_home, first):
     """One that comes up out of a lap (an account's step, a note): the pass begins again, and stops for it there."""
@@ -429,7 +451,9 @@ PROFILE = {"phone": "480-555-0123", "name": "Sam", "city": "Chandler"}
     ("Enter your mobile phone", "Phone number", "480-555-0123", ""),  # (the same question in other words)
     ("Type your city", "City of residence", "Chandler", ""),
     ("Are you authorized to work here?", "Do you agree to receive text messages?", "Yes", "another"),
-    ("Desired salary", "This field is required", "50000", "")])  # (an error in its place says nothing of what it asks)
+    ("Desired salary", "This field is required", "50000", ""),  # (an error in its place says nothing of what it asks)
+    ("City", "Looks good", "Chandler", ""), ("City", "Address found", "Chandler", ""),  # (nor does a note)
+    ("State Select One", "Selected: Arizona", "Arizona", "")])
 def test_which_question_a_box_asks_now(was, now, value, asks):
     """Another one on proof alone; where it can't be told, nothing is said of it."""
     def says(box):
@@ -449,15 +473,26 @@ def test_a_box_is_named_without_its_answer(label, value, said):
 
 
 # ------------------------------------------------------------------ what a form does with its answers by itself
-@pytest.mark.parametrize("query", ["case=blocks&d=250", "case=blocks&d=90", "case=reload&d=250"])
+@pytest.mark.parametrize("query", ["case=blocks&d=250", "case=blocks&d=90", "case=reload&d=250",
+                                   "case=reload&d=250&dates"])
 def test_blocks_folded_to_a_card_are_never_added_again(srv, job_apply_home, query):
+    _typed_once(srv, query)
+
+
+@pytest.mark.real_waits
+def test_cards_drawn_a_moment_after_the_page_loaded_again_are_waited_for(srv, job_apply_home):
+    _typed_once(srv, "case=reload&d=250&late=1500")
+
+
+def _typed_once(srv, query: str) -> None:
     """Each job typed once in a block of its own, and shown by its title since (as it stands, or in the page loaded
-    again): no block is added for it again, to be saved empty."""
+    again), or by its dates alone: no block is added for it again, to be saved empty."""
     r, seen = _through(srv, query, page="step-folds", presses=False)
     assert r.status == "ready", (r.status, r.reason, r.log)
     assert seen.count("added a block") == 2, (seen, r.log)
     pressed = [s.removeprefix("press My Experience ") for s in seen if s.startswith("press")]
-    assert pressed and "Job Title" not in pressed[-1], seen
+    # (pressed with each job as a card, or the last one still in its block: never with an empty one)
+    assert pressed and "Job Title=|" not in pressed[-1], seen
 
 
 @pytest.mark.parametrize("query", ["", "&more", "&as=AZ+(1)"], ids=["alone", "among others", "in other words"])
@@ -467,12 +502,20 @@ def test_an_answer_drawn_as_a_chip_elsewhere_is_typed_once(srv, job_apply_home, 
     assert seen.count("typed City=Chandler") == 1, (seen, r.log)
 
 
-def test_a_list_named_by_its_own_choice_is_no_other_question(srv, job_apply_home):
-    """"State Select One", then "State Arizona": gone on with, and the choice is in no log, reason or history line."""
+@pytest.mark.parametrize("how", ["", "&as=Selected:+$", "&as=$+selected,+change"])
+def test_a_list_named_by_its_own_choice_is_no_other_question(srv, job_apply_home, how):
+    """"State Select One", then "State Arizona" (or "Selected: Arizona"): gone on with, and the choice is in no log,
+    reason or history line."""
     from job_apply import history
-    r, seen = _through(srv, "case=named", page="step-folds", presses=False)
+    r, seen = _through(srv, f"case=named{how}", page="step-folds", presses=False)
     assert r.status == "ready" and seen.count("chose Arizona") == 1, (r.status, r.reason, seen, r.log)
     assert "Arizona" not in " ".join([*r.log, r.reason, *map(str, history.read())]), (r.reason, r.log)
+
+
+def test_a_note_drawn_where_a_boxs_name_stood_is_no_other_question(srv, job_apply_home):
+    r, seen = _through(srv, "case=noted&as=Looks+good!", page="step-folds", presses=False)
+    assert r.status == "ready", (r.status, r.reason, r.log)
+    assert seen[-1] == "press Contact Phone=480-555-0123|City=Chandler", seen
 
 
 def test_steps_whose_boxes_go_once_answered_are_gone_through(srv, job_apply_home):

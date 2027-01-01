@@ -1,9 +1,10 @@
 <!doctype html>
 <!-- A made-up application whose steps change because they were answered, with nothing lost (the review of 0.4.101). ?case=:
      blocks (a job's block folds to a card with its title ?d= ms after it's typed in), reload (the page saves the jobs,
-     loads again and shows them as cards), chips (the city typed is drawn as a chip elsewhere and its box emptied; ?as=:
-     in other words; ?more: beside other boxes), named (a list named by its own choice: "State Arizona"), goes (each box
-     goes once it's answered; ?steps= of them), one (one question a screen, each moving on by itself).
+     loads again and shows them as cards, ?late= ms after the load; ?dates: by their dates alone), chips (the city typed is drawn as a chip elsewhere and its box emptied; ?as=:
+     in other words; ?more: beside other boxes), named (a list named by its own choice: "State Arizona", or ?as=:
+     "Selected: $"), noted (a note, ?as=, drawn where the box's name stood), goes (each box goes once it's answered;
+     ?steps= of them; ?stay: none goes), one (one question a screen, each moving on by itself).
      window.ev says what happened: each box typed in, block added and press, with the boxes as they were. -->
 <meta charset="utf-8"><title>Apply - Example Fab</title><main id="app"></main>
 <script>
@@ -29,9 +30,11 @@ if (C === 'blocks' || C === 'reload') {
   const saved = JSON.parse(sessionStorage.jobs || '[]');
   let n = 0;
   page('My Experience', '<section aria-labelledby="w"><h3 id="w">Work Experience</h3>'
-    + `<div id="rows">${saved.map(card).join('')}</div>`
+    + '<div id="rows"></div>'
     + '<button type="button" id="add" aria-label="Add Work Experience">Add</button></section>'
     + box('Anything else we should know'), review);
+  setTimeout(() => document.getElementById('rows').insertAdjacentHTML('afterbegin',
+    saved.map((j, i) => card(Q.has('dates') ? `Position ${i + 1}: 2021 - now` : j)).join('')), Number(Q.get('late') || 0));
   document.getElementById('add').onclick = () => {
     n++;
     log('added a block');
@@ -69,15 +72,19 @@ if (C === 'named') {
   lb.onclick = (e) => {
     if (e.target.localName !== 'li') return;
     st.textContent = e.target.textContent;
-    st.setAttribute('aria-label', `State ${e.target.textContent}`);
+    st.setAttribute('aria-label', (Q.get('as') || 'State $').replace('$', e.target.textContent));
     open(false);
     log(`chose ${st.textContent}`);
   };
 }
+if (C === 'noted') {
+  page('Contact', ['Phone', 'City'].map((l) => `<div class="b"><div>${l}</div><div class="h"></div><input name="${l}"></div>`).join(''), review);
+  typed((t) => setTimeout(() => { t.closest('.b').querySelector('.h').textContent = Q.get('as'); }, 40));
+}
 if (C === 'goes') {
   const go = (k) => page(`Part ${k}`, [0, 1].map((i) => box(LABELS[(2 * (k - 1) + i) % 6])).join(''), k < STEPS ? () => go(k + 1) : review);
   go(1);
-  typed((t) => setTimeout(() => t.closest('.b').remove(), 60));
+  typed((t) => { if (!Q.has('stay')) setTimeout(() => t.closest('.b').remove(), 60); });
 }
 if (C === 'one') {
   let on;
