@@ -169,6 +169,15 @@ def test_a_question_or_a_claim_beside_it_is_no_agreement(label):
                                       "options": [] if kind == "checkbox" else ["Yes", "No"]}) is None, kind
 
 
+def test_a_label_cut_short_or_with_a_sentence_nobody_knows_is_asked():
+    """What the form reader cut off a label isn't known to be harmless, nor is a sentence that only states a rule."""
+    for more, given in (("", True), (" I understand and agree.", True), (" Uniforms are worn on the floor.", None),
+                        (" I agree to the Terms and Conditions.", True),
+                        (" I agree to the Terms and Conditions. Uniforms are worn on the floor.", None),
+                        (" I agree to the Terms and Conditions\u2026", None)):
+        assert pipeline._attestation({"kind": "checkbox", "label": STATEMENT + more, "required": True}) is given, more
+
+
 def test_a_bare_i_agree_is_ticked_under_the_statement_alone(srv):
     for page, expected in ((f"<p>{ALBERTSONS}</p>" + _TICK.format("I understand and agree"), True),
                            (f"<p>{ALBERTSONS} Uniforms are worn at all times on the floor.</p>"

@@ -70,7 +70,7 @@ from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
                                SendingMixin, _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit,
                                lines_said, looks_said, step_numbers, own_press, things_said)
-from .review_check import (_NAMES_TERMS, ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, at_will_alone, box_agrees,
+from .review_check import (_NAMES_TERMS, A_CLAUSE, ABOUT_WHOLE, MAY_SEND_SAYS, Look, Put, at_will_alone, box_agrees,
                            from_the_box_before, goes_on_by, going_on_agrees, going_on_said, names_agreement,
                            only_at_will_above, signatures_in, takes_it_for_them,
                            waiver_above, window_agrees, words_above, yes_agrees, _shows)
@@ -11123,22 +11123,38 @@ def _agreeable_notice(heading: str, text: str, test_identity: bool) -> tuple[boo
 _TAKES_AT_WILL = re.compile(r"\b(?:agree|accept|acknowledged?|acknowledge?ments?|understand|certify)\b", re.I)
 
 
+AROUND_WHOLE = 2000  # characters of the words round a group of ticks the form reader keeps (formjs)
+
+
 def _attestation(q: dict[str, Any]) -> Any:
     """What attests to an application's attestation (_attests_to), a plain statement that employment is at will among
     its words or the whole of them (never.without_at_will; the owner's call, Jan 1 2027): a box that holds one is read
     without it, where nothing of the person's stands beside it in the box's own words (at_will_alone)."""
     keys = ("label", "heading", "section", "around", "above")
-    own, choices = [str(q.get(k) or "") for k in keys], [str(o) for o in q.get("options") or []]
+    own, choices = [str(q.get(k) or "") for k in keys], [
+        str(o) for o in q.get("options") or [] if not is_empty_value(o)]
     group = q.get("kind") == "checkbox_group"  # (each tick by its own words: another's are no part of what it takes)
     words = "\n".join([*own, *(o for o in choices if not group or says_at_will(o))])
-    if not says_at_will(words) or not at_will_alone(words):
+    # (words the form reader cut short may say more past the cut: read as before)
+    cut = any(s.rstrip(" *").endswith(("\u2026", "...")) for s in (*own, *choices)) or len(own[3]) >= AROUND_WHOLE
+    named = [str(q.get("heading") or q.get("label") or ""), *(o for o in choices if group and says_at_will(o))]
+    if cut or not says_at_will(words) or not at_will_alone(words) or not all(map(_no_more_than_at_will, named)):
         return _attests_to(q)
     plain = {**q, **{k: without_at_will(str(q[k])) for k in keys if q.get(k)}}
     if group:
         return [o for o in choices if _takes_at_will(o) and _attests_to(
             {**q, "kind": "checkbox", "heading": "", "label": without_at_will(o)}, True)
             or _attests_to({**plain, "options": [o]})] or None
-    return _attests_to(plain, _takes_at_will(str(q.get("heading") or q.get("label") or ""), choices))
+    return _attests_to(plain, _takes_at_will(named[0], choices))
+
+
+def _no_more_than_at_will(said: str) -> bool:
+    """Is every sentence of a box's words beside its at-will statement one that only agrees, certifies the answers or
+    takes the site's terms, or a few words with no full stop (a heading)? (Words with no such statement: yes.)"""
+    rest = [s.strip() for s in re.split(r"(?<=[.!?;])\s+|\n+", without_at_will(said)) if re.search(r"\w", s)]
+    return not says_at_will(said) or all(
+        _AGREES_TO_ABOVE.match(s) or _ATTESTS.search(s) or _agrees_to_terms(s)
+        or len(s.split()) < A_CLAUSE and not s.endswith((".", "!", "?", ";")) for s in rest)
 
 
 def _takes_at_will(said: str, choices: Collection[str] = ()) -> bool:
