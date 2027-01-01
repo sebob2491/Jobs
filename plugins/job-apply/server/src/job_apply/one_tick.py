@@ -253,6 +253,14 @@ def _not_whole(part: Iterable[dict[str, Any]], words: str, label: str, above: st
     return bool(not label or _NAMES_IT.search(label) or len(label.split()) < 8) and len(above.split()) < WHOLE
 
 
+def _more_of_it(page: str, words: str, kinds: Collection[str]) -> bool:
+    """Does the page hold a line of these kinds that isn't among a box's words: an agreement begun above another box, or
+    another one? (Never a question: that is another box's.)"""
+    shown = norm(words)
+    return any(norm(s) not in shown for s in re.split(r"(?<=[.;!?])\s+|\n", page)
+               if s.strip() and not s.rstrip(" *").endswith("?") and _never_for_them(s, only=kinds))
+
+
 def judge(read: dict[str, Any] | None, data: dict[str, Any], text: str, apart: Collection[str],
           asked: dict[str, Any]) -> tuple[Offer | None, str]:
     """The box of a stop's one question (`asked`) on the page as it is now, and whether the person may have it ticked
@@ -297,7 +305,8 @@ def judge(read: dict[str, Any] | None, data: dict[str, Any], text: str, apart: C
         return None, ""
     if read.get("opens") or _not_whole(part, words, label, above):
         return None, IN_A_DOCUMENT
-    if said and not all(norm(s) in norm(words) for s in said.split(" \u2026 ")):
+    if said and not all(norm(s) in norm(words) for s in said.split(" \u2026 ")) \
+            or _more_of_it("\n".join([text, *apart]), words, _RIGHTS if kind == "waiver" else {*_RIGHTS, TEXTS}):
         return None, ""  # (the page says more of it past another box: what is shown would not be all of it)
     headings = [o["text"] for o in part if o.get("heading")]
     heading = next((h for h in headings if names_agreement(h)), headings[-1] if headings else "")

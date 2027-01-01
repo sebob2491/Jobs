@@ -284,10 +284,9 @@ def test_it_is_never_sent_by_the_desk_after_that(srv, monkeypatch, by):
         await settled(desk, r)
         sent = 1  # (the step alone)
         assert r.status == "ready" and len(firm.posted) == sent, (state(r)(), firm.posted)
-        assert "Submit is yours to press" in r.reason
-        assert not r.look_at and firm.posted[0][-1] == ["arb", True], (r.look_at, firm.posted)  # (nothing else holds it)
-        said = await srv.submit_application(job) if asyncio.iscoroutinefunction(srv.submit_application) else \
-            srv.submit_application(job)
+        assert "Submit is yours to press" in r.reason  # (and nothing else holds it)
+        assert not r.look_at and firm.posted[0][-1] == ["arb", True], (r.look_at, firm.posted)
+        said = await srv.submit_application(job)
         assert said.get("submitted") is not True and len(firm.posted) == sent, said
         # (their own Submit goes)
         a.submit_now(job)
@@ -327,6 +326,8 @@ NEVER = {
                                 "from Example Fab. *</label>",
     "a signature under it": AGREES + "<label>Signature <input name=sig></label>",
     "a signature required": AGREES + "<label>Signature * <input name=sig required></label>",
+    "begun above another box": TEXT + "<label>Nickname <input name=nick></label><p>The arbitrator's word is the "
+                               f"last one, and each of us takes it as it is. {LONG}</p>{BOX}",
     "two boxes": AGREES + BOX.replace("arb", "two").replace("I agree", "I waive my right to a jury trial"),
     "another box wanted": AGREES + "<label>What is your favourite tool? * <input name=tool required></label>",
     "an optional box": TEXT + BOX.replace(" required", "").replace(" *", ""),
@@ -377,6 +378,10 @@ WHOLE = {  # where its words stand, and what of them the card must show
     "in its own label": (f"<label><input type=checkbox required name=arb> {TEXTS} *</label>", TEXTS),
     "a choice beside a decline": (RADIOS.format(CHOICE.format("I agree") + CHOICE.format("I do not agree")), SAYS),
     "one choice alone": (RADIOS.format(CHOICE.format("I agree")), SAYS),
+    # (Matheson's form: a question of another box above it, whose words are that box's)
+    "under another question": ("<fieldset><legend>Have you signed a non-compete agreement with another employer?"
+                               "</legend><label><input type=radio name=q value=Yes> Yes</label><label><input "
+                               f"type=radio name=q value=No> No</label></fieldset>{AGREES}", SAYS),
     "a mail address in it": (TEXT + f'<p>Ask <a href="mailto:hr@example.com">hr@example.com</a>.</p>{BOX}', SAYS),
 }
 
@@ -393,8 +398,8 @@ def test_its_words_are_read_whole_wherever_they_stand(srv, monkeypatch, case):
         assert CLAUSE in offer["words"] or words == TEXTS
         assert await press(desk, job, offer) == {"ok": True}
         await settled(desk, r)
-        assert r.status == "ready" and firm.posted[0][0] == ["arb", True] or words == SAYS and "readonly" in form, (
-            firm.posted, state(r)(), r.questions)
+        if "readonly" not in form:  # (the desk still leaves such a page's Continue to the person)
+            assert r.status == "ready" and ["arb", True] in firm.posted[0], (firm.posted, state(r)(), r.questions)
         if words == TEXTS:  # (no heading: none of its words in the log)
             assert "you read the agreement on its page and had the desk tick it" in "\n".join(r.log)
 
