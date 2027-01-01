@@ -74,7 +74,7 @@ class Floor(NamedTuple):
 
 # The states the employer lists are in. Arizona's and its towns' rise each January 1: change them with `year`. Where
 # this is a year or more behind, each year adds _RISE, so a figure is asked sooner than put under the law's
-FLOOR = Floor(2026, {"AZ": 15.15, "NV": 12.00}, {"flagstaff": 18.35, "tucson": 15.45})
+FLOOR = Floor(2027, {"AZ": 15.65, "NV": 12.00}, {"flagstaff": 19.00, "tucson": 16.00})
 _RISE = 1.04
 # Anywhere else, or where the place can't be told: more than any town's in the country, so a lower pay is asked
 ELSEWHERE = 25.0

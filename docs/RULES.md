@@ -337,6 +337,10 @@ a shorter line elsewhere, or not having been read.
     theirs, in the folder or in the profile. Only one the desk made is made again by itself when the profile changes,
     right before an upload; where that can't be done the job stops (`resume_not_remade`), and a page that holds an older
     one is never sent by the desk itself (`Applier._made_before`).
+  One exception, the owner's (Jan 1, 2027: "it should just auto input the fair pay for the position", "Middle of the
+  range"): where the person chose "The fair pay for each job" for the desired pay, the plain question of what pay they
+  want gets the middle of the pay the job's own posting states for sure, said as such in "What went in"; never under the
+  least they'd take or the minimum wage there, and never for current or past pay, a minimum, overtime or a bonus.
 - **Remembered answers** (an answer given on a card, kept in the person's `answers.yaml`) stay where they were given:
   - one from another person's or thing's section (an emergency contact, a reference, a past employer, a school) only
     under that same section, and none from elsewhere under one; one about one employer's place or one posting's terms
