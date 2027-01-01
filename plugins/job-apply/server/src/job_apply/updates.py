@@ -353,11 +353,12 @@ class UpdateCheck:
         return None
 
     def start(self, standalone: bool, *, filling: Callable[[], bool], pause: Callable[[], Callable[[], None]],
-              quit: Callable[[], None], paused: Callable[[], bool] | None = None) -> None:
+              quit: Callable[[], None], paused: Callable[[], bool] | None = None,
+              others: Callable[[], str | None] | None = None) -> None:
         """Begin the update for this copy's kind (why_not said nothing against it). It goes on by itself."""
         if self.kind(standalone) == "installed":
             self.progress, self.error = "downloading", None
-            work = self.update_installed(filling=filling, pause=pause, quit=quit, paused=paused)
+            work = self.update_installed(filling=filling, pause=pause, quit=quit, paused=paused, others=others)
         else:
             self.progress, self.error = "updating", None
             work = self.update_plugin()
@@ -367,11 +368,13 @@ class UpdateCheck:
         self.progress, self.error = "failed", sentence
 
     async def update_installed(self, *, filling: Callable[[], bool], pause: Callable[[], Callable[[], None]],
-                               quit: Callable[[], None], paused: Callable[[], bool] | None = None) -> None:
+                               quit: Callable[[], None], paused: Callable[[], bool] | None = None,
+                               others: Callable[[], str | None] | None = None) -> None:
         """Update an installed copy, in F2's order; any failure stops it, changes nothing, and says why.
         `filling`: is a job being filled; `pause`: the Pause queue button's pause, giving what undoes it; `quit`: stop
         the desk as Quit does; `paused`: was the queue paused already (kept in the record beside the version, so the
-        desk an update that didn't finish opens again resumes a queue only the update paused: note_updated)."""
+        desk an update that didn't finish opens again resumes a queue only the update paused: note_updated); `others`:
+        why another person's desk on this computer keeps the installer from starting, asked in a thread."""
         self.progress, self.error = "downloading", None
         version = self.latest or ""
         folder = updates_folder()
@@ -401,7 +404,10 @@ class UpdateCheck:
             # 4. still later than this copy (it may have been updated meanwhile)
             if not newer(version, config.plugin_version()):
                 raise UpdateFailed(NOT_NEWER)
-            # 5. the queue paused, as Pause queue does (and never while a job is being filled)
+            # 5. the queue paused, as Pause queue does (and never while a job is being filled, on this desk or on that
+            # of another person who uses this computer: opened, it may be, while the download went on)
+            if others is not None and (theirs := await asyncio.to_thread(others)) is not None:
+                raise UpdateFailed(theirs)
             if filling():
                 raise UpdateFailed(FILLING)
             before = paused() if paused is not None else None

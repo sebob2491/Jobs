@@ -1396,3 +1396,110 @@ def test_whats_new_is_never_built_from_anything_but_a_versions_digits(version):
 def test_whats_new_needs_a_repository_the_plugin_names(monkeypatch):
     monkeypatch.setattr(updates, "repository", lambda: None)
     assert updates.notes_url("0.3.71") is None
+
+
+@pytest.fixture
+def alex_too(job_apply_home, monkeypatch):
+    """Two people on this computer: this desk is the first's, and the other's may be open (the Link `there` gives)."""
+    from job_apply import desk_link, people
+
+    top = job_apply_home.parent / "home"
+    top.mkdir()
+    job_apply_home.rename(top / ".job-apply")
+    (top / ".job-apply-alex").mkdir()
+    (top / ".job-apply-alex" / "profile.yaml").write_text("personal: {first_name: Alex}\n", encoding="utf-8")
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(top))
+    monkeypatch.setenv("JOB_APPLY_HOME", str(top / ".job-apply"))
+    people.choose(people.found()[1])
+
+    class There:
+        says: dict | None = None
+        busy = False
+
+        def about(self):
+            if self.says is None:
+                raise desk_link.LinkError("older")
+            return self.says
+
+    there = There()
+    open_ = {"desk": None}
+    monkeypatch.setattr(desk_link, "find", lambda folder=None: open_["desk"] if folder else None)
+    return there, open_
+
+
+@pytest.mark.parametrize("installed, says, busy, why", [
+    (True, {"filling": True, "standalone": True}, False, "Alex's Job Desk is filling in a job"),
+    (False, {"filling": True, "standalone": False}, False, "Alex's Job Desk is filling in a job"),
+    (True, None, False, "didn't say whether it is filling"),
+    (False, {"browser": False}, False, "didn't say whether it is filling"),
+    (True, {"filling": False, "standalone": True}, True, "didn't say whether it is filling"),
+    (True, {"filling": False, "standalone": True}, False, "runs from the files the update replaces"),
+    (True, {"filling": False, "standalone": False}, False, None),  # (Claude's own: another copy's files)
+    (False, {"filling": False, "standalone": True}, False, None),
+])
+def test_an_update_waits_for_every_persons_desk(srv, copy, alex_too, monkeypatch, installed, says, busy, why):
+    """The installer stops every desk running from its folder, whoever's it is and whatever it's in the middle of."""
+    from job_apply import people
+
+    there, open_ = alex_too
+    copy.installed(installed)
+    popen, ran = Started([]), []
+    monkeypatch.setattr(updates, "find_claude", lambda: "claude")
+    check = updates.UpdateCheck(transport=_site(), popen=popen,
+                                run=lambda *a, **k: ran.append(a) or subprocess.CompletedProcess(a, 0, "", ""))
+    check.latest = "0.4.4"
+    desk = _desk(srv, check)
+    desk.standalone = installed
+    there.says, there.busy, open_["desk"] = says, busy, there
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with _client(desk) as c:
+                answer = await c.post("/api/update/start", headers={"x-desk-token": desk.token}, json={})
+                if check._task is not None:
+                    await check._task
+                return answer.status_code, answer.json()
+        finally:
+            await desk.stop()
+
+    status, said = run(go())
+    if why is None:
+        assert (status, said) == (200, {"started": True}) and (popen.calls or ran)
+        # (the installer opens the desk again as the shortcut does: the one that updated, whoever was chosen last)
+        assert people.chosen()[0].slug == ("" if installed else "alex")
+    else:
+        assert status == 409 and why in said["error"] and not popen.calls and not ran
+
+
+def test_another_persons_desk_opened_while_the_download_went_on_keeps_the_installer_from_starting(srv, copy, alex_too):
+    there, open_ = alex_too
+    there.says = {"filling": False, "standalone": True}
+    copy.installed(True)
+    popen = Started([])
+    check = updates.UpdateCheck(transport=_site(), popen=popen)
+    check.latest = "0.4.4"
+    desk = _desk(srv, check)
+    desk.standalone = True
+    download = check._download
+
+    async def slowly(*args):
+        await download(*args)
+        open_["desk"] = there
+
+    check._download = slowly
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with _client(desk) as c:
+                answer = await c.post("/api/update/start", headers={"x-desk-token": desk.token}, json={})
+                assert answer.status_code == 200
+                await check._task
+                return desk.applier.paused
+        finally:
+            await desk.stop()
+
+    assert run(go()) is False
+    assert check.progress == "failed" and "Alex's Job Desk is open" in check.error and not popen.calls

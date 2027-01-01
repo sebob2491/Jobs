@@ -1253,7 +1253,8 @@ class Desk:
     async def claude_view(self, request: Request) -> Response:
         """Claude in another process, linked to this desk (desk_link). A GET says whether Claude should watch for the
         desk's mail requests, whether the desk's browser is open or a job going (`browser`: then Claude's process starts
-        none on the same profile), and whether this process is in practice mode (`never_submit`). A POST,
+        none on the same profile), whether a job is being filled (`filling`) and the desk runs on its own
+        (`standalone`), and whether this process is in practice mode (`never_submit`). A POST,
         {"tool": name, "args": {...}}, runs that tool of server.py in this process and
         answers its result, for the names in desk_link.LINKED alone: no setting, password, profile, quit, submit or
         browser tool is reached from here. A name outside them is 404, what the tool refuses 400 with its words."""
@@ -1275,6 +1276,9 @@ class Desk:
                 self.claude_linked_at = time.time()
             going = bool(self.srv.browser.is_open or self._filling() or self.applier.work_going())
             return JSONResponse({"emailed_codes": self.mail_watch(), "browser": going,
+                                 # (for another person's desk about to update this program: _others_in_the_way)
+                                 "filling": bool(self._filling() or self.applier.work_going()),
+                                 "standalone": self.standalone,
                                  "never_submit": config.never_submit()}, headers=no_store)
         if size > desk_link.MOST_BYTES:
             return JSONResponse({"error": desk_link.TOO_MUCH}, status_code=413)
@@ -1324,12 +1328,44 @@ class Desk:
         from what the page sends: where the update comes from is the installed plugin.json's alone."""
         if not self._allowed(request, api=True):
             return self._forbidden()
-        why = self.updates.why_not(self.standalone, self._filling())
+        why = self.updates.why_not(self.standalone, self._filling()) or await asyncio.to_thread(self._others_in_the_way)
+        # (asked again: an answer waited for lets a second press, or a job, in between)
+        why = why or self.updates.why_not(self.standalone, self._filling())
         if why is not None:
             return JSONResponse({"error": why}, status_code=409)
+        if self.updates.kind(self.standalone) == "installed":
+            # (the installer opens the desk again as the shortcut does: this person's, whose queue it paused)
+            with contextlib.suppress(OSError):
+                if (whose := people.here()) is not None:
+                    people.choose(whose)
         self.updates.start(self.standalone, filling=self._filling, pause=self._pause_for_update,
-                           quit=self.quitting.set, paused=lambda: self.applier.paused)
+                           quit=self.quitting.set, paused=lambda: self.applier.paused, others=self._others_in_the_way)
         return JSONResponse({"started": True})
+
+    def _others_in_the_way(self) -> str | None:
+        """Why the desk of another person who uses this computer keeps an update from starting, or None: it is filling a
+        job, or it can't be told whether it is; or it runs from the files an installer is about to replace, and the
+        installer would stop it where it is (setup/windows/stop-desk.ps1). Asked of each one running, over the network
+        of this computer alone: never on the event loop."""
+        installed = self.updates.kind(self.standalone) == "installed"
+        for person in people.found():
+            if config.same_folder(person.folder, config.home()) or (link := desk_link.find(person.folder)) is None:
+                continue
+            about: dict[str, Any] = {}
+            with contextlib.suppress(desk_link.LinkError):
+                about = {} if link.busy else link.about()
+            theirs = f"{person.name}'s Job Desk"
+            if about.get("filling") is True:
+                return (f"{theirs} is filling in a job, and an update would stop it. Wait for it to finish, or pause "
+                        "its queue, then press Update now again.")
+            if about.get("filling") is not False:
+                return (f"{theirs} is open, and it didn't say whether it is filling in a job, so nothing was updated. "
+                        "Close it first: in its window, Settings, Updates and about, Quit the Job Desk. Then press "
+                        "Update now again.")
+            if installed and about.get("standalone") is not False:
+                return (f"{theirs} is open, and it runs from the files the update replaces. Close it first: in its "
+                        "window, Settings, Updates and about, Quit the Job Desk. Then press Update now again.")
+        return None
 
     def _filling(self) -> bool:
         """Is a job being filled now, or about to be: its pass's task made (the applier's _slots, from the moment the
