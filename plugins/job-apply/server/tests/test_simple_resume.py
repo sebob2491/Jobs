@@ -753,6 +753,7 @@ def test_setup_shows_it_before_keeping_it(srv, job_apply_home):
     async def body(page, desk):
         await _about(page)
         await _next(page)
+        await _next(page)  # (past the quick questions)
         await page.wait_for_selector("[data-step='6']:not([hidden]) [data-act=setup-make]")
         said = await page.inner_text("#setup-make")
         await page.click("[data-act=setup-make]")

@@ -180,7 +180,7 @@ def test_desk_page_buttons_reach_the_api(srv, tmp_path):
                     await asyncio.sleep(0.1)
                 queued = [jid for _, jid in desk.applier.tasks]
                 assert [srv.tracker().get(j)["title"] for j in queued] == ["Field Service Engineer"]
-                assert said.startswith("Before these go") and "common question" in said, said
+                assert said.startswith("Before these go") and "more on Your answers" in said, said
 
                 await press_menu(page, "home")
                 await page.select_option("select[data-q]", "Yes")

@@ -94,7 +94,7 @@ Prep me
 
 ## bank-h
 Common questions
-1 of 12 answered
+5 of the most asked left, 6 others
 Most applications ask these, and your profile doesn't say. Answer once: the desk fills them in at every employer from then on (kept with your other answers, lower on this page).
 When could you start after an offer? (e.g. "Two weeks after an offer")
 Would you agree to a background check if offered a job?
@@ -106,7 +106,32 @@ No
 Have you ever been fired, or asked to resign, from a job?
 No
 Yes
-Show all 11
+Which shifts would you work?
+Days
+Evenings
+Nights
+Any shift
+More, asked less often (6)
+Are you looking for full-time or part-time work?
+Full Time
+Part Time
+Either
+Which language should applications be in?
+English
+Spanish
+Have you ever attended a community college or taken classes at one?
+Yes
+No
+Are you a current or former military spouse or domestic partner?
+No
+Yes
+I do not wish to provide
+If hired, could you show proof of your age?
+Yes
+No
+Are you bound by a non-compete, non-solicitation or similar agreement with a current or past employer?
+No
+Yes
 Your answers
 What pay are you looking for? Write it as the site would ask, e.g. "$28 per hour" or "$60,000 per year".
 
@@ -169,6 +194,8 @@ Claude reads replies to your applications through its Gmail connector, and recor
 ## ap-h
 Autopilot
 Let the desk find, fill and send applications by itself, every day
+It looks for jobs, fills them in and sends the ones it is sure of. The rest wait for you.
+What this means
 Each day the desk searches, fills up to 10 openings that fit, and sends the ones it is sure of. The rest wait for you on Home. It works while this computer is on and awake. Its first search begins within a few minutes of turning it on.
 When it searches each day
 The most applications in a day
@@ -180,20 +207,34 @@ Autopilot works while the desk is open.
 
 ## panel-applying-h
 Submit for me
+On, it sends an application when nothing on it needs a look from you.
+What this means
 Off: the desk stops at every review page, and you press Submit. On: an application is submitted without asking when every required answer on it is your profile's or yours and nothing else on it needs a look. Any other waits for you, with what to look at.
 Practice mode (nothing is sent)
+The desk fills everything in and sends nothing.
+What this means
 The desk fills everything in and sends nothing. It makes no accounts and agrees to nothing while this is on. Good for a first try.
 Make my accounts
+It makes your account at each employer with a strong password, and agrees to the site's terms for you.
+What this means
 As jobs are queued, the desk makes a strong password for each job system that has none. It makes your account at each employer with it, and agrees in your name to the site's terms, and to being considered for other open positions where the site requires it, and nothing else. Never job alerts or a newsletter. When a site refuses your password, it resets it through the site's own Forgot password email. Security questions and picture codes are left to you.
 Agree to required notices and statements for me
+Only the ones an application can't go on without.
+What this means
 The privacy notice, the terms of use and the notice about AI screening that an application can't go on without, and its statement that your information is true and complete, or your consent to the background check that comes with applying. Each one is written in the job's log. Never a newsletter, job alerts, a talent community, texts or calls, a legal waiver or the terms of your employment.
 Cookie banners
+Declined wherever the site lets you.
+What this means
 Declined wherever the site lets you. A banner with no way to decline waits for you, unless you choose to accept those.
 Decline
 Accept if there is no other way
 Keep the desk's browser in the background
+Its window never comes to the front by itself.
+What this means
 The desk never brings the desk's browser window or one of its tabs to the front by itself, so it doesn't take over your computer. A job that needs you waits on the desk's page; press Show in browser to see its tab.
 Say No to marketing emails and texts when a site insists on an answer
+It picks a plain No, and never says Yes.
+What this means
 When a site won't go on until you answer whether you want emails, texts or alerts, and one of its choices is a plain No, the desk picks that No. It never says Yes and never ticks a box. Off: it asks you on the job's card.
 Jobs at once
 How many applications the desk fills at the same time.
@@ -206,8 +247,12 @@ Keep other jobs going while one waits for me
 A sign-in or an emailed code waits on its card, and the other jobs carry on.
 Off: a sign-in or emailed code holds the other jobs until you're done, or 5 minutes pass.
 Remember the button I press when the desk is stuck
+The desk presses it for you next time at that employer.
+What this means
 When the desk can't find the button that moves a step on and you press it yourself, it remembers that button's words for that employer's page and presses it next time. It never learns a Submit, an agreement, a sign-in or anything you type.
 Suggest answers I've given to similar questions
+Nothing is filled until you say yes.
+What this means
 When a form asks something in new words, the desk asks a model whether it means the same as a question you've answered. Only the questions' words are sent, never your answers or anything about you, and nothing is filled until you say yes.
 Needs your API key or Claude: with neither, nothing is suggested.
 What the desk has learned
@@ -215,6 +260,8 @@ Nothing yet.
 See everything the desk may and may not do
 For fixing the desk
 Troubleshooting
+For getting the desk going at more employers.
+What this means
 For getting the desk going at more employers. It searches every list and shows only the openings where the desk doesn't go all the way yet. Nothing is submitted while it is on.
 
 ## pw-h

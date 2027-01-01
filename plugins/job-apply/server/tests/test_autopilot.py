@@ -1580,7 +1580,7 @@ def test_settings_has_autopilot_first_and_saves_each_of_its_rows(auto, width):
         await page.fill("#ap-week", "9")
         await page.locator("#ap-week").blur()
         await page.wait_for_selector("#ap-group .set-err:not([hidden])")
-        said = await page.inner_text("#ap-on-said")
+        said = await page.text_content("#ap-on-said")
         await page.click("#ap-uncheck")
         await saved(page, "autopilot_checked === null")
         await page.wait_for_function("document.querySelector('#ap-sending').textContent.startsWith('Not yet.')")
@@ -3912,7 +3912,7 @@ def test_turning_autopilot_off_says_submit_for_me_is_still_on(auto):
         await page.uncheck("#ap-on")
         await page.wait_for_function("document.body.innerText.includes('Submit for me is still on')")
         await page.wait_for_function("state.settings.autopilot === false")
-        off = await page.inner_text("#ap-on-said")
+        off = await page.text_content("#ap-on-said")
         await page.evaluate("location.hash = '#home'")
         await page.wait_for_function("document.querySelector('#ap-line').hidden")  # (offered to nobody who used it)
         return off
