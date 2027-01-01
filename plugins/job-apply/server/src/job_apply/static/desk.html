@@ -588,6 +588,7 @@ button.score:hover { box-shadow: 0 0 0 2px var(--control-line); }
 .next-more { margin: 0; padding: 0 18px 12px; }
 /* Home while something waits (homePlace): one column, Needs you first, the rest in a closed "More" */
 body.calm #home-cols { grid-template-columns: minmax(0, 1fr); }
+#home-more { padding: 0; border: 0; color: inherit; font-size: inherit; }  /* (not a details line: whole cards are in it) */
 #home-more > summary { cursor: pointer; font-weight: 600; padding: 8px 4px; }
 .more-in { display: flex; flex-direction: column; gap: 18px; margin-top: 10px; }
 #more-notices:empty { display: none; }
