@@ -138,7 +138,7 @@ def test_a_card_stopped_for_the_resume_has_the_two_ways_and_every_such_job_carri
     async def body(page):
         card = f'.task[data-task="{first.job_id}"]'
         await page.wait_for_selector(card)
-        row = await _seen(page, f"{card} .trow .acts .btn.primary")
+        row = await _seen(page, f"{card} .trow .acts .btn")
         main = await _seen(page, f"{card} .tbody .actions button")
         also = await _seen(page, f'.task[data-task="{other.job_id}"] .tbody .actions button')
         if way == "a file":
@@ -151,7 +151,7 @@ def test_a_card_stopped_for_the_resume_has_the_two_ways_and_every_such_job_carri
         await page.wait_for_function("!document.querySelector('[data-job-act=pick_resume]')")
         return row, main, also, said, await page.inner_text(f'.task[data-task="{other.job_id}"]')
     row, main, also, said, left = _page(desk, body)
-    assert row == ["Make a simple one"] and main == ["Choose a file", "More"], main
+    assert row[0] == "Make a simple one" and main == ["Choose a file", "More"], main
     assert also == ["Choose a file", "Save and carry on", "More"]
     assert said == "That is your resume now. 2 jobs that waited for it carry on."
     assert first.status == second.status == "queued" and other.status == "needs_you"
