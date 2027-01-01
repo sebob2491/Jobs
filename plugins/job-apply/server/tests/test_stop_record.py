@@ -98,6 +98,14 @@ def test_a_step_not_saved_stop_writes_its_record_with_the_button_pressed_and_the
     assert "REDACTED" in record["text"]  # (the page's own words kept, the person's taken out)
     details = json.loads((stop / "snapshot.json").read_text(encoding="utf-8"))["details"]
     assert details["last_action"] == record["last_action"]
+    # the desk's lines are kept too, scrubbed, for a report made where the run isn't (another process, a restart)
+    kept = (Path(job["folder"]) / "debug" / "desk_steps.json").read_text(encoding="utf-8")
+    assert json.loads(kept)["code"] == "step_not_saved" and len(json.loads(kept)["log"]) == len(r.log)
+    for private in ("sam.rivera", "480-555-0123", "4805550123", "Sam Riverbend"):
+        assert private not in kept, (private, kept)
+    text = report.build(job, None)["preview"]
+    assert "### What the desk did (kept 2" in text and "The page didn't move on" in text, text
+    assert "needs_you stuck (`step_not_saved`)" in text and "pressed “Next”" in text, text
 
 
 def test_the_last_action_is_a_label_never_a_value():
@@ -261,3 +269,29 @@ def test_a_new_pass_starts_with_no_last_action(srv, monkeypatch):
     monkeypatch.setattr(applier, "_submit", submit)
     run(applier._run_task("submit", r))
     assert seen == [None]
+
+
+def test_kept_lines_lose_the_runs_own_answers_and_go_with_the_saved_pages(srv, job_apply_home):
+    """What only the run knows (an answer given for this application) is taken out as its lines are kept; an anonymous
+    report made from them says no employer; the next pass's take their place; and forget_saved_pages takes them."""
+    job = srv.add_job(url="https://acme.wd1.myworkdayjobs.com/External/job/x", title="Technician",
+                      company="Acme Semi")["job"]
+    debug = Path(job["folder"]) / "debug"
+    r = Run(job["id"], "Technician", "Acme Semi", status="needs_you", need="stuck", code="step_not_saved",
+            reason="Acme Semi's page didn't move on.", log=["the page says: violet heron is too long",
+                                                            "asked “Have you worked for Acme, Wrenfield or Dunlin?”"])
+    assert report.keep_lines(debug, report.lines_facts(r), {"violet heron"}) == debug / report.KEPT_LINES
+    assert "violet" not in (debug / report.KEPT_LINES).read_text(encoding="utf-8")
+    text = run(srv.report_problem(job_id=job["id"], anonymous=True))["preview"]
+    assert "the page says: REDACTED is too long" in text, text
+    assert not any(name in text for name in ("Acme", "Wrenfield", "Dunlin")), text
+    # (a card the desk took up again after a restart has no lines of its own: the kept ones)
+    assert "is too long" in report.build(job, Run(job["id"], "Technician", "Acme Semi", status="queued"))["preview"]
+    r.log = ["opened the page"]
+    report.keep_lines(debug, report.lines_facts(r))
+    text = report.build(job, None)["preview"]
+    assert "1. opened the page" in text and "too long" not in text, text
+    (debug / report.KEPT_LINES).write_text("[1]", encoding="utf-8")
+    assert "What the desk did" not in report.build(job, None)["preview"]
+    run(srv.forget_saved_pages(job_id=job["id"]))
+    assert not debug.exists()

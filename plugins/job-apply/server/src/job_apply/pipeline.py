@@ -5004,6 +5004,19 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         except Exception:
             logging.getLogger(__name__).warning("couldn't count a touch for job %s", job_id, exc_info=True)
 
+    def _keep_lines(self, run: Run, outcome: str, need: str, reason: str, code: str) -> None:
+        """Keep the lines of the pass that ended in the job's folder (report.keep_lines), for a report made by another
+        process or after a restart: copied here, scrubbed and written off the event loop. Whatever goes wrong, the job
+        goes on."""
+        try:
+            job = self.srv.tracker().get(run.job_id, with_description=False) or {}
+            if job.get("folder"):
+                facts = {**report.lines_facts(run), "status": outcome, "need": need, "reason": reason, "code": code}
+                asyncio.get_running_loop().run_in_executor(None, report.keep_lines, Path(job["folder"]) / "debug",
+                                                           facts, self._report_hidden(run))
+        except Exception:
+            logging.getLogger(__name__).warning("couldn't keep job %s's lines", run.job_id, exc_info=True)
+
     def _note_history(self, run: Run, outcome: str, began: float | None = None, kind: str = "",
                       at_once: int | None = None, need: str | None = None, reason: str | None = None,
                       code: str | None = None) -> None:
@@ -5442,6 +5455,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.parts = spent.said()
             if outcome in history.OUTCOMES:
                 self._note_history(run, outcome, began, kind, at_once, need, reason, code)
+                self._keep_lines(run, outcome, need, reason, code)
             self._wake.set()
 
     # -------------------------------------------------------- jobs at once

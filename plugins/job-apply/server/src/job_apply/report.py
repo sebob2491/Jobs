@@ -25,10 +25,12 @@ import contextlib
 import hashlib
 import json
 import re
+import time
 import zipfile
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Callable
 from urllib.parse import quote
 
@@ -562,11 +564,12 @@ _ASKED = set("relative relatives spouse family member members person anyone some
              "state states city county municipal public agency department military army navy force forces armed reserve "
              "reserves guard coast marine marines corps union vendor vendors supplier suppliers contractor contractors "
              "client clients competitor competitors yes no none n/a na other i he she they we you llp plc lp school "
-             "university college covered minor manual machine machines select choose required optional answer".split())
+             "university college covered minor manual machine machines select choose required optional "
+             "answer".split())
 # ... and where one in capitals goes on past its list ("Have You Worked For Acme In The Past?")
 _GOES_ON = set("in on at by to from for with within during since while until if when where who whom whose what which "
-               "how why that please have has had was were is are be been do does did can could will would may must within "
-               "past last ever any years year months time times capacity".split()) - _AMONG
+               "how why that please have has had was were is are be been do does did can could will would may must "
+               "within past last ever any years year months time times capacity".split()) - _AMONG
 
 
 def _names_after(text: str, known: Callable[[str], bool]) -> tuple[list[str], bool]:
@@ -940,9 +943,15 @@ def build(job: dict[str, Any], run: Any = None, profile: config.Profile | None =
     with no employer, job title, address or requisition number in the issue or the saved pages, nor any other
     employer the desk knows (_other_employers: its lists', the person's companies file's, and `employers`, the
     tracker's jobs'). `hide`: what else its text takes out, the run's own (_hiding): never from the job's title,
-    employer or address. A run that isn't this job's is never its report's (it carries only its own job's log)."""
+    employer or address. A run that isn't this job's is never its report's (it carries only its own job's log); with none, what the desk kept of its last pass
+    (keep_lines)."""
     if run is not None and getattr(run, "job_id", job.get("id")) != job.get("id"):
         run = None
+    # (made where the run isn't, by another process or after the desk's restart: what the desk kept of it)
+    kept = None if getattr(run, "log", None) else _kept_run(job)
+    if run is None:
+        run = kept
+    log = getattr(run, "log", None) or getattr(kept, "log", None) or []
     prof = profile or config.Profile.load()
     secrets = report_strings(prof)
     scrub = _scrubber(secrets)
@@ -962,7 +971,7 @@ def build(job: dict[str, Any], run: Any = None, profile: config.Profile | None =
         page_words = "\n".join([_saved_words(snap for snap, _ in saved), *_texts_of([m for _, m in saved])])
         own = [f for c in (job.get("company"), getattr(run, "company", ""))
                for f in _employer_forms(str(c or ""), urls)]
-        others = sorted({*others, *_listed_names([*_said_of_run(run), *page_words.split("\n")], own)},
+        others = sorted({*others, *_listed_names([*_said_of_run(run), *log, *page_words.split("\n")], own)},
                         key=len, reverse=True)
         scrub, secrets = _anonymous(job, run, urls, secrets, [meta for _, meta in saved], others, page_words)
         words = _page_names(others, page_words)
@@ -986,9 +995,10 @@ def build(job: dict[str, Any], run: Any = None, profile: config.Profile | None =
                   f"**What the desk said:** {said(getattr(run, 'reason', ''))}"]
         if last := last_action_said(getattr(run, "last_action", None), said):
             lines.append(f"**Last action:** {last}")
-        steps = [said(s) for s in (getattr(run, "log", None) or [])][-40:]
+        steps = [said(s) for s in log][-40:]
         if steps:
-            lines += ["", "### What the desk did", *[f"{i}. {s}" for i, s in enumerate(steps, 1)]]
+            when = datetime.fromtimestamp(kept.at).strftime(" (kept %Y-%m-%d %H:%M)") if kept and kept.at else ""
+            lines += ["", f"### What the desk did{when}", *[f"{i}. {s}" for i, s in enumerate(steps, 1)]]
         lines += map(said, _paused_page(getattr(run, "page_info", None) or {}, getattr(run, "questions", None) or []))
     for snap, meta in saved:
         try:
@@ -1110,6 +1120,55 @@ def write_stop(folder: Path, facts: dict[str, Any], hide: Iterable[Any] = (),
         meta_path.write_text(json.dumps(meta, indent=2, default=str), encoding="utf-8")
         return out
     except Exception:  # (a record: never the stop's trouble)
+        return None
+
+
+KEPT_LINES = "desk_steps.json"  # in a job's debug/, which goes with its other saved pages (forget_saved_pages)
+KEPT_LINE = 500  # characters of a line kept
+
+
+def lines_facts(run: Any) -> dict[str, Any]:
+    """What is kept of a job's last pass for a report made without its run (keep_lines), copied as the pass ends."""
+    return {"status": getattr(run, "status", "") or "", "at": round(time.time()),
+            "log": [str(line) for line in (getattr(run, "log", None) or [])][-40:],
+            **{k: v for k, v in stop_facts(run).items() if k != "net_error"}}
+
+
+def keep_lines(debug: Path, facts: dict[str, Any], hide: Iterable[Any] = (),
+               profile: config.Profile | None = None) -> Path | None:
+    """Keep a job's lines ("What the desk did") in its folder's debug/, the last pass's in place of the one's before,
+    for a report made once the run is gone (another process's, or the desk's after a restart): scrubbed as a report's
+    text is, with what's the run's alone (`hide`, Applier._report_hidden), which is known only now. A record only:
+    nothing that goes wrong here is the job's trouble. Run off the desk's event loop."""
+    try:
+        said = _hiding(_scrubber(report_strings(profile or config.Profile.load())), hide)
+        last = facts.get("last_action")
+        kept = {**facts, "reason": said(facts.get("reason"))[:KEPT_LINE * 2],
+                "log": [said(line)[:KEPT_LINE] for line in facts.get("log") or []],
+                "last_action": {**last, "target": said(str(last.get("target") or ""))[:LAST_ACTION_SAID]}
+                if isinstance(last, dict) else None}
+        debug.mkdir(parents=True, exist_ok=True)
+        out = debug / KEPT_LINES
+        fresh = out.with_suffix(".new")  # (whole or not at all: another process may be reading it)
+        fresh.write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+        fresh.replace(out)
+        return out
+    except Exception:
+        return None
+
+
+def _kept_run(job: dict[str, Any]) -> Any:
+    """What keep_lines kept of this job, read as a run is, or None."""
+    if not job.get("folder"):
+        return None
+    try:
+        kept = json.loads((Path(job["folder"]) / "debug" / KEPT_LINES).read_text(encoding="utf-8"))
+        log = [line for line in kept["log"] if isinstance(line, str)]
+        words = {k: kept[k] if isinstance(kept.get(k), str) else "" for k in ("status", "need", "code", "reason")}
+        at = kept.get("at")
+        return SimpleNamespace(**words, log=log, last_action=kept.get("last_action"),
+                               at=at if isinstance(at, (int, float)) else None)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
