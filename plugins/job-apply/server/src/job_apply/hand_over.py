@@ -15,8 +15,10 @@ import ipaddress
 import re
 import socket
 import time
+from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Callable
+from urllib.parse import urlsplit
 
 from . import config, indeed, pipeline, report
 from .ats import detect_ats, hosts_read, linkedin_job_id
@@ -70,10 +72,15 @@ _PAIRS = (("\u201c", "\u201d", "\u2026"), ("(", ")", ""))
 _NUMBER = re.compile(r"\d(?:[ .\-/]?\d){3,}")
 _EMAIL = re.compile(r"[^\s@]+@[^\s@]+")
 # A page's title that is a sign-in's or an error's, never a job's ("Sign Installer", "Login Systems Engineer")
-_SIGN_IN_TITLE = re.compile(r"(?:linkedin )?(?:log ?in|sign ?in|sign ?up)(?=\s*(?:$|[,|:\u2013\u2014-])|"
+_SIGN_IN_TITLE = re.compile(r"(?:(?:linkedin|please|candidate|applicant) )?(?:log[ -]?in|sign[ -]?in|sign[ -]?up)"
+                            r"(?=\s*(?:$|[,|:\u2013\u2014-])|"
                             r"\s+(?:to|or|for|with|page)\b)|join linkedin\b", re.I)
-_ERROR_TITLE = re.compile(r"(?:http |error )?[45]\d\d(?: -)? (?:error|not found|forbidden|bad gateway|service)|"
-                          r"access denied|forbidden|(?:page |job |posting )?not found", re.I)
+_ERROR_TITLE = re.compile(r"(?:http |error )?[45]\d\d(?:\s*$|"
+                          r"(?: -)? (?:error|not found|forbidden|bad gateway|service))|"
+                          r"access denied|forbidden|(?:oops\W+)?(?:page |job |posting )?not found", re.I)
+# The path of a site's home or its list of jobs, in any language's folder ("/", "/careers", "/en-us/jobs")
+_LIST_PATH = re.compile(r"/*(?:[a-z]{2}(?:[-_][a-z]{2})?/+)?(?:(?:careers?|jobs?|search|openings|job-?search|home|"
+                        r"index\.\w+)/*){0,2}", re.I)
 _TOP = 400  # characters a page says that its job has closed in: further down it may be another's
 
 
@@ -107,25 +114,44 @@ def _not_read(addresses: list[str]) -> str:
     return NEARBY if any(nearby(a) for a in addresses) else ""
 
 
+def _led_off(posting: Posting, landed: list[str]) -> bool:
+    """Whether a link led away from the job it names: to the site's home or its list of jobs, or on its own site to
+    another page that names other numbers (postings.moved). A closed job's often does, and what Apply that page has is
+    another job's. Not a short link to a posting, nor a site's own new address for one."""
+    from .postings import moved, sent_elsewhere
+
+    there = replace(posting, seen={**posting.seen, "landed": landed[-1] if landed else ""})
+    if not sent_elsewhere(there):
+        return False
+    try:
+        asked, now = urlsplit(posting.url), urlsplit(landed[-1])
+        same = str(asked.hostname or "").removeprefix("www.") == str(now.hostname or "").removeprefix("www.")
+    except ValueError:
+        return True
+    return not (now.query or now.fragment) and _LIST_PATH.fullmatch(now.path) is not None or same and moved(there)
+
+
 def _no_posting(posting: Posting, landed: list[str]) -> str:
     """Why what was read at a link, and where it led, is no posting to queue, or "" for one: a site's own data of a job
     (its API's answer, a JobPosting in its page) is one however short; a page's words are where they're long enough
-    (Posting.is_useful) or stand beside an Apply of their own, and aren't a sign-in, a bot check or a closed job's."""
+    (Posting.is_useful) or stand beside an Apply of their own, and aren't a sign-in, a bot check, a closed job's or the
+    list of jobs a closed job's link led to."""
     title = posting.title.strip()
     if title and posting.parse_method not in ("", "page-text"):
         return ""
+    closed = pipeline._closed_notice({}, f"{title}\n{posting.description[:_TOP]}")
     wall, real = _SIGN_IN_TITLE.match(title), posting.is_useful or title and posting.seen.get("apply")
     if detect_ats((landed or [posting.url])[-1]) == "linkedin":  # (lnkd.in leads to other sites too)
         job = linkedin_job_id(posting.url)
         led_off = job and landed and not any(job in a for a in landed)  # (a list of jobs, where one has closed)
-        return ON_LINKEDIN if wall or not real or led_off else ""
+        return ON_LINKEDIN if wall or not real or led_off else CLOSED if closed else ""
     if _CHALLENGE_TITLE.search(title):
         return CHECK
     if wall:
         return SIGN_IN
-    if not posting.seen.get("apply") and pipeline._closed_notice({}, f"{title}\n{posting.description[:_TOP]}"):
+    if closed and not posting.seen.get("apply"):
         return CLOSED
-    if _ERROR_TITLE.match(title):
+    if _ERROR_TITLE.match(title) or _led_off(posting, landed):
         return NO_POSTING
     return "" if real else NO_POSTING
 
@@ -162,6 +188,8 @@ def _left(desk: Desk, job_id: int) -> str:
     status = str(job.get("status") or "")
     if why := _not_read([str(a) for a in (job.get("url"), job.get("apply_url")) if a]):
         return why
+    if job.get("ats") == "indeed":  # (saved under a short address, before 0.4.104)
+        return ON_INDEED
     if status in pipeline.FINISHED:
         return f"Applied to already (marked {status})."
     if t.marked_not_interested(job_id=job_id, listed=desk.listings) is not None:

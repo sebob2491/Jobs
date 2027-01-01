@@ -537,6 +537,60 @@ def test_a_linkedin_posting_that_led_to_a_list_or_was_refused_is_said_to_need_a_
     assert len(run(srv.desk_apply(urls=[url]))["queued"]) == 1
 
 
+LIST = page_of("Careers at Example Fab", "<h1>Join our team</h1><p>" + "We make chips and look after people. " * 9
+               + "</p><h3>Line Cook</h3><a href='/apply/2'>Apply</a><h3>Accountant</h3><a href='/apply/3'>Apply</a>")
+SITE = "https://fab.example.com"
+
+
+@pytest.mark.parametrize("url, at, queued", [
+    (SITE + "/job/77-technician", SITE + "/careers", False), (SITE + "/job/77-technician", SITE + "/", False),
+    (SITE + "/job/77", SITE + "/job/88", False), (SITE + "/careers/technician", SITE + "/careers", False),
+    ("https://short.example.org/a1", SITE + "/careers", False),
+    ("https://jobs.example.com/job/77", SITE + "/en-us/jobs/", False),
+    (SITE + "/careers", SITE + "/careers", True), (SITE + "/job/77", SITE + "/job/77-technician", True),
+    (SITE + "/job/77?utm_source=a", SITE + "/en-us/job/77", True),
+    (SITE + "/j/77", "https://www.fab.example.org/abc", True),
+    ("https://short.example.org/a1", SITE + "/job/5", True),
+    ("https://short.example.org/a1", SITE + "/careers?gh_jid=5", True)])
+@pytest.mark.parametrize("plain", [True, False], ids=["the plain read", "the browser alone"])
+def test_a_link_that_led_to_the_sites_list_of_jobs_isnt_queued(srv, handed, monkeypatch, url, at, queued, plain):
+    """A closed job's link that led to the careers page was queued under that page's title, with the first Apply on it:
+    another job's, whose application the desk then filled in for the person to submit."""
+    refused(handed)
+    if plain:
+        async def fetch(asked):
+            posting = postings.finalize(postings.parse_html(LIST, asked))
+            posting.seen["landed"] = at
+            return posting
+        handed.fetch = fetch
+    drawn(srv, monkeypatch, LIST, at=at)
+    said = run(srv.desk_apply(urls=[url]))
+    assert (len(said["queued"]), len(jobs_in(srv))) == ((1, 1) if queued else (0, 0)), said
+    assert [u["why"] for u in said["unread"]] == ([] if queued else [hand_over.NO_POSTING])
+
+
+@pytest.mark.parametrize("title, words, why", [
+    ("Sign-in", WALL, "SIGN_IN"), ("Please sign in", WALL, "SIGN_IN"), ("Candidate Login", WALL, "SIGN_IN"),
+    ("Error 404", WALL, "NO_POSTING"), ("404", WALL, "NO_POSTING"), ("Oops! Page not found", WALL, "NO_POSTING")])
+def test_a_sign_in_or_an_error_by_its_other_names(srv, handed, monkeypatch, title, words, why):
+    refused(handed)
+    drawn(srv, monkeypatch, page_of(title, words))
+    said = run(srv.desk_apply(urls=["https://jobs.example.com/x/4"]))
+    assert said["queued"] == [] and [u["why"] for u in said["unread"]] == [getattr(hand_over, why)], said
+
+
+def test_a_closed_linkedin_job_and_an_indeed_job_under_a_short_address_arent_queued(srv, handed, monkeypatch):
+    url = "https://www.linkedin.com/jobs/view/4012345678"
+    refused(handed)
+    drawn(srv, monkeypatch, page_of("Example Fab hiring Technician | LinkedIn",
+                                    "<p>No longer accepting applications</p>" + LOOKS_REAL), at=url)
+    assert [u["why"] for u in run(srv.desk_apply(urls=[url]))["unread"]] == [hand_over.CLOSED]
+    job, _ = srv.tracker().upsert({"url": "https://short.example.org/a1", "title": "Stocker", "company": "Acme",
+                                   "ats": "indeed", "source": "indeed"})
+    said = run(srv.desk_apply(job_ids=[job["id"]]))
+    assert said["queued"] == [] and [j["why"] for j in said["left_out"]] == [hand_over.ON_INDEED], said
+
+
 @pytest.mark.parametrize("page", [
     page_of("Technician", "<h1>Technician</h1><p>Nights.</p>", {"description": "Repairs tools at night."}),
     page_of("Technician", "<h1>Technician</h1><p>Repairs tools.</p><a href='/apply/7'>Apply now</a>"),
