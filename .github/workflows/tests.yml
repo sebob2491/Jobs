@@ -127,20 +127,47 @@ jobs:
         run: uv run --frozen python -c "import sys; sys.path.insert(0, 'tests'); from conftest import browser_available; sys.exit(not browser_available())"
       - name: The test files read once, for the workers
         run: uv run --frozen python scripts/warm_tests.py
-      # (Windows keeps 16,384 ports for connections, each held a while after it closes: 3 of 16 failed parts, Jan 1, were
-      # a page that couldn't open with net::ERR_NO_BUFFER_SPACE, another test each time. The step after the tests says
-      # how many were held at their end)
+      # (3 of 16 failed parts to Jan 1 were a page that couldn't open with net::ERR_NO_BUFFER_SPACE, another test each
+      # time. Not for want of ports, it seems: about 200 connections are held at the tests' end. So the memory is
+      # written down as well, every 20 seconds while the tests run, and the least free of it is said after them)
       - name: More ports for the tests' own connections
         shell: pwsh
         run: netsh int ipv4 set dynamicport tcp start=10240 num=55295
-      - run: uv run --frozen pytest -q -n 8 --maxschedchunk=1 --durations=25
+      - name: The tests, with the memory written down beside them
+        shell: pwsh
+        run: |
+          $watch = Start-Job -ArgumentList "$env:RUNNER_TEMP\memory.csv" -ScriptBlock {
+            param($file)
+            while ($true) {
+              $os = Get-CimInstance Win32_OperatingSystem
+              $pool = (Get-CimInstance Win32_PerfRawData_PerfOS_Memory).PoolNonpagedBytes
+              [pscustomobject]@{
+                time = Get-Date -Format HH:mm:ss
+                free_mb = [int]($os.FreePhysicalMemory / 1KB)
+                commit_left_mb = [int]($os.FreeVirtualMemory / 1KB)
+                nonpaged_mb = [int]($pool / 1MB)
+                connections = @(Get-NetTCPConnection).Count
+              } | Export-Csv $file -Append -NoTypeInformation
+              Start-Sleep 20
+            }
+          }
+          uv run --frozen pytest -q -n 8 --maxschedchunk=1 --durations=25
+          $code = $LASTEXITCODE
+          Stop-Job $watch
+          exit $code
         env:
           JOB_APPLY_TEST_SHARD: ${{ matrix.part }}/4
           JOB_APPLY_SLOW_FIRST: "1"
-      - name: How many connections the tests left
+      - name: The least memory free while the tests ran
         if: always()
         shell: pwsh
-        run: Get-NetTCPConnection | Group-Object State | Sort-Object Count -Descending | Format-Table Count, Name
+        run: |
+          $rows = Import-Csv "$env:RUNNER_TEMP\memory.csv" -ErrorAction SilentlyContinue
+          if (-not $rows) { "Nothing was written down."; exit 0 }
+          "{0} looks" -f @($rows).Count
+          $rows | Sort-Object { [int]$_.free_mb } | Select-Object -First 3 | Format-Table
+          $rows | Sort-Object { [int]$_.commit_left_mb } | Select-Object -First 3 | Format-Table
+          $rows | Sort-Object { [int]$_.nonpaged_mb } -Descending | Select-Object -First 1 | Format-Table
 
   server:
     # The checks main's ruleset requires, by these names: green only when every part passed.
