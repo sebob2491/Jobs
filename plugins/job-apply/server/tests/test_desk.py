@@ -1109,7 +1109,12 @@ def test_a_records_yes_on_a_card_is_for_that_application_alone(srv, job_apply_ho
     job = srv.add_job(url="https://example.com/a", title="FSE", company="Example Fab")["job"]
     desk = Desk(srv)
     desk.applier.runs[job["id"]] = Run(job["id"], "FSE", "Example Fab", status="needs_you", need="questions")
+    if said == "Yes":  # (and what was kept before is no longer what they say)
+        config.save_answer(f"{label} (Required)", "No")
+        config.save_bank_answer("felony", "No")
+    config.save_answer("Are you willing to relocate?", "No")
     note = desk.answer(job["id"], [{"label": label, "value": said, "remember": True}])
+    assert len(config.saved_answers()) == (2 if kept else 1)
     assert any(a.get("question") == label for a in config.saved_answers()) is kept
     assert ("asked each time" in str(note)) is not kept
     assert (desk.applier.runs[job["id"]].once == {question_key(label): "Yes"}) is not kept

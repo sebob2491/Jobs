@@ -1934,7 +1934,7 @@ FELONY = "Have you ever been convicted of a felony?"
 
 
 @pytest.mark.parametrize("bank, card, want", [
-    ("Yes", "No", None), ("Yes", "Yes", None), ("No", "Yes", "No"), (None, "Yes", None), (None, "No", "No"),
+    ("Yes", "No", None), ("Yes", "Yes", None), ("No", "Yes", None), (None, "Yes", None), (None, "No", "No"),
     ("No", "No", "No"), ("Yes", None, None)])
 def test_a_record_is_never_said_from_memory_but_as_the_no_they_still_say(job_apply_home, bank, card, want):
     """Remembered from a job's card, a felony's Yes went in by itself, and an old No did after they had said Yes."""
@@ -1942,8 +1942,41 @@ def test_a_record_is_never_said_from_memory_but_as_the_no_they_still_say(job_app
         config.save_bank_answer("felony", bank)
     if card:
         config.save_answer(FELONY, card)
-    got = _resolve(FELONY, config.Profile({"answers": config.saved_answers()}), options=["Yes", "No"])
+    prof = config.Profile({"answers": config.saved_answers()})
+    got = _resolve(FELONY, prof, options=["Yes", "No"])
     assert (got and got.value) == want
+    if want is None:  # (nor with a mark on it)
+        for marked in (f"{FELONY} (Required)", f"*{FELONY}", f"{FELONY} (Yes/No)", f"1. {FELONY}",
+                       f"{FELONY} Required"):
+            assert _resolve(marked, prof, options=["Yes", "No"]) is None, marked
+
+
+def test_claude_is_never_told_a_record(job_apply_home):
+    from job_apply import server
+
+    config.save_bank_answer("felony", "Yes")
+    config.save_answer(f"{FELONY} (Required)", "Yes")
+    config.save_answer("Are you willing to relocate?", "No")
+    said = json.dumps([server.get_profile()["profile"]["answers"], server.common_questions()])
+    assert "relocate" in said and "felony" not in said.lower()
+
+
+@pytest.mark.parametrize("own, want", [("2 weeks", 14), ("Immediately", 0), ("2020-02-01", 21)])
+def test_a_date_box_gets_a_day_never_words_nor_one_gone_by(job_apply_home, own, want):
+    from datetime import date, timedelta
+
+    config.save_bank_answer("start_date", "Three weeks after an offer")
+    prof = config.Profile({"answers": config.saved_answers(), "preferences": {"earliest_start": own}})
+    got = _resolve("Date available to begin work", prof, "text", input_type="date")
+    assert got.value == str(date.today() + timedelta(days=want))
+
+
+@pytest.mark.parametrize("section", ["Screening Questions", "Application Screening", "Physical Requirements",
+                                     "Apartment Maintenance Technician", "Shift availability", "Test Technician"])
+def test_an_ordinary_heading_is_no_other_days(job_apply_home, section):
+    config.save_bank_answer("start_date", "Two weeks after an offer")
+    prof = config.Profile({"answers": config.saved_answers()})
+    assert _resolve("Available start date", prof, "text", section=section).value == "Two weeks after an offer"
 
 
 @pytest.mark.parametrize("label", ["Date available", "Date available for work", "Available start date",
@@ -1966,7 +1999,8 @@ def test_a_bare_date_under_another_days_heading_is_asked(job_apply_home, section
 
 
 @pytest.mark.parametrize("kept, label", [
-    ("$900/wk hourly", "Desired hourly rate"), ("$200 per shift, hourly", "Desired hourly rate"),
+    ("$900/wk hourly", "Desired hourly rate"), ("$1000 per pay period, hourly", "Desired hourly rate"),
+    ("$250 per diem, hourly", "Desired hourly rate"), ("$200 per shift, hourly", "Desired hourly rate"),
     ("$25 per hour", "Desired hourly rate? (Please note: enter your current rate)")])
 def test_a_pay_in_another_unit_or_for_another_question_is_asked(job_apply_home, kept, label):
     config.save_bank_answer("desired_pay", kept)
@@ -1977,4 +2011,7 @@ def test_a_us_person_defined_without_citizens_is_asked(job_apply_home):
     prof = config.Profile({"work_authorization": {"us_citizen": True, "authorized_us": True}})
     label = "Are you a U.S. person (defined as a {}permanent resident, refugee, or asylee)?"
     assert _resolve(label.format(""), prof, options=["Yes", "No"]) is None
+    for bare in ("Are you a U.S. person (a permanent resident, refugee, or asylee)?",
+                 "Are you a U.S. person? (A U.S. person is a lawful permanent resident, refugee or asylee)"):
+        assert _resolve(bare, prof, options=["Yes", "No"]) is None, bare
     assert _resolve(label.format("U.S. citizen, "), prof, options=["Yes", "No"]).value == "Yes"

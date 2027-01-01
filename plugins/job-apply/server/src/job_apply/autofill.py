@@ -881,7 +881,8 @@ _JOINED = r"(?:\s*,\s*(?:or\s+|and/or\s+)?|\s*/\s*|\s+(?:or|and/or)\s+)"
 # Public Service's)
 _PERSONS_IN_BRACKETS = (rf"\s*\(\s*(?:(?:an?\s+)?us\s+person\s+(?:is|means)\s+|(?:which\s+is\s+)?defined\s+as\s+"
                         rf"(?=.*\bcitizen)(?=.*\bpermanent\s+residen)(?=.*\basylee)(?=.*\brefugee))?"
-                        rf"(?:{_PERSON_ITEM}(?:{_JOINED}{_PERSON_ITEM})*|{_DEFINITION})\s*\.?\s*\)")
+                        rf"(?:{_PERSON_ITEM}(?!{_JOINED})|(?=[^)]*\bcitizen){_PERSON_ITEM}(?:{_JOINED}{_PERSON_ITEM})+|"
+                        rf"{_DEFINITION})\s*\.?\s*\)")
 _PERSONS_AFTER = re.compile(rf"(?:{_JOINED}{_PERSON_ITEM}(?:{_PERSONS_IN_BRACKETS})?)+(?:\s*,?\s*{_DEFINITION})?", re.I)
 _PERSON_DEFINED = re.compile(rf"(?:{_PERSONS_IN_BRACKETS}|\s*,?\s*{_DEFINITION}){{0,2}}", re.I)
 _QUOTED = "[\"'\u201c\u201d\u2018\u2019]?"
@@ -3230,7 +3231,10 @@ _START_DAY = re.compile(
 _OTHER_DAY = re.compile(r"\b(interview\w*|meet\w*|call|calls|assessment\w*|test\w*|orientation|degree\w*|graduat\w*|"
                         r"program\w*|course\w*|class\w*|shift\w*)\b")
 # ... and the parts of a form whose bare "Date available" is such a day's, or a place's to live
-_OTHER_DAYS_PART = re.compile(r"\b(screen\w*|visits?|exams?|examination\w*|physicals?|housing|apartment\w*)\b")
+_OTHER_DAYS_PART = re.compile(
+    r"\binterview\w*|\b(?:phone|video|drug|medical|health|background) screen\w*|"
+    r"\b(?:on ?site|site|office|campus) visits?\b|"
+    r"\b(?:physical|medical) exam\w*|^(?:\w+ )?(?:housing|apartments?)$")
 _BARE_START = re.compile(r"(?:earliest )?available start date|start date available|date available"
                          r"(?: for (?:work|employment))?")
 # A wait that runs from something besides an offer ("2 weeks after graduation"): no day the profile says
@@ -3266,6 +3270,15 @@ def _start_on(value: Any) -> date | None:
         return date.today()
     days = _days(text)
     return date.today() + timedelta(days=days) if days is not None else None
+
+
+def _gone_by(value: Any) -> bool:
+    """Is it a date before today (an earliest start the profile has kept since)?"""
+    text = re.sub(r"\s+", " ", str(value or "")).strip().rstrip(".")
+    for form in _DATE_FORMS:
+        with contextlib.suppress(ValueError):
+            return datetime.strptime(text, form).date() < date.today()
+    return False
 
 
 def _dated(field: dict, ans: Answer | None) -> Answer | None:
@@ -4533,8 +4546,22 @@ def kept_for_one_application(label: Any, kind: Any = "text", box: dict | None = 
 def no_only_entry(label: Any) -> dict | None:
     """The common question of these words whose Yes is never given from memory (question_bank.yaml's no_only: a felony),
     or None."""
+    # (with its "(Required)", "(Yes/No)", star or number before it, it's the same question)
+    words = [str(label or ""), re.sub(r"^\s*\(?\d{1,2}[.):]\s*", "", clean_label(str(label or "")))]
     return next((e for e in config.question_bank()
-                 if e.get("no_only") and re.search(str(e["match"]), str(label or ""), re.I)), None)
+                 if e.get("no_only") and any(re.search(str(e["match"]), w, re.I) for w in words)), None)
+
+
+def is_a_record(item: dict) -> bool:
+    """Is a kept answer one to such a question: from the common questions, or remembered from a card?"""
+    return any(e.get("no_only") and e["id"] == item.get("bank") for e in config.question_bank()) \
+        or bool(item.get("question")) and no_only_entry(item["question"]) is not None
+
+
+def _every_record_says_no(prof: Profile) -> bool:
+    """Does every answer kept to one say No? One Yes anywhere, and the question is asked."""
+    return all(polarity(str(a.get("answer"))) is False for a in _listed(prof.get("answers"))
+               if isinstance(a, dict) and a.get("answer") not in (None, "") and is_a_record(a))
 
 
 def typed_id(field: dict) -> bool:
@@ -4784,16 +4811,12 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
         if not contact:
             contact.append(_profile_answers_contact(prof, label, field, job))
         return contact[0]
-    record = None if common else no_only_entry(label)
+    if no_only_entry(label) and not _every_record_says_no(prof):
+        return None  # (a question whose Yes is asked each time: a No goes in only while nothing kept says otherwise)
     for item in _listed(prof.get("answers")):
         if not isinstance(item, dict) or not item.get("match") or item.get("answer") in (None, ""):
             continue
         if bool(item.get("bank")) != common:
-            continue
-        # (one remembered from a card to a question whose Yes is asked each time: only a No, and no No once they have
-        # said Yes to the common question)
-        if record and item.get("question") and (polarity(str(item["answer"])) is not False
-                                                or polarity(_bank_said(prof, record["id"])) is True):
             continue
         if item.get("question") and (once or norm(item.get("section")) != section
                                      and (anothers_section((field or {}).get("section"))
@@ -5838,7 +5861,7 @@ _LEAVE_IT = {"other_salary", "relocation_help", "relocating_now", "shift_before"
 # ... but one, which takes a common answer that says it is by the hour, and no other
 _HOURLY_ONLY = frozenset({"hourly_salary"})
 _OTHER_UNIT = re.compile(r"\b(?:year\w*|annual\w*|annum|yr|months?|monthly|weeks?|weekly|bi ?weekly|wk|mo|days?|"
-                         r"daily|shifts?|"
+                         r"daily|shifts?|pay ?periods?|diem|fortnight\w*|pay ?checks?|"
                          r"salar\w*)\b|\d ?k\b|\d,\d{3}", re.I)
 
 
@@ -5857,7 +5880,8 @@ def _by_the_hour(ans: Answer, field: dict) -> Answer | None:
 
 # A kept pay that says it is by the hour or by the year, and one that says another unit
 _UNIT_SAID = re.compile(r"(?:/|\b(?:per|an|a))\s*(?:hr|hour|yr|year|annum)\b|\b(?:hourly|yearly|annual(?:ly)?)\b", re.I)
-_NEITHER_UNIT = re.compile(r"\b(?:months?|monthly|weeks?|weekly|bi ?weekly|wk|mo|days?|daily|shifts?)\b", re.I)
+_NEITHER_UNIT = re.compile(r"\b(?:months?|monthly|weeks?|weekly|bi ?weekly|wk|mo|days?|daily|shifts?|pay ?periods?|"
+                           r"diem|fortnight\w*|pay ?checks?)\b", re.I)
 # A note beside a pay question that makes it another one
 _OTHER_PAY_NOTED = re.compile(r"\b(?:current\w*|present\w*|past|previous\w*|last|prior|former|recent|minimum|lowest|"
                               r"maximum|highest|overtime)\b", re.I)
@@ -5983,11 +6007,13 @@ def _by_its_entry(prof: Profile, field: dict, label: str, ans: Answer) -> Answer
         return None  # (a Yes to having a record: asked each time, never given by itself)
     if entry.get("id") == "start_date":
         section = norm(field.get("section"))
-        if _BARE_START.fullmatch(norm(clean_label(label))) and (_OTHER_DAY.search(section)
-                                                               or _OTHER_DAYS_PART.search(section)):
+        bare = norm(clean_label(label))
+        if bare == "date available" and _OTHER_DAY.search(section) \
+                or _BARE_START.fullmatch(bare) and _OTHER_DAYS_PART.search(section):
             return None  # (a bare "Date available" under "Interview": that day, not the day to start work)
-        if (own := prof.get("preferences.earliest_start")) not in (None, ""):
-            return Answer(own, ans.rule)  # (the profile's own start first, as for every other wording of it)
+        own = prof.get("preferences.earliest_start")
+        if own not in (None, "") and not _gone_by(own):
+            return _dated(field, Answer(own, ans.rule))  # (the profile's own first, as for every other wording of it)
     if entry.get("id") == "schedule_type" and field.get("kind", "text") in _CHOICE_KINDS:
         # only the choice that is the answer itself: never one that says more ("Full Time Temporary", "Full or Part
         # Time"), which a looser match would pick

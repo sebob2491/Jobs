@@ -32,7 +32,7 @@ from . import workplace as wplace
 from .never import _never_for_them
 from .ats import ATS_NAMES, detect_ats, greenhouse_form_url, host_of, shared_system, workday_parts
 from .autofill import common_questions as bank_questions
-from .autofill import not_the_cards_own
+from .autofill import is_a_record, not_the_cards_own
 from .autofill import (SIGN_UP_DECLINED, asked_with, degree_major, documents_asked, in_rows, is_eeo_rule,
                        is_empty_value, is_how_heard, is_name_rule, is_school_rule, norm, place_words,
                        plan_autofill, profile_entries, resolve_field)
@@ -444,7 +444,8 @@ def common_questions(answers: list[dict[str, Any]] | None = None) -> dict[str, A
         else:
             saved.append(bank_id)
     # (the card's own are the card's to ask; and a record of theirs is never told to Claude: no_only)
-    asked = [q for q in not_the_cards_own(bank_questions(config.Profile.load())) if not q.get("no_only")]
+    asked = [q for q in not_the_cards_own(bank_questions(config.Profile.load()))
+             if not is_a_record({"bank": q.get("id")})]
     return {"questions": asked, "unanswered": sum(1 for q in asked if q.get("answer") in (None, "")),
             "saved": saved, **({"errors": errors} if errors else {})}
 
@@ -481,9 +482,10 @@ def get_profile() -> dict[str, Any]:
     # (a remembered answer the desk treats as an ID leaves the desk only when its Show is pressed on the Your answers
     # page: here its entry comes without its value, as /api/answers lists it)
     answers = data.get("answers")
-    if isinstance(answers, list) and any(isinstance(a, dict) and config._private(a) for a in answers):
+    if isinstance(answers, list):  # (nor a record of theirs, a felony's: left out whole)
         data = {**data, "answers": [{**a, "answer": PRIVATE_ANSWER, "private": True}
-                                    if isinstance(a, dict) and config._private(a) else a for a in answers]}
+                                    if isinstance(a, dict) and config._private(a) else a for a in answers
+                                    if not (isinstance(a, dict) and is_a_record(a))]}
     return {"path": str(prof.path), "profile": data, "missing_required": prof.missing_required()}
 
 

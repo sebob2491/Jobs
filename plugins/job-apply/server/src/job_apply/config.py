@@ -2036,6 +2036,20 @@ def save_bank_answer(bank_id: str, answer: Any) -> None:
         _write_answers(data, entries)
 
 
+def forget_records() -> None:
+    """Take out every kept answer to a question whose Yes is asked each time (question_bank.yaml's no_only: a felony),
+    from the common questions and from cards: the person has just said Yes to one."""
+    from .autofill import is_a_record  # (autofill reads this module)
+
+    with ANSWERS_LOCK:
+        data = _answers_file()
+        old = data.get("answers")
+        listed = old if isinstance(old, list) else []
+        kept = [a for a in listed if not (isinstance(a, dict) and is_a_record(a))]
+        if len(kept) != len(listed):
+            _write_answers(data, kept)
+
+
 # The first-run setup's screen of quick questions: entries of the question bank, each answered and kept as the Common
 # questions card keeps it. First the two every kind of work is asked: how the person heard of the job (the most asked of
 # all) and when they could start. Then, for hourly work, the plain Yes or No ones its applications ask most (work on
