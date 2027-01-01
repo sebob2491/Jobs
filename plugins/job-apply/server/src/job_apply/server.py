@@ -2041,7 +2041,12 @@ def switch_person(person: str = "", add: bool = False) -> dict[str, Any]:
                     "Another is added on its page (Settings, Updates and about), or here with add=True on the user's "
                     "word.")
         else:
-            if add and not people.matching(person, everyone):
+            if add:
+                # (never somebody else's folder taken for the new one's: their profile would be written over)
+                if there := people.matching(person, everyone):
+                    raise ValueError(f"{', '.join(p.name for p in there)} is here already, and nobody was added. Is it "
+                                     "the same person? Then switch_person without add. If not, ask for another name to "
+                                     "add them by.")
                 now, made = _work_for(people.add(person)), True
                 everyone = people.found()
             else:

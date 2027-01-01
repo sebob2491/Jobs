@@ -109,7 +109,9 @@ def test_switch_person_says_who_there_are_and_never_guesses(srv, home, tools):
     assert not (home / ".job-apply-kim").exists() and not (home / ".job-apply" / "person.json").exists()
     said = run(found["switch_person"](person="Mary Ann", add=True))
     assert said["for"] == "Mary-ann" and "setup" in said["note"] and said["folder"].endswith(".job-apply-mary-ann")
-    run(found["switch_person"](person="Sam", add=True))  # (there already: no second one)
+    # (somebody new of a name that is here already: never the other one's folder, taken for the new one's)
+    with pytest.raises(Exception, match="Sam is here already"):
+        run(found["switch_person"](person="Sam", add=True))
     assert [p.slug for p in people.found()] == ["", "junior", "mary-ann", "sam"] and not handed
     with pytest.raises(Exception, match="isn't a name"):
         run(found["switch_person"](person="../kim", add=True))
