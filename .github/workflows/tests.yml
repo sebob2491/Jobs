@@ -128,8 +128,8 @@ jobs:
       - name: The test files read once, for the workers
         run: uv run --frozen python scripts/warm_tests.py
       # (3 of 16 failed parts to Jan 1 were a page that couldn't open with net::ERR_NO_BUFFER_SPACE, another test each
-      # time. Not for want of ports, it seems: about 200 connections are held at the tests' end. So the memory is
-      # written down as well, every 20 seconds while the tests run, and the least free of it is said after them)
+      # time. Not for want of ports, it seems, nor of memory on a run that passed: about 600 connections at most and
+      # 9 GB free. Both are written down every 20 seconds while the tests run, for the next part that fails so)
       - name: More ports for the tests' own connections
         shell: pwsh
         run: netsh int ipv4 set dynamicport tcp start=10240 num=55295

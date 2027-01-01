@@ -7338,6 +7338,7 @@ def _shows_entrys(f: dict, entry: dict, attr: str) -> bool:
 
 # What a question about a box of one of Phenom's pages carries beside its words: whose job or school it is about, and
 # that it takes a date
+TAKES = ("date", "input_type", "numeric")  # what a box to type in takes: a date in its own form, a number
 PHENOMS = ("phenom", "whose", "row_key", "sublabel", "role", "date", "input_type")
 
 
@@ -8310,7 +8311,7 @@ def _asked(f: dict) -> dict:
     # "twin" and "row_text": without them the card asked "Type*" three times over, and no answer given there ever
     # found its box again)
     return asked_with(f, ("id", "kind", "label", "section", "sublabel", "required", "options", "role", "unseen",
-                          "twin", "row_text", "skill_row", "site_adds", "around", "above",
+                          "twin", "row_text", "skill_row", "site_adds", "around", "above", *TAKES,
                           *(("heading", "named_by") if f.get("phenom") else ())))
 
 

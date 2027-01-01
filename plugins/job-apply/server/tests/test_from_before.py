@@ -10,7 +10,7 @@ from test_desk import _client
 from test_desk_sheet import _ask, _stopped
 from test_simple_resume import JOB
 
-from job_apply import config
+from job_apply import config, pipeline
 from job_apply.autofill import choose_option, plan_autofill
 from job_apply.desk import Desk
 from job_apply.pipeline import Applier, Run, question_key
@@ -153,8 +153,18 @@ def test_a_job_that_waits_for_anything_else_never_carries_on_for_a_resume(srv, d
         setattr(run, name, value)
     if held in ("a bot check", "a sign-in"):
         desk.applier._pause(run, held[2:].replace(" ", "_").replace("-", "_"), "Yours.", code="bot_check")
+    # (nor is it said to, on its card)
+    assert pipeline.ADD_RESUME not in _shown(desk, run.job_id)["reason"]
+    assert pipeline.ADD_RESUME in _shown(desk, other.job_id)["reason"]
     _pdf(no_resume)
     assert desk.carry_on_answered() == [other.job_id] and run.status == "needs_you"
+
+
+def test_the_log_never_says_that_a_job_skipped_meanwhile_carries_on(srv, desk, no_resume):
+    run = _wants_resume(srv, desk)
+    srv.tracker().update(run.job_id, status="skipped")
+    _pdf(no_resume)
+    assert desk.carry_on_answered() == [] and not any("so it carries on" in str(line) for line in run.log)
 
 
 # ------------------------------------------------------------------ asked again
@@ -265,14 +275,42 @@ def test_a_job_whose_answers_came_while_it_was_being_filled_carries_on_once(srv,
     assert _marked(desk, run.job_id) == [True]
 
 
-@pytest.mark.parametrize("more", [{"blocking": True}, {"left_at_restart": True}])
+@pytest.mark.parametrize("more", [{"blocking": True}, {"left_at_restart": True},
+                                  {"maybe_sent": "https://example.com/a"}, {"led_off": True}])
 def test_one_held_for_something_else_waits_all_the_same(srv, desk, more):
+    """(one that may have been sent too: the next step is the person's to take)"""
     run = desk.applier.runs[_stopped(srv, desk, "Example Fab", [_ask(START)])]
     config.save_answer(START, "At once")
     for name, value in more.items():
         setattr(run, name, value)
     desk.applier.stopped(run)
     assert run.status == "needs_you"
+    assert desk.carry_on_answered() == [] and run.status == "needs_you"
+
+
+def test_one_whose_page_never_takes_the_answer_isnt_sent_round_for_another_question(srv, desk):
+    """Each answer saved elsewhere sent it on again, to stop on the same question."""
+    config.save_answer(START, "At once")
+    run = desk.applier.runs[_stopped(srv, desk, "Example Fab", [])]
+    for n in range(2):
+        _filled_then_stopped(desk, run, [_ask(START)])
+        config.save_answer(f"Question {n} of another job", "Yes")
+        assert desk.carry_on_answered() == [] and run.status == "needs_you"
+
+
+@pytest.mark.parametrize("answer, takes", [
+    ("The first of May", {"input_type": "date"}), ("The first of May", {"date": "dd/mm/yyyy"}),
+    ("2027-05-01", {"date": "dd/mm/yyyy"}), ("2027-05-01", {"input_type": "date"})])
+def test_a_date_box_shows_what_goes_in_it_or_is_asked(srv, desk, answer, takes):
+    """A date picker takes a day: the card showed the words as they were kept, and the fill put in another thing, or
+    nothing."""
+    box = {"id": "a1", "required": True, "kind": "text", "label": START, **takes}
+    [asked] = plan_autofill([box], config.Profile.load(), {"company": "Example Fab"})["needs_input"]
+    job_id = _stopped(srv, desk, "Example Fab", [asked])
+    config.save_answer(START, answer)
+    [out] = _calls(desk, (f"/api/before?job_id={job_id}", None))
+    plan = plan_autofill([box], config.Profile.load(), {"company": "Example Fab"})
+    assert [a["answer"] for a in out["answers"]] == [f["value"] for f in plan["to_fill"]]
 
 
 def test_an_answer_from_before_changed_on_the_card_goes_in_this_application(srv, desk):

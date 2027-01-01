@@ -23,15 +23,22 @@ ASKED_EACH_TIME = ("error", "account", "about", "employer_id", "own_id", "id_uns
                    "unnamed", "twin", "in_browser", "take_out", "skill_row", "unmatched")
 # (the words the card itself takes for a consent's: its Remember starts unticked there, desk.html's question)
 _CONSENT = re.compile(r"agree|consent|certify|acknowledg|terms|attest", re.I)
+# What has been looked up for a run's questions already (found), by each question's own dict: for one look at them all
+Looked = dict[int, autofill.Answer | None]
 _PICKED = ("select", "listbox", "combobox", "radio_group", "checkbox_group")
 
 
-def found(run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any] | None) -> autofill.Answer | None:
+def found(run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any] | None,
+          looked: Looked | None = None) -> autofill.Answer | None:
     """What the fill would find for a card's question now (autofill.resolve_field), None for nothing."""
+    if looked is not None:
+        if id(q) not in looked:
+            looked[id(q)] = found(run, q, prof, job)
+        return looked[id(q)]
     # (with what the page says over and round it, which may be why the fill gives it no remembered answer; and never one
     # remembered from this job's card for another box with the same words)
     field = {k: q[k] for k in ("id", "label", "kind", "options", "section", "sublabel", "role", "group", "around",
-                               "above", "heading", "named_by", "skill_row",
+                               "above", "heading", "named_by", "skill_row", *autofill.TAKES,
                                *(autofill.PHENOMS if q.get("phenom") else ()))
              if k in q}
     if autofill.not_asked(q, run.remembered):
@@ -42,7 +49,8 @@ def found(run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any]
         return None
 
 
-def answer(run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any] | None) -> str | None:
+def answer(run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any] | None,
+           looked: Looked | None = None) -> str | None:
     """The answer the fill puts in this question's box by itself, as the card shows it; None where the card asks it."""
     from .pipeline import once_key, own_key  # (pipeline reads this module)
 
@@ -53,7 +61,7 @@ def answer(run: Any, q: dict[str, Any], prof: config.Profile, job: dict[str, Any
     if (key := once_key(run.once, q)) in run.once:  # (theirs, for this application: the sheet's)
         value = run.once[key]
     else:
-        ans = found(run, q, prof, job)
+        ans = found(run, q, prof, job, looked)
         if ans is None:
             return None
         value, major = ans.value, autofill.degree_major(ans.rule, prof)
@@ -84,11 +92,12 @@ def keep_refused(run: Any, job: dict[str, Any] | None) -> None:
             run.wont_take[own_key(q)] = said
 
 
-def answers(run: Any, prof: config.Profile, job: dict[str, Any] | None) -> dict[int, str]:
+def answers(run: Any, prof: config.Profile, job: dict[str, Any] | None,
+            looked: Looked | None = None) -> dict[int, str]:
     """The answers from before on a waiting job's card, each by its question's place among the card's questions."""
     out: dict[int, str] = {}
     for i, q in enumerate(run.questions):
         with contextlib.suppress(Exception):  # (one that can't be told is asked)
-            if (said := answer(run, q, prof, job)) is not None:
+            if (said := answer(run, q, prof, job, looked)) is not None:
                 out[i] = said
     return out
