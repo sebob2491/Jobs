@@ -167,8 +167,10 @@ def test_one_press_ticks_that_box_alone_and_the_job_goes_on(srv, monkeypatch):
         assert not [look for look in r.look_at if "agree" in look.lower()], r.look_at
         for told in (json.dumps(desk.state()), "\n".join(r.log)):
             assert "Zebrawood" not in told
-        assert "Zebrawood" not in (config.home() / "answers.yaml").read_text(encoding="utf-8") \
-            if (config.home() / "answers.yaml").exists() else True
+        # (nor in any file of the desk's but the saved page itself: its queue, history, answers, the stop's record)
+        kept = [p for p in config.home().rglob("*") if p.is_file() and p.suffix in (".json", ".jsonl", ".yaml", ".md")
+                and p.name != "snapshot.json"]
+        assert kept and not [p.name for p in kept if "Zebrawood" in p.read_text(encoding="utf-8")]
         # (pressed again from a page left open: that stop is over)
         again = await press(desk, job, offer)
         assert again["ok"] is False and "gone on" in again["why"]
@@ -322,7 +324,7 @@ NEVER = {
                               "Example Fab about my application and other job opportunities. *</label>",
     "texts about nothing said": "<label><input type=checkbox required name=arb> I consent to receive text messages "
                                 "from Example Fab. *</label>",
-    "a signature under it": AGREES + "<label>Signature * <input name=sig></label>",
+    "a signature under it": AGREES + "<label>Signature <input name=sig></label>",
     "a signature required": AGREES + "<label>Signature * <input name=sig required></label>",
     "two boxes": AGREES + BOX.replace("arb", "two").replace("I agree", "I waive my right to a jury trial"),
     "another box wanted": AGREES + "<label>What is your favourite tool? * <input name=tool required></label>",

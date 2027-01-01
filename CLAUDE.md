@@ -121,6 +121,8 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `from_before.py`: the questions on a waiting job's card that the next fill answers by itself (folded into "N more are
     answered from before", each with its answer and Change): only what `autofill.resolve_field` finds, never what a card
     asks each time; it fills, keeps and gives nothing;
+  - `one_tick.py`: the one press on a stopped job's card that ticks an agreement that is the person's: when it is offered
+    (`judge`), its words read whole from the page (`AROUND_JS`), and the press (`TickMixin`, `/api/agreement/<job>`);
   - `learned.py`: the step buttons learned from the person's presses (`learned.json`).
   - `formseen.py`: hashes of the forms the desk got through at each employer (`formseen.json`), so a desk-side stop can say the
     form has changed since.
@@ -573,6 +575,15 @@ words stored again after a wait of more than 5 minutes. No test, check or review
     can't be told what a name signs, the box is held; a site's own foot and menus sign nothing. Where such a
     signature stands on a line the desk can't fill (read-only, editable text, a pad, a web component's box:
     `review_check.unfilled_signature`), the step's button is the person's to press.
+  - One press on the card may tick such a box for that one job, after its words were shown whole there (`one_tick.py`;
+    the owner's yes, Dec 11): "I have read this. Tick it for this job.", under the agreement's own words. Only on a desk
+    opened on its own, pressed there (never Claude's, a setting's, or ahead of time; never in practice mode, with
+    `JOB_APPLY_NEVER_SUBMIT=1` or for the live check's test identity); only for the one required box the job stopped
+    for, which gives up a right or takes texts or calls about the work or this application; never one with a newsletter,
+    job alerts, a talent community or marketing in its words; never where the desk can't show all of them (a link, a
+    PDF, a cut text); never a signature, a button or a second box. The page is read again right before the tick: other
+    words, or the person at work there, and nothing is ticked. It is never remembered, the words are kept in no state,
+    log, report or history, and the desk never sends that job by itself after it (`Run.read_held`).
 - **Saying No to a sign-up:** with `settings.decline_sign_ups` (on unless the person turns it off; the owner's call,
   Dec 16) the desk answers No, never Yes, to a question a site won't go on without that offers marketing, a newsletter,
   job alerts, a talent community or word of future openings, and nothing else: never one about this application, its
