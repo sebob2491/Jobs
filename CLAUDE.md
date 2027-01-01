@@ -118,6 +118,9 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `datapack.py`: the list updates between versions (the `data-pack` Release; `scripts/data_pack.py` builds it,
     `.github/workflows/data-pack.yml` publishes it), and their schemas.
   - `fixtures.py`: the scrubber.
+  - `from_before.py`: the questions on a waiting job's card that the next fill answers by itself (folded into "N more are
+    answered from before", each with its answer and Change): only what `autofill.resolve_field` finds, never what a card
+    asks each time; it fills, keeps and gives nothing;
   - `learned.py`: the step buttons learned from the person's presses (`learned.json`).
   - `formseen.py`: hashes of the forms the desk got through at each employer (`formseen.json`), so a desk-side stop can say the
     form has changed since.
