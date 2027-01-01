@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, TextIO
 from urllib.request import pathname2url
 
-from . import config
+from . import config, people
 from .browser import _NOT_INSTALLED, launch_attempts
 from .tracker import damaged
 from .updates import UPDATE_COMMANDS, UpdateCheck, newer
@@ -595,6 +595,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profile", type=Path, metavar="PROFILE",
                         help="with --replay: answer from this profile file (else the live check's test applicant)")
     args = parser.parse_args(argv)
+    if args.replay is None:
+        given = list(sys.argv[1:] if argv is None else argv)
+        if (ended := people.over_the_chosen("job_apply.doctor", given)) is not None:
+            return ended
     reconfigure = getattr(sys.stdout, "reconfigure", None)
     if reconfigure:  # a path the console can't show mustn't stop the report
         reconfigure(errors="replace")

@@ -15,12 +15,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import config, desk_link
+from . import config, desk_link, people
 
 WAIT = 19 * 60  # seconds the desk is asked to wait at most (pipeline.MAIL_WATCH_MAX)
 SLACK = 60  # and seconds more this waits on its answer
@@ -87,6 +88,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--for", type=int, default=FOR, dest="total",
                     help="seconds to go on asking, in all (1 to %(default)s)")
     args = ap.parse_args(argv)
+    if args.desk is None:  # (a desk that is named is asked whoever it is for: the watch file says whose)
+        given = list(sys.argv[1:] if argv is None else argv)
+        if (ended := people.over_the_chosen("job_apply.mailwatch", given)) is not None:
+            return ended
     status, line = watch(args.desk, max(1, min(WAIT, args.wait)), max(1, min(FOR, args.total)))
     print(line, flush=True)
     return status

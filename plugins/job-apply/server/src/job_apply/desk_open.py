@@ -13,7 +13,7 @@ import sys
 import urllib.request
 from urllib.parse import parse_qs, urlsplit
 
-from . import config, desk_link, window
+from . import config, desk_link, people, window
 from .desk_link import watch_path as watch_path  # (kept here too, where it's always been)
 
 DEFAULT_PORT = 8765
@@ -88,7 +88,13 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Open the Job Desk")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--no-browser", action="store_true", help="don't open the Job Desk's window")
+    ap.add_argument("--sign-in", action="store_true",
+                    help="started by the computer at sign-in (startup.py): the first person's desk, whoever was chosen")
     args = ap.parse_args(argv)
+    if not args.sign_in:
+        given = list(sys.argv[1:] if argv is None else argv)
+        if (ended := people.over_the_chosen("job_apply.desk_open", given)) is not None:
+            return ended
     # (on that port, or on another where that one was taken: one desk over this folder)
     if (link := running_desk(args.port) or desk_link.find()) is not None:
         open_running(link, not args.no_browser)

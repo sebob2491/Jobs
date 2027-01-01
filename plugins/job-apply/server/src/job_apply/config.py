@@ -136,8 +136,69 @@ def plugin_version() -> str:
         return ""
 
 
+USUAL_HOME = "~/.job-apply"  # the first person's folder; another's is this name, a dash and their own beside it
+
+
 def home() -> Path:
-    return Path(os.environ.get("JOB_APPLY_HOME", "~/.job-apply")).expanduser()
+    return Path(os.environ.get("JOB_APPLY_HOME", USUAL_HOME)).expanduser()
+
+
+def usual_home() -> Path:
+    """The folder of the first person who uses this computer, whoever this process is for (people.py)."""
+    return Path(USUAL_HOME).expanduser()
+
+
+def same_folder(one: Path, other: Path) -> bool:
+    """Are these one folder, however each is written (a link, and on Windows the case of its letters)?"""
+    try:
+        return os.path.normcase(one.resolve()) == os.path.normcase(other.resolve())
+    except (OSError, RuntimeError):
+        return False
+
+
+def folder_mark(folder: Path | None = None) -> str:
+    """A short mark of a desk's folder (this process's own, unless said), for a desk and what asks it to tell that they
+    mean the same one (desk_link) without writing the folder's name. It opens nothing."""
+    import hashlib
+
+    return hashlib.sha256(os.path.normcase((folder or home()).resolve()).encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _in_a_persons(path: Path) -> tuple[Path, Path] | None:
+    """The folder of a person's (`~/.job-apply`, or a `~/.job-apply-<name>` with a profile in it) that `path` is in,
+    and where in it; None for anywhere else."""
+    usual = usual_home()
+    with contextlib.suppress(ValueError):
+        # (the first person's may be a link to a folder elsewhere, on another drive say)
+        return usual, path.relative_to(usual.resolve())
+    for top in (usual.parent, usual.parent.resolve()):
+        with contextlib.suppress(ValueError):
+            parts = path.relative_to(top).parts
+            if not parts:
+                return None
+            name = os.path.normcase(parts[0])
+            if name == usual.name or name.startswith(f"{usual.name}-") and (top / parts[0] / "profile.yaml").is_file():
+                return top / parts[0], Path(*parts[1:])
+    return None
+
+
+def _never_anothers(path: Path) -> Path:
+    """`path`, or, where it is in the folder of another person who uses this computer, the same place in this one's
+    own: a profile made from the template, or by hand, can name ~/.job-apply/resume.pdf in somebody else's folder, and
+    one person's resume must never go into another's application. A folder that is nobody's (JOB_APPLY_HOME set
+    elsewhere) has nobody beside it."""
+    own = home()
+    try:
+        whose = _in_a_persons(own.resolve())
+        if not path.is_absolute() or whose is None or whose[1].parts:
+            return path
+        for where in (Path(os.path.abspath(path)), path.resolve()):
+            found = _in_a_persons(where)
+            if found is not None and not same_folder(found[0], own):
+                return own / found[1]
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return path
 
 
 def own_file(url: str) -> bool:
@@ -198,23 +259,33 @@ def applications_dir() -> Path:
     return home() / "applications"
 
 
-def ensure_home() -> Path:
-    """The desk's folder, made if it isn't there, with its applications folder and, where there's no profile, the
-    template. All of one folder, asked once: asked at each step, a folder that changed between two of them (a test's
-    next home, set while a thread of the last test was here) had the template written over its profile."""
-    h = home()
+def ensure_home(folder: Path | None = None) -> Path:
+    """The desk's folder (or `folder`, another person's being added: people.add), made if it isn't there, with its
+    applications folder and, where there's no profile, the template. All of one folder, asked once: asked at
+    each step, a folder that changed between two of them (a test's next home, set while a thread of the last test was
+    here) had the template written over its profile."""
+    h = folder or home()
     h.mkdir(parents=True, exist_ok=True)
     (h / "applications").mkdir(exist_ok=True)
     profile = h / "profile.yaml"
     if not profile.exists() and TEMPLATE_PROFILE.exists():
-        shutil.copy(TEMPLATE_PROFILE, profile)
+        if h.parent == usual_home().parent and h.name.startswith(f"{usual_home().name}-"):
+            # (the template names files in the first person's folder: this person's name their own)
+            with TEMPLATE_PROFILE.open(encoding="utf-8", newline="") as f:
+                words = f.read()
+            with profile.open("w", encoding="utf-8", newline="") as f:
+                f.write(words.replace(f"{USUAL_HOME}/", f"~/{h.name}/"))
+        else:
+            shutil.copy(TEMPLATE_PROFILE, profile)
     return h
 
 
 def expand(p: str | None) -> Path | None:
+    """A path as the profile or a tool names it, with ~ and $VARS put in; never one in another person's folder
+    (_never_anothers)."""
     if not p:
         return None
-    return Path(os.path.expandvars(str(p))).expanduser()
+    return _never_anothers(Path(os.path.expandvars(str(p))).expanduser())
 
 
 SUBMIT_MODES = {"review", "auto", "dry_run"}
@@ -1689,7 +1760,7 @@ PACK_FIXED = ("desk_handled.yaml", "companies.yaml", "places.yaml")
 PACK_LIST = re.compile(r"lists/([a-z0-9][a-z0-9-]{0,39})\.yaml")
 PACK_FOLDER = "data-pack"
 _PACK_BUILTIN_LIST = "semiconductor-az"  # (search.BUILTIN_LIST)
-_WINDOWS_DEVICES = re.compile(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", re.I)
+WINDOWS_DEVICES = re.compile(r"con|prn|aux|nul|com[0-9]|lpt[0-9]", re.I)
 _PACK_VERSION = re.compile(r"[0-9]{1,9}(?:\.[0-9]{1,9}){0,5}")
 _pack_cache: dict[tuple[int, str], tuple[Path, frozenset[str]] | None] = {}
 
@@ -1701,7 +1772,7 @@ def pack_member(name: Any) -> bool:
     if name in PACK_FIXED:
         return True
     found = PACK_LIST.fullmatch(name)
-    return found is not None and found[1] != _PACK_BUILTIN_LIST and not _WINDOWS_DEVICES.fullmatch(found[1])
+    return found is not None and found[1] != _PACK_BUILTIN_LIST and not WINDOWS_DEVICES.fullmatch(found[1])
 
 
 def _version_parts(version: Any) -> tuple[int, ...] | None:

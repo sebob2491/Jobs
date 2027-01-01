@@ -3,7 +3,8 @@
 Windows only, and only the installed copy (JobDeskSetup.exe's): a value named "Job Desk" in the person's own Run key,
 holding the shortcut's command with --no-browser. Windows lists it under Startup apps, where the person can turn it off
 too; the uninstaller takes it away. Only the person's switch on the desk adds it; an update that changes the command has
-the desk's next start put it right (mend)."""
+the desk's next start put it right (mend). Where two people use the computer it starts the first person's desk alone,
+whoever was chosen last (--sign-in), and only on that desk is the switch shown."""
 
 from __future__ import annotations
 
@@ -12,7 +13,7 @@ import importlib
 import sys
 from typing import Any
 
-from . import config, updates
+from . import config, people, updates
 
 NAME = "Job Desk"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
@@ -31,15 +32,22 @@ def _winreg() -> Any:
 
 
 def can() -> bool:
-    """Whether the desk can be set to start when the person signs in: the installed copy on Windows."""
-    return _windows() and updates.installed_copy()
+    """Whether the desk can be set to start when the person signs in: the installed copy on Windows, and the first
+    person's desk."""
+    return _windows() and updates.installed_copy() and not anothers()
+
+
+def anothers() -> bool:
+    """Is this desk a second person's? The one value in the Run key is the first person's."""
+    whose = people.here()
+    return whose is not None and bool(whose.slug)
 
 
 def command() -> str:
     """The installer's "Job Desk" shortcut's command, with --no-browser: the desk starts out of sight."""
     uvw = config.PLUGIN_ROOT.parent / "bin" / "uvw.exe"
     return (f'"{uvw}" run --frozen --python {PYTHON} --project "{config.PLUGIN_ROOT / "server"}" '
-            "job-apply-desk --no-browser")
+            "job-apply-desk --no-browser --sign-in")
 
 
 def is_on() -> bool:

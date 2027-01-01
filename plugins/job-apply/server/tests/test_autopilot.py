@@ -1676,14 +1676,14 @@ def test_the_switch_writes_the_shortcuts_command_and_takes_it_away(windows):
     assert startup.can() and not startup.is_on()
     startup.set_on(True)
     said = windows.keys[startup.RUN_KEY]["Job Desk"]
-    assert said.startswith('"') and "uvw.exe" in said and said.endswith("job-apply-desk --no-browser")
+    assert said.startswith('"') and "uvw.exe" in said and said.endswith("job-apply-desk --no-browser --sign-in")
     # the installer's own shortcut, its {app} and {#Python} filled in
     iss = (config.PLUGIN_ROOT / "setup" / "windows" / "JobDeskSetup.iss").read_text(encoding="utf-8")
     assert f'#define Python "{startup.PYTHON}"' in iss
     shortcut = re.search(r'Name: "\{autoprograms\}\\Job Desk".*?Parameters: "(.*?)"; Working', iss).group(1)
     wanted_ = shortcut.replace('""', '"').replace("{#Python}", startup.PYTHON).replace(
         "{app}\\plugin\\server", str(config.PLUGIN_ROOT / "server"))
-    assert said.split('uvw.exe" ', 1)[1] == f"{wanted_} --no-browser"
+    assert said.split('uvw.exe" ', 1)[1] == f"{wanted_} --no-browser --sign-in"
     assert startup.is_on()
     startup.set_on(False)
     startup.set_on(False)  # (twice is no error)
