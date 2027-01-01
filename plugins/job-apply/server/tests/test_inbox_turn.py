@@ -332,7 +332,7 @@ def test_two_jobs_requests_of_claude_name_their_own_senders_alone(desk, job_appl
             _waits(desk.applier, r)
             await desk.applier._check_mail(r)
         queries = {k.company: desk.applier.mail_asks[k.job_id].query() for k in (a, b)}
-        theirs = {"sender": "Careers <no-reply@icims.com>", "date": time.time(), "subject": "Verify your email",
+        theirs = {"sender": _message("icims.com").sender, "date": time.time(), "subject": "Verify your email",
                   "plaintext_body": "Your verification code is 222222."}
         return queries, await hand(a, theirs), list(desk.used), await hand(b, theirs)
 
