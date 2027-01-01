@@ -64,6 +64,7 @@ from .never import (ANYWHERE, CALLS_OR_TEXTS, EMAILS, FUTURE_ROLES, GATE_OWN, GA
                     PARAGRAPH_WORDS, PRECISE, _never_for_them)
 from .pipeline_accounts import AccountsMixin, account_known, note_account
 from .pipeline_filling import AskedBoxes, FillingMixin
+from .one_tick import HELD_SAYS, TickMixin
 from .pipeline_letters import LettersMixin
 from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
@@ -1897,6 +1898,11 @@ class Run:
     # carried on by itself after the person's act (B2): never sent by Submit for me, nor by Claude's submit_application
     # unasked, until the person's own Submit (as Run.retry_held)
     carried_held: bool = False
+    # the person read an agreement on its card and had the desk tick it (one_tick): never sent by the desk itself from
+    # then on, whatever Submit for me or autopilot says, over a restart too (kept in the queue's file)
+    read_held: bool = False
+    # a stop's agreement (its paused_at; "here": its card may offer that press, "document": its words can't be shown)
+    tick: tuple[float, str] = (0.0, "")
     carried_prior: bool = False  # (the hold as it was before the carry on under way: put back if it's called off)
     # the same stop (code and page as read) that the pass carried on by itself from, come back, watched again: no new
     # alert while it is (Run.quiet_repeat), its tab not brought up (Applier._bring_forward)
@@ -2155,7 +2161,10 @@ class Run:
                                 "filled_with", "wont_take", "wants_resume", "carried_for",
                                 # (the person's answers for this application alone, as typed on its card: never sent
                                 # to the page, which has no use for them, on every poll of the state)
-                                "once", "once_page", "once_boxes", "once_held", "remembered", "ids_typed")},
+                                "once", "once_page", "once_boxes", "once_held", "remembered", "ids_typed",
+                                "tick", "read_held")},
+                # (an agreement that is theirs, which its card may offer to tick: never a word of it, one_tick)
+                "agreement": self.tick[1] if self.status == "needs_you" and self.tick[0] == self.paused_at else "",
                 # (its try by itself after the site's error, on its card alone: Try now; and a try called off where its
                 # tab said it went in: I submitted it myself first)
                 "retry_at": self.retry_at if self.status == "needs_you" else 0.0,
@@ -2623,7 +2632,7 @@ def _page_info(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # ------------------------------------------------------ the Job Desk's applier
-class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin):
+class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin, TickMixin):
     """Works through queued jobs in the background: up to settings.jobs_at_once at a time (the desk's "Jobs at once"),
     each in a task and a browser tab of its own.
 
@@ -2716,6 +2725,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # the jobs whose Carry on the person pressed, their changes being read for offers (corrections): never carried
         # on by itself meanwhile (B2: _pick_up_left), as their own press takes them
         self._correcting: set[int] = set()
+        self._ticking: set[int] = set()  # the jobs whose agreement is being ticked on the person's press (one_tick)
         # An installed copy's update holds the applier (set with its pause, before the installer starts: the desk is
         # about to quit for it; cleared should the update fail): nothing starts, not a queued job, nor one the person
         # pressed, nor their Submit, nor a round (refuse_while_updating)
@@ -4686,6 +4696,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 entry["first_wait"] = True
             if run.by != "person":
                 entry["by"] = run.by
+            if run.read_held:  # (its Submit stays the person's)
+                entry["read"] = True
             if state == "queued" and run.status == "needs_you" and run.need == "tailor":
                 entry["tailor"] = True
             if (state == "queued" or run.held_why) and (run.changed_since or run.change_ok):  # (its card, or past it)
@@ -4796,6 +4808,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 try:
                     self._restore_job(entry)
                     back = self.runs.get(entry["id"])
+                    if back is not None and entry.get("read") is True:  # (an agreement ticked on their word: one_tick)
+                        back.read_held = True
                     if (back is not None and not back.idle_since  # (never over a press on this desk since)
                             and (since := entry.get("idle_since")) and type(since) in (int, float)):
                         back.idle_since = float(since)
@@ -4845,7 +4859,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if was.get("by") != entry.get("by"):  # (autopilot's only where every entry for it was)
                 both.pop("by", None)
             for flag in ("pressed", "may_have_gone", "by_a_step", "yours", "tailor", "changed", "put_back", "hands",
-                         "stays", "again", "wall"):
+                         "stays", "again", "wall", "read"):
                 if entry.get(flag) is True:
                     both[flag] = True
             if entry.get("state") != "queued":
@@ -5348,6 +5362,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     ended_as = (run.status, run.need, run.reason, run.code)
                     await self._strict(self._save_stop(run))
                     await self._keep_stop_boxes(run)
+                    await self._keep_tick(run)
                 except asyncio.CancelledError:
                     cancelled = cut = True
                     raise
@@ -6014,8 +6029,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     FIRST_CHECK_SAYS)
         if run.led_off:
             return "leaves what may send this one a second time to you", ""
-        if (run.pressed_before or run.filled_again or run.retry_held or run.carried_held or run.entries_short
-                or run.draft_changed or run.kept_unchecked or run.end_shown):
+        if (run.pressed_before or run.filled_again or run.retry_held or run.carried_held or run.read_held
+                or run.entries_short or run.draft_changed or run.kept_unchecked or run.end_shown):
             return "leaves the sending of this one to you", ""
         if not self.auto_submit:
             return "sends nothing while Submit for me is off", "Submit for me is off, so it waits for your Submit."
@@ -10287,7 +10302,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # (settings_read first: it takes up what another desk turned off before auto_submit is asked)
         unread = run.submit and not self.settings_read()
         sends = (not unread and run.submit and self.auto_submit and not self.hold_submits and not run.retry_held
-                 and not run.carried_held and (run.by != "autopilot" or self.taken_sends())
+                 and not run.carried_held and not run.read_held and (run.by != "autopilot" or self.taken_sends())
                  and run.page not in srv.browser.may_send)  # (a step's button left to them: _waits_first)
         # (jobs or schools left off, and a saved draft whose answers the desk changed to the profile's: the person's to
         # check, and to send: issue #112, note 38's review; and an application the desk opened again by itself after
@@ -10349,8 +10364,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.reason += f" {SUBMIT_UNSENT}"
         if run.retry_held:
             run.reason += f" {_HELD_AGAIN_SAYS.get(run.held_why, _RETRY_HELD_SAYS)}"
-        elif run.carried_held and run.submit and self.auto_submit and not self.hold_submits:
-            run.reason += f" {_CARRIED_HELD_SAYS}"  # (Submit for me would have sent it: said why it didn't)
+        elif (run.carried_held or run.read_held) and run.submit and self.auto_submit and not self.hold_submits:
+            # (Submit for me would have sent it: said why it didn't)
+            run.reason += f" {HELD_SAYS if run.read_held else _CARRIED_HELD_SAYS}"
         if run.look_at:  # (last: the card lists them under it; that Submit for me left it is said once)
             left = " Submit for me left it for you:" if sends and not (
                 run.draft_changed or run.kept_unchecked or run.end_shown) else ""
@@ -10577,6 +10593,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return self._waits_for_submit(run, _HELD_AGAIN_SAYS.get(run.held_why, _RETRY_HELD_SAYS))
         if not by_person and run.carried_held:  # (carried on by itself after the person's act: theirs to send, B2)
             return self._waits_for_submit(run, _CARRIED_HELD_SAYS)
+        if not by_person and run.read_held:  # (an agreement in it was ticked on their word: theirs to send, one_tick)
+            return self._waits_for_submit(run, HELD_SAYS)
         if run.page is not None and not run.page.is_closed() and not self._own_place(run, run.page.url):
             # its tab was taken on to another posting: Submit there would send that one as this job
             return self._pause(run, "stuck", "Its tab has gone on to another page, so I didn't press Submit there. "

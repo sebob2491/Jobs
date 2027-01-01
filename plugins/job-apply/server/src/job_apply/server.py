@@ -2468,6 +2468,11 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
         return {"submitted": False, "reason": "Not pressed: the Job Desk carried this job on by itself after what the "
                 "person did in the desk's browser window, so its Submit is theirs. Ask the person, and submit only on "
                 "their go-ahead (user_confirmed=true)."}
+    # and one with an agreement the person read on its card and had the desk tick (one_tick)
+    if held is not None and held.read_held and not user_confirmed:
+        return {"submitted": False, "reason": "Not pressed: the person had the Job Desk tick an agreement in this "
+                "application, so its Submit is theirs. Ask the person, and submit only on their go-ahead "
+                "(user_confirmed=true)."}
     # and one with something on it the desk left for the person to look at (pipeline's Run.look_at). Its answers stay on
     # the desk's card: none is said here
     if held is not None and held.look_at and not user_confirmed:

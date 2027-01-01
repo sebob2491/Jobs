@@ -868,6 +868,7 @@ class Desk:
             r("/api/answer", self.answer_view, methods=["POST"]),
             r("/api/job/{job_id:int}/letter", self.letter_view, methods=["GET"]),
             r("/api/handoff/{job_id:int}", self.handoff_view, methods=["GET"]),
+            r("/api/agreement/{job_id:int}", self.agreement_view, methods=["GET", "POST"]),
             r("/api/sent/{job_id:int}/picture", self.picture_view, methods=["GET"]),
             r("/api/job/{job_id:int}/status", self.status_view, methods=["POST"]),
             r("/api/job/{job_id:int}/{action}", self.job_view, methods=["POST"]),
@@ -1846,6 +1847,28 @@ class Desk:
         self.applier.attended(job_id)
         prof = await asyncio.to_thread(config.Profile.load)
         return JSONResponse(handoff_details(prof, run), headers={"Cache-Control": "no-store"})
+
+    async def agreement_view(self, request: Request) -> Response:
+        """An agreement a job stopped for (one_tick): its own words, whole, read from the page as the card is opened
+        (GET), and the person's press under them, "I have read this. Tick it for this job." (POST). Only for the page
+        of a desk opened on its own: with the page's key, never the link's, and never inside Claude, where that key is
+        in Claude's hands. Never part of /api/state."""
+        if not self._allowed(request, api=True) or not self.standalone:
+            return self._forbidden()
+        job_id, a = request.path_params["job_id"], self.applier
+        if job_id >= 2 ** 63 or job_id not in a.runs:
+            return JSONResponse({"error": "That job isn't one of the desk's applications."}, status_code=404)
+        try:
+            if request.method == "GET":  # (asked as a card is drawn open: no press, so a taken job's days go on)
+                said = await a.agreement(job_id)
+            else:
+                body = await self._body(request)
+                a.attended(job_id)
+                a.touched(job_id)  # (the person's own press: counted for the history's baseline)
+                said = await a.tick_agreement(job_id, body.get("stop"), body.get("sha"))
+        except (KeyError, ValueError) as e:
+            return self._bad(e)
+        return JSONResponse(said, headers={"Cache-Control": "no-store"})
 
     async def queue_view(self, request: Request) -> Response:
         """Pause queue / Resume queue: the job under way finishes its pass, and no other starts while paused. Clear the

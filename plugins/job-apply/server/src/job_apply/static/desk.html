@@ -718,6 +718,11 @@ details.handoff { padding: 2px 0 8px; border-top: 0; }
 .handoff-body dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
 .handoff-body dd button { margin-left: 8px; }
 .handoff-body p { margin: 8px 0 0; }
+.agree { margin: 10px 0; }
+.agree h4 { margin: 0 0 6px; }
+.agree p:empty { display: none; }
+.agree-words { max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px;
+  border: 1px solid var(--line); border-radius: 8px; margin: 0 0 8px; }
 
 /* What's working: a few lines, then each kind of group as a small table */
 #working { padding: 4px 18px 14px; font-size: 13px; scroll-margin-top: 100vh; }
@@ -3976,6 +3981,54 @@ document.addEventListener("toggle", (e) => {
   if (panel instanceof HTMLDetailsElement && panel.dataset.handoff && panel.open) handoffFill(panel);
 }, true);
 
+// An agreement that is the person's (a job stopped for one required box that gives up a right, or takes texts about the
+// work: one_tick.py): its own words, whole, and the one press that ticks it for this job. The words are fetched from
+// /api/agreement as the card is opened, never in the state, and drawn as text alone
+function agreePanel(r) {
+  if (r.status !== "needs_you" || !r.agreement || !state.standalone) return "";
+  if (r.agreement !== "here") return `<p class="small" data-agree-doc>Its words are in a document the desk can't show here.</p>`;
+  return `<div class="agree" data-agree="${Number(r.job_id)}" data-stop="${Number(r.paused_at)}"></div>`;
+}
+function agreeDraw(panel, got) {
+  const add = (tag, text, cls) => {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    if (cls) el.className = cls;
+    panel.appendChild(el);
+    return el;
+  };
+  panel.replaceChildren();
+  const say = add("p", got.why || "", "small");
+  say.setAttribute("role", "status");
+  if (!got.offer) return say;
+  const id = `agree-${panel.dataset.agree}`, {heading, words, sha, stop} = got.offer;
+  add("h4", heading || "What this box agrees to").id = id;
+  const block = add("div", words, "agree-words");
+  block.tabIndex = 0;
+  block.setAttribute("role", "region");
+  block.setAttribute("aria-labelledby", id);
+  const press = add("button", "I have read this. Tick it for this job.", "btn sm");
+  press.type = "button";
+  press.addEventListener("click", async () => {
+    press.disabled = true;
+    say.textContent = "Ticking it. This takes a few seconds.";
+    let out;
+    try { out = await api(`/api/agreement/${panel.dataset.agree}`, {stop, sha}); }
+    catch (e) { out = {ok: false, why: e.message || "The desk couldn't be reached, so check the page.", offer: got.offer}; }
+    if (out.ok) { say.textContent = "Ticked. The desk is carrying on."; refresh(); }
+    // (nothing ticked: why, over what the page reads now, or over the same words to press again)
+    else agreeDraw(panel, {why: out.why, offer: "offer" in out ? out.offer : got.offer});
+  });
+  return say;
+}
+async function agreeFill(panel) {
+  panel.dataset.asked = "1";
+  let got;
+  try { got = await api(`/api/agreement/${panel.dataset.agree}`); }
+  catch (e) { got = {offer: null, why: "Couldn't load its words. Tick it yourself in the desk's browser window."}; }
+  agreeDraw(panel, got);
+}
+
 // Under a card stopped for an emailed code or link: the offer to let the desk read them by itself from now on, its
 // steps in a window of its own (a card is drawn again under the person's hands: what they type is never in one). Only on
 // a desk opened on its own (never inside Claude), with no password saved for the inbox or the saved one refused
@@ -4440,7 +4493,7 @@ function taskCard(r, list) {
   const wayOut = (checked || turnedAway) && webUrl(r.posting)
     ? `<p class="small" data-own-browser>${ownLine}</p>${handoffPanel(r)}` : "";
   const first = firstOne ? `<p class="first-one" data-first-one="${id}">${FIRST_SAYS}</p>` : "";
-  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${before}${actions}${mailOffer(r)}</div>`;
+  const body = `<div class="tbody" data-body="${id}"><p>${esc(r.reason)}</p>${lookLines(r)}${first}${wayOut}${mailWait}${learnedLine(r)}${offerLines(r)}${changedLine(r)}${gmail}${wentPanel(r)}${agreePanel(r)}${before}${actions}${mailOffer(r)}</div>`;
   const key = (list === "needs" ? `${id}:${r.need}:${qs.map((q) => q.row_text || q.after ? `${q.label} ${q.row_text || q.after}` : q.label).join("|")}` : `${list[0]}${id}${r.status}`) + `:${offerKey(r)}` + (firstOne ? ":first" : "");
   return {key, html: `<div class="task ${r.blocking ? "hands" : ""}" data-code="${esc(r.code || "")}"${r.watching ? ` data-watching="1"` : ""} data-task="${id}" role="group">${row}${body}</div>`};
 }
@@ -4462,6 +4515,8 @@ function applyOpen() {
       t.classList.toggle("open", open);
       t.classList.toggle("now", now);
       if (chev.getAttribute("aria-expanded") !== String(open)) chev.setAttribute("aria-expanded", String(open));
+      const agree = open && body.querySelector("[data-agree]:not([data-asked])");
+      if (agree) agreeFill(agree);
     }
   }
 }
