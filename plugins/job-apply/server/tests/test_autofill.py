@@ -8867,6 +8867,38 @@ def test_the_us_persons_question_with_its_definition_in_brackets_is_answered():
     assert _person_said(_US_LISTED, _persons(False, False)) is None  # (a temporary resident isn't in the profile)
 
 
+_US_DEFINED_AS = ("* Are you a U.S. person? (which is defined as a U.S. Citizen, a U.S. Lawful Permanent Resident "
+                  "(i.e. 'Green Card Holder'), a Political Asylee, or a Refugee under the U.S. Export Control Laws.)")
+
+
+@pytest.mark.parametrize("label", [
+    _US_DEFINED_AS, _US_DEFINED_AS + "*", _US_DEFINED_AS.replace("which is defined", "defined"),
+    _US_DEFINED_AS.replace("'Green Card Holder'", "\u2018Green Card Holder\u2019"),
+])
+def test_a_us_person_defined_as_the_four_is_the_bare_question(label):
+    yes = "Yes, I am a U.S. person"
+    said = [_person_said(label, p) for p in (_persons(True, None), _persons(False, True), _persons(None, None))]
+    assert said == [yes, yes, None], label
+    assert _person_said(label, _persons(False, False)) == "No, I am not a U.S. person"
+
+
+@pytest.mark.parametrize("old, new", [
+    ("Laws.)", "Laws, and have never held another citizenship.)"), ("Laws.)", "Laws, and who resides in Arizona.)"),
+    ("Laws.)", "Laws.) Do you hold an active clearance?"), ("a Political Asylee", "a citizen of Canada"),
+    ("a U.S. Citizen,", "a U.S. Citizen by birth,"), ("which is defined", "which is not defined"),
+    ("a U.S. Lawful Permanent Resident (i.e. 'Green Card Holder'), a Political Asylee, or a Refugee",
+     "a U.S. National"),
+    (", a Political Asylee, or a Refugee", ""), ("(i.e. 'Green Card Holder')", "(not a 'Green Card Holder')"),
+    ("Are you a", "Is your spouse a"), ("Are you a", "Are you not a"), ("under the U.S.", "under the Canadian"),
+    ("(i.e. 'Green Card Holder')", "(i.e. 'Green Card Holder' for five years)"),
+])
+def test_a_us_person_defined_as_anything_else_is_asked(old, new):
+    label = _US_DEFINED_AS.replace(old, new)
+    assert label != _US_DEFINED_AS
+    for p in (_persons(True, True), _persons(False, True), _persons(False, False)):
+        assert _person_said(label, p) is None, label
+
+
 @pytest.mark.parametrize("label", [
     "Are you a U.S. person? (A U.S. person is a U.S. citizen or national, lawful permanent resident (",
     "Are you a US Person? " + _US_DEF[:-1] + ", and do you hold an active clearance?)",

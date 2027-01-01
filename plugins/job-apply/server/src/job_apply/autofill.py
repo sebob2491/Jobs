@@ -855,7 +855,7 @@ _NOT_THEM = re.compile(r"\b(?:not|n[\u2019']t|excluding|exclud\w*|except|other\s
 # ...as it names them, once "U.S." has lost its dots: "..., national, lawful permanent resident, refugee or asylee",
 # "...or green card holder (as defined by 8 U.S.C. 1324b(a)(3))"; and "Are you a U.S. person", with the same said of it
 _PERSON_NAMED = (r"(?:an?\s+)?(?:other\s+)?(?:us\s+|usa\s+|united\s+states\s+)?(?:citizen|national|(?:lawful\s+|"
-                 r"legal\s+)?permanent\s+residen(?:t|ce)(?:\s+alien)?|green\s+card(?:\s+holder)?|refugee|asylee|"
+                 r"legal\s+)?permanent\s+residen(?:t|ce)(?:\s+alien)?|green\s+card(?:\s+holder)?|refugee|(?:political\s+)?asylee|"
                  r"(?:person\s+)?granted\s+asylum|protected\s+individual|person)s?"
                  r"(?:\s+of\s+the\s+(?:us|usa|united\s+states(?:\s+of\s+america)?))?")
 _CITE = (r"(?:8\s+usc\s*(?:\u00a7\s*)?1324b(?:\s*\(\w+\))*|22\s+cfr\s*(?:\u00a7\s*)?120(?:\.\d+)*|"
@@ -865,12 +865,16 @@ _RULES_NAMED = (r"(?:(?:the\s+)?(?:itar|ear)(?:\s*/\s*(?:itar|ear))?|(?:the\s+)?
                 rf"regulations?)(?:\s*\((?:ear|itar)\))?|{_CITE})")
 _DEFINITION = (rf"(?:as\s+(?:that\s+term\s+is\s+)?defined\s+(?:by|in|under)|under)\s+{_RULES_NAMED}(?:\s*(?:and|or|"
                rf"/)\s*{_RULES_NAMED})?(?:\s*\(\s*{_CITE}\s*\))?")
-# ("green card" holder), in brackets of its own right after a person's name, its quotes or none
-_GREEN_CARD = r"(?:\s*\(\s*[\"'\u201c\u201d]?green\s+card[\"'\u201c\u201d]?\s+holder\s*\))?"
+# ("green card" holder), in brackets of its own right after a person's name, its quotes (around either, or both words)
+# or none, and "i.e." before it
+_GREEN_CARD = (r"(?:\s*\(\s*(?:ie,?\s+)?[\"'\u2018\u201c\u201d]?green\s+card[\"'\u2019\u201c\u201d]?\s+"
+               r"holder[\"'\u2019\u201c\u201d]?\s*\))?")
 _PERSON_ITEM = rf"{_PERSON_NAMED}{_GREEN_CARD}(?:\s*,?\s*{_DEFINITION})?"
 _JOINED = r"(?:\s*,\s*(?:or\s+|and/or\s+)?|\s*/\s*|\s+(?:or|and/or)\s+)"
-# (its definition may open "A U.S. person is ...")
-_PERSONS_IN_BRACKETS = (rf"\s*\(\s*(?:(?:an?\s+)?us\s+person\s+(?:is|means)\s+)?"
+# (its definition may open "A U.S. person is ...", or, where it names them all, "which is defined as ...": Arizona
+# Public Service's)
+_PERSONS_IN_BRACKETS = (rf"\s*\(\s*(?:(?:an?\s+)?us\s+person\s+(?:is|means)\s+|(?:which\s+is\s+)?defined\s+as\s+"
+                        rf"(?=.*\bpermanent\s+residen)(?=.*\basylee)(?=.*\brefugee))?"
                         rf"(?:{_PERSON_ITEM}(?:{_JOINED}{_PERSON_ITEM})*|{_DEFINITION})\s*\.?\s*\)")
 _PERSONS_AFTER = re.compile(rf"(?:{_JOINED}{_PERSON_ITEM}(?:{_PERSONS_IN_BRACKETS})?)+(?:\s*,?\s*{_DEFINITION})?", re.I)
 _PERSON_DEFINED = re.compile(rf"(?:{_PERSONS_IN_BRACKETS}|\s*,?\s*{_DEFINITION}){{0,2}}", re.I)
