@@ -2,6 +2,7 @@
 named tools run there, and its key never reaches Claude."""
 
 import asyncio
+import contextlib
 import io
 import json
 import os
@@ -169,9 +170,13 @@ def test_the_pages_key_is_in_no_file_and_the_watch_files_is_the_links(running, j
     assert link_key != key and _raw(port, "/api/claude", link_key)[0] == 200
     assert json.loads(_raw(port, "/api/safety", link_key)[1]) == {"lines": []}  # (a desk is here, and no more)
     assert json.loads(_raw(port, "/api/safety", key)[1])["lines"]
-    holding = [path.name for path in job_apply_home.rglob("*") if path.is_file()
-               and key.encode() in path.read_bytes()]
-    assert holding == []
+    holding, read = [], 0
+    for path in job_apply_home.rglob("*"):
+        with contextlib.suppress(PermissionError):  # (a folder; and on Windows the queue's lock, which no one can read)
+            read += 1
+            if path.is_file() and key.encode() in path.read_bytes():
+                holding.append(path.name)
+    assert holding == [] and read > 2
 
 
 @pytest.mark.parametrize("terminal", [False, True])
@@ -961,3 +966,215 @@ def test_a_desk_on_its_own_keeps_an_indeed_request_once_claude_is_linked(srv, jo
                 else time.time())
         d.ask_indeed()
         assert d.indeed_request() is not None, linked
+
+
+def _start_file():
+    return config.home() / "desk_starting.json"
+
+
+def test_two_desks_started_at_once_are_one_desk_and_one_window(srv, job_apply_home, tmp_path):
+    """The shortcut pressed twice, each before the other's desk answers: both served one, on two ports, over the same
+    queue and browser. One wins; the other has it open its window, which it was opening already."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    # (each waits for the other to have looked for a desk and found none)
+    code = _FOR_THE_TEST + """
+import sys, time
+from pathlib import Path
+from job_apply import desk_link, desk_open
+me, other = (Path(os.environ["TEST_LOOKED"] + n) for n in (sys.argv[1], "21"[int(sys.argv[1]) - 1]))
+serve = desk.serve
+def serve_once_both_looked(*a, **k):
+    me.touch()
+    while not other.exists():
+        time.sleep(0.01)
+    return serve(*a, **k)
+desk.serve = serve_once_both_looked
+raise SystemExit(desk_open.main(["--port", sys.argv[2]]))
+"""
+    env = {**os.environ, "TEST_PAGES_KEY": str(tmp_path / "key"), "TEST_OPENED": str(tmp_path / "opened"),
+           "TEST_LOOKED": str(tmp_path / "looked")}
+    logs = [tmp_path / f"desk{n}.log" for n in "12"]
+    desks = []
+    try:
+        for n, log in zip("12", logs, strict=True):
+            with log.open("w", encoding="utf-8") as out:
+                desks.append(subprocess.Popen([sys.executable, "-c", code, n, str(port)], stdout=out,
+                                              stderr=subprocess.STDOUT, env=env))
+        for _ in range(600):
+            if any(d.poll() is not None for d in desks) or len(_watch_files()) > 1:
+                break
+            time.sleep(0.1)
+        said = [log.read_text(encoding="utf-8") for log in logs]
+        assert len(_watch_files()) == 1, ("two desks run", said)
+        ended = [n for n, d in enumerate(desks) if d.poll() is not None]
+        assert len(ended) == 1 and desks[ended[0]].returncode == 0, said
+        assert "already running. Its window was opened." in said[ended[0]], said
+        assert len((tmp_path / "opened").read_text(encoding="utf-8").split()) == 1  # (one window for the two presses)
+        for _ in range(100):
+            if not _start_file().exists():
+                break
+            time.sleep(0.05)
+        assert not _start_file().exists()
+        assert _raw(port, "/api/quit", (tmp_path / "key").read_text(encoding="utf-8"), b"{}")[0] == 200
+        assert desks[1 - ended[0]].wait(30) == 0
+    finally:
+        for d in desks:
+            if d.poll() is None:
+                d.kill()
+                d.wait(30)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    from job_apply import desk_link
+
+    at = [1000.0]
+    monkeypatch.setattr(desk_link, "_clock", lambda: at[0])
+    return at
+
+
+def test_one_start_at_a_time_has_the_turn_and_gives_it_back(job_apply_home, clock):
+    from job_apply import desk_link
+
+    first, second = desk_link.Turn(), desk_link.Turn()
+    assert first.take() and not second.take() and not second.take()
+    second.give_back()  # (not its own to give)
+    assert json.loads(_start_file().read_text(encoding="utf-8")) == {"pid": os.getpid(), "mark": first.mark}
+    first.give_back()
+    assert not _start_file().exists() and second.take()
+    second.give_back()
+    assert list(job_apply_home.glob("desk_starting*")) == []
+
+
+@pytest.mark.parametrize("whose", ["ended", "this pid, before"])
+def test_a_start_that_ended_holds_nothing_up(job_apply_home, clock, whose):
+    """Killed, or shut down on, as it started: its file is let go by its pid, one this process has been given since
+    too, as no turn here is of that mark."""
+    from job_apply import desk_link
+
+    if whose == "ended":
+        ended = subprocess.Popen([sys.executable, "-c", ""])
+        ended.wait(30)
+    _start_file().write_text(json.dumps({"pid": ended.pid if whose == "ended" else os.getpid(), "mark": "old"}),
+                             encoding="utf-8")
+    turn = desk_link.Turn()
+    assert not turn.take() and turn.take() and turn.held  # (let go at the first look, its own at the next)
+    turn.give_back()
+
+
+@pytest.mark.parametrize("said", [None, "", "{}", "[1]"])
+def test_a_start_that_runs_and_never_finishes_is_waited_on_so_long_and_no_longer(job_apply_home, clock, said):
+    """(A file that says nothing too: its maker ended before it wrote in it, or another program has that pid.)"""
+    from job_apply import desk_link
+
+    _start_file().write_text(json.dumps({"pid": os.getppid(), "mark": "hung"}) if said is None else said,
+                             encoding="utf-8")
+    turn = desk_link.Turn()
+    assert not turn.take()
+    clock[0] += desk_link.START_WAIT - 1
+    assert not turn.take() and _start_file().exists()
+    clock[0] += 1
+    assert not turn.take() and turn.take() and turn.held
+    turn.give_back()
+
+
+def test_a_folder_that_takes_no_file_and_one_left_in_the_way_keep_no_desk_from_starting(job_apply_home, clock,
+                                                                                        monkeypatch):
+    from job_apply import desk_link
+
+    def refuses(*a, **k):
+        raise PermissionError(13, "Access is denied")
+
+    with monkeypatch.context() as m:
+        m.setattr(desk_link.os, "open", refuses)
+        turn = desk_link.Turn()
+        assert not turn.take()  # (Windows says the same of a file another start is just giving up)
+        clock[0] += desk_link.NO_FILE_WAIT
+        assert turn.take() and not turn.held
+        turn.give_back()
+    # a start that ended as it was taking another's file away, both files left
+    _start_file().write_text('{"pid": 99999996, "mark": "old"}', encoding="utf-8")
+    _start_file().with_suffix(".over").touch()
+    turn, looks = desk_link.Turn(), 0
+    while not turn.take():
+        clock[0] += 1
+        looks += 1
+        assert looks <= 3 * desk_link.START_WAIT
+    turn.give_back()
+    assert list(job_apply_home.glob("desk_starting*")) == []  # (and the next start meets nothing in its way)
+
+
+def test_of_two_starts_that_see_the_same_dead_one_the_second_leaves_the_firsts_file(job_apply_home, clock, monkeypatch):
+    from job_apply import desk_link
+
+    _start_file().write_text('{"pid": 99999996, "mark": "old"}', encoding="utf-8")
+    first, second = desk_link.Turn(), desk_link.Turn()
+    ended = desk_link._ended
+
+    def meanwhile(pid):  # (the second has read whose it is; before it acts, the first lets it go and has its turn)
+        monkeypatch.setattr(desk_link, "_ended", ended)
+        assert not first.take() and first.take() and first.held
+        return True
+
+    monkeypatch.setattr(desk_link, "_ended", meanwhile)
+    assert not second.take() and not second.take() and not second.held
+    assert json.loads(_start_file().read_text(encoding="utf-8"))["mark"] == first.mark
+    first.give_back()
+
+
+@pytest.mark.parametrize("ask", ["open_job_desk", "desk_apply"])
+def test_claude_waits_for_a_desk_that_is_being_started_and_uses_that_one(srv, job_apply_home, monkeypatch, ask):
+    from job_apply import desk_link
+
+    monkeypatch.setattr(desk_module, "_desk", None)
+    monkeypatch.setattr(desk_module, "get_desk", lambda srv: pytest.fail("a second desk was started"))
+    monkeypatch.setattr(desk_link, "START_LOOK", 0, raising=False)
+    link = desk_link.Link(1, "a-desks-key")
+    looks = []
+
+    def find():
+        looks.append(1)
+        return link if len(looks) > 4 else None  # (the other process's desk, found once it has started)
+
+    monkeypatch.setattr(desk_link, "find", find)
+    monkeypatch.setattr(desk_link.Link, "open_window", lambda self: True, raising=False)
+    monkeypatch.setattr(desk_link.Link, "about", lambda self, linked=False: {"emailed_codes": None})
+    monkeypatch.setattr(desk_link.Link, "call", lambda self, tool, args: {"queued": [1], "note": "Queued."})
+    _start_file().write_text(json.dumps({"pid": os.getppid(), "mark": "theirs"}), encoding="utf-8")
+    if ask == "open_job_desk":
+        said = run(srv.open_job_desk())
+        assert said["already_open"] is True and said["opened_in_browser"] is True
+    else:
+        assert run(srv.desk_apply(job_ids=[1]))["queued"] == [1]
+    assert json.loads(_start_file().read_text(encoding="utf-8"))["mark"] == "theirs"  # (not this one's to take away)
+
+
+def test_a_desk_that_fails_to_start_gives_its_turn_back(srv, job_apply_home, monkeypatch):
+    from job_apply import desk_link
+
+    d = desk_module.Desk(srv)
+    monkeypatch.setattr(desk_module, "_desk", d)
+    held = []
+
+    async def start(**how):
+        held.append(_start_file().exists())
+        raise RuntimeError("no port")
+
+    d.start = start
+    with pytest.raises(RuntimeError, match="no port"):
+        run(srv.open_job_desk())
+    assert held == [True] and not _start_file().exists() and not desk_link.Turn._held
+
+
+def test_a_second_start_finds_the_desk_on_whatever_port_it_got(running, desks_windows, capsys, monkeypatch):
+    """With its usual port taken by another program the desk runs on another, and the shortcut started a second."""
+    from job_apply import desk_open
+
+    monkeypatch.setattr(desk_module, "get_desk", lambda srv: pytest.fail("a second desk was started"))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        usual = s.getsockname()[1]
+        assert desk_open.main(["--port", str(usual)]) == 0
+    assert "already running. Its window was opened." in capsys.readouterr().out and len(desks_windows()) == 1

@@ -202,8 +202,8 @@ def test_a_windows_code_opens_the_page_once_within_a_minute_and_otherwise_is_a_w
 
 
 def test_api_window_needs_the_pages_key_and_gives_a_new_code_each_time(srv):
-    """/api/window, which an older second start asks for the window's address: an address with a new one-time code each time,
-    and no key in it. Without the page's key, or under another site's name, 403, as every route is."""
+    """/api/window, which an older second start asks for the window's address. An address with a new one-time
+    code each time, and no key in it. Without the page's key, or under another site's name, 403, as every route is."""
     desk = _idle_desk(srv)
 
     async def go():
@@ -230,9 +230,9 @@ def test_api_window_needs_the_pages_key_and_gives_a_new_code_each_time(srv):
 def test_a_second_start_opens_with_a_code_or_the_keyed_address_where_the_running_desk_has_no_api_window(srv,
                                                                                                         monkeypatch):
     """A second start meeting a desk from before 0.4.106, whose watch file has the page's key, opens its page with the
-    one-time code /api/window gives. A desk from before /api/window (Not Found there) has its page opened at the address with its key, as before, rather than not at
-    all: in a tab, whatever the profile says, as a window's address goes on the browser's command line, where the key
-    must never be (the second look of Nov 9)."""
+    one-time code /api/window gives. A desk from before /api/window (Not Found there) has its page opened at the
+    address with its key, as before, rather than not at all: in a tab, whatever the profile says, as a window's address
+    goes on the browser's command line, where the key must never be (the second look of Nov 9)."""
     opened: list[tuple[str, str]] = []
     monkeypatch.setattr(window, "open_window", lambda url, mode: opened.append((url, mode)) or mode)
     older = [False]

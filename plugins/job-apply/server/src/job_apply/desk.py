@@ -46,6 +46,7 @@ from . import desk_link
 from . import learned as learned_buttons
 from .browser import _cookie_setting
 from .desk_open import DEFAULT_PORT, _desk_window, main, on_a_terminal, watch_path
+from .desk_open import open_running
 from .desk_open import running_desk as running_desk  # (kept here too, where they've always been)
 from .desk_open import window_address as window_address
 from . import render
@@ -5198,16 +5199,20 @@ def say_running(url: str) -> None:
 
 def serve(port: int, open_browser: bool = True) -> int:
     """Run the Job Desk on its own (without Claude Code) until its page quits it or Ctrl+C (desk_open.main, once no
-    desk answers on the port)."""
+    desk answers). Where another process starts one first (desk_link.Turn), that one's window is opened instead."""
     # what the person's terminal is told while the desk runs on its own (the plugin's MCP server sets its own up)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     from . import server
 
-    desk = get_desk(server)
-    desk.standalone = True  # (the page may stop this desk: its Quit the Job Desk, /api/quit)
-
     async def run() -> None:
-        url = await desk.start(port=port, open_browser=open_browser)
+        async with desk_link.turn_to_start() as there:
+            if there is None:
+                desk = get_desk(server)
+                desk.standalone = True  # (the page may stop this desk: its Quit the Job Desk, /api/quit)
+                url = await desk.start(port=port, open_browser=open_browser)
+        if there is not None:
+            await asyncio.to_thread(open_running, there, open_browser)
+            return
         say_running(url)
         try:
             await desk.quitting.wait()  # (until the page's Quit the Job Desk; Ctrl+C ends the wait too)

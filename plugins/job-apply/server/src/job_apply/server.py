@@ -1927,14 +1927,21 @@ async def open_job_desk(open_browser: bool = True) -> dict[str, Any]:
     from . import desk as job_desk
     from .desk import get_desk
 
-    if job_desk._desk is None and (link := await asyncio.to_thread(desk_link.find)) is not None:
-        return await _open_running(link, open_browser)
-    desk = get_desk(sys.modules[__name__])
-    await desk.start(open_browser=open_browser)
+    desk = job_desk._desk
+    if desk is None or not desk.serving():
+        async with desk_link.turn_to_start() as link:  # (one desk, should another process be starting one too)
+            if link is None:
+                desk = get_desk(sys.modules[__name__])
+                await desk.start(open_browser=open_browser)
+        if link is not None:
+            return await _open_running(link, open_browser)
+    else:
+        await desk.start(open_browser=open_browser)
+    assert desk is not None
     opened = open_browser and desk.window_opened
     return {"opened_in_browser": opened,
             "note": "Press Find jobs on the page to search." if opened else
-            "No window could be opened from here. The user can open it with the Job Desk shortcut in the Start menu, or "
+            "No window could be opened from here. The user can open it with the Job Desk shortcut in the Start menu or "
             "with job-apply-desk." if open_browser else "It runs with no window: open_job_desk() opens one.",
             # whether Claude reads the desk's emailed codes through the Gmail connector, and the watch that waits for
             # them (the desk skill's references/gmail.md)
@@ -1997,10 +2004,16 @@ async def desk_apply(urls: list[str] | None = None, job_ids: list[int] | None = 
             return linked
         if await asyncio.to_thread(hand_over.not_set_up):
             raise ValueError(hand_over.SETUP)
-        desk = job_desk.get_desk(sys.modules[__name__])
-    if desk.serving():
+    if desk is not None and desk.serving():
         return await hand_over.take(desk, urls, job_ids)
-    await desk.start()  # (none was open, or one that couldn't start the last time)
+    async with desk_link.turn_to_start() as link:  # (none was open, or one that couldn't start the last time)
+        if link is None:
+            desk = job_desk.get_desk(sys.modules[__name__])
+            await desk.start()
+    if desk is None or link is not None:  # (another process started one meanwhile: that one has them)
+        if (linked := await _linked(handed, ready=_browser_for_desk)) is not None:
+            return linked
+        raise ValueError("The Job Desk that was opening has closed. Nothing was handed over: try again.")
     said = await hand_over.take(desk, urls, job_ids)
     codes = desk.mail_watch()  # (as open_job_desk says it, which no one called)
     opened = " The Job Desk was opened" + (", with its window." if desk.window_opened else ".")

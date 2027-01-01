@@ -16,9 +16,12 @@ import ctypes
 import http.client
 import json
 import os
+import secrets
 import sys
+import time
 import urllib.error
 import urllib.request
+from collections.abc import AsyncIterator
 from email.message import Message
 from pathlib import Path
 from typing import IO, Any
@@ -45,6 +48,13 @@ OLDER = ("The Job Desk that's open is an older version. Press Update now in its 
          "If it was opened from Claude, restart the Claude app.")
 # what a tool that would start the desk's browser in this process says while that desk has it (browser_taken)
 TAKEN = "The Job Desk is open and has the browser. Hand it the job with desk_apply, or quit the desk first."
+
+
+START_FILE = "desk_starting.json"  # which process is starting a desk over this folder now (Turn)
+START_WAIT = 30  # seconds a start waits on one that runs and doesn't finish, before it starts beside it
+START_LOOK = 0.25  # seconds between its looks
+NO_FILE_WAIT = 3  # and seconds a folder that takes no such file at all holds a start up
+_clock = time.monotonic  # (the tests move it)
 
 
 class LinkError(Exception):
@@ -153,8 +163,9 @@ class Link:
         return said
 
     def _ask(self, data: bytes | None, seconds: float, query: str = "", path: str = "/api/claude") -> Any:
-        """`path` (the tools' route, unless said), asked (with `data`: a POST) and read. Every failure is a LinkError in words of this module's or
-        the desk's own: an exception's words are never passed on, as one can quote the header that holds the key."""
+        """`path` (the tools' route, unless said), asked (with `data`: a POST) and read. Every failure is a LinkError in
+        words of this module's or the desk's own: an exception's words are never passed on, as one can quote the header
+        that holds the key."""
         late = (f"The Job Desk didn't answer in {seconds:g} seconds. It may still be doing it: look at its page "
                 "before trying again.")
         gone = "The Job Desk stopped answering. Open it again with open_job_desk()."
@@ -282,3 +293,107 @@ def browser_taken() -> str | None:
         return None
     except LinkError as e:
         return OLDER if str(e) == OLDER else TAKEN
+
+
+class Turn:
+    """This process's turn to start a desk over the folder. Two started within a second of each other (the shortcut
+    pressed twice, or it and Claude) each found no desk running and both started one, over one queue and one browser.
+    Whoever makes START_FILE, which only one can, has the turn until its desk is there to be found (find); the file says
+    whose it is. It never keeps every desk from opening: the file of a process that has ended is let go at once, one
+    that runs and doesn't finish is waited on for START_WAIT, and a folder that takes no file is started in without."""
+
+    _held: set[str] = set()  # (the turns this very process has: its pid in an older file is a dead process's)
+
+    def __init__(self) -> None:
+        self.path = config.home() / START_FILE
+        self.mark = secrets.token_hex(8)
+        self.held = False
+        self._began = _clock()
+        self._before: object = self  # whose turn it waits on (a file's mark), and since when
+        self._since = self._began
+        self._no_file: float | None = None  # since when the folder has taken no file
+
+    def take(self) -> bool:
+        """Is it this start's turn now: it has made the file, or has waited as long as it will?"""
+        now = _clock()
+        try:
+            config.ensure_home()
+            file = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            self._no_file = None
+        except OSError:  # (no file goes in this folder; or Windows is still taking the last one away)
+            self._no_file = now if self._no_file is None else self._no_file
+            return now - self._no_file >= NO_FILE_WAIT
+        else:
+            self.held = True
+            self._held.add(self.mark)
+            with contextlib.suppress(OSError), os.fdopen(file, "w", encoding="utf-8") as f:
+                json.dump({"pid": os.getpid(), "mark": self.mark}, f)
+            return True
+        pid, mark = self._read()
+        if mark != self._before:
+            self._before, self._since = mark, now
+        if (pid == os.getpid() and mark not in self._held) or _ended(pid) or now - self._since >= START_WAIT:
+            self._let_go(mark)
+        return now - self._began >= 3 * START_WAIT  # (whatever keeps the file there: a desk all the same)
+
+    def give_back(self) -> None:
+        """The turn is over: its own file goes. (Windows keeps one that another start is reading at that moment: tried
+        a few times, and one that stays goes once this process ends.)"""
+        if not self.held:
+            return
+        self.held = False
+        self._held.discard(self.mark)
+        for _ in range(5):
+            if self._read()[1] != self.mark:
+                return
+            try:
+                return self.path.unlink()
+            except OSError:
+                time.sleep(0.02)
+
+    def _read(self) -> tuple[Any, Any]:
+        """The pid and the mark in the file; None for what can't be read (one just made, and not written yet)."""
+        try:
+            said = json.loads(self.path.read_text(encoding="utf-8"))
+            return said["pid"], said["mark"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None, None
+
+    def _let_go(self, mark: Any) -> None:
+        """Take the file with this `mark` away. One start at a time does, and looks at whose it is again first: of two
+        that saw the same dead one, the second would else take away the file the first has made since."""
+        one = self.path.with_suffix(".over")
+        try:
+            os.close(os.open(one, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        except OSError:
+            if _clock() - self._began >= 2 * START_WAIT:  # (left by one that ended as it did this)
+                with contextlib.suppress(OSError):
+                    one.unlink()
+            return
+        with contextlib.suppress(OSError):
+            if self._read()[1] == mark:
+                self.path.unlink()
+        with contextlib.suppress(OSError):
+            one.unlink()
+
+
+@contextlib.asynccontextmanager
+async def turn_to_start() -> AsyncIterator[Link | None]:
+    """Before a desk is made in this process (its queue, port and browser): the desk another process has, or has just
+    finished starting, whose window is then the one to open; or None, and this process starts one before it lets go."""
+    import asyncio  # (a second start that finds a desk needs none of it: desk_open)
+
+    turn = Turn()
+    try:
+        link = await asyncio.to_thread(find)
+        while link is None and not turn.take():
+            await asyncio.sleep(START_LOOK)
+            link = await asyncio.to_thread(find)
+        if link is None:  # (one started between the look and the turn)
+            link = await asyncio.to_thread(find)
+        if link is not None:
+            turn.give_back()
+        yield link
+    finally:
+        turn.give_back()

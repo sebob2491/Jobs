@@ -89,7 +89,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--no-browser", action="store_true", help="don't open the Job Desk's window")
     args = ap.parse_args(argv)
-    if (link := running_desk(args.port)) is not None:
+    # (on that port, or on another where that one was taken: one desk over this folder)
+    if (link := running_desk(args.port) or desk_link.find()) is not None:
         open_running(link, not args.no_browser)
         return 0
     from . import desk
