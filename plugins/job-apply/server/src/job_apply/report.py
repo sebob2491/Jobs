@@ -376,13 +376,63 @@ def _address_said(url: str) -> str:
             else "(an employer's own address)")
 
 
+# Between an employer's name and another it goes by, or its parent's, in the name a job was given: "Acme / Beta",
+# "Acme, a Beta company", "Acme (part of Beta)", "Acme dba Beta", "Acme - Beta"
+_NAMES_APART = re.compile(r"(?<!\w)(?:d/?b/?a\.?|f/?k/?a\.?|a/?k/?a\.?|formerly(?: known as)?|also known as|owned by|"
+                          r"(?:part|division|subsidiary|brand|member) of)(?!\w)|"
+                          r"\s*[(,]\s*(?:is )?an?\s+|\s*[()/|;]\s*|\s+[\u2013\u2014-]\s+", re.I)
+
+
+def _own_names(company: str) -> set[str]:
+    """The other names an employer's own entry gives it: those in the name itself, in brackets or beside it ("Acme
+    (Beta)", "Acme, a Beta company"), each a name in capitals and never an everyday word, a state or a site's own
+    ("Google (Henderson data center)", "Acme (Remote)"); and, where the desk's lists have the employer, the names and
+    the kin (`aliases`, `related`: its parent) they give it. The owner's report of Jan 1: an anonymous one named a
+    grocer's parent, which was in brackets in the job's own employer, in a question's words."""
+    found = set()
+    parts = [p.strip(" ,") for p in _NAMES_APART.sub("\n", company).split("\n")]
+    for part in [p for p in parts if p][1:]:
+        part = re.sub(r"(?:\s+(?:company|brand|store|family|affiliate|subsidiary))+$", "", part)
+        if all(w[:1].isupper() or not w[:1].isalpha() or w in ("of", "and", "de") for w in part.split()):
+            found.add(_named(part))
+    mine = {_norm_name(n) for n in [company, re.sub(r"\([^)]*\)", " ", company), *found] if n} - {""}
+    for entry in _listed_employers():
+        names = [str(entry.get("name") or "")]
+        for key in ("aliases", "related"):
+            more = entry.get(key)
+            names += [n for n in (more if isinstance(more, list) else [more]) if isinstance(n, str)]
+        # (by the entry's own name alone: one whose parent this is, is another employer)
+        if _norm_name(names[0]) in mine or _norm_name(re.sub(r"\([^)]*\)", " ", names[0])) in mine:
+            found |= {n.strip() for n in names[1:]}
+            found |= {b.strip() for b in re.findall(r"\(([^)]*)\)", names[0]) if _named(b) and b.strip()[:1].isupper()
+                      and all(w[:1].isupper() for w in b.split())}
+    return {n for n in found if len(n) >= 3}
+
+
+def _listed_employers() -> list[dict[str, Any]]:
+    """The person's companies file's employers and the plugin's lists', or none where the file is written oddly."""
+    try:
+        from .search import every_employer  # (search reads this module's neighbours: imported when wanted)
+
+        return [c for c in every_employer() if isinstance(c, dict)]
+    except Exception:
+        return []
+
+
 def _employer_forms(company: str, urls: list[Any]) -> list[str]:
     """How a page may say an employer, longest first: the name it was given, and (each at least 4
     letters) the name with its last words dropped one at a time ("Acme Semiconductor Group" ->
     "Acme Semiconductor", "Acme": a heading says "Acme Career", a title "Apply I Acme Group"), its
-    first word unless an everyday one, and the tenant label of a job system's host
-    (acme.wd5.myworkdayjobs.com -> "acme")."""
+    first word unless an everyday one, the tenant label of a job system's host
+    (acme.wd5.myworkdayjobs.com -> "acme"), and every other name its entry gives it (_own_names: its parent's)."""
     forms: set[str] = set(re.findall(r"\(([A-Z][A-Za-z]{1,5})\)", company))  # "Tokyo Electron (TEL)"
+    # (each other name it goes by, its parent's too, and that less its last words that aren't its name)
+    for name in _own_names(company):
+        forms |= {name, *([name.upper()] if " " not in name else [])}
+        kept_words = name.split()
+        while len(kept_words) > 1 and kept_words[-1].strip(".,").lower() in _COMPANY_WORDS:
+            kept_words.pop()
+            forms.add(" ".join(kept_words).rstrip(".,"))
     words = re.sub(r"\([^)]*\)", " ", company).split()
     for last in range(len(words) - 1, 0, -1):
         if words[last].strip(".,").lower() not in _COMPANY_WORDS:
@@ -449,15 +499,10 @@ def _other_employers(job: dict[str, Any], run: Any, known: Iterable[Any] = ()) -
     employer said another way ("Example Fab" for "Example Fab, Inc.", "Example" for "Example Group"), nor a name under
     three letters."""
     names: set[str] = {str(k or "").strip() for k in known}
-    try:
-        from .search import every_employer  # (search reads this module's neighbours: imported when wanted)
-
-        for c in every_employer():
-            aliases = c.get("aliases")
-            names |= {str(n).strip() for n in [c.get("name"), *(aliases if isinstance(aliases, list) else [aliases])]
-                      if isinstance(n, str)}
-    except Exception:  # (a companies file written oddly: the tracker's names alone)
-        pass
+    for c in _listed_employers():
+        aliases = c.get("aliases")
+        names |= {str(n).strip() for n in [c.get("name"), *(aliases if isinstance(aliases, list) else [aliases])]
+                  if isinstance(n, str)}
     own = [str(c or "") for c in (job.get("company"), getattr(run, "company", "")) if str(c or "").strip()]
     mine = {_norm_name(f) for c in own for f in [c, *_employer_forms(c, [])]}
 
@@ -489,6 +534,152 @@ def _other_employers(job: dict[str, Any], run: Any, known: Iterable[Any] = ()) -
         return {f for f in out if _norm_name(f) not in places}
     return sorted({f for n in names if not ours(n) for f in forms(n) if len(f) >= 3 and not ours(f)}, key=len,
                   reverse=True)
+
+
+# Asked of where a person worked: what follows is employers' names ("Have you ever worked for Acme, Beta or Gamma?")...
+_WORKED_FOR = re.compile(r"\b(?:work(?:ed|ing)?(?:\s+\w+){0,2}?\s+(?:for|at)|"
+                         r"employed(?:\s+\w+){0,2}?\s+(?:by|at|with)|"
+                         r"(?:employees?|contractors?|interns?|associates?|team members?)(?:\s+\w+)?\s+"
+                         r"(?:of|at|for|with)|"
+                         r"employment (?:with|at|by))(?=\W)", re.I)
+# ... and the same of an employer's brands, where they are listed ("our family of companies, including Acme and Beta")
+_KIN = (r"brands?|banners?|subsidiar(?:y|ies)|affiliates?|affiliated companies|parent compan(?:y|ies)|"
+        r"predecessors?|divisions?|sister companies|family of (?:companies|brands|stores)|following companies")
+_KIN_LISTED = re.compile(rf"\b(?:{_KIN})\b[\s,]*"
+                         r"(?:\b(?:which |that )?(?:includ(?:es?|ing)|such as|like|are|is)\b|[:(])", re.I)
+_LIST_ENDS = re.compile(r"[?!|\n\u201d\u2022]|[.;](?=\s+[A-Z][a-z]+ [a-z])")
+_LIST_TOKEN = re.compile(r"[\w&'\u2019.-]*\w|&|[^\w\s]")
+# What may stand among the names of such a list without ending it
+_AMONG = set("any all of the a an our its their your this these those other one more or and either both following "
+             "companies company brand brands banner banners store stores affiliate affiliates affiliated subsidiary "
+             "subsidiaries parent predecessor predecessors division divisions entity entities business businesses "
+             "employer employers organization organizations family sister related current former formerly previously "
+             "previous before known as now called also include includes including such like e.g i.e eg independent "
+             "external auditor auditors agency agencies another job etc and/or not limited to dba directly "
+             "indirectly".split())
+# What a question says in capitals that names no employer, besides a page's own words (_PAGE_WORDS)
+_ASKED = set("relative relatives spouse family member members person anyone someone u.s u.s. us usa government federal "
+             "state states city county municipal public agency department military army navy force forces armed reserve "
+             "reserves guard coast marine marines corps union vendor vendors supplier suppliers contractor contractors "
+             "client clients competitor competitors yes no none n/a na other i he she they we you llp plc lp school "
+             "university college covered minor manual machine machines select choose required optional answer".split())
+# ... and where one in capitals goes on past its list ("Have You Worked For Acme In The Past?")
+_GOES_ON = set("in on at by to from for with within during since while until if when where who whom whose what which "
+               "how why that please have has had was were is are be been do does did can could will would may must within "
+               "past last ever any years year months time times capacity".split()) - _AMONG
+
+
+def _names_after(text: str, known: Callable[[str], bool]) -> tuple[list[str], bool]:
+    """The names a list starts with (`text`: from where the list begins), and whether the list's own words end it with
+    no name yet ("any of the following?"). A name is words in capitals with "of", "and" or "&" inside it only where it
+    goes on as one ("Bank of Acme", "Acme & Sons"); the list ends at the first word that is neither a name's, nor a
+    list's own (_AMONG). `known`: a job system's name, never taken."""
+    names: list[str] = []
+    name: list[str] = []
+
+    def close() -> None:
+        while name and name[-1].lower() in ("of", "&"):
+            name.pop()
+        said = re.sub(r"['\u2019]s$", "", " ".join(name).strip(" .,-"))
+        name.clear()
+        own = [w for w in re.findall(r"[a-z0-9&'.]+", said.lower()) if w.strip(".") not in _PAGE_WORDS | _ASKED | _AMONG
+               and w.strip(".") not in _STATES]
+        if len(said) >= 2 and own and not known(said) and said.lower() not in _ANYWHERE:
+            names.append(said)
+
+    for m in _LIST_TOKEN.finditer(text):
+        token = m.group(0)
+        low = token.lower().strip(".")
+        if re.fullmatch(r"[^\w&]", token):
+            close()
+            if token == ":" and names:
+                break  # ("... worked for Acme: No")
+            continue
+        if low in ("of", "&") and name:
+            name.append(token)
+        elif name and name[-1].lower() in ("of", "&") and (token[:1].isupper() or low == "the"):
+            name.append(token)
+        elif low in _AMONG and not (token[:1].isupper() and name and low not in ("or", "and", "before", "previously")):
+            close()
+        elif low in _GOES_ON or not (token[:1].isupper() or token[:1].isdigit()):
+            break
+        else:
+            name.append(token)
+    close()
+    return names, not names
+
+
+def _listed_names(texts: Iterable[str], own: Iterable[str]) -> set[str]:
+    """The employers `texts` list, whatever the desk's lists know of them: each name asked about as worked for, employed
+    by or an employee of, each one listed as a brand or an affiliate, and each in a list beside the employer's own
+    (`own`: its forms, _employer_forms). Never a job system's name, nor the question's own words. The owner's report of
+    Jan 1: an anonymous report's question listed the employer's sister brands, which say which employer it was."""
+    systems = {_norm_name(n) for n in ATS_NAMES.values()} | {n.replace("_", " ") for n in ATS_NAMES}
+
+    def known(name: str) -> bool:
+        return _norm_name(name) in systems
+
+    forms = sorted({f.strip() for f in own if len(f.strip()) >= 3}, key=len, reverse=True)
+    mine = re.compile(r"(?<!\w)(?:" + "|".join(_either_apostrophe(re.escape(f)) for f in forms) + r")(?!\w)") \
+        if forms else None
+    each = rf"(?:the )?{_NAME}"
+    apart = r"(?:\s*[,/;]\s*(?:(?:and|or|and/or)\s+)?|\s+(?:and|or|and/or)\s+)"
+    beside = re.compile(rf"{each}(?:{apart}{each})+")
+    found: set[str] = set()
+    for text in {t for t in texts if t}:
+        for m in [*_WORKED_FOR.finditer(text), *_KIN_LISTED.finditer(text)]:
+            rest = text[m.end():m.end() + LIST_CHARS]
+            end = _LIST_ENDS.search(rest)
+            clause = rest[:end.start()] if end else rest
+            names, none = _names_after(clause, known)
+            after = rest[end.end():].lstrip() if end and end.group(0) in "?\n" else ""
+            if after.startswith("(") or none and re.search(rf"\b(?:following|{_KIN})\b", clause, re.I):
+                # ("... any of our brands? (Acme, Beta)")
+                stop = _LIST_ENDS.search(after)
+                more = _names_after(after[:stop.start()] if stop else after, known)[0]
+                names += more if after.startswith("(") or len(more) > 1 else []
+            found |= set(names)
+        if mine is None or mine.search(text) is None:
+            continue
+        for m in beside.finditer(mine.sub(_OWN_MARK, text)):
+            # (two names with "and" or "or" between them, or three; never the employer and its place, "Acme, Mesa, AZ")
+            said = re.split(rf"{apart}|(?<=\w) (?:and|or) |(?<={_OWN_MARK}) & | & (?={_OWN_MARK})", m.group(0))
+            if _OWN_MARK not in said or len(said) < 3 and re.search(r",|;", m.group(0)):
+                continue
+            if any(p.lower() in _STATES | _ANYWHERE for p in said):
+                continue
+            for part in said:
+                if part != _OWN_MARK and _OWN_MARK not in part:
+                    found |= set(_names_after(part, known)[0])
+    out = set()
+    for name in found:
+        words = name.split()
+        out.add(name)
+        while len(words) > 1 and words[-1].strip(".,").lower() in _COMPANY_WORDS | {"llp"}:
+            words.pop()
+            out.add(" ".join(words).rstrip(".,"))
+
+    def the_own(name: str) -> bool:  # ("Acme", "Acme Company")
+        at = mine.match(name) if mine is not None else None
+        return at is not None and all(w.strip(".,").lower() in _COMPANY_WORDS for w in name[at.end():].split())
+    return {n for n in out if len(n) >= 2 and not the_own(n)}
+
+
+LIST_CHARS = 1500  # characters after such words that a list of names is read in
+_OWN_MARK = "Xownemployerx"  # (the employer's own name, while a list beside it is looked for)
+
+
+def _texts_of(found: Any) -> list[str]:
+    """Every text in what a page was read as (its headings, each box's label, its choices), each by itself."""
+    if isinstance(found, dict):
+        return [t for v in found.values() for t in _texts_of(v)]
+    if isinstance(found, (list, tuple)):
+        return [t for v in found for t in _texts_of(v)]
+    return [found] if isinstance(found, str) else []
+
+
+def _said_of_run(run: Any) -> list[str]:
+    return _texts_of([getattr(run, k, None) for k in ("reason", "log", "page_info", "questions", "last_action")])
 
 
 def _in_words(name: str, words: str) -> bool:
@@ -767,7 +958,12 @@ def build(job: dict[str, Any], run: Any = None, profile: config.Profile | None =
                 (getattr(run, "page_info", None) or {}).get("url")]
         for _, meta in saved:
             urls += [meta.get("url"), *(f.get("url") for f in meta.get("frames") or [] if isinstance(f, dict))]
-        others, page_words = _other_employers(job, run, employers), _saved_words(snap for snap, _ in saved)
+        others = _other_employers(job, run, employers)
+        page_words = "\n".join([_saved_words(snap for snap, _ in saved), *_texts_of([m for _, m in saved])])
+        own = [f for c in (job.get("company"), getattr(run, "company", ""))
+               for f in _employer_forms(str(c or ""), urls)]
+        others = sorted({*others, *_listed_names([*_said_of_run(run), *page_words.split("\n")], own)},
+                        key=len, reverse=True)
         scrub, secrets = _anonymous(job, run, urls, secrets, [meta for _, meta in saved], others, page_words)
         words = _page_names(others, page_words)
     # (and the past employers, with their dates and addresses, that its saved pages show: the job may have no run any
@@ -957,7 +1153,7 @@ def _note_scrubber(job: dict[str, Any], run: Any, prof: config.Profile,
     forms = {(f, _as_written(f, str(n or ""))) for n in (job.get("company"), getattr(run, "company", ""))
              for f in _employer_forms(str(n or ""), urls)}
     exact = {f for f, as_written in forms if as_written}
-    others = _other_employers(job, run, employers)
+    others = [*_other_employers(job, run, employers), *_listed_names(_said_of_run(run), [f for f, _ in forms])]
 
     def pattern(names: set[str], flags: int) -> re.Pattern[str] | None:
         spaced = [r"[\s.,]+".join(map(re.escape, f.split())) for f in sorted(names, key=len, reverse=True)]

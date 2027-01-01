@@ -1177,3 +1177,104 @@ def test_a_note_says_the_employer_as_an_owner_not_the_employer_apostrophe(job_ap
     line = next(ln for ln in text.splitlines() if ln.startswith("**What the desk said:**"))
     assert line == "**What the desk said:** The employer's site shows a notice. The employer's page loaded blank.", line
     assert left not in text, text
+
+
+SISTERS = "Have you ever worked for Maplecrest, Fernway, Dunlin's, Tern & Rook, Otter Basket, Quarl-Mart or Wrenfield?"
+
+
+def _sisters_job(srv, question: str, company: str = "Fernway (Maplecrest)", **more):
+    """A job stopped on a question that names its employer's parent and sister brands, and the page it saved."""
+    job = srv.add_job(url="https://fernway.wd1.myworkdayjobs.com/External/job/x", title="Stock Clerk",
+                      company=company)["job"]
+    snap = Path(job["folder"]) / "debug" / "20270101-090000-000-stop"
+    snap.mkdir(parents=True)
+    (snap / "page.html").write_text(
+        f'<html><head><title>Apply</title></head><body><h1>Questions</h1><label for=q>{question}</label>'
+        f'<input id=q type="text" aria-label="{question}"></body></html>', encoding="utf-8")
+    box = {"label": question, "kind": "radio", "required": True, "empty": True, "value": ""}
+    (snap / "snapshot.json").write_text(json.dumps({
+        "url": "https://fernway.wd1.myworkdayjobs.com/External/job/x/apply", "title": "Apply", "note": "stopped: stuck",
+        "frames": [{"file": "page.html", "url": "https://fernway.wd1.myworkdayjobs.com/x"}], "fields": [box]}),
+        encoding="utf-8")
+    r = Run(job["id"], "Stock Clerk", company, status="needs_you", need="questions",
+            reason=f"I couldn't answer “{question}”", log=["opened the page", f"asked “{question}”"],
+            page_info={"url": "https://fernway.wd1.myworkdayjobs.com/x", "title": "Apply", "headings": ["Questions"],
+                       "fields": [box]}, questions=[box], **more)
+    return job, r
+
+
+def _all_said(srv, job, r) -> dict[str, str]:
+    out = report.build(job, r, PERSON, anonymous=True, employers=srv.tracker().companies())
+    with zipfile.ZipFile(out["zip"]) as z:
+        pages = "".join(z.read(n).decode("utf-8") for n in z.namelist())
+    address = parse_qs(urlsplit(out["issue_url"]).query)
+    return {"preview": out["preview"], "zip": pages, "issue": address["title"][0] + address["body"][0],
+            "note": report.note(job, r, PERSON, employers=srv.tracker().companies())}
+
+
+def test_an_anonymous_report_and_a_note_leave_out_the_employers_parent_and_its_sister_brands(srv):
+    """The owner's report of Jan 1: an anonymous one still printed the employer's parent, in brackets in its own name,
+    and its sister brands, on no list, from a question's words."""
+    job, r = _sisters_job(srv, SISTERS)
+    for where, said in _all_said(srv, job, r).items():
+        for name in ("Maplecrest", "Fernway", "Dunlin", "Tern", "Rook", "Otter", "Quarl-Mart", "Wrenfield"):
+            assert name not in said, (where, name, said)
+        assert "Have you ever worked for" in said, (where, said)
+
+
+@pytest.mark.parametrize("company, parent", [
+    ("Fernway (Maplecrest)", "Maplecrest"), ("Fernway, a Maplecrest company", "Maplecrest"),
+    ("Fernway (part of Maplecrest Group)", "Maplecrest"), ("Fernway / Maplecrest Stores", "Maplecrest Stores"),
+    ("Fernway d/b/a Maplecrest", "Maplecrest"), ("Fernway (Google)", "Google")])
+def test_every_name_the_employers_own_entry_gives_is_the_employer(job_apply_home, company, parent):
+    job = {"id": 31, "title": "Stock Clerk", "company": company}
+    r = Run(31, "Stock Clerk", company, status="needs_you", need="stuck", reason=f"{parent} shows a notice.")
+    for said in (report.build(job, r, PERSON, anonymous=True)["preview"], report.note(job, r, PERSON)):
+        assert parent not in said and "**What the desk said:** The employer shows a notice." in said, said
+
+
+@pytest.mark.parametrize("company", ["Jack in the Box", "Google (Henderson data center)", "Fernway (Remote Jobs)"])
+def test_an_everyday_word_of_an_employers_name_is_no_other_name_of_it(company):
+    assert report._own_names(company) == set()
+
+
+def test_the_names_and_the_parent_the_persons_list_gives_an_employer_are_the_employer(job_apply_home):
+    (job_apply_home / "companies.yaml").write_text(
+        "lists: []\ncompanies:\n  - name: Fernway\n    careers_url: https://careers.fernway.example\n"
+        "    aliases: [Fernway Fresh Market, FFM]\n    related: [Maplecrest]\n", encoding="utf-8")
+    job = {"id": 32, "title": "Stock Clerk", "company": "Fernway"}
+    r = Run(32, "Stock Clerk", "Fernway", status="needs_you", need="stuck", reason="stuck",
+            log=["Maplecrest shows a notice", "FFM shows a notice"])
+    for said in (report.build(job, r, PERSON, anonymous=True)["preview"], report.note(job, r, PERSON)):
+        assert "Maplecrest" not in said and "FFM" not in said, said
+        assert said.count("he employer shows a notice") == 2, said
+
+
+@pytest.mark.parametrize("said, names", [
+    (SISTERS, {"Maplecrest", "Dunlin", "Tern & Rook", "Otter Basket", "Quarl-Mart", "Wrenfield"}),
+    ("Have You Previously Been Employed By Fernway Or Otter Basket In The Past 5 Years?", {"Otter Basket"}),
+    ("Are you a former employee of Fernway (including Wrenfield/Dunlin)?", {"Wrenfield", "Dunlin"}),
+    ("Have you worked for any of our brands? (Wrenfield, Bank of Dunlin)", {"Wrenfield", "Bank of Dunlin"}),
+    ("Have you been employed by any of the following? Wrenfield, Dunlin", {"Wrenfield", "Dunlin"}),
+    ("Wrenfield, Dunlin and Fernway are equal opportunity employers", {"Wrenfield", "Dunlin"}),
+    ("Our family of companies includes Wrenfield and Otter Basket.", {"Wrenfield", "Otter Basket"}),
+    # shapes of the saved pages in tests/fixtures
+    ("Have you ever been employed by OTTO Example, Rudder Technologies, or Nanofern?*",
+     {"OTTO Example", "Rudder Technologies", "Rudder", "Nanofern"}),
+    ("Have you been employed by our current independent auditor, Wrenfield Dunlin, LLP (“WrD”), or were you or any "
+     "Relative employed by WrD at any time during the last three years? If yes, please explain.",
+     {"Wrenfield Dunlin", "WrD"}),
+    ("Have you been employed by Wren & Dunlin LLP or any of its affiliates (“WD”) in the past 5 years?",
+     {"Wren & Dunlin LLP", "Wren & Dunlin", "WD"}),
+    ("Have you ever been employed by any Fernway Company?", set()),
+    # never the question's own words, a job system's name or a place
+    ("Are you an employee of a U.S. federal, state, or local government?", set()),
+    ("Are you authorized to work for any employer in the United States?", set()),
+    ("Have you worked at heights? Please describe", set()),
+    ("Have you worked for Workday or Oracle Recruiting Cloud?", set()),
+    ("Sign in to Fernway with Google or LinkedIn", set()),
+    ("Fernway, Mesa, AZ", set()),
+    ("Are you a current employee of Fernway? Yes No Phone Number", set()),
+])
+def test_the_employers_a_question_lists_are_found_and_never_its_own_words(said, names):
+    assert report._listed_names([said], ["Fernway"]) == names
