@@ -125,7 +125,9 @@ def test_apply_counts_the_banks_questions_and_the_facts_together(srv, job_apply_
     first? Each is one stop fewer."; with all answered, no line; the route that says it gives the count too."""
     from job_apply import autofill
 
-    _from_template(job_apply_home)
+    text = config.set_yaml_value(_from_template(job_apply_home), ("documents", "resume"),
+                                 str(job_apply_home / "resume.pdf"))  # (with none there, that is said first)
+    config.profile_path().write_text(text, encoding="utf-8")
     bank = autofill.common_questions(config.Profile.load())
     for q in bank[2:]:
         config.save_bank_answer(q["id"], (q.get("choices") or ["Yes"])[0] if q.get("kind") == "choice" else "30")
@@ -146,7 +148,8 @@ def test_apply_counts_the_banks_questions_and_the_facts_together(srv, job_apply_
         finally:
             await desk.stop()
 
-    assert run(ask()) == {"lines": ["Answer 5 common questions first? Each is one stop fewer."], "questions": 5}
+    assert run(ask()) == {"lines": ["Answer 5 common questions first? Each is one stop fewer."], "questions": 5,
+                          "no_resume": ""}
     config.save_profile_fact("background.relatives_at_employer", "No")
     config.save_profile_fact("background.government_employee", "No")
     config.save_profile_fact("background.military", "No")
