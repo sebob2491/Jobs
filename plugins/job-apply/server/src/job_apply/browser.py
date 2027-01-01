@@ -883,6 +883,11 @@ def _per_loop(locks: dict[asyncio.AbstractEventLoop, asyncio.Lock]) -> asyncio.L
 # Its tabs, its lists and menus, its dates, its uploads and a section's blocks are mixins of their own (browser_tabs.py,
 # browser_menus.py, browser_dates.py, browser_uploads.py, browser_blocks.py); the state they act on is the session's
 class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixin, LockMixin):
+    @property
+    def is_open(self) -> bool:
+        """Has this process a browser of its own open (or one it had, until close())?"""
+        return self._ctx is not None
+
     def __init__(self) -> None:
         self._own = _View()  # Claude's tools' (and the desk's queue between jobs): _View
         self._desk_views: set[_View] = set()  # the views of the jobs the desk is filling now

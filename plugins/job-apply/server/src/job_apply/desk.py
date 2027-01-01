@@ -15,6 +15,7 @@ import asyncio
 import atexit
 import contextlib
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -41,6 +42,7 @@ from starlette.routing import Route
 from . import (autofill, autopilot, config, datapack, employers, employment, history, indeed, letters, mailbox,
                never_reached, outcomes, pay, phone, picks, places, profile_setup, report, resume_local, same_job,
                similar, startup, vault, window, workplace)
+from . import desk_link
 from . import learned as learned_buttons
 from .browser import _cookie_setting
 from .desk_open import DEFAULT_PORT, _desk_window, main, watch_path
@@ -247,6 +249,7 @@ class _QuietServer(uvicorn.Server):
 # this role you ensure every order is closed on time", "the role was filled by"). Told at a job's turn alone, on a card
 _ROLE_CLOSED = re.compile(r"\b(?:this|the) role (?:has|is|was)(?: already| now)?(?: been)? (?:filled|closed|expired|"
                           r"no longer (?:available|open|active))(?=\s*(?:[.!]|\n|$))", re.I)
+CLAUDE_LINKED_SECONDS = 600  # how long Claude counts as linked to this desk after a call on the link (claude_linked)
 START_TRIES = 5  # the ports the desk tries to serve on before it says it can't start
 
 
@@ -467,6 +470,7 @@ class Desk:
         # the applier). Only then can the page stop the desk (its Quit the Job Desk: /api/quit sets `quitting`, which
         # main waits on); inside Claude it stops with Claude
         self.standalone = False
+        self.claude_linked_at = 0.0  # when Claude last called this desk from another process (claude_view)
         self.quitting = asyncio.Event()
         self.search: dict[str, Any] = {"status": "idle", "at": None, "error": None, "query": "", "location": None,
                                        "errors": {}, "browser_only": [], "auto": False, "stopped": None}
@@ -887,6 +891,7 @@ class Desk:
             r("/api/open", self.open_view, methods=["POST"]),
             r("/api/quit", self.quit_view, methods=["POST"]),
             r("/api/window", self.window_view, methods=["POST"]),
+            r("/api/claude", self.claude_view, methods=["GET", "POST"]),
             r("/api/update/check", self.update_check_view, methods=["POST"]),
             r("/api/update/start", self.update_start_view, methods=["POST"]),
         ])
@@ -1006,9 +1011,7 @@ class Desk:
     def watch_command(self) -> str:
         """The command Claude runs in the background to wait for this desk's mail requests: the same in Git Bash,
         PowerShell and a Unix shell, and with no key in it (the watch reads this desk's watch file)."""
-        server = (config.PLUGIN_ROOT / "server").as_posix()
-        file = watch_path(self.port or DEFAULT_PORT).as_posix()
-        return f'uv run --quiet --frozen --project "{server}" job-apply-wait-mail --desk "{file}"'
+        return desk_link.watch_command(self.port or DEFAULT_PORT)
 
     def mail_watch(self) -> dict[str, Any]:
         """For Claude (open_job_desk, mail_requests): whether it should watch for the desk's mail requests (`watch`:
@@ -1173,6 +1176,57 @@ class Desk:
             return self._forbidden()
         await request.body()  # (read before the answer, whatever an older second start sent: see window_address)
         return JSONResponse({"url": self.window_url()}, headers={"Cache-Control": "no-store"})
+
+    async def claude_view(self, request: Request) -> Response:
+        """Claude in another process, linked to this desk (desk_link). A GET says whether Claude should watch for the
+        desk's mail requests. A POST, {"tool": name, "args": {...}}, runs that tool of server.py in this process and
+        answers its result, for the names in desk_link.LINKED alone: no setting, password, profile, quit, submit or
+        browser tool is reached from here. A name outside them is 404, what the tool refuses 400 with its words."""
+        if not self._allowed(request, api=True):
+            return self._forbidden()
+        no_store = {"Cache-Control": "no-store"}
+        if request.method == "GET":
+            self.claude_linked_at = time.time()
+            return JSONResponse({"emailed_codes": self.mail_watch()}, headers=no_store)
+        raw, size = bytearray(), 0
+        async for chunk in request.stream():  # (read to its end either way: Windows resets a connection left unread)
+            size += len(chunk)
+            if size <= desk_link.MOST_BYTES:
+                raw += chunk
+        if size > desk_link.MOST_BYTES:
+            return JSONResponse({"error": "That is too much to hand the Job Desk at once."}, status_code=413)
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("args", {}), dict):
+            return self._bad(ValueError("The request should be a JSON object with a tool and its args."))
+        name = body.get("tool")
+        if not isinstance(name, str) or name not in desk_link.LINKED:
+            return JSONResponse({"error": "The Job Desk doesn't run that for Claude."}, status_code=404)
+        tool = getattr(self.srv, name)
+        args = body.get("args", {})
+        try:
+            inspect.signature(tool).bind(**args)
+        except TypeError:
+            return self._bad(ValueError(f"Those aren't the arguments {name} takes."))
+        self.claude_linked_at = time.time()
+        try:
+            result = await tool(**args)
+        except Exception as e:
+            if isinstance(e, self.srv._ANTICIPATED):  # (a refusal, in the tool's own words: as server.tool says it)
+                said = str(e.args[0]) if isinstance(e, KeyError) and e.args else str(e)
+                return self._bad(ValueError(said.strip().split("\n", 1)[0].strip() or type(e).__name__))
+            logging.getLogger(__name__).warning("%s failed for Claude's link (%s)", name, type(e).__name__)
+            return JSONResponse({"error": f"The Job Desk couldn't do that ({type(e).__name__})."}, status_code=500)
+        return JSONResponse(result, headers=no_store)
+
+    def claude_linked(self) -> bool:
+        """Is Claude at work with this desk from outside: a call on the link, or a watch of its mail requests, in the
+        last CLAUDE_LINKED_SECONDS (or a watch open now)?"""
+        now = time.time()
+        return (self.applier.mail_watchers > 0
+                or now - max(self.claude_linked_at, self.applier.mail_watched_at) < CLAUDE_LINKED_SECONDS)
 
     async def update_check_view(self, request: Request) -> Response:
         """The page's Check now: a look for a newer version now (never more than once a minute: UpdateCheck), and the
@@ -2885,9 +2939,9 @@ class Desk:
         return any(run.status in ("queued", "running") for run in self.applier.runs.values())
 
     def ask_indeed(self) -> None:
-        """Find jobs ran: keep the Indeed request for Claude (indeed.py), if the person's setting is on and the desk is
-        opened from Claude (a desk run on its own can't reach the connector): the titles being looked for and the
-        town, nothing else of the profile. With the setting off, none is kept."""
+        """Find jobs ran: keep the Indeed request for Claude (indeed.py), if the person's setting is on and Claude is
+        there to answer it (the desk is opened from Claude, or Claude is linked to one run on its own: claude_linked):
+        the titles being looked for and the town, nothing else of the profile. With the setting off, none is kept."""
         self.indeed_why = ""
         try:
             on = config.Profile.load().settings.indeed_search
@@ -2896,7 +2950,8 @@ class Desk:
         if not on:
             self.indeed.clear()  # (off means off: what was listed goes too)
             return
-        if self.standalone or config.never_submit():  # (no connector here; the live check asks nothing of anyone)
+        # (no Claude to reach the connector; the live check asks nothing of anyone)
+        if (self.standalone and not self.claude_linked()) or config.never_submit():
             self.indeed.request = None
             return
         area = search_area()

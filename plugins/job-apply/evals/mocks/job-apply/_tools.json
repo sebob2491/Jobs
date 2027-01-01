@@ -626,7 +626,7 @@
   },
   {
    "name": "open_job_desk",
-   "description": "Open the Job Desk: a page on this computer that lists recommended openings from\n    every employer, ranked against the profile, and applies to the ones the user picks\n    with one button. It fills each application in the automation browser up to its\n    review page, pauses for anything that needs the user (questions it can't answer,\n    sign-ins, bot checks, emailed codes), and submits only when they press Submit or turn\n    on \"Submit for me\". Returns the page's address; it stays up while Claude Code runs.",
+   "description": "Open the Job Desk: a page on this computer that lists recommended openings from\n    every employer, ranked against the profile, and applies to the ones the user picks\n    with one button. It fills each application in the automation browser up to its\n    review page, pauses for anything that needs the user (questions it can't answer,\n    sign-ins, bot checks, emailed codes), and submits only when they press Submit or turn\n    on \"Submit for me\". Returns the page's address; it stays up while Claude Code runs.\n    Where a Job Desk is already running (the Start menu's, or another Claude session's), its\n    window is opened and no second desk is started: the answer says `already_open` and holds\n    no address.",
    "inputSchema": {
     "properties": {
      "open_browser": {
