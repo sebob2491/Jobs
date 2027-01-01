@@ -619,7 +619,8 @@ def test_a_closed_jobs_link_the_person_adds_that_led_to_the_sites_list_is_said_t
     if added:
         assert said.get("job_id") and "error" not in said and len(jobs_in(srv)) == 1, said
     else:
-        assert said == {"url": url, "error": hand_over.LED_TO_LIST} and jobs_in(srv) == [], said
+        assert "job_id" not in said and jobs_in(srv) == [], said
+        assert said == {"url": url, "error": hand_over.LED_TO_LIST}
         assert said["error"].startswith("no job posting was found at that address")
 
 
