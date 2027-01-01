@@ -1414,7 +1414,13 @@ def _previously_employed(prof: Profile, job: dict, label: str = "") -> str | Non
         # "worked with KLA metrology systems": the employer's products, not working for it; "worked at TEL customer
         # sites": its customers'
         return None
+    former = re.fullmatch(r"are you an? former (.+) (?:employee|team member)", asked)
+    if former and former[1] not in _this_employers_names(job) - ({_lead_name(company)} - {company} - set(
+            employer_aliases(str(job.get("company") or "")))):
+        return None  # (only its own whole or short name: "a former Carvana Detailing employee" may be another's)
     said = _worked_here(prof, job, asked)
+    if former and said == "Yes, currently":
+        return None  # (someone there now, asked whether they are a former employee: theirs to say)
     if said is not None and said != "No":
         # a Yes for a time ("...within the past 12 months?", "...since 2020?"): only where the profile's dates there
         # say so (a job there from 2010 to 2015 is no Yes to "in the last 2 years", and no No either)
@@ -4230,7 +4236,9 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
      160, {"text"}),
     ("contracted_here", r"\bhave you ever been a contractor (?:of|for) ", _contracted_here, None, _YES_NO_KINDS),
     ("previous_employee", r"(previously|ever|formerly) (been )?(employed|worked)|former employee|"
-     r"have you (ever )?worked (for|at)|worked .{0,40} before|have you (ever )?been hired\b",
+     r"have you (ever )?worked (for|at)|worked .{0,40} before|have you (ever )?been hired\b|"
+     # ("Are you a former Carvana employee?", whole: the employer's name between the two, never two of them)
+     r"^are you an? former (?!.*\b(or|and|not|current)\b)(\w+ ){1,6}(employee|team member)$",
      _previously_employed, None, None),  # (only about this employer: see _previously_employed)
     # working for this employer now, asked of the person ("Are you currently employed by...?", "Are you a current
     # employee of...?", "Current <employer> team member?"): never "now or before" (taken above) or "in the last year",

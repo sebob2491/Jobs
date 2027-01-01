@@ -7227,6 +7227,39 @@ def test_the_desk_still_answers_where_the_profile_plainly_says(prof, label, job,
     assert _worked(label, prof, job) == want, label
 
 
+_CARVANA = {"company": "Carvana"}
+
+
+@pytest.mark.parametrize("label, job", [
+    ("Are you a former Carvana employee?*", _CARVANA), ("Are you a former Carvana team member?", _CARVANA),
+    ("Are you a former Texas Roadhouse employee?", {"company": "Texas Roadhouse"}),
+])
+def test_are_you_a_former_employee_here_is_answered_as_have_you_worked_here(label, job):
+    """No and Yes as the plain wording's; someone there now isn't a former employee, and has worked there: asked."""
+    here = job["company"]
+    assert _worked(label, _WHOLE_FAB, job) == "No" and _worked(label, _at(here), job) == "Yes"
+    for p in (_at(here, end="present"), _fab(), Profile(
+            {**_WHOLE_FAB.data, "history": {**_WHOLE, "agency_or_contract_work": True}})):
+        assert _worked(label, p, job) is None, label
+
+
+@pytest.mark.parametrize("label", [
+    "Are you a former Carvana Detailing employee?", "Are you a former DriveTime employee?",
+    "Are you a former Carvana or DriveTime employee?", "Are you a former Carvana contractor?",
+    "Are you a former Carvana employee's spouse?", "Are you a former Carvana employee in good standing?",
+    "Is your spouse a former Carvana employee?", "Are you not a former Carvana employee?",
+    "Are you a former Carvana brand employee?", "Are you a former Carvana employee eligible for rehire?",
+    "Are you a former company employee?",
+])
+def test_a_former_employees_question_that_says_more_is_asked(label):
+    for p in (_WHOLE_FAB, _at("Carvana"), _at("Carvana", end="present")):
+        assert _worked(label, p, _CARVANA) is None, label
+
+
+def test_any_company_of_the_employers_is_still_asked():
+    assert _worked("Have you previously been employed by any Micron Company?", _WHOLE_FAB) is None
+
+
 def test_a_yes_for_a_time_holds_only_inside_it():
     """A job there that ended a month ago is in "the past 12 months"; one that ended two years ago isn't (asked)."""
     from datetime import date, timedelta
