@@ -13791,12 +13791,13 @@ def test_an_emailed_code_is_read_only_from_its_own_mail_and_its_own_site(srv, mo
 
     async def go():
         await _serve(srv, pages, [])
-        runs = []
+        # (two employers: one employer's wait their turn, tests/test_inbox_turn.py)
+        runs, whose = [], ("Acme Fab", "Beta Litho")
         for i, paused in enumerate((now - 300, now)):
-            job = srv.add_job(url=f"{verify}?job={i}", title=f"FSE {i}", company="Acme Fab")["job"]
+            job = srv.add_job(url=f"{verify}?job={i}", title=f"FSE {i}", company=whose[i])["job"]
             tab = await srv.browser.new_tab()
             await tab.goto(verify)
-            r = Run(job["id"], f"FSE {i}", "Acme Fab", status="needs_you", need="email_code", page=tab, url=verify,
+            r = Run(job["id"], f"FSE {i}", whose[i], status="needs_you", need="email_code", page=tab, url=verify,
                     paused_at=paused, paused_host="careers.acme-fab.example")
             applier.runs[job["id"]] = r
             runs.append(r)
@@ -13837,12 +13838,13 @@ def test_a_code_put_in_for_one_job_is_never_put_in_for_another(srv, monkeypatch,
 
     async def go():
         await _serve(srv, pages, [])
-        runs = []
+        # (two employers: one employer's wait their turn, tests/test_inbox_turn.py)
+        runs, whose = [], ("Acme Fab", "Beta Litho")
         for i, paused in enumerate((now - 90, now)):
-            job = srv.add_job(url=f"{verify}?job={i}", title=f"FSE {i}", company="Acme Fab")["job"]
+            job = srv.add_job(url=f"{verify}?job={i}", title=f"FSE {i}", company=whose[i])["job"]
             tab = await srv.browser.new_tab()
             await tab.goto(verify)
-            r = Run(job["id"], f"FSE {i}", "Acme Fab", status="needs_you", need="email_code", page=tab, url=verify,
+            r = Run(job["id"], f"FSE {i}", whose[i], status="needs_you", need="email_code", page=tab, url=verify,
                     paused_at=paused, paused_host="careers.acme-fab.example")
             applier.runs[job["id"]] = r
             runs.append(r)
