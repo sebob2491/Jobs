@@ -1,0 +1,67 @@
+<!doctype html>
+<!-- A made-up application on one address whose "Save and Continue" shows nothing while it saves (?ms= long), then
+     draws the next step (?steps= of them, then a review page). ?mode= draws something over the same step first, 1.5 s
+     after the press (after the click has settled): toast (a note with a Dismiss), saving (its boxes gone, "Saving your application"), url (the next
+     step's address and heading over the old boxes), half (its heading and one box, the old boxes still there), dialog
+     (a window with a box of its own); error (the step stays, marked wrong, after ms); or twice (nothing is saved
+     until a step's second press: a save longer than any wait, whatever the machine's speed). ?of=: each step says "Step n
+     of m", so the page says that another follows. window.presses counts each
+     step's presses; window.pressedAt and window.typedAt say when (ms). -->
+<meta charset="utf-8">
+<title>Apply - Example Fab</title>
+<main id="app"></main>
+<script>
+const query = new URLSearchParams(location.search);
+const MS = Number(query.get('ms') || 1000), STEPS = Number(query.get('steps') || 2), MODE = query.get('mode') || '';
+const NAMES = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliett', 'Kilo', 'Lima'];
+window.presses = [];
+window.pressedAt = [];
+window.typedAt = [];
+let step = 0;
+const app = document.getElementById('app');
+const box = (label) => `<p><label>${label} <input name="${label}" autocomplete="off"></label></p>`;
+const labels = (n) => n === 0 ? ['First Name', 'Last Name'] : n === 1 ? ['Phone', 'City']
+  : [`Nickname ${NAMES[n]}`, `Hobby ${NAMES[n]}`];
+const title = (n) => n === 0 ? 'My Information' : `Section ${NAMES[n]}`;
+function draw() {
+  if (step >= STEPS) {
+    app.innerHTML = '<h1>Review</h1><p>Check your answers.</p><button type="submit" id="send">Submit</button>';
+    return;
+  }
+  const said = query.has('of') ? `<p>Step ${step + 1} of ${STEPS + 1}</p>` : '';
+  app.innerHTML = `<h1>${title(step)}</h1>${said}${labels(step).map(box).join('')}<button id="next">Save and Continue</button>`;
+  document.getElementById('next').addEventListener('click', press);
+}
+function press() {
+  const at = step;
+  window.presses[at] = (window.presses[at] || 0) + 1;
+  window.pressedAt[at] = window.pressedAt[at] || performance.now();
+  if (MODE === 'twice' ? window.presses[at] !== 2 : window.presses[at] > 1 && MODE !== 'error' && !query.has('again')) return;
+  if (MODE === 'error') {
+    setTimeout(() => app.insertAdjacentHTML('afterbegin', '<div role="alert">Error: your phone is required</div>'), MS);
+    return;
+  }
+  setTimeout(() => {
+    if (step !== at) return;
+    if (MODE === 'toast') {
+      app.insertAdjacentHTML('afterbegin', '<div role="status"><h2>Draft saved</h2><button>Dismiss</button></div>');
+    } else if (MODE === 'saving') {
+      app.querySelectorAll('p').forEach((p) => p.remove());
+      app.querySelector('h1').textContent = 'Saving your application';
+    } else if (MODE === 'url') {
+      history.pushState(null, '', `${location.search}#step${at + 2}`);
+      app.querySelector('h1').textContent = title(at + 1);
+    } else if (MODE === 'half') {
+      app.querySelector('h1').textContent = title(at + 1);
+      app.querySelector('h1').insertAdjacentHTML('afterend', box(labels(at + 1)[0]));
+    } else if (MODE === 'dialog') {
+      app.insertAdjacentHTML('beforeend', '<div role="dialog" aria-modal="true" aria-label="Stay in touch" '
+        + 'style="position:fixed;inset:20%;background:#fff"><h2>Stay in touch</h2>' + box('Your email')
+        + '<button onclick="this.parentElement.remove()">Close</button></div>');
+    }
+  }, 1500);
+  setTimeout(() => { step = at + 1; draw(); }, MS);
+}
+document.addEventListener('input', () => { window.typedAt[step] = window.typedAt[step] || performance.now(); }, true);
+draw();
+</script>

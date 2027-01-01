@@ -77,6 +77,13 @@ async def types(applier, r, **boxes):
     applier.resume(r.job_id)
 
 
+async def leaves_the_yes(applier, r):
+    """The step waits for them: its list still shows what the desk chose for another question. Carry on."""
+    assert (r.code, r.need) == ("box_not_filled", "stuck"), (r.reason, r.log)
+    assert "asks another question now" in r.reason, r.reason
+    applier.resume(r.job_id)
+
+
 @pytest.mark.parametrize("plan, then, said", [
     ("jobs", [answers], "\u201c12\u201d"),
     ("between", [answers], "\u201c12\u201d"),  # (a page of words between two pages alike)
@@ -89,7 +96,8 @@ async def types(applier, r, **boxes):
     ("words&over=number&grey", [], "a window with a Submit of its own is open"),
     ("folded", [answers], "\u201cI agree to receive text messages"),
     ("open", [answers], "\u201cI agree to receive text messages"),
-    ("reused", [], "Do you agree to receive text messages about future openings"),
+    # (a Yes to another question, never gone on with till the person's Carry on)
+    ("reused", [leaves_the_yes], "Do you agree to receive text messages about future openings"),
     ("arbitration", [], "you agree to binding arbitration"), ("shadow", [], "you agree to binding arbitration"),
     ("readonly", [], "you agree to binding arbitration"), ("jump", [], "went past steps 2 and 3"),
     ("signs", [], "there may be pages before it"), ("contact", [], "job alerts"),

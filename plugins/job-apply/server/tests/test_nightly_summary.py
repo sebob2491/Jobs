@@ -394,9 +394,11 @@ def test_an_employer_gone_from_a_check_and_a_change_with_no_detail_are_read_too(
 def test_a_runs_time_is_summed_up_per_job_system():
     """The review of Oct 15: each employer's seconds were recorded and never summarised. --timing gives each job
     system's middle and 90th-percentile time and rounds, and the slowest employers."""
-    recs = [{"company": f"W{i}", "seconds": s, "rounds": [{"url": "https://x.wd1.myworkdayjobs.com/en-US/E/job/1"}] * 3}
+    wd = {"url": "https://x.wd1.myworkdayjobs.com/en-US/E/job/1", "status": "ready"}
+    recs = [{"company": f"W{i}", "seconds": s, "rounds": [wd] * 3}
             for i, s in enumerate((60, 80, 100, 400))]
-    recs += [{"company": "G", "seconds": 20, "rounds": [{"url": "https://job-boards.greenhouse.io/x/jobs/1"}]},
+    gh = {"url": "https://job-boards.greenhouse.io/x/jobs/1", "status": "ready"}
+    recs += [{"company": "G", "seconds": 20, "rounds": [gh]},
              {"company": "untimed"}]
     out = ns.timing(recs, slowest=2)
     assert out[0] == "workday: 4 employer(s), 100 s middle, 400 s at 90%, 3 round(s) middle", out
@@ -404,11 +406,41 @@ def test_a_runs_time_is_summed_up_per_job_system():
     assert out[-1] == "slowest: W3 (400 s), W2 (100 s)"
 
 
+def test_a_run_stopped_at_a_bot_check_is_no_application_s_time():
+    """Workday's "middle 73 s" was mostly runs that pressed nothing and stopped at a bot check: only the runs that
+    reached their review page are in a system's times, with the middle of where their passes spent it."""
+    wd = "https://x.wd1.myworkdayjobs.com/en-US/E/job/1"
+
+    def rec(company, seconds, status, **parts):
+        return {"company": company, "seconds": seconds, "rounds": [
+            {"url": wd, "status": "needs_you", "parts": parts}, {"url": wd, "status": status, "parts": parts}]}
+
+    out = ns.timing([rec("W1", 50, "ready", answer=5.0, fill=2.0), rec("W2", 70, "ready", answer=7.0, fill=2.0),
+                     rec("B1", 300, "needs_you", answer=100.0), rec("B2", 400, "needs_you")], slowest=1)
+    assert out[0].startswith("workday: 2 employer(s), 50 s middle, 70 s at 90%"), out
+    assert out[1] == "  workday's parts, each in the middle: answer 10.0 s, fill 4.0 s", out
+    assert out[-1] == "slowest: B2 (400 s)"
+
+
+def test_a_posting_called_ready_is_no_application_s_time(tmp_path):
+    """A posting's job-alerts box filled and called ready (live_audit.not_the_application) took no application's
+    time either."""
+    wd = "https://x.wd1.myworkdayjobs.com/en-US/E/job/1"
+    recs = [{"company": name, "seconds": s, "profile": {"name": "Sam Rivera"},
+             "rounds": [{"url": wd, "status": "ready", "log": [log]}]}
+            for name, s, log in (("Real", 60, "clicked “Apply”"), ("Posting", 5, "filled 1 field(s) on x"))]
+    for name in ("real", "posting"):
+        (tmp_path / "pipeline" / name).mkdir(parents=True)
+        (tmp_path / "pipeline" / name / "page.html").write_text("<p>Sam Rivera</p>", encoding="utf-8")
+    out = ns.timing(recs, folder=tmp_path)
+    assert out[0].startswith("workday: 1 employer(s), 60 s middle"), out
+
+
 def test_a_job_system_twice_as_slow_as_an_earlier_run_says_so():
     """"2x slower than last week" (the review of Oct 15): --timing with --against an earlier run's artifact names a job
     system whose middle time doubled, not one that was quick either way."""
     def rec(company, seconds, url):
-        return {"company": company, "seconds": seconds, "rounds": [{"url": url}]}
+        return {"company": company, "seconds": seconds, "rounds": [{"url": url, "status": "ready"}]}
     wd, gh = "https://x.wd1.myworkdayjobs.com/en-US/E/job/1", "https://job-boards.greenhouse.io/x/jobs/1"
     earlier = [rec("W1", 50, wd), rec("W2", 60, wd), rec("W3", 70, wd), rec("G", 5, gh)]
     now = [rec("W1", 120, wd), rec("W2", 130, wd), rec("W3", 140, wd), rec("G", 20, gh),

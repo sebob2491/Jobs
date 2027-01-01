@@ -58,6 +58,7 @@ SAID = {
     "file_refused": "the site turned down the file you added to {label} (\u201c{why}\u201d), so the desk put its own "
                     "in",
     "unnamed": "a question with choices was left empty, and the desk couldn't read what it asks",
+    "emptied": "{label} is empty: the desk filled it in, and the page emptied it again",
     "no_resume": "it asks for a resume, and none went in",
     "no_name": "your name isn't on any page of it the desk saw, so it may not be the application",
     "way_in": "{label} is still on the page, so it may be the job's posting, not your application",

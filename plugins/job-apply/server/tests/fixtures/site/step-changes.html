@@ -1,0 +1,104 @@
+<!doctype html>
+<!-- A made-up application on one address (My Information, Contact, Links, a review page) whose Contact step doesn't stay
+     as it was drawn. ?case=: what comes over it ?b= ms after "Save and Continue" (?a= ms: Contact drawn): revert (the
+     step before, with an error), interim (a passing screen drawn first), reload (the page loaded again), captcha (a
+     challenge over the page), beside (a challenge that leaves the button free), relabel (the same inputs asking something
+     else, their answers in them), tab (a tab opened late), late (a required question drawn late beside the Submit). ?clears=: Contact empties its boxes each time they've been
+     filled ("all"), only its Nickname ("one": what an answer does to another box), or shows a chip beside an emptied box
+     ("chip"). ?from2: opens on Contact, the last step before the review page; ?last: its button is the Submit. ?prog: each step says "Step n of 4". ?req: its boxes are required, and a press on empty ones is refused.
+     window.ev says what happened, with each press's boxes. -->
+<meta charset="utf-8"><title>Apply - Example Fab</title><main id="app"></main>
+<script>
+const Q = new URLSearchParams(location.search), C = Q.get('case'), CLEARS = Q.get('clears');
+const A = Number(Q.get('a') || 300), Z = Number(Q.get('b') || 1500), R = Q.has('req');
+const app = document.getElementById('app'), n = {};
+window.ev = [];
+const log = (x) => window.ev.push([Math.round(performance.now()), x]);
+const NUMBER = { 'My Information': 1, Contact: 2, 'One moment': 2, Links: 3 };
+const box = (l) => `<p><label>${l}${R ? ' *' : ''} <input ${R ? 'required' : ''} name="${l}" autocomplete="off"></label></p>`;
+const boxes = () => [...app.querySelectorAll('input')];
+const after = (kept) => `${location.pathname}?case=second${kept.map((k) => (Q.has(k) ? `&${k}=${Q.get(k)}` : '')).join('')}`;
+function draw(h, ls, id, t = 'Save and Continue') {
+  app.innerHTML = `<h1>${h}</h1>${Q.has('prog') ? `<p>Step ${NUMBER[h] || 2} of 4</p>` : ''}${ls.map(box).join('')}`
+    + `<button type="button" id="${id}">${t}</button>`;
+  log(`draw ${h}`);
+  bind();
+}
+const first = () => draw('My Information', ['First Name', 'Last Name'], 'one');
+const second = () => {
+  draw('Contact', CLEARS === 'one' ? ['Phone', 'City', 'Preferred Name'] : ['Phone', 'City'], 'two', Q.has('last') || C === 'late' ? 'Submit' : 'Save and Continue');
+};
+const third = () => draw('Links', ['LinkedIn', 'Address Line 1'], 'three');
+function review() {
+  app.innerHTML = '<h1>Review</h1><p>Check your answers.</p><button type="submit" id="send">Submit</button>';
+  log('draw Review');
+}
+function challenge(style) {
+  app.insertAdjacentHTML('beforeend', `<div id="cap" style="position:fixed;z-index:99;background:#fff;${style}">`
+    + '<iframe title="recaptcha challenge expires in two minutes" src="about:blank" style="width:400px;height:500px">'
+    + '</iframe></div>');
+  log('captcha');
+}
+const over = {
+  revert: () => { first(); app.insertAdjacentHTML('afterbegin', '<div role="alert">Error: please try again</div>'); },
+  interim: () => { if (!n.interim) second(); },
+  reload: () => { location.href = after(['req', 'prog', 'clears']); },
+  captcha: () => challenge('inset:0'),
+  beside: () => challenge('left:0;bottom:0'),
+  relabel: () => {},
+  late: () => {
+    app.querySelector('#two').insertAdjacentHTML('beforebegin',
+      '<p><label>Why do you want this job? * <input required name="Why"></label></p>');
+    log('drew the rest');
+  },
+  tab: () => { window.open(after(['req', 'prog'])); log('opened tab'); },
+};
+function relabel() {
+  app.querySelector('h1').textContent = 'Contact';
+  boxes().forEach((i, k) => {
+    i.name = ['Phone', 'City'][k];
+    i.parentElement.firstChild.textContent = `${i.name} `;
+  });
+  app.querySelector('button').outerHTML = `<button type="button" id="two">${Q.has('last') ? 'Submit' : 'Save and Continue'}</button>`;
+  log('relabelled');
+  bind();
+}
+const on = {
+  one: () => {
+    if (n.one > 1 || !C) return setTimeout(second, 300);
+    setTimeout(C === 'relabel' ? relabel : C === 'interim' ? () => draw('One moment', ['Preferred Name'], 'interim',
+      'Continue') : C === 'tab' ? () => draw('Tell a friend', ['Friend nickname'], 'friend') : second, A);
+    setTimeout(over[C], Z);
+  },
+  two: () => setTimeout(C === 'second' || Q.has('from2') ? review : third, 200),
+  three: () => setTimeout(review, 200),
+  interim: () => setTimeout(second, 300),
+  friend: () => setTimeout(review, 300),
+};
+function bind() {
+  for (const b of app.querySelectorAll('button')) {
+    b.addEventListener('click', () => {
+      n[b.id] = (n[b.id] || 0) + 1;
+      log(`press ${b.id} ${boxes().map((i) => `${i.name}=${i.value}`).join('|')}`);
+      if (R && boxes().some((i) => !i.value)) {
+        app.querySelector('[role=alert]') || app.insertAdjacentHTML('afterbegin',
+          '<div role="alert">Error: please fill in the required boxes</div>');
+        return;
+      }
+      on[b.id]();
+    });
+  }
+}
+document.addEventListener('change', (e) => {
+  log(`typed ${e.target.name}=${e.target.value}`);
+  if (!CLEARS || !['Phone', 'City', 'Preferred Name'].includes(e.target.name)) return;
+  const last = boxes().at(-1);
+  if (e.target !== last || !e.target.value) return;
+  const of = CLEARS === 'all' ? boxes() : [last];
+  setTimeout(() => of.forEach((i) => {
+    if (CLEARS === 'chip') i.insertAdjacentHTML('afterend', `<span class="chip">${i.value}</span>`);
+    i.value = '';
+  }), 50);
+}, true);
+C === 'second' || Q.has('from2') ? second() : first();
+</script>

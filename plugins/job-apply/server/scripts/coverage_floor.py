@@ -44,6 +44,7 @@ FLOORS: dict[str, float] = {
     "job_apply.fixtures": 91.1,
     "job_apply.formjs": 98.0,
     "job_apply.history": 95.0,
+    "job_apply.tally": 95.0,
     "job_apply.mailbox": 92.3,
     "job_apply.never": 98.0,
     "job_apply.pipeline": 91.5,
