@@ -1,6 +1,7 @@
 """The common questions (data/question_bank.yaml): asked once on the Job Desk, each answer kept in answers.yaml with
 the bank's pattern fills that question however an employer words it. Wordings from the nightly live check, Oct 11."""
 
+import json
 import re
 from pathlib import Path
 
@@ -931,6 +932,48 @@ def test_a_common_answer_for_the_start_date_goes_into_the_new_wordings_box():
     ans = _resolve("If hired, what is the date you would be able to begin working",
                    _kept("start_date", "Two weeks after an offer"), "text")
     assert ans is not None and (ans.value, ans.rule) == ("Two weeks after an offer", _rule("start_date")), ans
+
+
+STARTS = ("Immediately", "Two weeks after an offer", "One month after an offer")
+# Each of setup's three starts: the day it makes in a date box, and what it picks in a list that has its words, and in
+# one that has others (None: asked)
+START_LISTS = {
+    "Immediately": [(["Immediately", "Within 2 weeks", "Within 1 month"], "Immediately"),
+                    (["Immediately after two weeks' notice", "Later"], None), (["ASAP", "2 weeks"], None)],
+    "Two weeks after an offer": [(["As soon as possible", "Two weeks from offer", "One month from offer"],
+                                  "Two weeks from offer"),
+                                 (["Immediately", "Two weeks", "A month"], "Two weeks"),
+                                 (["Three weeks after an offer", "Six weeks after an offer"], None),
+                                 (["Immediately", "Two months after an offer"], None),
+                                 (["Immediately", "More than two weeks after an offer"], None),
+                                 (["Two weeks after an offer and a background check"], None),
+                                 (["Immediately", "Within 2 weeks", "Within 1 month"], None)],
+    "One month after an offer": [(["As soon as possible", "Two weeks from offer", "One month from offer"],
+                                  "One month from offer"),
+                                 (["Two weeks after an offer", "Three months after an offer"], None),
+                                 (["Less than one month after an offer", "More than one month after an offer"], None)]}
+
+
+@pytest.mark.parametrize("said", STARTS)
+def test_a_start_kept_picks_no_other_start_in_a_list(said):
+    """"Two weeks after an offer" picked "Three weeks after an offer", and "Immediately" "Immediately after two weeks'
+    notice": a list with no such start is asked."""
+    for options, picked in START_LISTS[said]:
+        assert autofill.choose_option(said, options) == picked, (said, options)
+
+
+def test_what_setups_three_starts_put_into_a_date_box_and_a_text_box():
+    """The words setup's buttons type (desk.html's SETUP_STARTS): the day each makes, and themselves."""
+    from datetime import date, timedelta
+    page = (Path(autofill.__file__).parent / "static/desk.html").read_text(encoding="utf-8")
+    assert f"const SETUP_STARTS = {json.dumps(list(STARTS))};" in page
+    for said, wait in zip(STARTS, (0, 14, 30)):
+        prof = _kept("start_date", said)
+        for kind in ("text", "textarea"):
+            ans = _resolve("When can you start?", prof, kind)
+            assert ans is not None and ans.value == said, (said, kind, ans)
+        ans = _resolve("Date available to start", prof, "text", date="mm/dd/yyyy")
+        assert ans is not None and ans.value == (date.today() + timedelta(days=wait)).strftime("%m/%d/%Y"), (said, ans)
 
 
 def test_a_combined_background_and_drug_test_label_is_never_answered_from_either_entry():

@@ -1897,7 +1897,7 @@ body.stopped > :not(#stopped) { display: none; }
       <div id="setup-read"></div>
     </section>
     <section data-step="5" hidden>
-      <p class="small">Hourly applications ask these. Skip any you like.</p>
+      <p class="small">Applications ask these most. Skip any you like.</p>
       <div id="setup-basic"></div>
       <div id="setup-work-more"></div>
     </section>
@@ -6432,13 +6432,13 @@ let setupWork = {path: "", kinds: [], titles: [], miles: null, lists: [], first:
                  listsTouched: false, pathPicked: false, read: null, ageAsked: true};
 var setupBusy = false;  // (a var: tests wait for window.setupBusy)
 let setupOffered = false;
-// Screens: 1 welcome, 2 what kind of work, 3 where, 4 about you, 5 jobs and schools, 6 what the desk may do. The
+// Screens: 1 welcome, 2 what kind of work, 3 where, 4 about you, 5 quick questions, 6 jobs and schools, 7 what the desk may do. The
 // welcome is for a first run alone; the step line counts the rest.
 const SETUP_STEPS = ["What kind of work", "Where", "About you", "A few quick questions", "Your jobs and schools",
                      "What the desk may do for you"];
 const SETUP_LAST = 7;
-// (the quick questions are for the hourly path alone: the others skip that screen)
-const setupHasBasic = () => setupWork.path === "hourly";
+// (the quick questions: a screen with none to ask, a profile having a line for each, is skipped)
+const setupHasBasic = () => setupWork.path === "hourly" || setupBasicShown().length > 0;
 const setupNext = (step, by) => { let n = step + by; if (n === 5 && !setupHasBasic()) n += by; return n; };
 const setupTotal = () => SETUP_STEPS.length - (setupHasBasic() ? 0 : 1);
 const setupNumber = () => setupStep - 1 - (setupStep > 5 && !setupHasBasic() ? 1 : 0);
@@ -6671,7 +6671,7 @@ async function openSetup(byItself = false, how = "walk", kept = false) {
                shut: false, lastBox: null, said: null};
   setupAutoLists();
   const bank = state.bank || [];
-  for (const id of out.form.basic || []) {
+  for (const id of new Set([...(out.form.basic || []), ...(out.form.basic_other || [])])) {
     const q = bank.find((x) => x.id === id), said = q && q.answer ? q.answer : "";
     setupWork.basic[id] = setupWork.basicWas[id] = said;
   }
@@ -6727,7 +6727,7 @@ const setupDiffers = (x, y) => JSON.stringify(x) !== JSON.stringify(y);
 const SETUP_LIST = [[2, "Kind of work", "The job titles and kinds of work Find jobs looks for"],
   [3, "Where", "Your town, how far you will go, and the employer lists"],
   [4, "About you", "Your name, address, age, right to work, self-identification and resume"],
-  [5, "Quick questions", "Yes or No questions hourly applications ask"],
+  [5, "Quick questions", "The questions most applications ask"],
   [6, "Jobs and schools", "The jobs and schools applications ask about"],
   [7, "What the desk may do for you", "Cookies, accounts, notices and other choices"]];
 function renderSetupList() {
@@ -6895,23 +6895,32 @@ function setupTownMoved() {
   }
   setupSayFilled();
 }
-// Screen 5, the hourly path's: the few Yes or No questions hourly applications ask most (the Common questions card's own
-// entries, config.SETUP_BASIC), each left alone (nothing written) unless the person picks Yes or No
+// Screen 5: the few questions the applications for this kind of work ask most (the Common questions card's own entries,
+// config.SETUP_BASIC for hourly work and SETUP_BASIC_OTHER for the rest), each left alone (nothing written) unless the
+// person answers it
 // (the work permit is a question for someone under 18: not shown to a person who said they are 18 or older)
 // (the age picked in this window, else the one the profile has)
-const setupBasicShown = () => ((setupForm || {}).basic || []).filter((id) => !(id === "work_permit" && ["18-20", "21"].includes(
-  setupWork.bracket || ageOf((setupForm || {}).work_authorization || {}, (setupForm || {}).age_16))));
+const setupBasicShown = () => ((setupForm || {})[setupWork.path === "hourly" ? "basic" : "basic_other"] || []).filter((id) =>
+  !(id === "work_permit" && ["18-20", "21"].includes(
+    setupWork.bracket || ageOf((setupForm || {}).work_authorization || {}, (setupForm || {}).age_16))));
+// What the start date's buttons type: words a form's date box takes as a day, its list as no other start, and its text
+// box as they are (autofill's _start_on, _another_start; "A month after an offer" makes no day)
+const SETUP_STARTS = ["Immediately", "Two weeks after an offer", "One month after an offer"];
+// A common question as radio buttons: its choices, and Skip where no answer is kept (Skip writes nothing: not offered
+// once an answer is saved, which it wouldn't take back). `attrs`: what each button carries, to tell which it is of
+const askRadios = (name, ask, choices, said, attrs, skip = true) => `<fieldset class="yesno"><legend>${esc(ask)}</legend>${
+  [...choices.map((c) => [c, c]), ...(skip ? [["", "Skip"]] : [])].map(([v, say]) =>
+    `<label><input type="radio" name="${name}" value="${esc(v)}" ${attrs} ${said === v ? "checked" : ""}> ${esc(say)}</label>`).join("")}</fieldset>`;
 function renderSetupBasic() {
   setupHomeError();
   // (their words come with the form: nothing here waits on the desk's state, or goes by one read before the age was)
-  const asks = (setupForm || {}).basic_asks || {};
+  const asks = (setupForm || {}).basic_asks || {}, choices = (setupForm || {}).basic_choices || {};
   $("setup-basic").innerHTML = setupBasicShown().map((id) => {
-    const q = {ask: asks[id]};
-    if (!q.ask) return "";
-    const v = setupWork.basic[id] || "";
-    // (Skip writes nothing: not offered once an answer is saved, which it wouldn't take back)
-    const radio = (val, say) => `<label><input type="radio" name="sb-${id}" value="${val}" data-sf-basic="${id}" ${v === val ? "checked" : ""}> ${say}</label>`;
-    return `<fieldset class="yesno"><legend>${esc(q.ask)}</legend>${radio("Yes", "Yes")}${radio("No", "No")}${setupWork.basicWas[id] ? "" : radio("", "Skip")}</fieldset>`;
+    const ask = asks[id], v = setupWork.basic[id] || "";
+    if (!ask) return "";
+    if ((choices[id] || []).length) return askRadios(`sb-${id}`, ask, choices[id], v, `data-sf-basic="${id}"`, !setupWork.basicWas[id]);
+    return `<div class="cell"><label class="q"><span>${esc(ask)}</span><input type="text" data-sf-basic="${id}" autocomplete="off" value="${esc(v)}"></label>
+      <div class="pickbtns">${SETUP_STARTS.map((x) => `<button type="button" class="pickbtn" data-setup-start="${esc(x)}">${esc(x)}</button>`).join("")}</div></div>`;
   }).join("");
 }
 // Screen 2: three kinds of work; hourly work shows the kinds of hourly work (data/job_kinds.yaml) and one tile for all
@@ -7114,6 +7123,7 @@ function renderSetupMore() {
 }
 function renderSetupWorkMore() {
   setupHomeError();
+  if (setupWork.path !== "hourly") { $("setup-work-more").innerHTML = ""; return; }  // (the others' are in More details)
   const m = setupForm.more;
   const yn = (k, q) => `<fieldset class="yesno"><legend>${q}</legend>${[["yes", "Yes", true], ["no", "No", false],
     ...(setupWork.base.more[k] === null ? [["", "Skip", null]] : [])].map(([v, say, val]) => `<label><input type="radio" name="sm-${k}" value="${v}" data-sf-more-yn="${k}" ${m[k] === val ? "checked" : ""}> ${say}</label>`).join("")}</fieldset>`;
@@ -7421,7 +7431,9 @@ function setupUnsaved() {
     const kept = rows ? !setupDiffers(f[rows[1]], w.base[rows[1]]) : k === "town" ? setupTownKept() : f.personal[k] === w.base.personal[k];
     if (!kept && (at === setupStep || !w.first)) out.add(at);
   }
-  if (!setupHasBasic()) out.delete(5);
+  // (the quick questions: only an answer to one the screen still asks, another kind of work picked since)
+  if (!setupBasicShown().some((id) => (w.basic[id] || "").trim() && w.basic[id] !== w.basicWas[id])
+      && !(w.path === "hourly" && setupDiffers(f.more, w.base.more))) out.delete(5);
   return [...out].sort((x, y) => x - y);
 }
 // What isn't saved, said: "What you typed on About you"
@@ -7748,15 +7760,16 @@ const SETUP_SAVES = {
     await setupArea(w, at);
   },
   5: async (w) => {
-    // (the quick questions the person answered on the hourly path's screen, as the Common questions card keeps them:
-    // none picked there before choosing another kind of work, nor one the screen no longer shows)
-    for (const id of (setupHasBasic() ? setupBasicShown() : [])) {
-      const said = w.basic[id];
+    // (the quick questions the person answered, as the Common questions card keeps them: none picked there before
+    // choosing another kind of work, nor one the screen no longer shows)
+    for (const id of setupBasicShown()) {
+      const said = (w.basic[id] || "").trim();
+      if (!said) w.basic[id] = w.basicWas[id];  // (a box emptied takes nothing back: the kept answer shows again)
       if (said && said !== w.basicWas[id]) { await setupPost("/api/bank", {id, answer: said}); w.basicWas[id] = said; }
     }
     await setupFresh();
     if (w.clash.some((c) => c.steps.includes(5))) return;  // (said first)
-    if (setupHasBasic() && setupDiffers(setupForm.more, w.base.more)) await setupProfile({more: setupForm.more}, ["more"]);
+    if (w.path === "hourly" && setupDiffers(setupForm.more, w.base.more)) await setupProfile({more: setupForm.more}, ["more"]);
   },
   6: async (w) => {
     const f = setupForm;
@@ -7907,7 +7920,7 @@ let setupEnding = false;
 async function setupEnd(finished, lost = "") {
   const w = setupWork, walked = finished && w.mode === "walk";
   if (!setupForm) return;
-  const told = resumeMade;
+  const told = resumeMade, hasBasic = setupHasBasic();
   resumeMade = null;
   setupForm = null;
   $("setup").close();
@@ -7916,7 +7929,7 @@ async function setupEnd(finished, lost = "") {
   setupEnding = true;
   try {
     // (opened at the consents by Apply: a screen before them not passed yet is still to come, from Home)
-    const later = w.why && w.left.some((n) => n < 7 && (n !== 5 || w.path === "hourly"));
+    const later = w.why && w.left.some((n) => n < 7 && (n !== 5 || hasBasic));
     if (walked && w.left.length && !later) await api("/api/setup/left", {done: true});
     if (w.saved) await api("/api/setup/done", {});
     let looking = w.searched && ((state || {}).search || {}).status === "running";
@@ -8613,6 +8626,12 @@ document.addEventListener("click", (e) => {
   if (t.dataset.areaDrop && areaDraft) {  // × on a title, a title to leave out or a place in the What and where window
     areaDraft[t.dataset.areaDrop].splice(Number(t.dataset.i), 1);
     renderAreaDraft();
+    return;
+  }
+  if (setupForm && t.dataset.setupStart) {  // the start date's buttons, among setup's quick questions: each types its words
+    const box = t.closest(".cell").querySelector("input");
+    box.value = t.dataset.setupStart;
+    box.dispatchEvent(new Event("input", {bubbles: true}));
     return;
   }
   if (setupForm && (t.dataset.setupKind || t.dataset.setupStarters || t.dataset.setupIdea || t.dataset.setupDropTitle)) {

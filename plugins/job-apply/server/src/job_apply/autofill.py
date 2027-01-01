@@ -195,6 +195,29 @@ def _contradicts(answer: Any, option: str) -> bool:
     return bool(said_a & denied_o or denied_a & said_o or denied_a & denied_o and not denied_a <= denied_o)
 
 
+# When the person could start, in the words setup offers (desk.html's SETUP_STARTS) or others like them: a wait from an
+# offer, or at once; and what a choice says that is another start than it: a wait with a bound, or one from or after
+# something else
+_START_FROM_OFFER = re.compile(r"(?:\w+) (?:day|week|month)s? (?:after|from) (?:an |the |your )?(?:job )?offer")
+_START_NOW = re.compile(r"(?:available )?immediately(?: available)?|right away|asap")
+_ANY_WAIT = re.compile(r"\b(?:days?|weeks?|months?|years?|notice)\b")
+_BOUNDED = re.compile(r"\b(?:more|over|less|fewer|under|before|least|longer|later)\b")
+
+
+def _another_start(answer: Any, option: str) -> bool:
+    """`answer` says when the person could start, and the option a different start: "Two weeks after an offer" is
+    neither "Three weeks after an offer" nor "More than two weeks after an offer" (each shares most of its words, and
+    was picked), and "Immediately" isn't "Immediately after two weeks' notice"."""
+    said, other = norm(answer), norm(option)
+    if _START_NOW.fullmatch(said):
+        return bool(_ANY_WAIT.search(other))
+    if not _START_FROM_OFFER.fullmatch(said) or not _ANY_WAIT.search(other):
+        return False
+    want, got = _days(said), _days(other)
+    return want is not None and (got is None or abs(got - want) > 3 or bool(_BOUNDED.search(other))
+                                 or bool(_OTHER_START.search(other)))
+
+
 _US_NAMES = {"united states", "united states of america", "usa", "us", "u s", "u s a"}
 
 
@@ -460,7 +483,8 @@ def choose_option(desired: Any, options: list[str], exact_only: bool = False, na
     # a plain "No" away from "No, I do not have a disability"
     declining = is_decline(desired)
     if not declining:
-        normed = [(o, n) for o, n in normed if not _contradicts(desired, o) and not _only_declines(o)]
+        normed = [(o, n) for o, n in normed if not _contradicts(desired, o) and not _only_declines(o)
+                  and not _another_start(desired, o)]
         opts = [o for o, _ in normed]
     stage = _schooling_choices(want, normed)
     if stage.done:
@@ -7477,31 +7501,33 @@ def common_questions_now(prof: Profile) -> list[dict[str, Any]]:
     return [{k: list(v) if isinstance(v, list) else v for k, v in q.items()} for q in _COMMON_KEPT[1]]
 
 
+def profile_answers_it(prof: Profile, q: dict[str, Any]) -> bool:
+    """Is this common question (config.question_bank) not to be asked of the person: one their profile or their other
+    answers answer already (asked in its example's words), or one they aren't asked (_not_asked)?"""
+    try:
+        if _not_asked(prof, q) or _implied(prof, q) is not None or _line_answers(prof, q):
+            return True
+        label = q.get("example") or q["ask"]
+        # (as a box, and for a question with choices as a list of them too: the profile's background answers
+        # only lists, "Have you ever served in the U.S. military?" from background.military: the review of 0.4.55)
+        asked = [{"kind": "text", "label": label}]
+        if q.get("choices"):
+            asked.append({"kind": "radio_group", "label": label, "options": [str(c) for c in q["choices"]]})
+        return any(_resolve_field(f, prof) is not None for f in asked)
+    except Exception:  # a profile the rules can't read for it: asked, as before
+        return False
+
+
 def common_questions(prof: Profile) -> list[dict[str, Any]]:
     """The common questions (data/question_bank.yaml) the person is asked, on the desk's card and in setup, in the
     order asked (_asked_order): each with their answer where they gave one, and not one their profile or their other
     answers answer already (asked in its example's words), or one they aren't asked (_not_asked), unless they answered
     it anyway. The bank's patterns stay here."""
-    def profile_answers(q: dict[str, Any]) -> bool:
-        try:
-            if _not_asked(prof, q) or _implied(prof, q) is not None \
-                    or _line_answers(prof, q):
-                return True
-            label = q.get("example") or q["ask"]
-            # (as a box, and for a question with choices as a list of them too: the profile's background answers
-            # only lists, "Have you ever served in the U.S. military?" from background.military: the review of 0.4.55)
-            asked = [{"kind": "text", "label": label}]
-            if q.get("choices"):
-                asked.append({"kind": "radio_group", "label": label, "options": [str(c) for c in q["choices"]]})
-            return any(_resolve_field(f, prof) is not None for f in asked)
-        except Exception:  # a profile the rules can't read for it: asked, as before
-            return False
-
     hidden = ("match", "example", "plain", *config.BANK_RULES)
     hourly = config.desk_setup()["path"] == "hourly"
     asked = [{k: v for k, v in q.items() if k not in hidden}
              for q in sorted(config.question_bank(), key=lambda q: _asked_order(q, hourly))
-             if q.get("answer") not in (None, "") or not profile_answers(q)]
+             if q.get("answer") not in (None, "") or not profile_answers_it(prof, q)]
     for q in asked:  # (one answered on the card that the profile has a line for: the line's words, the newest)
         entry = next((e for e in config._bank_entries() if e["id"] == q["id"]), {})
         if q.get("answer") not in (None, "") and _line_answers(prof, entry):
