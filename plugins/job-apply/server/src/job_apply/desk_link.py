@@ -9,6 +9,11 @@ own key, which does all of that, is in no file. A desk from before 0.4.106 has t
 no key ever leaves this module for anything Claude reads: not in an answer, an error, a log or a repr. The link speaks
 to 127.0.0.1 alone, with no proxy and no redirect.
 
+Each desk is one person's (people.py), and a link is to one folder's desk: every call names the folder it is meant for
+by its mark (config.folder_mark), which the desk checks against its own before it does anything (Desk._allowed), and its
+watch file and its answer to at() name it too. The key alone would not do: a folder copied by hand brings the watch file
+of the desk that was running over the first one, key and all, and one person's jobs would go into the other's queue.
+
 What this can't keep from a program run as the person: the window it opens is a browser started with a one-time code on
 its command line (window.py), which whoever reads that line first, within its minute, could trade for the page."""
 
@@ -73,11 +78,11 @@ class DeskGone(LinkError):
 WATCH_TIMEOUT_MS = 7_200_000
 
 
-def watch_path(port: int) -> Path:
-    """Where a running desk keeps its port and the link's key, for this link and Claude's watch of its mail requests
-    (job-apply-wait-mail): the person's alone to read, and gone as the desk stops. Never on a command line, where other
-    programs see it."""
-    return config.home() / f"desk_watch_{port}.json"
+def watch_path(port: int, folder: Path | None = None) -> Path:
+    """Where a running desk (this folder's, unless said) keeps its port and the link's key, for this link and Claude's
+    watch of its mail requests (job-apply-wait-mail): the person's alone to read, and gone as the desk stops. Never on a
+    command line, where other programs see it."""
+    return (folder or config.home()) / f"desk_watch_{port}.json"
 
 
 def watch_command(port: int) -> str:
@@ -123,14 +128,16 @@ def _let_it_in_front() -> None:
 
 class Link:
     """A running desk, by its port and the key in its watch file. `busy`: it took the connection and didn't answer in
-    time (at). `page_key`: that key is the page's own, as in the file of a desk from before 0.4.106."""
+    time (at). `page_key`: that key is the page's own, as in the file of a desk from before 0.4.106. `folder`: the mark
+    of the folder whose desk it is, said with each call."""
 
-    __slots__ = ("_token", "busy", "page_key", "port")
+    __slots__ = ("_token", "busy", "folder", "page_key", "port")
 
-    def __init__(self, port: int, token: str, busy: bool = False, page_key: bool = False) -> None:
+    def __init__(self, port: int, token: str, busy: bool = False, page_key: bool = False, folder: str = "") -> None:
         self.port = port
         self.busy = busy
         self.page_key = page_key
+        self.folder = folder
         self._token = token
 
     def __repr__(self) -> str:
@@ -184,7 +191,8 @@ class Link:
         gone = "The Job Desk stopped answering. Open it again with open_job_desk()."
         try:
             request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}{query}", data=data,
-                                             headers={"x-desk-token": self._token, "content-type": "application/json"})
+                                             headers={"x-desk-token": self._token, "x-desk-folder": self.folder,
+                                                      "content-type": "application/json"})
             opener = straight_opener()
             with opener.open(request, timeout=seconds) as answer:
                 return json.loads(answer.read().decode("utf-8"))
@@ -237,14 +245,28 @@ def _ended(pid: Any) -> bool:
     return False
 
 
-def at(port: int, other_process: bool = False) -> Link | None:
+def _copied(port: int, token: str, folder: Path) -> bool:
+    """Of a watch file that doesn't say whose folder it is for (an older desk's): is it a copy of the one in the first
+    person's folder? It is taken for that folder's desk, never for the folder's it was copied into."""
+    usual = config.usual_home()
+    if config.same_folder(folder, usual):
+        return False
+    try:
+        return bool(json.loads(watch_path(port, usual).read_text(encoding="utf-8")).get("token") == token)
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def at(port: int, other_process: bool = False, folder: Path | None = None) -> Link | None:
     """The desk running on `port`, or None: its watch file's key, as the desk answering there takes it (asked
     /api/safety, whose answer another program's wouldn't be). One that takes the connection and doesn't answer in time
     is a desk too busy to, not none (`busy`): a second one beside it would fill from the same queue. A desk whose
     process has ended is none, whatever has its port now. With `other_process`, a desk of this very process doesn't
-    count."""
+    count. Only the desk of this process's folder (or of `folder`): one that says it is over another is none."""
+    folder = folder or config.home()
     try:
-        said = json.loads(watch_path(port).read_text(encoding="utf-8"))
+        mark = config.folder_mark(folder)
+        said = json.loads(watch_path(port, folder).read_text(encoding="utf-8"))
         token = said["token"]
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -252,24 +274,29 @@ def at(port: int, other_process: bool = False) -> Link | None:
         return None
     if (other_process and said.get("pid") == os.getpid()) or _ended(said.get("pid")):
         return None
+    if said.get("folder", mark) != mark or "folder" not in said and _copied(port, token, folder):
+        return None
     page_key = said.get("page_key") is not False  # (a file that doesn't say is an older desk's)
     try:
-        ask = urllib.request.Request(f"http://127.0.0.1:{port}/api/safety", headers={"x-desk-token": token})
+        ask = urllib.request.Request(f"http://127.0.0.1:{port}/api/safety",
+                                     headers={"x-desk-token": token, "x-desk-folder": mark})
         opener = straight_opener()
         with opener.open(ask, timeout=SAFETY_SECONDS) as answer:
             lines = json.loads(answer.read(MOST_BYTES).decode("utf-8")) if answer.status == 200 else None
             if not isinstance(lines, dict) or not isinstance(lines.get("lines"), list):
                 return None
+            if lines.get("folder", mark) != mark:  # (another folder's desk, with the same key: a copied folder's)
+                return None
     except TimeoutError:  # (a connection that couldn't be made in time is a URLError: nothing there)
-        return Link(port, token, busy=True, page_key=page_key)
+        return Link(port, token, busy=True, page_key=page_key, folder=mark)
     except (OSError, ValueError, http.client.HTTPException):
         return None  # nothing on the port (a desk that ended without tidying up), or something else there
-    return Link(port, token, page_key=page_key)
+    return Link(port, token, page_key=page_key, folder=mark)
 
 
-def find() -> Link | None:
-    """This folder's running desk in another process, or None: the watch files, newest first, each asked. One that
-    answers before one too busy to."""
+def find(folder: Path | None = None) -> Link | None:
+    """This folder's (or `folder`'s) running desk in another process, or None: the watch files, newest first, each
+    asked. One that answers before one too busy to."""
 
     def written(path: Path) -> float:
         try:
@@ -278,9 +305,9 @@ def find() -> Link | None:
             return 0.0
 
     busy = None
-    for path in sorted(config.home().glob("desk_watch_*.json"), key=written, reverse=True):
+    for path in sorted((folder or config.home()).glob("desk_watch_*.json"), key=written, reverse=True):
         number = path.stem.removeprefix("desk_watch_")
-        if number.isdecimal() and (link := at(int(number), other_process=True)) is not None:
+        if number.isdecimal() and (link := at(int(number), True, folder)) is not None:
             if not link.busy:
                 return link
             busy = busy or link

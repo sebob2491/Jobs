@@ -1038,7 +1038,8 @@ class Desk:
                 break
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump({"port": self.port, "token": self.link_key, "page_key": False, "pid": os.getpid()}, f)
+            json.dump({"port": self.port, "token": self.link_key, "page_key": False, "pid": os.getpid(),
+                       "folder": config.folder_mark()}, f)
 
     def _remove_watch_file(self) -> None:
         """This desk's watch file, gone as it stops (one another desk has written since is left)."""
@@ -1101,10 +1102,13 @@ class Desk:
     # ------------------------------------------------------------- views
     def _allowed(self, request: Request, api: bool, link: bool = False) -> bool:
         """May this be answered: asked of this computer by its own name and, for `api`, with the page's key. Only the
-        routes another process asks take the link's key too (`link`): a route that forgets to say so refuses it."""
+        routes another process asks take the link's key too (`link`): a route that forgets to say so refuses it. A
+        call that says which folder's desk it is meant for (desk_link) is refused by the desk of any other."""
         host = (request.headers.get("host") or "").split(":")[0]
         if host not in ("127.0.0.1", "localhost"):
             return False  # DNS rebinding: someone else's name pointing here
+        if (meant := request.headers.get("x-desk-folder")) and meant != config.folder_mark():
+            return False
         # bytes: compare_digest refuses non-ASCII text, and a stray header must be a 403, not a 500
         key = request.headers.get("x-desk-token", "").encode()
         return (not api or secrets.compare_digest(key, self.token.encode())
@@ -1187,10 +1191,12 @@ class Desk:
 
     async def safety_view(self, request: Request) -> Response:
         """The page's Safety window: each setting that decides what the desk does in the person's name, as it is now.
-        With the link's key it says only that a desk is here (desk_link.at): the window with no line in it."""
+        With the link's key it says only that a desk is here (desk_link.at), and by a mark which folder it is over: the
+        window with no line in it."""
         if not self._allowed(request, api=True, link=True):
             return self._forbidden()
-        said = self.safety() if self._allowed(request, api=True) else {"lines": []}
+        said = self.safety() if self._allowed(request, api=True) else {
+            "lines": [], "folder": config.folder_mark()}
         return JSONResponse(said, headers={"Cache-Control": "no-store"})
 
     async def open_view(self, request: Request) -> Response:

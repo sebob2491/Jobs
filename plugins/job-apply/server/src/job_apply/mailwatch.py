@@ -55,7 +55,8 @@ def watch(desk: Path | None, wait: int = WAIT, total: int | None = None) -> tupl
             return 1, ("The Job Desk isn't open (it has no watch file), so there's nothing to watch: stop watching, "
                        "and start again after open_job_desk().")
         request = urllib.request.Request(f"http://127.0.0.1:{port}/api/mail/wait?wait={left}",
-                                         headers={"x-desk-token": token})
+                                         headers={"x-desk-token": token,
+                                                  "x-desk-folder": config.folder_mark(path.parent)})
         # (straight to this computer's own desk: never through a proxy the environment names, nor on to where an answer
         # sends the key)
         opener = desk_link.straight_opener()

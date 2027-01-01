@@ -213,7 +213,8 @@ def environment(person: Person) -> dict[str, str]:
 def over_the_chosen(module: str, argv: list[str]) -> int | None:
     """For a program started with no folder named: where the person chosen last isn't the first one, it is run again
     over that person's folder, and what it ended with is given back. None: go on here (the first person, a folder named
-    in the environment, or no people). Asked before anything of a folder's is read, as a process is one person's throughout."""
+    in the environment, or no people). Asked before anything of a folder's is read, as a process is one person's
+    throughout."""
     if set_outside():
         return None
     person, problem = chosen()

@@ -168,7 +168,8 @@ def test_the_pages_key_is_in_no_file_and_the_watch_files_is_the_links(running, j
     port, key = running
     link_key = _link_key()
     assert link_key != key and _raw(port, "/api/claude", link_key)[0] == 200
-    assert json.loads(_raw(port, "/api/safety", link_key)[1]) == {"lines": []}  # (a desk is here, and no more)
+    assert json.loads(_raw(port, "/api/safety", link_key)[1]) == {"lines": [], "folder": config.folder_mark()}
+    # (a desk is here, and which folder's by a mark: no more)
     assert json.loads(_raw(port, "/api/safety", key)[1])["lines"]
     holding, read = [], 0
     for path in job_apply_home.rglob("*"):
