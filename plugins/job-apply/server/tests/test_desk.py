@@ -7193,7 +7193,7 @@ def test_see_to_these_first_for_the_common_questions_shows_them_all(srv, job_app
                 await page.wait_for_selector("#preflight[open]")
                 seen["said"] = await page.eval_on_selector_all("#preflight-lines li",
                                                                "ls => ls.map((l) => l.innerText)")
-                await page.keyboard.press("Enter")  # (See to these first)
+                await page.click("#preflight-more")  # (20 more on Your answers)
                 await page.wait_for_selector("#preflight", state="hidden")
                 await page.wait_for_selector("#bank-more[open]")
                 seen["after"] = await page.eval_on_selector_all("#bank [data-bank], #bank-rest [data-bank]",
@@ -7208,7 +7208,7 @@ def test_see_to_these_first_for_the_common_questions_shows_them_all(srv, job_app
             await desk.stop()
 
     seen = run(go())
-    assert len(seen["said"]) == 1 and "common question" in seen["said"][0], seen
+    assert seen["said"] == [], seen  # (the window asks the most asked itself: no line of them)
     assert seen["before"] == 6 and sorted(seen["after"]) == sorted(unanswered) and seen["in_view"], seen
     assert seen["tasks"] == [], seen
 

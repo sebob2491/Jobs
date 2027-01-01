@@ -1,5 +1,5 @@
 """The Common questions card's yes/no facts, the page's half: the About your background group on Your answers, the
-Fewer stops tip (Home's alone), what the dialog before Apply says when only the common questions are left, and the
+Fewer stops tip (Home's alone), the common questions the dialog before Apply asks itself, and the
 counts. A real desk with a real profile. Made-up people and employers only: the repo is public."""
 
 import json
@@ -115,60 +115,157 @@ def test_the_fewer_stops_tip_is_homes_alone_and_leads_to_the_most_asked(srv, job
     assert seen["page"] == "answers" and seen["focus"] == desk.state()["bank"][0]["id"] and seen["open"], seen
 
 
-def test_the_dialog_with_only_the_questions_line_says_answer_them_or_not_now(srv, job_apply_home):
-    """Test 8: with only the common questions line, the dialog's buttons read Answer them (the default) and Not now;
-    Not now queues the jobs, and a second Apply in the same visit shows no dialog; Answer them goes to the card, with
-    the focus on the first fact. With a password line too, the buttons are See to these first and Apply anyway."""
-    quiet = _preflight_desk(srv, "https://boards.greenhouse.io/example/jobs/1", "greenhouse")  # (no account, no code)
+ASKS = "[...new Set([...document.querySelectorAll('#preflight-questions input')].map((e) => e.dataset.ask))]"
+SAID = "ls => ls.map((l) => l.innerText)"
+PRESSED = "#preflight .actions button:not([hidden])"
+
+
+def _open_choices(desk) -> list[str]:
+    return [q["id"] for q in desk.state()["bank"] if q.get("answer") in (None, "") and q["kind"] == "choice"]
+
+
+def _applying(srv, body, ats="greenhouse"):
+    """An opening ticked and Apply pressed, its window open: body(page, desk, the changes posted to the desk)."""
+    at = {"greenhouse": "https://boards.greenhouse.io/example/jobs/1",  # (no account, no code)
+          "workday": "https://acme.wd1.myworkdayjobs.com/External/job/Phoenix-AZ/Technician_R1"}[ats]
+    desk = _preflight_desk(srv, at, ats)
 
     async def go():
-        await quiet.start(port=0, open_browser=False)
-        seen: dict = {"native": []}
+        await desk.start(port=0, open_browser=False)
+        posts: list = []
         try:
             async with person_browser() as browser:
-                page = await browser.new_page(viewport={"width": 1200, "height": 700})
-                page.on("dialog", lambda d: seen["native"].append(d.message))
-                await open_desk(page, quiet, "openings")
+                page = await browser.new_page(viewport={"width": 1200, "height": 900})
+                page.set_default_timeout(8000)
+                page.on("request", lambda r: posts.append((r.url.split("/api/")[1], json.loads(r.post_data or "{}")))
+                        if r.url.endswith(("/api/bank", "/api/apply")) else None)
+                await open_desk(page, desk, "openings")
                 await page.wait_for_selector("text=Technician")
                 await page.evaluate("selectRecommended()")
                 await page.click("#apply")
                 await page.wait_for_selector("#preflight[open]")
-                seen["lines"] = await page.eval_on_selector_all("#preflight-lines li",
-                                                                "ls => ls.map((l) => l.innerText)")
-                seen["buttons"] = await page.eval_on_selector_all("#preflight .actions button:not([hidden])",
-                                                                  "bs => bs.map((b) => [b.innerText, b.value])")
-                seen["focused"] = await page.evaluate("document.activeElement.id")
-                await page.keyboard.press("Enter")  # (Answer them)
-                await page.wait_for_selector("#preflight", state="hidden")
-                await page.wait_for_selector("body[data-page=answers]")
-                seen["focus"] = await page.evaluate("document.activeElement.dataset.fact || ''")
-                seen["tasks_first"] = list(quiet.applier.tasks)
-                await press_menu(page, "openings")
-                await page.click("#apply")
-                await page.wait_for_selector("#preflight[open]")
-                await page.click("#preflight-apply")  # (Not now)
-                await page.wait_for_selector("#preflight", state="hidden")
-                await _until(lambda: quiet.applier.tasks)
-                seen["queued"] = len(quiet.applier.tasks)
-                # (said once a visit: the second Apply, for another opening, asks nothing)
-                quiet.listings.append({"company": "Example Etch", "title": "Second Tech", "ats": "greenhouse",
-                                       "url": "https://boards.greenhouse.io/example/jobs/2", "location": "Phoenix, AZ",
-                                       "fit": _fit(80)})
-                await page.wait_for_selector("text=Second Tech", timeout=15000)
-                await page.evaluate("selectRecommended()")
-                await page.click("#apply")
-                await page.wait_for_timeout(700)
-                seen["second"] = await page.locator("#preflight[open]").count()
-                await browser.close()
-                return seen
+                return await body(page, desk, posts)
         finally:
-            await quiet.stop()
+            await desk.stop()
+    return run(go())
 
-    seen = run(go())
-    assert len(seen["lines"]) == 1 and seen["lines"][0].startswith("Answer ") and "common question" in seen["lines"][0]
-    assert seen["buttons"] == [["Answer them", "first"], ["Not now", "apply"]], seen
-    assert seen["focused"] == "preflight-first" and seen["focus"] == FIRST and seen["tasks_first"] == [], seen
-    assert seen["queued"] == 1 and seen["second"] == 0 and seen["native"] == [], seen
+
+def _kept() -> dict:
+    return {a["bank"]: a["answer"] for a in config.saved_answers() if a.get("bank")}
+
+
+def test_the_window_before_apply_asks_the_four_most_asked_and_apply_keeps_them_and_queues(srv, job_apply_home):
+    """"Answer 24 common questions first?" sent the person away to a page of them. The window asks the four most asked
+    itself, those with choices; Apply keeps what was picked, then queues, and asks nothing more this visit."""
+    async def body(page, desk, posts):
+        want, left = _open_choices(desk)[:4], desk.questions_left()
+        seen = {"ids": await page.evaluate(ASKS), "lines": await page.locator("#preflight-lines li").count(),
+                "buttons": await page.eval_on_selector_all(PRESSED, SAID),
+                "more": await page.inner_text("#preflight-more"), "want": want, "left": left}
+        await page.locator(f"#preflight-questions [data-ask={want[0]}][value=No]").check()
+        await page.click("#preflight-apply")
+        await _until(lambda: desk.applier.tasks)
+        seen["posts"] = list(posts)
+        desk.listings.append({"company": "Example Etch", "title": "Second Tech", "ats": "greenhouse",
+                              "url": "https://boards.greenhouse.io/example/jobs/2", "location": "Phoenix, AZ",
+                              "fit": _fit(80)})
+        await page.wait_for_selector("text=Second Tech", timeout=15000)
+        await page.evaluate("selectRecommended()")
+        await page.click("#apply")
+        await _until(lambda: len(desk.applier.tasks) == 2)
+        seen["second"] = await page.locator("#preflight[open]").count()
+        return seen
+
+    seen = _applying(srv, body)
+    assert seen["ids"] == seen["want"] and len(seen["ids"]) == 4 and seen["lines"] == 0, seen
+    assert seen["buttons"] == ["Apply"] and seen["more"] == f"{seen['left'] - 4} more on Your answers", seen
+    assert [(at, body.get("id"), body.get("answer")) for at, body in seen["posts"]] == [
+        ("bank", seen["want"][0], "No"), ("apply", None, None)], seen  # (kept first; the three left write nothing)
+    assert _kept() == {seen["want"][0]: "No"} and seen["second"] == 0, seen
+
+
+@pytest.mark.parametrize("key", ["Enter", "Escape"])
+def test_enter_and_escape_in_the_window_never_apply_nor_keep_an_answer(srv, job_apply_home, key):
+    async def body(page, desk, posts):
+        focused = await page.evaluate("document.activeElement.closest('#preflight-questions') !== null")
+        first = (await page.evaluate(ASKS))[0]
+        await page.locator(f"#preflight-questions [data-ask={first}]").first.check()
+        await page.keyboard.press(key)
+        await page.wait_for_timeout(500)
+        shown = await page.locator("#preflight[open]").count()
+        return focused, shown, list(posts), list(desk.applier.tasks), await page.evaluate("document.body.dataset.page")
+
+    focused, shown, posts, tasks, at = _applying(srv, body)
+    assert focused and shown == (key == "Enter") and posts == [] and tasks == [] and at == "openings"
+    assert _kept() == {}
+
+
+def test_an_answer_that_cannot_be_kept_queues_nothing_and_says_so_and_apply_works_again(srv, job_apply_home,
+                                                                                       monkeypatch):
+    real, broken = config.save_bank_answer, [True]
+
+    def save(bank_id, answer):
+        if broken[0]:
+            raise OSError("the disk is full")
+        real(bank_id, answer)
+    monkeypatch.setattr(config, "save_bank_answer", save)
+
+    async def body(page, desk, posts):
+        first = (await page.evaluate(ASKS))[0]
+        await page.locator(f"#preflight-questions [data-ask={first}]").first.check()
+        await page.click("#preflight-apply")
+        await page.wait_for_selector("#preflight-said:not([hidden])")
+        said, tasks = await page.inner_text("#preflight-said"), list(desk.applier.tasks)
+        broken[0] = False
+        await page.click("#preflight-apply")
+        await _until(lambda: desk.applier.tasks)
+        return first, said, tasks, [at for at, _ in posts]
+
+    first, said, tasks, posts = _applying(srv, body)
+    assert "couldn't be saved, so nothing was queued" in said and "the disk is full" in said, said
+    assert tasks == [] and posts == ["bank", "bank", "apply"] and list(_kept()) == [first], (tasks, posts)
+
+
+def test_the_windows_link_goes_to_your_answers_and_what_was_picked_waits(srv, job_apply_home):
+    async def body(page, desk, posts):
+        ids = await page.evaluate(ASKS)
+        await page.check(f"#preflight-questions [data-ask={ids[0]}][value=No]")
+        await page.click("#preflight-more")
+        await page.wait_for_selector("body[data-page=answers]")
+        at = await page.evaluate("[document.activeElement.dataset.bank, document.getElementById('bank-more').open]")
+        tasks = list(desk.applier.tasks)
+        await press_menu(page, "openings")
+        await page.click("#apply")
+        await page.wait_for_selector("#preflight[open]")
+        return at, tasks, await page.is_checked(f"#preflight-questions [data-ask={ids[0]}][value=No]"), posts
+
+    at, tasks, still, posts = _applying(srv, body)
+    assert at[0] and at[1] is True and tasks == [] and posts == [] and still
+
+
+def test_a_question_skipped_in_setup_is_not_asked_again_before_apply_the_same_visit(srv, job_apply_home):
+    path = config.profile_path()  # (a profile with no line about moving or travel: setup's screen asks both)
+    for key in ("willing_to_relocate", "willing_to_travel"):
+        path.write_text(config.set_yaml_value(path.read_text(encoding="utf-8"), ("preferences", key), None),
+                        encoding="utf-8")
+
+    async def body(page, desk, posts):
+        ids = await page.evaluate(ASKS)
+        await page.keyboard.press("Escape")
+        # (setup's quick questions screen, passed with one of them left)
+        await page.evaluate("openSetup(false, 'list')")
+        await page.click("[data-act=setup-go][data-go='5']")
+        shown = await page.locator("[data-sf-basic]").evaluate_all(
+            "es => [...new Set(es.map((e) => e.dataset.sfBasic))]")
+        await page.click("#setup-next")
+        await page.wait_for_function("!document.querySelector('#setup').open")
+        await page.click("#apply")
+        await page.wait_for_selector("#preflight[open]")
+        return ids, shown, await page.evaluate(ASKS), _open_choices(desk)
+
+    ids, shown, after, could = _applying(srv, body)
+    assert set(ids) & set(shown), (ids, shown)
+    assert after == [i for i in could if i not in shown][:4] and not set(after) & set(shown), after
 
 
 def test_the_dialog_with_a_password_line_too_keeps_its_old_words(srv, job_apply_home):
@@ -187,6 +284,7 @@ def test_the_dialog_with_a_password_line_too_keeps_its_old_words(srv, job_apply_
                 buttons = await page.eval_on_selector_all("#preflight .actions button:not([hidden])",
                                                           "bs => bs.map((b) => b.innerText)")
                 lines = await page.eval_on_selector_all("#preflight-lines li", "ls => ls.map((l) => l.innerText)")
+                asked = len(await page.evaluate(ASKS))
                 await page.click("#preflight-apply")  # (Apply anyway: the questions line is now said)
                 await page.wait_for_selector("#preflight", state="hidden")
                 await _until(lambda: desk.applier.tasks)
@@ -200,13 +298,13 @@ def test_the_dialog_with_a_password_line_too_keeps_its_old_words(srv, job_apply_
                 await page.wait_for_selector("#preflight[open]")  # (the password line still stops it)
                 again = await page.eval_on_selector_all("#preflight-lines li", "ls => ls.map((l) => l.innerText)")
                 await browser.close()
-                return buttons, lines, again
+                return buttons, lines, again, asked
         finally:
             await desk.stop()
 
-    buttons, lines, again = run(go())
+    buttons, lines, again, asked = run(go())
     assert buttons == ["See to these first", "Apply anyway"], buttons
-    assert len(lines) == 3 and "common question" in lines[-1], lines  # (the password, the inbox, the questions)
+    assert len(lines) == 2 and asked == 4, lines  # (the password and the inbox, with the questions under them)
     assert len(again) == 2 and again[0].startswith("Workday: no password saved"), again
     assert "common question" not in again[-1], again
 

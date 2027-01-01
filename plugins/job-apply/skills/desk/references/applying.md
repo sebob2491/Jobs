@@ -9,9 +9,11 @@
   user's order; one started alone, or a Carry on, isn't moved. It clicks through Apply, autofills every page, adds
   Workday's work and education blocks, and stops at each review page. Before they go, it says what will stop
   them: a job system with no saved password, no email app password for sites that email a
-  code, common questions not answered yet, in a window whose default button is **See to these
+  code, in a window whose default button is **See to these
   first** (it takes the user to the card for the first one: the Accounts and passwords panel under
-  Settings with that job system's row open, or Common questions; Enter never applies); **Apply anyway** goes ahead.
+  Settings with that job system's row open; Enter never applies); **Apply anyway** goes ahead. Once a visit the window
+  also asks the (at most four) common questions asked most and not answered yet: Apply keeps what was picked, then
+  queues, and its link leads to the rest on Your answers.
   A posting the site says has closed or been filled is skipped by itself (its card quotes
   the site; Undo puts it back). A saved draft's **Continue Application** is the way in
   when it's the page's only one and the draft is this job's. Its answers are checked

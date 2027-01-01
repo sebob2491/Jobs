@@ -762,7 +762,10 @@ def test_see_to_these_first_leads_to_the_page_of_the_card_it_names(srv, job_appl
                 await page.evaluate("selectRecommended()")
                 await page.click("#apply")
                 await page.wait_for_selector("#preflight[open]")
-                await page.keyboard.press("Enter")  # (See to these first)
+                if ats == "workday":
+                    await page.keyboard.press("Enter")  # (See to these first)
+                else:
+                    await page.click("#preflight-more")  # (the questions the window asks itself: the link to the rest)
                 await page.wait_for_selector("#preflight", state="hidden")
                 await page.wait_for_function(f"document.body.dataset.page === '{page_name}'")
                 await page.wait_for_timeout(300)  # (the address's own change heard: the card stays in sight)

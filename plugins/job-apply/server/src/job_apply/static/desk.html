@@ -1950,6 +1950,11 @@ body.stopped > :not(#stopped) { display: none; }
   <form method="dialog">
     <h2 id="preflight-h">Before these go</h2>
     <ul id="preflight-lines"></ul>
+    <div id="preflight-asks" hidden>
+      <p class="small">Applications ask these most. Each one you answer is one stop fewer, here and on later ones.</p>
+      <div id="preflight-questions"></div>
+      <p id="preflight-more-row"><button type="button" class="link" id="preflight-more"></button></p>
+    </div>
     <p class="small bad" id="preflight-said" role="alert" hidden></p>
     <div class="actions">
       <button type="button" class="primary" id="preflight-make" hidden>Make a simple one</button>
@@ -2803,10 +2808,30 @@ function askNotInterested(url) {
 // Enter or Escape never applies. Its answer: "apply" (Apply anyway), "first" (See to these first), or "" when closed
 // any other way (Escape): then it only closes, the person left where they were. `none`: the line that says there is no
 // resume, where that is one of them: the window then offers the two ways to add one ("make", or "picked" once a file
-// was chosen and saved) before anything else
-function askPreflight(lines, none = "") {
+// was chosen and saved) before anything else. `asks`: the common questions the window asks itself, in place of their
+// line (askedFirst); Apply keeps what was picked and then answers, and says why where one couldn't be kept. Its other
+// answer then is "more", the way to all of them on Your answers
+const ASK_FIRST = 4;
+const isCommon = (line) => /common question/i.test(line);
+const asksPicked = new Map();  // (picked there and not kept yet: a question's id, its answer)
+const asksSkipped = new Set();  // (asked this visit, in setup or before Apply, and left: not asked again)
+const askedFirst = () => (state.bank || []).filter((q) => unanswered(q) && q.kind === "choice" && !asksSkipped.has(q.id)).slice(0, ASK_FIRST);
+// What was picked, kept as the Common questions card keeps it; the rest are left for this visit
+async function keepAsked(asks) {
+  for (const q of asks) {
+    const answer = asksPicked.get(q.id);
+    if (!answer) { asksSkipped.add(q.id); continue; }
+    try { await api("/api/bank", {id: q.id, answer}); } catch (e) {
+      throw new Error(`Your answer to \u201c${q.ask}\u201d couldn't be saved, so nothing was queued: ${e.message}`);
+    }
+    changes += 1;
+    asksPicked.delete(q.id);
+  }
+}
+function askPreflight(lines, none = "", asks = []) {
   const d = $("preflight"), make = $("preflight-make"), pick = $("preflight-pick"), said = $("preflight-said");
-  const rest = lines.filter((line) => line !== none);
+  if (asks.length) lines = lines.filter((line) => !isCommon(line));
+  const rest = lines.filter((line) => line !== none), go = $("preflight-apply");
   make.hidden = !none || !(state.profile || {}).can_make_resume;
   pick.hidden = !none;
   pick.className = none && make.hidden ? "primary" : "";
@@ -2814,9 +2839,26 @@ function askPreflight(lines, none = "") {
   $("preflight-first").hidden = !rest.length;
   $("preflight-first").className = none ? "" : "primary";
   // (only the common questions said: Answer them, or Not now; with other lines too, the first things to see to first)
-  const only = lines.length === 1 && /common question/i.test(lines[0]);
+  const only = lines.length === 1 && isCommon(lines[0]);
   $("preflight-first").textContent = only ? "Answer them" : "See to these first";
-  $("preflight-apply").textContent = only ? "Not now" : none ? "Apply without" : "Apply anyway";
+  go.textContent = only ? "Not now" : none ? "Apply without" : rest.length ? "Apply anyway" : "Apply";
+  const more = common().filter(unanswered).length - asks.length, questions = $("preflight-questions");
+  $("preflight-asks").hidden = !asks.length;
+  questions.innerHTML = asks.map((q) => askRadios(`pf-${q.id}`, q.ask, q.choices || [], asksPicked.get(q.id) || "", `data-ask="${q.id}"`)).join("");
+  questions.onchange = (e) => asksPicked.set(e.target.dataset.ask, e.target.value);
+  questions.onkeydown = (e) => { if (e.key === "Enter") e.preventDefault(); };  // (Enter there presses no button)
+  $("preflight-more-row").hidden = more <= 0;
+  $("preflight-more").textContent = `${more} more on Your answers`;
+  $("preflight-more").onclick = () => d.close("more");
+  go.onclick = async (e) => {
+    if (!asks.length) return;
+    e.preventDefault();
+    if (go.disabled) return;
+    go.disabled = true;
+    said.hidden = true;
+    try { await keepAsked(asks); if (d.open) d.close("apply"); } catch (err) { said.textContent = err.message; said.hidden = false; }
+    go.disabled = false;
+  };
   $("preflight-lines").replaceChildren(...lines.map((line) => {
     const li = document.createElement("li");
     li.textContent = line;
@@ -2834,7 +2876,7 @@ function askPreflight(lines, none = "") {
     d.addEventListener("close", () => resolve(d.returnValue), {once: true});
     d.returnValue = "";
     d.showModal();
-    (none ? make.hidden ? pick : make : $("preflight-first")).focus();
+    (none ? make.hidden ? pick : make : rest.length || !asks.length ? $("preflight-first") : questions.querySelector("input:checked")).focus();
   });
 }
 
@@ -2885,23 +2927,31 @@ async function applyTicked(urls, auto) {
   const due = () => (state.profile || {}).first_run || ((state.profile || {}).setup_left || []).includes(7);
   if (due()) await refresh();  // (finished on another open desk since, perhaps)
   if (due()) { await openSetup(false, "consents"); return; }
-  // (that there's no resume is asked once for one press of Apply: with one added, the rest of the lines are asked on
-  // their own, and the same press goes on)
+  // (that there's no resume, and the common questions, are asked once for one press of Apply: with a resume added, the
+  // rest of the lines are asked on their own, and the same press goes on)
+  let asks = askedFirst();
   for (let asked = false; ;) {
     const pre = await api("/api/preflight", {urls}), none = asked ? "" : pre.no_resume || "";
     // (the common questions line is said once a visit: after the person goes ahead with it shown, it's left out)
-    const lines = (pre.lines || []).filter((l) => !(questionsSeen && /common question/i.test(l)) && !(asked && l === pre.no_resume));
+    const lines = (pre.lines || []).filter((l) => !((questionsSeen || asked) && isCommon(l)) && !(asked && l === pre.no_resume));
     const said = lines.join("\n");
-    if (!said || said === preflightSeen) break;
-    const answer = await askPreflight(lines, none);
+    if (!said || said === preflightSeen) {
+      // (what was picked beside the resume's line, before one was added: kept before anything is queued)
+      if (asked) { try { await keepAsked(asks); } catch (e) { alert(e.message); return; } questionsSeen = true; }
+      break;
+    }
+    if (!lines.some(isCommon) && !asked) asks = [];
+    const answer = await askPreflight(lines, none, asked ? [] : asks);
     if (answer === "make" || answer === "picked") {
       asked = true;
       if (answer === "make" && !await makeResume()) { toast("No resume was made. Press Apply again to go on."); return; }
       continue;
     }
+    if (answer === "more") { seeToCommon(); return; }
     if (answer !== "apply") { if (answer === "first") seeToFirst(lines.find((l) => l !== none)); return; }
+    if (asked) { try { await keepAsked(asks); } catch (e) { alert(e.message); return; } }
     preflightSeen = said;
-    if (lines.some((l) => /common question/i.test(l))) questionsSeen = true;
+    if (asked || lines.some(isCommon)) questionsSeen = true;
     break;
   }
   let out;
@@ -2937,7 +2987,7 @@ function seeToCommon() {
   if (first) first.focus();
 }
 function seeToFirst(line) {
-  if (/common question/i.test(line) && !$("bank-card").hidden) {
+  if (isCommon(line) && !$("bank-card").hidden) {
     seeToCommon();
     return;
   }
@@ -7763,6 +7813,7 @@ const SETUP_SAVES = {
     // choosing another kind of work, nor one the screen no longer shows)
     for (const id of setupBasicShown()) {
       const said = (w.basic[id] || "").trim();
+      if (!said && !w.basicWas[id]) asksSkipped.add(id);
       if (!said) w.basic[id] = w.basicWas[id];  // (a box emptied takes nothing back: the kept answer shows again)
       if (said && said !== w.basicWas[id]) { await setupPost("/api/bank", {id, answer: said}); w.basicWas[id] = said; }
     }
