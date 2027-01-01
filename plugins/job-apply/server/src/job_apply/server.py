@@ -443,7 +443,8 @@ def common_questions(answers: list[dict[str, Any]] | None = None) -> dict[str, A
             errors[bank_id or "?"] = str(e)
         else:
             saved.append(bank_id)
-    asked = not_the_cards_own(bank_questions(config.Profile.load()))  # (the card's own are the card's to ask)
+    # (the card's own are the card's to ask; and a record of theirs is never told to Claude: no_only)
+    asked = [q for q in not_the_cards_own(bank_questions(config.Profile.load())) if not q.get("no_only")]
     return {"questions": asked, "unanswered": sum(1 for q in asked if q.get("answer") in (None, "")),
             "saved": saved, **({"errors": errors} if errors else {})}
 

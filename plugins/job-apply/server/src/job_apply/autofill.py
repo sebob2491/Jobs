@@ -880,7 +880,7 @@ _JOINED = r"(?:\s*,\s*(?:or\s+|and/or\s+)?|\s*/\s*|\s+(?:or|and/or)\s+)"
 # (its definition may open "A U.S. person is ...", or, where it names them all, "which is defined as ...": Arizona
 # Public Service's)
 _PERSONS_IN_BRACKETS = (rf"\s*\(\s*(?:(?:an?\s+)?us\s+person\s+(?:is|means)\s+|(?:which\s+is\s+)?defined\s+as\s+"
-                        rf"(?=.*\bpermanent\s+residen)(?=.*\basylee)(?=.*\brefugee))?"
+                        rf"(?=.*\bcitizen)(?=.*\bpermanent\s+residen)(?=.*\basylee)(?=.*\brefugee))?"
                         rf"(?:{_PERSON_ITEM}(?:{_JOINED}{_PERSON_ITEM})*|{_DEFINITION})\s*\.?\s*\)")
 _PERSONS_AFTER = re.compile(rf"(?:{_JOINED}{_PERSON_ITEM}(?:{_PERSONS_IN_BRACKETS})?)+(?:\s*,?\s*{_DEFINITION})?", re.I)
 _PERSON_DEFINED = re.compile(rf"(?:{_PERSONS_IN_BRACKETS}|\s*,?\s*{_DEFINITION}){{0,2}}", re.I)
@@ -3229,6 +3229,10 @@ _START_DAY = re.compile(
 # date you could interview?", "Anticipated start date of degree": the review's)
 _OTHER_DAY = re.compile(r"\b(interview\w*|meet\w*|call|calls|assessment\w*|test\w*|orientation|degree\w*|graduat\w*|"
                         r"program\w*|course\w*|class\w*|shift\w*)\b")
+# ... and the parts of a form whose bare "Date available" is such a day's, or a place's to live
+_OTHER_DAYS_PART = re.compile(r"\b(screen\w*|visits?|exams?|examination\w*|physicals?|housing|apartment\w*)\b")
+_BARE_START = re.compile(r"(?:earliest )?available start date|start date available|date available"
+                         r"(?: for (?:work|employment))?")
 # A wait that runs from something besides an offer ("2 weeks after graduation"): no day the profile says
 _OTHER_START = re.compile(r"\b(graduat\w*|semester|term|school|class(es)?|course\w*|program|internship|contract|lease|"
                           r"move|moving|relocat\w*|visa|permit|clearance|background|screening|drug|summer|fall|spring|"
@@ -4526,6 +4530,13 @@ def kept_for_one_application(label: Any, kind: Any = "text", box: dict | None = 
     return ""
 
 
+def no_only_entry(label: Any) -> dict | None:
+    """The common question of these words whose Yes is never given from memory (question_bank.yaml's no_only: a felony),
+    or None."""
+    return next((e for e in config.question_bank()
+                 if e.get("no_only") and re.search(str(e["match"]), str(label or ""), re.I)), None)
+
+
 def typed_id(field: dict) -> bool:
     """Is this box one an identity number or an ID is typed into (_ID_NUMBER, _asks_an_id; never a list's choice)? The
     person's answer for this application goes in as a secret (Browser.fill's `secret`, as a security answer does): read
@@ -4773,10 +4784,16 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
         if not contact:
             contact.append(_profile_answers_contact(prof, label, field, job))
         return contact[0]
+    record = None if common else no_only_entry(label)
     for item in _listed(prof.get("answers")):
         if not isinstance(item, dict) or not item.get("match") or item.get("answer") in (None, ""):
             continue
         if bool(item.get("bank")) != common:
+            continue
+        # (one remembered from a card to a question whose Yes is asked each time: only a No, and no No once they have
+        # said Yes to the common question)
+        if record and item.get("question") and (polarity(str(item["answer"])) is not False
+                                                or polarity(_bank_said(prof, record["id"])) is True):
             continue
         if item.get("question") and (once or norm(item.get("section")) != section
                                      and (anothers_section((field or {}).get("section"))
@@ -5820,7 +5837,8 @@ def _renamed_ticks(field: dict, prof: Profile, job: dict | None, unmatched: list
 _LEAVE_IT = {"other_salary", "relocation_help", "relocating_now", "shift_before", "hourly_pay", "hourly_other"}
 # ... but one, which takes a common answer that says it is by the hour, and no other
 _HOURLY_ONLY = frozenset({"hourly_salary"})
-_OTHER_UNIT = re.compile(r"\b(?:year\w*|annual\w*|annum|yr|months?|monthly|weeks?|weekly|bi ?weekly|days?|daily|"
+_OTHER_UNIT = re.compile(r"\b(?:year\w*|annual\w*|annum|yr|months?|monthly|weeks?|weekly|bi ?weekly|wk|mo|days?|"
+                         r"daily|shifts?|"
                          r"salar\w*)\b|\d ?k\b|\d,\d{3}", re.I)
 
 
@@ -5839,7 +5857,10 @@ def _by_the_hour(ans: Answer, field: dict) -> Answer | None:
 
 # A kept pay that says it is by the hour or by the year, and one that says another unit
 _UNIT_SAID = re.compile(r"(?:/|\b(?:per|an|a))\s*(?:hr|hour|yr|year|annum)\b|\b(?:hourly|yearly|annual(?:ly)?)\b", re.I)
-_NEITHER_UNIT = re.compile(r"\b(?:months?|monthly|weeks?|weekly|bi ?weekly|days?|daily)\b", re.I)
+_NEITHER_UNIT = re.compile(r"\b(?:months?|monthly|weeks?|weekly|bi ?weekly|wk|mo|days?|daily|shifts?)\b", re.I)
+# A note beside a pay question that makes it another one
+_OTHER_PAY_NOTED = re.compile(r"\b(?:current\w*|present\w*|past|previous\w*|last|prior|former|recent|minimum|lowest|"
+                              r"maximum|highest|overtime)\b", re.I)
 
 
 def _takes_kept_pay(field: dict, label: str) -> str:
@@ -5847,6 +5868,8 @@ def _takes_kept_pay(field: dict, label: str) -> str:
     hourly pay (hourly_pay's own, in its own kinds of box), "either" for the one that takes a yearly or an hourly figure
     in a box for words, where the kept words say which ("$25 per hour"); never a number box, which can't say it. ""
     for any other question about an hourly figure: the person's."""
+    if _OTHER_PAY_NOTED.search(label):
+        return ""
     kind, said = field.get("kind", "text"), norm(clean_label(_EITHER_UNIT.sub(" or ", _without_notes(label))))
     number = kind == "number" or bool(field.get("numeric")) or field.get("input_type") == "number"
     if kind in ("text", "number") and re.search(_HOURLY_ASKED, said):
@@ -5864,6 +5887,8 @@ def _kept_pay(prof: Profile, field: dict, takes: str) -> Answer | None:
     ans = Answer(said, f"answers[{entry['match']}]")
     if takes == "hour":
         return _by_the_hour(ans, field)
+    if prof.get("preferences.desired_hourly") not in (None, ""):
+        return None  # (the profile's own by the hour, which the hourly box takes: never two figures on one form)
     return ans if re.search(r"\d", said) and _UNIT_SAID.search(said) and not _NEITHER_UNIT.search(said) else None
 
 
@@ -5956,9 +5981,13 @@ def _by_its_entry(prof: Profile, field: dict, label: str, ans: Answer) -> Answer
         return None  # (nor a length of notice in words into a number box, whose unit isn't known)
     if entry.get("no_only") and polarity(str(ans.value)) is not False:
         return None  # (a Yes to having a record: asked each time, never given by itself)
-    if entry.get("id") == "start_date" and norm(clean_label(label)) == "date available" \
-            and _OTHER_DAY.search(norm(field.get("section"))):
-        return None  # (a bare "Date available" under "Interview": that day, not the day to start work)
+    if entry.get("id") == "start_date":
+        section = norm(field.get("section"))
+        if _BARE_START.fullmatch(norm(clean_label(label))) and (_OTHER_DAY.search(section)
+                                                               or _OTHER_DAYS_PART.search(section)):
+            return None  # (a bare "Date available" under "Interview": that day, not the day to start work)
+        if (own := prof.get("preferences.earliest_start")) not in (None, ""):
+            return Answer(own, ans.rule)  # (the profile's own start first, as for every other wording of it)
     if entry.get("id") == "schedule_type" and field.get("kind", "text") in _CHOICE_KINDS:
         # only the choice that is the answer itself: never one that says more ("Full Time Temporary", "Full or Part
         # Time"), which a looser match would pick

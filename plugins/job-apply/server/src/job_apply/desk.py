@@ -3608,6 +3608,8 @@ class Desk:
                            "with the same choices.")
                 if not why and agrees_to({**card_box, "words_before": words}, value):
                     why = "an agreement like this is yours to give each time."
+                if not why and autofill.no_only_entry(label) and autofill.polarity(str(value)) is not False:
+                    why = "a Yes to this is asked each time."
                 if why:
                     # (a job's number, a bare follow-up, an identity number: never given again from memory, so never
                     # kept, nor listed on the Your answers page as if it were)

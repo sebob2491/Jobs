@@ -1928,3 +1928,53 @@ def test_the_cards_own_answers_leave_everything_near_them_to_the_person(label):
     for said in YES_NO:
         for kind in ("radio_group", "select", "text"):
             assert _resolve(label, _all_answered(said), kind) is None, (label, said, kind)
+
+
+FELONY = "Have you ever been convicted of a felony?"
+
+
+@pytest.mark.parametrize("bank, card, want", [
+    ("Yes", "No", None), ("Yes", "Yes", None), ("No", "Yes", "No"), (None, "Yes", None), (None, "No", "No"),
+    ("No", "No", "No"), ("Yes", None, None)])
+def test_a_record_is_never_said_from_memory_but_as_the_no_they_still_say(job_apply_home, bank, card, want):
+    """Remembered from a job's card, a felony's Yes went in by itself, and an old No did after they had said Yes."""
+    if bank:
+        config.save_bank_answer("felony", bank)
+    if card:
+        config.save_answer(FELONY, card)
+    got = _resolve(FELONY, config.Profile({"answers": config.saved_answers()}), options=["Yes", "No"])
+    assert (got and got.value) == want
+
+
+@pytest.mark.parametrize("label", ["Date available", "Date available for work", "Available start date",
+                                   "Start date available", "Date available to begin work"])
+def test_one_form_gets_one_start_the_profiles_first(job_apply_home, label):
+    config.save_bank_answer("start_date", "Immediately")
+    prof = config.Profile({"answers": config.saved_answers(), "preferences": {"earliest_start": "2027-03-01"}})
+    got = _resolve(label, prof, "text")
+    assert got is not None and "Immediately" not in str(got.value) and "2027" in str(got.value), (label, got)
+
+
+@pytest.mark.parametrize("section", ["Interview", "Phone screen", "Onsite visit", "Drug screen", "Physical exam",
+                                     "Housing"])
+@pytest.mark.parametrize("label", ["Date available", "Available start date", "Start date available"])
+def test_a_bare_date_under_another_days_heading_is_asked(job_apply_home, section, label):
+    config.save_bank_answer("start_date", "Two weeks after an offer")
+    prof = config.Profile({"answers": config.saved_answers()})
+    assert _resolve(label, prof, "text", section=section) is None
+    assert _resolve(label, prof, "text").value == "Two weeks after an offer"
+
+
+@pytest.mark.parametrize("kept, label", [
+    ("$900/wk hourly", "Desired hourly rate"), ("$200 per shift, hourly", "Desired hourly rate"),
+    ("$25 per hour", "Desired hourly rate? (Please note: enter your current rate)")])
+def test_a_pay_in_another_unit_or_for_another_question_is_asked(job_apply_home, kept, label):
+    config.save_bank_answer("desired_pay", kept)
+    assert _resolve(label, config.Profile({"answers": config.saved_answers()}), "text") is None
+
+
+def test_a_us_person_defined_without_citizens_is_asked(job_apply_home):
+    prof = config.Profile({"work_authorization": {"us_citizen": True, "authorized_us": True}})
+    label = "Are you a U.S. person (defined as a {}permanent resident, refugee, or asylee)?"
+    assert _resolve(label.format(""), prof, options=["Yes", "No"]) is None
+    assert _resolve(label.format("U.S. citizen, "), prof, options=["Yes", "No"]).value == "Yes"
