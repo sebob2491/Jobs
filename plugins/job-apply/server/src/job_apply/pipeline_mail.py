@@ -22,10 +22,13 @@ from urllib.parse import urlparse
 
 from . import config, mailbox
 from .ats import detect_ats, host_of, shared_system
+from .autofill import _may_be_employer
+from .systems import SYSTEMS
 
 if TYPE_CHECKING:
     from .pipeline import Run
 
+ANYONE = "*"  # in a job's inbox scope: who mails it can't be told (MailMixin._inbox_scope)
 GIVE_MAIL_MOST = 10  # messages one give_mail hands over at most (the newest few the request's query found)
 
 
@@ -120,6 +123,8 @@ class MailMixin:
 
         def _inbox_holder(self, run: Run) -> Run | None: ...
 
+        def _inbox_taken_since(self, run: Run, gen: int) -> bool: ...
+
         def _hold_tools(self, job_id: int) -> tuple[Any, Any, Any]: ...
 
         def _give_back_tools(self, held: tuple[Any, Any, Any]) -> None: ...
@@ -179,19 +184,60 @@ class MailMixin:
         the employer's own mail domains on the person's lists (_employer_mail_domains)."""
         job = self.srv.tracker().get(run.job_id, with_description=False) or {}
         urls = [u for u in (run.url, job.get("url"), job.get("apply_url")) if u]
+        if run.employer_mail is None:
+            run.employer_mail = self._employers_mail(str(run.company or job.get("company") or ""), urls)
+        return self._places_mail(urls) | {d for d in run.employer_mail if d}
+
+    @staticmethod
+    def _places_mail(urls: list[str]) -> set[str]:
+        """Who mails for these addresses: each one's own site and its job system's senders (_mail_senders)."""
         allowed = {mailbox.site_domain(urlparse(u).hostname or "") for u in urls}
         for u in urls:
             allowed |= mailbox.ATS_MAIL_DOMAINS.get(detect_ats(u), set())
             if tenant := re.fullmatch(r"([a-z0-9-]+)\.wd\d+\.myworkdayjobs\.com", host_of(u)):
                 allowed.add(f"workday.{tenant.group(1)}.com")
-        if run.employer_mail is None:
-            try:
-                own = str(config.Profile.load().get("personal.email") or "").rpartition("@")[2].strip().lower()
-            except Exception:  # (a profile.yaml that doesn't read: no inbox to read either)
-                own = ""
-            run.employer_mail = frozenset(pipeline._employer_mail_domains(str(run.company or job.get("company") or ""),
-                                                                          {host_of(u) for u in urls}, own))
-        return {d for d in allowed | run.employer_mail if d}
+        return allowed - {""}
+
+    @staticmethod
+    def _employers_mail(company: str, urls: list[str]) -> frozenset[str]:
+        """The employer's own mail domains on the person's lists (_employer_mail_domains), by its name and addresses."""
+        try:
+            own = str(config.Profile.load().get("personal.email") or "").rpartition("@")[2].strip().lower()
+        except Exception:  # (a profile.yaml that doesn't read: no inbox to read either)
+            own = ""
+        return frozenset(pipeline._employer_mail_domains(company, {host_of(u) for u in urls}, own))
+
+    def _inbox_scope(self, run: Run) -> frozenset[str]:
+        """Who could mail this job in its email steps, for the inbox's turn alone (_may_share_mail): wider than who it
+        reads from (_mail_senders), never used to read a message. Its senders, those of the page its tab is on now, and
+        what it has held this pass (Run.inbox_from). With ANYONE in it where that can't be told: an address on no job
+        system whose senders are known (an employer's own site may run one of them, and mail from it), a sender that
+        is a mail service many employers send through, or an employer that is itself a job system's maker (its own mail
+        comes from that system's address)."""
+        job = self.srv.tracker().get(run.job_id, with_description=False) or {}
+        tab = run.page.url if run.page is not None and not run.page.is_closed() else ""
+        urls = [u for u in (run.url, job.get("url"), job.get("apply_url"), tab) if u and u != "about:blank"]
+        key = (str(run.company or job.get("company") or ""), *sorted({host_of(u) for u in urls}))
+        if run.scope_mail is None or run.scope_mail[0] != key:  # (the lists read once for the same addresses)
+            run.scope_mail = key, self._employers_mail(key[0], urls)
+        # (run.employer_mail is the reader's own, kept as it first read it: never set from here)
+        senders = self._places_mail(urls) | run.scope_mail[1] | (run.employer_mail or frozenset())
+        doubt = (not key[0].strip() or not urls or any(detect_ats(u) not in mailbox.ATS_MAIL_DOMAINS for u in urls)
+                 or mailbox.senders_meet(senders, pipeline._SHARED_MAIL)
+                 or any(_may_be_employer(key[0], s.name) for s in SYSTEMS if s.mail_domains))
+        return frozenset(senders) | run.inbox_from | ({ANYONE} if doubt else frozenset())
+
+    def _may_share_mail(self, run: Run, other: Run) -> bool:
+        """Could a message meant for one of these jobs be read as the other's? Yes wherever it can't be ruled out:
+        their senders meet, one's can't be told (ANYONE), or they may be one employer's (its mail may come from a
+        domain of its own that only one of the two knows)."""
+        one, two = self._inbox_scope(run), self._inbox_scope(other)
+        return (ANYONE in one or ANYONE in two or mailbox.senders_meet(one, two)
+                or _may_be_employer(self._company_of(run), self._company_of(other)))
+
+    def _company_of(self, run: Run) -> str:
+        return str(run.company or (self.srv.tracker().get(run.job_id, with_description=False) or {}).get("company")
+                   or "")
 
     async def _check_mail_safely(self, run: Run) -> None:
         """_check_mail, with any surprise in it (a profile.yaml typo, say) kept from stalling the
@@ -229,9 +275,9 @@ class MailMixin:
                 or pipeline._mail_waited(run) > pipeline.MAIL_WINDOW):
             return
         if self._inbox_holder(run) is not None:
-            # another job under way may be bringing on an email of its own this moment, before its pause says from when
-            # its email is its own (_check_mail's partition): looked at once that job is past it. Its waits (a reset's,
-            # the inbox's own window) don't run on meanwhile: nothing was looked at
+            # another job under way that may share mail with this one may be bringing on an email of its own right now,
+            # before its pause says from when its email is its own (_check_mail's partition): looked at once that job is
+            # past it. Its waits (a reset's, the inbox's own window) don't run on meanwhile: nothing was looked at
             run.mail_last = "not looked: another job is signing in or waiting on an email"
             run.mail_held_at = run.mail_held_at or now
             return
@@ -288,7 +334,7 @@ class MailMixin:
         # as it pauses, or as its step that may email began on the way there (_mail_from: the code is sent then)
         since = pipeline._mail_from(run)
         others = [pipeline._mail_from(r) for r in self.runs.values() if r is not run and r.status == "needs_you"
-                  and r.need == "email_code" and self._mail_senders(r) & senders]
+                  and r.need == "email_code" and mailbox.senders_meet(self._mail_senders(r), senders)]
         later = [t for t in others if t > since]
         # (a few seconds back still: the site sends the code as the button is pressed, a moment before
         # the desk notices and pauses)
@@ -354,8 +400,9 @@ class MailMixin:
         # (Gmail's look worked: an earlier look's trouble is past. Not a saved app password's, which is still said)
         if login is not None or not pipeline._secret("email_password"):
             self.mail_problem = None
-        if (gen != self._inbox_gen and handed is None) or self._inbox_holder(run) is not None:
-            # (the peek, the lists and the login take seconds: a job that took the inbox meanwhile may have had a code
+        if (handed is None and self._inbox_taken_since(run, gen)) or self._inbox_holder(run) is not None:
+            # (the peek, the lists and the login take seconds: a job that took the inbox meanwhile, and may be mailed
+            # by the same senders, may have had a code
             # sent that this look found as this one's. Looked at again once that job is past it)
             run.mail_last = "not used: another job began signing in or making an account while the inbox was read"
             run.mail_held_at = run.mail_held_at or time.time()
@@ -484,7 +531,7 @@ class MailMixin:
             if at <= run.paused_at or job_id == run.job_id:
                 continue
             other = self.runs.get(job_id)
-            if other is None or self._mail_senders(other) & senders:
+            if other is None or mailbox.senders_meet(self._mail_senders(other), senders):
                 return at
         return None
 

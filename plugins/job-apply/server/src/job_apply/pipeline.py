@@ -65,7 +65,7 @@ from .never import (ANYWHERE, CALLS_OR_TEXTS, EMAILS, FUTURE_ROLES, GATE_OWN, GA
 from .pipeline_accounts import AccountsMixin, account_known, note_account
 from .pipeline_filling import AskedBoxes, FillingMixin
 from .pipeline_letters import LettersMixin
-from .pipeline_mail import MailAsk, MailMixin
+from .pipeline_mail import ANYONE, MailAsk, MailMixin
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
                                SendingMixin, _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit,
                                lines_said, looks_said, step_numbers, own_press, things_said)
@@ -2014,9 +2014,15 @@ class Run:
     # them again (scripts/live_audit.py); never in public(): Claude and the desk's page have the log's line
     agreed: list[dict[str, Any]] = field(default_factory=list)
     # Filled at once with other jobs (settings.jobs_at_once): in a step that may email the person now (a sign-in, an
-    # account, a password reset, an emailed code), which one job under way at a time is; the site its tab is on (a
-    # job system's host, or an employer's own domain) and since when; and its place in the order the jobs began
+    # account, a password reset, an emailed code), which one job under way at a time is of those that may be sent one
+    # message (_take_inbox); the site its tab is on (a job system's host, or an employer's own domain) and since when;
+    # and its place in the order the jobs began
     inbox: bool = False
+    # who could mail it while it held the inbox this pass (MailMixin._inbox_scope), kept past its pause; the inbox's
+    # count as it last took it (Applier._inbox_gen); and the employer's own mail domains for its addresses so far
+    inbox_from: frozenset[str] = frozenset()
+    inbox_turn: int = 0
+    scope_mail: tuple[tuple[str, ...], frozenset[str]] | None = None
     inbox_since: float = 0.0  # when its step that may email began, on the way to this pause: others' mail ends there
     site: str = ""
     site_since: float = 0.0
@@ -2117,7 +2123,8 @@ class Run:
                                 "entries_whole",
                                 "take_out", "took_out", "row_pressed", "rows_left", "skill_words",
                                 "account_answers", "past_places", "ends_looked", "form_at", "left_wrong",
-                                "employer_mail", "others_mail", "went_in", "left_page", "begun_before",
+                                "employer_mail", "inbox_from", "inbox_turn",
+                                "scope_mail", "others_mail", "went_in", "left_page", "begun_before",
                                 "cards_open", "cards_by_hand",
                                 "agreed", "draft_pages",
                                 "submit_pressed",
@@ -2549,7 +2556,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
     What runs at once: the jobs' passes (_run_task), each held to its own tab (BrowserSession.desk_view). What stays
     one at a time: the jobs on one site (a job system's host, or an employer's own: _site_free, _site_holder), the
-    steps that may email the person (a sign-in, an account, a password reset, an emailed code: _take_inbox), and the
+    steps that may email the person (a sign-in, an account, a password reset, an emailed code: _take_inbox) of jobs
+    whose mail may come from the same senders, or whose senders can't be told (MailMixin._may_share_mail), and the
     person's own attention: while a pause needs their hands (Run.blocking) or they're in one of the desk's rounds, no
     job starts, and no other tab comes to the front (_bring_forward, keep_front); the jobs under way go on in theirs."""
 
@@ -2673,6 +2681,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._waiting: set[int] = set()
         # how many times a job has taken the inbox: a look in it begun before another did isn't used (_check_mail)
         self._inbox_gen = 0
+        # the jobs waiting for the inbox, first come first, each with whether it waits on a job under way (else on the
+        # person's sign-in or code): one that may share mail with many isn't passed by for ever (_inbox_ahead)
+        self._inbox_line: dict[int, bool] = {}
         # jobs that may go beside as many as go at once (jobs_at_once of 2 or more): the one whose check the person
         # just solved in the desk's round, as a Submit they pressed may
         self._first: set[int] = set()
@@ -5252,6 +5263,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 try:
                     if kind != "submit":
                         run.inbox_since = 0.0  # (a new pass: its mail, if it waits on any, begins in this one)
+                        run.inbox_from = frozenset()
                         await self._hold_for_site(run)
                         if self._mails(run):
                             # a job system that emails codes and links: any step before the application's first form may
@@ -5569,8 +5581,38 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         return time.monotonic() - began if said else 0.0
 
     def _inbox_holder(self, run: Run) -> Run | None:
-        """Another job under way in a step that may email the person (Run.inbox), if any."""
-        return next((o for o in self._under_way() if o is not run and o.inbox and o.status == "running"), None)
+        """Another job under way in a step that may email the person (Run.inbox), and that may be sent a message this
+        one could read as its own, or the other way round (_may_share_mail), if any."""
+        return next((o for o in self._under_way() if o is not run and o.inbox and o.status == "running"
+                     and self._may_share_mail(run, o)), None)
+
+    def _inbox_taken_since(self, run: Run, gen: int) -> bool:
+        """Has a job that may share mail with this one taken the inbox since its count was `gen`? Yes too where not
+        every taking since can be told whose it was (one job that took it twice)."""
+        took = [o for o in list(self.runs.values()) if o.inbox_turn > gen]
+        return len(took) != self._inbox_gen - gen or any(o is not run and self._may_share_mail(run, o) for o in took)
+
+    def _outgrew_inbox(self, run: Run) -> bool:
+        """Could this job, holding the inbox, be mailed by someone it didn't take it for (its tab moved on to another
+        job system, or to an address on none)? Never one that took it for anyone: every other waits for it."""
+        return ANYONE not in run.inbox_from and not self._inbox_scope(run) <= run.inbox_from
+
+    def _inbox_ahead(self, run: Run) -> tuple[Run, bool] | None:
+        """The job this one waits for before a step that may email, and whether that job is one under way (else it
+        waits on the person); None when it may go. A job holding the inbox waits for no other under way: each that may
+        share its mail waits for it. Else the one holding it, or one that came for it first and waits on a job under
+        way: never one that waits on the person, who may be long."""
+        if not run.inbox and (holder := self._inbox_holder(run)) is not None:
+            return holder, True
+        if (theirs := self._hands_on(run)) is not None:
+            return theirs, False
+        for job_id, on_a_job in list(self._inbox_line.items()) if not run.inbox else ():
+            if job_id == run.job_id:
+                break
+            first = self.runs.get(job_id)
+            if on_a_job and first is not None and first.status == "running" and self._may_share_mail(run, first):
+                return first, True
+        return None
 
     def _reads_mail(self, run: Run) -> bool:
         """Can the desk read this job's emailed code itself: from the inbox (the email app password), or Claude from
@@ -5624,8 +5666,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
     def _hands_on(self, run: Run) -> Run | None:
         """Another job holding the queue for the person's sign-in or emailed code (an email step of theirs, in its
-        tab), if any."""
-        return min((r for r in self.runs.values() if r is not run and r.blocking and r.need in HANDS_ON),
+        tab), if any: one that may be sent a message this one could read as its own, or the other way round
+        (_may_share_mail)."""
+        return min((r for r in self.runs.values() if r is not run and r.blocking and r.need in HANDS_ON
+                    and self._may_share_mail(run, r)),
                    key=lambda r: r.paused_at, default=None)
 
     @tally.timed("inbox")
@@ -5633,13 +5677,19 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """Before a step that may email the person (a sign-in, making an account, a password reset, an emailed code):
         one job at a time is in such steps, one under way until it's into its application (or its pass ends), or one
         holding the queue for the person's sign-in or code. The inbox is one: a code meant for one job is never
-        another's. Returns the seconds waited, 0 for none."""
+        another's. Jobs that could never be sent one message (every sender of each known, none in common, two employers:
+        _may_share_mail) go side by side. One whose tab moved on to where others may mail it gives its turn up and takes
+        a new one: none waits for another while holding what that one waits for. Returns the seconds waited, 0 for
+        none."""
         began, waited, said, before = time.monotonic(), False, "", run.reason
+        if run.inbox and self._outgrew_inbox(run):
+            run.inbox = False
         try:
             while run.status not in ("skipped", "submitted"):
-                other = self._inbox_holder(run) or self._hands_on(run)
-                if other is None:
+                ahead = self._inbox_ahead(run)
+                if ahead is None:
                     break
+                other, self._inbox_line[run.job_id] = ahead
                 why = f"{other.company or 'another job'} is signing in or waiting on an email"
                 if why != said:
                     # (which job, on the card meanwhile; the job's log, which a report or a note on it carries, names
@@ -5654,11 +5704,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 await asyncio.sleep(max(POLL_SECONDS / 3, 0.05))
         finally:
             self._waiting.discard(run.job_id)
+            self._inbox_line.pop(run.job_id, None)
             if said and run.reason == f"Waiting: {said}. This one carries on after that.":
                 run.reason = before
         if not run.inbox:
             run.inbox = True
             self._inbox_gen += 1
+            run.inbox_from, run.inbox_turn = self._inbox_scope(run), self._inbox_gen
             self._inbox_takes.append((time.time(), run.job_id))
         if step and not run.inbox_since:
             # (a step that may email: its code is sent from here on, the job's own mail. Never as a pass begins on a
@@ -7188,13 +7240,20 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if _may_email(run, lap.data, lap.kind, lap.view, lap.finish):
             run.email_step = True  # (a stop on this page is never tried again by itself: Run.email_step)
             ps.email_lap = lap.kind != "sign_in"  # (nor on the next, but after a sign-in with its password)
-            # one job under way at a time in the steps that may email the person (the inbox is one)
+            # one job under way at a time in the steps that may email the person, of those who may be sent one message
             if inbox_wait := await self._take_inbox(run):
                 ps.began += inbox_wait
                 ps.steps -= 1  # (a wait's no step: the page is looked at again, as it is after it)
                 return _Then.AGAIN
         elif lap.kind == "form":
             run.inbox, run.inbox_since = False, 0.0  # into its application: another job's sign-in may go ahead
+            run.inbox_from = frozenset()
+        elif run.inbox and self._outgrew_inbox(run):
+            # (its way on led to another job system, or an address on none: any step there may email too, unlooked for)
+            if inbox_wait := await self._take_inbox(run, step=False):
+                ps.began += inbox_wait
+                ps.steps -= 1
+                return _Then.AGAIN
         if lap.view in ("consent", "email", "options"):
             # the desk's to take on only where it began making the account (settings.manage_accounts);
             # the code step is an emailed code's, below (with its Submit pressed: _account_code_button)
@@ -13732,6 +13791,12 @@ _PUBLIC_MAIL = {*mailbox.IMAP_HOSTS, "outlook.com", "hotmail.com", "live.com", "
                 "pm.me", "protonmail.ch", "gmx.com", "gmx.net", "mail.com", "zoho.com", "fastmail.com", "yandex.com",
                 "google.com", "microsoft.com", "apple.com", "amazon.com",
                 "linkedin.com", "indeed.com", "glassdoor.com", "ziprecruiter.com", "monster.com"}
+# A sender many employers and job systems may mail through: whose message it is can't be told by it, so a job one of
+# these may mail shares the inbox's turn with every other (MailMixin._inbox_scope)
+_SHARED_MAIL = _PUBLIC_MAIL | {"sendgrid.net", "sendgrid.com", "amazonses.com", "mailgun.org", "mailgun.com",
+                               "mandrillapp.com", "mcsv.net", "rsgsv.net", "sparkpostmail.com", "postmarkapp.com",
+                               "mailjet.com", "sendinblue.com", "brevo.com", "exacttarget.com", "mktomail.com",
+                               "hubspotemail.net", "onmicrosoft.com"}
 
 
 def _employer_mail_domains(company: str, hosts: set[str], own: str = "") -> set[str]:
