@@ -18,6 +18,10 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `desk.py` and `static/desk.html`: the Job Desk page;
   - `desk_open.py`: what `job-apply-desk` runs: a desk already running has its page opened (with config and the
     window alone imported); otherwise it loads `desk.py` and serves one;
+  - `desk_link.py`: one desk whoever opened it: a Claude process with no desk of its own finds this folder's running one
+    (its watch file, 127.0.0.1 alone) and hands it the tools named in `LINKED` (`POST /api/claude`); `open_job_desk` opens
+    its window, and its key and any address holding it never reach Claude; while that desk has its browser open or a job
+    going, no other process starts one on its profile (`browser_taken`, asked in `BrowserSession._launch`);
   - `window.py`: the desk's own window: the person's Edge or Chrome started with the page's address and a size and
     nothing else (never the browser the desk fills forms in; `settings.desk_window: tab` opens a tab instead);
   - `autofill.py`: answers from the profile;
@@ -686,8 +690,8 @@ words stored again after a wait of more than 5 minutes. No test, check or review
     once more where one box alone is empty and it can say which (its row's words, or what is chosen just before it);
     else, and after that once, it says so, and the box is the person's in the browser window.
   - A remembered one, in the application whose card it was given on, goes by its words in a box alone with them, but
-    of several boxes with the same words (same section, label and sub-label) only in those the card asked; the others
-    are asked (`Run.remembered`, `autofill.not_asked`; the questions' keys alone are kept in the job's folder for a
+    of several boxes with the same words (same section, label and sub-label) only in those the card asked; a
+    required one of the others is asked, and an optional one left empty (`Run.remembered`, `autofill.not_asked`; the questions' keys alone are kept in the job's folder for a
     restart, after which each empty one of several is asked). In later applications it goes into each box of that name.
   - A resume the desk makes (`render.py`) says only what the person entered in setup, never that a school was finished
     where they didn't say so. It is shown first and kept on their press alone, and never takes the place of a file of

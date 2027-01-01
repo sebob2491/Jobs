@@ -358,6 +358,77 @@ def test_a_remembered_answer_never_goes_in_a_row_drawn_as_the_card_is_filled(srv
     assert "Proficiency*" in [q["label"] for q in r.questions], r.reason
 
 
+def test_a_list_the_site_sets_back_to_its_first_choice_takes_the_remembered_answer_again(srv, job_apply_home):
+    """A later answer on the page made the site draw the shift list again with no blank: its "Night" stayed."""
+    async def then(applier, r):
+        _remembered(srv, r, "Big", "Favourite lathe")
+        assert _remembered(srv, r, "Day", "Preferred shift") is None
+        assert (await _carry_on(applier, r))["w"] == "Day" and [q["label"] for q in r.questions] == ["Plant*"], r.log
+        _remembered(srv, r, "South", "Plant")
+        return await _carry_on(applier, r)
+
+    script = f"""list.addEventListener('change', (e) => {{
+      if (e.target.id === 'q' && !window.s) list.insertAdjacentHTML('beforeend', `{_choice("s", "Plant", ["South"])}`);
+      if (e.target.id === 's') w.innerHTML = '<option>Night</option><option>Day</option>'; }});"""
+    html = _page(_choice("q", "Favourite lathe", ["Big", "Small"]) + _choice("w", "Preferred shift", ["Night", "Day"]),
+                 script)
+    r, _, after = _stopped(srv, SITE, then, html=html)
+    assert after == {"q": "Big", "w": "Day", "s": "South"} and not r.questions, (after, r.log)
+
+
+def test_a_row_whose_list_opens_on_a_choice_is_asked_too(srv, job_apply_home):
+    """A second row's level list with no blank opened on "Fluent", and went out so with nothing said."""
+    async def then(applier, r):
+        assert _remembered(srv, r, "Basic") is None
+        await r.page.evaluate(GERMAN.replace('<option value=""></option><option>Fluent', "<option>Fluent"))
+        after = await _carry_on(applier, r)
+        assert (after["p2"], after["p3"]) == ("Basic", "Fluent"), (after, r.log)
+        assert _asks_the_one_after(r, "Language: German"), (str(r.questions), r.log)
+        assert _answer(srv, r, level) is None
+        return await _carry_on(applier, r)
+
+    for level in ("Basic", "Fluent"):
+        r, _, after = _stopped(srv, SITE + f"/{level}", then, html=_page(_language(2, "Spanish")))
+        assert (after["p2"], after["p3"]) == ("Basic", level) and not r.questions, (after, r.log)
+        (config.home() / "answers.yaml").unlink()
+
+
+def test_a_card_never_names_the_row_before_where_rows_begin_with_the_box_it_asks(srv, job_apply_home):
+    def row(i, language, level=""):
+        return (f'<div class=row>{_choice(f"p{i}", "Proficiency", ["Fluent", "Basic"], level)}'
+                f'{_choice(f"l{i}", "Language", ["Spanish", "German"], language)}</div>')
+
+    r, _, _ = _stopped(srv, SITE, html=_page(row(2, "Spanish", "Fluent") + row(3, "German")))
+    assert [(q["label"], q.get("after") or "") for q in r.questions] == [("Proficiency*", "")], r.questions
+
+
+def test_an_optional_box_left_since_the_answer_was_for_another_says_so(srv, job_apply_home):
+    async def then(applier, r):
+        assert _remembered(srv, r, "Fluent") is None
+        await r.page.evaluate(GERMAN.replace("Proficiency*", "Proficiency").replace("id=p3 required", "id=p3"))
+        return await _carry_on(applier, r)
+
+    r, _, after = _stopped(srv, SITE, then, html=_page(_language(2, "Spanish")))
+    assert after["p3"] == "" and not r.questions, (after, r.questions)
+    assert "your answer was for another box with the same words" in str(r.went_in.left), r.went_in.left
+
+
+def test_the_sheet_keeps_what_was_typed_for_its_own_row(srv):
+    from job_apply import desk as desk_module
+
+    page_file = Path(desk_module.__file__).parent / "static" / "desk.html"
+    q = {"label": "Proficiency*", "section": "Languages", "kind": "select", "options": ["Fluent"], "twin": True}
+
+    async def keys():
+        page = await srv.browser.page()
+        await page.goto(page_file.as_uri())
+        return await page.evaluate("""([q]) => ['German', 'French'].map((l) => sheetRows([{job_id: 1, need: 'questions',
+          status: 'needs_you', questions: [{...q, after: `Language: ${l}`}]}]).rows[0].key)""", [q])
+
+    german, french = run(keys())
+    assert german != french
+
+
 def test_a_remembered_answer_still_goes_in_a_box_alone_with_its_words(srv, job_apply_home):
     """On a page loaded again, on a later step, and after the desk was restarted."""
     async def then(applier, r):

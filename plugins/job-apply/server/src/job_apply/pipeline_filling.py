@@ -98,8 +98,9 @@ def _the_asked(run: Run, key: str, fields: list[dict[str, Any]],
 def _after(q: dict[str, Any], fields: list[dict[str, Any]]) -> str:
     """Which of several boxes with the same words a question is for, where its row has none of its own (`row_text`):
     the list or choice just before it in the same part of the form, with what is chosen there ("Language: German",
-    "Have you used a mill: Yes"), for the card alone to say; "" where that is no such box, has nothing chosen, or reads
-    the same before another of them."""
+    "Have you used a mill: Yes"), for the card alone to say; "" where that is no such box, has nothing chosen, reads
+    the same before another of them, or may be the row's before (the rows begin with the box asked: one with the same
+    words as it stands after the last of them too)."""
     def before(at: int) -> str:
         box, near = fields[at], fields[at - 1] if at else {}
         label, value = clean_label(near.get("label") or ""), near.get("value")
@@ -109,7 +110,11 @@ def _after(q: dict[str, Any], fields: list[dict[str, Any]]) -> str:
             return ""
         return f"{pipeline._short(label)}: {pipeline._short(value)}"
 
-    said = {str(f["id"]): before(i) for i, f in enumerate(fields) if pipeline.own_key(f) == pipeline.own_key(q)}
+    places = [i for i, f in enumerate(fields) if pipeline.own_key(f) == pipeline.own_key(q)]
+    at = next((i for i in places if str(fields[i].get("id")) == str(q.get("id"))), 0)
+    if at and norm(fields[at - 1].get("label")) in {norm(f.get("label")) for f in fields[places[-1] + 1:]}:
+        return ""
+    said = {str(fields[i]["id"]): before(i) for i in places}
     mine = said.pop(str(q.get("id")), "")
     return "" if mine in said.values() else mine
 

@@ -51,7 +51,7 @@ from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_labe
                        entry_list_unloaded,
                        _CHOICE_KINDS, is_empty_value, kept_documents, norm, opens_with_email, phone_digits,
                        asked_with, in_rows, named_by_its_choices, one_entrys, resolve_field,
-                       unset_choice,
+                       not_asked, site_default, unset_choice,
                        polarity, tailored_document,
                        works_there_now)
 from .browser_hands import Hands
@@ -5287,6 +5287,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         run.reason = (f"{_cap(where)} didn't answer in time, or the page changed under the desk. "
                                       "Press Try again. If it stops again, press Report a problem."
                                       if isinstance(e, (PlaywrightTimeout, asyncio.TimeoutError)) else
+                                      e.said if isinstance(e, browser_module.BrowserHeld) else
                                       f"The desk ran into an error on {where}, so this application stopped. Press Try "
                                       "again. If it stops again, press Report a problem.")
                         self._log(run, f"stopped on an error: {_error_said(e)}")
@@ -7695,7 +7696,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         def answered(q: dict[str, Any]) -> bool:  # (called only in this lap)
             same = by_label.get(q.get("label") or "") or []
             f = now.get(q.get("id")) or (same[0] if len(same) == 1 and q.get("label") else None)
-            return f is not None and not is_empty_value(f.get("value")) and not unset_choice(f)
+            return (f is not None and not is_empty_value(f.get("value")) and not unset_choice(f)
+                    and not (not_asked(f, run.remembered) and site_default(f)))  # (the site's choice: another row's)
 
         def refused(q: dict[str, Any]) -> bool:  # a box lost while being drawn again wasn't turned down
             return bool(q.get("error")) and not str(q["error"]).startswith("KeyError")
@@ -14241,7 +14243,9 @@ def _went_left(run: Run, result: dict[str, Any], *pages: dict[str, Any]) -> None
                "the Your answers page)" if q.get("left_here")
                else "you left it empty" if theirs
                else f"your profile's answer “{q['unmatched']}” isn't one of its choices" if q.get("unmatched")
-               else "it wouldn't take your profile's answer" if q.get("error") else "your profile doesn't answer it")
+               else "it wouldn't take your profile's answer" if q.get("error")
+               else "your answer was for another box with the same words" if not_asked(q, run.remembered)
+               else "your profile doesn't answer it")
         _, why = _went_value({}, why, "")
         key = run.went_in.key_for(url, qid, bases.get(qid) or f"{url} | {placed_key(q)} | 1", page)
         left[key] = {"page": page, **_box_said(q), "why": why}

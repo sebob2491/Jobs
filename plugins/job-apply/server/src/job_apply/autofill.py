@@ -8131,7 +8131,8 @@ def _plan_field(f: dict, fields: list[dict], prof: Profile, job: dict | None, ov
     ans = resolve_field({**f, "options": options}, prof, job, file_inputs, unmatched=missed)
     if ans is None and not missed and may_decline and (no := declinable_sign_up({**f, "options": options}, prof)):
         ans = Answer(no, SIGN_UP_DECLINED)  # (a sign-up the site won't go on without an answer to: the desk's No)
-    if defaulted and not overwrite and (ans is None and not missed or ans is not None and (
+    # (nor is the choice a list opens on left as it is where the person answered the same words for another row: asked)
+    if defaulted and not overwrite and (ans is None and not missed and not f.get("unasked") or ans is not None and (
             ans.value == SKIP or choose_option(str(ans.value), [str(f.get("value"))], exact_only=True) is not None
             or preset and same_country(ans.value, f.get("value"),
                                        dial=(dial := "code" in norm(clean_label(f.get("label") or ""))))

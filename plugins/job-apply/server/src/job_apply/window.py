@@ -106,7 +106,8 @@ def start_detached(args: list[str], popen: Callable[..., Any] | None = None, fal
 def open_window(url: str, mode: str) -> str:
     """Open the desk's page at `url` and say how: "app", in a window of its own (its address ending `&w=app`, which
     tells the page so), or "tab", in a tab of the person's usual browser, as before: when `mode`
-    (settings.desk_window) is "tab", when there's no browser for a window, or when the one found won't start."""
+    (settings.desk_window) is "tab", when there's no browser for a window, or when the one found won't start; "" when
+    nothing opened it."""
     browser = None if mode == "tab" else find_browser()
     if browser is not None:
         # on its own, never waited for: the window outlasts the desk, and nothing of the desk's reaches it (its
@@ -119,8 +120,7 @@ def open_window(url: str, mode: str) -> str:
             return "app"
         except OSError:
             pass  # (found, but it won't start: a tab instead)
-    webbrowser.open(url)
-    return "tab"
+    return "" if webbrowser.open(url) is False else "tab"
 
 
 def _folder_opener() -> list[str]:

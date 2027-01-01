@@ -25,7 +25,7 @@ from urllib.parse import urlparse, urlsplit, urlunsplit
 import httpx
 from playwright.async_api import Error as PlaywrightError
 
-from . import config, letters, never_reached, pay
+from . import config, desk_link, desk_open, letters, never_reached, pay, window
 from . import employment
 from . import places as towns
 from . import workplace as wplace
@@ -120,6 +120,18 @@ _log = logging.getLogger(__name__)
 _SAID_MAX = 300
 
 
+async def _linked(ask: Callable[[desk_link.Link], Any]) -> Any:
+    """What the desk running in another process answered to `ask`, or None where there's none: for a process with no
+    desk of its own (desk_link). Its failures are said in its words."""
+    link = await asyncio.to_thread(desk_link.find)
+    if link is None:
+        return None
+    try:
+        return await asyncio.to_thread(ask, link)
+    except desk_link.LinkError as e:
+        raise ValueError(str(e)) from None
+
+
 def _desk_driving() -> str | None:
     """The job the Job Desk is filling in the browser at this moment, if any."""
     from . import desk
@@ -167,17 +179,28 @@ def tool(drives: Callable[[dict[str, Any]], bool] | bool = False,
         return _tool_error(message(e))
 
     def check(kwargs: dict[str, Any]) -> None:
-        if drives is True or (callable(drives) and drives(kwargs)):
+        if drive(kwargs):
             busy = _desk_driving()
             if busy:
                 raise _tool_error(f"The Job Desk is filling {busy} in the browser right now. Wait for it to "
                                   "pause or finish that job (its page shows when), then try again.")
+
+    def drive(kwargs: dict[str, Any]) -> bool:
+        return drives is True or (callable(drives) and drives(kwargs))
+
+    def held_elsewhere() -> None:
+        """Refused before the tool begins where a desk in another process has the browser (BrowserSession._launch asks
+        too, for every tool that comes to start one): a tool that catches what the browser raises would say less."""
+        if not browser.is_open and (why := desk_link.browser_taken()) is not None:
+            raise _tool_error(why)
 
     def register(fn: Any) -> Any:
         if inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
             async def wrapper(*args: Any, **kwargs: Any) -> Any:
                 check(kwargs)
+                if drive(kwargs):
+                    await asyncio.to_thread(held_elsewhere)
                 try:
                     if refuses is not None and (refused := await refuses(*args, **kwargs)) is not None:
                         return refused
@@ -188,6 +211,8 @@ def tool(drives: Callable[[dict[str, Any]], bool] | bool = False,
             @functools.wraps(fn)
             def wrapper(*args: Any, **kwargs: Any) -> Any:
                 check(kwargs)
+                if drive(kwargs):
+                    held_elsewhere()
                 try:
                     return fn(*args, **kwargs)
                 except _ANTICIPATED as e:
@@ -1469,9 +1494,15 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
                     break
     if asked_apart:
         # (a list's first choice, put in from the person's own answer, is never read as the site's default after: it
-        # would count as one more box with the same words for an answer to go in, and no answer could be told for which)
-        await browser.mark_judged([], [r["id"] for r in results if r["ok"]
-                                       and fields.get(r["id"], {}).get("kind") == "select"])
+        # would count as one more box with the same words for an answer to go in, and no answer could be told for which.
+        # Only such a list: any other the site sets back to its first choice later is seen, and the answer put back)
+        own = []
+        for r in results:
+            f = fields.get(r["id"], {})
+            if r["ok"] and f.get("kind") == "select" and f.get("twin") and f.get("options") \
+                    and norm(by_id.get(r["id"], {}).get("value")) == norm(f["options"][0]):
+                own.append(r["id"])
+        await browser.mark_judged([], own)
     filled, failed = [], []
     for r in results:
         src = by_id.get(r["id"], {})
@@ -1770,18 +1801,47 @@ async def open_job_desk(open_browser: bool = True) -> dict[str, Any]:
     with one button. It fills each application in the automation browser up to its
     review page, pauses for anything that needs the user (questions it can't answer,
     sign-ins, bot checks, emailed codes), and submits only when they press Submit or turn
-    on "Submit for me". Returns the page's address; it stays up while Claude Code runs."""
+    on "Submit for me". Returns the page's address; it stays up while Claude Code runs.
+    Where a Job Desk is already running (the Start menu's, or another Claude session's), its
+    window is opened and no second desk is started: the answer says `already_open` and holds
+    no address."""
     import sys
 
+    from . import desk as job_desk
     from .desk import get_desk
 
+    if job_desk._desk is None and (link := await asyncio.to_thread(desk_link.find)) is not None:
+        return await _open_running(link, open_browser)
     desk = get_desk(sys.modules[__name__])
     url = await desk.start(open_browser=open_browser)
-    return {"url": url, "opened_in_browser": open_browser,
+    return {"url": url, "opened_in_browser": open_browser and desk.window_opened,
             "note": "The address carries a private key; share it with no one. Press Find jobs on the page to search.",
             # whether Claude reads the desk's emailed codes through the Gmail connector, and the watch that waits for
             # them (the desk skill: "Emailed codes through Gmail")
             "emailed_codes": desk.mail_watch()}
+
+
+async def _open_running(link: desk_link.Link, open_browser: bool) -> dict[str, Any]:
+    """open_job_desk's answer for a desk running in another process: its window opened with a one-time code, and
+    neither its key nor any address of it handed back."""
+    opened = False
+    if open_browser and not link.busy and (address := await asyncio.to_thread(link.window_address)) is not None:
+        opened = bool(await asyncio.to_thread(lambda: window.open_window(address, desk_open._desk_window())))
+    notes = ["The Job Desk is already open.", "Its window was opened." if opened else "Look for its window."]
+    said: dict[str, Any] = {"already_open": True, "opened_in_browser": opened}
+    about: dict[str, Any] | None = None
+    if link.busy:
+        notes.append("It is busy and didn't answer just now: try again in a minute.")
+    else:
+        try:
+            about = await asyncio.to_thread(link.about, True)
+            said["emailed_codes"] = about.get("emailed_codes")
+        except desk_link.LinkError as e:
+            notes.append(str(e))
+    if config.never_submit() and not (about or {}).get("never_submit"):
+        notes.append(f"Practice mode is on for Claude alone (JOB_APPLY_NEVER_SUBMIT): the desk that's open "
+                     f"{'may not be' if about is None else 'is not'} in it, so an application submitted there is sent.")
+    return {**said, "note": " ".join(notes)}
 
 
 @tool()
@@ -1799,6 +1859,14 @@ async def mail_requests() -> dict[str, Any]:  # async: it reads the desk's runs 
 
     d = desk._desk
     if d is None:
+        def asked(link: desk_link.Link) -> Any:
+            said = link.call("mail_requests", {})
+            if "watch_command" in said:  # (this process's server folder: the desk's may have no uv on the path)
+                said["watch_command"] = desk_link.watch_command(link.port)
+            return said
+
+        if (linked := await _linked(asked)) is not None:
+            return linked
         return {"requests": [], "watch": False, "why": "The Job Desk isn't open: open it with open_job_desk()."}
     a = d.applier
     a.claude_seen()  # (at work on them: watching still)
@@ -1832,6 +1900,9 @@ async def give_mail(job_id: int, messages: list[dict[str, Any]]) -> dict[str, An
 
     d = desk._desk
     if d is None:
+        linked = await _linked(lambda link: link.call("give_mail", {"job_id": job_id, "messages": messages}))
+        if linked is not None:
+            return linked
         raise ValueError("The Job Desk isn't open, so no job is waiting on an emailed code.")
     used, said = await d.applier.hand_mail(job_id, messages)
     return {"job_id": job_id, "used": used, "said": said}
@@ -1853,6 +1924,8 @@ async def indeed_requests() -> dict[str, Any]:
 
     d = desk._desk
     if d is None:
+        if (linked := await _linked(lambda link: link.call("indeed_requests", {}))) is not None:
+            return linked
         return {"request": None, "why": "The Job Desk isn't open: open it with open_job_desk()."}
     ask = d.indeed_request()
     if ask is None:
@@ -1883,6 +1956,9 @@ async def give_indeed(results: list[dict[str, Any]]) -> dict[str, Any]:
 
     d = desk._desk
     if d is None:
+        linked = await _linked(lambda link: link.call("give_indeed", {"results": results}))
+        if linked is not None:
+            return linked
         raise ValueError("The Job Desk isn't open, so no Indeed request is waiting.")
     return d.give_indeed(results)
 

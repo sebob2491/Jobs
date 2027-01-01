@@ -15,6 +15,7 @@ import asyncio
 import atexit
 import contextlib
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -41,9 +42,10 @@ from starlette.routing import Route
 from . import (autofill, autopilot, config, datapack, employers, employment, history, indeed, letters, mailbox,
                never_reached, outcomes, pay, phone, picks, places, profile_setup, report, resume_local, same_job,
                similar, startup, vault, window, workplace)
+from . import desk_link
 from . import learned as learned_buttons
 from .browser import _cookie_setting
-from .desk_open import DEFAULT_PORT, _desk_window, main, watch_path
+from .desk_open import DEFAULT_PORT, _desk_window, main, on_a_terminal, watch_path
 from .desk_open import running_desk as running_desk  # (kept here too, where they've always been)
 from .desk_open import window_address as window_address
 from . import render
@@ -247,6 +249,7 @@ class _QuietServer(uvicorn.Server):
 # this role you ensure every order is closed on time", "the role was filled by"). Told at a job's turn alone, on a card
 _ROLE_CLOSED = re.compile(r"\b(?:this|the) role (?:has|is|was)(?: already| now)?(?: been)? (?:filled|closed|expired|"
                           r"no longer (?:available|open|active))(?=\s*(?:[.!]|\n|$))", re.I)
+CLAUDE_LINKED_SECONDS = 600  # how long Claude counts as linked to this desk after a call on the link (claude_linked)
 START_TRIES = 5  # the ports the desk tries to serve on before it says it can't start
 
 
@@ -258,6 +261,11 @@ def _role_closed(text: str) -> str:
         if not _CLOSED_IF.search(text, start, m.end()):
             return m[0]
     return ""
+
+
+def _no_such_number(said: str) -> None:
+    """NaN and Infinity, which Python's json reads and JSON doesn't have."""
+    raise ValueError(f"{said} isn't JSON")
 
 
 async def _serve(server: uvicorn.Server) -> None:
@@ -467,6 +475,8 @@ class Desk:
         # the applier). Only then can the page stop the desk (its Quit the Job Desk: /api/quit sets `quitting`, which
         # main waits on); inside Claude it stops with Claude
         self.standalone = False
+        self.window_opened = False  # did the page open as the desk last started (start)?
+        self.claude_linked_at = 0.0  # when Claude last called this desk from another process (claude_view)
         self.quitting = asyncio.Event()
         self.search: dict[str, Any] = {"status": "idle", "at": None, "error": None, "query": "", "location": None,
                                        "errors": {}, "browser_only": [], "auto": False, "stopped": None}
@@ -887,6 +897,7 @@ class Desk:
             r("/api/open", self.open_view, methods=["POST"]),
             r("/api/quit", self.quit_view, methods=["POST"]),
             r("/api/window", self.window_view, methods=["POST"]),
+            r("/api/claude", self.claude_view, methods=["GET", "POST"]),
             r("/api/update/check", self.update_check_view, methods=["POST"]),
             r("/api/update/start", self.update_start_view, methods=["POST"]),
         ])
@@ -947,7 +958,8 @@ class Desk:
         if open_browser:
             # in a window of its own, or a tab of the person's usual browser (settings.desk_window: window.py)
             # (with a one-time code, never the key: window_url; the profile read off the event loop, with the opening)
-            await asyncio.get_running_loop().run_in_executor(None, _open_window, self.window_url())
+            self.window_opened = await asyncio.get_running_loop().run_in_executor(None, _open_window,
+                                                                                  self.window_url())
         return self.url
 
     def _make_ready(self) -> None:
@@ -1006,9 +1018,7 @@ class Desk:
     def watch_command(self) -> str:
         """The command Claude runs in the background to wait for this desk's mail requests: the same in Git Bash,
         PowerShell and a Unix shell, and with no key in it (the watch reads this desk's watch file)."""
-        server = (config.PLUGIN_ROOT / "server").as_posix()
-        file = watch_path(self.port or DEFAULT_PORT).as_posix()
-        return f'uv run --quiet --frozen --project "{server}" job-apply-wait-mail --desk "{file}"'
+        return desk_link.watch_command(self.port or DEFAULT_PORT)
 
     def mail_watch(self) -> dict[str, Any]:
         """For Claude (open_job_desk, mail_requests): whether it should watch for the desk's mail requests (`watch`:
@@ -1173,6 +1183,66 @@ class Desk:
             return self._forbidden()
         await request.body()  # (read before the answer, whatever an older second start sent: see window_address)
         return JSONResponse({"url": self.window_url()}, headers={"Cache-Control": "no-store"})
+
+    async def claude_view(self, request: Request) -> Response:
+        """Claude in another process, linked to this desk (desk_link). A GET says whether Claude should watch for the
+        desk's mail requests, whether the desk's browser is open or a job going (`browser`: then Claude's process starts
+        none on the same profile), and whether this process is in practice mode (`never_submit`). A POST,
+        {"tool": name, "args": {...}}, runs that tool of server.py in this process and
+        answers its result, for the names in desk_link.LINKED alone: no setting, password, profile, quit, submit or
+        browser tool is reached from here. A name outside them is 404, what the tool refuses 400 with its words."""
+        allowed = self._allowed(request, api=True)
+        # (read before any answer, a refusal's too: Windows resets a connection closed with its body unread, and the
+        # caller sees no answer. Only so far: a body past twice the most is answered, and cut off, there)
+        raw, size = bytearray(), 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if allowed and size <= desk_link.MOST_BYTES:
+                raw += chunk
+            if size > 2 * desk_link.MOST_BYTES:
+                break
+        if not allowed:
+            return self._forbidden()
+        no_store = {"Cache-Control": "no-store"}
+        if request.method == "GET":
+            if request.query_params.get("linked") == "1":  # (open_job_desk; a browser tool's question is no link)
+                self.claude_linked_at = time.time()
+            going = bool(self.srv.browser.is_open or self._filling() or self.applier.work_going())
+            return JSONResponse({"emailed_codes": self.mail_watch(), "browser": going,
+                                 "never_submit": config.never_submit()}, headers=no_store)
+        if size > desk_link.MOST_BYTES:
+            return JSONResponse({"error": desk_link.TOO_MUCH}, status_code=413)
+        try:
+            body = json.loads(raw.decode("utf-8"), parse_constant=_no_such_number)
+        except (ValueError, RecursionError):  # (NaN and the like, or nested past reading, too)
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("args", {}), dict):
+            return self._bad(ValueError("The request should be a JSON object with a tool and its args."))
+        name = body.get("tool")
+        if not isinstance(name, str) or name not in desk_link.LINKED:
+            return JSONResponse({"error": "The Job Desk doesn't run that for Claude."}, status_code=404)
+        tool = getattr(self.srv, name)
+        args = body.get("args", {})
+        try:
+            inspect.signature(tool).bind(**args)
+        except TypeError:
+            return self._bad(ValueError(f"Those aren't the arguments {name} takes."))
+        self.claude_linked_at = time.time()
+        try:
+            return JSONResponse(await tool(**args), headers=no_store)  # (what can't be said in JSON is refused too)
+        except Exception as e:
+            if isinstance(e, self.srv._ANTICIPATED):  # (a refusal, in the tool's own words: as server.tool says it)
+                said = str(e.args[0]) if isinstance(e, KeyError) and e.args else str(e)
+                return self._bad(ValueError(said.strip().split("\n", 1)[0].strip() or type(e).__name__))
+            logging.getLogger(__name__).warning("%s failed for Claude's link (%s)", name, type(e).__name__)
+            return JSONResponse({"error": f"The Job Desk couldn't do that ({type(e).__name__})."}, status_code=500)
+
+    def claude_linked(self) -> bool:
+        """Is Claude at work with this desk from outside: a call on the link, or a watch of its mail requests, in the
+        last CLAUDE_LINKED_SECONDS (or a watch open now)?"""
+        now = time.time()
+        return (self.applier.mail_watchers > 0
+                or now - max(self.claude_linked_at, self.applier.mail_watched_at) < CLAUDE_LINKED_SECONDS)
 
     async def update_check_view(self, request: Request) -> Response:
         """The page's Check now: a look for a newer version now (never more than once a minute: UpdateCheck), and the
@@ -2885,9 +2955,9 @@ class Desk:
         return any(run.status in ("queued", "running") for run in self.applier.runs.values())
 
     def ask_indeed(self) -> None:
-        """Find jobs ran: keep the Indeed request for Claude (indeed.py), if the person's setting is on and the desk is
-        opened from Claude (a desk run on its own can't reach the connector): the titles being looked for and the
-        town, nothing else of the profile. With the setting off, none is kept."""
+        """Find jobs ran: keep the Indeed request for Claude (indeed.py), if the person's setting is on and Claude is
+        there to answer it (the desk is opened from Claude, or Claude is linked to one run on its own: claude_linked):
+        the titles being looked for and the town, nothing else of the profile. With the setting off, none is kept."""
         self.indeed_why = ""
         try:
             on = config.Profile.load().settings.indeed_search
@@ -2896,7 +2966,8 @@ class Desk:
         if not on:
             self.indeed.clear()  # (off means off: what was listed goes too)
             return
-        if self.standalone or config.never_submit():  # (no connector here; the live check asks nothing of anyone)
+        # (no Claude to reach the connector; the live check asks nothing of anyone)
+        if (self.standalone and not self.claude_linked()) or config.never_submit():
             self.indeed.request = None
             return
         area = search_area()
@@ -4024,6 +4095,8 @@ class Desk:
             "version": config.plugin_version(),
             # run on its own, not inside Claude's plugin: the page may offer Quit the Job Desk (/api/quit)
             "standalone": self.standalone,
+            # ...and Claude is linked to it from its own process: the page shows what Claude does there
+            "linked": self.standalone and self.claude_linked(),
             "update": self.updates.state(self.standalone),
             "data_pack": self.datapack.state(),
             "answers_problem": config.answers_problem(),
@@ -4545,10 +4618,10 @@ def _profile_jobs_at_once() -> Any:
     return settings.get("jobs_at_once") if isinstance(settings, dict) else None
 
 
-def _open_window(url: str) -> None:
+def _open_window(url: str) -> bool:
     """The desk's page at `url` in its window or a tab, as the profile's settings.desk_window says (read here: off the
-    event loop, where Desk.start calls this)."""
-    window.open_window(url, _desk_window())
+    event loop, where Desk.start calls this). Whether anything opened it."""
+    return bool(window.open_window(url, _desk_window()))
 
 
 def _first_line(e: BaseException) -> str:
@@ -5041,6 +5114,13 @@ def get_desk(srv: Any) -> Desk:
     return _desk
 
 
+def say_running(url: str) -> None:
+    """Say the desk runs, with its address, which holds the key, on the person's own terminal alone: what else reads
+    this may be Claude's."""
+    where = f"Job Desk: {url}" if on_a_terminal() else "The Job Desk is running."
+    print(f"{where}\nLeave this window open while you use it; Ctrl+C stops it.", flush=True)
+
+
 def serve(port: int, open_browser: bool = True) -> int:
     """Run the Job Desk on its own (without Claude Code) until its page quits it or Ctrl+C (desk_open.main, once no
     desk answers on the port)."""
@@ -5053,7 +5133,7 @@ def serve(port: int, open_browser: bool = True) -> int:
 
     async def run() -> None:
         url = await desk.start(port=port, open_browser=open_browser)
-        print(f"Job Desk: {url}\nLeave this window open while you use it; Ctrl+C stops it.", flush=True)
+        say_running(url)
         try:
             await desk.quitting.wait()  # (until the page's Quit the Job Desk; Ctrl+C ends the wait too)
         finally:

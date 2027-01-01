@@ -180,6 +180,9 @@ def test_a_tab_opens_when_the_profile_says_tab_when_theres_no_browser_and_when_i
     monkeypatch.setattr(window, "find_browser", find_browser)
     # the profile says tab: no browser is even looked for
     assert window.open_window(URL, "tab") == "tab"
+    with monkeypatch.context() as none:  # (no browser at all: nothing opened it)
+        none.setattr(window.webbrowser, "open", lambda url: False)
+        assert window.open_window(URL, "tab") == ""
     assert (started.programs, started.tabs, looked) == ([], [(URL,)], [])
     # no browser that can show a window of its own
     found[0] = None

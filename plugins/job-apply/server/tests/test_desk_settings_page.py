@@ -5,6 +5,7 @@ the real page in a browser. Made-up values only: the repo is public."""
 import asyncio
 import io
 import json
+import time
 import zipfile
 
 import pytest
@@ -665,6 +666,41 @@ def test_email_codes_and_documents_rows_only_with_claude_are_absent_on_a_desk_ru
     else:
         assert shown == {"email": [*email, "Let Claude read codes through Gmail"],
                          "documents": [*documents[:5], "Tailor my resume for each job", documents[5]]}, shown
+
+
+@pytest.mark.parametrize("linked, codes", [(False, False), (True, False), (False, True)],
+                         ids=["never linked", "linked", "on"])
+def test_a_desk_on_its_own_shows_what_claude_does_for_it_once_linked_or_on(srv, job_apply_home, linked, codes):
+    """Claude in its own process reads this desk's codes through Gmail and looks on Indeed for it: the page said the
+    one needs the desk opened from Claude, and hid the other's switch, so the person couldn't turn it off."""
+    _with_settings(job_apply_home, email_codes=codes)
+    desk = _idle_desk(srv)
+    desk.standalone = True
+    desk.claude_linked_at = time.time() if linked else 0.0
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page(viewport={"width": 1280, "height": 900})
+                await open_desk(page, desk, "settings/email")
+                seen = await page.evaluate("""() => [
+                    !!document.getElementById('set-email-codes').getClientRects().length,
+                    !document.getElementById('mail-claude').hidden, state.linked,
+                    document.getElementById('set-indeed-said').textContent]""")
+                if seen[0]:
+                    await _press(page, "settings/email", "#set-email-codes")
+                await browser.close()
+                return seen
+        finally:
+            await desk.stop()
+
+    row, part, said, indeed = run(go())
+    assert (row, part, said) == (linked or codes, linked or codes, linked)
+    assert ("Claude is linked to this desk" in indeed) is linked
+    assert ("this desk was opened on its own" in indeed) is not linked
+    if row:
+        assert _written(job_apply_home)["email_codes"] is not codes  # (and its switch turns it off, or on)
 
 
 # What the rows of Email codes and Resume and documents show: each switch on or off, the letters' model's box, and

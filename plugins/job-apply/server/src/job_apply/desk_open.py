@@ -9,19 +9,14 @@ import argparse
 import http.client
 import json
 import re
+import sys
 import urllib.request
-from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from . import config, window
+from . import config, desk_link, window
+from .desk_link import watch_path as watch_path  # (kept here too, where it's always been)
 
 DEFAULT_PORT = 8765
-
-
-def watch_path(port: int) -> Path:
-    """Where a running desk keeps its port and key for Claude's watch of its mail requests (job-apply-wait-mail): the
-    person's alone to read, and gone as the desk stops. Never on a command line, where other programs see it."""
-    return config.home() / f"desk_watch_{port}.json"
 
 
 def _desk_window() -> str:
@@ -35,24 +30,11 @@ def _desk_window() -> str:
 
 def running_desk(port: int) -> str | None:
     """The page of a Job Desk already running on this port, or None: its watch file's key (watch_path), as the desk
-    answering on the port takes it. A second start (the Start menu's Job Desk pressed again, or one Claude's plugin
-    serves) opens that desk's page, never a second desk on another port with the same queue and browser."""
-    try:
-        said = json.loads(watch_path(port).read_text(encoding="utf-8"))
-        token = said["token"]
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    if not isinstance(token, str) or not token or said.get("port") != port:
-        return None
-    ask = urllib.request.Request(f"http://127.0.0.1:{port}/api/safety", headers={"x-desk-token": token})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # (127.0.0.1 is never behind a proxy)
-    try:
-        with opener.open(ask, timeout=5) as answer:
-            if answer.status != 200:
-                return None
-    except (OSError, ValueError, http.client.HTTPException):
-        return None  # nothing on the port (a desk that ended without tidying up), or something else there
-    return f"http://127.0.0.1:{port}/?t={token}"
+    answering on the port takes it (desk_link.at). A second start (the Start menu's Job Desk pressed again, or one
+    Claude's plugin serves) opens that desk's page, never a second desk on another port with the same queue and
+    browser."""
+    link = desk_link.at(port)
+    return None if link is None else link.page_address()
 
 
 def window_address(url: str) -> str | None:
@@ -65,8 +47,8 @@ def window_address(url: str) -> str | None:
     # the connection now and then, and the second start then opened a tab: the Windows check of Nov 10)
     ask = urllib.request.Request(f"http://127.0.0.1:{parts.port}/api/window", data=b"", method="POST",
                                  headers={"x-desk-token": token, "content-type": "application/json"})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # (127.0.0.1 is never behind a proxy)
     try:
+        opener = desk_link.straight_opener()
         with opener.open(ask, timeout=5) as answer:
             coded = json.loads(answer.read().decode("utf-8")).get("url")
     except (OSError, ValueError, AttributeError, http.client.HTTPException):
@@ -79,6 +61,11 @@ def window_address(url: str) -> str | None:
     return coded
 
 
+def on_a_terminal() -> bool:
+    """Is what's printed read by a person at a terminal? (Under pythonw there is no stdout at all.)"""
+    return sys.stdout is not None and sys.stdout.isatty()
+
+
 def main(argv: list[str] | None = None) -> int:
     """Open the Job Desk: the page of the one already running, or else a desk run on its own (without Claude Code)."""
     ap = argparse.ArgumentParser(description="Open the Job Desk")
@@ -86,7 +73,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-browser", action="store_true", help="don't open the Job Desk's window")
     args = ap.parse_args(argv)
     if (url := running_desk(args.port)) is not None:
-        print(f"The Job Desk is already running: {url}", flush=True)
+        # (its address on the person's own terminal alone: the key in it shows the saved passwords, and what runs this
+        # may be Claude's)
+        said = f"The Job Desk is already running: {url}" if on_a_terminal() else "The Job Desk is already running."
+        print(said + (" Run this without --no-browser to open its window." if args.no_browser else ""), flush=True)
         if not args.no_browser:
             coded = window_address(url)
             if coded is not None:
