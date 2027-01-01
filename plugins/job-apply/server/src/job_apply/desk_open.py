@@ -79,9 +79,7 @@ def open_running(link: desk_link.Link, open_browser: bool) -> None:
     elif link.open_window() or (url is not None and window.open_window(url, "tab")):
         said += " Its window was opened."
     else:
-        # (it may run where no browser is found, as Claude's process can: asking it again would never open one)
-        said += (" It couldn't open its window. If you can't find one, quit that desk (or close Claude, if Claude "
-                 "opened it), then run job-apply-desk in a terminal.")
+        said += f" {desk_link.how_to_see_it()}"
     print(said, flush=True)
 
 

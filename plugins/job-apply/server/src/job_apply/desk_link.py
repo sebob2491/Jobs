@@ -88,6 +88,15 @@ def watch_command(port: int) -> str:
     return f'uv run --quiet --frozen --project "{server}" job-apply-wait-mail --desk "{watch_path(port).as_posix()}"'
 
 
+def how_to_see_it() -> str:
+    """What to say of a desk that was asked for its window and opened none (it runs where no browser is found, as
+    Claude's process can): asking it again never would, and nor would its shortcut, which asks the same desk. The whole
+    command, as the plugin's copy has no shortcut and by then Claude, which could tell them, is closed."""
+    server = (config.PLUGIN_ROOT / "server").as_posix()
+    return ("It couldn't open its window. If there is none to be found, close the Claude that opened it (or quit that "
+            f'desk), then run this in a terminal: uv run --project "{server}" job-apply-desk')
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """An answer that sends the call elsewhere is no answer: the key goes to the port it was meant for and nowhere."""
 

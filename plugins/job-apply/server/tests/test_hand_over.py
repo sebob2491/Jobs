@@ -348,13 +348,14 @@ def test_before_setup_nothing_is_queued_and_no_desk_is_started(srv, handed, job_
     assert not handed.applier.runs and handed.read == [] and not list(config.home().glob("desk_watch_*.json"))
 
 
-def test_with_no_desk_running_one_is_opened_with_its_window_and_given_the_jobs(srv, monkeypatch):
+@pytest.mark.parametrize("window_opens", [True, False])
+def test_with_no_desk_running_one_is_opened_with_its_window_and_given_the_jobs(srv, monkeypatch, window_opens):
     from job_apply import window
 
     monkeypatch.setattr(desk_module, "_desk", None)
     monkeypatch.setattr(pipeline.Applier, "start", lambda self: None)
     opened = []
-    monkeypatch.setattr(window, "open_window", lambda url, mode: opened.append(url) or mode)
+    monkeypatch.setattr(window, "open_window", lambda url, mode: opened.append(url) or (mode if window_opens else ""))
     job = saved(srv)
     assert run(srv.desk_jobs()) == {"open": False, "why": "The Job Desk isn't open: open it with open_job_desk()."}
     assert desk_module._desk is None and not opened
@@ -367,7 +368,8 @@ def test_with_no_desk_running_one_is_opened_with_its_window_and_given_the_jobs(s
 
     said, again = run(go())
     assert [q["job_id"] for q in said["queued"]] == [job["id"]] and len(opened) == 1
-    assert said["note"].endswith("The Job Desk was opened, with its window.") and "opened" not in again["note"]
+    assert said["note"].endswith("The Job Desk was opened, with its window.") is window_opens
+    assert ("close the Claude that opened it" in said["note"]) is not window_opens and "opened" not in again["note"]
     assert whys(again) == [hand_over._HAS["queued"]] and "emailed_codes" not in again
     assert said["emailed_codes"] == desk_module._desk.mail_watch()  # (as open_job_desk answers, which no one called)
     assert "watch_command" in said["emailed_codes"]

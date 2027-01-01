@@ -207,11 +207,15 @@ def test_the_window_is_said_to_be_opened_only_where_something_opened_it(srv, run
 
     said = run(srv.open_job_desk())
     assert said["already_open"] is True and said["opened_in_browser"] is False
-    assert "Look for its window" in said["note"] and running[1] not in json.dumps(said)
+    # (a second Claude too is told how to see it, with the whole command: no shortcut is sure to be there)
+    command = f'uv run --project "{config.PLUGIN_ROOT.as_posix()}/server" job-apply-desk'
+    assert "close the Claude that opened it" in said["note"] and command in said["note"]
+    assert running[1] not in json.dumps(said)
+    assert "Look for its window" in run(srv.open_job_desk(open_browser=False))["note"]
     assert desk_open.main(["--port", str(running[0])]) == 0
     # (asked again, that desk never could: what is said has to end in a window or an address)
     out = capsys.readouterr().out
-    assert "quit that desk (or close Claude" in out and "job-apply-desk in a terminal" in out and windows_opened == []
+    assert "quit that desk" in out and command in out and windows_opened == []
 
 
 def _an_older_desks_file(d):
@@ -408,7 +412,8 @@ def test_a_desk_claude_starts_says_its_window_opened_only_where_something_opened
             await d.stop()
 
     said = run(go())
-    assert said["opened_in_browser"] is False and "closes Claude" in said["note"], said
+    assert said["opened_in_browser"] is False and "close the Claude" in said["note"], said
+    assert " job-apply-desk" in said["note"] and "uv run --project" in said["note"]
 
 
 def test_practice_mode_in_claude_alone_is_said_not_to_be_the_desks(srv, job_apply_home, monkeypatch, windows_opened):
@@ -762,7 +767,7 @@ def test_an_older_desk_is_said_to_be_one_and_no_second_desk_starts(srv, job_appl
             with pytest.raises(Exception, match="is an older version. Press Update now"):
                 run(ask())
         said = run(srv.open_job_desk())
-    assert said["already_open"] is True and "Look for its window" in said["note"] and not windows_opened
+    assert said["already_open"] is True and "couldn't open its window" in said["note"] and not windows_opened
     assert "If it was opened from Claude, restart the Claude app." in said["note"]
 
 

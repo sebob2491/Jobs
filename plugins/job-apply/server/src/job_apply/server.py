@@ -1943,9 +1943,8 @@ async def open_job_desk(open_browser: bool = True) -> dict[str, Any]:
     opened = open_browser and desk.window_opened
     return {"opened_in_browser": opened,
             "note": "Press Find jobs on the page to search." if opened else
-            "No window could be opened from here, and the desk runs in this process. To see it, the user closes Claude "
-            "(which stops this desk), then opens the Job Desk with its Start menu shortcut, or by running "
-            "job-apply-desk in a terminal." if open_browser else "It runs with no window: open_job_desk() opens one.",
+            f"{desk_link.how_to_see_it()} (Give the user that command before they close Claude.)"
+            if open_browser else "It runs with no window: open_job_desk() opens one.",
             # whether Claude reads the desk's emailed codes through the Gmail connector, and the watch that waits for
             # them (the desk skill's references/gmail.md)
             "emailed_codes": desk.mail_watch()}
@@ -1955,7 +1954,9 @@ async def _open_running(link: desk_link.Link, open_browser: bool) -> dict[str, A
     """open_job_desk's answer for a desk running in another process, which opens its own window (Link.open_window):
     neither a key nor any address of it is handed back."""
     opened = open_browser and not link.busy and await asyncio.to_thread(link.open_window)
-    notes = ["The Job Desk is already open.", "Its window was opened." if opened else "Look for its window."]
+    notes = ["The Job Desk is already open.", "Its window was opened." if opened else
+             f"{desk_link.how_to_see_it()} (Give the user that command before they close Claude.)"
+             if open_browser and not link.busy else "Look for its window."]
     said: dict[str, Any] = {"already_open": True, "opened_in_browser": opened}
     about: dict[str, Any] | None = None
     if link.busy:
@@ -2021,7 +2022,8 @@ async def desk_apply(urls: list[str] | None = None, job_ids: list[int] | None = 
         raise ValueError("The Job Desk that was opening has closed. Nothing was handed over: try again.")
     said = await hand_over.take(desk, urls, job_ids)
     codes = desk.mail_watch()  # (as open_job_desk says it, which no one called)
-    opened = " The Job Desk was opened" + (", with its window." if desk.window_opened else ".")
+    opened = " The Job Desk was opened" + (", with its window." if desk.window_opened else
+                                           f". {desk_link.how_to_see_it()} (Give the user that command.)")
     if codes["watch"]:
         opened += " For its emailed codes, run emailed_codes' watch_command in the background."
     return {**said, "note": said["note"] + opened, "emailed_codes": codes}
