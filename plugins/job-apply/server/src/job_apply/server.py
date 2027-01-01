@@ -37,6 +37,7 @@ from .autofill import (SIGN_UP_DECLINED, asked_with, degree_major, documents_ask
                        plan_autofill, profile_entries, resolve_field)
 from .browser import BrowserSession, BrowserUnavailable, SiteDown, SubmitBlocked, final_text
 from .browser_uploads import AGAIN
+from .indeed import on_indeed
 from .mailbox import MailboxError, site_domain
 from .postings import FetchError, Posting, fetch_posting, finalize, parse_html
 from .recommend import avoided_title
@@ -525,8 +526,12 @@ async def ingest_job(url: str, use_browser: bool = False) -> dict[str, Any]:
             if opened.get("navigation_error"):
                 return {"saved": False, "error": f"The browser couldn't open the page: {opened['navigation_error']}"}
             posting = finalize(parse_html(await browser.html(), url))
+            posting.seen["landed"] = str(opened.get("url") or "")
         except BrowserUnavailable as e:
             return {"saved": False, "error": str(e)}
+    landed = str(posting.seen.get("landed") or "")
+    if on_indeed(landed) and detect_ats(url) != "indeed":  # a short link: kept as Indeed's, the person's to send
+        posting.url, posting.ats, posting.source = landed, "indeed", "indeed"
     posting.company = listed_employer(url) or posting.company
     job, created = tracker().upsert(posting.to_dict())
     return {"saved": True, "created": created, "job": job, "warnings": posting.warnings}

@@ -1034,6 +1034,34 @@ def test_a_workday_posting_takes_its_employers_listed_name_not_workdays_legal_en
     assert run(srv.ingest_job(other))["job"]["company"] == "100 Intel Corporation"
 
 
+def test_a_short_link_to_indeed_is_kept_as_indeeds(srv, monkeypatch):
+    """Saved under the short address, it was an employer's own posting to the desk: queued when Claude handed it over,
+    and filled. An Indeed application is the person's to send, so it's kept at the address the link led to."""
+    from job_apply.postings import Posting, finalize
+
+    there = "https://www.indeed.com/viewjob?jk=abc123"
+
+    async def fetched(url: str) -> Posting:
+        posting = finalize(Posting(url=url, title="Stocker", company="Acme", description="Stock shelves. " * 30))
+        posting.seen["landed"] = there if "short" in url else url
+        return posting
+
+    async def goto(url: str) -> dict:
+        return {"url": there}
+
+    async def html() -> str:
+        return "<title>Stocker | Acme</title><p>" + "Stock the shelves at night. " * 30
+
+    monkeypatch.setattr(srv, "fetch_posting", fetched)
+    monkeypatch.setattr(srv.browser, "goto", goto)
+    monkeypatch.setattr(srv.browser, "html", html)
+    for use_browser in (False, True):
+        job = run(srv.ingest_job(f"https://short.example/{use_browser}", use_browser=use_browser))["job"]
+        assert (job["url"], job["ats"], job["source"]) == (there, "indeed", "indeed"), use_browser
+    kept = run(srv.ingest_job("https://careers.example.com/a"))["job"]
+    assert (kept["url"], kept["ats"]) == ("https://careers.example.com/a", "company_site")
+
+
 def test_a_successfactors_career_site_posting_takes_its_employers_listed_name(srv, monkeypatch):
     """Run 116's posting reads: a SuccessFactors career site's posting names its employer as the site's own account
     does ("rogersco" for Rogers Corporation, "Busch" for Pfeiffer Vacuum, its owner). A posting on a listed

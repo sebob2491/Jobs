@@ -18,6 +18,8 @@ _DOMAINS: list[tuple[str, tuple[str, ...]]] = [(s.key, s.domains) for s in SYSTE
 _ORACLE_HOST = re.compile(r"(^|\.)fa(\.[a-z0-9-]+)?\.oraclecloud\.com$")
 _ORACLE_PATH = re.compile(r"^(?:/hcmui/candidateexperience)?/[a-z]{2}(?:-[a-z]{2})?/sites/[\w-]+/(?:job|"
                           r"requisitions/preview)/\d+")
+# Indeed's hosts: its country sites too (indeed.de, indeed.co.uk, indeed.com.mx), more than the table could name
+INDEED_SITE = re.compile(r"(?:^|\.)indeed\.(?:com|[a-z]{2}|com?\.[a-z]{2})$")
 # Employers whose career site runs a job system on their own address (companies.yaml)
 COMPANY_HOSTS = {h: s.key for s in SYSTEMS for h in s.company_hosts}
 
@@ -64,6 +66,8 @@ def shared_system(url: str | None) -> str | None:
     if _ORACLE_HOST.search(host) or (host == "oraclecloud.com" or host.endswith(".oraclecloud.com")) \
             and path.lower().startswith("/hcmui"):
         return "oracle_hcm"
+    if INDEED_SITE.search(host):
+        return "indeed"
     return None
 
 

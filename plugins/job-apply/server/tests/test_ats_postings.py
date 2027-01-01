@@ -4,8 +4,8 @@ import json
 import httpx
 from conftest import FIXTURES
 
-from job_apply.ats import (csod_parts, detect_ats, greenhouse_form_url, greenhouse_parts, host_of, lever_parts,
-                           linkedin_job_id, workday_parts)
+from job_apply.ats import (csod_parts, detect_ats, greenhouse_form_url, greenhouse_parts, host_of, job_board,
+                           lever_parts, linkedin_job_id, shared_system, workday_parts)
 from job_apply.postings import (FetchError, Posting, csod_context, fetch_posting, finalize, html_to_text, parse_html,
                                 place_in_text, posted_date, public_apply_url)
 
@@ -255,6 +255,13 @@ def test_a_job_system_is_known_by_its_host_not_by_words_elsewhere_in_the_address
     assert (detect_ats("https://lnkd.in/abc") == "linkedin"
             and detect_ats("https://uk.indeed.com/viewjob?jk=1") == "indeed")
     assert detect_ats("https://www.indeed.co.uk/viewjob?jk=1") == "indeed"
+    # Indeed's country sites are Indeed: a posting on one counted as an employer's own site, which the desk may send
+    for country in ("https://www.indeed.de/viewjob?jk=1", "https://indeed.com.mx/viewjob?jk=1",
+                    "https://de.indeed.com/viewjob?jk=1", "https://INDEED.FR/viewjob?jk=1"):
+        assert detect_ats(country) == shared_system(country) == job_board(country) == "indeed", country
+    for lookalike in ("https://indeed.com.evil.example/x", "https://notindeed.de/x", "https://indeed.example/x",
+                      "https://example.com/indeed.de/x"):
+        assert detect_ats(lookalike) == "company_site", lookalike
     for own, ats in (("https://careers.lamresearch.com/careers/job/1", "eightfold"),
                      ("https://jobs.infineon.com/careers/job/2", "eightfold"),
                      ("https://careers.qorvo.com/job/Greensboro/x/3/", "successfactors"),
