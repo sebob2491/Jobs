@@ -25,7 +25,8 @@ PAGES = {"home": "Home", "openings": "Openings", "applications": "Applications",
 # The cards each page shows (each by its heading's id, in the page's order) on a desk with a job stopped for the person,
 # one ready to submit and nothing sent in yet: Home's six cards (Next, then Getting started; not Done this visit), no
 # What's working card
-CARDS = {"home": ["next-h", "start-h", "needs-h", "done-h", "work-h", "thisweek-h"], "openings": ["list-h"],
+# (a job waits, so Home has Needs you first, and what isn't waiting under More)
+CARDS = {"home": ["next-h", "needs-h", "done-h", "work-h", "thisweek-h", "start-h"], "openings": ["list-h"],
          "applications": ["apps-h"], "answers": ["bank-h", "remembered-h"], "working": [],
          # (Settings opens on its Your profile panel, the design's D1: the other panels' cards are in the page, each
          # shown by its panel's address, test_desk_settings_page.py)
@@ -33,9 +34,9 @@ CARDS = {"home": ["next-h", "start-h", "needs-h", "done-h", "work-h", "thisweek-
          "help": ["how-h", "notes-card-h"]}
 # And the top bar's controls it shows while a search runs (Stop search shows only then, on the pages that have it)
 SEARCH = ["searched", "stop-search", "find"]
-TOP = {"home": ["searched", "mode", "week-btn", "stop-search", "find"],
-       "openings": ["area-btn", "searched", "mode", "stop-search", "find"],
-       "applications": ["area-btn", "searched", "mode", "stop-search", "find"],
+TOP = {"home": ["searched", "mode", "week-btn", "stop-search"],  # (a search runs: no Find jobs button)
+       "openings": ["area-btn", "searched", "mode", "stop-search"],
+       "applications": ["area-btn", "searched", "mode", "stop-search"],
        "answers": ["mode"], "working": ["mode", "week-btn"], "settings": ["mode"], "help": ["mode"]}
 QUIT_ASKS = "Quit the Job Desk? Jobs it is working on stop where they are. The queue is kept for next time."
 
@@ -154,7 +155,9 @@ def test_a_search_that_isnt_running_shows_no_stop_search_on_any_page(srv):
             await desk.stop()
 
     tops, hidden_find, find, enabled = run(go())
-    assert tops == {name: [c for c in TOP[name] if c != "stop-search"] for name in PAGES}, tops
+    # (and Find jobs is back where Stop search was)
+    assert tops == {name: [c for c in TOP[name] if c != "stop-search"]
+                    + (["find"] if "stop-search" in TOP[name] else []) for name in PAGES}, tops
     assert hidden_find is None and find.strip() == "Find jobs" and enabled, (hidden_find, find, enabled)
 
 

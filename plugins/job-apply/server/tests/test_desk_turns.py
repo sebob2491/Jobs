@@ -94,7 +94,7 @@ def test_next_the_counts_and_starts_walk_agree_whichever_group_is_first(srv, job
         await page.wait_for_selector("#next:not([hidden]) [data-act=start-all]")
         out = {"next": await page.inner_text("#next-said"), "title": await page.title(),
                "menu": await page.inner_text("#nav-home"),
-               "tiles": [await page.inner_text("#tile-needs .num"), await page.inner_text("#tile-ready .num")],
+               "tiles": [await page.text_content("#tile-needs .num"), await page.text_content("#tile-ready .num")],
                "starts": await page.locator("[data-act=start-all]").count(),
                "strip": await page.locator("#waits .waiting").all_inner_texts(),
                "old": await page.locator("[data-act=next-show]").count()}

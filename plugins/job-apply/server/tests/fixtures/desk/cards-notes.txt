@@ -3,15 +3,8 @@ Next
 2 jobs need you, about 2 minutes: 2 to look at.
 Start
 
-## start-h
-Getting started
-3 setup steps left.
-Show
-Hide this
-
 ## needs-h
 Needs you
-2
 Technician · Example Stuck Stuck
 Show in browser
 I couldn't find the button that moves this application on. Press the page's Next or Continue button in the desk's browser window, then press Carry on here.
@@ -51,13 +44,19 @@ answers
 0
 interviews
 
+## start-h
+Getting started
+3 setup steps left.
+Show
+Hide this
+
 ## list-h
 Openings
 Recommended
 3
 All
 3
-Apply to the best 10
+Pick the best 10
 10
 25
 All

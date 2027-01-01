@@ -39,6 +39,8 @@ async def _go(srv, monkeypatch, state, job_id, where, press):
 
             await page.route(f"**/api/job/{job_id}/remember", answer)
             await open_desk(page, desk, "home")
+            await page.wait_for_selector("#plugin-version:not(:empty)")
+            await page.evaluate("() => document.getElementById('needs-more').click()")  # (Show N more: every card)
             await page.evaluate("() => document.querySelectorAll('[data-open][aria-expanded=false]')"
                                 ".forEach((b) => b.click())")
             await page.wait_for_selector(".offer")

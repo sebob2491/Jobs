@@ -277,7 +277,8 @@ def test_the_banner_names_the_job_waited_on_and_the_profile_gaps_are_in_words(sr
                 assert said.startswith("Your profile needs "), said
                 assert "your resume file" in said and "your answer about visa sponsorship" in said, said
                 assert "documents.resume" not in said
-                notices = await page.inner_text("#notices")
+                # (the tip waits under More while a job waits)
+                notices = await page.inner_text("#notices") + await page.text_content("#more-notices")
                 assert "common questions are not answered yet. Answer them" in notices, notices
                 assert "us_government_employee" not in notices, notices
                 await browser.close()
@@ -793,7 +794,7 @@ def test_the_desk_searches_by_itself_only_with_its_switch_on_and_a_search_can_be
                 await page.wait_for_selector("#stop-search:not([hidden])")
                 assert desk.search["auto"] is True
                 assert "Searching by itself" in await page.inner_text("#searched")
-                assert await page.is_disabled("#find")
+                assert await page.is_hidden("#find")  # (Searching... and Stop search say it)
                 n = len(searched)
                 await page.click("#stop-search")
                 await page.wait_for_selector("#stop-search", state="hidden")
@@ -6658,8 +6659,10 @@ def test_a_problem_is_red_a_tip_is_blue_and_a_wait_is_yellow(srv, job_apply_home
                 await page.goto(desk.url)
                 await page.wait_for_selector("#next [data-act=start-all]")  # (what waits: Next, on Home)
                 await page.wait_for_selector("#notices .notice.bad")
-                notices = await page.eval_on_selector_all("#notices > *, #waits > *",
-                                                          """ns => ns.map((n) => [n.className, n.innerText,
+                notices = await page.eval_on_selector_all("#notices > *, #waits > *, #more-notices > *",
+                                                          # (a tip under a closed More has no innerText)
+                                                          """ns => ns.map((n) => [n.className,
+                                                              n.innerText || n.textContent,
                                                               getComputedStyle(n).backgroundColor])""")
                 colors = await page.evaluate("""() => Object.fromEntries(['--warn-bg', '--info-bg', '--bad-bg'].map((v) =>
                     { const p = document.createElement('p'); p.style.background = `var(${v})`; document.body.append(p);
@@ -6718,7 +6721,7 @@ def test_a_job_ready_to_submit_is_listed_first(srv, job_apply_home):
             async with person_browser() as browser:
                 page = await browser.new_page()
                 await open_desk(page, desk, "home")
-                await page.wait_for_selector("#done-count:not([hidden])")
+                await page.wait_for_selector("#done > .task")  # (the pill is hidden while a job waits)
                 order = [await page.eval_on_selector_all(f"#{at} .task h3 .pill", "ps => ps.map((p) => p.innerText)")
                          for at in ("done", "needs", "finished")]
                 count = await page.eval_on_selector("#done-count", """p => [p.innerText, p.className,
