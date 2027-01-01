@@ -2841,7 +2841,7 @@ async function keepAsked(asks) {
       throw new Error(`Your answer to \u201c${q.ask}\u201d couldn't be saved, so nothing was queued: ${e.message}`);
     }
     changes += 1;
-    asksPicked.delete(q.id);
+    if (asksPicked.get(q.id) === answer) asksPicked.delete(q.id);  // (never one picked since, in a window opened later)
   }
 }
 let preflightTurn = 0;  // (each opening of the window its own: a save begun in one closed since answers for no other)
@@ -2889,7 +2889,7 @@ function askPreflight(lines, none = "", asks = []) {
     const file = await pickResumeFile();
     if (!file || !d.open) return;
     pick.disabled = true;
-    try { resumeSaved(await sendResume(file)); d.close("picked"); } catch (e) { said.textContent = e.message; said.hidden = false; }
+    try { resumeSaved(await sendResume(file)); if (turn === preflightTurn) d.close("picked"); } catch (e) { if (turn === preflightTurn) { said.textContent = e.message; said.hidden = false; } }
     pick.disabled = false;
   };
   return new Promise((resolve) => {

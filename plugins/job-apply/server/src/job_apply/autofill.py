@@ -202,8 +202,9 @@ _START_FROM_OFFER = re.compile(r"(?:\w+) (?:day|week|month)s? (?:after|from) (?:
 _START_NOW = re.compile(r"(?:available )?immediately(?: available)?|right away|asap")
 _ANY_WAIT = re.compile(r"\b(?:days?|weeks?|months?|years?|notice)\b")
 _BOUNDED = re.compile(r"\b(?:more|over|less|fewer|under|before|least|longer|later)\b")
-_ONLY_AFTER = re.compile(r"\b(?:after|following|upon|with|given|once|pending|subject|when)\b(?! no\b)"
-                         r".*\b(?:days?|weeks?|months?|years?|notice)\b")
+_ONLY_AFTER = re.compile(r"\b(?:after|following|upon|with|given|once|pending|subject|when|if|but|need|needs|must|"
+                         r"requires?)\b(?! no\b)(?!.*\bno\b.*\bnotice\b).*\b(?:days?|weeks?|months?|years?|notice)\b"
+                         r"|(?<!\bno )(?<!\bwithout )\bnotice\b(?!.*\bno\b)")
 
 
 def _another_start(answer: Any, option: str) -> bool:

@@ -165,7 +165,8 @@ def test_the_window_before_apply_asks_the_four_most_asked_and_apply_keeps_them_a
                 "more": await page.inner_text("#preflight-more"), "want": want, "left": left}
         await page.locator(f"#preflight-questions [data-ask={want[0]}][value=No]").check()
         await page.click("#preflight-apply")
-        await _until(lambda: desk.applier.tasks)
+        # (the browser may tell of the request a moment after the desk has it)
+        await _until(lambda: desk.applier.tasks and len(posts) > 1)
         seen["posts"] = list(posts)
         desk.listings.append({"company": "Example Etch", "title": "Second Tech", "ats": "greenhouse",
                               "url": "https://boards.greenhouse.io/example/jobs/2", "location": "Phoenix, AZ",
@@ -219,7 +220,7 @@ def test_an_answer_that_cannot_be_kept_queues_nothing_and_says_so_and_apply_work
         said, tasks = await page.inner_text("#preflight-said"), list(desk.applier.tasks)
         broken[0] = False
         await page.click("#preflight-apply")
-        await _until(lambda: desk.applier.tasks)
+        await _until(lambda: desk.applier.tasks and len(posts) > 2)
         return first, said, tasks, [at for at, _ in posts]
 
     first, said, tasks, posts = _applying(srv, body)
@@ -238,19 +239,25 @@ def test_a_slow_save_in_a_window_closed_since_applies_nothing_in_the_next_one(sr
             await route.continue_()
         await page.route("**/api/bank", slow)
         first = (await page.evaluate(ASKS))[0]
-        await page.locator(f"#preflight-questions [data-ask={first}]").first.check()
+        await page.check(f"#preflight-questions [data-ask={first}][value=Yes]")
         await page.click("#preflight-apply")
         await page.keyboard.press("Escape")
         await page.wait_for_selector("#preflight", state="hidden")
         await page.click("#apply")
         await page.wait_for_selector("#preflight[open]")
         ready = await page.is_enabled("#preflight-apply")
+        await page.check(f"#preflight-questions [data-ask={first}][value=No]")
         async with page.expect_response("**/api/bank"):
             held.set()
         await page.wait_for_timeout(500)
-        return ready, await page.locator("#preflight[open]").count(), list(desk.applier.tasks), [at for at, _ in posts]
+        shown, tasks = await page.locator("#preflight[open]").count(), list(desk.applier.tasks)
+        seen = [ready, shown, tasks, [at for at, _ in posts]]
+        # (and what was picked in the second window while the first's was being kept is what is kept)
+        await page.click("#preflight-apply")
+        await _until(lambda: desk.applier.tasks)
+        return seen, _kept() == {first: "No"}
 
-    assert _applying(srv, body) == (True, 1, [], ["bank"])
+    assert _applying(srv, body) == ([True, 1, [], ["bank"]], True)
 
 
 def test_the_windows_link_goes_to_your_answers_and_what_was_picked_waits(srv, job_apply_home):

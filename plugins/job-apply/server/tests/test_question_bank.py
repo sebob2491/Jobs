@@ -942,6 +942,11 @@ START_LISTS = {
                     (["Immediately after two weeks' notice", "Later"], None), (["ASAP", "2 weeks"], None),
                     (["Immediately, no notice required", "2 weeks"], "Immediately, no notice required"),
                     (["Immediately with two weeks' notice", "In a month"], None),
+                    (["Immediately, 2 weeks notice required", "In a month"], None),
+                    (["Immediately but need 2 weeks", "In a month"], None),
+                    (["Immediately if notice is given", "In a month"], None),
+                    (["Immediately upon offer, no notice needed", "In a month"],
+                     "Immediately upon offer, no notice needed"),
                     (["Immediately (0-2 weeks)", "2-4 weeks"], "Immediately (0-2 weeks)")],
     "Two weeks after an offer": [(["As soon as possible", "Two weeks from offer", "One month from offer"],
                                   "Two weeks from offer"),
@@ -971,9 +976,10 @@ def test_a_start_kept_picks_no_other_start_in_a_list(said):
     for options, picked in START_LISTS[said]:
         assert autofill.choose_option(said, options) == picked, (said, options)
         for prof in (_kept("start_date", said), config.Profile({"preferences": {"earliest_start": said}})):
-            ans = autofill._resolve_field({"id": "x", "kind": "select", "label": "When can you start?",
-                                           "options": options}, prof)
-            assert ans is None or not autofill._another_start(said, ans.value), (said, options, ans)
+            ans = autofill.resolve_field({"id": "x", "kind": "select", "label": "When can you start?",
+                                          "options": options}, prof)
+            chosen = ans and autofill.choose_option(ans.value, options)
+            assert chosen is None or not autofill._another_start(said, chosen), (said, options, ans)
 
 
 def test_what_setups_three_starts_put_into_a_date_box_and_a_text_box():
