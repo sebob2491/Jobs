@@ -923,6 +923,16 @@ def _forward(a: dict[str, Any]) -> bool:
     return not a.get("step_tab") and bool(_FORWARD.match(final_text(str(a.get("text") or ""))))
 
 
+# A step of Oracle's application, by its address (Oracle Recruiting Cloud's candidate pages)
+_ORACLE_STEP = re.compile(r"/sites/[^/]+/(?:[^/]+/)*job/[^/]+/apply/section/\d+/?$", re.I)
+
+
+def _apply_step(data: dict[str, Any]) -> bool:
+    """Is this page a step of an application by what it says alone, boxes or none: its number ("step 3 of 4"), or
+    Oracle's address for one (a draft opened again at a step that has only Add buttons)?"""
+    return bool(step_numbers(data)) or bool(_ORACLE_STEP.search(urlparse(str(data.get("url") or "")).path))
+
+
 _STEP_OF = re.compile(r"\bstep (\d+) of (\d+)\b", re.I)  # a progress bar's place: "current step 3 of 6"
 # A sign-up for job alerts, a newsletter or a talent community (the form reader's SIDE_BOX), beside an
 # application or on the page that thanks the person for one: its boxes and button are never the application's. What
@@ -8450,6 +8460,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 ps.pressed_on.pop()
                 run.pass_presses = len(ps.pressed)
                 return then
+        if not account and _forward(lap.action) and (run.seen_form or _apply_step(lap.data)):
+            await self._entries_left(run)
         run.did("pressed", lap.action)
         run.went_in.over.going_on(lap.data)
         before = run.maybe
@@ -9072,6 +9084,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if (then := await self._at_the_press(run, data, follows)) is not _Then.ON:
             return then if then is _Then.STOP else None  # (theirs to press by now, as above)
         run.went_in.over.keep_asked(data)
+        await self._entries_left(run)
         before, been = _step_place(data), {(k[0], k[1], k[4]) for k in ps.pressed if len(k) > 4}
         run.did("pressed", button)
         was = run.maybe

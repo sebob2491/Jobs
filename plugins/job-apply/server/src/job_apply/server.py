@@ -2475,7 +2475,7 @@ async def submit_application(job_id: int | None = None, user_confirmed: bool = F
                 f"{len(held.look_at)} thing{'' if len(held.look_at) == 1 else 's'} for the person to look at before it "
                 "goes. Ask the person to look at the card, and submit only on their go-ahead (user_confirmed=true)."}
     # (or one it stopped part way, with such a thing on a page it had filled: its card lists them once it's ready)
-    if held is not None and held.went_in.over.looks and not user_confirmed:
+    if held is not None and (held.went_in.over.looks or held.went_in.over.left_out) and not user_confirmed:
         return {"submitted": False, "reason": "Not pressed: the Job Desk found something on this application that "
                 "isn't the person's or their profile's. Ask the person to look it over in the desk's browser window, "
                 "and submit only on their go-ahead (user_confirmed=true)."}
