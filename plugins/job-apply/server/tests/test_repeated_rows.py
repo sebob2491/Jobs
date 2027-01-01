@@ -100,7 +100,7 @@ def test_the_card_names_the_row_and_sends_its_key(srv):
 
     html = run(draw())
     for q, drawn in zip(types, html):
-        assert f"in the row “{q['row_text']}”" in drawn, drawn
+        assert f"your level at “{q['row_text']}”" in drawn, drawn  # (a skills table's row is its skill)
         assert f'data-q=" | Type* |  | {q["row_text"]}"' in drawn and "data-remember" not in drawn, drawn
 
 

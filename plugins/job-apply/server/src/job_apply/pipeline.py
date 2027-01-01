@@ -61,7 +61,7 @@ from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATI
 from .never import (ANYWHERE, CALLS_OR_TEXTS, EMAILS, FUTURE_ROLES, GATE_OWN, GATE_PAGE, MAIL, NEVER,
                     PARAGRAPH_WORDS, PRECISE, _never_for_them)
 from .pipeline_accounts import AccountsMixin, account_known, note_account
-from .pipeline_filling import FillingMixin
+from .pipeline_filling import AskedBoxes, FillingMixin
 from .pipeline_letters import LettersMixin
 from .pipeline_mail import MailAsk, MailMixin
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
@@ -1289,6 +1289,8 @@ LAST_ACTION_KEPT = 300  # characters of a last action's target kept (Run.did): s
 STOP_CODES = frozenset({
     # what the form asks that the desk can't answer from the profile
     "questions", "profile_gap", "degree_list", "box_refused_answer", "box_not_filled", "upload_not_kept",
+    # a skill the person chose to take out, left for them to finish
+    "skill_theirs",
     "resume_not_remade",
     # a step that wouldn't go on, or no way found into or through the application
     "step_not_saved", "no_step_button", "button_greyed", "no_way_in", "too_long", "agreement_stayed",
@@ -1312,7 +1314,8 @@ CORRECTABLE = frozenset({"questions", "box_refused_answer", "box_not_filled", "r
                          "degree_list", "profile_gap"})
 # The stops whose page's boxes are the application's, where what the person puts in one is told (Applier.hear): never a
 # bot check, a CAPTCHA, a sign-in, an emailed code or an account's page
-HEARD = CORRECTABLE | {"button_greyed", "no_step_button", "upload_not_kept", "not_submitted", "your_submit"}
+HEARD = CORRECTABLE | {"button_greyed", "no_step_button", "upload_not_kept", "not_submitted", "your_submit",
+                       "skill_theirs"}
 # The kinds of box a fix is read from (never a tick box, a file or a password): a choice, or a count typed in a
 # one-line box (never a paragraph's box: Applier._fix_offer)
 _CORRECTED_CHOICES = frozenset({"select", "radio_group", "combobox", "listbox"})
@@ -1603,6 +1606,11 @@ def _since(at: float) -> str:
         return _clock(at)
     return f"{time.strftime('%b', t)} {t.tm_mday} at {_clock(at)}"
 
+# the choice a skill row's question has after the site's own, on the card alone: never a box's choice, never kept
+TAKE_OUT = "Not one of my skills: take it out"
+# What a card that asks about such rows says of them, only on the pages known to do it (Cornerstone's: `site_adds`)
+SITE_ADDS = "This site may have added these skills to the form by itself, from your resume."
+
 
 @dataclass
 class Run:
@@ -1764,6 +1772,15 @@ class Run:
     reset_no_mail: bool = False
     reopened_elsewhere: bool = False  # its sign-in page, opened again, led elsewhere: the job opened again (once a job)
     schools_dropped: list[str] = field(default_factory=list)  # education blocks deleted (_drop_unfit_school)
+    # skill rows the person chose on the card to take out (the box's key: the row's words), those the desk has pressed
+    # the delete of (never offered again), and every skill row asked about (kept out of reports: the card's alone)
+    take_out: dict[str, str] = field(default_factory=dict)
+    took_out: set[str] = field(default_factory=set)
+    # the row whose delete the desk pressed and couldn't tell what came of it, until the page shows it gone: no other
+    # row's delete is pressed before that; and whether other rows chosen to go were left for it (said on the next card)
+    row_pressed: str = ""
+    rows_left: bool = False
+    skill_words: set[str] = field(default_factory=set)
     schools_tried: list[str] = field(default_factory=list)  # and those whose Delete was pressed, gone or not
     reopened: int = 0  # times _back_to_sign_in opened the job again: a press before one is another visit's
     # The job's sign-ins pressed with the saved password, and which password that was (a digest): a Run
@@ -1864,6 +1881,10 @@ class Run:
     # alert while it is (Run.quiet_repeat), its tab not brought up (Applier._bring_forward)
     repeat_stop: bool = False
     once_page: dict[str, tuple] = field(default_factory=dict)  # where each this-application answer went in
+    # by an answer's key: the boxes a card asked under it, and those it didn't (FillingMixin._boxes_asked); and the
+    # answers held back since the page has other boxes than those, with the page and how many times (_hold_answer)
+    once_boxes: dict[str, AskedBoxes] = field(default_factory=dict)
+    once_held: dict[str, tuple[tuple, int]] = field(default_factory=dict)
     # optional boxes (placed_key) the site emptied of the person's answer after its second try, each with its label's
     # key: left empty, not filled again while they stay optional and unflagged (_fill_once); the person's answer to the
     # question again takes it off (Desk's answers)
@@ -2065,6 +2086,7 @@ class Run:
                                 "account_page", "account_finished", "verifying", "verify_resent", "mail_looks",
                                 "mail_last", "entries_short", "entries_told", "entries_ok", "entries_closed",
                                 "entries_whole",
+                                "take_out", "took_out", "row_pressed", "rows_left", "skill_words",
                                 "account_answers", "past_places", "ends_looked", "form_at", "left_wrong",
                                 "employer_mail", "others_mail", "went_in", "left_page", "begun_before",
                                 "cards_open", "cards_by_hand",
@@ -2091,7 +2113,7 @@ class Run:
                                 "mail_texted", "form_shapes", "rechecked", "before_apply",
                                 # (the person's answers for this application alone, as typed on its card: never sent
                                 # to the page, which has no use for them, on every poll of the state)
-                                "once", "once_page")},
+                                "once", "once_page", "once_boxes", "once_held")},
                 # (its try by itself after the site's error, on its card alone: Try now; and a try called off where its
                 # tab said it went in: I submitted it myself first)
                 "retry_at": self.retry_at if self.status == "needs_you" else 0.0,
@@ -4929,7 +4951,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         hidden = {v for v in set(_secret_values()) | _texts(run.once) | {run.sign_in_key}
                   | {str(e.get("value") or "") for e in list(run.went_in.answers.values()) if e.get("kind") == "answer"}
                   if len(v.strip()) >= 4}
-        hidden |= {v for v in _texts(run.account_answers) | _past_places(run)
+        hidden |= {v for v in _texts(run.account_answers) | _past_places(run) | run.skill_words
                    | {mail[1] for mail, job_id in list(_MAIL_TAKEN.items()) if job_id == run.job_id}
                    if len(v.strip()) >= 3}
         return {v for v in hidden if " ".join(v.split()).casefold() not in _DESK_WORDS}
@@ -5620,8 +5642,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         it doesn't answer, or boxes the desk couldn't fill. The questions come along on each card, so
         they can be answered meanwhile. True when it paused."""
         unfilled, pending = _unfilled(pending)
-        couldnt = f" {_couldnt_fill(unfilled)}" if unfilled else ""
-        them = "it" if len(pending) == 1 else "them"
+        asks = [q for q in pending if not q.get("in_browser")]  # (the rest is theirs to fill in the browser)
+        more = _more_boxes_said(pending)
+        couldnt = (f" {more}, then press Carry on." if more else "") + (
+            f" {_couldnt_fill(unfilled)}" if unfilled else "")
+        them = "it" if len(asks) == 1 else "them"
         # a file for one of the profile's other documents (transcripts, a reference list, certificates: NSHE's Workday
         # and Las Vegas Valley Water District's, the live check) that it has none of: the slot to fill is named, or the
         # person attaches it
@@ -5658,28 +5683,34 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                        f"The form wants {noplace}: {named}. "
                                        f"{attach[0].upper()}{attach[1:]}, then press Carry on.")
                         + (f" {gaps}" if gaps else "")
-                        + (f" It also has {_count(len(pending), 'question')} your profile doesn't answer."
-                           if pending else "")
+                        + (f" It also has {_count(len(asks), 'question')} your profile doesn't answer."
+                           if asks else "")
                         + couldnt, pending, code="profile_gap")
         elif gaps:
             self._pause(run, "stuck",
-                        gaps + (f" It also has {_count(len(pending), 'other question')}, here." if pending else "")
+                        gaps + (f" It also has {_count(len(asks), 'other question')}, here." if asks else "")
                         + couldnt, pending, code=gap_code)
+        elif pending and not asks:
+            self._pause(run, "stuck", (f"{_couldnt_fill(unfilled)} " if unfilled else "")
+                        + f"{more}, then press Carry on.", pending, code="questions")
         elif pending:
             # (an optional question of theirs alone, an ID at this employer: Save and carry on with it left empty
             # leaves it empty)
-            optional = all(q.get("employer_id") and not q.get("required") for q in pending)
+            optional = all(q.get("employer_id") and not q.get("required") for q in asks)
             # (what's asked about one past job or school is never remembered, Desk._take_answers, nor is an answer that
             # agrees to what the desk never agrees to: the card says each)
-            of_one = [one_entrys(q) for q in pending]
-            keeps = ", for this application only." if all(
-                one or named_by_its_choices(q) for q, one in zip(pending, of_one)) else "." if all(
-                one or named_by_its_choices(q) or yes_agrees(q) for q, one in zip(pending, of_one)) else (
+            of_one = [one_entrys(q) for q in asks]
+            # (nor is one of several boxes with the same words, a row's)
+            never = [one or named_by_its_choices(q) or bool(q.get("twin")) for q, one in zip(asks, of_one)]
+            keeps = ", for this application only." if all(never) else "." if all(
+                n or yes_agrees(q) for q, n in zip(asks, never)) else (
                 f", and remembers {them} for next time unless you untick that."
-                + (" What's asked about one past job or school is for this application only." if any(of_one) else ""))
-            self._pause(run, "questions", f"{_count(len(pending), 'question')} your profile doesn't answer. Answer "
+                + (" What's asked about one past job or school is for this application only." if any(of_one) else "")
+                + (" What's asked about one row of the form is for this application only."
+                   if any(q.get("twin") for q in asks) else ""))
+            self._pause(run, "questions", f"{_count(len(asks), 'question')} your profile doesn't answer. Answer "
                         f"{them} here: the desk fills {them} in" + keeps
-                        + (f" {'It is' if len(pending) == 1 else 'They are'} optional: to leave {them} empty, press "
+                        + (f" {'It is' if len(asks) == 1 else 'They are'} optional: to leave {them} empty, press "
                            "Save and carry on." if optional else "")
                         + couldnt, pending, code="questions")
         elif unfilled:
@@ -5710,11 +5741,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                       **({"error": "the page didn't keep what was filled in"} if f in lost
                          else {"error": "the page doesn't take what's in it"} if f in refused else {})}
                      for f in boxes]
+        questions = self._boxes_asked(run, data, questions)
         them = "it" if len(boxes) == 1 else "them"
-        lead = (f"Answer {them} here and the desk fills {them} in, or fill {them} in in the desk's browser window "
-                "and press Carry on." if boxes
+        more = _more_boxes_said(questions)
+        lead = (f"{more}, then press Carry on." if boxes and all(q.get("in_browser") for q in questions) else
+                f"Answer {them} here and the desk fills {them} in, or fill {them} in in the desk's browser window "
+                "and press Carry on." + (f" {more}, then press Carry on." if more else "") if boxes
                 else f"Attach the file {_left_said(files)} wants in the desk's browser window, then press Carry on.")
-        self._pause(run, "questions" if boxes else "stuck",
+        self._pause(run, "questions" if any(not q.get("in_browser") for q in questions) else "stuck",
                     lead + f" {_cap(whose)} page still has {_boxes_said(len(left))} empty ({_left_said(left)})"
                     + (f"; I filled {_left_said(lost)}, but the page didn't keep {'it' if len(lost) == 1 else 'them'}"
                        if lost else "")
@@ -6370,6 +6404,16 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # (one about one past job or school says so, for its card: no Remember, and answered for its own box; one whose
         # agreeing answer is never remembered says so too, and one whose question the page doesn't name)
         run.questions = list(questions or [])
+        run.skill_words |= {str(q["skill_row"]) for q in run.questions if q.get("skill_row")}
+        run.questions = [{k: v for k, v in q.items() if k != "take_out"}
+                         if q.get("skill_row") in run.took_out or run.row_pressed else q for q in run.questions]
+        if run.rows_left and any(q.get("skill_row") for q in run.questions):
+            run.rows_left = False
+            run.reason = reason = (f"{reason} The desk pressed Delete beside one skill you chose, and it is still "
+                                   "listed, so it took out no other. Delete the rest yourself in the desk's browser "
+                                   "window, or give each a level here.")
+        if any(q.get("site_adds") for q in run.questions):
+            run.reason = reason = f"{reason} {SITE_ADDS}"
         for mark, says in (("one_entrys", one_entrys), ("each_time", yes_agrees), ("unnamed", named_by_its_choices)):
             run.questions = [{**q, mark: True} if says(q) else q for q in run.questions]
         if not any(q.get("account") for q in run.questions):
@@ -7492,6 +7536,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     await self._add_blocks(run, ps, section, lap.data, step, words)
         # a cover letter box while the job's letter is still being written: waited for (no part of the pass's own time)
         ps.began += await self._letter_ready(run, lap.data)
+        # a skill row the person chose on the card to take out, before the profile's answers go in
+        if (run.take_out or run.row_pressed) and (then := await self._take_out_row(run, lap.data)) is not _Then.ON:
+            return then
         # a resume kept from before in its box (Workday's), where this job has one tailored for it: deleted, for
         # the fill to put the tailored one in its place; or, once the page is filled, the person's (paused)
         replacing = await self._replace_kept(run, lap.data)
@@ -7551,6 +7598,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # a question the site has since answered itself (Oracle fills County from the ZIP
         # picked); one whose answer was turned down (it has an error) is still asked
         now = {f["id"]: f for f in lap.data.get("fields") or []}
+        # (a row's words as they are now: a row's box filled just now names it, and the answer is found by them)
+        for q in pending:
+            if (box := now.get(q.get("id"))) is not None:
+                for mark in ("twin", "row_text", "skill_row", "site_adds", "take_out"):
+                    q.pop(mark, None)
+                    if box.get(mark):
+                        q[mark] = box[mark]
         # a box drawn again has a new id: found by its label, when no other box has it
         # (Workday's Month / Day / Year boxes are all "Date")
         by_label: dict[str, list[dict[str, Any]]] = {}
@@ -7610,7 +7664,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         short = self._short_entries(run) if on_experience else {}
         if short:  # (first on the card: the rest of what it needs comes after)
             gaps = f"{_short_said(_site(run, lap.data), short)} {gaps}".strip()
-        pending = await self._said_above(pending)
+        pending = self._boxes_asked(run, lap.data, await self._said_above(pending))
         # (as it's left, gone on from or stopped on, where the person may take it on themselves: what on it isn't the
         # profile's or theirs, but the boxes they're asked about now)
         await self._look_over(run, lap.data, asked={str(q.get("id")) for q in pending})
@@ -9971,8 +10025,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._pause(run, "stuck",
                     before + "Not ready to submit: " + "; ".join(parts)
                     + ". Fix it in the desk's browser window, then press Carry on: the desk checks the page again.",
-                    [{**asked_with(f, _QUESTION_KEYS), "required": True}
-                     for f in left if f.get("kind") != "file"],
+                    self._boxes_asked(run, data, [{**asked_with(f, _QUESTION_KEYS), "required": True}
+                                                  for f in left if f.get("kind") != "file"]),
                     code="review_errors")
         return True
 
@@ -13707,7 +13761,20 @@ def _rowed(data: dict[str, Any]) -> dict[str, Any]:
 
 
 # What a box read on the page is asked with on the card
-_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "role", "twin", "row_text")
+_QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "role", "twin", "row_text",
+                  "skill_row", "site_adds", "take_out")
+
+
+def _more_boxes_said(questions: list[dict[str, Any]]) -> str:
+    """What a card says of the boxes on it that are the person's to fill in the browser: an answer given for one can't
+    be told from an answer for another (FillingMixin._boxes_asked). Nothing where there are none; the card says to
+    press Carry on after it."""
+    named = list(dict.fromkeys(_short(clean_label(q.get("label") or "") or "question")
+                               for q in questions if q.get("in_browser")))
+    if not named:
+        return ""
+    return (f"The form now has more than one “{'” and more than one “'.join(named)}” box, and the desk can't "
+            f"tell them apart. Fill {'it' if len(named) == 1 else 'them'} in yourself in the desk's browser window")
 
 
 def placed_key(field: dict[str, Any]) -> str:
