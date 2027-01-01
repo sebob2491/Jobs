@@ -18,6 +18,10 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   - `desk.py` and `static/desk.html`: the Job Desk page;
   - `desk_open.py`: what `job-apply-desk` runs: a desk already running has its page opened (with config and the
     window alone imported); otherwise it loads `desk.py` and serves one;
+  - `desk_link.py`: one desk whoever opened it: a Claude process with no desk of its own finds this folder's running one
+    (its watch file, 127.0.0.1 alone) and hands it the tools named in `LINKED` (`POST /api/claude`); `open_job_desk` opens
+    its window, and its key and any address holding it never reach Claude; while that desk has its browser open or a job
+    going, no other process starts one on its profile (`browser_taken`, asked in `BrowserSession._launch`);
   - `window.py`: the desk's own window: the person's Edge or Chrome started with the page's address and a size and
     nothing else (never the browser the desk fills forms in; `settings.desk_window: tab` opens a tab instead);
   - `autofill.py`: answers from the profile;

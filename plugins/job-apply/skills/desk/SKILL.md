@@ -254,10 +254,9 @@ The desk is a local web page served by this plugin. It does what the `find-jobs`
   job**. A Submit the user pressed before the restart was never sent: that card says so. One whose Submit was being
   pressed, or was pressed with no confirmation, may have gone in: its card asks the user to check (**I submitted it myself**,
   or **Carry on**, which sends nothing). One applied to or skipped meanwhile is left out. A desk page left open doesn't
-  reconnect (its key is new at each start): open the desk again (`open_job_desk`). With two Claude sessions, one desk
-  keeps the queue and the other says so, keeping none; about a minute after the first ends, the other takes it up, its
-  jobs held for **Carry on with the queue** while its own go on. A folder that allows no lock (some network drives) keeps no
-  queue, and the desk says so.
+  reconnect (its key is new at each start): open the desk again (`open_job_desk`). Two Claude sessions share one desk:
+  the second's `open_job_desk` opens the first's window (`already_open`) and starts none. A folder that allows no
+  lock (some network drives) keeps no queue, and the desk says so.
 - **History.** Each line of a job's log on the desk shows the time it was logged (the computer's own clock). Each time
   the desk is done with a job for now (at its review page, sent by the desk, stopped for the user with the kind of stop,
   failed, skipped, cut short by the desk stopping, or marked as applied: the user's I submitted it myself, or found applied
@@ -376,7 +375,8 @@ Use the desk's own words when you talk about it, and keep to them when you chang
   each review page.") with **Go on** and **Stop**: no review page comes up until the user presses Go on (Start pressed
   with only review pages waiting opens them at once). It never sends anything itself: an application goes only on the
   user's own press of Submit, as in the review round.
-- **A desk run on its own** (the Start menu's Job Desk, no Claude beside it) offers nothing that needs Claude: no
+- **A desk run on its own** (the Start menu's Job Desk) is linked to you once you call `open_job_desk`: its emailed
+  codes and Indeed request are yours to answer as below. The rest that needs Claude it doesn't offer: no
   Tailor my resume (no job ever waits for a resume there), no Prep me or Follow up, and its messages say what to
   do on the page. An application's status is set by hand there: **Change status** (the ⋯ at the end of an
   Applications row: Applied, Interviewing, Offer, Rejected, Withdrawn), for a job already sent.
@@ -385,8 +385,8 @@ Use the desk's own words when you talk about it, and keep to them when you chang
 
 1. Run `setup_status`. If the profile is missing required fields, run the `setup`
    skill first: the desk fills forms from the profile alone.
-2. Call `open_job_desk()`. It opens the page in the user's browser and returns its
-   address. The address carries a private key, so don't post it anywhere.
+2. Call `open_job_desk()`. It opens the page in the user's browser. Where the desk was already
+   open it says `already_open`; else it returns the address, whose key is private: don't post it anywhere.
 3. In two or three sentences, tell the user what to press: **Find jobs**, tick the
    openings they want (or **Apply to the best 10**, which ticks them), then **Apply** in the bar that appears. Say
    that it stops at each review page unless they turn on **Submit for me**. Then see
@@ -427,8 +427,7 @@ the desk keep an Indeed request: the user's job titles (at most 8) and their tow
    user in a line how many were listed (`said`).
 5. Indeed openings are the user's to open and apply to on Indeed themselves: they are never ticked by **Select
    recommended**, never queued by **Apply**, and the desk never fills or submits one. Don't add them with
-   `add_job` unless the user asks. A desk opened on its own can't reach the connector, and a request not answered in
-   15 minutes is dropped: neither is a problem to fix.
+   `add_job` unless the user asks. A request not answered in 15 minutes is dropped: nothing to fix.
 
 ## Emailed codes through Gmail
 

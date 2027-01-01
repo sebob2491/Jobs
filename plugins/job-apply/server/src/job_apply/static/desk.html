@@ -8025,17 +8025,17 @@ function renderSettingsRows() {
   $("show-indeed-label").hidden = !anyIndeed;
   $("show-indeed").checked = showIndeed;
   $("set-indeed-said").textContent = "Claude searches Indeed for your job titles and town; you open and apply to those on Indeed yourself. "
-    + (state.standalone ? "Looking on Indeed needs the desk to be opened from Claude: this desk was opened on its own." : "Needs the desk to be opened from Claude.")
+    + (state.linked ? "Claude is linked to this desk, so it looks when you press Find jobs." : state.standalone ? "Looking on Indeed needs the desk to be opened from Claude: this desk was opened on its own." : "Needs the desk to be opened from Claude.")
     + ((state.indeed || {}).why ? ` ${state.indeed.why}` : "");
   $("set-email-tracking-row").hidden = !!state.standalone;  // (only Claude reads the person's email: C7)
   // Email codes: whether the app password is saved (never what it is: the box is never drawn from the state), Test it
-  // only with one saved, and Claude's Gmail only inside Claude
+  // only with one saved, and Claude's Gmail only with Claude
   const mailSaved = !!(state.passwords || {}).email;
   $("mail-pw-state").textContent = mailSaved ? "Saved" : "Not saved";
   $("mail-pw-state").className = mailSaved ? "pill good" : "pill";
   if (!$("mail-test").dataset.saving) $("mail-test").disabled = !mailSaved;
-  $("set-email-codes-row").hidden = !!state.standalone;
-  $("mail-claude").hidden = !!state.standalone;  // (Claude reads codes through Gmail only inside Claude)
+  // (Claude reads codes through Gmail inside Claude, or linked to a desk run on its own; on, it can always be turned off)
+  $("set-email-codes-row").hidden = $("mail-claude").hidden = !!state.standalone && !state.linked && !s.email_codes;
   // Resume and documents: the files' names (never their paths), and the twins of the apply bar's Tailor my resume
   // and Cover letter, from the same state as theirs
   const docs = p.documents || {};

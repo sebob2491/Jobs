@@ -18,7 +18,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from . import config
+from . import config, desk_link
 
 WAIT = 19 * 60  # seconds the desk is asked to wait at most (pipeline.MAIL_WATCH_MAX)
 SLACK = 60  # and seconds more this waits on its answer
@@ -45,8 +45,9 @@ def watch(desk: Path | None, wait: int = WAIT) -> tuple[int, str]:
                    "start again after open_job_desk().")
     request = urllib.request.Request(f"http://127.0.0.1:{port}/api/mail/wait?wait={wait}",
                                      headers={"x-desk-token": token})
-    # (straight to this computer's own desk: never through a proxy the environment names)
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    # (straight to this computer's own desk: never through a proxy the environment names, nor on to where an answer
+    # sends the key)
+    opener = desk_link.straight_opener()
     try:
         with opener.open(request, timeout=wait + SLACK) as answer:
             said = json.loads(answer.read().decode("utf-8"))
