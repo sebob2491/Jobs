@@ -271,8 +271,36 @@ def test_mail_test_signs_in_and_out_and_reads_nothing(srv, imap):
 def test_mail_test_says_a_refused_password_in_its_sentence(srv, imap):
     """D7 test 7: a refused password: "your email provider refused the password"; signed out, nothing read."""
     imap.accept = False
-    assert _mail_test(srv) == (200, {"ok": False, "why": "your email provider refused the password"})
+    status, said = _mail_test(srv)
+    assert (status, said["ok"], said["why"]) == (200, False, "your email provider refused the password")
+    assert "same email address as the one in your profile" in said["look"]
+    assert APP_PASSWORD not in json.dumps(said) and ADDRESS not in json.dumps(said)
     _only_sign_in_and_out(imap)
+
+
+@pytest.mark.parametrize("saved, sent", [
+    ("abcd\xa0efgh\xa0ijkl\xa0mnop", "abcdefghijklmnop"), (" abcd efgh ijkl mnop ", "abcdefghijklmnop"),
+    ("My usual pass1", "My usual pass1"), ("abcd-efgh-ijkl-mnop\t", "abcd-efgh-ijkl-mnop")])
+def test_an_app_password_copied_with_the_spaces_its_page_shows_signs_in(srv, imap, monkeypatch, saved, sent):
+    """Google's page shows an app password in four groups, and a copy of it holds hard spaces: the sign-in couldn't
+    even be sent, and the desk said the mail service had refused it."""
+    got, login = [], imap.login
+
+    def seen(self, user, password):
+        got.append(password)
+        return login(self, user, password)
+    monkeypatch.setattr(imap, "login", seen)
+    config.save_site_password("email_password", saved)
+    assert _mail_test(srv) == (200, {"ok": True}) and got == [sent]
+
+
+@pytest.mark.parametrize("address, password, ours", [
+    ("name@gmail.com", "abcd efgh ijkl mnop", False), ("name@gmail.com", "abcdefghijklmnop", False),
+    ("name@gmail.com", "My-Usual-Pass1", True), ("jobdesk_test_not_real+x@yahoo.com", "My-Usual-Pass1", False)])
+def test_a_refused_password_that_is_no_app_password_is_said_to_be_one(address, password, ours):
+    """A normal password saved for Gmail got "refused" and nothing of why: Google's are 16 letters, so it is said."""
+    look = mailbox.refused_because(address, password)
+    assert ("16 letters" in look) == ours and password not in look and address not in look
 
 
 def test_mail_test_says_an_address_the_desk_cant_read(srv, imap, monkeypatch):

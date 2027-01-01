@@ -2501,8 +2501,8 @@ class Desk:
     async def mail_test_view(self, request: Request) -> Response:
         """The Email codes panel's Test it: a sign-in to the person's inbox with the saved app password, and straight
         out again (mailbox.try_sign_in: no folder opened, no message read), given up after mailbox.SIGN_IN_TEST_WAIT
-        seconds. {"ok": true}, or {"ok": false, "why": one of mailbox.SIGN_IN_SAID}: never the password or the
-        address."""
+        seconds. {"ok": true}, or {"ok": false, "why": one of mailbox.SIGN_IN_SAID}, with what to look at where the
+        password was refused ("look": mailbox.refused_because): never the password or the address."""
         if not self._allowed(request, api=True):
             return self._forbidden()
         password = await asyncio.to_thread(_secret, "email_password")
@@ -2517,8 +2517,10 @@ class Desk:
             why = await asyncio.wait_for(asyncio.to_thread(mailbox.try_sign_in, address, password, wait), wait)
         except asyncio.TimeoutError:  # (the thread is left to end at its own timeout: its answer is no longer wanted)
             why = mailbox.SIGN_IN_SAID["unreachable"]
-        return JSONResponse({"ok": True} if why is None else {"ok": False, "why": why},
-                            headers={"Cache-Control": "no-store"})
+        said: dict[str, Any] = {"ok": True} if why is None else {"ok": False, "why": why}
+        if why == mailbox.SIGN_IN_SAID["refused"]:
+            said["look"] = mailbox.refused_because(address, password)
+        return JSONResponse(said, headers={"Cache-Control": "no-store"})
 
     async def open_home_view(self, request: Request) -> Response:
         """Updates and about's Open the folder: the desk's own folder (config.home) in the system's file manager, and

@@ -796,7 +796,7 @@ def test_the_email_app_password_saves_shows_saved_with_the_box_empty_and_is_nowh
     says each of its two results in the design's words (the sign-in made to answer through the test's desk)."""
     from job_apply import config, mailbox
 
-    answers = iter([None, mailbox.SIGN_IN_SAID["refused"]])
+    answers = iter([None, None, mailbox.SIGN_IN_SAID["refused"]])  # (the first as it is saved, with nothing pressed)
     tried = []
 
     def sign_in(address, password, wait=mailbox.SIGN_IN_TEST_WAIT):
@@ -825,6 +825,8 @@ def test_the_email_app_password_saves_shows_saved_with_the_box_empty_and_is_nowh
                 await page.fill("#mail-pw", APP_PASSWORD)
                 await page.keyboard.press("Enter")  # (Save, by the keyboard)
                 await page.wait_for_function("() => document.getElementById('mail-pw-state').textContent === 'Saved'")
+                await page.wait_for_function("() => document.getElementById('mail-test-said').textContent"
+                                             " && !document.getElementById('mail-test').disabled")
                 seen["saved"] = await page.evaluate(shown)
                 seen["kept"] = config.get_secret("email_password")
                 seen["anywhere"] = await page.evaluate("""(pw) => [JSON.stringify(state).includes(pw),
@@ -846,12 +848,14 @@ def test_the_email_app_password_saves_shows_saved_with_the_box_empty_and_is_nowh
     seen = run(go())
     assert seen["first"] == {"state": "Not saved", "box": "", "test": True, "said": "", "err": []}, seen["first"]
     assert seen["empty"] == {**seen["first"], "err": ["Type the app password first."]}, seen["empty"]
-    assert seen["saved"] == {"state": "Saved", "box": "", "test": False, "said": "", "err": []}, seen["saved"]
+    assert seen["saved"] == {"state": "Saved", "box": "", "test": False, "err": [],
+                             "said": "It works. The desk signed in to your inbox and read nothing."}, seen["saved"]
     assert seen["kept"] == APP_PASSWORD
     assert seen["anywhere"] == [False, False, False, False], seen["anywhere"]
     assert seen["works"]["said"] == "It works. The desk signed in to your inbox and read nothing.", seen["works"]
-    assert seen["refused"]["said"] == "It didn't work: your email provider refused the password.", seen["refused"]
-    assert tried == [True, True] and not seen["logged"], (tried, seen["logged"])
+    assert seen["refused"]["said"].startswith("It didn't work: your email provider refused the password. "
+                                              "Check that you made it"), seen["refused"]
+    assert tried == [True, True, True] and not seen["logged"], (tried, seen["logged"])
     assert APP_PASSWORD not in json.dumps(desk.state())
 
 
