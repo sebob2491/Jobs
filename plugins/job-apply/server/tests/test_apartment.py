@@ -1,0 +1,190 @@
+"""The person's apartment or unit: apart from the street in their profile and their window, in the form's own
+box for it, and never lost from an address that goes out. Every address here is made up."""
+
+import copy
+
+import pytest
+import yaml
+from test_setup_first_run import _next, _open_by_hand, _own_profile
+from test_setup_kept import _closed, _go
+
+from conftest import browser_available, run
+from job_apply import config, profile_setup, review_check
+from job_apply.autofill import plan_autofill, resolve_field
+from job_apply.config import Profile
+
+needs_browser = pytest.mark.skipif(not browser_available(), reason="no browser")
+STREET, UNIT, WHOLE = "100 Example Blvd.", "Apt. 12", "100 Example Blvd. Apt. 12"
+
+
+def _profile(line1=WHOLE, line2=None) -> Profile:
+    data = copy.deepcopy(Profile.load().data)
+    data["personal"]["address"] |= {"line1": line1, "line2": line2}
+    return Profile(data)
+
+
+def _box(fid, label, value="", **more):
+    return {"id": fid, "kind": "text", "label": label, "value": value, **more}
+
+
+def _filled(fields, prof, **more):
+    return {f["id"]: f["value"] for f in plan_autofill(fields, prof, {}, **more)["to_fill"]}
+
+
+@pytest.mark.parametrize("line, apart", [
+    (WHOLE, (STREET, UNIT)),
+    ("100 Example Blvd, Apt 12", ("100 Example Blvd", "Apt 12")),
+    ("100 Example St Apartment 4B", ("100 Example St", "Apartment 4B")),
+    ("100 Example St #12", ("100 Example St", "#12")),
+    ("100 Example Rd #5", ("100 Example Rd", "#5")),
+    ("100 Example St, Unit B", ("100 Example St", "Unit B")),
+    ("100 Example St Ste. 200", ("100 Example St", "Ste. 200")),
+    ("100 Example St Suite 200", ("100 Example St", "Suite 200")),
+    ("100 Example St Apt. # 12", ("100 Example St", "Apt. # 12")),
+    ("100 N 5th St Apt12", ("100 N 5th St", "Apt12")),
+    *((x, (x, "")) for x in (
+        "100 Unit Rd", "5 Apartment Way", "PO Box 12 # 4", "P.O. Box 12 Unit 3", "Highway 12 # Lot", "100 Highway # 12",
+        "100 Unit 5", "100 Example St Lot # 5", "100 Example St", "100 Suite Ave", "100 County Rd # 5", "")),
+])
+def test_a_unit_is_taken_off_the_street_only_where_it_surely_is_one(line, apart):
+    assert config.split_address(line) == apart
+    assert config.split_address(*apart) == apart  # (and the two stay as they are)
+
+
+def test_a_unit_given_twice_or_another_one():
+    assert config.split_address(WHOLE, "apt 12") == (STREET, "apt 12")
+    assert config.split_address(WHOLE, "Building C") == (WHOLE, "Building C")
+
+
+@pytest.mark.parametrize("lines", [(WHOLE, None), (STREET, UNIT)])
+def test_a_form_with_a_second_line_gets_the_two_apart_and_one_without_it_the_whole(job_apply_home, lines):
+    prof = _profile(*lines)
+    assert _filled([_box("a", "Address Line 1"), _box("b", "Address Line 2")], prof) == {"a": STREET, "b": UNIT}
+    assert _filled([_box("a", "Street Address"), _box("b", "Apt, suite, etc. (optional)")], prof) == {
+        "a": STREET, "b": UNIT}
+    assert _filled([_box("a", "Street Address"), _box("c", "City")], prof)["a"] == WHOLE
+    assert _filled([_box("a", "Street Address, Apt/Suite")], prof) == {"a": WHOLE}
+    # (a second line that can't be typed in takes nothing)
+    assert _filled([_box("a", "Address Line 1"), _box("b", "Address Line 2", disabled=True)], prof) == {"a": WHOLE}
+
+
+def test_the_unit_goes_in_its_box_after_a_suggestion_put_the_street_alone(job_apply_home):
+    shown = [_box("a", "Address Line 1", "100 EXAMPLE BLVD", kind="combobox"), _box("b", "Address Line 2")]
+    assert _filled(shown, _profile()) == {"b": UNIT}
+    assert _filled(shown, _profile(), refresh=True) == {"b": UNIT}
+
+
+def test_a_street_box_that_shows_both_leaves_the_second_line_empty(job_apply_home):
+    shown = [_box("a", "Address Line 1", "100 Example Blvd Apt 12"), _box("b", "Address Line 2")]
+    assert _filled(shown, _profile(), refresh=True) == {}
+    assert _filled(shown, _profile(), overwrite=True) == {"a": STREET, "b": UNIT}
+
+
+def test_only_the_persons_own_home_gets_it(job_apply_home):
+    for section in ("Emergency Contact", "Reference 1", "Work Experience 1", "Spouse"):
+        theirs = [_box("x", "Address Line 1", section=section), _box("y", "Address Line 2", section=section)]
+        got = _filled([_box("a", "Street Address"), *theirs], _profile())
+        assert got == {"a": WHOLE}, section
+    for label in ("Microsoft Office Suite", "United States", "Apartment maintenance experience"):
+        got = resolve_field(_box("x", label), _profile())
+        assert got is None or UNIT not in str(got.value), label
+
+
+def _looks(fields, prof, mine=None, theirs=()):
+    return {fid: look.code for fid, look in review_check.boxes({"fields": fields}, prof, {}, mine=mine or {},
+                                                             theirs=theirs)}
+
+
+def test_the_look_before_a_send_takes_the_address_apart_or_together(job_apply_home):
+    for prof in (_profile(), _profile(STREET, UNIT)):
+        for first, second in ((STREET, UNIT), ("100 EXAMPLE BLVD", "APT 12"), ("100 Example Blvd Apt 12", ""),
+                              ("100 Example Blvd", "#12")):
+            assert _looks([_box("a", "Address Line 1", first, required=True),
+                           _box("b", "Address Line 2", second)], prof) == {}, (first, second)
+        assert _looks([_box("a", "Street Address", "100 Example Blvd #12", required=True)], prof) == {}
+
+
+def test_a_street_without_its_unit_is_still_the_persons_to_look_at(job_apply_home):
+    put = {"a": review_check.Put("100 EXAMPLE BLVD", STREET)}
+    for prof in (_profile(), _profile(STREET, UNIT)):
+        alone = [_box("a", "Address Line 1", "100 EXAMPLE BLVD", required=True)]
+        assert _looks(alone, prof) == {"a": "other_answer"}
+        both = [*alone, _box("b", "Address Line 2")]
+        assert _looks(both, prof) == _looks(both, prof, put) == {"a": "other_answer"}
+        assert _looks(both, prof, put, theirs=("b",)) == {}  # (emptied by their own hand)
+        wrong = [alone[0], _box("b", "Address Line 2", "Apt 99")]
+        assert _looks(wrong, prof) == {"b": "other_answer"}
+
+
+def _address():
+    return yaml.safe_load(config.profile_path().read_text(encoding="utf-8"))["personal"]["address"]
+
+
+def _save_address(line1, line2=None):
+    data = yaml.safe_load(config.profile_path().read_text(encoding="utf-8"))
+    data["personal"]["address"] |= {"line1": line1, "line2": line2}
+    config.profile_path().write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+def test_the_window_shows_a_saved_unit_apart_and_saves_it_so(job_apply_home):
+    _save_address(WHOLE)
+    form = profile_setup.form_of(Profile.load())["personal"]
+    assert (form["line1"], form["line2"]) == (STREET, UNIT)
+    writes = dict(profile_setup._personal_writes({"personal": form}, Profile.load(),
+                                                 profile_setup.form_of(Profile.load())))
+    assert writes == {("personal", "address", "line1"): STREET, ("personal", "address", "line2"): UNIT}
+
+
+def test_a_resumes_unit_goes_in_its_own_box():
+    out = profile_setup.fill_empty({}, {"personal": {"line1": "100 Example Blvd, Apt 12"}, "jobs": [], "schools": []})
+    assert out["form"]["personal"] == {"line1": "100 Example Blvd", "line2": "Apt 12"}
+    assert out["boxes"] == ["line1", "line2"]
+
+
+@needs_browser
+def test_your_profile_has_a_box_for_the_apartment(job_apply_home, srv):
+    _own_profile()
+    _save_address(WHOLE)
+
+    async def body(page, d):
+        await _go(page, 4)
+        seen = [await page.input_value(f"[data-sf={k}]") for k in ("line1", "line2")]
+        label = await page.evaluate("document.querySelector('[data-sf=line2]').closest('label').innerText")
+        await page.fill("[data-sf=line2]", "Apt. 14")
+        await _next(page)
+        await _closed(page)
+        return seen, label
+
+    seen, label = _open_by_hand(srv, body)
+    assert seen == [STREET, UNIT] and "Apartment or unit (optional)" in label
+    assert (_address()["line1"], _address()["line2"]) == (STREET, "Apt. 14")
+
+
+# A street box with address suggestions, as Oracle's: the one picked puts the street alone in it, fills in the town and
+# the ZIP code, and empties the second line
+SUGGESTS = """<form><label for=s>Address Line 1</label>
+<input id=s role=combobox aria-autocomplete=list aria-controls=l aria-expanded=false autocomplete=off>
+<ul id=l role=listbox hidden></ul>
+<label for=u>Address Line 2</label><input id=u><label for=z>ZIP Code</label><input id=z></form>
+<script>
+const s = document.getElementById("s"), l = document.getElementById("l"), u = document.getElementById("u");
+s.addEventListener("input", () => {
+  l.innerHTML = "<li role=option>100 EXAMPLE BLVD, Chandler, AZ, 85225</li>";
+  l.hidden = false; s.setAttribute("aria-expanded", "true");
+  l.firstChild.addEventListener("mousedown", (e) => e.preventDefault());
+  l.firstChild.addEventListener("click", () => { s.value = "100 EXAMPLE BLVD"; u.value = "";
+    document.getElementById("z").value = "85225"; l.hidden = true; s.setAttribute("aria-expanded", "false"); });
+});
+</script>"""
+
+
+@needs_browser
+def test_a_picked_suggestion_keeps_the_unit_in_the_second_line(job_apply_home, srv, tmp_path):
+    _save_address(WHOLE)
+    page = tmp_path / "address.html"
+    page.write_text(SUGGESTS, encoding="utf-8")
+    run(srv.browser.goto(page.as_uri()))
+    run(srv.autofill())
+    shown = {f["label"]: f["value"] for f in run(srv.browser.inspect())["fields"]}
+    assert shown["Address Line 1"].upper().startswith("100 EXAMPLE BLVD") and "12" not in shown["Address Line 1"]
+    assert shown["Address Line 2"] == UNIT

@@ -50,6 +50,7 @@ PERSONAL: dict[str, tuple[tuple[str, ...], str, int, bool]] = {
     "email": (("personal", "email"), "your email", 120, True),
     "phone": (("personal", "phone"), "your phone number", 30, True),
     "line1": (("personal", "address", "line1"), "your street address", 120, False),
+    "line2": (("personal", "address", "line2"), "your apartment or unit", 60, False),
     "city": (("personal", "address", "city"), "your city", 80, True),
     "state": (("personal", "address", "state"), "your state", 40, True),
     "postal_code": (("personal", "address", "postal_code"), "your ZIP code", 12, False),
@@ -314,6 +315,7 @@ def form_of(prof: config.Profile) -> dict[str, Any]:
     carries `from`, its place in the profile's list, so its other keys stay with it when it's saved; and the form
     carries the profile's version, so a save over a profile changed since is refused."""
     personal = {k: _shown(_raw(prof, keys)) for k, (keys, _, _, _) in PERSONAL.items()}
+    personal["line1"], personal["line2"] = config.split_address(personal["line1"], personal["line2"])
     authorization: dict[str, Any] = {k: v if isinstance(v := _raw(prof, ("work_authorization", k)), bool) else None
                      for k in AUTHORIZATION}
     if authorization["authorized_to_work"] is None:
@@ -515,6 +517,7 @@ Writes = list[tuple[tuple[str, ...], Any]]
 def _personal_writes(form: dict[str, Any], prof: config.Profile, before: dict[str, Any]) -> Writes:
     writes: Writes = []
     personal = _section(form, "personal")
+    home: dict[str, str] = {}
     for k, (keys, what, most, needed) in PERSONAL.items():
         if k not in personal:
             continue
@@ -522,6 +525,9 @@ def _personal_writes(form: dict[str, Any], prof: config.Profile, before: dict[st
             said = _text(personal[k], most, what)
         except ValueError as e:
             raise _BoxError(str(e), k) from None
+        if k in ("line1", "line2"):
+            home[k] = said  # (the two go together, below)
+            continue
         if said == before["personal"][k]:
             continue
         if not said:
@@ -536,6 +542,13 @@ def _personal_writes(form: dict[str, Any], prof: config.Profile, before: dict[st
         if k == "postal_code" and not _POSTAL.match(said):
             raise _BoxError("Your ZIP code should be its digits, such as 85225", k)
         writes.append((keys, said))
+    if home:
+        # (written apart, a unit typed or kept at the street's end too; a street emptied alone takes its unit along)
+        street = home.get("line1", before["personal"]["line1"])
+        unit = home.get("line2", before["personal"]["line2"] if street else "")
+        for k, said in zip(("line1", "line2"), config.split_address(street, unit)):
+            if said != " ".join(_shown(_raw(prof, PERSONAL[k][0])).split()):
+                writes.append((PERSONAL[k][0], said or None))
     for k, asked in AUTHORIZATION.items():
         answer = _section(form, "work_authorization").get(k)
         if answer is None:
@@ -1065,9 +1078,14 @@ def fill_empty(form: Any, draft: dict[str, Any]) -> dict[str, Any]:
     form = dict(form) if isinstance(form, dict) else {}
     personal = dict(form.get("personal")) if isinstance(form.get("personal"), dict) else {}
     filled, boxes = [], []
+    found = draft["personal"]
+    if found.get("line1"):  # (its unit in the box of its own)
+        street, unit = config.split_address(found["line1"])
+        draft = {**draft, "personal": {k: v for key, was in found.items() for k, v in (
+            (("line1", street), ("line2", unit)) if key == "line1" else ((key, was),))}}
     fits = _address_fits(personal, draft["personal"])
     for k, value in draft["personal"].items():
-        if value and not str(personal.get(k) or "").strip() and (fits or k not in _ADDRESS):
+        if value and not str(personal.get(k) or "").strip() and (fits or k not in (*_ADDRESS, "line2")):
             personal[k] = value
             filled.append(PERSONAL[k][1])
             boxes.append(k)

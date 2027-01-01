@@ -34,7 +34,7 @@ from .ats import ATS_NAMES, detect_ats, greenhouse_form_url, host_of, shared_sys
 from .autofill import common_questions as bank_questions
 from .autofill import (SIGN_UP_DECLINED, asked_with, degree_major, documents_asked, in_rows, is_eeo_rule,
                        is_empty_value, is_how_heard, is_name_rule, is_school_rule, norm, place_words,
-                       plan_autofill, profile_entries, resolve_field)
+                       plan_autofill, profile_entries, resolve_field, with_address)
 from .browser import BrowserSession, BrowserUnavailable, SiteDown, SubmitBlocked, final_text
 from .browser_uploads import AGAIN
 from .indeed import on_indeed
@@ -1574,7 +1574,8 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
                  if i in {f["id"] for f in plan["to_fill"]} and i in {r["id"] for r in results if r.get("ok")}]
     seen.update(key for i, key in presets.items() if i in corrected or i not in {f["id"] for f in plan["to_fill"]})
     by_id = {f["id"]: f for f in plan["to_fill"]}
-    fields = {f["id"]: f for f in in_rows(data["fields"], prof)}  # (a row's under its row's section, as it's asked)
+    # (a row's under its row's section, as it's asked)
+    fields = {f["id"]: f for f in with_address(in_rows(data["fields"], prof), prof)}
     # an answer that matched only a group (Robert Half's "Website / Job Board Posting", holding
     # "Company Career Site"): chosen again among the group's entries, and filled with that one.
     # So is a how-did-you-hear answer that matched nothing in a list the plan hadn't read (a Workday prompt

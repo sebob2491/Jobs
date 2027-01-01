@@ -6543,13 +6543,14 @@ const SETUP_PATH_LIST = [["hourly", "Hourly work", "Stores, food, warehouses, ho
 const SETUP_TOWN_EMPTY = "Type your town and state, like Chandler, AZ.";
 const SETUP_PERSONAL = [["first_name", "First name", "given-name"], ["last_name", "Last name", "family-name"],
   ["email", "Email", "email"], ["phone", "Phone", "tel"], ["line1", "Street address", "address-line1"],
+  ["line2", "Apartment or unit (optional)", "address-line2"],
   ["town", "Town and state", "off"],
   ["postal_code", "ZIP code", "postal-code"], ["country", "Country", "country-name"]];
 // (the country is asked only of a profile without one: every other names it already)
 const setupPersonal = () => SETUP_PERSONAL.filter(([k]) => k !== "country" || !(setupWork.base.personal.country || "").trim());
 // What each box of the form is called in a sentence, and the screen it's on
 const SETUP_CALLED = {first_name: "your first name", last_name: "your last name", email: "your email", phone: "your phone number",
-  line1: "your street address", postal_code: "your ZIP code", country: "your country", town: "your town",
+  line1: "your street address", line2: "your apartment or unit", postal_code: "your ZIP code", country: "your country", town: "your town",
   linkedin_url: "your LinkedIn address", desired_salary: "your lowest yearly pay", desired_hourly: "your lowest hourly pay",
   drivers_license: "your driver's license answer", transportation: "your transportation answer",
   jobs: "your jobs", schools: "your schools"};
@@ -6928,7 +6929,7 @@ const setupClaudeRead = () => setupCanRead && (setupForm.resume || {}).found && 
 const setupMark = (key) => setupWork.marks.has(key) ? ` <small class="from">from resume</small>` : "";
 // The line at the top of a screen with such a box
 function setupSayFilled() {
-  const starts = {3: ["town"], 4: ["town", "first_name", "last_name", "email", "phone", "line1", "postal_code"],
+  const starts = {3: ["town"], 4: ["town", "first_name", "last_name", "email", "phone", "line1", "line2", "postal_code"],
                   6: ["jobs.", "schools."]}[setupStep] || [];
   const any = [...setupWork.marks].some((k) => starts.some((s) => k.startsWith(s)));
   $("setup-filled").textContent = any ? "Filled in from your resume. Check each one." : "";
@@ -6942,7 +6943,7 @@ const setupTownRead = () => {
 const setupSame = (x, y) => String(x || "").trim().toLowerCase() === String(y || "").trim().toLowerCase();
 // (the form as sent to be read into: with no address, so the resume's own comes back whole and the page can tell whether
 // it is of the town it has)
-const setupBlank = () => ({...setupForm, personal: {...setupForm.personal, line1: "", city: "", state: "", postal_code: ""}});
+const setupBlank = () => ({...setupForm, personal: {...setupForm.personal, line1: "", line2: "", city: "", state: "", postal_code: ""}});
 // What a reading of the resume found ({form, boxes}), put only into boxes still empty (the person may have typed
 // while it was read), and marked. Its address goes in as one: never its street beside another town, nor its town beside
 // another street. `takes` says which boxes may be filled. The boxes filled, in words
@@ -6959,7 +6960,7 @@ function setupTake(out, takes = () => true) {
       f[box] = got[box];
       w.rowsRead[box] = setupBare(got[box]);
       got[box].forEach((row, i) => Object.entries(row).forEach(([k, v]) => { if (v) w.marks.add(`${box}.${i}.${k}`); }));
-    } else if (!(f.personal[box] || "").trim() && (whole || box !== "line1" && box !== "postal_code")) {
+    } else if (!(f.personal[box] || "").trim() && (whole || !["line1", "line2", "postal_code"].includes(box))) {
       f.personal[box] = got.personal[box];
       w.marks.add(box);
     } else continue;
@@ -6983,7 +6984,7 @@ function setupTake(out, takes = () => true) {
 function setupTownMoved() {
   const w = setupWork, r = w.read;
   if (!setupForm || !w.resumeTown || !r || !r.ok || r.at !== setupTown() || setupSame(setupTownRead(), w.resumeTown)) return;
-  for (const k of ["line1", "postal_code"]) {
+  for (const k of ["line1", "line2", "postal_code"]) {
     if (!w.marks.delete(k)) continue;
     setupForm.personal[k] = "";
     const box = document.querySelector(`#setup [data-sf="${k}"]`);
@@ -7119,7 +7120,7 @@ function renderSetupAddress() {
   const p = setupForm.personal, read = /\d{5}/.test(setupTown());
   // (only its capitals changed: the same town, nothing to say)
   const kept = setupWork.mode === "walk" || setupSame(setupTown(), setupWork.town0) || !setupTown() ? []
-    : [p.line1, read ? "" : p.postal_code].map((x) => (x || "").trim()).filter(Boolean);
+    : [p.line1, p.line2, read ? "" : p.postal_code].map((x) => (x || "").trim()).filter(Boolean);
   const said = kept.length ? `Your address keeps ${kept.join(", ")}. If you moved, change it under About you.` : "";
   if ($("setup-address").textContent !== said) $("setup-address").textContent = said;
 }
@@ -7658,7 +7659,7 @@ function setupSyncAge(got) {
 }
 // Their address: the street, the town and the ZIP code are of one place, so all of it is one side's
 function setupSyncAddress(got) {
-  const w = setupWork, f = setupForm.personal, base = w.base.personal, town = setupTownOf(got), parts = ["line1", "postal_code"];
+  const w = setupWork, f = setupForm.personal, base = w.base.personal, town = setupTownOf(got), parts = ["line1", "line2", "postal_code"];
   const there = town !== w.town0 || parts.some((k) => got.personal[k] !== base[k]);
   const mine = [...parts.filter((k) => f[k] !== base[k]), ...(w.town !== w.town0 ? ["town"] : [])];
   const same = setupSame(w.town, town) && parts.every((k) => setupSame(f[k], got.personal[k]));
@@ -7679,7 +7680,7 @@ function setupSyncAddress(got) {
   else if (there) {
     w.addressKept = true;
     setupClash([3, 4], mine.includes("town") || setupStep === 3 ? "town" : mine[0], "your address",
-      [got.personal.line1, town, got.personal.postal_code].filter(Boolean).join(", ") || "empty", take);
+      [got.personal.line1, got.personal.line2, town, got.personal.postal_code].filter(Boolean).join(", ") || "empty", take);
   }
 }
 // The form as the profile now has it, compared three ways, box by box (and by the parts that go as one, above): what the window started from (w.base), what it
@@ -7859,7 +7860,7 @@ const SETUP_SAVES = {
     if (!setupTownKept()) {  // (a town as it was saved is left as it was: never rewritten, never refused)
       // (and a saved street or ZIP code of the resume's own town, cleared with it)
       // (and theirs, kept over another address written meanwhile: whole)
-      const go = ["line1", "postal_code"].filter((k) => w.addressKept || w.resumeTown && !setupForm.personal[k] && w.base.personal[k]);
+      const go = ["line1", "line2", "postal_code"].filter((k) => w.addressKept || w.resumeTown && !setupForm.personal[k] && w.base.personal[k]);
       await setupProfile({personal: Object.fromEntries(go.map((k) => [k, setupForm.personal[k] || ""]))}, ["town"], {town: setupTown()});
     }
     await setupArea(w, at, setupDiffers([...w.lists].sort(), [...w.orig.lists].sort()) ? {lists: [...w.lists]} : {});

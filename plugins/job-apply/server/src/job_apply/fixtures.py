@@ -53,6 +53,7 @@ def personal_strings(prof: Profile) -> list[str]:
     keys = [*NAME_KEYS, "personal.email", "personal.phone", "personal.address.line1", "personal.address.line2",
             "personal.address.postal_code", "personal.linkedin_url", "personal.github_url", "personal.website"]
     values = [str(prof.get(k)) for k in keys if prof.get(k)]
+    values += [x for x in prof.home_address if x]  # (as a form shows them: the street apart from its apartment)
     if prof.full_name:
         values.append(prof.full_name)
     email = str(prof.get("personal.email") or "")

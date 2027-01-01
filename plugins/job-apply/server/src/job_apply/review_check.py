@@ -25,7 +25,7 @@ from .autofill import (SKIP, _COMMON_FIRST, _DEGREES, _asks_how_heard, _degree_w
                        is_decline, is_empty_value,
                        is_present, month_and_year, named_by_its_choices, norm, plain_letters, polarity,
                        profile_entries, resolve_field, said_the_same, same_date, shows_the_profiles, still_held,
-                       still_to_come, typed_id, unset_choice)
+                       still_to_come, typed_id, unit_left_out, unset_choice, with_address)
 from .config import Profile
 from .formjs import Unopened
 from .never import (_RESTRICTS, BEYOND_CHECK, EMAILS, FUTURE_ROLES, JOB_NEWS, MAIL, PARAGRAPH_WORDS, PRECISE,
@@ -883,7 +883,7 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
     than the profile's. A site's first choice no one chose, an answer it kept from an earlier application or put in the
     place of the desk's, a file it kept, and a consent it ticked itself are the person's to look at."""
     raw = [f for f in data.get("fields") or [] if isinstance(f, dict) and not f.get("aside")]
-    fields = _with_context(raw)
+    fields = with_address(_with_context(raw), prof)
     files = sum(1 for f in fields if f.get("kind") == "file")
     placed: dict[int, dict[str, Any]] = {}  # each box of a row that shows one of the profile's entries, as that entry's
     strange: dict[int, int] = {}  # and of a row that shows none of them, with the box that says whose it is
@@ -915,6 +915,12 @@ def boxes(data: dict[str, Any], prof: Profile, job: dict[str, Any] | None, *, mi
         if "listed" in f:  # (whoever put the file in)
             if not agreed_only:
                 yield fid, _by_its_heading(f, _label(f) or "Resume", _cut(clean_label(section)))
+            continue
+        if not agreed_only and not {fid, str((f.get("unit_box") or {}).get("id"))} & set(theirs) \
+                and (whole := unit_left_out(placed.get(i, f), prof, job)):
+            # (whoever put it in: a picked suggestion leaves the unit out, and may empty the box that had it)
+            yield fid, Look("other_answer", _label(f), *_both(f, _words(value), whole),
+                            section=_cut(clean_label(section)))
             continue
         put = mine.get(fid)
         if _accounted(f, mine, theirs):
@@ -990,7 +996,7 @@ class _Now:
 
 
 def _against(raw: list[dict[str, Any]], prof: Profile, job: dict[str, Any] | None) -> list[_Now]:
-    fields = _with_context(raw)
+    fields = with_address(_with_context(raw), prof)
     files = sum(1 for f in fields if f.get("kind") == "file")
     placed: dict[int, dict[str, Any]] = {}
     strange: dict[int, int] = {}
