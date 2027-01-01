@@ -1419,9 +1419,10 @@ def _previously_employed(prof: Profile, job: dict, label: str = "") -> str | Non
         # sites": its customers'
         return None
     former = re.fullmatch(r"are you an? former (.+) (?:employee|team member)", asked)
-    if former and former[1] not in _this_employers_names(job) - ({_lead_name(company)} - {company} - set(
-            employer_aliases(str(job.get("company") or "")))):
-        return None  # (only its own whole or short name: "a former Carvana Detailing employee" may be another's)
+    if former and former[1] not in _this_employers_names(job) - ({_lead_name(company)} - {company}):
+        # (only its own whole or short name, never its first word alone: "a former Carvana Detailing employee", or "a
+        # former Texas employee" at Texas Roadhouse, may be another's)
+        return None
     said = _worked_here(prof, job, asked)
     if former and said == "Yes, currently":
         return None  # (someone there now, asked whether they are a former employee: theirs to say)

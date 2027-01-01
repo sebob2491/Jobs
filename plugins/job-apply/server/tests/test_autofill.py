@@ -7257,6 +7257,7 @@ def test_a_former_employees_question_that_says_more_is_asked(label):
 
 
 def test_any_company_of_the_employers_is_still_asked():
+    assert _worked("Are you a former Texas employee?", _WHOLE_FAB, {"company": "Texas Roadhouse"}) is None
     assert _worked("Have you previously been employed by any Micron Company?", _WHOLE_FAB) is None
 
 
@@ -7635,6 +7636,7 @@ def test_the_plain_hourly_question_takes_a_kept_pay_that_is_by_the_hour(label):
     the hour, nor one that says another unit, nor in a list."""
     p = _said_pay("$25 per hour")
     assert _answer(label, p) == "$25 per hour", label
+    assert resolve_field(f(label), p).rule == f"answers[{p.data['answers'][0]['match']}]"  # (that question's, by name)
     assert resolve_field(f(label, input_type="number"), p).value == "25"
     assert _answer(label, _said_pay("$25 per hour", desired_hourly="$18")) == "$18"
     for said in ("$60,000 per year", "$25", "$1,000 a week", "$25 per hour or $52,000 a year", "Negotiable"):
