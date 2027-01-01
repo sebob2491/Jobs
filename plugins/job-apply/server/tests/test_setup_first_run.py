@@ -1267,8 +1267,9 @@ def test_the_seven_other_switches_wait_in_one_closed_fold_that_says_what_is_on(s
 
     seen = _on_page(srv, body)
     assert seen["shown"] == CONSENT_KEYS[:3] and seen["boxes"] == seen["meanings"] == 7, seen
-    assert seen["on"] == 7 and seen["line"].startswith("7 more are set for you: no to marketing, codes read from "
-                                                       "Gmail, "), seen
+    assert seen["on"] == 7 and seen["line"].startswith("7 more are set for you: no to marketing, sign-in codes "
+                                                       "read by Claude in Gmail, "), seen
+    assert "words sent to a model" in seen["line"], seen
     assert seen["after"].startswith("6 more are set for you: ") and "(1 off)" in seen["after"], seen
     assert "Indeed" in seen["line"], seen
     assert "Indeed" not in seen["after"] and seen["again"] == seen["after"], seen

@@ -202,17 +202,22 @@ _START_FROM_OFFER = re.compile(r"(?:\w+) (?:day|week|month)s? (?:after|from) (?:
 _START_NOW = re.compile(r"(?:available )?immediately(?: available)?|right away|asap")
 _ANY_WAIT = re.compile(r"\b(?:days?|weeks?|months?|years?|notice)\b")
 _BOUNDED = re.compile(r"\b(?:more|over|less|fewer|under|before|least|longer|later)\b")
+_ONLY_AFTER = re.compile(r"\b(?:after|following|upon|with|given|once|pending|subject|when)\b(?! no\b)"
+                         r".*\b(?:days?|weeks?|months?|years?|notice)\b")
 
 
 def _another_start(answer: Any, option: str) -> bool:
     """`answer` says when the person could start, and the option a different start: "Two weeks after an offer" is
-    neither "Three weeks after an offer" nor "More than two weeks after an offer" (each shares most of its words, and
-    was picked), and "Immediately" isn't "Immediately after two weeks' notice"."""
+    neither "Three weeks after an offer" nor "More than two weeks after an offer", nor one with no wait in it,
+    "Immediately after an offer" (each shares most of its words, and was picked), and "Immediately" isn't "Immediately
+    after two weeks' notice" (it is "Immediately, no notice required")."""
     said, other = norm(answer), norm(option)
     if _START_NOW.fullmatch(said):
-        return bool(_ANY_WAIT.search(other))
-    if not _START_FROM_OFFER.fullmatch(said) or not _ANY_WAIT.search(other):
+        return bool(_ONLY_AFTER.search(other))
+    if not _START_FROM_OFFER.fullmatch(said):
         return False
+    if not _ANY_WAIT.search(other):
+        return True
     want, got = _days(said), _days(other)
     return want is not None and (got is None or abs(got - want) > 3 or bool(_BOUNDED.search(other))
                                  or bool(_OTHER_START.search(other)))
@@ -6626,7 +6631,7 @@ def _choose_from_options(field: dict, prof: Profile, job: dict, ans: Answer, kin
                 and re.fullmatch(r"no (?:(?:prior|previous|u s) )?military service", norm(chosen)):
             return None  # (one who served in another country's forces picks the kind of service themselves: TJX's list)
         if chosen is None and ans.rule == "start_date":
-            chosen = _same_wait(ans.value, options)
+            chosen = _same_wait(ans.value, [o for o in options if not _another_start(ans.value, o)])
         # a search prompt lists only its top level, and a full page of a paged list (Qorvo's
         # countries stop at Iran) only its start: the fill searches them for the answer. A
         # shorter paged list is all there is, so a search can't find anything else in it.

@@ -1476,7 +1476,7 @@ body.stopped > :not(#stopped) { display: none; }
               </div>
               <div class="setrow">
                 <div><p class="t" id="similar-me-name">Suggest answers I've given to similar questions</p>
-                  <p class="s" id="similar-me-short">Nothing is filled until you say yes.</p>
+                  <p class="s" id="similar-me-short">A model is sent the questions' words, never your answers. Nothing is filled until you say yes.</p>
                   <details class="meaning"><summary>What this means</summary><p class="s" id="similar-me-said">When a form asks something in new words, the desk asks a model whether it means the same as a question you've answered. Only the questions' words are sent, never your answers or anything about you, and nothing is filled until you say yes.</p></details>
                   <p class="s" id="similar-me-by"></p></div>
                 <input type="checkbox" class="switch" id="similar-me" aria-labelledby="similar-me-name" aria-describedby="similar-me-short similar-me-by">
@@ -2844,7 +2844,9 @@ async function keepAsked(asks) {
     asksPicked.delete(q.id);
   }
 }
+let preflightTurn = 0;  // (each opening of the window its own: a save begun in one closed since answers for no other)
 function askPreflight(lines, none = "", asks = []) {
+  const turn = preflightTurn += 1;
   const d = $("preflight"), make = $("preflight-make"), pick = $("preflight-pick"), said = $("preflight-said");
   if (asks.length) lines = lines.filter((line) => !isCommon(line));
   const rest = lines.filter((line) => line !== none), go = $("preflight-apply");
@@ -2872,9 +2874,11 @@ function askPreflight(lines, none = "", asks = []) {
     if (go.disabled) return;
     go.disabled = true;
     said.hidden = true;
-    try { await keepAsked(asks); if (d.open) d.close("apply"); } catch (err) { said.textContent = err.message; said.hidden = false; }
-    go.disabled = false;
+    const here = () => d.open && turn === preflightTurn;
+    try { await keepAsked(asks); if (here()) d.close("apply"); } catch (err) { if (here()) { said.textContent = err.message; said.hidden = false; } }
+    if (turn === preflightTurn) go.disabled = false;
   };
+  go.disabled = false;
   $("preflight-lines").replaceChildren(...lines.map((line) => {
     const li = document.createElement("li");
     li.textContent = line;
@@ -6527,11 +6531,11 @@ const setupNumber = () => setupStep - 1 - (setupStep > 5 && !setupHasBasic() ? 1
 // closed fold they're in, what it does in a few words
 const SETUP_SWITCHES = [
   ["decline_sign_ups", "profile", "Say No to marketing emails and texts when a site insists on an answer.", "set-decline-said", "no to marketing"],
-  ["email_codes", "profile", "Let Claude read my sign-in codes through Gmail.", "set-email-codes-said", "codes read from Gmail"],
+  ["email_codes", "profile", "Let Claude read my sign-in codes through Gmail.", "set-email-codes-said", "sign-in codes read by Claude in Gmail"],
   ["quiet_browser", "profile", "Keep the desk's browser in the background.", "set-quiet-said", "the desk's browser in the background"],
   ["indeed_search", "profile", "Also look for jobs on Indeed.", "set-indeed-said", "a look on Indeed too"],
   ["learn_from_me", "desk", "Remember a button I press when the desk is stuck.", "learn-me-said", "a button you press remembered"],
-  ["suggest_similar", "desk", "Suggest an answer I gave before when a question is worded differently.", "similar-me-said", "your earlier answers suggested"],
+  ["suggest_similar", "desk", "Suggest an answer I gave before when a question is worded differently.", "similar-me-said", "questions' words sent to a model to suggest your earlier answers"],
   ["data_updates", "profile", "Get new employers and towns once a day.", "set-data-said", "new employers once a day"]];
 const SETUP_PATH_LIST = [["hourly", "Hourly work", "Stores, food, warehouses, hotels and more"],
   ["office", "Office work", "Help desk, IT, HR and other desk jobs"],

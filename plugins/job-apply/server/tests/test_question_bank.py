@@ -939,7 +939,10 @@ STARTS = ("Immediately", "Two weeks after an offer", "One month after an offer")
 # one that has others (None: asked)
 START_LISTS = {
     "Immediately": [(["Immediately", "Within 2 weeks", "Within 1 month"], "Immediately"),
-                    (["Immediately after two weeks' notice", "Later"], None), (["ASAP", "2 weeks"], None)],
+                    (["Immediately after two weeks' notice", "Later"], None), (["ASAP", "2 weeks"], None),
+                    (["Immediately, no notice required", "2 weeks"], "Immediately, no notice required"),
+                    (["Immediately with two weeks' notice", "In a month"], None),
+                    (["Immediately (0-2 weeks)", "2-4 weeks"], "Immediately (0-2 weeks)")],
     "Two weeks after an offer": [(["As soon as possible", "Two weeks from offer", "One month from offer"],
                                   "Two weeks from offer"),
                                  (["Immediately", "Two weeks", "A month"], "Two weeks"),
@@ -947,10 +950,17 @@ START_LISTS = {
                                  (["Immediately", "Two months after an offer"], None),
                                  (["Immediately", "More than two weeks after an offer"], None),
                                  (["Two weeks after an offer and a background check"], None),
+                                 (["Immediately after an offer", "1-2 weeks after an offer", "2-4 weeks after an offer",
+                                   "More than 4 weeks after an offer"], None),
+                                 (["Immediately after an offer", "Two to four weeks after an offer",
+                                   "More than a month after an offer"], None),
+                                 (["Upon an offer", "After an offer", "Later"], None),
                                  (["Immediately", "Within 2 weeks", "Within 1 month"], None)],
     "One month after an offer": [(["As soon as possible", "Two weeks from offer", "One month from offer"],
                                   "One month from offer"),
                                  (["Two weeks after an offer", "Three months after an offer"], None),
+                                 (["Immediately after an offer", "1-2 weeks after an offer", "2-4 weeks after an offer",
+                                   "More than 4 weeks after an offer"], None),
                                  (["Less than one month after an offer", "More than one month after an offer"], None)]}
 
 
@@ -960,6 +970,10 @@ def test_a_start_kept_picks_no_other_start_in_a_list(said):
     notice": a list with no such start is asked."""
     for options, picked in START_LISTS[said]:
         assert autofill.choose_option(said, options) == picked, (said, options)
+        for prof in (_kept("start_date", said), config.Profile({"preferences": {"earliest_start": said}})):
+            ans = autofill._resolve_field({"id": "x", "kind": "select", "label": "When can you start?",
+                                           "options": options}, prof)
+            assert ans is None or not autofill._another_start(said, ans.value), (said, options, ans)
 
 
 def test_what_setups_three_starts_put_into_a_date_box_and_a_text_box():
