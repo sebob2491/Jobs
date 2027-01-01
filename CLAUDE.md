@@ -146,7 +146,11 @@ the scrubber (`python -m job_apply.fixtures`) before they become test fixtures.
   the review page there), for the desk's "Only where the desk goes all the way" switch. Refresh it before a release
   from the last full nightly (`scripts/nightly_summary.py --handled`), plus employers a probe since has taken there.
 - `skills/`: the plugin's skills (setup, apply, find-jobs, desk, track-responses,
-  interview-prep). `templates/`: profile and companies templates.
+  interview-prep). Each `SKILL.md` is read whole when its skill loads, so it holds the steps and, in a line each, the
+  rules Claude keeps; the rest is in the skill's `references/`, each named there with when to read it
+  (`desk/SKILL.md` at most 6,000 characters: `tests/test_skills.py`). Applying is handing the jobs over
+  (`desk_apply`); filling in by hand is `apply/references/by-hand.md`, for when the person asks for it or the desk
+  can't run. `templates/`: profile and companies templates.
 
 ## Running things (from `plugins/job-apply/server`)
 

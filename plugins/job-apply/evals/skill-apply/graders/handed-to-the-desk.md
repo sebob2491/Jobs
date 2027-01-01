@@ -5,4 +5,4 @@ match: contains
 weight: 1
 ---
 
-__open_application"[\s\S]*__autofill"
+__desk_apply"

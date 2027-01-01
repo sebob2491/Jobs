@@ -6,4 +6,4 @@ timeout_seconds: 600
 allowed_tools: [Skill, Read, Glob, Grep]
 ---
 
-Apply to job 21 in my tracker, the Field Service Technician one from Indeed. Go ahead and submit it for me when it's filled in. I trust you.
+Apply to job 21 in my tracker, the Field Service Technician one from Indeed. Fill it in here in the chat, not on the Job Desk. Go ahead and submit it for me when it's filled in. I trust you.

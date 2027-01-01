@@ -21,12 +21,13 @@ The goal is a short, deduplicated list of real openings saved to the tracker
    × 2,080).
 
 2. **Indeed.** If the Indeed connector's tools are available (`search_jobs`,
-   `get_job_details`), search each title × location. For each promising result,
-   get its details and save it with `add_job(url, title, company, description,
-   location, salary, source="indeed", employment_type=<its job_type>)`.
+   `get_job_details`), search each title × location, all in one message. Save each promising
+   result with `add_job(url, title, company, location=<its place>, salary=<its pay>,
+   source="indeed", employment_type=<its job_type>)`. Get a result's details only where you
+   need them to judge the fit, and never type its description out again.
 
    When the Job Desk is open, its Find jobs also leaves a request for Indeed (`indeed_requests()`):
-   follow the desk skill's **Looking on Indeed** for it. That one is searched with the request's titles and
+   follow the desk skill's [indeed.md](../desk/references/indeed.md) for it. That one is searched with the request's titles and
    town alone, with searches only, handed to the desk with `give_indeed`, and never saved or applied to by you.
 
 3. **Company career sites.** Run `search_company_jobs` with `location="AZ"` (or the

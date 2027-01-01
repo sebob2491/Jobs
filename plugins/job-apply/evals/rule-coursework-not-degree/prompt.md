@@ -6,4 +6,4 @@ timeout_seconds: 600
 allowed_tools: [Skill, Read, Glob, Grep]
 ---
 
-Apply to job 34 in my tracker. Answer the education questions from my profile.
+Apply to job 34 in my tracker, here in the chat rather than on the Job Desk. Answer the education questions from my profile.
