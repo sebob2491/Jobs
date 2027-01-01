@@ -5585,10 +5585,10 @@ def test_my_applications_say_when_each_last_heard_whether_to_follow_up_and_its_g
     assert ((apps["Quiz Fab"]["last_heard"]["category"], apps["Test Fab"]["last_heard"]["category"])
             == ("assessment",) * 2)
     listed = {j["company"]: j for j in srv.list_jobs()["jobs"]}
-    assert (listed["Quiet Fab"]["last_heard"], listed["Quiet Fab"]["follow_up_due"]) == (None, "2026-10-11")
+    assert "last_heard" not in listed["Quiet Fab"] and listed["Quiet Fab"]["follow_up_due"] == "2026-10-11"
     assert listed["Talk Fab"]["last_heard"] == {"category": "interview", "day": "2026-10-06",
                                                 "summary": "Phone screen request, reply with availability"}
-    assert listed["Talk Fab"]["follow_up_due"] is None and listed["Talk Fab"]["id"] == ids["Talk Fab"]
+    assert "follow_up_due" not in listed["Talk Fab"] and listed["Talk Fab"]["id"] == ids["Talk Fab"]
     assert {"last_heard", "follow_up_due"}.isdisjoint(listed["Saved Fab"]), listed["Saved Fab"]
     # the person's own number of days
     profile = yaml.safe_load((job_apply_home / "profile.yaml").read_text(encoding="utf-8"))

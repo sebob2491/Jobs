@@ -24,7 +24,7 @@ from . import config, desk_link
 
 WAIT = 19 * 60  # seconds the desk is asked to wait at most (pipeline.MAIL_WATCH_MAX)
 SLACK = 60  # and seconds more this waits on its answer
-FOR = 110 * 60  # seconds the watch goes on asking, in all: under the two hours the Bash tool gives it (WATCH_TIMEOUT_MS)
+FOR = 110 * 60  # seconds the watch goes on asking, in all: under the Bash tool's two hours (WATCH_TIMEOUT_MS)
 
 
 def _newest_desk() -> Path | None:
@@ -49,8 +49,8 @@ def watch(desk: Path | None, wait: int = WAIT, total: int | None = None) -> tupl
             info = json.loads(path.read_text(encoding="utf-8"))
             port, token = int(info["port"]), str(info["token"])
         except (OSError, ValueError, KeyError, TypeError):
-            return 1, ("The Job Desk isn't open (it has no watch file), so there's nothing to watch: stop watching, and "
-                       "start again after open_job_desk().")
+            return 1, ("The Job Desk isn't open (it has no watch file), so there's nothing to watch: stop watching, "
+                       "and start again after open_job_desk().")
         request = urllib.request.Request(f"http://127.0.0.1:{port}/api/mail/wait?wait={left}",
                                          headers={"x-desk-token": token})
         # (straight to this computer's own desk: never through a proxy the environment names, nor on to where an answer
@@ -70,7 +70,8 @@ def watch(desk: Path | None, wait: int = WAIT, total: int | None = None) -> tupl
         if said.get("due"):
             return 0, "A job on the Job Desk is waiting on an emailed code or link: call mail_requests()."
         if not said.get("watch"):
-            return 0, f"Nothing left to watch ({said.get('why') or 'the desk says so'}). Call mail_requests() to confirm."
+            why = said.get("why") or "the desk says so"
+            return 0, f"Nothing left to watch ({why}). Call mail_requests() to confirm."
         if end - time.monotonic() < 1:
             return 0, "Nothing yet. Call mail_requests(), then run this watch again in the background."
 
