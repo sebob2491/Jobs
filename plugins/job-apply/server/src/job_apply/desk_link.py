@@ -53,6 +53,11 @@ class DeskGone(LinkError):
     """No desk answered as one: it has ended, or something else is on its port."""
 
 
+# How long the watch may run in the background, in milliseconds: the most the Bash tool of Claude Code takes as its
+# `timeout`, whose own default would end the watch (or a later, longer one) before the watch ends by itself
+WATCH_TIMEOUT_MS = 7_200_000
+
+
 def watch_path(port: int) -> Path:
     """Where a running desk keeps its port and key, for this link and Claude's watch of its mail requests
     (job-apply-wait-mail): the person's alone to read, and gone as the desk stops. Never on a command line, where other
@@ -120,7 +125,7 @@ class Link:
         if not isinstance(said, dict):
             return {}
         if isinstance(codes := said.get("emailed_codes"), dict):
-            codes["watch_command"] = watch_command(self.port)
+            codes.update(watch_command=watch_command(self.port), watch_timeout_ms=WATCH_TIMEOUT_MS)
         return said
 
     def _ask(self, data: bytes | None, seconds: float, query: str = "") -> Any:

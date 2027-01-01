@@ -1026,7 +1026,8 @@ class Desk:
 
     def mail_watch(self) -> dict[str, Any]:
         """For Claude (open_job_desk, mail_requests): whether it should watch for the desk's mail requests (`watch`:
-        settings.email_codes on, and no email app password the desk can use), and the command that waits for one."""
+        settings.email_codes on, and no email app password the desk can use), the command that waits for one, and
+        how long to let it run."""
         a = self.applier
         codes = a._email_codes_on()
         before = a.mail_problem  # (a look at the login, said nowhere from here)
@@ -1039,7 +1040,8 @@ class Desk:
         saved = _saved(["email_password"])["email_password"]
         return {"email_codes": codes,
                 "app_password": "saved" if working else "saved, but the desk can't use it" if saved else "not saved",
-                "watch": codes and not working, "watch_command": self.watch_command()}
+                "watch": codes and not working, "watch_command": self.watch_command(),
+                "watch_timeout_ms": desk_link.WATCH_TIMEOUT_MS}
 
     async def stop(self) -> None:
         self._remove_watch_file()

@@ -6,6 +6,7 @@
   "email_codes": true,
   "app_password": "not saved",
   "watch": true,
-  "watch_command": "uv run --quiet --frozen --project \"/plugins/job-apply/server\" job-apply-wait-mail --desk \"/home/example/.job-apply/desk_watch_8765.json\""
+  "watch_command": "uv run --quiet --frozen --project \"/plugins/job-apply/server\" job-apply-wait-mail --desk \"/home/example/.job-apply/desk_watch_8765.json\"",
+  "watch_timeout_ms": 7200000
  }
 }

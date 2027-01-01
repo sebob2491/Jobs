@@ -7462,7 +7462,7 @@ def test_claude_hands_the_desk_its_gmail_messages_and_hears_what_became_of_them_
     [ask] = asked["requests"]
     assert (ask["job_id"], ask["want"], ask["senders"]) == (r.job_id, "code", ["acme-fab.example"]), ask
     assert ask["query"].startswith("from:(acme-fab.example) after:") and asked["watch"], asked
-    assert set(asked) == {"requests", "watch", "why", "account", "watch_command", "note"}
+    assert set(asked) == {"requests", "watch", "why", "account", "watch_command", "watch_timeout_ms", "note"}
     assert asked["account"] == "sam.rivera@example.com"  # (the profile's address: the Gmail account to search)
     assert typed == "482913" and given["used"], given
     assert "482913" not in json.dumps(given) and "482913" not in json.dumps(again), given
