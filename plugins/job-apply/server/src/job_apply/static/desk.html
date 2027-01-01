@@ -3005,7 +3005,7 @@ function seeToCommon() {
   goTo("answers");  // (its card's page)
   renderBank();
   $("bank-card").scrollIntoView({block: "start"});
-  const first = document.querySelector("#bank [data-bank], #bank [data-pay], #bank-rest [data-bank], #bank-rest [data-pay], #bank-rest [data-fact]");
+  const first = document.querySelector("#bank [data-bank], #bank-rest [data-bank], #bank-rest [data-fact]");
   if (first) first.focus();
 }
 function seeToFirst(line) {
@@ -4822,7 +4822,7 @@ function payQuestion(q) {
   const own = !!q.answer && !fairPay(q.answer);
   const figure = own ? q.answer : ((q.answer || "").match(/never (?:less than|under)\s+(.+)$/i) || [, ""])[1];
   return {key: `${q.id}:${q.answer || ""}`, html: `<div class="bankq" role="group" aria-labelledby="pay-ask"><span id="pay-ask">What pay should the desk ask for?</span>
-    <select data-pay="how" aria-labelledby="pay-ask"><option value="fair"${own ? "" : " selected"}>${FAIR_PAY}</option><option value="own"${own ? " selected" : ""}>Always this</option></select>
+    <select data-bank="${esc(q.id)}" data-pay="how" aria-labelledby="pay-ask"><option value="fair"${own ? "" : " selected"}>${FAIR_PAY}</option><option value="own"${own ? " selected" : ""}>Always this</option></select>
     <p class="small" data-pay-note${own ? " hidden" : ""}>The middle of the pay the job's posting gives. Where it gives none, the desk asks you, or uses the lowest pay in your profile.</p>
     <input type="text" data-pay="figure" value="${esc(figure)}" autocomplete="off" aria-label="${own ? PAY_FIGURE.own[0] : PAY_FIGURE.fair[0]}" placeholder="${own ? PAY_FIGURE.own[1] : PAY_FIGURE.fair[1]}">
     <div><button type="button" data-pay="save">Save</button></div></div>`};
@@ -9505,8 +9505,8 @@ document.addEventListener("change", (e) => {
     const on = t.checked;
     saveRow(t, () => api("/api/settings", {troubleshoot: on}), () => { t.checked = !on; });
   }
-  if (t.dataset.pay === "how") payHow(t.closest(".bankq"));
-  if (t.dataset.bank) act(async () => carriedToast(await api("/api/bank", {id: t.dataset.bank, answer: t.value})));
+  if (t.dataset.pay === "how") payHow(t.closest(".bankq"));  // (kept at its Save alone)
+  else if (t.dataset.bank) act(async () => carriedToast(await api("/api/bank", {id: t.dataset.bank, answer: t.value})));
   if (t.dataset.fact) act(async () => carriedToast(await api("/api/profile/fact", {key: t.dataset.fact, answer: t.value})));
   if (t.id === "report-anonymous" && reportShown) makeReport(reportShown.job, true);
 });
