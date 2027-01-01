@@ -52,9 +52,9 @@ from . import render
 from .review_check import agrees_to
 from .systems import SYSTEMS
 from .pipeline import (_CLOSED_IF, _KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, FINISHED, MAIL_WATCH_MAX, OFFERS_GONE,
-                       QUEUE_NO_LOCK, TAKE_OUT, Applier, _closed_notice, _maintenance_page, _may_accept_notices,
-                       _may_manage_accounts, _secret, _test_identity, once_key, own_key, password_for, placed_key,
-                       question_key)
+                       QUEUE_NO_LOCK, TAKE_OUT, Applier, _closed_notice, _keep_asked_once, _maintenance_page,
+                       _may_accept_notices, _may_manage_accounts, _secret, _test_identity, once_key, own_key,
+                       password_for, placed_key, question_key)
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board
 from .postings import FetchError, Posting, fetch_posting, finalize, moved, names_a_job, own_apply, parse_html, titled
 from .recommend import (applicant_degree, days_since, keep_last, not_interested_in, read_again, recommend, reread,
@@ -3395,6 +3395,9 @@ class Desk:
                         and (said := self._keep_left_empty(run, label)):
                     problem = f"{problem} {said}" if problem else said
                 continue
+            # (an ID typed in stays out of reports and the history for the whole run, whatever becomes of the answer)
+            if autofill.typed_id(on_card.get(question_key(label)) or {"label": label}):
+                run.ids_typed.add(str(value))
             # (answered again: a box the site had emptied of it, left empty while optional, is filled again)
             its = on_card.get(question_key(label))
             for box, asked in list(run.once_left.items()):
@@ -3487,7 +3490,8 @@ class Desk:
                                        section=section if autofill.anothers_section(section) else "")
                     if kept_keys is not None:
                         kept_keys.add(question_key(label))
-                    if kept == value:
+                    self._remembered_here(run, question_key(label), its)
+                    if kept == value and not (its or {}).get("twin"):
                         run.once.pop(question_key(label), None)  # an earlier answer for this application only
                         continue
                     # (remembered in its general form: this application gets the choice as picked, which a
@@ -3496,6 +3500,15 @@ class Desk:
                     problem = f"Couldn't remember your answers ({e}); they're used for this application only."
             run.once[question_key(label)] = value
         return problem
+
+    def _remembered_here(self, run: Any, key: str, asked: dict[str, Any] | None) -> None:
+        """A card's answer was remembered: which boxes it asked (Run.remembered), so that in this application no other
+        box with the same words takes it (autofill.not_asked)."""
+        boxes, new = run.once_boxes.get(key), key not in run.remembered
+        ids = boxes.ids if boxes is not None else {str((asked or {}).get("id"))}
+        run.remembered[key] = run.remembered.get(key, set()) | ids
+        if new:
+            _keep_asked_once(self.srv, run)
 
     @staticmethod
     def _told_apart(run: Any, answers: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], str | None]:
@@ -3572,13 +3585,17 @@ class Desk:
         with an answer the box's own choices have (a tick box: one that says yes or no)? Fills nothing."""
         label = q.get("label") or ""
         if {once_key(run.once, q), own_key(q)} & set(run.once) or own_key(q) in run.take_out \
-                or kept and not autofill.one_entrys(q) and question_key(label) in kept:
+                or kept and not autofill.one_entrys(q) and question_key(label) in kept \
+                and not autofill.not_asked(q, run.remembered):
             return True
-        # (with what the page says over and round it, which may be why the fill gives it no remembered answer)
+        # (with what the page says over and round it, which may be why the fill gives it no remembered answer; and never
+        # one remembered from this job's card for another box with the same words)
         field = {k: q[k] for k in ("id", "label", "kind", "options", "section", "sublabel", "role", "group", "around",
                                    "above", "heading", "named_by", "skill_row",
                                    *(autofill.PHENOMS if q.get("phenom") else ()))
                  if k in q}
+        if autofill.not_asked(q, run.remembered):
+            field["unasked"] = True
         try:
             ans = autofill.resolve_field(field, prof, job)
         except Exception:  # (a box the rules can't read: the person's)

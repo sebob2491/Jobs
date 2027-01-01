@@ -157,6 +157,24 @@
       ],
       "default": null,
       "title": "Answered"
+     },
+     "asked_apart": {
+      "anyOf": [
+       {
+        "additionalProperties": {
+         "items": {
+          "type": "string"
+         },
+         "type": "array"
+        },
+        "type": "object"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Asked Apart"
      }
     },
     "type": "object",

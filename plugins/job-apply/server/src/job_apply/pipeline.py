@@ -51,7 +51,7 @@ from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, clean_labe
                        entry_list_unloaded,
                        _CHOICE_KINDS, is_empty_value, kept_documents, norm, opens_with_email, phone_digits,
                        asked_with, in_rows, named_by_its_choices, one_entrys, resolve_field,
-                       unset_choice,
+                       not_asked, site_default, unset_choice,
                        polarity, tailored_document,
                        works_there_now)
 from .browser_hands import Hands
@@ -1906,6 +1906,12 @@ class Run:
     # answers held back since the page has other boxes than those, with the page and how many times (_hold_answer)
     once_boxes: dict[str, AskedBoxes] = field(default_factory=dict)
     once_held: dict[str, tuple[tuple, int]] = field(default_factory=dict)
+    # the questions this job's cards asked whose answers were remembered (question_key), with the ids of the boxes
+    # asked: no other box with the same words takes that answer here (autofill.not_asked). Their keys are kept in the
+    # job's folder (ASKED_FILE): after a restart a box alone with its words still takes it, one of several is asked
+    remembered: dict[str, set[str]] = field(default_factory=dict)
+    # each ID typed on this job's cards, kept out of its reports and history for the whole run: Run.once may drop it
+    ids_typed: set[str] = field(default_factory=set)
     # optional boxes (placed_key) the site emptied of the person's answer after its second try, each with its label's
     # key: left empty, not filled again while they stay optional and unflagged (_fill_once); the person's answer to the
     # question again takes it off (Desk's answers)
@@ -2137,7 +2143,7 @@ class Run:
                                 "mail_texted", "form_shapes", "rechecked", "before_apply",
                                 # (the person's answers for this application alone, as typed on its card: never sent
                                 # to the page, which has no use for them, on every poll of the state)
-                                "once", "once_page", "once_boxes", "once_held")},
+                                "once", "once_page", "once_boxes", "once_held", "remembered", "ids_typed")},
                 # (its try by itself after the site's error, on its card alone: Try now; and a try called off where its
                 # tab said it went in: I submitted it myself first)
                 "retry_at": self.retry_at if self.status == "needs_you" else 0.0,
@@ -4968,7 +4974,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         question and where it was given). Not the desk's own
         words for a box ("ticked", "Yes"): history.short_reason takes them out as whole words, 4 characters or more."""
         hidden = set(_secret_values()) | {mail[1] for mail, job_id in list(_MAIL_TAKEN.items()) if job_id == run.job_id}
-        hidden |= _texts(run.once) | _texts(run.account_answers) | {run.sign_in_key}
+        hidden |= _texts(run.once) | run.ids_typed | _texts(run.account_answers) | {run.sign_in_key}
         hidden |= {str(e.get("value") or "") for e in list(run.went_in.answers.values())} | _past_places(run)
         try:
             data = config.Profile.load().data
@@ -4988,7 +4994,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         form's security answers, the codes the inbox gave for this job and the past employers its form shows that the
         profile doesn't have (3 or more: report.build takes them out as
         whole words). Never the profile's own words, which a report also says as a page's ("Workday", a job's title)."""
-        hidden = {v for v in set(_secret_values()) | _texts(run.once) | {run.sign_in_key}
+        hidden = {v for v in set(_secret_values()) | _texts(run.once) | run.ids_typed | {run.sign_in_key}
                   | {str(e.get("value") or "") for e in list(run.went_in.answers.values()) if e.get("kind") == "answer"}
                   if len(v.strip()) >= 4}
         hidden |= {v for v in _texts(run.account_answers) | _past_places(run) | run.skill_words
@@ -6784,7 +6790,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             _restore_draft_changes(srv, run)
         if not run.went_in.over.steps:
             run.begun_before = run.begun_before or begun_before(srv, run)
-        if not run.asked_once:  # (and the questions its cards asked that the person left empty: never asked again)
+        # (and the questions its cards asked that the person left empty: never asked again; and those remembered)
+        if not run.asked_once or not run.remembered:
             _restore_asked_once(srv, run)
         # (carried on by itself after the person's act, B2: its tab looked at once more as the pass takes it)
         if not await self._carried_still(run):
@@ -7689,7 +7696,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         def answered(q: dict[str, Any]) -> bool:  # (called only in this lap)
             same = by_label.get(q.get("label") or "") or []
             f = now.get(q.get("id")) or (same[0] if len(same) == 1 and q.get("label") else None)
-            return f is not None and not is_empty_value(f.get("value")) and not unset_choice(f)
+            return (f is not None and not is_empty_value(f.get("value")) and not unset_choice(f)
+                    and not (not_asked(f, run.remembered) and site_default(f)))  # (the site's choice: another row's)
 
         def refused(q: dict[str, Any]) -> bool:  # a box lost while being drawn again wasn't turned down
             return bool(q.get("error")) and not str(q["error"]).startswith("KeyError")
@@ -14165,8 +14173,8 @@ def _forget_draft_changes(srv: Any, job_id: int) -> None:
 
 
 # The optional questions of the person's own a card put to them and they went on from, leaving them empty
-# (Run.asked_once), kept in the job's own folder so a restart of the desk doesn't ask them again: their keys alone,
-# never an answer
+# (Run.asked_once), kept in the job's own folder so a restart of the desk doesn't ask them again, and those whose
+# answers were remembered from its cards (Run.remembered): their keys alone, never an answer
 ASKED_FILE = "asked-once.json"
 
 
@@ -14183,7 +14191,8 @@ def _keep_asked_once(srv: Any, run: Run) -> None:
         if path is None:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
-        config.write_text_atomic(path, json.dumps({"left_empty": run.asked_once}))
+        config.write_text_atomic(path, json.dumps({
+            "left_empty": run.asked_once, **({"remembered": sorted(run.remembered)} if run.remembered else {})}))
     except Exception:
         logging.getLogger(__name__).warning("couldn't keep job %s's questions left empty", run.job_id, exc_info=True)
 
@@ -14195,7 +14204,10 @@ def _restore_asked_once(srv: Any, run: Run) -> None:
         path = _asked_file(srv, run.job_id)
         if path is None or not path.is_file():
             return
-        kept = json.loads(path.read_text(encoding="utf-8")).get("left_empty")
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        for key in saved.get("remembered") or []:
+            run.remembered.setdefault(str(key), set())
+        kept = saved.get("left_empty")
         if isinstance(kept, dict):
             run.asked_once.update({k: v for k, v in kept.items() if isinstance(k, str) and isinstance(v, str)})
     except Exception:
@@ -14231,7 +14243,9 @@ def _went_left(run: Run, result: dict[str, Any], *pages: dict[str, Any]) -> None
                "the Your answers page)" if q.get("left_here")
                else "you left it empty" if theirs
                else f"your profile's answer “{q['unmatched']}” isn't one of its choices" if q.get("unmatched")
-               else "it wouldn't take your profile's answer" if q.get("error") else "your profile doesn't answer it")
+               else "it wouldn't take your profile's answer" if q.get("error")
+               else "your answer was for another box with the same words" if not_asked(q, run.remembered)
+               else "your profile doesn't answer it")
         _, why = _went_value({}, why, "")
         key = run.went_in.key_for(url, qid, bases.get(qid) or f"{url} | {placed_key(q)} | 1", page)
         left[key] = {"page": page, **_box_said(q), "why": why}
