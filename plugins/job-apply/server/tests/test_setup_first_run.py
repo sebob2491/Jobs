@@ -331,14 +331,65 @@ def test_the_age_bracket_writes_the_two_age_answers(srv, fresh, pick, over_18, o
     assert (auth["over_18"], auth["over_21"]) == (over_18, over_21)
 
 
-def test_about_you_asks_for_the_details_before_going_on(srv, fresh):
+MARKED = """() => ({boxes: [...new Set([...document.querySelectorAll('#setup [aria-invalid=true]')].map(
+    (e) => e.dataset.sf || (e.dataset.sw === 'town' ? 'town' : e.dataset.sfAge ? 'age' : 'right')))],
+  said: document.querySelector('#setup-error').hidden ? '' : document.querySelector('#setup-error').innerText,
+  tied: [...document.querySelectorAll('#setup [aria-invalid=true]')].every(
+    (e) => e.getAttribute('aria-describedby') === 'setup-error'),
+  at: document.activeElement.dataset.sf || ''})"""
+
+
+def test_about_you_says_everything_missing_at_once_and_what_is_left_as_it_is_filled(srv, fresh):
+    """It was one at a time: a name, then an email, then an age, a press of Next for each."""
     async def body(page, desk):
         await _to_about(page, "hourly")
         await _next(page)
-        return await page.inner_text("#setup-error"), await page.inner_text("#setup-steps")
+        seen = [await page.evaluate(MARKED)]
+        await page.fill("[data-sf=first_name]", "Sam")
+        await page.fill("[data-sf=last_name]", "Rivera")
+        await page.click("[data-sf-age][value='18-20']")
+        seen.append(await page.evaluate(MARKED))
+        await _next(page)
+        seen.append(await page.evaluate(MARKED))
+        await page.fill("[data-sf=email]", "sam@example.com")
+        # (the press that leaves a box lands where it was aimed: the words under the boxes don't move then)
+        await page.fill("[data-sf=phone]", "480-555-0123")
+        await page.click("[data-sf-right][value=citizen]")
+        seen.append(await page.evaluate(MARKED))
+        await _next(page)
+        return seen, await page.inner_text("#setup-h")
 
-    said, step = _on_page(srv, body)
-    assert "name, email and phone" in said and step == "Step 3 of 6"
+    seen, heading = _on_page(srv, body)
+    first, some, again, none = seen
+    assert first["boxes"] == ["first_name", "last_name", "email", "phone", "age", "right"] and first["tied"], first
+    assert first["said"] == ("Still to fill in: your first name, your last name, your email, your phone number, how "
+                             "old you are and your right to work in the US."), first
+    assert first["at"] == "first_name", first
+    assert some["boxes"] == ["email", "phone", "right"] and "first name" not in some["said"], some
+    assert "your email, your phone number and your right" in some["said"], some
+    assert again["boxes"] == some["boxes"] and again["at"] == "email", again
+    assert none["boxes"] == [] and none["said"] == "" and heading == "A few quick questions", (none, heading)
+
+
+def test_save_on_settings_about_you_says_everything_missing_at_once_too(srv, job_apply_home):
+    _own_profile()
+
+    async def body(page, desk):
+        await page.evaluate("openSetup(false, 'list')")
+        await page.click("[data-go='4']")
+        for key in ("last_name", "phone"):
+            await page.fill(f"[data-sf={key}]", "")
+        await page.click("#setup-next")
+        await page.wait_for_function("!window.setupBusy")
+        several = await page.evaluate(MARKED)
+        await page.press("[data-sf=last_name]", "R")
+        return several, await page.evaluate(MARKED)
+
+    several, one = _open_by_hand(srv, body)
+    assert several["boxes"] == ["last_name", "phone"] and several["at"] == "last_name", several
+    assert several["said"] == "Still to fill in: your last name and your phone number.", several
+    assert one["boxes"] == ["phone"] and one["said"] == "Fill in your phone number: applications ask for it.", one
+    assert _data()["personal"]["phone"]  # (nothing saved)
 
 
 def test_the_resume_is_optional_and_never_shows_a_path(srv, fresh, tmp_path):

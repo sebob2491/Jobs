@@ -6631,25 +6631,30 @@ const setupBoxSelector = (box) => {
   if (box.startsWith("auth:")) return `${screen}[data-sf-auth="${box.slice(5)}"]`;
   return `${screen}[data-sf="${box}"]`;
 };
-function setupSay(text, box = "") {
+// (`missing`: every box the words are about, where they are about several, `box` the first of them: each is marked)
+function setupSay(text, box = "", missing = [], typing = false) {
   document.querySelectorAll("#setup [aria-invalid]").forEach((x) => { x.removeAttribute("aria-invalid"); x.removeAttribute("aria-describedby"); });
   setupHomeError();
   const err = $("setup-error");
-  setupWork.said = text ? {text, box} : null;
+  setupWork.said = text ? {text, box, missing} : null;
   $("setup-theirs").hidden = true;
   const boxes = text && box ? [...document.querySelectorAll(setupBoxSelector(box))] : [];
   const at = document.activeElement;
   const go = !!boxes.length && (!at || at === document.body || at === $("setup-h") || !!at.closest("#setup-actions"));
   // (said once to a screen reader: with the box, as the focus goes to it, or by itself where the focus stays)
   if (go) err.removeAttribute("role"); else err.setAttribute("role", "alert");
-  setupUnder(boxes);
+  setupUnder(boxes, missing);
   err.textContent = text;
   err.hidden = !text;
   if (go) boxes[0].focus();
-  if (boxes.length) err.scrollIntoView({block: "nearest"});
+  if (boxes.length && !typing) err.scrollIntoView({block: "nearest"});
 }
 // The error put under these boxes (never in a box's label, whose words are its name), a fold they're in opened
-function setupUnder(boxes) {
+function setupUnder(boxes, missing = []) {
+  for (const x of missing.flatMap((b) => [...document.querySelectorAll(setupBoxSelector(b))])) {
+    x.setAttribute("aria-invalid", "true");
+    x.setAttribute("aria-describedby", "setup-error");
+  }
   if (!boxes.length) return;
   const box = boxes[0], cell = box.closest("fieldset.yesno") || box.closest(".cell") || box.parentElement, fold = box.closest("details");
   if (fold) fold.open = setupWork.moreOpen = true;
@@ -7247,7 +7252,7 @@ async function setupMake(keep) {
   if (w.shut) { setupEnd(false, setupLost()); return; }
   if (kept && w.mode === "resume") { await setupEnd(true); resumeSaved(out); return; }  // (what it was opened for)
   setupRedraw();
-  if (said) { setupSay(said.text, said.box); $("setup-theirs").hidden = !said.theirs; }
+  if (said) { setupSay(said.text, said.box, said.missing); $("setup-theirs").hidden = !said.theirs; }
   // (only where the person hasn't gone elsewhere meanwhile: a slow answer never takes the keyboard)
   const to = w.preview ? $("setup-make").querySelector("[data-act=setup-make-keep]") : kept ? $("setup-h") : null;
   if (to && (document.activeElement === document.body || $("setup-make").contains(document.activeElement))) to.focus();
@@ -7285,7 +7290,8 @@ function setupInput(e) {
   // (a preview of the resume is of what was there: a change to a job or school takes it away)
   if (t.dataset.sfRow && e.type === "input" && setupWork.preview) { setupWork.preview = null; renderSetupMake(); }
   // (an error goes as its box is changed, or, of no box, as anything is)
-  if (setupWork.said && (t.getAttribute("aria-invalid") || !document.querySelector("#setup [aria-invalid]"))) setupSay("");
+  // (of several missing ones, setupStillMissing says what is left)
+  if (setupWork.said && !setupWork.said.missing.length && (t.getAttribute("aria-invalid") || !document.querySelector("#setup [aria-invalid]"))) setupSay("");
   const box = t.dataset.sf || (t.dataset.sw === "town" ? "town" : "")
     || (t.dataset.sfRow ? `${t.dataset.sfRow}.${t.dataset.i}.${t.dataset.k}` : "");
   if (box && setupWork.marks.delete(box)) {
@@ -7378,7 +7384,7 @@ function setupRedraw() {
     || x.name === "value" && at.type === "radio").map((x) => `[${x.name}=${JSON.stringify(x.value)}]`).join(""));
   const range = inside && at.type === "text" ? [at.selectionStart, at.selectionEnd] : null;
   renderSetup();
-  if (said && said.box) setupUnder([...document.querySelectorAll(setupBoxSelector(said.box))]);
+  if (said && said.box) setupUnder([...document.querySelectorAll(setupBoxSelector(said.box))], said.missing);
   const box = of && document.querySelector(`#setup [data-step="${setupStep}"] ${of}`);
   if (!box || box === document.activeElement) return;
   box.focus({preventScroll: true});
@@ -7456,31 +7462,57 @@ function readResume(btn) {
     if (said) setupSay(said);
   }, false);
 }
-$("setup-form").addEventListener("input", setupInput);
+// Of the boxes About you said were missing, one answered: its mark goes, and the words say what is left. At its first
+// letter, never as it is left: the words moving then would take the screen from under the press that left it
+function setupStillMissing(e) {
+  const said = setupForm && setupWork.said;
+  if (!said || !said.missing.length || !e.target.closest("[data-step]")) return;
+  const open = setupMissingAbout().map(([box]) => box), left = said.missing.filter((box) => open.includes(box));
+  if (left.length === said.missing.length) return;
+  const now = left.length ? setupMissingSaid(left) : {text: "", box: "", missing: []};
+  setupSay(now.text, now.box, now.missing, true);
+}
+$("setup-form").addEventListener("input", (e) => { setupInput(e); setupStillMissing(e); });
 $("setup-form").addEventListener("focusin", (e) => { if (setupForm && e.target.closest("[data-step]")) setupWork.lastBox = e.target; });
 $("setup-form").addEventListener("change", (e) => { if (e.target.type === "file") setupResume(e.target); else setupInput(e); });
 $("setup-form").addEventListener("keydown", (e) => {  // (Enter in a box doesn't save the window)
   if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); if (e.target.id === "setup-title-new") setupAddTitle(); }
 });
+// What About you still needs, in the order of its boxes: each box, what it's called among others, and what is said of it
+// where it's the only one
+function setupMissingAbout() {
+  const w = setupWork, p = setupForm.personal, a = setupForm.work_authorization, out = [];
+  for (const k of ["first_name", "last_name", "email", "phone"]) {
+    if (!(p[k] || "").trim()) out.push([k, SETUP_CALLED[k], `Fill in ${SETUP_CALLED[k]}: applications ask for it.`]);
+  }
+  if (!setupTown()) out.push(["town", "your town and state", SETUP_TOWN_EMPTY]);
+  if (w.mode !== "walk" && setupPersonal().some(([k]) => k === "country") && !(p.country || "").trim()) {
+    out.push(["country", "your country", "Fill in your country."]);
+  }
+  if (w.ageAsked && a.over_18 === null) out.push(["age", "how old you are", "Pick how old you are."]);
+  if (a.authorized_to_work === null) {
+    out.push(setupAsksOne() ? ["right", "your right to work in the US", "Pick which is true of you."]
+      : ["auth:authorized_to_work", "your right to work in the US", "Answer whether you are allowed to work in the US."]);
+  } else if (setupAsksOne() && a.us_person === false && a.us_citizen === false && a.requires_sponsorship === null) {
+    out.push(["auth:requires_sponsorship", "whether you will need visa sponsorship", "Answer whether you will need visa sponsorship."]);
+  }
+  return out;
+}
+// (all of `boxes`, or of what is missing, said at once: {text, box, missing}, or null for none)
+function setupMissingSaid(boxes = null) {
+  const all = setupMissingAbout().filter(([box]) => !boxes || boxes.includes(box));
+  return !all.length ? null : {text: all.length === 1 ? all[0][2] : `Still to fill in: ${inWords(all.map((x) => x[1]))}.`,
+                               box: all[0][0], missing: all.map((x) => x[0])};
+}
 // What a screen still needs before the next one: {text, box} (said under that box), or null
 function setupCheck(step) {
-  const w = setupWork, p = setupForm.personal, a = setupForm.work_authorization;
+  const w = setupWork;
   const no = (text, box = "") => ({text, box});
   if (step === 2) return !w.path && !w.kinds.length && !w.titles.length ? no("Pick the kind of work you are looking for.")
     : !w.kinds.length && !w.titles.length ? no("Tick at least one kind of work, or type a job title.") : null;
   if (step === 3) return !setupTown() ? no(SETUP_TOWN_EMPTY, "town")
     : !w.lists.length ? no("Tick at least one list of employers.") : null;
-  if (step === 4) {
-    const gone = ["first_name", "last_name", "email", "phone"].find((k) => !(p[k] || "").trim());
-    return gone ? no("Fill in your name, email and phone: applications ask for them.", gone)
-      : !setupTown() ? no(SETUP_TOWN_EMPTY, "town")
-      : w.mode !== "walk" && setupPersonal().some(([k]) => k === "country") && !(p.country || "").trim() ? no("Fill in your country.", "country")
-      : a.authorized_to_work === null ? (setupAsksOne() ? no("Pick which is true of you.", "right")
-        : no("Answer whether you are allowed to work in the US.", "auth:authorized_to_work"))
-      : setupAsksOne() && a.us_person === false && a.us_citizen === false && a.requires_sponsorship === null
-        ? no("Answer whether you will need visa sponsorship.", "auth:requires_sponsorship")
-      : w.ageAsked && a.over_18 === null ? no("Pick how old you are.", "age") : null;
-  }
+  if (step === 4) return setupMissingSaid();
   return null;
 }
 const setupTyped = (step = setupStep) => { if (step > 1) setupWork.typed.add(step); };
@@ -7927,7 +7959,7 @@ async function setupPress() {
   if (w.shut) { setupEnd(false, setupLost()); return; }
   if (said) {
     if (setupStep > 1) setupRedraw();  // (what the profile has now, where only it changed)
-    setupSay(said.text, said.box);
+    setupSay(said.text, said.box, said.missing);
     $("setup-theirs").hidden = !said.theirs;
   }
   if (w.closing) { w.closing = false; setupTryClose(); }
