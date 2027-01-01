@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from conftest import browser_available, run
+from mcp.server.mcpserver.exceptions import ToolError
 
 from job_apply import config
 from job_apply.autofill import resolve_field
@@ -334,7 +335,6 @@ def test_the_desks_own_files_arent_uploaded(srv, job_apply_home):
 
 
 def test_tool_errors_reach_claude_in_their_own_words(srv):
-    from mcp.server.mcpserver.exceptions import ToolError
 
     async def call(name, args):
         with pytest.raises(ToolError) as e:
@@ -352,7 +352,6 @@ def test_the_databases_and_the_browsers_failures_reach_claude_in_their_own_words
     call log."""
     import sqlite3
 
-    from mcp.server.mcpserver.exceptions import ToolError
     from playwright.async_api import Error as PlaywrightError
 
     async def call(name, args):
@@ -588,7 +587,6 @@ def test_a_tab_the_person_opens_doesnt_take_over(srv):
 def test_claudes_browser_tools_wait_while_the_desk_fills_an_application(srv):
     """The desk and Claude share the browser's tab: Claude's typing or clicking mid-step would
     land in the desk's application. Reading, and the desk's own calls, go ahead."""
-    from mcp.server.mcpserver.exceptions import ToolError
 
     from job_apply import desk as desk_module
     from job_apply.pipeline import Run
@@ -1214,3 +1212,80 @@ def test_claudes_submit_never_sends_unasked_a_job_with_something_to_look_at(srv,
     assert "1729" not in str(out) and "Rivera" not in str(out), out
     out = run(srv.submit_application(job_id=job["id"], user_confirmed=True))  # (the person's go-ahead)
     assert out["submitted"] is True and len(sent) == 1, out
+
+
+def _claude(srv, name: str, args: dict):
+    """A tool's answer as Claude gets it: through the MCP server, and read back from its text."""
+    async def call():
+        return await srv.mcp.call_tool(name, args)
+    return json.loads(run(call()).content[0].text)
+
+
+def test_log_email_takes_a_list_and_one_bad_entry_does_not_stop_the_others(srv):
+    ids = [srv.add_job(url=f"https://example.com/jobs/{n}", title="Technician", company=f"Fab {n}")["job"]["id"]
+           for n in (1, 2)]
+    for job_id in ids:
+        srv.update_job(job_id, status="applied")
+    emails = [{"job_id": ids[0], "thread_id": "t-1", "category": "interview", "summary": "Phone screen"},
+              {"job_id": 999, "thread_id": "t-2", "category": "rejection"},
+              {"job_id": ids[1], "thread_id": "t-3", "category": "spam"},
+              "not an email",
+              {"job_id": str(ids[1]), "thread_id": "t-4", "category": "confirmation"}]
+    lines = _claude(srv, "log_email", {"emails": emails})["results"]
+    assert len(lines) == 5 and not any("\n" in line for line in lines)
+    assert "now interviewing" in lines[0] and "No job with id 999" in lines[1] and "category must be" in lines[2]
+    assert "not recorded" in lines[3] and "still applied" in lines[4]
+    assert {r["thread_id"] for r in srv.logged_emails()["threads"]} == {"t-1", "t-4"}
+    again = _claude(srv, "log_email", {"job_id": ids[0], "thread_id": "t-1", "category": "interview"})
+    assert again == {"already_logged": True, "status": "interviewing", "changed": False}
+    for args in ({"emails": emails[:1] * 31}, {"emails": emails[:1], "job_id": ids[0]}, {"job_id": ids[0]}):
+        with pytest.raises(ToolError):
+            _claude(srv, "log_email", args)
+
+
+def test_list_jobs_leaves_out_what_it_knows_nothing_of_and_the_folder(srv):
+    job_id = srv.add_job(url="https://example.com/jobs/1", title="Technician", company="Fab")["job"]["id"]
+    srv.update_job(job_id, status="applied")
+    brief = _claude(srv, "list_jobs", {})["jobs"][0]
+    assert brief["id"] == job_id and brief["title"] == "Technician" and brief["status"] == "applied"
+    assert "folder" not in brief and "salary" not in brief and "last_heard" not in brief
+    assert all(v not in (None, "", [], {}) for v in brief.values()), brief
+    full = _claude(srv, "list_jobs", {"full": True})["jobs"][0]
+    assert full["folder"] and full["salary"] == "" and full["last_heard"] is None
+    assert "nothing is known" in " ".join(srv.list_jobs.__doc__.split())
+
+
+def test_a_long_search_is_answered_in_parts_best_first_without_searching_again(srv, monkeypatch):
+    rows = [{"company": f"Fab {c}", "title": f"Technician {n}", "url": f"https://example.com/{c}/{n}",
+             "location": "Chandler, AZ " + "x" * 400, "title_match": n < 150}
+            for c in range(2) for n in range(200)]
+    searched = []
+
+    async def found(*args, **kwargs):
+        searched.append(1)
+        return {"results": [dict(r) for r in rows], "errors": {}}
+
+    monkeypatch.setattr(srv, "search_companies", found)
+    clock = [1000.0]
+    monkeypatch.setattr(srv.time, "monotonic", lambda: clock[0])
+    args = {"query": "technician", "location": None}
+
+    async def call(extra):
+        return await srv.mcp.call_tool("search_company_jobs", {**args, **extra})
+
+    text = run(call({})).content[0].text
+    first = json.loads(text)
+    assert len(text) < 70_000 and first["count"] == 400
+    assert first["more_rows"] == 400 - len(first["results"]) > 0
+    assert f"from_row={len(first['results'])}" in first["how_to_get_more"]
+    assert [r["company"] for r in first["results"][:4]] == ["Fab 0", "Fab 1", "Fab 0", "Fab 1"]
+    got, answer = list(first["results"]), first
+    while "more_rows" in answer:
+        answer = json.loads(run(call({"from_row": len(got)})).content[0].text)
+        got += answer["results"]
+    assert searched == [1] and sorted(r["url"] for r in got) == sorted(r["url"] for r in rows)
+    assert all(r["title_match"] for r in got[:300]) and not any(r["title_match"] for r in got[300:])
+    clock[0] += 31 * 60  # kept half an hour: after that the sites are asked again
+    run(call({"from_row": len(first["results"])}))
+    assert searched == [1, 1]
+    assert len(run(srv.search_company_jobs(**args))["results"]) == 400  # (the desk's own call gets them all)

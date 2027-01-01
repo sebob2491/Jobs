@@ -553,7 +553,7 @@
   },
   {
    "name": "list_jobs",
-   "description": "List tracked jobs, newest activity first. status is one of:\n    saved, in_progress, ready_to_submit, applied, interviewing, offer, rejected, withdrawn, skipped.\n\n    A job sent in (ready_to_submit and after) also has `last_heard`, the newest employer\n    email logged for it with log_email (category, day, one-line summary; null for none\n    yet), and `follow_up_due`: the day a follow-up became due, for one applied to\n    settings.follow_up_days days ago (10 unless the profile says) or more with no email\n    logged, not even a confirmation; null otherwise. The Job Desk's My applications\n    marks those with the day it became due and a Follow up button (a request to draft one, for Claude).\n\n    A job the user marked Not interested on the Job Desk has `not_interested: true` and\n    `not_interested_reason` (title, company, location, pay, other, or \"\" for none): ask\n    before applying to it.\n\n    One with `may_never_have_reached_them: true` was taken for sent by a version before 0.4.81, whose Submit there only\n    signed the user up for job alerts: the Job Desk's Home names it, with Apply again and It went in. Tell the user.\n\n    A job whose pay is listed has `pay` (\"$26–$28/hr (≈$54k–$58k/yr)\") and `pay_yearly` (the most it pays a year;\n    for \"from $X\", X a year). min_pay (dollars a year; hourly pay counts 2,080 hours) leaves out a job whose pay is\n    listed on its pay line (or in its own data) and below it; a job that doesn't list its pay, or whose pay is only\n    read from its words, stays. Up to `limit` jobs either way.",
+   "description": "List tracked jobs, newest activity first. status is one of:\n    saved, in_progress, ready_to_submit, applied, interviewing, offer, rejected, withdrawn, skipped.\n\n    A job's keys with nothing in them are left out, and so is its `folder`, unless full=true (get_job\n    has it too). A missing key means nothing is known: never that the site, the employer or the\n    person said there is none.\n\n    A job sent in (ready_to_submit and after) may also have `last_heard`, the newest employer\n    email logged for it with log_email (category, day, one-line summary; none logged when the key\n    is missing), and `follow_up_due`: the day a follow-up became due, for one applied to\n    settings.follow_up_days days ago (10 unless the profile says) or more with no email\n    logged, not even a confirmation. The Job Desk's My applications\n    marks those with the day it became due and a Follow up button (a request to draft one, for Claude).\n\n    A job the user marked Not interested on the Job Desk has `not_interested: true` and\n    `not_interested_reason` when they gave one (title, company, location, pay, other): ask\n    before applying to it.\n\n    One with `may_never_have_reached_them: true` was taken for sent by a version before 0.4.81, whose Submit there only\n    signed the user up for job alerts: the Job Desk's Home names it, with Apply again and It went in. Tell the user.\n\n    A job whose pay is listed has `pay` (\"$26–$28/hr (≈$54k–$58k/yr)\") and `pay_yearly` (the most it pays a year;\n    for \"from $X\", X a year). min_pay (dollars a year; hourly pay counts 2,080 hours) leaves out a job whose pay is\n    listed on its pay line (or in its own data) and below it; a job that doesn't list its pay, or whose pay is only\n    read from its words, stays. Up to `limit` jobs either way.",
    "inputSchema": {
     "properties": {
      "status": {
@@ -596,6 +596,11 @@
       ],
       "default": null,
       "title": "Min Pay"
+     },
+     "full": {
+      "default": false,
+      "title": "Full",
+      "type": "boolean"
      }
     },
     "type": "object",
@@ -604,18 +609,28 @@
   },
   {
    "name": "log_email",
-   "description": "Record an employer's email about an application and update its status.\n\n    category: confirmation, assessment, interview, offer, rejection or other.\n    thread_id is the Gmail thread id, and received_at the date of the message: the same\n    message is never counted twice (already_logged=true), while a later one in the same\n    thread (a rejection under the confirmation) is. Status only moves forward\n    (applied -> interviewing -> offer); a rejection sets rejected unless there's already\n    an offer.",
+   "description": "Record an employer's email about an application and update its status: one with job_id,\n    thread_id, category (and summary, received_at), or several at once with `emails`, a list of at\n    most 30 objects with those same keys (never both ways in one call). A list is answered with\n    `results`, one line each in its order; one that can't be recorded says why there and doesn't\n    stop the others.\n\n    category: confirmation, assessment, interview, offer, rejection or other.\n    thread_id is the Gmail thread id, and received_at the date of the message: the same\n    message is never counted twice (already_logged=true), while a later one in the same\n    thread (a rejection under the confirmation) is. Status only moves forward\n    (applied -> interviewing -> offer); a rejection sets rejected unless there's already\n    an offer.",
    "inputSchema": {
     "properties": {
      "job_id": {
-      "title": "Job Id",
-      "type": "integer"
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Job Id"
      },
      "thread_id": {
+      "default": "",
       "title": "Thread Id",
       "type": "string"
      },
      "category": {
+      "default": "",
       "title": "Category",
       "type": "string"
      },
@@ -628,13 +643,21 @@
       "default": "",
       "title": "Received At",
       "type": "string"
+     },
+     "emails": {
+      "anyOf": [
+       {
+        "items": {},
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "default": null,
+      "title": "Emails"
      }
     },
-    "required": [
-     "job_id",
-     "thread_id",
-     "category"
-    ],
     "type": "object",
     "title": "log_emailArguments"
    }
@@ -894,7 +917,7 @@
   },
   {
    "name": "search_company_jobs",
-   "description": "Search employers' own careers sites for openings through their applicant tracking\n    system's public search: Workday, Greenhouse, Lever, Eightfold, SmartRecruiters, Oracle,\n    ApplicantStack, Taleo, Talemetry, iCIMS Jibe, Jobvite, Cornerstone, Phenom, amazon.jobs and Phoenix\n    Children's own site. ASML's site, iCIMS portals, Paycom and UKG Pro boards and SuccessFactors'\n    newer search (Edwards) and older career sites (Amkor) and Infor CloudSuite boards (Benchmark)\n    are read in a background browser tab.\n\n    query: keywords; separate alternatives with \"|\", e.g. \"field service | equipment engineer\".\n    companies: names from the plugin's companies list (default: all of them).\n    location: state code/name or city alternatives (\"AZ\", \"Phoenix|Chandler\"); null for anywhere.\n    Results already in the tracker carry `tracked`. Companies in `browser_only` have no\n    search the plugin can use, and some turn automated browsers away: give the user their\n    careers_url to search in their own browser.\n    every_list: every plugin list's employers too, not only the person's (the desk's troubleshooting).\n    min_pay: dollars a year (hourly pay counts 2,080 hours): leaves out an opening whose pay is listed (by its\n    site's list, or its job in the tracker) on its pay line or in its own data, and the most it pays is below this\n    (pay only read from a posting's other words never leaves one out). Most lists don't give pay: those openings\n    stay, with no `pay` (read the posting, or ingest_job, for it). Results with pay carry `pay`.\n    posted_within_days: leaves out openings posted longer ago (7, 14, 30...); one whose site gives no date stays\n    (ApplicantStack, Talemetry, Jobvite, Avature and a few others never do). `below_min_pay` counts what min_pay left\n    out.\n    workplace: \"remote\", \"hybrid\" or \"onsite\", or several (\"remote, hybrid\"): leaves out an opening its site says\n    (its own field, or its location's words: \"Remote - US\") is done another way. Most don't say: those stay. Results\n    that say carry `workplace` and `workplace_source` (structured, location); `other_workplace` counts what it left\n    out.\n    employment_type: \"full_time\", \"part_time\", \"contract\", \"temporary\", \"internship\" or \"per_diem\", or several\n    (\"full_time, contract\"): leaves out an opening its site (or its job in the tracker) says is only of other types.\n    Most lists don't say: those stay. Results that say carry `employment_type` (the site's words) and\n    `employment_types` (these names); `other_employment_type` counts what it left out.\n    exclude: words or titles to leave out ([\"Senior\", \"Call Center\"]): an opening whose title has one as whole words,\n    any case, is left out (\"Senior\" leaves out a Senior Technician, never a Seniority Clerk); `excluded_titles` counts\n    them (say how many). Pass the profile's preferences.avoid_titles (`search_area`'s `avoid_titles`) by default,\n    unless the person asks to see those too; the Job Desk shows them under All, never recommended.\n    within_miles: leaves out an opening every place of which is farther than this from the person's home town\n    (personal.address.city and state in the profile), in a straight line between town centres; the plugin knows the\n    places of every US state (data/places.yaml's hand entries, then the Census Bureau's places, data/us_places.csv),\n    each read only with its state beside it (\"Denver, CO\"; Arizona's and Nevada's towns without one), and nothing is\n    looked up online. An opening whose place it doesn't know (\"2 Locations\", a town with no state), that names\n    places it can't place, or that is remote always stays; a hybrid one is judged by its place. Results whose place\n    it knows carry `miles` (whole\n    miles to the nearest town it names, `miles_to`) and `miles_sure` (true only when those are all its places, so\n    none can be nearer; otherwise say \"N miles to the nearest place it names; another may be nearer\");\n    `farther_away` counts what it\n    left out. Refused, in words to pass on, when the profile has no home town it knows.",
+   "description": "Search employers' own careers sites for openings through their applicant tracking\n    system's public search: Workday, Greenhouse, Lever, Eightfold, SmartRecruiters, Oracle,\n    ApplicantStack, Taleo, Talemetry, iCIMS Jibe, Jobvite, Cornerstone, Phenom, amazon.jobs and Phoenix\n    Children's own site. ASML's site, iCIMS portals, Paycom and UKG Pro boards and SuccessFactors'\n    newer search (Edwards) and older career sites (Amkor) and Infor CloudSuite boards (Benchmark)\n    are read in a background browser tab.\n\n    query: keywords; separate alternatives with \"|\", e.g. \"field service | equipment engineer\".\n    companies: names from the plugin's companies list (default: all of them).\n    location: state code/name or city alternatives (\"AZ\", \"Phoenix|Chandler\"); null for anywhere.\n    Results already in the tracker carry `tracked`. Companies in `browser_only` have no\n    search the plugin can use, and some turn automated browsers away: give the user their\n    careers_url to search in their own browser.\n    every_list: every plugin list's employers too, not only the person's (the desk's troubleshooting).\n    min_pay: dollars a year (hourly pay counts 2,080 hours): leaves out an opening whose pay is listed (by its\n    site's list, or its job in the tracker) on its pay line or in its own data, and the most it pays is below this\n    (pay only read from a posting's other words never leaves one out). Most lists don't give pay: those openings\n    stay, with no `pay` (read the posting, or ingest_job, for it). Results with pay carry `pay`.\n    posted_within_days: leaves out openings posted longer ago (7, 14, 30...); one whose site gives no date stays\n    (ApplicantStack, Talemetry, Jobvite, Avature and a few others never do). `below_min_pay` counts what min_pay left\n    out.\n    workplace: \"remote\", \"hybrid\" or \"onsite\", or several (\"remote, hybrid\"): leaves out an opening its site says\n    (its own field, or its location's words: \"Remote - US\") is done another way. Most don't say: those stay. Results\n    that say carry `workplace` and `workplace_source` (structured, location); `other_workplace` counts what it left\n    out.\n    employment_type: \"full_time\", \"part_time\", \"contract\", \"temporary\", \"internship\" or \"per_diem\", or several\n    (\"full_time, contract\"): leaves out an opening its site (or its job in the tracker) says is only of other types.\n    Most lists don't say: those stay. Results that say carry `employment_type` (the site's words) and\n    `employment_types` (these names); `other_employment_type` counts what it left out.\n    exclude: words or titles to leave out ([\"Senior\", \"Call Center\"]): an opening whose title has one as whole words,\n    any case, is left out (\"Senior\" leaves out a Senior Technician, never a Seniority Clerk); `excluded_titles` counts\n    them (say how many). Pass the profile's preferences.avoid_titles (`search_area`'s `avoid_titles`) by default,\n    unless the person asks to see those too; the Job Desk shows them under All, never recommended.\n    within_miles: leaves out an opening every place of which is farther than this from the person's home town\n    (personal.address.city and state in the profile), in a straight line between town centres; the plugin knows the\n    places of every US state (data/places.yaml's hand entries, then the Census Bureau's places, data/us_places.csv),\n    each read only with its state beside it (\"Denver, CO\"; Arizona's and Nevada's towns without one), and nothing is\n    looked up online. An opening whose place it doesn't know (\"2 Locations\", a town with no state), that names\n    places it can't place, or that is remote always stays; a hybrid one is judged by its place. Results whose place\n    it knows carry `miles` (whole\n    miles to the nearest town it names, `miles_to`) and `miles_sure` (true only when those are all its places, so\n    none can be nearer; otherwise say \"N miles to the nearest place it names; another may be nearer\");\n    `farther_away` counts what it\n    left out. Refused, in words to pass on, when the profile has no home town it knows.\n    One answer holds about 60,000 characters of openings, best first. `count` is all that were found; where there\n    are more, `more_rows` says how many and `how_to_get_more` how: the same arguments with `from_row`.",
    "inputSchema": {
     "properties": {
      "query": {
@@ -1012,6 +1035,11 @@
       ],
       "default": null,
       "title": "Within Miles"
+     },
+     "from_row": {
+      "default": 0,
+      "title": "From Row",
+      "type": "integer"
      }
     },
     "required": [

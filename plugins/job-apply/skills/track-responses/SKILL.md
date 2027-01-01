@@ -22,10 +22,10 @@ search). If they decline, stop.
 ## Steps
 
 1. `list_jobs` with no filter. Keep jobs whose status is `applied`,
-   `ready_to_submit`, `interviewing` or `offer`. Each has `last_heard` (the newest
+   `ready_to_submit`, `interviewing` or `offer`. One may have `last_heard` (the newest
    email logged for it) and `follow_up_due` (the day a follow-up became due: applied
    `settings.follow_up_days` days ago, 10 unless the profile says, with no email logged,
-   not even a confirmation). Then run `logged_emails` to get the thread ids you've
+   not even a confirmation). A key that is missing means nothing is known. Then run `logged_emails` to get the thread ids you've
    already recorded.
 
 2. **Search.** Use one query per company, over the period since the earliest applied
@@ -50,7 +50,10 @@ search). If they decline, stop.
    company has more than one tracked job. If you can't tell which job it is, ask
    rather than guess.
 
-4. **Record** each one with `log_email(job_id, thread_id, category, summary, received_at)`.
+4. **Record** them all in one call, `log_email(emails=[...])`: one object for each thread with
+   `job_id`, `thread_id`, `category`, `summary` and `received_at` (30 at most in a call; it answers
+   one line each, and one it can't record doesn't stop the others). For a single email,
+   `log_email(job_id, thread_id, category, summary, received_at)` does the same.
    `summary` is one line, e.g. "Phone screen request from recruiter, reply with availability".
    `received_at` is the message's date (`YYYY-MM-DD`, or its ISO time). The Job Desk's
    Applications page shows it as "Heard <date>: <category>", with the summary as its tooltip.

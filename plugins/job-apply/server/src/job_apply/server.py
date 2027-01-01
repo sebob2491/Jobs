@@ -169,14 +169,16 @@ ALWAYS_LOADED = {"anthropic/alwaysLoad": True}
 
 
 def tool(drives: Callable[[dict[str, Any]], bool] | bool = False,
-         refuses: Callable[..., Awaitable[dict[str, Any] | None]] | None = None, **options: Any
+         refuses: Callable[..., Awaitable[dict[str, Any] | None]] | None = None,
+         answers: Callable[..., Awaitable[dict[str, Any]]] | None = None, **options: Any
          ) -> Callable[[Any], Any]:
     """mcp.tool, with anticipated failures handed to Claude in their own words. The function
     itself is returned as written, so the desk calling it gets the same exceptions as before.
     `drives`: the tool acts in the browser's current tab (for these arguments), which the Job
     Desk uses while it fills an application; Claude's call waits its turn rather than
     typing or clicking in the desk's tab mid-step. `refuses`: asked first, of Claude's own calls alone: what to hand
-    back in place of the tool's work, or None to go on (the desk asks for its presses itself)."""
+    back in place of the tool's work, or None to go on (the desk asks for its presses itself). `answers`: given the
+    function and Claude's arguments, what Claude gets (an async tool's alone: the desk calls the function itself)."""
     def message(e: Exception) -> str:
         said = str(e.args[0]) if isinstance(e, KeyError) and e.args else str(e)
         first = said.strip().split("\n", 1)[0].strip() or type(e).__name__
@@ -213,6 +215,8 @@ def tool(drives: Callable[[dict[str, Any]], bool] | bool = False,
                 try:
                     if refuses is not None and (refused := await refuses(*args, **kwargs)) is not None:
                         return refused
+                    if answers is not None:
+                        return await answers(fn, *args, **kwargs)
                     return await fn(*args, **kwargs)
                 except _ANTICIPATED as e:
                     raise said(e, fn) from e
@@ -687,7 +691,61 @@ async def _search_board(kind: str, cfg: Any, wording: str, found: list[Any], loc
         await sitecore_search(browser.capture_json, cfg, wording, found)
 
 
-@tool()
+MOST_ROW_CHARS = 60_000  # of openings in one answer: over about 100,000 Claude Code makes it an error and a file
+ROWS_KEPT = 30 * 60  # seconds a cut search's openings are kept for the next from_row
+# the last search too long for one answer: its arguments, when it ran and all it found
+_cut_search: tuple[str, float, dict[str, Any]] | None = None
+
+
+def _row_chars(row: dict[str, Any]) -> int:
+    """The characters one opening takes in a tool's answer, as the MCP server writes it (indented, in a list)."""
+    text = json.dumps(row, ensure_ascii=False, indent=2, default=str)
+    return len(text) + 4 * (text.count("\n") + 1) + 2
+
+
+def _best_first(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Title matches before the rest, and among each every employer's first before any employer's second, so what is
+    cut off is not whole employers at the end of the alphabet."""
+    seen: collections.Counter = collections.Counter()
+    ranked = []
+    for i, row in enumerate(rows):
+        group = (row.get("title_match") is False, row.get("company"))
+        ranked.append((group[0], seen[group], i, row))
+        seen[group] += 1
+    return [r[-1] for r in sorted(ranked, key=lambda r: r[:3])]
+
+
+async def _rows_that_fit(fn: Callable[..., Awaitable[dict[str, Any]]], *args: Any, **kwargs: Any) -> dict[str, Any]:
+    """search_company_jobs as Claude gets it: as many openings as fit MOST_ROW_CHARS, from `from_row` on. A search
+    that had to be cut is kept, so asking for the rest sends the employers' sites nothing."""
+    global _cut_search
+    asked = inspect.signature(fn).bind(*args, **kwargs)
+    asked.apply_defaults()
+    start = asked.arguments.pop("from_row")
+    if start < 0:
+        raise ValueError(f"from_row is 0 or more; {start} isn't.")
+    key = json.dumps(asked.arguments, sort_keys=True, default=str)
+    kept = _cut_search
+    if start and kept is not None and kept[0] == key and time.monotonic() - kept[1] < ROWS_KEPT:
+        out = kept[2]
+    else:
+        out = await fn(*args, **kwargs)
+        if not start and sum(map(_row_chars, out["results"])) <= MOST_ROW_CHARS:
+            return out
+        out = {**out, "results": _best_first(out["results"])}
+        _cut_search = (key, time.monotonic(), out)
+    rows, size, end = out["results"], 0, start
+    while end < len(rows) and (end == start or size + _row_chars(rows[end]) <= MOST_ROW_CHARS):
+        size += _row_chars(rows[end])
+        end += 1
+    answer = {**out, "results": rows[start:end]}
+    if end < len(rows):
+        answer["more_rows"] = len(rows) - end
+        answer["how_to_get_more"] = f"Call again with the same arguments and from_row={end}."
+    return answer
+
+
+@tool(answers=_rows_that_fit)
 async def search_company_jobs(
     query: str,
     companies: list[str] | None = None,
@@ -700,6 +758,7 @@ async def search_company_jobs(
     employment_type: str | None = None,
     exclude: list[str] | None = None,
     within_miles: float | None = None,
+    from_row: int = 0,
 ) -> dict[str, Any]:
     """Search employers' own careers sites for openings through their applicant tracking
     system's public search: Workday, Greenhouse, Lever, Eightfold, SmartRecruiters, Oracle,
@@ -744,7 +803,9 @@ async def search_company_jobs(
     miles to the nearest town it names, `miles_to`) and `miles_sure` (true only when those are all its places, so
     none can be nearer; otherwise say "N miles to the nearest place it names; another may be nearer");
     `farther_away` counts what it
-    left out. Refused, in words to pass on, when the profile has no home town it knows."""
+    left out. Refused, in words to pass on, when the profile has no home town it knows.
+    One answer holds about 60,000 characters of openings, best first. `count` is all that were found; where there
+    are more, `more_rows` says how many and `how_to_get_more` how: the same arguments with `from_row`."""
     _check_min_pay(min_pay)
     home = _home_for(within_miles)
     places = _check_workplace(workplace)
@@ -1000,19 +1061,23 @@ def _follow_up_days() -> int:
 
 @tool()
 def list_jobs(status: str | None = None, company: str | None = None, limit: int = 50,
-              min_pay: float | None = None) -> dict[str, Any]:
+              min_pay: float | None = None, full: bool = False) -> dict[str, Any]:
     """List tracked jobs, newest activity first. status is one of:
     saved, in_progress, ready_to_submit, applied, interviewing, offer, rejected, withdrawn, skipped.
 
-    A job sent in (ready_to_submit and after) also has `last_heard`, the newest employer
-    email logged for it with log_email (category, day, one-line summary; null for none
-    yet), and `follow_up_due`: the day a follow-up became due, for one applied to
+    A job's keys with nothing in them are left out, and so is its `folder`, unless full=true (get_job
+    has it too). A missing key means nothing is known: never that the site, the employer or the
+    person said there is none.
+
+    A job sent in (ready_to_submit and after) may also have `last_heard`, the newest employer
+    email logged for it with log_email (category, day, one-line summary; none logged when the key
+    is missing), and `follow_up_due`: the day a follow-up became due, for one applied to
     settings.follow_up_days days ago (10 unless the profile says) or more with no email
-    logged, not even a confirmation; null otherwise. The Job Desk's My applications
+    logged, not even a confirmation. The Job Desk's My applications
     marks those with the day it became due and a Follow up button (a request to draft one, for Claude).
 
     A job the user marked Not interested on the Job Desk has `not_interested: true` and
-    `not_interested_reason` (title, company, location, pay, other, or "" for none): ask
+    `not_interested_reason` when they gave one (title, company, location, pay, other): ask
     before applying to it.
 
     One with `may_never_have_reached_them: true` was taken for sent by a version before 0.4.81, whose Submit there only
@@ -1047,6 +1112,8 @@ def list_jobs(status: str | None = None, company: str | None = None, limit: int 
             last = stands["last_heard"]
             brief["last_heard"] = {k: last[k] for k in ("category", "day", "summary")} if last else None
             brief["follow_up_due"] = stands["follow_up_due"]
+        if not full:
+            brief = {k: v for k, v in brief.items() if k != "folder" and v not in (None, "", [], {})}
         out.append(brief)
     return {"count": len(jobs), "jobs": out, "by_status": t.counts()}
 
@@ -1072,9 +1139,17 @@ def update_job(job_id: int, status: str | None = None, notes: str | None = None,
     return {"job": _brief(job)}
 
 
+MOST_EMAILS = 30  # of one log_email call's list
+
+
 @tool()
-def log_email(job_id: int, thread_id: str, category: str, summary: str = "", received_at: str = "") -> dict[str, Any]:
-    """Record an employer's email about an application and update its status.
+def log_email(job_id: int | None = None, thread_id: str = "", category: str = "", summary: str = "",
+              received_at: str = "", emails: list[Any] | None = None) -> dict[str, Any]:
+    """Record an employer's email about an application and update its status: one with job_id,
+    thread_id, category (and summary, received_at), or several at once with `emails`, a list of at
+    most 30 objects with those same keys (never both ways in one call). A list is answered with
+    `results`, one line each in its order; one that can't be recorded says why there and doesn't
+    stop the others.
 
     category: confirmation, assessment, interview, offer, rejection or other.
     thread_id is the Gmail thread id, and received_at the date of the message: the same
@@ -1082,7 +1157,36 @@ def log_email(job_id: int, thread_id: str, category: str, summary: str = "", rec
     thread (a rejection under the confirmation) is. Status only moves forward
     (applied -> interviewing -> offer); a rejection sets rejected unless there's already
     an offer."""
-    return tracker().log_email(job_id, thread_id, category, summary, received_at)
+    if emails is None:
+        if job_id is None or not thread_id or not category:
+            raise ValueError("Pass job_id, thread_id and category, or a list of them in `emails`.")
+        return tracker().log_email(job_id, thread_id, category, summary, received_at)
+    if job_id is not None or thread_id or category or summary or received_at:
+        raise ValueError("Pass one email's own arguments or `emails`, not both. Nothing was recorded.")
+    if len(emails) > MOST_EMAILS:
+        raise ValueError(f"At most {MOST_EMAILS} emails in a call; {len(emails)} were given. Nothing was recorded.")
+    return {"results": [f"{n}. {_log_one(entry)}" for n, entry in enumerate(emails, 1)]}
+
+
+def _log_one(entry: Any) -> str:
+    """One of log_email's list, recorded: what happened to it, in one line."""
+    keys = ("job_id", "thread_id", "category", "summary", "received_at")
+    if not isinstance(entry, dict) or set(entry) - set(keys):
+        return f"not recorded: each is an object with {', '.join(keys)} and nothing else"
+    job_id = entry.get("job_id")
+    if isinstance(job_id, str) and job_id.isdecimal():
+        job_id = int(job_id)
+    text = {k: entry.get(k) or "" for k in keys[1:]}
+    if type(job_id) is not int or not text["thread_id"] or not text["category"] \
+            or not all(isinstance(v, str) for v in text.values()):
+        return "not recorded: job_id (a number), thread_id and category (words) are needed"
+    try:
+        said = tracker().log_email(job_id, **text)
+    except (KeyError, ValueError, OverflowError) as e:
+        return f"job {job_id} not recorded: {e.args[0] if e.args else type(e).__name__}"
+    if said["already_logged"]:
+        return f"job {job_id} {text['category']}: already recorded; status {said['status']}"
+    return f"job {job_id} {text['category']}: recorded; status {'now' if said['changed'] else 'still'} {said['status']}"
 
 
 @tool()
