@@ -22,10 +22,10 @@ search). If they decline, stop.
 ## Steps
 
 1. `list_jobs` with no filter. Keep jobs whose status is `applied`,
-   `ready_to_submit`, `interviewing` or `offer`. Each has `last_heard` (the newest
+   `ready_to_submit`, `interviewing` or `offer`. One may have `last_heard` (the newest
    email logged for it) and `follow_up_due` (the day a follow-up became due: applied
    `settings.follow_up_days` days ago, 10 unless the profile says, with no email logged,
-   not even a confirmation). Then run `logged_emails` to get the thread ids you've
+   not even a confirmation). A key that is missing means nothing is known. Then run `logged_emails` to get the thread ids you've
    already recorded.
 
 2. **Search.** Use one query per company, over the period since the earliest applied
