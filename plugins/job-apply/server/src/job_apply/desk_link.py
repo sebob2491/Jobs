@@ -13,6 +13,7 @@ import contextlib
 import http.client
 import json
 import os
+import sys
 import urllib.error
 import urllib.request
 from email.message import Message
@@ -29,13 +30,25 @@ LINKED = frozenset({
     "give_indeed",
 })
 MOST_BYTES = 2 * 1024 * 1024  # the largest call the desk reads
+TOO_MUCH = "That is too much to hand the Job Desk at once."
+SAFETY_SECONDS = 5  # how long a desk is given to say it's there (at)
 ANSWER_SECONDS = 20  # how long a call waits for the desk's answer
-SLOW_ANSWERS = {"desk_apply": 120}  # and the tools that are given longer
-OLDER = ("The Job Desk that's open is an older version. Press Update now in its Settings, under Updates and about.")
+# and the tools that are given longer (give_mail: the desk itself waits pipeline.GIVE_MAIL_WAIT for its answer)
+SLOW_ANSWERS = {"give_mail": 60, "desk_apply": 120}
+OLDER = ("The Job Desk that's open is an older version. Press Update now in its Settings, under Updates and about. "
+         "If it was opened from Claude, restart the Claude app.")
+# what a tool that would start the desk's browser in this process says while that desk has it (browser_taken)
+TAKEN = ("The Job Desk is open and has the browser. "
+         + ("Hand it the job with desk_apply" if "desk_apply" in LINKED else "Add the job on its page")
+         + ", or quit the desk first.")
 
 
 class LinkError(Exception):
     """Why the running desk didn't do what was asked, in words for the person: never with its key or address."""
+
+
+class DeskGone(LinkError):
+    """No desk answered as one: it has ended, or something else is on its port."""
 
 
 def watch_path(port: int) -> Path:
@@ -61,18 +74,19 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def opener() -> urllib.request.OpenerDirector:
+def straight_opener() -> urllib.request.OpenerDirector:
     """How the desk on this computer is asked: straight (127.0.0.1 is never behind a proxy), and never onwards."""
     return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
 
 class Link:
-    """A running desk, by its port and key."""
+    """A running desk, by its port and key. `busy`: it took the connection and didn't answer in time (at)."""
 
-    __slots__ = ("_token", "port")
+    __slots__ = ("_token", "busy", "port")
 
-    def __init__(self, port: int, token: str) -> None:
+    def __init__(self, port: int, token: str, busy: bool = False) -> None:
         self.port = port
+        self.busy = busy
         self._token = token
 
     def __repr__(self) -> str:
@@ -90,17 +104,21 @@ class Link:
 
     def call(self, tool: str, args: dict[str, Any]) -> Any:
         """What the desk's `tool` answered when run with `args` in the desk's own process."""
-        return self._ask(json.dumps({"tool": tool, "args": args}).encode("utf-8"),
-                         SLOW_ANSWERS.get(tool, ANSWER_SECONDS))
+        data = json.dumps({"tool": tool, "args": args}).encode("utf-8")
+        if len(data) > MOST_BYTES:  # (said here: the desk may cut so long a call off before its answer is read)
+            raise LinkError(TOO_MUCH)
+        return self._ask(data, SLOW_ANSWERS.get(tool, ANSWER_SECONDS))
 
-    def emailed_codes(self) -> Any:
-        """The desk's answer to "should Claude watch for its mail requests?" (Desk.mail_watch), with the watch command
-        built from this process's server folder."""
+    def about(self) -> dict[str, Any]:
+        """What the desk says of itself (Desk.claude_view's GET): `emailed_codes`, should Claude watch for its mail
+        requests (Desk.mail_watch), with the watch command built from this process's server folder; `browser`, has it
+        its browser open or a job going; `never_submit`, is it in practice mode by its own environment."""
         said = self._ask(None, ANSWER_SECONDS)
-        codes = said.get("emailed_codes") if isinstance(said, dict) else None
-        if isinstance(codes, dict):
+        if not isinstance(said, dict):
+            return {}
+        if isinstance(codes := said.get("emailed_codes"), dict):
             codes["watch_command"] = watch_command(self.port)
-        return codes
+        return said
 
     def _ask(self, data: bytes | None, seconds: float) -> Any:
         """/api/claude, asked (with `data`: a POST) and read. Every failure is a LinkError in words of this module's or
@@ -111,7 +129,8 @@ class Link:
         try:
             request = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/claude", data=data,
                                              headers={"x-desk-token": self._token, "content-type": "application/json"})
-            with opener().open(request, timeout=seconds) as answer:
+            opener = straight_opener()
+            with opener.open(request, timeout=seconds) as answer:
                 return json.loads(answer.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             if e.code == 404:  # (the route itself, or a tool it doesn't know yet)
@@ -119,18 +138,24 @@ class Link:
             said = None
             with contextlib.suppress(OSError, ValueError, AttributeError, http.client.HTTPException):
                 said = json.loads(e.read().decode("utf-8")).get("error")
-            raise LinkError(said if isinstance(said, str) and e.code != 403 else gone) from None
+            if isinstance(said, str) and e.code != 403:
+                raise LinkError(said) from None
+            raise DeskGone(gone) from None
         except urllib.error.URLError as e:
-            raise LinkError(late if isinstance(e.reason, TimeoutError) else gone) from None
+            if isinstance(e.reason, TimeoutError):
+                raise LinkError(late) from None
+            raise DeskGone(gone) from None
         except TimeoutError:
             raise LinkError(late) from None
         except (OSError, ValueError, http.client.HTTPException):
-            raise LinkError(gone) from None
+            raise DeskGone(gone) from None
 
 
 def at(port: int, other_process: bool = False) -> Link | None:
     """The desk running on `port`, or None: its watch file's key, as the desk answering there takes it (asked
-    /api/safety). With `other_process`, a desk of this very process doesn't count."""
+    /api/safety). One that takes the connection and doesn't answer in time is a desk too busy to, not none (`busy`): a
+    second one beside it would fill from the same queue. With `other_process`, a desk of this very process doesn't
+    count."""
     try:
         said = json.loads(watch_path(port).read_text(encoding="utf-8"))
         token = said["token"]
@@ -142,16 +167,20 @@ def at(port: int, other_process: bool = False) -> Link | None:
         return None
     try:
         ask = urllib.request.Request(f"http://127.0.0.1:{port}/api/safety", headers={"x-desk-token": token})
-        with opener().open(ask, timeout=5) as answer:
+        opener = straight_opener()
+        with opener.open(ask, timeout=SAFETY_SECONDS) as answer:
             if answer.status != 200:
                 return None
+    except TimeoutError:  # (a connection that couldn't be made in time is a URLError: nothing there)
+        return Link(port, token, busy=True)
     except (OSError, ValueError, http.client.HTTPException):
         return None  # nothing on the port (a desk that ended without tidying up), or something else there
     return Link(port, token)
 
 
 def find() -> Link | None:
-    """This folder's running desk in another process, or None: the watch files, newest first, each asked."""
+    """This folder's running desk in another process, or None: the watch files, newest first, each asked. One that
+    answers before one too busy to."""
 
     def written(path: Path) -> float:
         try:
@@ -159,8 +188,32 @@ def find() -> Link | None:
         except OSError:  # (gone as it's looked at)
             return 0.0
 
+    busy = None
     for path in sorted(config.home().glob("desk_watch_*.json"), key=written, reverse=True):
         number = path.stem.removeprefix("desk_watch_")
         if number.isdecimal() and (link := at(int(number), other_process=True)) is not None:
-            return link
-    return None
+            if not link.busy:
+                return link
+            busy = busy or link
+    return busy
+
+
+def browser_taken() -> str | None:
+    """Why this process mustn't start a browser on the desk's profile now, or None: a desk in another process has it
+    open or is at work on a job (one that can't say, as it's older or too busy to answer, is taken to). One profile
+    serves both, and whichever started second would fail. A desk that is idle with its browser never opened leaves it
+    free, and so does one of this very process, whose browser it is."""
+    desk = sys.modules.get(f"{__package__}.desk")
+    if desk is not None and desk._desk is not None:
+        return None
+    link = find()
+    if link is None:
+        return None
+    if link.busy:
+        return TAKEN
+    try:
+        return None if link.about().get("browser") is False else TAKEN
+    except DeskGone:
+        return None
+    except LinkError as e:
+        return OLDER if str(e) == OLDER else TAKEN

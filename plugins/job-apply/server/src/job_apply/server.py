@@ -188,23 +188,19 @@ def tool(drives: Callable[[dict[str, Any]], bool] | bool = False,
     def drive(kwargs: dict[str, Any]) -> bool:
         return drives is True or (callable(drives) and drives(kwargs))
 
-    def held_elsewhere() -> bool:
-        """Is the browser a desk's in another process? It has one profile for both, so they'd fight over it."""
-        from . import desk
-
-        return desk._desk is None and not browser.is_open and desk_link.find() is not None
-
-    def refuse_elsewhere() -> ToolError:
-        how = "Hand it the job with desk_apply" if "desk_apply" in desk_link.LINKED else "Add the job on its page"
-        return _tool_error(f"The Job Desk is open and has the browser. {how}, or quit the desk first.")
+    def held_elsewhere() -> None:
+        """Refused before the tool begins where a desk in another process has the browser (BrowserSession._launch asks
+        too, for every tool that comes to start one): a tool that catches what the browser raises would say less."""
+        if not browser.is_open and (why := desk_link.browser_taken()) is not None:
+            raise _tool_error(why)
 
     def register(fn: Any) -> Any:
         if inspect.iscoroutinefunction(fn):
             @functools.wraps(fn)
             async def wrapper(*args: Any, **kwargs: Any) -> Any:
                 check(kwargs)
-                if drive(kwargs) and await asyncio.to_thread(held_elsewhere):
-                    raise refuse_elsewhere()
+                if drive(kwargs):
+                    await asyncio.to_thread(held_elsewhere)
                 try:
                     if refuses is not None and (refused := await refuses(*args, **kwargs)) is not None:
                         return refused
@@ -215,8 +211,8 @@ def tool(drives: Callable[[dict[str, Any]], bool] | bool = False,
             @functools.wraps(fn)
             def wrapper(*args: Any, **kwargs: Any) -> Any:
                 check(kwargs)
-                if drive(kwargs) and held_elsewhere():
-                    raise refuse_elsewhere()
+                if drive(kwargs):
+                    held_elsewhere()
                 try:
                     return fn(*args, **kwargs)
                 except _ANTICIPATED as e:
@@ -1805,7 +1801,7 @@ async def open_job_desk(open_browser: bool = True) -> dict[str, Any]:
         return await _open_running(link, open_browser)
     desk = get_desk(sys.modules[__name__])
     url = await desk.start(open_browser=open_browser)
-    return {"url": url, "opened_in_browser": open_browser,
+    return {"url": url, "opened_in_browser": open_browser and desk.window_opened,
             "note": "The address carries a private key; share it with no one. Press Find jobs on the page to search.",
             # whether Claude reads the desk's emailed codes through the Gmail connector, and the watch that waits for
             # them (the desk skill: "Emailed codes through Gmail")
@@ -1816,16 +1812,23 @@ async def _open_running(link: desk_link.Link, open_browser: bool) -> dict[str, A
     """open_job_desk's answer for a desk running in another process: its window opened with a one-time code, and
     neither its key nor any address of it handed back."""
     opened = False
-    if open_browser and (address := await asyncio.to_thread(link.window_address)) is not None:
-        await asyncio.to_thread(lambda: window.open_window(address, desk_open._desk_window()))
-        opened = True
-    note = "The Job Desk is already open. " + ("Its window was opened." if opened else "Look for its window.")
-    said: dict[str, Any] = {"already_open": True, "opened_in_browser": opened, "note": note}
-    try:
-        said["emailed_codes"] = await asyncio.to_thread(link.emailed_codes)
-    except desk_link.LinkError as e:
-        said["note"] = f"{note} {e}"
-    return said
+    if open_browser and not link.busy and (address := await asyncio.to_thread(link.window_address)) is not None:
+        opened = bool(await asyncio.to_thread(lambda: window.open_window(address, desk_open._desk_window())))
+    notes = ["The Job Desk is already open.", "Its window was opened." if opened else "Look for its window."]
+    said: dict[str, Any] = {"already_open": True, "opened_in_browser": opened}
+    about: dict[str, Any] | None = None
+    if link.busy:
+        notes.append("It is busy and didn't answer just now: try again in a minute.")
+    else:
+        try:
+            about = await asyncio.to_thread(link.about)
+            said["emailed_codes"] = about.get("emailed_codes")
+        except desk_link.LinkError as e:
+            notes.append(str(e))
+    if config.never_submit() and not (about or {}).get("never_submit"):
+        notes.append(f"Practice mode is on for Claude alone (JOB_APPLY_NEVER_SUBMIT): the desk that's open "
+                     f"{'may not be' if about is None else 'is not'} in it, so an application submitted there is sent.")
+    return {**said, "note": " ".join(notes)}
 
 
 @tool()

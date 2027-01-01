@@ -36,7 +36,7 @@ from playwright.async_api import (
     async_playwright,
 )
 
-from . import config, tally
+from . import config, desk_link, tally
 from .ats import detect_ats
 from .autofill import (asks_citizenship_status, choose_option, choose_place, date_form, is_empty_value, names_a_status,
                        norm, parse_date, polarity, row_says, still_says)
@@ -572,6 +572,20 @@ class BrowserUnavailable(Exception):
     pass
 
 
+class BrowserHeld(BrowserUnavailable):
+    """The browser is on this computer but wouldn't start on the desk's profile: most often another window has it, as
+    Claude's has while it fills an application by hand. What the person can do is said first (`said`), then the
+    details."""
+
+    def __init__(self, said: str, details: str) -> None:
+        super().__init__(f"{said} Details: {details}")
+        self.said = said
+
+
+HELD = ("{name} wouldn't start. Claude may have the desk's browser open, or a window of it was left from before: close "
+        "that window, or ask Claude to close it, then try again.")
+
+
 # The Job Desk fills jobs side by side, each in its own tab, while the person may be at another: a tab behind the one
 # in front must run as one in front does (its timers, its page's own drawing, its renderer's share of the computer),
 # or its waits run out. Playwright's own launch has these too (and its focus emulation keeps each page counted as
@@ -1060,6 +1074,10 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
 
     # ---------------------------------------------------------------- lifecycle
     async def _launch(self) -> None:
+        """Start the browser on the desk's profile: the one place it is. Never while a desk in another process has it
+        (desk_link.browser_taken), whichever tool asked."""
+        if (why := await asyncio.to_thread(desk_link.browser_taken)) is not None:
+            raise BrowserUnavailable(why)
         settings = config.Profile.load().settings
         user_dir = config.browser_profile_dir()
         user_dir.mkdir(parents=True, exist_ok=True)
@@ -1090,10 +1108,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     self._pw = None
                     name = {"chrome": "Chrome", "msedge": "Edge"}.get(extra.get("channel", ""), "The browser")
                     detail = " ".join(line.strip() for line in str(e).splitlines()[:4] if line.strip())[:500]
-                    raise BrowserUnavailable(
-                        f"{name} is installed but wouldn't start. If another window of it is open on the desk's "
-                        f"profile ({kwargs['user_data_dir']}), close that window and try again. Details: {detail}"
-                    ) from e
+                    raise BrowserHeld(HELD.format(name=name),
+                                      f"its profile is {kwargs['user_data_dir']}. {detail}") from e
         if self._ctx is None:
             await self._pw.stop()
             self._pw = None

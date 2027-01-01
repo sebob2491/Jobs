@@ -5281,6 +5281,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         run.reason = (f"{_cap(where)} didn't answer in time, or the page changed under the desk. "
                                       "Press Try again. If it stops again, press Report a problem."
                                       if isinstance(e, (PlaywrightTimeout, asyncio.TimeoutError)) else
+                                      e.said if isinstance(e, browser_module.BrowserHeld) else
                                       f"The desk ran into an error on {where}, so this application stopped. Press Try "
                                       "again. If it stops again, press Report a problem.")
                         self._log(run, f"stopped on an error: {_error_said(e)}")

@@ -47,7 +47,8 @@ def window_address(url: str) -> str | None:
     ask = urllib.request.Request(f"http://127.0.0.1:{parts.port}/api/window", data=b"", method="POST",
                                  headers={"x-desk-token": token, "content-type": "application/json"})
     try:
-        with desk_link.opener().open(ask, timeout=5) as answer:
+        opener = desk_link.straight_opener()
+        with opener.open(ask, timeout=5) as answer:
             coded = json.loads(answer.read().decode("utf-8")).get("url")
     except (OSError, ValueError, AttributeError, http.client.HTTPException):
         return None
