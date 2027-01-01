@@ -10079,7 +10079,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         words, boxes, apart = await self._box_page()
         # (one that says only that it agrees, under a plain at-will statement and nothing else)
         attest |= {fid: value for fid, value in bare.items() if words and (box := boxes.get(str(fid))) is not None
-                   and only_at_will_above(words, box, list(boxes.values()))}
+                   and only_at_will_above(words, box, list(boxes.values()), apart)}
         if not attest:
             return pending
         above: dict[str, str] = {}

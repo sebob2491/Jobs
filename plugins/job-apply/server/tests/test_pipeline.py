@@ -3190,10 +3190,10 @@ def test_a_statement_of_truth_is_accepted_for_the_person(srv, monkeypatch, job_a
     are "I Accept" and "I Decline", its words an application's attestation that its information is true (and what a
     false statement costs, and what's needed before employment begins). With settings.accept_notices the desk accepts
     it for the person and says so, as CLAUDE.md's attestation; it stopped for them before (agreement_theirs). With
-    the setting off, in practice mode, or where its words also bind them to arbitration or (an at-will line beside
-    them is taken with it: the owner's call, Jan 1 2027) say something of them (a license held), it's theirs; so is a page with words the person can see or open that its
-    drawn text doesn't hold (a read-only box, a closed section, a shadow root), one that can't be read whole (a closed
-    shadow root, a canvas, words in ::after, a frame, a read that fails or hangs), and one off Oracle Taleo's hosts
+    the setting off, in practice mode, or where its words also bind them to arbitration or
+    say something of them (a license held), it's theirs (an at-will line is taken with it: the owner's call, Jan 1
+    2027); so is a page with words the person can see or open that its drawn text doesn't hold (a read-only box, a
+    closed section, a shadow root), one that can't be read whole (a closed shadow root, a canvas, words in ::after, a frame, a read that fails or hangs), and one off Oracle Taleo's hosts
     (the reviews of fix-accept-gates). The fixture is a local file: on Taleo's host but for "not-taleo"."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)

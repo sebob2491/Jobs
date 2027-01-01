@@ -1804,14 +1804,17 @@ def from_the_box_before(text: str, box: dict[str, Any], others: Collection[dict[
 _HOW_TO = re.compile(r"\W*(?:please (?:read|review|indicate)|fields marked|required fields)\b", re.I)
 
 
-def only_at_will_above(text: str, box: dict[str, Any], others: Collection[dict[str, Any]]) -> bool:
+def only_at_will_above(text: str, box: dict[str, Any], others: Collection[dict[str, Any]],
+                       apart: Collection[str] = ()) -> bool:
     """Is a plain at-will statement all that stands above a box that says only that it agrees, from the box before it
-    down: that, headings (a few words with no full stop) and how to fill the form in?"""
+    down: that, headings (a few words with no full stop) and how to fill the form in; and nothing of the person's beside
+    it on the page (at_will_alone)?"""
     at = _box_at(text, box)
     above = text[_boxes_before(text, at, [f for f in others if f.get("id") != box.get("id")],
                                (*_TICKS, "text", "textarea", "file")):at]
     rest = [s for s in _sentences(without_at_will(above)) if re.search(r"\w", s)]
-    return says_at_will(above) and all(
+    own = _questions_words([f for f in others if f.get("id") != box.get("id")])
+    return says_at_will(above) and at_will_alone(text, own, apart) and all(
         _HOW_TO.match(s) or len(s.split()) < A_CLAUSE and not s.rstrip().endswith((".", ";", "!", "?")) for s in rest)
 
 

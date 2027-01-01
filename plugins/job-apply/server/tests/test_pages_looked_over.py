@@ -493,7 +493,8 @@ _ARBITRATION = ("Any claim arising out of your application or employment is subj
                 "to a trial by jury.")
 _AUTODIAL = "You will receive autodialed calls and pre-recorded messages from Example Fab at this number."
 _AT_WILL = "Employment with Example Fab is at will and may be terminated at any time, with or without cause."
-_PAY_CUT = "Example Fab may reduce your wages at any time."  # (beside an at-will line: that alone is taken, test_at_will)
+# (beside an at-will line, which alone is taken: test_at_will)
+_PAY_CUT = "Example Fab may reduce your wages at any time."
 _TALENT = "You will be added to our Talent Community and will receive job alerts and marketing emails."
 _TERMS = "I agree to the Terms and Conditions"
 _TICK = '<input type=checkbox id=t required><label for=t>{}</label>'

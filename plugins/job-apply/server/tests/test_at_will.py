@@ -130,6 +130,19 @@ def test_the_application_with_arbitration_beside_it_is_asked_and_not_sent(srv):
     assert "arbitration" in r.questions[0]["about"], r.questions
 
 
+@pytest.mark.parametrize("said", [
+    "I understand that my employment is not at will and may be ended only for cause.",
+    "I accept employment for a definite period.",
+    "I understand that I shall not terminate my employment at any time without written notice.",
+    "Either party may terminate the employment at any time, with prior written notice.",
+    "I understand that the Company may use my information for any reason or no reason during my employment.",
+    "I understand employment is at will and I agree to Arbitration.",
+    "MY EMPLOYMENT IS AT WILL AND I GIVE UP MY OVERTIME.",
+])
+def test_the_same_words_turned_round_are_no_plain_statement(said):
+    assert not never.says_at_will(said) and never.without_at_will(said) == said
+
+
 STATEMENT = "I understand that my employment is at will and may be ended at any time."
 
 

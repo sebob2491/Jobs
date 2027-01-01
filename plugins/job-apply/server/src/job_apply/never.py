@@ -355,6 +355,15 @@ OTHER_JOB_TERMS = re.compile("|".join((
     r"\bproprietary\b", r"\binventions?\b", r"\bintellectual property\b", r"\bpatent", r"\bwork product\b",
     r"\bworks? (?:made )?for hire\b", r"\bassign\w*\b[^.;!?\n]{0,60}\b(?:rights?|title|interest)\b",
     r"\bmoonlight", r"\boutside (?:employment|work|business)\b", r"\bcompet(?:e|es|ing|itors?)\b")), re.I)
+# and what turns a statement in the same words round: a term served, notice the person has to give, a job that isn't at
+# will
+_TURNED = re.compile(
+    r"\bnot (?:\w+ )?at[-\s\u2010-\u2015]will\b|"
+    r"\b(?:shall|will|must|may|can|could|should|agree|agrees|do|does)(?: not| never|not)\b[^.;!?\n]{0,60}"
+    r"\b(?:terminate|end|resign|leave|separate)\b|"
+    r"(?<!\bor )\b(?:with|upon|on|only) (?:\w+ )?(?:prior|advance|written)\b[^.;!?\n]{0,20}\bnotice\b", re.I)
+_A_TERM = re.compile(r"\b(?:definite|fixed|specific|specified|particular|set) (?:period|term|duration|length)\b", re.I)
+_NO_TERM = re.compile(r"\b(?:no|not|nor|neither|nothing|without)\b[^.;!?\n]{0,120}?" + _A_TERM.pattern, re.I)
 _PIECE = re.compile(r"((?<=[.!?;])\s+|\n+)")
 _TERMINATED_TOO = re.compile(r"\band (?:my |your )?compensation(?= (?:can|may) be (?:terminated|ended)\b)", re.I)
 
@@ -365,6 +374,7 @@ def _plain_at_will(said: str) -> bool:
     there isn't, or that alone could change it?"""
     said = said.replace("\u2019", "'")
     if not _AT_WILL_SAID.search(said) or OTHER_JOB_TERMS.search(said) or said.rstrip(" *").endswith("?") \
+            or _TURNED.search(said) or _A_TERM.search(_NO_TERM.sub(" ", said)) \
             or _ITS_TERMS.search(_NO_CONTRACT.sub(" ", said)) \
             or _never_for_them(said, but={"at-will", BOX_WORDS}):  # (a right given up by a name: "Arbitration")
         return False

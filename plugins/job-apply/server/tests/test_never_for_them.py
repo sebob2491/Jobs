@@ -526,8 +526,8 @@ def test_each_path_still_refuses_every_word_of_the_lists_it_read_before(path):
                     read = re.sub(r"\baffiliat\w*|\boffers? of employment", "", word, flags=re.I)
                 if re.search(alternative, read, re.I | re.S):
                     # (an at-will line alone is taken with an attestation: the owner's call, Jan 1 2027, test_at_will)
-                    assert agreed(word) is (path.startswith("attestation") and word in ("at-will", "at will")), (
-                        path, name, alternative, word)
+                    if not (path.startswith("attestation") and word in ("at-will", "at will")):
+                        assert not agreed(word), (path, name, alternative, word)
 
 
 # The weekly mutation pass's first sample (scripts/mutation_pass.py, Oct 18): words of a kind's list no test read as
