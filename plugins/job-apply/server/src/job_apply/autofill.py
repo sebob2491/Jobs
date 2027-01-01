@@ -6150,6 +6150,8 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         ans = Answer(_phone(prof, job, "phone number without country code" if national else "phone number"), "phone")
     if ans is None or ans.value is None or ans.value == "":
         return None
+    if ans.rule == "address1" and _UNIT_AFTER_COLON.search(raw_label):
+        return None  # ("Street Address: Apartment, suite, unit": the unit's box or the street's, the page doesn't say)
     if ans.rule == "address1" and (field.get("unit_box") or _UNIT_LEFT_OUT.search(raw_label)):
         ans.value = prof.home_address[0]  # (the unit has a box of its own, or the box says to leave it out)
     if ans.rule == "address2" and field.get("unit_above") and not field.get("required"):
@@ -6187,6 +6189,7 @@ _NOT_STREET = (r"(?:city|town|state|province|county|country|zip|postal|apartment
 _LEFT_OUT = re.compile(r"(?:\b(?:do not|don'?t|not|never) (?:include|enter|add|put|type|list|give)"
                        r"|(?<!not )(?<!n't )(?<!dont )(?<!never )\b(?:leave out|omit|exclude)|\bwithout)"
                        rf"(?:(?:\W+(?:your|the|an?|any|or|and|nor))*\W+{_NOT_STREET})+")
+_UNIT_AFTER_COLON = re.compile(r"^[^:]*:\s*(?:apartment|apt|suite|ste|unit)\b", re.I)
 # ... and that the unit is one of them
 _UNIT_LEFT_OUT = re.compile(
     r"(?:\b(?:not|never) (?:include|enter|add|put|type|list|give)|\bdon['\u2019]?t (?:include|enter|add|put|type|list|"

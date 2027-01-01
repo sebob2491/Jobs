@@ -4923,7 +4923,8 @@ def test_an_emergency_contacts_block_never_takes_the_persons_own_name_or_address
                               "phone_type": "Mobile",
                               "address": {"line1": "100 W Main St", "line2": "Apt 2", "city": "Mesa", "state": "AZ",
                                           "county": "Maricopa", "country": "United States"}}})
-    assert _answer("Last Name", p) == "Rivera" and _answer("Address Line 1", p) == "100 W Main St"
+    assert _answer("Last Name", p) == "Rivera"
+    assert _answer("Address Line 1", p) == "100 W Main St Apt 2"  # (no second line beside it: the whole)
     for label in ("Last Name", "Middle Name", "Preferred Name", "Preferred Last Name", "Preferred Full Name",
                   "Phone Type", "Country Code", "Address Line 1", "Address Line 2", "County", "State", "Country"):
         assert _answer(label, p, section="Emergency Contact") is None, label
