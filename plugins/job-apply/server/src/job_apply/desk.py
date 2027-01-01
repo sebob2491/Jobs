@@ -2128,7 +2128,10 @@ class Desk:
             text = config.profile_path().read_text(encoding="utf-8")
         except OSError:
             return False
-        return re.search(r"^\s*resume:\s*~/\.job-apply/resume\.pdf\s*(#.*)?$", text, re.M) is not None
+        # (a second person's folder from before the template named its own: the usual one's line is there untouched)
+        lines = "|".join(re.escape(line) for line in (f"{config.USUAL_HOME}/resume.pdf",
+                                                         config.template_resume(config.home())))
+        return re.search(rf"^\s*resume:\s*(?:{lines})\s*(#.*)?$", text, re.M) is not None
 
     def _missing(self, prof: config.Profile) -> list[str]:
         """What the page's notices say the profile lacks: config's list, but for someone who set up for hourly work

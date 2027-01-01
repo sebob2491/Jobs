@@ -17,7 +17,7 @@ import shutil
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any, TypeVar
 from urllib.parse import urlparse
 from urllib.request import url2pathname
@@ -136,12 +136,87 @@ def plugin_version() -> str:
         return ""
 
 
+USUAL_HOME = "~/.job-apply"  # the folder of the first person here; another's is JOB_APPLY_HOME's, often beside it
+
+
 def home() -> Path:
-    return Path(os.environ.get("JOB_APPLY_HOME", "~/.job-apply")).expanduser()
+    return Path(os.environ.get("JOB_APPLY_HOME", USUAL_HOME)).expanduser()
+
+
+def _usual_home() -> Path:
+    return Path(USUAL_HOME).expanduser()
+
+
+def _inside(path: PurePath, folder: PurePath) -> PurePath | None:
+    """Where in `folder` `path` is, as the two are written (on Windows in any case of letters, either slash, and with
+    the \\\\?\\ a long path may begin with); None outside it."""
+    flavour = type(path)
+    plain = [flavour(re.sub(r"^\\\\\?\\(?=[A-Za-z]:)", "", str(p))) for p in (path, folder)]
+    try:
+        return plain[0].relative_to(plain[1])
+    except ValueError:
+        return None
+
+
+def _spellings(path: Path) -> list[Path]:
+    """`path` as written, without its `..`s, and where its links lead."""
+    written = Path(os.path.abspath(path))
+    try:
+        return [written, path.resolve()]
+    except (OSError, RuntimeError):  # (a loop of links)
+        return [written]
+
+
+def _beside_usual(folder: Path) -> bool:
+    """Is this the usual folder, or one named as another person's is, beside it (~/.job-apply-sam)?"""
+    usual = _usual_home()
+    return any(each.parent in _spellings(usual.parent) and each.name.lower().startswith(usual.name)
+               for each in _spellings(folder))
+
+
+def _desk_folders() -> list[Path]:
+    """The desk folders in this home folder: the usual one, and each other ~/.job-apply... with a profile in it."""
+    usual = _usual_home()
+    found = [usual]
+    try:
+        for each in os.scandir(usual.parent):
+            if each.name.lower().startswith(usual.name) and each.name != usual.name \
+                    and (usual.parent / each.name / "profile.yaml").is_file():
+                found.append(usual.parent / each.name)
+    except OSError:
+        pass
+    return found
+
+
+def _never_anothers(path: Path) -> Path:
+    """`path`, or, where it's in another person's desk folder here, the same place in this one's own: a profile made
+    from the template names ~/.job-apply/resume.pdf, which in a second person's folder is the first one's resume, and
+    that must never go into the second's application. Where the own place only links back to another's, a name with no
+    file at it. A desk kept anywhere else (JOB_APPLY_HOME) has nobody's beside it: its paths are as written."""
+    own = home()
+    if not _beside_usual(own):
+        return path
+    ours = _spellings(own)
+    others = [each for each in _desk_folders() if not set(_spellings(each)) & set(ours)]
+
+    def anothers(where: Path) -> PurePath | None:
+        for spelled in _spellings(where):
+            if any(_inside(spelled, folder) is not None for folder in ours):
+                continue
+            for folder in (f for each in others for f in _spellings(each)):
+                if (within := _inside(spelled, folder)) is not None:
+                    return within
+        return None
+
+    within = anothers(path) if others else None
+    if within is None:
+        return path
+    return own / within if anothers(own / within) is None else own / "not in this folder" / within
 
 
 def own_file(url: str) -> bool:
-    """A file: link into the desk's own folder (~/.job-apply: its settings, saved pages, the tracker, secrets).
+    """A file: link into the desk's own folder (~/.job-apply: its settings, saved pages, the tracker, secrets), or into
+    that of anyone else who uses the desk here.
     Never opened as a page or read as a posting, which would save its text where Claude reads it. In every
     spelling the browser opens: file:///home/x/..., file:/home/x/..., file:home/x/... and file://C:/Users/x/...
     (the review of 0.3.174: the last three got past a check for "file://" alone)."""
@@ -153,7 +228,8 @@ def own_file(url: str) -> bool:
         if re.fullmatch(r"[A-Za-z]:", parsed.netloc):  # file://C:/Users/... (the drive read as the host)
             path = f"/{parsed.netloc}{path}"
         where = Path(url2pathname(path)).resolve()
-        return where == home().resolve() or home().resolve() in where.parents
+        return any(where == folder or folder in where.parents
+                   for folder in (each.resolve() for each in [home(), *_desk_folders()]))
     except (OSError, ValueError):
         return True
 
@@ -198,6 +274,15 @@ def applications_dir() -> Path:
     return home() / "applications"
 
 
+def template_resume(folder: Path) -> str:
+    """The template's documents.resume in `folder`'s profile, as its line says it: another person's folder beside the
+    usual one names its own file."""
+    if not _beside_usual(folder):
+        return f"{USUAL_HOME}/resume.pdf"
+    named = f"~/{folder.name}/resume.pdf"
+    return named if re.fullmatch(r"~/[\w./-]+", named) else json.dumps(named, ensure_ascii=False)
+
+
 def ensure_home() -> Path:
     """The desk's folder, made if it isn't there, with its applications folder and, where there's no profile, the
     template. All of one folder, asked once: asked at each step, a folder that changed between two of them (a test's
@@ -207,14 +292,21 @@ def ensure_home() -> Path:
     (h / "applications").mkdir(exist_ok=True)
     profile = h / "profile.yaml"
     if not profile.exists() and TEMPLATE_PROFILE.exists():
-        shutil.copy(TEMPLATE_PROFILE, profile)
+        if (resume := template_resume(h)) == template_resume(_usual_home()):
+            shutil.copy(TEMPLATE_PROFILE, profile)
+        else:  # (the template names the usual folder's resume: this one names its own)
+            words = TEMPLATE_PROFILE.read_bytes().decode("utf-8")
+            words = words.replace(f"resume: {template_resume(_usual_home())}", f"resume: {resume}", 1)
+            profile.write_bytes(words.replace(f"{USUAL_HOME}/", f"~/{h.name}/").encode("utf-8"))
     return h
 
 
 def expand(p: str | None) -> Path | None:
+    """A path as the profile or a tool names it, with ~ and $VARS put in; never one in another person's desk folder
+    (_never_anothers)."""
     if not p:
         return None
-    return Path(os.path.expandvars(str(p))).expanduser()
+    return _never_anothers(Path(os.path.expandvars(str(p))).expanduser())
 
 
 SUBMIT_MODES = {"review", "auto", "dry_run"}
