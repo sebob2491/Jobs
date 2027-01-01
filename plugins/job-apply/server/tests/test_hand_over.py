@@ -569,6 +569,57 @@ def test_a_link_that_led_to_the_sites_list_of_jobs_isnt_queued(srv, handed, monk
     assert [u["why"] for u in said["unread"]] == ([] if queued else [hand_over.NO_POSTING])
 
 
+def _added_on_the_page(srv, d, text):
+    """What the page's Add job links is answered."""
+    from types import SimpleNamespace
+
+    async def body():
+        return {"text": text}
+
+    asked = SimpleNamespace(headers={"host": "127.0.0.1", "x-desk-token": d.token}, json=body)
+    return json.loads(run(d.add_view(asked)).body)["added"]
+
+
+_LANDED = [
+    (LIST, SITE + "/job/77-technician", SITE + "/careers", False), (LIST, SITE + "/job/77", SITE + "/", False),
+    (LIST, "https://short.example.org/a1", SITE + "/careers", False),
+    (LIST, "https://jobs.example.com/job/77", SITE + "/en-us/jobs/", False),
+    (page_of("Careers", "<h1>This job is no longer available</h1>" + WALL), SITE + "/job/77", SITE + "/careers", False),
+    # every other is added, as it was: a list of jobs itself, another address of the job, another job, a list with a
+    # job named in its address, a page that is the posting wherever it stands, and what is the person's to pass
+    (LIST, SITE + "/careers", SITE + "/careers", True), (LIST, SITE + "/job/77", SITE + "/job/77-technician", True),
+    (LIST, SITE + "/job/77", SITE + "/job/88", True), (LIST, SITE + "/job/77", SITE + "/careers?gh_jid=77", True),
+    (LIST, SITE + "/job/77", SITE + "/careers#job-77", True),
+    (page_of("Technician", LOOKS_REAL, {"description": "Repairs tools."}), SITE + "/job/77", SITE + "/careers", True),
+    (page_of("Sign in to your account", WALL), SITE + "/job/77", SITE + "/", True),
+    (page_of("Just a moment...", "Verify you are human. " * 20), SITE + "/job/77", SITE + "/", True),
+    (page_of("Page not found", WALL), SITE + "/job/77", SITE + "/job/77", True),
+    (page_of("1,000+ Technician jobs", WALL), "https://www.linkedin.com/jobs/view/4012345678",
+     "https://www.linkedin.com/jobs", True)]
+
+
+@pytest.mark.parametrize("page, url, at, added", _LANDED)
+@pytest.mark.parametrize("plain", [True, False], ids=["the plain read", "the browser alone"])
+def test_a_closed_jobs_link_the_person_adds_that_led_to_the_sites_list_is_said_to_be_no_posting(
+        srv, handed, monkeypatch, page, url, at, added, plain):
+    """It was added under the careers page's title, and Apply filled in the first job there. Only that link: the page is
+    where Claude's tool sends the person with the ones it can't read."""
+    refused(handed)
+    if plain:
+        async def fetch(asked):
+            posting = postings.finalize(postings.parse_html(page, asked))
+            posting.seen["landed"] = at
+            return posting
+        handed.fetch = fetch
+    drawn(srv, monkeypatch, page, at=at)
+    (said,) = _added_on_the_page(srv, handed, url)
+    if added:
+        assert said.get("job_id") and "error" not in said and len(jobs_in(srv)) == 1, said
+    else:
+        assert said == {"url": url, "error": hand_over.LED_TO_LIST} and jobs_in(srv) == [], said
+        assert said["error"].startswith("no job posting was found at that address")
+
+
 @pytest.mark.parametrize("title, words, why", [
     ("Sign-in", WALL, "SIGN_IN"), ("Please sign in", WALL, "SIGN_IN"), ("Candidate Login", WALL, "SIGN_IN"),
     ("Error 404", WALL, "NO_POSTING"), ("404", WALL, "NO_POSTING"), ("Oops! Page not found", WALL, "NO_POSTING")])

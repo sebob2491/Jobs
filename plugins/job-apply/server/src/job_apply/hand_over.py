@@ -46,6 +46,9 @@ CHECK = ("The site asked for a check that a person is there. The person can add 
 SIGN_IN = "The site asks to sign in first. The person can add it on the desk's page and sign in when the desk opens it."
 CLOSED = "Its page says the job has closed. If it hasn't, the person can add it on the desk's page."
 NO_POSTING = "No job posting was found at that address. If it is one, the person can add it on the desk's page."
+# ...and on the desk's page, where the person added the link themselves (to_the_list)
+LED_TO_LIST = ("no job posting was found at that address. It leads to the site's own list of jobs, so the job may have "
+               "closed")
 TRY_LATER = " Try it again later, or the person can apply on its site."
 UNTAKEN = "The desk couldn't queue it. The person can press Apply for it on the desk."
 UNREAD = "The desk can't read its settings just now, so nothing was read or queued. Try again in a minute."
@@ -128,7 +131,16 @@ def _led_off(posting: Posting, landed: list[str]) -> bool:
         same = str(asked.hostname or "").removeprefix("www.") == str(now.hostname or "").removeprefix("www.")
     except ValueError:
         return True
-    return not (now.query or now.fragment) and _LIST_PATH.fullmatch(now.path) is not None or same and moved(there)
+    return _is_list(landed) or same and moved(there)
+
+
+def _is_list(landed: list[str]) -> bool:
+    """Whether where a link led is a site's home or its list of jobs, by the address alone (_led_off)."""
+    try:
+        now = urlsplit(landed[-1]) if landed else None
+    except ValueError:
+        return False
+    return now is not None and not (now.query or now.fragment) and _LIST_PATH.fullmatch(now.path) is not None
 
 
 def _no_posting(posting: Posting, landed: list[str]) -> str:
@@ -154,6 +166,14 @@ def _no_posting(posting: Posting, landed: list[str]) -> str:
     if _ERROR_TITLE.match(title) or _led_off(posting, landed):
         return NO_POSTING
     return "" if real else NO_POSTING
+
+
+def to_the_list(posting: Posting, landed: list[str]) -> str:
+    """Of a link the person added on the desk's page: why it is no posting, or "". Only for one that led to the site's
+    home or list of jobs, as a closed job's does (the Apply there is another job's). Every other is theirs to add,
+    whatever it read as: a sign-in or a check is theirs to pass, and the page is where Claude's tool sends them."""
+    no = _no_posting(posting, landed) in (NO_POSTING, CLOSED)
+    return LED_TO_LIST if no and _led_off(posting, landed) and _is_list(landed) else ""
 
 
 def not_set_up() -> bool:

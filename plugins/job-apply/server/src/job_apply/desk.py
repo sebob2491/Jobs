@@ -39,9 +39,9 @@ from starlette.requests import Request
 from starlette.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from . import (autofill, autopilot, config, datapack, employers, employment, history, indeed, letters, mailbox,
-               never_reached, outcomes, pay, phone, picks, places, profile_setup, report, resume_local, same_job,
-               similar, startup, vault, window, workplace)
+from . import (autofill, autopilot, config, datapack, employers, employment, hand_over, history, indeed, letters,
+               mailbox, never_reached, outcomes, pay, phone, picks, places, profile_setup, report, resume_local,
+               same_job, similar, startup, vault, window, workplace)
 from . import desk_link
 from . import learned as learned_buttons
 from .browser import _cookie_setting
@@ -2774,8 +2774,9 @@ class Desk:
         links = [u for u in re.split(r"\s+", str(body.get("text") or "")) if u]
         if not links:
             return JSONResponse({"error": "Paste a job link first."}, status_code=400)
+        added = await self.add_links(links[:MAX_LINKS], unread=hand_over.to_the_list)
         # the rest stay in the page's box, for another Add, rather than vanishing unread
-        return JSONResponse({"added": await self.add_links(links[:MAX_LINKS]), "left": links[MAX_LINKS:]})
+        return JSONResponse({"added": added, "left": links[MAX_LINKS:]})
 
     # ------------------------------------------------------------- actions
     async def read_in_browser(self, url: str) -> Posting:
@@ -3345,10 +3346,10 @@ class Desk:
         the tracker, and so to the list, ready for Apply. LinkedIn and Indeed usually turn
         away plain requests, so those are read in a background tab of the browser, where the
         person may be signed in. A link that leads to a posting on Indeed isn't saved: as another site's, it would be
-        filled there (Indeed's own address is the person's to add). For the links Claude gives (hand_over): `refuse`,
+        filled there (Indeed's own address is the person's to add). `refuse`, for the links Claude gives (hand_over):
         why a posting just read isn't saved, or "", by its addresses (its own, where it sends the applicant, and those
-        its link led to, in a plain read and in the browser); and `unread`, why what was read in the end, and where,
-        isn't a posting."""
+        its link led to, in a plain read and in the browser). `unread`: why what was read in the end, and where, isn't
+        a posting (hand_over._no_posting for Claude's links, to_the_list for the page's)."""
         out: list[dict[str, Any]] = []
 
         def no(url: str, posting: Posting | None, landed: list[str]) -> str:
