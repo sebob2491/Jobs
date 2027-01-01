@@ -203,6 +203,23 @@ def test_jobs_one_message_could_be_for_take_turns(desk, job_apply_home, one, two
     run(go())
 
 
+def test_a_job_that_took_the_inbox_as_its_pass_began_holds_it_before_it_is_said_to_run(desk):
+    """A pass takes the inbox while its job is still "queued", and looks at a few things before it's "running": another
+    job on its system that began in between took the inbox too, and both were in their sign-ins at once. And one still
+    "queued" that waits for the inbox has its place among those that wait."""
+    async def go():
+        a, b = desk.job(WORKDAY, "Alpha Fab"), desk.job(OWN_SITE, "Beta Litho")
+        a.status = b.status = "queued"
+        assert await _gone(await _take(desk.applier, a, step=False))
+        held = await _take(desk.applier, b, step=False)
+        assert not await _gone(held) and not b.inbox
+        behind = await _take(desk.applier, desk.job(ICIMS, "Gamma Labs"))
+        assert not await _gone(behind)
+        _end(held, behind)
+
+    run(go())
+
+
 def test_a_job_waiting_for_the_persons_code_holds_only_those_it_could_share_a_message_with(desk):
     """A Workday job holds the queue for its emailed code, which the person may be a long while in giving: an iCIMS job
     under way signs in meanwhile; another Workday job, and one whose system isn't known, wait for it."""

@@ -5582,8 +5582,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
     def _inbox_holder(self, run: Run) -> Run | None:
         """Another job under way in a step that may email the person (Run.inbox), and that may be sent a message this
-        one could read as its own, or the other way round (_may_share_mail), if any."""
-        return next((o for o in self._under_way() if o is not run and o.inbox and o.status == "running"
+        one could read as its own, or the other way round (_may_share_mail), if any. One still "queued" counts too: it
+        takes the inbox as its pass begins, a few looks before it's said to be running (_drive)."""
+        return next((o for o in self._under_way() if o is not run and o.inbox and o.status in ("queued", "running")
                      and self._may_share_mail(run, o)), None)
 
     def _inbox_taken_since(self, run: Run, gen: int) -> bool:
@@ -5610,7 +5611,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if job_id == run.job_id:
                 break
             first = self.runs.get(job_id)
-            if on_a_job and first is not None and first.status == "running" and self._may_share_mail(run, first):
+            if (on_a_job and first is not None and first.status in ("queued", "running")
+                    and self._may_share_mail(run, first)):
                 return first, True
         return None
 
