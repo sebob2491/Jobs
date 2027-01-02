@@ -138,6 +138,7 @@ ACCOUNT_DRAW_WAIT = 4  # for the application below a Create Account form to be d
 ACCOUNT_QUIET_WAIT = 1
 DEPENDENT_WAIT = 10  # for a greyed required list to load once the list before it is picked (_had_their_time)
 LOADING_LAYER_WAIT = 60  # for a loading layer over the form to go, before anything is decided (Applier._veiled)
+HUNG_LOAD_WAIT = 20000  # ms a hung page's address is given to load again in its new tab
 LOADING_WAIT = 20  # for a window that says the site is loading to go, before the page is looked over
 # seconds between the looks of the waits above (a page's change, its step, a sign-in settling, an account made: half
 # this for a change and an emailing step's answer, a quarter for a new tab). The tests look more often (conftest's
@@ -1452,7 +1453,7 @@ STOP_CODES = frozenset({
     # a step that wouldn't go on, or no way found into or through the application
     "step_not_saved", "no_step_button", "button_greyed", "no_way_in", "too_long", "agreement_stayed",
     # the site's own trouble (or one the desk can't tell from it: a host that couldn't be reached)
-    "blank_page", "page_not_loaded", "site_error", "site_went_wrong", "site_unreachable", "site_down",
+    "blank_page", "page_not_loaded", "page_hung", "site_error", "site_went_wrong", "site_unreachable", "site_down",
     "site_blocks", "try_later", "posting_closed", "application_ended",
     # the person's by the rules
     "bot_check", "captcha", "cookie_banner", "notice_theirs", "agreement_theirs", "sends_first", "practice_stop",
@@ -2481,6 +2482,7 @@ class _Pass:
     reloaded: set[tuple[Any, ...]] = field(default_factory=set)
     # pages a press led to loaded again for coming up blank, by address (_nothing_drawn)
     blank_loads: dict[str, int] = field(default_factory=dict)
+    hung_reopened: bool = False  # a page that answered nothing was opened again in a new tab (Applier._page_hung)
     account_waited: bool = False
     sign_ins: dict[str, int] = field(default_factory=dict)  # what the saved password was used for on this pass
     pressed: list[tuple[Any, ...]] = field(default_factory=list)  # (page, button) for each button pressed on this pass
@@ -7422,7 +7424,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """The page as the desk reads it: its form, and with `text` its words (a read of their own, left out where
         they aren't wanted: the waits look every half second, the review of Oct 15)."""
         data = _rowed(await self.srv.inspect_form(include_dropdown_options=False))
-        said = await self.srv.page_text(4000) if text else ""
+        # (a hung page's words never come: not waited for)
+        said = await self.srv.page_text(4000) if text and not data.get("hung") else ""
         data["challenge"] = await self.srv.browser.challenge_showing()
         return data, said
 
@@ -7766,6 +7769,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.page_info = _page_info(data)
             run.url = data["url"]
             run.page = srv.browser.current_tab or run.page
+            # (a page that answers no script: never with a bot check on it, which is the person's)
+            if data.get("hung") and not data.get("captcha") and not data.get("challenge"):
+                if await self._page_hung(run, ps, data) is _Then.STOP:
+                    return
+                continue
             if run.hand_stop is not None:
                 await self._learn_from_hand(run, data, text)
             if (run.seen_form and not ps.pressed and (gone := sorted(confirmations(text)))
@@ -7934,6 +7942,54 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._pause(run, "stuck", "This application has more pages than I expected, and I haven't reached its review "
                     "page. Check where it is in the desk's browser window, press its Next if "
                     "there's more, then press Carry on.", code="too_long")
+
+    async def _page_hung(self, run: Run, ps: _Pass, data: dict[str, Any]) -> _Then:
+        """The page answers no script (a Workday after its sign-in): its address opened once a pass in a fresh tab, a
+        GET, so nothing a form sent is sent again; the job's own address instead after a sign-in's, an account's or a
+        reset's form. Never after a press that may have sent the application. Hung there too, it's said."""
+        srv = self.srv
+        whose = _whose(run, data)
+        if run.may_resend or run.maybe_in:
+            await self._bring_forward(run)
+            self._said_maybe_sent(run)
+            return _Then.STOP
+        if run.pressed_before:
+            await self._bring_forward(run)
+            self._pause(run, "stuck", f"{_cap(whose)} page stopped answering after Submit was pressed for this job. "
+                        "Don't reload it: check your email or the site for a confirmation, then press \u201cI "
+                        "submitted it myself\u201d if it went through.", code="check_submit")
+            return _Then.STOP
+        if ps.hung_reopened:
+            await self._bring_forward(run)
+            self._pause(run, "stuck", f"{_cap(whose)} page stopped answering, even after I opened it again in a new "
+                        "tab. The site may be having trouble: reload the page in the desk's browser window (or try "
+                        "again later), then press Carry on.", code="page_hung")
+            return _Then.STOP
+        ps.hung_reopened = True
+        old, url = run.page, str(data.get("url") or "")
+        sent_form = (run.email_step or run.sign_in_tries or run.accounts_tried or run.account_made or run.resetting
+                     or run.reset_from or ps.sign_ins)
+        run.page = await srv.browser.new_tab()
+        self._blocks_went(run, ps)
+        ps.filled_ids.clear()
+        ps.filled_values.clear()
+        ps.waited.clear()
+        ps.since, ps.more = len(ps.pressed), ps.steps
+        # (closed before anything loads: a tab on the same site may share the hung one's process and hang with it)
+        if old is not None and old is not run.page:
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(old.close(), 5)
+        if sent_form or not url.startswith(("http://", "https://", "file://")):
+            self._log(run, f"{whose} page stopped answering, so I opened the job again from its own address in a new "
+                      "tab")
+            self._from_its_start(run)
+            opened = await self._open_here(run)
+        else:
+            self._log(run, f"{whose} page stopped answering, so I opened it again in a new tab")
+            run.opened_tabs = [t for t in run.opened_tabs if not t.is_closed() and t is not old] + [run.page]
+            await srv.browser.goto(url, HUNG_LOAD_WAIT)
+            opened = True
+        return _Then.AGAIN if opened else _Then.STOP
 
     async def _off_to_the_list(self, run: Run, ps: _Pass, lap: _Lap) -> _Then:
         """A way in pressed on a page (ps.entry_from) that landed on the site's list of jobs, on the same site (Station

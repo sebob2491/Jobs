@@ -470,7 +470,8 @@ class SendingMixin:
                 over.noted = True
                 note_found(self.srv, run.job_id)
         except Exception:
-            logging.getLogger(__name__).warning("job %s: a page wasn't looked over before it's sent", run.job_id,
+            sends = " before it's sent" if page == "application" and not data.get("hung") else ""
+            logging.getLogger(__name__).warning("job %s: a page wasn't looked over%s", run.job_id, sends,
                                                 exc_info=True)
             over.seen.pop(step, None)
             over.put(step, here, {"unread": Look("unread", page=name)}, [],

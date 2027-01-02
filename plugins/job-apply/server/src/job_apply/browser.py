@@ -129,6 +129,8 @@ _A_SIGNATURE = re.compile(r"\bsignature\b|\binitials\b", re.I)
 UNREAD_WORDS = "the page's words couldn't be read, so it can't be told what this signs"
 # s a frame's form read (EXTRACT_JS) is waited on: a page whose script has hung answers never
 READ_TIMEOUT = 20
+# s a read of a tab already found hung is given, until one answers or it goes to another page
+HUNG_READ_TIMEOUT = 2
 TOUCH_WAIT = 1.0  # seconds a frame is given to set or read the mark of the boxes the person changes (mark_touches)
 TOUCH_WORLD = "jobdesk-touch"  # the isolated world it is set in
 # Months a date picker's calendar is moved on (or back) at most to reach the day to pick: two years
@@ -182,6 +184,11 @@ class _Hung(Exception):
     """A page's script answered no read within READ_TIMEOUT (it hangs): what it holds is read as nothing."""
 
 
+# the tab the reads are of (set as the tools' tab is taken), and the tabs a read of got no answer from
+_READING: contextvars.ContextVar[Any] = contextvars.ContextVar("job_apply_reading", default=None)
+_HUNG_TABS: weakref.WeakSet = weakref.WeakSet()
+
+
 def _quiet(task: asyncio.Future) -> None:
     """A read given up on: whatever it ends with is taken, so nothing is logged as never retrieved."""
     if not task.cancelled():
@@ -192,10 +199,14 @@ async def _bounded(coro: Any, seconds: float | None = None) -> Any:
     """A read of a page that a hung script never answers, given up after READ_TIMEOUT seconds (raises _Hung), so it
     never holds the browser's lock for good (the review of 0.3.188: the title and the page's words were still
     unbounded after the form read was bounded). Not asyncio.wait_for: on Python 3.10 it drops a cancellation that
-    comes as the read ends, and the desk's worker, told to stop, went on for ever (CI's 3.10 run of 0.3.188)."""
+    comes as the read ends, and the desk's worker, told to stop, went on for ever (CI's 3.10 run of 0.3.188).
+    A tab that answered a whole READ_TIMEOUT read with nothing is hung: its next reads are given HUNG_READ_TIMEOUT
+    alone, so a pass of a dozen reads doesn't wait a dozen times over."""
+    tab = _READING.get()
+    wait = READ_TIMEOUT if seconds is None else seconds
     task = asyncio.ensure_future(coro)
     try:
-        done, _ = await asyncio.wait({task}, timeout=READ_TIMEOUT if seconds is None else seconds)
+        done, _ = await asyncio.wait({task}, timeout=min(wait, HUNG_READ_TIMEOUT) if tab in _HUNG_TABS else wait)
     except BaseException:  # (this read's own caller cancelled: the read goes too)
         task.cancel()
         task.add_done_callback(_quiet)
@@ -203,7 +214,11 @@ async def _bounded(coro: Any, seconds: float | None = None) -> Any:
     if not done:
         task.cancel()
         task.add_done_callback(_quiet)
+        if seconds is None and tab is not None:
+            _HUNG_TABS.add(tab)
         raise _Hung()
+    if seconds is None:
+        _HUNG_TABS.discard(tab)
     return task.result()
 
 
@@ -1215,12 +1230,12 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         self._frame_ids.clear()
 
     # ---------------------------------------------------------------- navigation
-    async def goto(self, url: str) -> dict[str, Any]:
+    async def goto(self, url: str, timeout: int = 45000) -> dict[str, Any]:
         async with self._lock:
             page = await self.page()
             failure = ""
             try:
-                await page.goto(url, wait_until="domcontentloaded", timeout=45000)
+                await page.goto(url, wait_until="domcontentloaded", timeout=timeout)
             except PlaywrightTimeout:
                 pass
             except PlaywrightError as e:  # DNS failure, blocked host, refused connection...
@@ -1339,6 +1354,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             if (a["id"], a["text"]) in self.other_applies.get(page, ()):
                 a["other_job"] = True
         self._actions = {a["id"]: a for a in result["actions"]}
+        if not result.get("hung"):  # (a frame that never answers is no hung page: the page itself answered)
+            _HUNG_TABS.discard(page)
         return result
 
     async def _mark_signed(self, page: Page, data: dict[str, Any]) -> None:
@@ -1752,6 +1769,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                                     "dialogs": []}
             urls: dict[str, str] = {}  # (each frame's own address, by its ids' prefix: as _extract's frame_urls)
             parts, challenge = [], False
+            _READING.set(tab)
             for frame in tab.frames:
                 if frame.is_detached() or frame is not tab.main_frame and (not frame.url or frame.url == "about:blank"
                                                                            or _MEDIA_FRAME.match(frame.url)):

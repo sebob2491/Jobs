@@ -30,7 +30,10 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
   - `browser.py` and `formjs.py`: the browser and the form reader; the browser's tabs, menus, dates, uploads and
     blocks are in `browser_tabs.py`, `browser_menus.py`, `browser_dates.py`, `browser_uploads.py`, `browser_blocks.py`,
     practice mode's lock on a send in `browser_lock.py`, and the person's own keys and presses in a page about to be
-    sent in `browser_hands.py`;
+    sent in `browser_hands.py`. A tab that answers no script for a whole `READ_TIMEOUT` is read with
+    `HUNG_READ_TIMEOUT` until it answers or goes elsewhere, and a pass opens its address once in a new tab
+    (`Applier._page_hung`: a GET; the job's own address after a sign-in's form, never after a press that may have sent
+    it);
   - `config.py`: paths, the profile, settings and secrets (and `live_test_identity`). `expand` never gives a file in
     another person's desk folder (`~/.job-apply...` with a profile, or any folder above the file with a `profile.yaml`
     and an `applications` folder): from any other folder the template's own resume line alone is read as that folder's
