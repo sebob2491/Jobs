@@ -298,9 +298,9 @@ def test_resolve_field_never_claims_more_than_the_profile_says():
     assert answered > FUZZ_LABELS // 12
     # (A rule gone slow, such as a pattern that backtracks on some label, is this process's own work: its CPU time,
     # never the wall clock, which also counts the time the suite's other workers had the cores. It took 5.2 s by the
-    # wall clock on a Windows runner with 8 workers on 4 cores, Dec 14; about 1.2 s of CPU on a Linux session then, 2.5 s on
-    # Jan 2 with the rules added since (none of them slow by itself), when a Windows runner took 10.0 s. 20 s still
-    # catches a backtracking pattern, which is far worse than that.)
+    # wall clock on a Windows runner with 8 workers on 4 cores, Dec 14; about 1.2 s of CPU on a Linux session then,
+    # 2.5 s on Jan 2 with the rules added since (none of them slow by itself), when a Windows runner took 10.0 s. 20 s
+    # still catches a backtracking pattern, which is far worse than that.)
     assert took < 20, took
 
 
