@@ -27,14 +27,14 @@ def _soon(monkeypatch, kept=None):
 
 
 async def _stopped(srv, applier, n, page=PAGE, need="questions", code="questions", **marks):
-    """Job number n, stopped for the person an hour and n seconds ago (a greater n: an older stop) on a tab of its own,
-    its stop's page saved as a pass saves it."""
+    """Job number n, stopped for the person an hour and n minutes ago (a greater n: an older stop, however slowly the
+    machine makes them) on a tab of its own, its stop's page saved as a pass saves it."""
     job = srv.add_job(url=f"https://example.com/jobs/{n}", title=f"Technician {n}", company="Example Fab")["job"]
     run_ = applier.runs[job["id"]] = pipeline.Run(job["id"], job["title"], job["company"])
     run_.page = await srv.browser.new_tab()
     await run_.page.set_content(page)
     run_.status, run_.need, run_.code, run_.reason = "needs_you", need, code, "It asks something."
-    run_.started, run_.paused_at = True, time.time() - 3600 - n
+    run_.started, run_.paused_at = True, time.time() - 3600 - 60 * n
     await applier._mark_as_left(run_)
     await applier._save_stop(run_)
     await applier._keep_stop_boxes(run_)
@@ -803,3 +803,33 @@ def test_a_stop_the_desk_tries_again_is_never_shown_as_the_persons_while_its_tab
             await applier.stop()
 
     assert run(go()) == ("site_error", True)
+
+
+def test_an_answer_given_as_the_tab_is_read_keeps_how_the_pass_ended(srv, monkeypatch):
+    from job_apply import history
+
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.2)
+    job = srv.add_job(url=fixture_url("site/paycom-starting-boxes.html"), title="Technician",
+                      company="Example Market")["job"]
+    desk = Desk(srv)
+    applier, real, answered = desk.applier, srv.browser.peek, []
+
+    async def peek(tab, *a, **k):
+        r = applier.runs[job["id"]]
+        if r.status == "needs_you" and not answered:
+            answered.append(1)
+            desk.answer(job["id"], [{"label": q["label"], "value": "Yes", "remember": False} for q in r.questions])
+        return await real(tab, *a, **k)
+
+    async def go():
+        monkeypatch.setattr(srv.browser, "peek", peek)
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: answered and r.status not in ("queued", "running") and job["id"] not in applier._slots,
+                        about=state(r))
+        finally:
+            await applier.stop()
+
+    run(go())
+    assert len([e for e in history.read() if e["job_id"] == job["id"]]) == 2

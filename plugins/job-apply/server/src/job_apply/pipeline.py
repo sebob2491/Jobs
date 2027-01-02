@@ -5883,15 +5883,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         await self._mark_as_left(run)
                     self._retry_later(run, kind)  # (the site's passing error: tried again later)
                     self._note_limit(run, kind)  # ("too many requests": its server's other jobs wait)
-                    if run.by != "autopilot":
-                        # (never read before the two above: meanwhile the card would call the desk's own wait the
-                        # person's stop)
-                        await self._mark_as_left(run)
                     if run.limit_mark is None:
                         await self._mark_limit(run)
                     if run.retry_at or run.retry_on_start or run.site_gave_up:
                         await self._mark_stop_tab(run)
                     ended_as = (run.status, run.need, run.reason, run.code)
+                    if run.by != "autopilot":
+                        # (read only now: before, the card would call the desk's own wait the person's stop, and an
+                        # answer given meanwhile would lose how the pass ended)
+                        await self._mark_as_left(run)
                     await self._strict(self._save_stop(run))
                     await self._keep_stop_boxes(run)
                     await self._keep_page_view(run)
