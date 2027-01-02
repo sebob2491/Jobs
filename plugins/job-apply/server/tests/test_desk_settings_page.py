@@ -826,14 +826,15 @@ def test_the_email_app_password_saves_shows_saved_with_the_box_empty_and_is_nowh
                 await page.keyboard.press("Enter")  # (Save, by the keyboard)
                 await page.wait_for_function("() => document.getElementById('mail-pw-state').textContent === 'Saved'")
                 await page.wait_for_function("() => document.getElementById('mail-test-said').textContent"
-                                             " && !document.getElementById('mail-test').disabled")
+                                             ".startsWith('It ') && !document.getElementById('mail-test').disabled")
                 seen["saved"] = await page.evaluate(shown)
                 seen["kept"] = config.get_secret("email_password")
                 seen["anywhere"] = await page.evaluate("""(pw) => [JSON.stringify(state).includes(pw),
                     document.documentElement.outerHTML.includes(pw), document.body.innerText.includes(pw),
                     [...document.querySelectorAll('input')].some((i) => i.value.includes(pw))]""", APP_PASSWORD)
                 await page.click("#mail-test")
-                await page.wait_for_function("() => document.getElementById('mail-test-said').textContent")
+                await page.wait_for_function("() => document.getElementById('mail-test-said').textContent"
+                                             ".startsWith('It ')")
                 seen["works"] = await page.evaluate(shown)
                 await page.click("#mail-test")
                 await page.wait_for_function("() => document.getElementById('mail-test-said').textContent"
@@ -1057,6 +1058,57 @@ def test_the_note_about_accounts_names_the_switch_and_keep_it_on_saves_it(srv, j
             in said), said
     assert "manage_accounts" not in said and "profile.yaml" not in said and "saved below" not in said, said
     assert _written(job_apply_home)["manage_accounts"] is True
+
+
+def test_a_test_of_the_password_before_never_speaks_for_the_one_just_saved(srv, monkeypatch):
+    """Saving tries the password by itself, and the next may be saved while that try still runs: the row says it is
+    being tried, and only the last one's answer is shown, though the first comes back after it."""
+    import threading
+
+    from job_apply import mailbox
+
+    first, done = threading.Event(), threading.Event()
+    calls = []
+
+    def sign_in(address, password, wait=mailbox.SIGN_IN_TEST_WAIT):
+        calls.append(password)
+        if len(calls) == 1:
+            first.wait(30)
+            done.set()
+            return mailbox.SIGN_IN_SAID["refused"]
+        return None
+    monkeypatch.setattr(mailbox, "try_sign_in", sign_in)
+    desk = _idle_desk(srv)
+    said = "() => document.getElementById('mail-test-said').textContent"
+
+    async def save(page, word):
+        await page.fill("#mail-pw", word)
+        await page.keyboard.press("Enter")
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await open_desk(page, desk, "settings/email")
+                await save(page, "made-up-old-one")
+                await page.wait_for_function("() => document.getElementById('mail-test-said').textContent"
+                                             ".startsWith('Trying it')")
+                await page.wait_for_function("() => !document.getElementById('mail-pw').disabled")
+                await save(page, "made-up-new-one")
+                await page.wait_for_function("() => document.getElementById('mail-test-said').textContent"
+                                             ".startsWith('It works')")
+                first.set()
+                await asyncio.to_thread(done.wait, 10)
+                await page.wait_for_timeout(500)
+                last = await page.evaluate(said)
+                await browser.close()
+                return last
+        finally:
+            first.set()
+            await desk.stop()
+
+    assert run(go()).startswith("It works") and calls == ["made-up-old-one", "made-up-new-one"], calls
 
 
 @pytest.mark.parametrize("standalone", [False, True])

@@ -4120,14 +4120,15 @@ $("mailset-form").addEventListener("submit", (e) => {  // (the same call as Sett
     .finally(() => { if (round === mailRound) save.disabled = false; });
 });
 function mailOfferTest() {
-  const said = $("mailset-said"), btn = $("mailset-test"), round = mailRound;
-  const say = (words) => { if (round === mailRound) said.textContent = words; };
+  const said = $("mailset-said"), btn = $("mailset-test"), round = mailRound, tried = ++mailTries;
+  // (only the latest try is said: one of the password before may answer after it)
+  const say = (words) => { if (round === mailRound && tried === mailTries) said.textContent = words; };
   btn.disabled = true;
-  said.textContent = "";
+  said.textContent = MAIL_TRYING;
   api("/api/mail/test", {}).then((out) => {
     say(mailTried(out));
   }).catch((err) => say(err.message)).finally(() => {
-    if (round !== mailRound) return;
+    if (round !== mailRound || tried !== mailTries) return;
     const move = document.activeElement === document.body || document.activeElement === btn;
     btn.disabled = false;
     if (move) btn.focus();
@@ -9321,7 +9322,8 @@ $("mail-pw-form").addEventListener("submit", (e) => {
     if (!box.value.trim()) throw new Error("Type the app password first.");
     await api("/api/password", {name: "email_password", value: box.value});
     box.value = "";
-    $("mail-test-said").textContent = "";  // (a test of the password before says nothing of this one)
+    mailTries += 1;  // (a test of the password before says nothing of this one, even one still running)
+    $("mail-test-said").textContent = "";
     saved = true;
   }).then(() => { if (saved) mailTest($("mail-test")); });  // (tried at once: nothing to press)
 });
@@ -9329,12 +9331,19 @@ $("mail-pw-form").addEventListener("submit", (e) => {
 // the row's sentence; a refusal (none saved) under the row, as any row's
 const mailTried = (out) => out.ok ? "It works. The desk signed in to your inbox and read nothing."
   : `It didn't work: ${out.why}.${out.look ? ` ${out.look}` : ""}`;
+const MAIL_TRYING = "Trying it\u2026";
+let mailTries = 0;  // each save and each try: only the latest one's answer is shown
 function mailTest(btn) {
-  const said = $("mail-test-said");
-  said.textContent = "";
+  const said = $("mail-test-said"), tried = ++mailTries;
+  said.textContent = MAIL_TRYING;
   saveRow(btn, async () => {
-    const out = await api("/api/mail/test", {});
-    said.textContent = mailTried(out);
+    let out;
+    try { out = await api("/api/mail/test", {}); } catch (e) {
+      if (tried !== mailTries) return;
+      said.textContent = "";
+      throw e;
+    }
+    if (tried === mailTries) said.textContent = mailTried(out);
   });
 }
 // Resume and documents: a file picked for the resume (/api/profile/resume, as the profile window sends it) or the
