@@ -4527,6 +4527,14 @@ function turnSeconds(t) {
   if (t.time === "questions") return 20 + 15 * Math.max(1, (t.r.questions || []).filter((q) => !q.given).length);
   return TURN_SECONDS[t.time];
 }
+// How many questions of `qs` (a run's, or those of them still asked) are counted: its skills block is one
+function askedCount(r, qs) {
+  const b = r.skill_block, all = r.questions || [];
+  if (!b) return qs.length;
+  const inside = new Set([...b.rows, ...b.history].map((i) => all[i]));
+  const rows = qs.filter((q) => inside.has(q)).length;
+  return qs.length - Math.max(0, rows - 1);
+}
 // "3 jobs need you, about 6 minutes: 2 bot checks and 1 question." With the job the others wait for, that one first
 function turnsSaid(list) {
   const counts = new Map();
@@ -4540,7 +4548,7 @@ function turnsSaid(list) {
     const n = these.length;
     if (kind === "questions") {
       // ("2 questions" only where each job asks one: else the jobs are what's counted)
-      return these.every((t) => (t.r.questions || []).filter((q) => !q.given).length <= 1)
+      return these.every((t) => askedCount(t.r, (t.r.questions || []).filter((q) => !q.given)) <= 1)
         ? `${n} question${n === 1 ? "" : "s"}` : `${n} job${n === 1 ? "" : "s"} with questions`;
     }
     if (SITE_WORDS[kind]) {
@@ -6284,7 +6292,7 @@ function passArrive(r) {
 // merged row as one item for each job in it, each with that job's own words
 function sheetRows(needs) {
   const rows = [], by = new Map();
-  let jobs = 0;
+  let jobs = 0, count = 0;
   for (const r of needs.filter((x) => x.need === "questions" && x.status === "needs_you")) {
     const qs = r.questions || [];
     const repeated = new Set(qs.map((q) => q.label).filter((l, i, all) => all.indexOf(l) !== i));
@@ -6300,8 +6308,9 @@ function sheetRows(needs) {
       rows.push(row);
     });
     if (any) jobs += 1;
+    count -= Math.max(0, rows.filter((x) => x.first === r && x.q.skill_row && r.skill_block).length - 1);
   }
-  return {rows, jobs};
+  return {rows, jobs, count: rows.length + count};
 }
 function askedBy(names) {
   const uniq = [...new Set(names.map((n) => n || "another employer"))];
@@ -6315,9 +6324,9 @@ function sheetId(key) {
   return `s${(h >>> 0).toString(36)}`;
 }
 function renderSheet(needs) {
-  const {rows, jobs} = sheetRows(needs || homeLists().needs);
+  const {rows, jobs, count} = sheetRows(needs || homeLists().needs);
   $("qsheet-line").textContent = rows.length
-    ? `${rows.length} ${rows.length === 1 ? "question" : "questions"} from ${jobs} ${jobs === 1 ? "job" : "jobs"}. One answer fills every job that asks it. Some are asked once for each employer.` : "";
+    ? `${count} ${count === 1 ? "question" : "questions"} from ${jobs} ${jobs === 1 ? "job" : "jobs"}. One answer fills every job that asks it. Some are asked once for each employer.` : "";
   const going = goingRuns();
   $("qsheet-none").hidden = rows.length > 0 || going.length > 0;
   $("qsheet-save").hidden = !rows.length;

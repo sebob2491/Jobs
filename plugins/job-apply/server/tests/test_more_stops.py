@@ -13,7 +13,7 @@ from test_mail_wait import _waiting
 from job_apply import autofill, config, mailbox
 from job_apply.config import Profile
 from job_apply.desk import Desk
-from job_apply.pipeline import MAIL_READ_QUIET
+from job_apply.pipeline import MAIL_READ_QUIET, _asks_said
 
 _SCHOOLS = [{"school": "Example State University", "degree": "Bachelor of Science", "major": "Business"},
             {"school": "Example High School", "degree": "High School Diploma"}]
@@ -165,3 +165,34 @@ def test_a_code_not_found_says_how_often_the_inbox_was_looked_in(srv, job_apply_
                          "known senders."), said
     r.mail_passed.add("unread")  # (a mail of theirs did come: only the looks are said)
     assert a.mail_wait(r)[1].endswith(f" The desk looked in your inbox 3 times, last at {at}.")
+
+
+def _skills(n):
+    return [{"id": f"s{i}", "kind": "select", "label": f"Skill level {i}", "required": True, "skill_row": f"Skill {i}",
+             "options": ["Beginner", "Expert"]} for i in range(n)]
+
+
+def test_a_block_of_skill_rows_is_counted_as_one_question():
+    one = {"id": "q", "kind": "text", "label": "Desired salary", "required": True}
+    assert _asks_said(_skills(56) + [one]).startswith("2 questions your profile doesn't answer.")
+    assert _asks_said(_skills(56)).startswith("1 question your profile doesn't answer.")
+    assert _asks_said(_skills(2) + [one]).startswith("3 questions your profile doesn't answer.")  # (too few: no block)
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_the_page_counts_a_skills_block_as_one_too(srv, job_apply_home, monkeypatch):
+    qs = _skills(56)
+    r = {"job_id": 7, "company": "Example Market", "need": "questions", "status": "needs_you", "questions": qs,
+         "skill_block": {"rows": list(range(56)), "history": []}}
+
+    async def go():
+        async with _card(srv, monkeypatch, _stops_state(similar=False)) as (page, _):
+            return await page.evaluate("""(r) => {
+                const said = turnsSaid([{kind: "questions", time: "questions", r}]);
+                renderSheet([r]);
+                return [said, $("qsheet-line").textContent];
+            }""", r)
+
+    said, line = run(go())
+    assert "1 question" in said and "with questions" not in said, said
+    assert line.startswith("1 question from 1 job."), line

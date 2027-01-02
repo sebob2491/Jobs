@@ -71,7 +71,7 @@ from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATI
 from .never import (ANYWHERE, CALLS_OR_TEXTS, EMAILS, FUTURE_ROLES, GATE_OWN, GATE_PAGE, MAIL, NEVER,
                     PARAGRAPH_WORDS, PRECISE, _never_for_them, says_at_will, without_at_will)
 from .pipeline_accounts import AccountsMixin, account_known, note_account
-from .pipeline_filling import AskedBoxes, FillingMixin
+from .pipeline_filling import AskedBoxes, FillingMixin, asked_count
 from .pipeline_letters import LettersMixin
 from .pipeline_mail import MailAsk, MailMixin, _kept_as
 from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, LAST_LOOKS, LookedOver, OwnPress,
@@ -2779,7 +2779,7 @@ def _asks_said(asks: list[dict[str, Any]]) -> str:
     # quoted on the card)
     agreeing = sum(bool(q.get("theirs")) for q in asks)
     why = (f"{len(asks)} {'box is' if len(asks) == 1 else 'boxes are'} yours to agree to" if agreeing == len(asks)
-           else f"{_count(len(asks), 'question')} your profile doesn't answer"
+           else f"{_count(asked_count(asks), 'question')} your profile doesn't answer"
            + (f" ({agreeing} of them yours to agree to)" if agreeing else ""))
     return (f"{why}. Answer {them} here: the desk fills "
             f"{them} in{keeps}"
@@ -2800,7 +2800,7 @@ def reason_now(run: Run, before: Collection[int], resume: bool, by_itself: bool 
                             "Everything it asks is answered from before. Press Save and carry on.")
     elif before:
         for noun in ("question", "other question"):
-            said = said.replace(_also_asks(len(asked), noun), _also_asks(len(left), noun))
+            said = said.replace(_also_asks(asked_count(asked), noun), _also_asks(asked_count(left), noun))
     if run.wants_resume and resume:
         said = _NO_RESUME.sub(". You have a resume now: press Carry on, and it goes in.", said)
         said = said.replace(f" {ADD_RESUME_ASKS}", "").replace(f" {ADD_RESUME}", "")
@@ -6776,7 +6776,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         only = bool(resumes) and len(resumes) == len(missing_files) and not gaps and not couldnt
         if only:
             self._pause(run, "stuck", "The form wants a file (" + ", ".join(str(f["label"]) for f in documents)
-                        + ") and your profile doesn't have one." + _also_asks(len(asks))
+                        + ") and your profile doesn't have one." + _also_asks(asked_count(asks))
                         + f" {ADD_RESUME_ASKS if asks else ADD_RESUME}{wrong}", pending, code="profile_gap")
         elif missing_files:
             self._pause(run, "stuck", ("The form wants a file (" + ", ".join(f["label"] for f in documents)
@@ -6792,11 +6792,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                                        f"The form wants {noplace}: {named}. "
                                        f"{attach[0].upper()}{attach[1:]}, then press Carry on.")
                         + (f" {gaps}" if gaps else "")
-                        + _also_asks(len(asks))
+                        + _also_asks(asked_count(asks))
                         + couldnt, pending, code="profile_gap")
         elif gaps:
             self._pause(run, "stuck",
-                        gaps + _also_asks(len(asks), "other question")
+                        gaps + _also_asks(asked_count(asks), "other question")
                         + couldnt, pending, code=gap_code)
         elif pending and not asks:
             self._pause(run, "stuck", (f"{_couldnt_fill(unfilled)} " if unfilled else "")

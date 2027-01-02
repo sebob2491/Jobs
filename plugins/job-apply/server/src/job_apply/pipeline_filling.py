@@ -80,6 +80,12 @@ def skill_block(questions: list[dict[str, Any]], prof: config.Profile) -> dict[s
             "rows": rows}
 
 
+def asked_count(questions: list[dict[str, Any]]) -> int:
+    """How many questions a card says it asks: its skills block (skill_block) is one, however many rows it has."""
+    rows = sum(bool(q.get("skill_row") and not q.get("in_browser")) for q in questions)
+    return len(questions) - (rows - 1 if rows >= SKILL_BLOCK_ROWS else 0)
+
+
 def would_fill(run: Run, field: dict[str, Any], answer: Any = None) -> bool:
     """Would an answer of the person's for this box go in (_fill_once)? Into an empty one, one still on its own "Not
     Specified", which isn't an answer (Kforce's, the probe of Oct 12), one on the site's first choice where the answer
