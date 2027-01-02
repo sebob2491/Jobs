@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 from conftest import browser_available, fixture_url, run
 from test_pipeline import inbox_with_code, manage_accounts, saved_password, state, until
 
@@ -439,3 +440,120 @@ def test_a_captchas_stop_is_a_check_met_and_kept(srv):
     again = pipeline.Run(job["id"])
     pipeline._restore_asked_once(srv, again)
     assert again.met_check
+
+
+@pytest.mark.parametrize("query, shown", [("", "4805550123"), ("?intl", "+14805550123"), ("?never", None),
+                                          ("?theirs=602-555-0188", "602-555-0188")])
+def test_a_refused_phone_is_typed_the_other_way_though_the_card_has_questions(srv, monkeypatch, job_apply_home,
+                                                                             query, shown):
+    """A desk's stop on "Apply With LinkedIn" (0.4.112): the card asked the page's questions first, and "Phone Number*
+    Invalid Phone Number" was never looked at. The card says too what else the page marks wrong."""
+    r, value = _filled(srv, monkeypatch, job_apply_home, "site/phone-and-questions.html" + query,
+                       "() => document.getElementById('ph').value")
+    assert r.status == "needs_you" and r.code == "questions", (r.status, r.code, r.reason, r.log)
+    assert sum("typed your phone number again" in line for line in r.log) == (query != "?theirs=602-555-0188"), r.log
+    if shown:
+        assert value == shown, (value, r.log)
+    assert "The page also marks as wrong" in r.reason and "Badge number" in r.reason, r.reason
+    assert "is not a valid badge" not in r.reason and "Q7-2231" not in r.reason, r.reason  # (it shows the value)
+    assert ("Invalid Phone Number" in r.reason) is (query in ("?never", "?theirs=602-555-0188")), r.reason
+
+
+@pytest.mark.parametrize("query", ["?mask&quiet", "?mask", "?mask&theirs=(480) 555-0123"])
+def test_a_number_with_its_code_is_never_left_cut_short_by_the_boxs_mask(srv, monkeypatch, job_apply_home, query):
+    """A profile's "+1 480-555-0123" in a box that writes ten digits as (###) ###-#### became "(148) 055-5012",
+    another number, whether or not the page said a word."""
+    path = Path(job_apply_home) / "profile.yaml"
+    prof = yaml.safe_load(path.read_text(encoding="utf-8"))
+    prof["personal"]["phone"] = "+1 480-555-0123"
+    path.write_text(yaml.safe_dump(prof), encoding="utf-8")
+    r, value = _filled(srv, monkeypatch, job_apply_home, "site/phone-and-questions.html" + query,
+                       "() => document.getElementById('ph').value")
+    assert value == "(480) 555-0123", (value, r.log)
+
+
+def _phone_of(phone, code=None):
+    from job_apply.config import Profile
+    return Profile({"personal": {"phone": phone, **({"phone_country_code": code} if code else {})}})
+
+
+@pytest.mark.parametrize("phone, code, shown, international, other", [
+    # (a number written with its "+" is only ever that "+" and its own digits)
+    ("+44 20 7946 0958", None, "+44 20 7946 0958", True, "+442079460958"),
+    ("+44 20 7946 0958", None, "+44 20 7946 0958", False, "+442079460958"),
+    ("+44 20 7946 0958", "+44", "20 7946 0958", True, "+442079460958"),
+    ("480-555-0123", None, "+1 480-555-0123", False, "+14805550123"),
+    # (shown without its code, in a box that doesn't take one; cut short by the box: its code goes)
+    ("+1 480-555-0123", None, "(480) 555-0123", False, "4805550123"),
+    ("+1 480-555-0123", None, "(480) 555-0123", True, "+14805550123"),
+    ("+1 480-555-0123", None, "(148) 055-5012", False, "4805550123"),
+    # (no code is added before a trunk 0, nor to a US number that hasn't ten digits)
+    ("020 7946 0958", "+44", "020 7946 0958", True, None),
+    ("020 7946 0958", "+44", "020 7946 0958", False, "02079460958"),
+    ("555-0123", None, "555-0123", True, None),
+    ("480-555-0123", None, "480-555-0123", True, "+14805550123"),
+])
+def test_a_phone_typed_the_other_way_is_never_another_number(phone, code, shown, international, other):
+    from job_apply.autofill import phone_other_way
+    assert phone_other_way(shown, _phone_of(phone, code), international) == other
+
+
+_PH = {"id": "p", "kind": "text", "label": "Phone Number*", "value": "480-555-0123", "invalid": True}
+
+
+@pytest.mark.parametrize("box", [
+    {"label": "Phone", "section": "Emergency Contact"},
+    {"label": "Phone", "section": "Reference 1", "whose": "Reference 1"},
+    {"label": "Phone", "whose": "Reference 1"}, {"label": "Supervisor phone", "section": "Work Experience 1"},
+    {"label": "Phone", "section": "Work Experience 1"}, {"label": "Phone", "section": "Employment History"},
+    {"label": "Supervisor phone"}, {"label": "Employer Phone"}])
+def test_a_refused_phone_is_never_typed_into_another_persons_box(box):
+    from job_apply.pipeline import _phone_retries
+    for written in (False, True):
+        assert _phone_retries({"fields": [{**_PH, **box}]}, _phone_of("480-555-0123"), as_written=written) == {}
+    assert _phone_retries({"fields": [_PH]}, _phone_of("480-555-0123")) == {"p": "4805550123"}
+
+
+@pytest.mark.parametrize("label, value", [("Contact Number*", "480-555-0123"),
+                                          ("Phone (including country code)", "+1 480-555-0123")])
+def test_after_next_any_box_holding_the_number_as_written_is_typed_again(label, value):
+    from job_apply.pipeline import _phone_retries
+    got = _phone_retries({"fields": [{**_PH, "label": label, "value": value}]}, _phone_of("480-555-0123"),
+                         as_written=True)
+    assert got == {"p": re.sub(r"[^\d+]", "", value)}
+
+
+def test_a_number_said_to_be_taken_is_not_typed_again_and_the_log_says_what_the_page_said():
+    from job_apply.pipeline import _phone_retries
+    prof = _phone_of("480-555-0123")
+    assert _phone_retries({"fields": [_PH], "errors": ["This phone number is already in use"]}, prof) == {}
+    named: set = set()
+    _phone_retries({"fields": [_PH], "errors": ["Phone Number is required"]}, prof, said_invalid=named)
+    assert not named
+    _phone_retries({"fields": [_PH], "errors": ["Invalid Phone Number"]}, prof, said_invalid=named)
+    assert named == {"p"}
+
+
+def _wrong(label, value, said, **more):
+    from job_apply.pipeline import _marked_wrong_said
+    box = {"id": "b", "kind": "text", "label": label, "value": value, "invalid": True, **more}
+    return _marked_wrong_said({"fields": [box], "errors": [said] if said else []}, set())
+
+
+@pytest.mark.parametrize("label, value, said, kept_out", [
+    ("Social Security Number", "123456789", "Social Security Number 123-45-6789 is not valid", "6789"),
+    ("Passport number", "", "Passport number XKQ is not valid", "XKQ"),
+    ("Pay wanted now", "52000", "Pay wanted now: $52,000 is not valid", "52,000"),
+    ("Birthplace", "Ng", "Birthplace Ng is not a place", "Ng"),
+    ("Email address", "bob.x@example.com", "Email address bob.x is not valid at example.com", "bob"),
+    ("Gender Female", "Female", "", "Female"),
+    ("PIN", "", "PIN abc is not valid", "abc"),
+])
+def test_what_else_is_marked_wrong_shows_no_boxs_answer(label, value, said, kept_out):
+    text = _wrong(label, value, said)
+    assert "The page also marks as wrong" in text and kept_out not in text, text
+
+
+def test_a_message_that_shows_nothing_of_a_boxs_answer_is_still_quoted():
+    assert "Enter a real place" in _wrong("Birthplace", "Ng", "Enter a real place for Birthplace")
+    assert "Enter" not in _wrong("Token", "", "Enter a real Token", secret=True)

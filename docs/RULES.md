@@ -379,7 +379,11 @@ a shorter line elsewhere, or not having been read.
   - A skill row a site added by itself (Cornerstone's, guessed from the resume) is never taken out by the desk of its
     own accord. The card that asks for its level names the skill and offers "Not one of my skills: take it out"; on that
     word the desk presses that row's own delete once, never while the person is at work in the page, and the choice is
-    never kept as an answer (`Applier._take_out_row`, `formjs.ROWDEL_JS`).
+    never kept as an answer (`Applier._take_out_row`, `formjs.ROWDEL_JS`). Many
+    skill rows are one block on the card (`pipeline_filling.skill_block`): a level for all still unanswered, or taking
+    out all that aren't among the profile's skills, or those that are its jobs, employers, schools or degree, is each the
+    person's press, never the default, and only sets the rows' lists until they send the card. A level is never picked by
+    the desk. Rows are taken out one by one, each looked at again, and none after one that doesn't go.
   - An answer given on a card for that application alone goes only in the boxes that card asked
     (`pipeline_filling.AskedBoxes`), and never in one drawn since under another person's or thing's heading. Where the
     page has another box of that name by then and the desk can't tell them apart, it fills in neither. The card asks

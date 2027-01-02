@@ -3681,6 +3681,46 @@ def phone_digits(shown: Any, prof: Profile, label: str = "") -> str | None:
     return None
 
 
+def phone_cut(shown: Any, prof: Profile) -> bool:
+    """Does a box show the profile's US number, written with its 1, without its last digits ("(148) 055-5012")? Its
+    mask or length took the code for the number's start: another number, so never left there."""
+    own, digits = (re.sub(r"\D", "", str(v or "")) for v in (prof.get("personal.phone"), shown))
+    return len(own) == 11 and own.startswith("1") and 7 <= len(digits) < 11 and own.startswith(digits)
+
+
+def phone_other_way(shown: Any, prof: Profile, international: bool = False) -> str | None:
+    """The number a box shows, where it is the profile's phone, written the other plain way for a box the page calls
+    invalid: its digits alone, or, for an `international` box (one that takes its country code, with no list for it
+    beside), "+", the code and the number. Where the profile or the box writes it with a "+", only ever "+" and its own
+    digits. None for any other number, where a code can't be added for certain, and where the box shows it that way
+    already: the number itself is never changed."""
+    shown = str(shown or "").strip()
+    if re.search(r"[^\d\s().+-]", shown):
+        return None
+    code = re.sub(r"\D", "", str(prof.get("personal.phone_country_code", "+1"))) or "1"
+    phone = str(prof.get("personal.phone") or "").strip()
+    digits, own = re.sub(r"\D", "", shown), re.sub(r"\D", "", phone)
+    national = own[len(code):] if (phone.startswith("+") and own.startswith(code)
+                                   or code == "1" and len(own) == 11 and own.startswith("1")) else own
+    if len(national) < 7:
+        return None
+    other: str | None
+    if phone_cut(shown, prof) or digits == national != own and not international:
+        other = national  # (the box takes no code: one that showed the number without it, or cut it short for it)
+    elif phone.startswith("+"):  # (its code is its own, whatever phone_country_code says or lacks)
+        other = f"+{own}" if digits in (own, national) else None
+    elif digits not in (national, code + national):
+        other = None
+    elif shown.startswith("+"):
+        other = f"+{digits}"
+    elif not international:
+        other = digits
+    else:  # (a code added to a number without one: a US number of ten digits; elsewhere never before a trunk 0)
+        sure = len(national) == 10 if code == "1" else not national.startswith(("0", code))
+        other = f"+{code}{national}" if sure else None
+    return None if other == shown else other
+
+
 # The kinds of phone a form's boxes name (the alias groups of a phone's type, in _COUNTRY_ALIASES)
 _PHONE_KINDS = {"mobile": r"mobile|cell(?:ular)?", "home": r"home|landline", "work": r"work|business|office"}
 _ANY_PHONE_KIND = "|".join(_PHONE_KINDS.values())

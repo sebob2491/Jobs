@@ -1457,6 +1457,8 @@ EXTRACT_JS = r"""
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') f.disabled = true;
     if (el.readOnly) f.readonly = true;
     if (el.getAttribute('aria-invalid') === 'true') f.invalid = true;
+    // a phone box of the international kind, by its own marks (phone widgets' wrappers, a "+1 ..." example in it)
+    if (kind === 'text' && (/^\s*\+/.test(el.getAttribute('placeholder') || '') || el.closest('.iti, .intl-tel-input, .react-tel-input'))) f.intl = true;
     // the browser's own reading of a required box, read silently (its validity: never checkValidity() or
     // reportValidity(), which tell the page): still empty ("missing"), or holding what its own rules refuse, in a form
     // whose sending the browser checks ("bad": not one that turns the checks off, nor a box in no form)

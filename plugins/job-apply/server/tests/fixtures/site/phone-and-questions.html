@@ -1,0 +1,38 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Apply</title></head>
+<body>
+<h1>My information</h1>
+<form id="f" novalidate>
+  <div><label for="fn">First Name *</label><input id="fn" required></div>
+  <div id="cc-row"><label for="cc">Phone Number Country Code *</label>
+    <select id="cc" required><option value="1" selected>United States of America (+1)</option>
+      <option value="44">United Kingdom (+44)</option></select></div>
+  <div><label for="ph">Phone Number *</label><input id="ph" type="tel" required><div id="ph-said" role="alert"></div></div>
+  <div><label for="badge">Badge number</label><input id="badge" value="Q7-2231" aria-invalid="true">
+    <div class="error" role="alert">Badge number Q7-2231 is not a valid badge</div></div>
+  <div><label for="shirt">Which mascot would you be? *</label>
+    <select id="shirt" required><option value="">Select</option><option>Otter</option><option>Heron</option></select></div>
+  <button type="button">Next</button>
+</form>
+<script>
+  // A phone is refused, named by its box and with no mark on it, unless it's digits alone (?plus: with +1; ?never)
+  const q = new URLSearchParams(location.search);
+  if (q.has('intl')) { document.getElementById('cc-row').remove(); document.getElementById('ph').placeholder = '+1 201 555 0123'; }
+  const ph = document.getElementById('ph'), said = document.getElementById('ph-said');
+  const judge = () => {
+    const ok = !q.has('never') && (q.has('intl') ? /^\+1\d{10}$/ : /^\d{10}$/).test(ph.value);
+    said.textContent = ph.value && !ok ? 'Invalid Phone Number' : '';
+  };
+  // (?mask: the box writes what's typed as (###) ###-####, so a number with its code loses its end; ?quiet: unsaid)
+  if (q.has('mask')) ph.addEventListener('input', () => {
+    const d = ph.value.replace(/\D/g, '').slice(0, 10);
+    ph.value = d.length > 6 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : d;
+  });
+  if (!q.has('quiet')) ph.addEventListener('input', judge);
+  if (!q.has('quiet')) ph.addEventListener('change', judge);
+  // (the site's own: what its reading of a resume put in the box)
+  if (q.has('theirs')) { ph.value = q.get('theirs'); judge(); }
+</script>
+</body>
+</html>

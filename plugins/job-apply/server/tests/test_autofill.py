@@ -9375,3 +9375,17 @@ def test_any_shift_with_no_grid_keeps_overnight():
                                             ("\u65e5\u672c\u8a9e", ["\u4e2d\u6587", "\u65e5\u672c\u8a9e"])])
 def test_the_choice_spelled_the_very_same_comes_first(value, options):
     assert choose_option(value, options) == value
+
+
+def test_a_refused_phone_box_is_typed_again_only_as_the_same_number_and_never_over_the_persons():
+    from job_apply.pipeline import _phone_retries
+    prof = Profile({"personal": {"phone": "480-555-0123", "phone_country_code": "+1"}})
+    box = {"id": "p", "kind": "text", "label": "Phone Number*", "value": "(480) 555-0123", "invalid": True}
+    assert _phone_retries({"fields": [box]}, prof) == {"p": "4805550123"}
+    assert _phone_retries({"fields": [box]}, prof, {"p"}) == {}  # (they were in it)
+    assert _phone_retries({"fields": [{**box, "intl": True}]}, prof) == {"p": "+14805550123"}
+    code = {"id": "c", "kind": "select", "label": "Phone Number Country Code*", "value": "United States (+1)"}
+    assert _phone_retries({"fields": [{**box, "intl": True}, code]}, prof) == {"p": "4805550123"}
+    for other in ({"value": "602-555-0188"}, {"value": "4805550123"}, {"invalid": False},
+                  {"label": "Phone Extension"}, {"label": "Fax"}):
+        assert _phone_retries({"fields": [{**box, **other}]}, prof) == {}, other

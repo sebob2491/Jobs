@@ -52,6 +52,7 @@ from .desk_open import window_address as window_address
 from . import render
 from .review_check import agrees_to
 from .systems import SYSTEMS
+from .pipeline_filling import skill_block
 from .pipeline import (_CLOSED_IF, _KEPT_OUT, _SECURITY_QUESTION, DESK_PASSWORDS, FINISHED, MAIL_WATCH_MAX, OFFERS_GONE,
                        QUEUE_NO_LOCK, TAKE_OUT, Applier, _closed_notice, _keep_asked_once, _maintenance_page,
                        _may_accept_notices, _may_manage_accounts, _secret, _test_identity, once_key, own_key,
@@ -4238,6 +4239,8 @@ class Desk:
                      **({"before": True} if i in before else {})}
                     for i, q in enumerate(mine["questions"])]
                 mine["reason"] = reason_now(stop, before, resume, self._may_carry(stop))
+                if block := skill_block(mine["questions"], prof):
+                    mine["skill_block"] = block
                 if stop.wants_resume and not resume:  # (its card's two ways to add one)
                     mine["no_resume"] = "make" if self._can_make(prof) else "pick"
         for waiting, shown in runs.items():  # (a job whose emailed code Claude is looking for in the person's Gmail)

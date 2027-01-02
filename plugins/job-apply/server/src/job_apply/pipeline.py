@@ -48,10 +48,11 @@ from . import browser as browser_module, learned as learned_buttons
 from .search import TITLE_IDEAS, every_employer, hourly_title_matches, no_answer, unreached_at
 from .tracker import LET_GO, ONLY_A_STEP, city_key, held_says, pressed_by, title_key
 from .ats import ATS_NAMES, JOB_BOARDS, detect_ats, host_of, job_board, shared_system
-from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, asks_citizenship_status,
+from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, anothers_section, asks_citizenship_status,
                        clean_label, documents_asked, documents_named,
                        entry_list_unloaded, kept_for_one_application,
                        _CHOICE_KINDS, is_empty_value, kept_documents, norm, opens_with_email, phone_digits,
+                       phone_other_way,
                        asked_with, in_rows, named_by_its_choices, one_entrys, resolve_field,
                        not_asked, site_default, unset_choice,
                        polarity, tailored_document,
@@ -1918,11 +1919,13 @@ class Run:
     # skill rows the person chose on the card to take out (the box's key: the row's words), those the desk has pressed
     # the delete of (never offered again), and every skill row asked about (kept out of reports: the card's alone)
     take_out: dict[str, str] = field(default_factory=dict)
+    phone_retried: dict[tuple[Any, ...], set[str]] = field(default_factory=dict)  # refused phones typed again, by page
     took_out: set[str] = field(default_factory=set)
     # the row whose delete the desk pressed and couldn't tell what came of it, until the page shows it gone: no other
     # row's delete is pressed before that; and whether other rows chosen to go were left for it (said on the next card)
     row_pressed: str = ""
     rows_left: bool = False
+    rows_changed: bool = False  # and one the person chose was no longer as their card showed it: none after it went
     skill_words: set[str] = field(default_factory=set)
     schools_tried: list[str] = field(default_factory=list)  # and those whose Delete was pressed, gone or not
     reopened: int = 0  # times _back_to_sign_in opened the job again: a press before one is another visit's
@@ -2269,7 +2272,8 @@ class Run:
                                 "account_page", "account_finished", "verifying", "verify_resent", "mail_looks",
                                 "mail_last", "entries_short", "entries_told", "entries_ok", "entries_closed",
                                 "entries_whole",
-                                "take_out", "took_out", "row_pressed", "rows_left", "skill_words",
+                                "take_out", "took_out", "row_pressed", "rows_left", "rows_changed",
+                                "skill_words",
                                 "account_answers", "past_places", "ends_looked", "form_at", "left_wrong",
                                 "employer_mail", "mail_named", "mail_passed", "others_mail", "went_in", "left_page",
                                 "begun_before",
@@ -2439,7 +2443,6 @@ class _Pass:
     # pages whose boxes said wrong were answered again (once a page)
     redone_pages: set[tuple[Any, ...]] = field(default_factory=set)
     # pages whose phone said invalid was typed again in its digits alone (once a page)
-    digit_pages: set[tuple[Any, ...]] = field(default_factory=set)
     # steps gone back to for the boxes their errors name (once a step)
     asked_back: set[tuple[Any, ...]] = field(default_factory=set)
     # pages filled once more for required boxes still empty after their fill (once a page: _form_lap)
@@ -2737,6 +2740,113 @@ def _phone_refused(f: dict[str, Any], prof: config.Profile) -> bool:
         return False
     shown, own = (re.sub(r"\D", "", str(x or "")) for x in (f.get("value"), prof.get("personal.phone")))
     return len(shown) >= 10 and bool(own) and (own.endswith(shown) or shown.endswith(own))
+
+
+_PHONE_WORD = re.compile(r"\b(?:phone|telephone|mobile|cell)\b")
+_NOT_THE_NUMBER = re.compile(r"\b(?:ext|extension|code|type|device|email)\b")
+# A box that takes the number with its country code, by its own words (only where no list beside it takes the code)
+_INTERNATIONAL = re.compile(r"\+\s*[\d#x]|\binternational\b|\bcountry code\b|\be\.? ?164\b", re.I)
+_CODE_BOX = re.compile(r"\b(?:country|dial(?:l?ing)?|calling) (?:phone )?code\b|\bphone (?:country )?code\b")
+
+
+# The page says the number is someone's already: writing it another way is no answer to that
+_TAKEN = re.compile(r"\balready (?:been )?(?:in use|used|registered|taken|exists?|associated|linked)\b|"
+                    r"\b(?:is|number) (?:in use|taken)\b")
+# A section holding one past job's boxes, whatever its number
+_PAST_JOBS = re.compile(r"\b(?:work|employment|job) (?:experience|history)\b|\b(?:previous|prior|past) "
+                        r"(?:employment|jobs?|positions?)\b")
+
+
+def _not_their_phone(f: dict[str, Any], prof: config.Profile) -> bool:
+    """A phone box that is another person's, or a past job's: by the form reader's `whose`, its section or its name."""
+    section = f.get("section")
+    name = norm(re.split(r"\s+[-\u2013\u2014]\s+|[(\[:;.]", clean_label(f.get("label") or ""), maxsplit=1)[0])
+    return bool(f.get("whose") or anothers_section(section) or _PAST_JOBS.search(norm(str(section or "")))
+                or autofill._entry_slot(f, prof) is not None or autofill._SOMEONE_ELSE.search(name)
+                or autofill._OTHER_PARTY_LABEL.search(name) or autofill._named_for_another(f.get("label") or ""))
+
+
+def _phone_retries(data: dict[str, Any], prof: config.Profile, theirs: Collection[str] = (), *,
+                   as_written: bool = False, said_invalid: set[str] | None = None) -> dict[str, str]:
+    """The phone boxes the page marks invalid, or says are, or cut short, that hold the profile's number: by id, that
+    number in the other plain format (autofill.phone_other_way). Never a box the person was in (`theirs`).
+    `as_written`: only one showing it just as the desk writes it, where the profile's own answer has had its turn."""
+    fields = data.get("fields") or []
+    said = [norm(e) for e in data.get("errors") or [] if _errorish(e)]
+    said += [norm(a.get("text") or "") for a in data.get("actions") or []
+             if re.match(r"\s*error\s*[-\u2013:]", a.get("text") or "", re.I)]
+    taken = [norm(e) for e in data.get("errors") or [] if _TAKEN.search(norm(e))]
+    out: dict[str, str] = {}
+    for f in fields:
+        label = norm(clean_label(f.get("label") or ""))
+        auto = str(f.get("autocomplete") or "")
+        if (f.get("kind") != "text" or f.get("disabled") or f.get("readonly") or f.get("signs")
+                or str(f.get("id")) in theirs or _not_their_phone(f, prof)):
+            continue
+        named = len(label) >= 5 and any(
+            re.search(rf"\b{re.escape(label)}\b", e) and _SAID_INVALID.search(e) for e in said)
+        cut = autofill.phone_cut(f.get("value"), prof)  # (the page may not say a word of it)
+        if not (f.get("invalid") or named or cut):
+            continue
+        if any(_PHONE_WORD.search(e) or label and label in e for e in taken):
+            continue
+        phone_box = not _NOT_THE_NUMBER.search(label) and bool(_PHONE_WORD.search(label)
+                                                               or auto in ("tel", "tel-national"))
+        # (after Next, any box holding the number just as the desk writes it: "Contact Number")
+        digits = phone_digits(f.get("value"), prof, clean_label(f.get("label") or "")) if as_written else None
+        other = digits
+        if not other and phone_box:
+            listed = any(o is not f and _CODE_BOX.search(norm(clean_label(o.get("label") or ""))) for o in fields)
+            words = " ".join(str(f.get(k) or "") for k in ("label", "sublabel", "value"))
+            international = not listed and bool(f.get("intl") or _INTERNATIONAL.search(words))
+            other = phone_other_way(f.get("value"), prof, international)
+            if as_written:
+                written = str(f.get("value")).strip() == str(autofill._phone(
+                    prof, {}, clean_label(f.get("label") or "")) or "").strip()
+                other = other if cut or written and other and other.startswith("+") else None
+        if other:
+            out[str(f.get("id"))] = other
+            if named and said_invalid is not None:
+                said_invalid.add(str(f.get("id")))
+    return out
+
+
+def _marked_wrong_said(data: dict[str, Any], asked: Collection[str]) -> str:
+    """What else the page marks wrong beside the boxes a card asks (`asked`, their ids): each by its label, with the
+    page's own short message where one names it, and no box's value in it."""
+    fields = [f for f in data.get("fields") or [] if f.get("kind") != "file"]
+    labels = {str(f.get("id")): norm(clean_label(f.get("label") or "")) for f in fields}
+    asks = {labels.get(i, "") for i in asked}
+    messages: dict[str, str] = {}
+    invalid = {labels[str(f.get("id"))] for f in fields if f.get("invalid")}
+    for e in data.get("errors") or []:
+        # (the longest label it names: "Phone Number Country Code is required" isn't about "Phone Number")
+        named = max((label for label in labels.values() if len(label) >= 4
+                     and re.search(rf"\b{re.escape(label)}\b", norm(e))), key=len, default="")
+        # (words by a box the page marks itself are its message, whatever they say)
+        if named and (named in invalid or _errorish(e)):
+            messages.setdefault(named, " ".join(str(e).split()))
+    shown = {w for f in fields for w in norm(_told(f.get("value"))).split()}
+    out: dict[str, str] = {}
+    for f in fields:
+        fid = str(f.get("id"))
+        label = labels[fid]
+        if fid in asked or not label or label in asks or not (f.get("invalid") or label in messages):
+            continue
+        name = _short(_unvalued(clean_label(f.get("label") or ""), f))
+        said = messages.get(label, "")
+        # the page's message only where it can't be showing a box's answer: no digit, and no word of any box's value
+        # (however the page writes it), and never one about an ID number or a secret
+        if (re.search(r"\d", said) or set(norm(said).split()) & shown or f.get("secret")
+                or _ID_NUMBER.search(clean_label(f.get("label") or "")) or _KEPT_OUT.search(label)):
+            said = ""
+        if name:
+            out.setdefault(label, f"\u201c{name}\u201d" + (f" (\u201c{_short(said)}\u201d)" if said else ""))
+    if not out:
+        return ""
+    names = list(out.values())
+    return (" The page also marks as wrong: " + "; ".join(names[:5])
+            + (f"; and {len(names) - 5} more" if len(names) > 5 else "") + ".")
 
 
 def _errorish(said: str) -> bool:
@@ -6069,7 +6179,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.page = None
 
     def _stop_for_what_is_left(self, run: Run, gaps: str, pending: list[dict[str, Any]],
-                               missing_files: list[dict[str, Any]], gap_code: str = "profile_gap") -> bool:
+                               missing_files: list[dict[str, Any]], gap_code: str = "profile_gap",
+                               wrong: str = "") -> bool:
         """Pause a filled page for what it still needs, if anything: a file the profile doesn't
         point to, entries the profile lacks (gaps, its stop code `gap_code`: _entry_gaps'), questions
         it doesn't answer, or boxes the desk couldn't fill. The questions come along on each card, so
@@ -6078,7 +6189,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         asks = [q for q in pending if not q.get("in_browser")]  # (the rest is theirs to fill in the browser)
         more = _more_boxes_said(pending)
         couldnt = (f" {more}, then press Carry on." if more else "") + (
-            f" {_couldnt_fill(unfilled)}" if unfilled else "")
+            f" {_couldnt_fill(unfilled)}" if unfilled else "") + wrong
         # a file for one of the profile's other documents (transcripts, a reference list, certificates: NSHE's Workday
         # and Las Vegas Valley Water District's, the live check) that it has none of: the slot to fill is named, or the
         # person attaches it
@@ -6108,7 +6219,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if only:
             self._pause(run, "stuck", "The form wants a file (" + ", ".join(str(f["label"]) for f in documents)
                         + ") and your profile doesn't have one." + _also_asks(len(asks))
-                        + f" {ADD_RESUME_ASKS if asks else ADD_RESUME}", pending, code="profile_gap")
+                        + f" {ADD_RESUME_ASKS if asks else ADD_RESUME}{wrong}", pending, code="profile_gap")
         elif missing_files:
             self._pause(run, "stuck", ("The form wants a file (" + ", ".join(f["label"] for f in documents)
                                        + ") and your profile doesn't have one. Add it in Settings, under "
@@ -6131,7 +6242,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         + couldnt, pending, code=gap_code)
         elif pending and not asks:
             self._pause(run, "stuck", (f"{_couldnt_fill(unfilled)} " if unfilled else "")
-                        + f"{more}, then press Carry on.", pending, code="questions")
+                        + f"{more}, then press Carry on.{wrong}", pending, code="questions")
         elif pending:
             self._pause(run, "questions", _asks_said(asks)
                         + couldnt, pending, code="questions")
@@ -6146,6 +6257,36 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return False
         if resumes:
             run.wants_resume = "only" if only else "more"
+        return True
+
+    async def _phone_again(self, run: Run, data: dict[str, Any], *, as_written: bool = False) -> bool:
+        """Type a refused phone number once more in the other plain format (_phone_retries), once a page; never in a
+        box the person was in. True where it went in."""
+        page = _step_page(data)
+        if page in run.phone_retried:
+            return False
+        hands = self._hears.get(run.job_id)
+        places = _places_of(run, data)
+        theirs = set(hands.wrote) if hands is not None else set[str]()
+        theirs |= {fid for fid, place in places.items() if place in run.went_in.over.hand}
+        named: set[str] = set()
+        values = _phone_retries(data, config.Profile.load(), theirs, as_written=as_written, said_invalid=named)
+        if not values:
+            return False
+        run.phone_retried[page] = set(values)
+        boxes = [f for f in data.get("fields") or [] if str(f.get("id")) in values]
+        run.did("typed", boxes)
+        out = await self.srv.fill_form([{"id": fid, "value": value, "again": True} for fid, value in values.items()])
+        typed = {str(r.get("id")) for r in out.get("results") or [] if r.get("ok")}
+        if not typed:
+            return False
+        _went_in(run, [{"id": fid, "value": value, "rule": "phone"} for fid, value in values.items()
+                       if fid in typed], data)
+        names = ", ".join(clean_label(f.get("label") or "") for f in boxes if str(f["id"]) in typed)
+        how = "with its country code" if any(v.startswith("+") for v in values.values()) else "in its digits alone"
+        cut = any(autofill.phone_cut(f.get("value"), config.Profile.load()) for f in boxes)
+        why = "cut its end off" if cut else "said it was invalid" if typed <= named else "marked it wrong"
+        self._log(run, f"typed your phone number again {how}, as the page {why}: {names}")
         return True
 
     def _stop_for_left_empty(self, run: Run, data: dict[str, Any], left: list[dict[str, Any]],
@@ -6180,7 +6321,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     + "".join(f" The site turned down the file put in {_left_said([f])}: \u201c{f['refused']}\u201d."
                               for f in files if f.get("refused"))
                     + (f" Attach the file {_left_said(files)} wants there too, then press Carry on."
-                       if files and boxes else ""),
+                       if files and boxes else "")
+                    + _marked_wrong_said(data, {str(f.get("id")) for f in left}),
                     questions,
                     code="box_not_filled" if lost or files and not boxes else "box_refused_answer" if refused
                     else "questions")
@@ -6909,6 +7051,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.reason = reason = (f"{reason} The desk pressed Delete beside one skill you chose, and it is still "
                                    "listed, so it took out no other. Delete the rest yourself in the desk's browser "
                                    "window, or give each a level here.")
+        if run.rows_changed and any(q.get("skill_row") for q in run.questions):
+            run.rows_changed = False
+            run.reason = reason = (f"{reason} A skill you chose to take out wasn't as your card showed it, so the desk "
+                                   "took out no other. Choose again here.")
         if any(q.get("site_adds") for q in run.questions):
             run.reason = reason = f"{reason} {SITE_ADDS}"
         for mark, says in (("one_entrys", one_entrys), ("each_time", yes_agrees), ("unnamed", named_by_its_choices),
@@ -8109,8 +8255,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # a cover letter box while the job's letter is still being written: waited for (no part of the pass's own time)
         ps.began += await self._letter_ready(run, lap.data)
         # a skill row the person chose on the card to take out, before the profile's answers go in
-        if (run.take_out or run.row_pressed) and (then := await self._take_out_row(run, lap.data)) is not _Then.ON:
-            return then
+        if run.take_out or run.row_pressed:
+            began = time.monotonic()
+            if (then := await self._take_out_row(run, lap.data)) is not _Then.ON:
+                if then is _Then.AGAIN:  # (fifty rows taken out are no fifty steps, nor the pass's own time)
+                    ps.steps -= 1
+                    ps.began += time.monotonic() - began
+                return then
         # a resume kept from before in its box (Workday's), where this job has one tailored for it: deleted, for
         # the fill to put the tailored one in its place; or, once the page is filled, the person's (paused)
         replacing = await self._replace_kept(run, lap.data)
@@ -8224,6 +8375,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             with contextlib.suppress(Exception), tally.part("answer"):
                 await run.page.reload(wait_until="load")
             return _Then.AGAIN
+        # a phone the page calls invalid is typed once more before anything is asked: a card for the page's questions
+        # would else stop first, and once they're answered the page refuses it all the same
+        if await self._phone_again(run, lap.data):
+            return _Then.AGAIN
         if await self._drop_unfit_school(run, lap.data, pending):
             return _Then.AGAIN  # the page looked at again without that school's block
         if await self._drop_added_extra(run, lap.data, pending, ps.blocks_added, ps.extra_tried, ps.filled_ids,
@@ -8238,7 +8393,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # (as it's left, gone on from or stopped on, where the person may take it on themselves: what on it isn't the
         # profile's or theirs, but the boxes they're asked about now)
         await self._look_over(run, lap.data, asked={str(q.get("id")) for q in pending})
-        if self._stop_for_what_is_left(run, gaps, pending, missing_files, gap_code):
+        also_wrong = _marked_wrong_said(lap.data, {str(q.get("id")) for q in pending})
+        if self._stop_for_what_is_left(run, gaps, pending, missing_files, gap_code, also_wrong):
             run.entries_told = short
             for wrong in run.left_wrong.values():
                 wrong["told"] = True
@@ -9667,7 +9823,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             # were typed). Typed again, once a page, and the step pressed again
             seen_now = (await self._look(text=False))[0] if (looked not in ps.retyped or looked not in ps.refilled_pages
                                                    or looked not in ps.redone_pages
-                                                   or looked not in ps.digit_pages) else {}
+                                                   or _step_page(data) not in run.phone_retried) else {}
             # (and Workday's error links, "Error-Date", where its words read as no error: Entegris' and Analog
             # Devices' Self Identify, runs 53 and 54, whose signature Date showed 10/13/2026)
             links = [a.get("text") or "" for a in seen_now.get("actions") or []
@@ -9686,6 +9842,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             refused_phones = [f for f in seen_now.get("fields") or [] if f not in lost
                               and _phone_refused(f, config.Profile.load())]
             lost += refused_phones
+            # (a phone typed the other way is left so: never written back, nor typed a second time)
+            lost = [f for f in lost if str(f.get("id")) not in run.phone_retried.get(_step_page(data), ())]
             # a date's parts (Workday's Month / Day / Year) are answered again as a date is, in one run: typed
             # again one by one, each left before the next, they'd go into the wrong part
             # (only a date its label names alone: an "Error-From" on My Experience isn't about every job's From)
@@ -9693,31 +9851,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             for f in seen_now.get("fields") or []:
                 if f.get("role") == "spinbutton":
                     blocks.setdefault(norm(clean_label(f.get("label") or "")), set()).add(str(f.get("section") or ""))
-            # a phone the page calls invalid, showing the profile's number written with dashes, brackets or spaces:
-            # typed again in its digits alone, once a page (EMD Electronics' Phenom, run 170: "Invalid Phone Number"
-            # for 480-555-0199 beside its own country code list, and 4805550199 taken)
-            # (an error of its own saying so, naming the box: not another box's "invalid format", the review's)
-            told = [norm(e) for e in [*(e for e in seen_now.get("errors") or [] if _errorish(e)), *links]]
-            bare = {f["id"]: digits for f in lost if f.get("kind") == "text"
-                    and any(re.search(rf"\b{re.escape(norm(clean_label(f.get('label') or '')))}\b", e)
-                            and _SAID_INVALID.search(e) for e in told)
-                    and (digits := phone_digits(f.get("value"), config.Profile.load(),
-                                                clean_label(f.get("label") or "")))} if (
-                lost and looked not in ps.digit_pages) else {}
-            if bare:
-                ps.digit_pages.add(looked)
-                run.did("typed", [f for f in lost if f["id"] in bare])
-                out = await srv.fill_form([{"id": fid, "value": value, "again": True} for fid, value in bare.items()])
-                typed = {str(r.get("id")) for r in out.get("results") or [] if r.get("ok")}
-                if typed:
-                    _went_in(run, [{"id": fid, "value": value, "rule": "phone"} for fid, value in bare.items()
-                                   if str(fid) in typed], seen_now)
-                    ps.filled_values |= {norm(value) for fid, value in bare.items() if str(fid) in typed}
-                    names = ", ".join(clean_label(f.get("label") or "") for f in lost if str(f["id"]) in typed)
-                    self._log(run, f"typed your phone number again in its digits alone, as the page said it was "
-                              f"invalid: {names}")
-                    ps.stalls, ps.fixed_at = 0, len(ps.pressed)
-                    return _Then.AGAIN
+            # a phone the page calls invalid, showing the profile's number as the desk writes it: typed again in the
+            # other plain format, once a page (EMD Electronics' Phenom, run 170: "Invalid Phone Number" for
+            # 480-555-0199 beside its own country code list, and 4805550199 taken)
+            if seen_now and await self._phone_again(run, seen_now, as_written=True):
+                ps.retyped.add(looked)  # (typed just now: not typed a second time as what it shows)
+                ps.stalls, ps.fixed_at = 0, len(ps.pressed)
+                return _Then.AGAIN
             # (never a text area: the profile never answers one again over what it shows, the review of 0.3.166)
             wrong = [f for f in lost
                      if f.get("kind") != "textarea" and f.get("invalid") or f.get("role") == "spinbutton"
