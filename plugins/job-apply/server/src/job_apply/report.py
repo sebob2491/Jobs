@@ -187,7 +187,8 @@ def report_strings(prof: config.Profile) -> list[str]:
     among them), plus the person's city, schools and employers, and their references' employers, which a test fixture
     keeps but a public issue mustn't."""
     more: list[Any] = [prof.get("personal.address.city"), prof.get("education.school"),
-                       prof.get("experience.current_company"), *(prof.get("history.previous_employers") or [])]
+                       prof.get("experience.current_company"), *(prof.get("history.previous_employers") or []),
+                       *config.listed(prof.get("history.agency_placements"))]
     for key, field in (("work_history", "company"), ("education_history", "school")):
         more += [e.get(field) for e in prof.get(key) or [] if isinstance(e, dict)]
     # (and the cities of the places they'd like to work, which the desk puts in a form's "Preferred location")

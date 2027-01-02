@@ -746,6 +746,11 @@ details.handoff { padding: 2px 0 8px; border-top: 0; }
 .factnote { margin: 10px 18px 0; }
 .bankq > span { font-size: 14px; }
 .bankq select, .bankq input { width: 100%; }
+.bankq textarea { width: 100%; }
+.bankq label:not(.check) { display: grid; gap: 5px; }
+.bankq .check { display: flex; gap: 8px; align-items: center; }
+.bankq .check input { width: auto; }
+.bankq button { justify-self: start; }
 .pw { padding: 2px 18px 16px; }
 .pw-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 /* (width 0: a choice as long as "SuccessFactors: TSMC Arizona, ..." doesn't widen the page) */
@@ -5095,14 +5100,34 @@ function bankQuestion(q) {
 // employer list's while the profile names no employer is only its line, with nothing to choose
 function factQuestion(f) {
   if (f.blocked) return {key: `fact:${f.key}:blocked`, html: `<p class="bankq" data-blocked="${esc(f.key)}">${esc(f.ask)}</p>`};
+  if (f.kind === "list") {  // (the companies a placement was at: saved on the button's press, never while typing)
+    return {key: `fact:${f.key}:${f.answer === null ? "unsaid" : "said:" + f.answer}`, html:
+      `<div class="bankq" data-factlist="${esc(f.key)}"><label><span>${esc(f.ask)}</span>`
+      + `<textarea rows="3" autocomplete="off">${esc(f.answer || "")}</textarea></label>`
+      + `<label class="check"><input type="checkbox" data-none${f.answer === "" ? " checked" : ""}> `
+      + `There are none besides the employers I listed</label>`
+      + `<button type="button" data-factsave>Save the list</button></div>`};
+  }
   const options = ["Yes", "No"].map((c) => `<option${c === f.answer ? " selected" : ""}>${c}</option>`).join("");
   return {key: `fact:${f.key}:${f.answer || ""}`, html: `<label class="bankq"><span>${esc(f.ask)}</span>`
     + `<select data-fact="${esc(f.key)}"><option value=""></option>${options}</select></label>`};
 }
 
+// (the list's press: its names, [] where "none" is ticked and the box is empty, null (unsaid) where it's just empty)
+function saveFactList(box) {
+  const names = box.querySelector("textarea").value.split("\n").map((n) => n.trim()).filter(Boolean);
+  const none = box.querySelector("[data-none]").checked;
+  act(async () => carriedToast(await api("/api/profile/fact",
+    {key: box.dataset.factlist, answer: names.length || none ? names : null})));
+}
+document.addEventListener("click", (e) => {
+  const button = e.target.closest("[data-factsave]");
+  if (button) saveFactList(button.closest("[data-factlist]"));
+});
+
 // (a common question not answered yet, the bank's or a fact's; and the counts the Your answers and Settings pages
 // show, which Getting started says too: over both)
-const unanswered = (q) => q.answer == null || q.answer === "";
+const unanswered = (q) => q.answer == null || q.answer === "" && q.kind !== "list";  // ("" in a list: none)
 const common = () => [...(state.bank || []), ...(state.facts || [])];
 const bankSaid = () => { const all = common(); return `${all.filter((q) => !unanswered(q)).length} of ${all.length} answered`; };
 // The job systems' passwords, the ones the desk makes and keeps: the one count Home's line and Settings' card both say

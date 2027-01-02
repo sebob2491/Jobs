@@ -229,7 +229,7 @@ def test_each_groups_note_says_what_its_rule_does(job_apply_home):
     """The line above each group on the card, and what the rule that reads its facts does with a Yes and a No: the
     background's No answers every wording and its Yes asks; the U.S. service is given as it is; the employer list's
     Yes lets a No be given where the employer isn't on it, its No asks; agency work's No lets contract wordings be
-    No too, its Yes asks each."""
+    No too, its Yes asks each until the companies are listed."""
     from job_apply.autofill import resolve_field
 
     _from_template(job_apply_home)
@@ -239,8 +239,8 @@ def test_each_groups_note_says_what_its_rule_does(job_apply_home):
                       "for details.",
         "service": "Your answer is given as it is.",
         "employers": 'Yes lets the desk answer "No" when an employer isn\'t on your list. No leaves each one to you.',
-        "agency": 'No lets the desk answer "No" to contract, agency, temp and intern wordings too. Yes leaves each '
-                  "one to you."}
+        "agency": 'No lets the desk answer "No" to contract, agency, temp and intern wordings too. Yes asks where that '
+                  "work was: with that list whole, the desk answers from it."}
     groups = {f["key"]: f["group"] for f in config.profile_facts(config.Profile.load())}
     assert [k for k, g in groups.items() if g != "background"] == [
         "history.us_military", "history.us_government_employee", "history.all_employers_listed",
