@@ -1619,10 +1619,7 @@ def _no_is_unsaid(prof: Profile, job: dict, label: str, asked: str) -> bool:
     if any(re.search(rf"(^| ){re.escape(k)}( |$)", whole) for k in {_employer_key(c) for c in places} if k):
         return True  # (an employer of theirs named in it: "...Freeport-McMoRan, including Phelps Dodge?")
     company = str(job.get("company") or "")
-    names = {_employer_key(re.sub(r"\([^)]*\)", " ", company)), *employer_aliases(company),
-             *employer_related(company)} - {""}
-    said = " | ".join(norm(v) for v in _profile_words(prof))
-    if any(re.search(rf"(^| ){re.escape(n)}( |$)", said) for n in names):
+    if _named_in_profile(prof, company):
         return True  # (this employer written somewhere in the profile: "Technician (placed at Micron)")
     if any(_may_be_employer(c, r) for r in employer_related(company) for c in places):
         return True  # (a job at its parent or predecessor: whether that counts here is the person's to say)
@@ -1635,6 +1632,15 @@ def _no_is_unsaid(prof: Profile, job: dict, label: str, asked: str) -> bool:
         if not (_fact(prof, "history.us_government_employee") is False and _said_no(prof, "government_employee")):
             return True  # (a government job the work history may not list)
     return False
+
+
+def _named_in_profile(prof: Profile, company: str) -> bool:
+    """Is this employer, or one its entry says it is related to, written anywhere in the profile's jobs and
+    schools?"""
+    names = {_employer_key(re.sub(r"\([^)]*\)", " ", company)), *employer_aliases(company),
+             *employer_related(company)} - {""}
+    said = " | ".join(norm(v) for v in _profile_words(prof))
+    return any(re.search(rf"(^| ){re.escape(n)}( |$)", said) for n in names)
 
 
 def _profile_employers(prof: Profile) -> list[str]:
@@ -3927,6 +3933,25 @@ _CONTACT_RULES = {"email", "first_name", "middle_name", "last_name", "preferred_
                   "phone_code", "phone_ext", "phone", "address1", "address2", "city", "postal_ext", "postal",
                   "county", "state", "home_state", "country", "website", "linkedin"}
 
+# The box for an apartment or a unit: an address's second line, or one that names a unit and nothing else ("Apt, suite,
+# etc. (optional)"), never a street's box that takes both ("Street Address, Apt/Suite"), a program ("Office Suite") or a
+# country ("United States")
+_UNIT_WORDS = (r"(?:apartment|apt|suite|ste|unit|number|no|num|floor|building|bldg|room|lot|space|etc|or|and|if|any|"
+               r"applicable|optional|other|address|line|home|mailing|current|your|please|enter|the)")
+_UNIT_BOX = (rf"\baddress (?:line )?2\b|^street (?:address )?(?:line )?2\b|"
+             rf"^(?:street )?address (?:line two|cont|continued)$|"
+             rf"^(?:{_UNIT_WORDS} )*(?:apartment|apt|suite|ste|unit)(?: {_UNIT_WORDS})*$")
+# An address that isn't where the person lives now, by a box's label: never given their unit
+_NOT_HOME = (r"\b(?:previous|former|prior|past|landlord|employers?|school|emergency|references?|supervisor|military|"
+             r"work (?:experience|history)|employment history)\b")
+# ... and by its section, which may say anything of the form ("Previous Applicants", "Military and Personal
+# Information"): only words about another home or another party
+_OTHER_HOME = (r"\b(?:previous|former|prior|past|last|old) (?:\w+ )?(?:address\w*|residences?|homes?)\b|"
+               r"\blandlords?\b|\b(?:employers?|owners?|business|company|school)(?: s)? (?:\w+ )?address\w*|"
+               r"\bemergency contacts?\b|\bmilitary service\b")
+# The boxes of an address besides its street and unit, which may stand between the two
+_ADDRESS_PART = r"\b(?:city|town|suburb|state|province|county|country|zip|postal|postcode)\b"
+
 _DEVICE_TYPE = r"^device type$"
 
 
@@ -4129,10 +4154,10 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
               # (a code's or an extension's box the number names, not a number "including country code")
               r"(?! (?:(?!including\b|incl\b|with\b|plus\b)\w+ ){0,2}(?:code|otp|passcode|pin|ext\w*)\b)",
      _masked_phone, None, {"text"}),
-    ("address2", r"address line 2|^address 2|apartment|suite|^apt|^unit", _p("personal.address.line2"), 45, None),
+    ("address2", _UNIT_BOX, lambda p, j: p.home_address[1], 45, None),
     # ("Full Street Address (ex: 123 Main Street)": Macy's, live Dec 2026)
     ("address1", r"address line 1|^address 1|^street|^full street address( ex .*)?$|^(home |mailing |street )?address$",
-     _p("personal.address.line1"), 45, None),
+     lambda p, j: config.whole_address(*p.home_address), 45, None),
     # (not a city of birth, a hometown, or where a passport or license was issued: the review of Oct 15)
     ("city", r"^(?!(?:preferred|desired) (?:work |job )?(?:location|site)s?\b)"
              r"(?!.*\b(birth|born|hometown|home town|issu\w*|passport|licen[cs]e)\b).*?(?:^city|\btown|location city|"
@@ -5017,6 +5042,8 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
     for item in _listed(prof.get("answers")):
         if not isinstance(item, dict) or not item.get("match") or item.get("answer") in (None, ""):
             continue
+        if item.get("study"):
+            continue  # (a high school's field of study: for a high school's box alone, _high_schools_study)
         if bool(item.get("bank")) != common:
             continue
         # (a how-heard pick is another wording of the general answer, never in place of it: heard_wordings)
@@ -5446,7 +5473,41 @@ def _entry_slot(field: dict, prof: Profile) -> tuple[str, int, list[dict], str |
     attr = _entry_attr(field, key)
     if n == 0 and attr is None and field.get("phenom"):
         return None  # (a step's other questions are the page's own)
-    return key, n, profile_entries(prof, key), attr
+    entries = profile_entries(prof, key)
+    if attr == "major" and key == "education_history" and (shown := field.get("school_shown")):
+        # (the block's School box says which school it is, whatever its number: none of the profile's, or several with
+        # more than one major, ask; the one school of a profile is the first block's, however the site writes its name)
+        at = [i for i, e in enumerate(entries, 1)
+              if e.get("school") and choose_option(str(e["school"]), [str(shown)], names=True) is not None]
+        same = len({norm(entries[i - 1].get("major")) for i in at}) == 1
+        only = not at and n == len(entries) == 1 and not re.search(r"\bhigh school\b|\bged\b", norm(str(shown)))
+        n = at[0] if len(at) == 1 else n if same and n in at or only \
+            else at[0] if same else 0
+    return key, n, entries, attr
+
+
+# A School box that names no school: its block's number still says which is meant
+_SCHOOL_NOT_LISTED = re.compile(r"(?:(?:my )?(?:school|university|college|institution) (?:is )?)?"
+                                r"(?:not (?:listed|found|(?:in|on) (?:the )?list)|unlisted|other)"
+                                r"(?: (?:school|university|college))?(?: (?:school )?not listed)?"
+                                r"|none of the above|n a|not applicable")
+
+
+def with_schools(fields: list[dict]) -> list[dict]:
+    """The page's boxes, each school block's field-of-study box told which school the block's own School box shows
+    already (`school_shown`: a site may list schools in another order than the profile)."""
+    def of_school(f: dict, attr: str) -> bool:
+        block = None if f.get("phenom") else _numbered_block(f)
+        return block is not None and block[0] == "education_history" and _entry_attr(f, block[0]) == attr
+
+    shown = {str(f["section"]): str(f["value"]) for f in reversed(fields)
+             if f.get("kind") in ("text", "combobox", "listbox", "select") and of_school(f, "school")
+             and not re.search(r"\b(?:type|kind|city|state|location|address|country|phone|graduate[d]?|attended)\b",
+                               norm(clean_label(f.get("label") or "")))
+             and not is_empty_value(f.get("value")) and norm(f["value"]) not in _UNLISTED_SCHOOL
+             and not _SCHOOL_NOT_LISTED.fullmatch(norm(str(f["value"])))}
+    return [{**f, "school_shown": shown[str(f["section"])]} if of_school(f, "major") and str(f["section"]) in shown
+            else f for f in fields]
 
 
 def held_jobs_end(field: dict, prof: Profile) -> bool:
@@ -5454,6 +5515,143 @@ def held_jobs_end(field: dict, prof: Profile) -> bool:
     slot = _entry_slot(field, prof) if field.get("phenom") else None
     return slot is not None and slot[0] == "work_history" and slot[3] == "end" and 0 < slot[1] <= len(slot[2]) \
         and still_held(slot[2][slot[1] - 1])
+
+
+# A high school's field of study, its box's whole name ("Area of Study", "Major", "Field of study"), and a part of the
+# form that is about the high school by its name
+_STUDY_ASKED = re.compile(r"(?:your )?(?:major|area of study|field of study)(?: (?:or )?(?:major|area of study|"
+                          r"field of study))*")
+_HIGH_SCHOOL_PART = re.compile(r"(?:your )?(?:high school|secondary (?:school|education)|ged)"
+                               r"(?: (?:or )?(?:ged|equivalent|equivalency|education|information|details|history|"
+                               r"diploma))*(?: \d)?")
+# ...and the plain names of a school's numbered block ("Education 2", "School History 1"), whose number says which of
+# the profile's schools it is: never "Graduate School 2" or "Vocational School 2"
+_SCHOOLS_BLOCK = re.compile(r"(?:(?:your )?(?:education(?:al)?|academic|schools?|history|background|details|"
+                            r"information|entry|of) ?)+\d+")
+
+
+def high_school_study(field: dict, prof: Profile) -> bool:
+    """Is this a text box for the field of study of the person's high school (or GED): under a part of the form named
+    for it, or in the block of a school the profile says is one? Never on Phenom's pages (their rows' answers are each
+    application's own), nor another person's."""
+    if field.get("phenom") or field.get("whose") or field.get("kind", "text") not in ("text", "textarea") \
+            or not _STUDY_ASKED.fullmatch(norm(clean_label(field.get("label") or ""))):
+        return False
+    if _HIGH_SCHOOL_PART.fullmatch(norm(field.get("section"))):
+        return True
+    slot = _entry_slot(field, prof)
+    return slot is not None and slot[0] == "education_history" and 0 < slot[1] <= len(slot[2]) \
+        and _SCHOOLS_BLOCK.fullmatch(norm(field.get("section"))) is not None \
+        and degree_key(str(slot[2][slot[1] - 1].get("degree") or "")) == "high_school"
+
+
+def _high_schools_study(field: dict, prof: Profile, job: dict) -> Answer | None:
+    """The high school's field of study: the profile's for that school, else what the person answered for a high school
+    before (answers.yaml's `study`), else None, asked. Never education.major, which may be a college's."""
+    slot = _entry_slot(field, prof)
+    if field.get("school_shown") and slot is not None and slot[1] == 0:
+        return None  # (its block shows a school that is none of the profile's, or may be several)
+    schools = [e for e in profile_entries(prof, "education_history")
+               if degree_key(str(e.get("degree") or "")) == "high_school"]
+    if slot is not None and 0 < slot[1] <= len(slot[2]) and slot[2][slot[1] - 1] in schools:
+        rule, mine = f"education_history[{slot[1]}].major", [slot[2][slot[1] - 1]]
+    else:
+        rule, mine = "major", schools if len(schools) == 1 else []
+    if mine and (said := str(mine[0].get("major") or "").strip()):
+        return Answer(said, rule)
+    for item in _listed(prof.get("answers")):
+        if isinstance(item, dict) and item.get("study") == "high_school" and item.get("match") \
+                and (kept := _for_employer(item.get("answer"), job)) not in (None, ""):
+            return Answer(kept, f"answers[{item['match']}]")
+    # (an answer given before these were kept as the high school's, under this very part of the form, where the part's
+    # name says high school: "Education 2" may have been a college's)
+    if _HIGH_SCHOOL_PART.fullmatch(norm(field.get("section"))):
+        # (only one kept with its part: one written by hand has none, and may be a college's)
+        kept_there = [i for i in _listed(prof.get("answers")) if isinstance(i, dict) and i.get("section")]
+        return _answer_bank(Profile({**prof.data, "answers": kept_there}),
+                            str(field.get("label") or ""), job, field=field)
+    return None
+
+
+# "Please indicate your age below", its whole name
+_AGE_ASKED = re.compile(
+    r"(?:(?:please )?(?:indicate|select|confirm|specify|choose|state) (?:your )?age|(?:what is )?your age|age)"
+    r"(?: (?:range|group))?(?: (?:below|from the (?:list|options)(?: below)?))?")
+# a part of the form that is the applicant's own: never "Patients", "Equipment", "Child 1"
+_AGE_PART = re.compile(r"(?=.*\b(?:personal|general|application|eligibility|screening|questions?)\b)"
+                       r"(?:(?:your|my|personal|applicant|candidate|general|additional|application|eligibility|pre|"
+                       r"screening|information|info|details|data|questions?|questionnaire) ?)+")
+_AGE_OR_OLDER = re.compile(r"(?:yes )?(?:i am |i m )?(?:(?:at least|over) (\d\d)(?: years)?(?: of age| old)?|"
+                           r"(\d\d)(?: years)?(?: of age| old)?(?: or| and)? (?:older|over|above)|(\d\d) ?plus)")
+_AGE_UNDER = re.compile(r"(?:no )?(?:i am |i m )?(?:under|younger than|less than) (?:the age of )?(\d\d)"
+                        r"(?: years)?(?: of age| old)?")
+_AGE_BAND = re.compile(r"(\d\d) ?(?:to )?(\d\d)(?: years)?(?: of age| old)?")
+_NO_AGE_SAID = re.compile(r"(?:select(?: one| an option)?|(?:please )?select|choose(?: one)?|"
+                          r"(?:i )?(?:prefer|choose|wish) not (?:to )?(?:say|answer|disclose)|decline to \w+)?")
+
+
+def _age_choice(field: dict, prof: Profile) -> str | None:
+    """The one choice of an age list that over_18 and over_21 make certainly true: "18 or older", "21+", "Under 18".
+    Of several such "or older" ones, all true, the one that says most. Never a band, and none where a choice can't be
+    read: asked."""
+    if field.get("kind") not in _CHOICE_KINDS - {"checkbox", "checkbox_group"} \
+            or field.get("whose") \
+            or (part := norm(field.get("section"))) and not _AGE_PART.fullmatch(part) \
+            or not _AGE_ASKED.fullmatch(norm(clean_label(field.get("label") or ""))):
+        return None
+    over_18 = _fact(prof, "work_authorization.over_18")
+    over_21 = _fact(prof, "work_authorization.over_21")
+    least = 21 if over_21 is True else 18 if over_18 is True else 0
+    below = 18 if over_18 is False else 21 if over_21 is False else 999
+    older: dict[int, str] = {}
+    under: list[str] = []
+    for option in field.get("options") or []:
+        said = norm(str(option).replace("+", " plus "))
+        if m := _AGE_OR_OLDER.fullmatch(said):
+            age = int(next(g for g in m.groups() if g))
+            if least >= age:
+                older[age] = str(option)
+        elif m := _AGE_UNDER.fullmatch(said):
+            if below <= int(m[1]):
+                under.append(str(option))
+        elif not (_AGE_BAND.fullmatch(said) or _NO_AGE_SAID.fullmatch(said)):
+            return None
+    if older and not under:
+        return older[max(older)]
+    return under[0] if len(under) == 1 and not older else None
+
+
+def suggested_no(field: dict, prof: Profile, job: dict) -> str | None:
+    """"Have you ever worked for <this employer> or any of its subsidiaries or affiliates?", asked (the profile can't
+    know them): the box's own "No", offered on the card for the person to press, where the profile says no job was
+    through an agency, doesn't say its list of employers is partial, names employers, and none of them, nor a placement,
+    is or may be this one or a related one, which it names nowhere else. Never chosen or sent by
+    itself, and for no wider a question."""
+    company = str(job.get("company") or "")
+    names = [n for n in (norm(re.sub(r"\([^)]*\)", " ", company)), norm(company), *employer_aliases(company)) if n]
+    if not names:
+        return None
+    name = f"(?:the )?(?:{'|'.join(map(re.escape, names))})"
+    kin = r"(?:subsidiar(?:y|ies)|affiliates?|affiliated compan(?:y|ies))"
+    asked = (rf"(?:have you ever|have you|are you currently or have you ever) (?:previously )?(?:been )?"
+             rf"(?:worked|employed) (?:for|at|by) {name}(?: (?:inc|llc|corp|corporation|company))?"
+             rf"(?: (?:(?:or|and|of|any|one|its|their|the) )*{kin})+(?: (?:before|previously|in the past))?")
+    if not re.fullmatch(asked, norm(clean_label(field.get("label") or ""))):
+        return None
+    past = [norm(c) for c in _profile_employers(prof) if c]
+    placed = _placements(prof)
+    keys = {_employer_key(a) for a in names}
+    if not past or _fact(prof, "history.agency_or_contract_work") is not False \
+            or _fact(prof, "history.all_employers_listed") is False \
+            or placed is None and prof.get("history.agency_placements") not in (None, "", []) \
+            or _may_be_placed(prof, company) or _named_in_profile(prof, company) \
+            or any(_may_be_employer(c, r) for r in employer_related(company) for c in [*past, *(placed or [])]) \
+            or any(_may_be_employer(c, norm(company)) or _employer_key(c) in keys
+                   or any(re.search(rf"\b{re.escape(n)}\b", c) for n in names) for c in past):
+        return None
+    if field.get("kind") in ("text", "textarea"):
+        return "No"
+    return next((str(o) for o in field.get("options") or [] if norm(o) == "no"), None)
 
 
 def one_entrys(field: dict) -> bool:
@@ -5506,6 +5704,8 @@ def entry_of(field: dict, prof: Profile) -> tuple[str, str] | None:
     key, n, entries, attr = slot
     if attr in ("start", "end") and norm(field.get("sublabel")) == "day":
         return None
+    if n == 0 and field.get("school_shown"):
+        return str(field["school_shown"]), "education"  # (no number: a school of theirs in words the profile hasn't)
     if not 0 < n <= len(entries):
         thing = "job" if key == "work_history" else "school"
         return f"{field.get('section')} (your profile has no {thing} {n})", "extra"
@@ -6453,6 +6653,8 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
     if kind == "password":
         return None
 
+    if high_school_study(field, prof):
+        return _high_schools_study(field, prof, job)
     handled, ans = _resolve_entry(field, prof)
     if handled:
         if ans is None or ans.value == SKIP or kind == "checkbox":
@@ -6477,6 +6679,8 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         return _resolve_checkbox(field, prof, job, raw_label)
 
     ans = _answer_bank(prof, raw_label, job, field=field)
+    if ans is None and (age := _age_choice(field, prof)) is not None:
+        return Answer(age, "age")
     if kind in ("text", "textarea") and _asks_an_id(asked):
         # a box asking an ID: the person's at this employer whose words name it so (employer_id_box,
         # id_names_this_employer) takes their answer kept for it (_answer_bank) or the profile's employee_ids for it;
@@ -6535,7 +6739,7 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
             return Answer(named, "work_history") if named is not None else None
     if ans is None and kind in ("text", "textarea") and not someone_else and _names_street_line(raw_label):
         # (before the rules, which read only a short label: Five Below's street box says at length what not to put in)
-        ans = Answer(prof.get("personal.address.line1"), "address1")
+        ans = Answer(config.whole_address(*prof.home_address), "address1")
     if ans is None:
         left, ans = _rule_answer(field, prof, job, kind, asked, raw_label, label, someone_else)
         if left:
@@ -6560,6 +6764,18 @@ def _resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inp
         ans = Answer(_phone_code(prof, job), "phone_code")
     if ans is None or ans.value is None or ans.value == "":
         return None
+    if ans.rule == "address1" and _UNIT_AFTER_COLON.search(raw_label):
+        return None  # ("Street Address: Apartment, suite, unit": the unit's box or the street's, the page doesn't say)
+    if ans.rule == "address1" and (field.get("unit_box") or field.get("other_home")
+                                   or _UNIT_LEFT_OUT.search(raw_label)):
+        ans.value = prof.home_address[0]  # (the unit has a box of its own, isn't that address's, or is to be left out)
+    if ans.rule == "address2" and re.search(_ADDRESS_PART, norm(raw_label)) \
+            and not re.search(r"\b(?:apartment|apt|suite|ste|unit)\b", norm(raw_label)):
+        return None  # ("Address 2 (County)", "Address Line 2 (City, State, Zip)": another part of the address)
+    if ans.rule == "address2" and field.get("not_own_unit"):
+        return None  # (with_address: not the box beside the person's own street: whose unit it asks is theirs to say)
+    if ans.rule == "address2" and field.get("unit_above") and not field.get("required"):
+        return Answer(SKIP, ans.rule)  # (the street's box shows the two together)
 
     if ans.rule == "expected_grad" and ans.value == NOT_ATTENDING and not field.get("options"):
         # (a list's choice, not a date: a box for the date is left empty or the person's: the review of Oct 15)
@@ -6593,6 +6809,11 @@ _NOT_STREET = (r"(?:city|town|state|province|county|country|zip|postal|apartment
 _LEFT_OUT = re.compile(r"(?:\b(?:do not|don'?t|not|never) (?:include|enter|add|put|type|list|give)"
                        r"|(?<!not )(?<!n't )(?<!dont )(?<!never )\b(?:leave out|omit|exclude)|\bwithout)"
                        rf"(?:(?:\W+(?:your|the|an?|any|or|and|nor))*\W+{_NOT_STREET})+")
+_UNIT_AFTER_COLON = re.compile(r"^[^:]*:\s*(?:apartment|apt|suite|ste|unit)\b", re.I)
+# ... and that the unit is one of them
+_UNIT_LEFT_OUT = re.compile(
+    r"(?:\b(?:not|never) (?:include|enter|add|put|type|list|give)|\bdon['\u2019]?t (?:include|enter|add|put|type|list|"
+    r"give)|\bwithout|\bomit|\bexclude|\bleave out)\b[^.;!?]*\b(?:apartment|apt|suite|unit)\b", re.I)
 # ... an example of a street line; and that a P.O. box won't do, or that the box is required
 _STREET_EXAMPLE = re.compile(r"\b(?:e\.? ?g\b\.?|i\.? ?e\b\.?|for example|example|such as)[\s:,]*\d+(?: [a-z.]+){1,3}?"
                              r" (?:st|street|ave|avenue|rd|road|dr|drive|ln|lane|blvd|boulevard|way|ct|court)\b\.?")
@@ -7993,13 +8214,16 @@ def _shows_entrys(f: dict, entry: dict, attr: str) -> bool:
 # What a question about a box of one of Phenom's pages carries beside its words: whose job or school it is about, and
 # that it takes a date
 TAKES = ("date", "input_type", "numeric")  # what a box to type in takes: a date in its own form, a number
+# with_address's marks, which keep the person's unit out of a box that isn't theirs
+UNIT_MARKS = ("not_own_unit", "other_home")
 PHENOMS = ("phenom", "whose", "row_key", "sublabel", "role", "date", "input_type")
 
 
 def asked_with(f: dict, keys: Iterable[str]) -> dict:
     """What of a box its question on the card carries: these of its keys, and Phenom's own (PHENOMS), where it has
     them."""
-    return {k: f[k] for k in (*keys, *(PHENOMS if f.get("phenom") else ())) if f.get(k) not in (None, [])}
+    keys = (*keys, *UNIT_MARKS, *(PHENOMS if f.get("phenom") else ()))
+    return {k: f[k] for k in keys if f.get(k) not in (None, [])}
 
 
 # What a row's box is given by its row (_with_rows), for everything that reads a page
@@ -8009,9 +8233,9 @@ _ROWS_OWN = ("section", "page_section", "whose", "row_key", "label", "sublabel")
 def in_rows(fields: list[dict], prof: Profile) -> list[dict]:
     """The page's boxes with their rows' words (_with_rows: `whose` too) and nothing else changed, for everything
     that reads a page: a card's question carries them, and the person's answer is found by them again (placed_key)."""
-    return [f if new is f else {**{k: v for k, v in f.items() if k not in ("whose", "row_key")},
-                                **{k: new[k] for k in _ROWS_OWN if k in new}}
-            for f, new in zip(fields, _with_rows(fields, prof))]
+    return with_schools([f if new is f else {**{k: v for k, v in f.items() if k not in ("whose", "row_key")},
+                                             **{k: new[k] for k in _ROWS_OWN if k in new}}
+                         for f, new in zip(fields, _with_rows(fields, prof))])
 
 
 def _with_context(fields: list[dict]) -> list[dict]:
@@ -8269,6 +8493,118 @@ def _same_address(said: str, given: str) -> bool:
     return bool(_place_part(given)) and _place_part(said) == _place_part(given)
 
 
+_UNIT_WORD = re.compile(r"^(apt|unit|ste)(?: (?:no|number))? ?(?=\w)")
+
+
+def _same_unit(said: str, given: str) -> bool:
+    """The same apartment or unit: "Apartment 12", "#12" and a bare "12" are "Apt. 12"; "Unit 12" isn't."""
+    a, b = (_place_part(x) for x in (said, given))
+    words = {m[1] for x in (a, b) if (m := _UNIT_WORD.match(x))}
+    return bool(b) and len(words) < 2 and _UNIT_WORD.sub("", a) == _UNIT_WORD.sub("", b)
+
+
+def _shows_both(said: str, prof: Profile) -> bool:
+    """Does a street's box show the person's street and their unit, the two together?"""
+    street, unit = prof.home_address
+    shown, own = _place_part(said), _place_part(street)
+    return bool(unit and own) and shown.startswith(f"{own} ") and _same_unit(shown[len(own) + 1:], unit)
+
+
+def with_address(fields: list[dict], prof: Profile, again: Collection[str] = ()) -> list[dict]:
+    """Each box for the person's street beside the one for their apartment or unit (just after it, or just before),
+    each told of the other: the street's box has the other's id and what it shows (`unit_box`), and the unit's says
+    where the street's already shows both (`unit_above`; never one in `again`, whose answer is given again). Only boxes
+    the rules give the person's own home, in one section, and only where what would go in the unit's box is their unit:
+    any other box is marked `not_own_unit`, which the profile's unit never goes into, and one of another or an earlier
+    home `other_home`, whose street is given without it. Nothing where the profile has no unit."""
+    unit = prof.home_address[1]
+    if not unit:
+        return fields
+    labels = [norm(_without_notes(clean_label(f.get("label") or f.get("name") or ""))) for f in fields]
+    sections = [norm(_section_words(f.get("section"))) for f in fields]
+    named = [bool(re.search(_NOT_HOME, label)) for label in labels]
+    aside = [bool(re.search(_OTHER_HOME, section)) for section in sections]
+    elsewhere = [a or b for a, b in zip(named, aside)]
+
+    def takes(i: int, rule: str) -> bool:
+        f = fields[i]
+        if elsewhere[i] or f.get("aside") or f.get("kind") not in ("text", "textarea", "combobox"):
+            return False
+        if rule == "address2" and (f.get("disabled") or f.get("readonly")):
+            return False
+        ans = resolve_field({**f, "options": []}, prof)
+        if ans is None:
+            return False
+        if rule == "address1":
+            # (or the person's own street, remembered for this box without the unit)
+            return ans.rule == rule or ans.rule.startswith("answers[") and _same_address(str(ans.value),
+                                                                                         prof.home_address[0])
+        # (a remembered answer for the box goes in it: the unit's box only where that is their unit)
+        return (ans.rule == rule or ans.rule.startswith("answers[")) and _same_unit(str(ans.value), unit)
+
+    # (a section's words alone drop the unit from a street, and quiet the look, only where the form has another street
+    # box that is the person's own: else the whole address goes in)
+    homes = any(re.search(r"\b(?:address|street)\b", labels[i]) and takes(i, "address1") for i in range(len(fields)))
+    out = [{**f, "not_own_unit": True, **({"other_home": True} if named[i] or aside[i] and homes else {})}
+           for i, f in enumerate(fields)]
+
+    def pair(street: int, box: int) -> None:
+        f, above = fields[box], fields[street]
+        out[street]["unit_box"] = {"id": f.get("id"), "value": f.get("value")}
+        del out[box]["not_own_unit"]
+        if above.get("id") not in again and _shows_both(str(above.get("value") or ""), prof) \
+                and (is_empty_value(f.get("value")) or _same_unit(str(f.get("value")), unit)):
+            out[box]["unit_above"] = True
+
+    # (the unit in a box of the person's own that isn't paired: in the form all the same)
+    if any(not elsewhere[i] and not f.get("aside") and _UNIT_WORD.match(_place_part(str(f.get("value") or "")))
+           and _same_unit(str(f.get("value")), unit) for i, f in enumerate(fields)):
+        for f in out:
+            f["unit_shown"] = True
+    street = before = -1  # the person's own street box, or a unit's box that came with none before it
+    others = False  # is the last street box another's? A unit box after it is that one's
+    for i, f in enumerate(fields):
+        label = labels[i]
+        if re.search(_UNIT_BOX, label) and len(label) <= 45:
+            if street >= 0:
+                if sections[i] == sections[street] and takes(i, "address2"):
+                    pair(street, i)
+                    street = -1
+            elif not others:
+                before = i
+        elif f.get("kind") in ("text", "textarea", "combobox") and re.search(r"\b(?:address|street)\b", label) \
+                and not re.search(r"\b(?:e ?mail|web|url|linkedin)\b", label):
+            if takes(i, "address1"):
+                street, others = i, False
+                if before >= 0 and before == i - 1 and sections[i] == sections[before] \
+                        and not re.search(r"\b(?:address|street)\b", labels[before]) and takes(before, "address2"):
+                    pair(i, before)
+                    street = -1
+            elif not f.get("options") and not re.search(r"\btype\b", label):
+                # (a list or a tick about the address is no other street: "Address Type" ends nothing)
+                street, others = -1, True
+        elif re.search(r"\b(?:address|street)\b", label) and f.get("kind") not in ("text", "textarea", "combobox"):
+            continue  # (a list or a tick about the address)
+        elif elsewhere[i] or len(label) > 45 or not re.search(_ADDRESS_PART, label):
+            street, others = -1, True  # (no part of an address: a unit box after it is something else's)
+    return out
+
+
+def unit_left_out(f: dict, prof: Profile, job: dict | None) -> str:
+    """The person's whole address, where a box (as with_address has it) shows their street without their apartment or
+    unit and no box of the form shows that either; "" otherwise."""
+    street, unit = prof.home_address
+    if not unit or f.get("other_home") or not isinstance(f.get("value"), str) or not _same_address(f["value"], street):
+        return ""
+    box = f.get("unit_box")
+    if box is not None and _same_unit(str(box.get("value") or ""), unit):
+        return ""
+    if box is None and (f.get("unit_shown") or _UNIT_LEFT_OUT.search(f.get("label") or "")):
+        return ""  # (the box says to leave it out, and the form has none for it)
+    ans = resolve_field(f, prof, job)
+    return config.whole_address(street, unit) if ans is not None and ans.rule == "address1" else ""
+
+
 def _same_zip(said: str, given: str) -> bool:
     """The same ZIP: its digits, or a ZIP+4's first 5 where one side has 5 ("85225-1234", "85225 1234" are "85225")."""
     a, b = re.sub(r"\D", "", said), re.sub(r"\D", "", given)
@@ -8293,6 +8629,10 @@ def _saved_for(f: dict, ans: Answer, prof: Profile) -> bool:
     labels = {_bare_question(f.get("label") or ""), _bare_question(_without_notes(f.get("label") or ""))}
     for item in _listed(prof.get("answers")):
         if not isinstance(item, dict) or str(item.get("match")) != m.group(1) or item.get("bank"):
+            continue
+        if item.get("study"):
+            if high_school_study(f, prof):
+                return True
             continue
         if item.get("question") and _bare_question(str(item["question"])) in labels:
             return True
@@ -8373,7 +8713,9 @@ def _differs(f: dict, prof: Profile, job: dict | None, file_inputs: int, blocks:
     if field_of in ("postal", "postal_code") and _same_zip(said, given):
         return None
     if field_of in ("address1", "address2"):
-        if _same_address(said, given):
+        if _same_address(said, given) or field_of == "address1" and _shows_both(said, prof) \
+                or field_of == "address1" and f.get("unit_shown") and _same_address(said, prof.home_address[0]) \
+                or field_of == "address2" and _same_unit(said, given):
             return None
     elif field_of in ("location", "country", "city", "state", "home_state", "county") and _same_place(said, given):
         return None
@@ -8748,8 +9090,9 @@ def plan_autofill(fields: list[dict], prof: Profile, job: dict | None = None, ov
     asked on its card: the desk's own No to a sign-up (declinable_sign_up) never goes to one. `may_decline` False: it
     goes to none (a path that can't say so in the job's log). `asked_apart`: the questions this application's cards
     asked whose answers were remembered, with the boxes asked (not_asked)."""
-    fields = _with_context(_with_rows([f for f in fields if not f.get("aside")], prof))
+    fields = with_schools(_with_context(_with_rows([f for f in fields if not f.get("aside")], prof)))
     fields = [{**f, "unasked": True} if not_asked(f, asked_apart) else f for f in fields]
+    fields = with_address(fields, prof, {f["id"] for f in fields} if overwrite else redo or ())
     file_inputs = sum(1 for f in fields if f.get("kind") == "file")
     to_fill: list[dict] = []
     needs_input: list[dict] = []
@@ -9052,7 +9395,7 @@ def _asked(f: dict) -> dict:
     # "twin" and "row_text": without them the card asked "Type*" three times over, and no answer given there ever
     # found its box again)
     return asked_with(f, ("id", "kind", "label", "section", "sublabel", "required", "options", "role", "unseen",
-                          "twin", "row_text", "skill_row", "site_adds", "around", "above", *TAKES,
+                          "twin", "row_text", "skill_row", "site_adds", "around", "above", "school_shown", *TAKES,
                           *(("heading", "named_by") if f.get("phenom") else ())))
 
 

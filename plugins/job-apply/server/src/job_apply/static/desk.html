@@ -3499,7 +3499,9 @@ function question(jobId, q, i, repeated = false, company = "") {
   // whether or not an offer has come)
   // (and, for one of several boxes the desk can't tell apart, asked once already: theirs to fill in the browser)
   if (q.in_browser) return `<p class="q"><span>${where}</span><span class="small">Fill this in yourself in the desk's browser window.</span></p>`;
-  const slot = repeated || several ? "" : `<div class="similar" data-similar-for="${esc(q.label)}" hidden></div>`;
+  let slot = repeated || several ? "" : `<div class="similar" data-similar-for="${esc(q.label)}" hidden></div>`;
+  // (the desk's own suggestion, autofill.suggested_no: nothing is chosen until the person presses it)
+  if (q.suggest && !repeated && !several) slot += `<p class="small similar-line">Suggested: ${esc(q.suggest)}. Your profile lists no job there, but can't know its subsidiaries. <button type="button" class="btn sm soft" data-suggest-use="${esc(q.label)}" data-suggest-value="${esc(q.suggest)}">Use ${esc(q.suggest)}</button></p>`;
   // (a terms box left to them: its terms in full, filled by termsSync, and for those the desk may agree to again, that
   // choice: its own tick, off until the person ticks it, never Remember's)
   const terms = (q.changed ? `<p class="small">These terms changed since you agreed to them on ${esc(q.changed)}.</p>` : "")
@@ -3658,6 +3660,17 @@ async function similarSync() {
   }
   for (const k of [...similarUsed]) if (!jobs.has(k.split("\u0000")[0])) similarUsed.delete(k);
 }
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("[data-suggest-use]");
+  if (!b) return;
+  // (the nearest part of the page with that question's box: a card's form, or the Questions sheet's row)
+  let part = b.parentElement;
+  while (part && !simControl(part, b.dataset.suggestUse)) part = part.parentElement;
+  const control = part && simControl(part, b.dataset.suggestUse);
+  if (!control) return;
+  similarPut(control, b.dataset.suggestValue);
+  for (const type of ["input", "change"]) control.dispatchEvent(new Event(type, {bubbles: true}));
+});
 document.addEventListener("click", async (e) => {
   const b = e.target.closest?.("[data-similar-use], [data-similar-undo], [data-similar-no]");
   if (!b || b.disabled) return;
@@ -4554,6 +4567,14 @@ function turnSeconds(t) {
   if (t.time === "questions") return 20 + 15 * Math.max(1, (t.r.questions || []).filter((q) => !q.given).length);
   return TURN_SECONDS[t.time];
 }
+// How many questions of `qs` (a run's, or those of them still asked) are counted: its skills block is one
+function askedCount(r, qs) {
+  const b = r.skill_block, all = r.questions || [];
+  if (!b) return qs.length;
+  const inside = new Set([...b.rows, ...b.history].map((i) => all[i]));
+  const rows = qs.filter((q) => inside.has(q)).length;
+  return qs.length - Math.max(0, rows - 1);
+}
 // "3 jobs need you, about 6 minutes: 2 bot checks and 1 question." With the job the others wait for, that one first
 function turnsSaid(list) {
   const counts = new Map();
@@ -4567,7 +4588,7 @@ function turnsSaid(list) {
     const n = these.length;
     if (kind === "questions") {
       // ("2 questions" only where each job asks one: else the jobs are what's counted)
-      return these.every((t) => (t.r.questions || []).filter((q) => !q.given).length <= 1)
+      return these.every((t) => askedCount(t.r, (t.r.questions || []).filter((q) => !q.given)) <= 1)
         ? `${n} question${n === 1 ? "" : "s"}` : `${n} job${n === 1 ? "" : "s"} with questions`;
     }
     if (SITE_WORDS[kind]) {
@@ -6363,8 +6384,10 @@ function sheetId(key) {
 }
 function renderSheet(needs) {
   const {rows, jobs} = sheetRows(needs || homeLists().needs);
+  const blocks = new Set();  // (a job's skills block is one question, however many rows it has)
+  const count = rows.filter((x) => !(x.q.skill_row && x.first.skill_block) || !blocks.has(x.first) && blocks.add(x.first)).length;
   $("qsheet-line").textContent = rows.length
-    ? `${rows.length} ${rows.length === 1 ? "question" : "questions"} from ${jobs} ${jobs === 1 ? "job" : "jobs"}. One answer fills every job that asks it. Some are asked once for each employer.` : "";
+    ? `${count} ${count === 1 ? "question" : "questions"} from ${jobs} ${jobs === 1 ? "job" : "jobs"}. One answer fills every job that asks it. Some are asked once for each employer.` : "";
   const going = goingRuns();
   $("qsheet-none").hidden = rows.length > 0 || going.length > 0;
   $("qsheet-save").hidden = !rows.length;
@@ -6894,13 +6917,14 @@ const SETUP_PATH_LIST = [["hourly", "Hourly work", "Stores, food, warehouses, ho
 const SETUP_TOWN_EMPTY = "Type your town and state, like Chandler, AZ.";
 const SETUP_PERSONAL = [["first_name", "First name", "given-name"], ["last_name", "Last name", "family-name"],
   ["email", "Email", "email"], ["phone", "Phone", "tel"], ["line1", "Street address", "address-line1"],
+  ["line2", "Apartment or unit (optional)", "address-line2"],
   ["town", "Town and state", "off"],
   ["postal_code", "ZIP code", "postal-code"], ["country", "Country", "country-name"]];
 // (the country is asked only of a profile without one: every other names it already)
 const setupPersonal = () => SETUP_PERSONAL.filter(([k]) => k !== "country" || !(setupWork.base.personal.country || "").trim());
 // What each box of the form is called in a sentence, and the screen it's on
 const SETUP_CALLED = {first_name: "your first name", last_name: "your last name", email: "your email", phone: "your phone number",
-  line1: "your street address", postal_code: "your ZIP code", country: "your country", town: "your town",
+  line1: "your street address", line2: "your apartment or unit", postal_code: "your ZIP code", country: "your country", town: "your town",
   linkedin_url: "your LinkedIn address", desired_salary: "your lowest yearly pay", desired_hourly: "your lowest hourly pay",
   drivers_license: "your driver's license answer", transportation: "your transportation answer",
   jobs: "your jobs", schools: "your schools"};
@@ -7281,7 +7305,7 @@ const setupClaudeRead = () => setupCanRead && (setupForm.resume || {}).found && 
 const setupMark = (key) => setupWork.marks.has(key) ? ` <small class="from">from resume</small>` : "";
 // The line at the top of a screen with such a box
 function setupSayFilled() {
-  const starts = {3: ["town"], 4: ["town", "first_name", "last_name", "email", "phone", "line1", "postal_code"],
+  const starts = {3: ["town"], 4: ["town", "first_name", "last_name", "email", "phone", "line1", "line2", "postal_code"],
                   6: ["jobs.", "schools."]}[setupStep] || [];
   const any = [...setupWork.marks].some((k) => starts.some((s) => k.startsWith(s)));
   $("setup-filled").textContent = any ? "Filled in from your resume. Check each one." : "";
@@ -7295,7 +7319,7 @@ const setupTownRead = () => {
 const setupSame = (x, y) => String(x || "").trim().toLowerCase() === String(y || "").trim().toLowerCase();
 // (the form as sent to be read into: with no address, so the resume's own comes back whole and the page can tell whether
 // it is of the town it has)
-const setupBlank = () => ({...setupForm, personal: {...setupForm.personal, line1: "", city: "", state: "", postal_code: ""}});
+const setupBlank = () => ({...setupForm, personal: {...setupForm.personal, line1: "", line2: "", city: "", state: "", postal_code: ""}});
 // What a reading of the resume found ({form, boxes}), put only into boxes still empty (the person may have typed
 // while it was read), and marked. Its address goes in as one: never its street beside another town, nor its town beside
 // another street. `takes` says which boxes may be filled. The boxes filled, in words
@@ -7312,7 +7336,7 @@ function setupTake(out, takes = () => true) {
       f[box] = got[box];
       w.rowsRead[box] = setupBare(got[box]);
       got[box].forEach((row, i) => Object.entries(row).forEach(([k, v]) => { if (v) w.marks.add(`${box}.${i}.${k}`); }));
-    } else if (!(f.personal[box] || "").trim() && (whole || box !== "line1" && box !== "postal_code")) {
+    } else if (!(f.personal[box] || "").trim() && (whole || !["line1", "line2", "postal_code"].includes(box))) {
       f.personal[box] = got.personal[box];
       w.marks.add(box);
     } else continue;
@@ -7336,7 +7360,7 @@ function setupTake(out, takes = () => true) {
 function setupTownMoved() {
   const w = setupWork, r = w.read;
   if (!setupForm || !w.resumeTown || !r || !r.ok || r.at !== setupTown() || setupSame(setupTownRead(), w.resumeTown)) return;
-  for (const k of ["line1", "postal_code"]) {
+  for (const k of ["line1", "line2", "postal_code"]) {
     if (!w.marks.delete(k)) continue;
     setupForm.personal[k] = "";
     const box = document.querySelector(`#setup [data-sf="${k}"]`);
@@ -7472,7 +7496,7 @@ function renderSetupAddress() {
   const p = setupForm.personal, read = /\d{5}/.test(setupTown());
   // (only its capitals changed: the same town, nothing to say)
   const kept = setupWork.mode === "walk" || setupSame(setupTown(), setupWork.town0) || !setupTown() ? []
-    : [p.line1, read ? "" : p.postal_code].map((x) => (x || "").trim()).filter(Boolean);
+    : [p.line1, p.line2, read ? "" : p.postal_code].map((x) => (x || "").trim()).filter(Boolean);
   const said = kept.length ? `Your address keeps ${kept.join(", ")}. If you moved, change it under About you.` : "";
   if ($("setup-address").textContent !== said) $("setup-address").textContent = said;
 }
@@ -8012,7 +8036,7 @@ function setupSyncAge(got) {
 }
 // Their address: the street, the town and the ZIP code are of one place, so all of it is one side's
 function setupSyncAddress(got) {
-  const w = setupWork, f = setupForm.personal, base = w.base.personal, town = setupTownOf(got), parts = ["line1", "postal_code"];
+  const w = setupWork, f = setupForm.personal, base = w.base.personal, town = setupTownOf(got), parts = ["line1", "line2", "postal_code"];
   const there = town !== w.town0 || parts.some((k) => got.personal[k] !== base[k]);
   const mine = [...parts.filter((k) => f[k] !== base[k]), ...(w.town !== w.town0 ? ["town"] : [])];
   const same = setupSame(w.town, town) && parts.every((k) => setupSame(f[k], got.personal[k]));
@@ -8033,7 +8057,7 @@ function setupSyncAddress(got) {
   else if (there) {
     w.addressKept = true;
     setupClash([3, 4], mine.includes("town") || setupStep === 3 ? "town" : mine[0], "your address",
-      [got.personal.line1, town, got.personal.postal_code].filter(Boolean).join(", ") || "empty", take);
+      [got.personal.line1, got.personal.line2, town, got.personal.postal_code].filter(Boolean).join(", ") || "empty", take);
   }
 }
 // The form as the profile now has it, compared three ways, box by box (and by the parts that go as one, above): what the window started from (w.base), what it
@@ -8213,7 +8237,7 @@ const SETUP_SAVES = {
     if (!setupTownKept()) {  // (a town as it was saved is left as it was: never rewritten, never refused)
       // (and a saved street or ZIP code of the resume's own town, cleared with it)
       // (and theirs, kept over another address written meanwhile: whole)
-      const go = ["line1", "postal_code"].filter((k) => w.addressKept || w.resumeTown && !setupForm.personal[k] && w.base.personal[k]);
+      const go = ["line1", "line2", "postal_code"].filter((k) => w.addressKept || w.resumeTown && !setupForm.personal[k] && w.base.personal[k]);
       await setupProfile({personal: Object.fromEntries(go.map((k) => [k, setupForm.personal[k] || ""]))}, ["town"], {town: setupTown()});
     }
     await setupArea(w, at, setupDiffers([...w.lists].sort(), [...w.orig.lists].sort()) ? {lists: [...w.lists]} : {});

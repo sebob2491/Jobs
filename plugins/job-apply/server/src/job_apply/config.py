@@ -777,6 +777,58 @@ def answers_key() -> tuple[Any, ...]:
     return file_key(profile_path()), file_key(answers_path())
 
 
+# A street line with a unit at its end ("100 Example Blvd. Apt. 12", "100 Example St, # 4B"): a house number and a
+# name, then the word for a unit with its number or its one letter. Never a street named so ("100 Unit Rd", "5
+# Apartment Way"), nor one with no house number before it ("Highway 12 # 4")
+_UNIT_AT_END = re.compile(
+    r"(?P<street>\d[\w/-]*\s+\S.*?)[\s,]*(?:(?<=[\s,])(?P<word>apartment|apt|unit|suite|ste)(?=[\s.#\d])\.?\s*"
+    r"(?:(?:#|no\.|number\b)\s*)?|#\s*)"
+    r"(?:\d{1,6}(?:-?[a-z]|-\d{1,4})?|[a-z](?:-?\d{1,5})?)\.?", re.I)
+# (a number after one of these is the road's, or another place's than a unit)
+_NUMBERS_ANOTHER = re.compile(
+    r"\b(?:highway|hwy|route|rte|rt|(?:county|state|ranch|farm to market) (?:road|rd|route)|cr|sr|fm|lot|space|spc|"
+    r"trailer|building|bldg|floor|fl|room|rm|box|no|number|apartment|apt|unit|suite|ste)\.?$", re.I)
+_PO_BOX = re.compile(r"\bp\.?\s*o\.?\s*box\b|\bpost office box\b", re.I)
+
+
+def _unit_parts(said: str) -> tuple[str, str]:
+    """A unit's word ("apt" for "Apartment", "" for "#4" or "4") and its number or letter."""
+    m = re.fullmatch(r"(apartment|apt|unit|suite|ste)?(?:no|number)?(.*)", re.sub(r"[^a-z0-9]", "", said.lower()))
+    assert m is not None
+    return {"apartment": "apt", "suite": "ste"}.get(m[1] or "", m[1] or ""), m[2]
+
+
+def split_address(line1: Any, line2: Any = None) -> tuple[str, str]:
+    """A street and its apartment or unit, apart: a unit typed at the end of the street line is taken off it where it
+    is surely one, and where the second line doesn't say another; any other line is left whole."""
+    street, unit = (" ".join(str(x or "").split()) for x in (line1, line2))
+    if re.fullmatch(r"n\.? ?/? ?a\.?|none|no\.?|[\W_]*", unit, re.I):
+        unit = ""  # (said there is none)
+    m = None if _PO_BOX.search(street) else _UNIT_AT_END.fullmatch(street)
+    if m is None or not re.search(r"[^\W\d_]{2}|\d(?:st|nd|rd|th)\b", m["street"].split(None, 1)[1], re.I):
+        return street, unit
+    at_end = street[m.end("street"):].strip(" ,")
+    if not m["word"] and _NUMBERS_ANOTHER.search(m["street"]):
+        return street, unit
+    if unit:
+        (word, number), (said, also) = _unit_parts(at_end), _unit_parts(unit)
+        if number != also:
+            return street, unit
+        # (one unit written two ways: the fuller of the two is kept, "Apt 4" over "#4" over "4"; of two words, "Apt 4"
+        # and "Unit 4", the second line's)
+        if (bool(word), "#" in at_end) > (bool(said), "#" in unit):
+            unit = at_end
+    return m["street"].rstrip(" ,"), unit or at_end
+
+
+def whole_address(street: str, unit: str) -> str:
+    """The two in one line, for a form with one box for both (a bare "12" as "#12": a number alone at a street's end
+    says nothing)."""
+    if not street or not unit:
+        return street
+    return f"{street} {'#' if re.fullmatch(r'[0-9]+[A-Za-z]?|[A-Za-z]', unit) else ''}{unit}"
+
+
 class Profile:
     """Thin wrapper over the profile YAML with dotted-path lookup."""
 
@@ -844,6 +896,11 @@ class Profile:
         """preferences.avoid_titles: words or titles the person leaves out ("Senior", "Call Center"), each once as
         written; an opening whose title has one as whole words is never recommended (recommend.avoided_title)."""
         return avoid_list(listed(self.get("preferences.avoid_titles")))
+
+    @property
+    def home_address(self) -> tuple[str, str]:
+        """The street the person lives on and their apartment or unit ("" for none), however the two were typed."""
+        return split_address(self.get("personal.address.line1"), self.get("personal.address.line2"))
 
     @property
     def full_name(self) -> str:
@@ -2297,7 +2354,7 @@ def _write_answers(data: dict[str, Any], entries: list[Any]) -> None:
 
 
 def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched: str = "",
-                section: str = "") -> dict[str, Any]:
+                section: str = "", study: str = "") -> dict[str, Any]:
     """Remember the answer to a question for every later application that asks it; with `at`, only for those at that
     employer (the person's ID there: autofill.same_employer_as tells the employer), and with no answer (None) that the
     person left it empty there (it isn't asked at that employer again). `matched`: the earlier question's words this
@@ -2305,6 +2362,8 @@ def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched
     form's section the box was under, kept where it's another person's or thing's (an emergency contact's, a
     reference's): the answer is given under that section alone (autofill._answer_bank); "" otherwise, which says the
     box was the person's own.
+    `study`: "high_school" where the box asked a high school's field of study (autofill.high_school_study): kept beside
+    the same words' answer for anything else, and given to such a box alone.
     Everything else in answers.yaml stays; a file that doesn't parse is left untouched
     (ValueError) rather than overwritten."""
     from .autofill import _asks_how_heard, same_employer_as  # (autofill reads this module)
@@ -2317,6 +2376,8 @@ def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched
         old = data.get("answers")
 
         def same_scope(a: dict[str, Any]) -> bool:  # kept for every employer, as this one is, or for the same one
+            if str(a.get("study") or "") != study:
+                return False
             kept_at = str(a.get("at") or "").strip()
             return not kept_at if not at.strip() else same_employer_as(kept_at, at)
         # (the same question answered again replaces its answer, by its pattern or by its words: a pattern written
@@ -2339,6 +2400,8 @@ def save_answer(label: str, answer: Any, source: str = "", at: str = "", matched
             entry["matched"] = matched.strip()
         # (kept on every save, "" for the person's own: an entry with none was saved before, and its section unknown)
         entry["section"] = section.strip()
+        if study:
+            entry["study"] = study
         if not at.strip() and _asks_how_heard(label, listed=True):
             # (a how-heard pick is its employer's: another employer's pick, and an unmarked one, is kept beside it,
             # never replaced or dropped)
@@ -2425,7 +2488,8 @@ def _entry_text(entry: dict[str, Any], dash: int) -> str:
 def answer_id(entry: dict[str, Any]) -> str:
     """An answers.yaml entry's id on the Your answers page: its pattern and its employer together, which is what
     save_answer treats as one entry."""
-    return f"{entry.get('match') or ''}\n{str(entry.get('at') or '').strip()}"
+    study = str(entry.get("study") or "")
+    return f"{entry.get('match') or ''}\n{str(entry.get('at') or '').strip()}" + (f"\n{study}" if study else "")
 
 
 # How a "[employer]" in a kept how-heard pick is shown on the Your answers page, and typed back there
@@ -2465,7 +2529,8 @@ def remembered_answers() -> list[dict[str, Any]]:
         private = _private(a)
         if isinstance(answer, str):
             answer = answer.replace("[employer]", EMPLOYER_SHOWN)
-        row = {"id": answer_id(a), "question": str(a.get("question") or a.get("match")),
+        asked = str(a.get("question") or a.get("match")) + (" (high school)" if a.get("study") == "high_school" else "")
+        row = {"id": answer_id(a), "question": asked,
                # (an ID's value never in the list: private_answer gives it, when the person presses Show)
                "answer": None if private else
                answer if answer is None or isinstance(answer, (str, list)) else str(answer),

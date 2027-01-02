@@ -400,7 +400,7 @@ def _earlier(entries: list[Any], at: list[int], personal: Personal, employers: s
         question, answer = str(e.get("question") or "").strip(), e.get("answer")
         if not question or not isinstance(answer, str) or not answer.strip():
             continue
-        if str(e.get("at") or "").strip() or config._private(e):
+        if str(e.get("at") or "").strip() or e.get("study") or config._private(e):
             continue
         if not _fit(question) or personal.holds(question) or personal.holds(answer):
             continue

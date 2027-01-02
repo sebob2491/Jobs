@@ -3793,7 +3793,12 @@ class Desk:
                     section = str(card_box.get("section") or "")
                     config.save_answer(label, kept, run.company, at=run.company if own_id else "",
                                        matched=used.get(question_key(label), {}).get("earlier", ""),
-                                       section=section if autofill.anothers_section(section) else "")
+                                       section=section if autofill.anothers_section(section) else "",
+                                       # (one answer for every box of these words on the card: kept as the
+                                       # high school's only where each of them is one)
+                                       study="high_school" if prof is not None and all(
+                                           autofill.high_school_study(q, prof)
+                                           for q in by_label.get(question_key(label)) or [card_box]) else "")
                     if kept_keys is not None:
                         kept_keys.add(question_key(label))
                     self._remembered_here(run, question_key(label), its)
@@ -4936,7 +4941,8 @@ def handoff_details(prof: config.Profile, run: Any) -> dict[str, Any]:
         return str(prof.get(key) or "").strip()
 
     you = [("Full name", prof.full_name), ("Email", text("personal.email")), ("Phone", text("personal.phone")),
-           ("Street address", text("personal.address.line1")), ("City", text("personal.address.city")),
+           ("Street address", prof.home_address[0]), ("Apartment or unit", prof.home_address[1]),
+           ("City", text("personal.address.city")),
            ("State", text("personal.address.state")), ("Zip", text("personal.address.postal_code")),
            ("LinkedIn", text("personal.linkedin_url"))]
     groups: list[dict[str, Any]] = [{"name": "You", "rows": [{"label": k, "value": v} for k, v in you if v]}]
