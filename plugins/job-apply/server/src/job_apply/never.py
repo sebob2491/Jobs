@@ -348,7 +348,8 @@ OTHER_JOB_TERMS = re.compile("|".join((
     r"\bdeduct\w*", r"\bgarnish\w*", rf"\bwithh(?:o|e)ld\w*\b[^.;!?\n]{{0,60}}\b{_PAY}\b", r"\bforfeit\w*",
     r"\brepay\w*", r"\bpa(?:y|id|ying) back\b", r"\bclaw(?:ed|ing)?[- ]?back\b", r"\brecoup\w*",
     r"\bliquidated damages\b",
-    r"\b(?:collect|recover|offset|set off)\w*\b[^.;!?\n]{0,80}\bfrom (?:my|your|the|any|an employee's) (?:\w+ )?"
+    r"\b(?:collect|recover|offset|set off)\w*\b[^.;!?\n]{0,80}\bfrom (?:my|your|the|any|an employee's) "
+    r"(?:(?:final|last|next|future|regular) )?"
     r"(?:pay|paychecks?|checks?|wages?|salary|earnings|compensation)\b(?! (?:history|records?|stubs?))",
     r"\breimburs\w*\b[^.;!?\n]{0,40}\b(?:company|employer|us|cost)", r"\btraining costs?\b",
     r"\bconfidential\w* (?:agreement|obligation|and proprietary|or proprietary|information|business)",
@@ -403,7 +404,7 @@ _TAKES_ON = re.compile(r"\b(?:agree(?:s|ing)? (?:to|with)|accept\w*|enter\w* int
 # "only the President may enter into an agreement", and what would change it, "unless I and the Company sign a written
 # agreement": nothing taken on)
 _WHO_MAY = re.compile(
-    r"\b(?:no|nobody|only)\b(?:(?!\b(?:I|me|my|you|your|we|but|agree\w*)\b)[^.;!?\n]){0,120}?"
+    r"\b(?:no|nobody|only)\b(?:(?!\b(?:I|me|my|you|your|we|but|agree\w*|employees?|applicants?|associates?)\b)[^.;!?\n]){0,120}?"
     r"\b(?:authority to|may|can|authori[sz]ed to) enter into (?:any|an|a) (?:\w+ )?(?:agreement|contract)\b|"
     r"\bunless (?:(?:I|we|both|and|the|an?|of|company|employer|parties|president|officer) ){1,8}"
     r"signs? a (?:written )?(?:agreement|contract)\b", re.I)

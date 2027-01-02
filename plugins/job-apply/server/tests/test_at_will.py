@@ -409,7 +409,10 @@ def test_the_whole_window_of_an_at_will_line_is_read(where, line):
     "We keep your information confidential.", "You may withdraw your consent to text messages at any time.",
     "We collect job-related data, pay history, hours worked and changes to your position.",
     "We do not sell your personal information, and we do not share it for marketing.",
-    "If a later change calls for your consent, we will ask for it before the change applies to you."])
+    "If a later change calls for your consent, we will ask for it before the change applies to you.",
+    "We collect information about you from the background check.",
+    "We may collect information from any background check we run.",
+    "We collect personal data from your reference checks and interviews."])
 def test_a_harmless_line_of_its_privacy_notice_holds_nothing(where, line):
     assert window(line, where) == ""
 
@@ -439,6 +442,8 @@ def test_what_is_collected_carries_no_agreement_past_the_window(srv, line):
     ("and no supervisor may change this, and I enter into a contract with the Company.", False),
     ("and that no supervisor can change this and I may enter into an agreement with the Company.", False),
     ("and I will not sign with any other employer during my employment.", False),
+    ("and no employee may enter into a contract with any other employer.", False),
+    ("and no employee can enter into an agreement with a union.", False),
 ])
 def test_who_may_make_an_agreement_is_no_agreement_made(rest, plain):
     assert never.says_at_will(f"I understand that my employment is at will {rest}") is plain
