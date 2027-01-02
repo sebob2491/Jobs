@@ -8406,62 +8406,10 @@ def test_clear_the_queue_keeps_a_cover_letter_going_in_after_the_persons_ok(srv,
         loop.close()
 
 
-def test_dont_wait_for_me_never_gives_one_jobs_late_code_to_the_next(srv, monkeypatch):
-    """The review of 0.3.240: with "Don't wait for me" on, a job waiting on an emailed code the desk reads itself let
-    the queue go on, and the next job's code step, at a site sending from the same address (two Oracle sites, any
-    Workday employers), took the first one's code, come late, as its own. Such a code holds the queue while it's looked
-    for, as without the switch: each job is given its own."""
-    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
-    monkeypatch.setattr(pipeline, "MAIL_POLL_SECONDS", 0)
-    monkeypatch.setattr(pipeline, "HANDS_ON_IDLE", 600)
-    monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
-    monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
-    monkeypatch.setattr(pipeline, "_another_employers_mail", lambda *a, **k: None)
-    inbox, codes, typed = [], {}, []
-    late = 4.0  # (each code comes this long after its job's step)
-    real_pause, real_enter = Applier._pause, Applier._enter_code
-
-    def pause(self, r, need, reason, questions=None, seen=None, *, code):
-        if need == "email_code" and r.job_id not in codes:
-            codes[r.job_id] = f"{100000 + r.job_id * 1111}"
-            inbox.append(pipeline.mailbox.Found("code", codes[r.job_id], "oraclecloud.com", time.time() + late))
-        return real_pause(self, r, need, reason, questions, seen, code=code)
-
-    def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
-        now = time.time()
-        got = [m for m in inbox if since - look_back <= m.received <= now and (before is None or m.received < before)]
-        return max(got, key=lambda m: m.received) if got else None
-
-    async def enter(self, r, found):
-        typed.append((r.job_id, found.value))
-        return await real_enter(self, r, found)
-
-    monkeypatch.setattr(Applier, "_pause", pause)
-    monkeypatch.setattr(pipeline.mailbox, "search", search)
-    monkeypatch.setattr(Applier, "_enter_code", enter)
-    monkeypatch.setattr(Applier, "_mail_senders", lambda self, r: {"oraclecloud.com"})  # (two Oracle sites)
-    jobs = [srv.add_job(url=fixture_url("site/verify-email.html") + f"?code&job={n}", title="FSE",
-                        company=company)["job"]["id"] for n, company in enumerate(("Example Fab", "Example Litho"))]
-    applier = Applier(srv)
-    applier.jobs_at_once, applier.dont_wait = 1, True
-
-    async def go():
-        applier.start()
-        try:
-            for job_id in jobs:
-                applier.enqueue(job_id)
-            await until(lambda: len(typed) >= 2, timeout=60, about=lambda: (typed, codes))
-        finally:
-            await applier.stop()
-
-    run(go())
-    assert typed == [(j, codes[j]) for j in jobs], (typed, codes)
-
-
 def test_dont_wait_for_me_goes_on_past_a_sign_in_but_not_to_its_site(srv, job_apply_home, monkeypatch):
     """With "Don't wait for me" on, a sign-in (or a code only the person can read) waits on its card and the queue goes
-    on; a code the desk reads from the inbox itself holds it while it's looked for, and while the page it typed it into
-    settles; after that the switch lets go. A job left so keeps its site, not just its employer, and says so on the
+    on; a code the desk reads from the inbox itself never holds it, with the switch on or off, and one only the person
+    can read does while it's off. A job left so keeps its site, not just its employer, and says so on the
     cards it holds: another job there would try the same refused password. The person's own press still goes (the
     reviews of 0.3.240)."""
     a = Applier(srv)
@@ -8495,17 +8443,13 @@ def test_dont_wait_for_me_goes_on_past_a_sign_in_but_not_to_its_site(srv, job_ap
     signing_in.status = "needs_you"
 
     monkeypatch.setattr(Applier, "mail_login", lambda self: ("someone@example.com", "an-app-password"))
+    a.dont_wait = False
     a._pause(coded, "email_code", "The site emailed you a code.", code="email_code")
-    assert coded.blocking and not coded.left and a._blocker() is coded  # (its code read from the inbox)
-    a.set_dont_wait(True)
-    assert coded.blocking  # (turned on again: still read)
-    coded.mail_done, coded.desk_at = True, time.time()  # (its code typed by the desk: its page settling)
-    assert a._desk_reads_code(coded)
-    coded.desk_at -= pipeline.DESK_SETTLE + 1
-    assert not a._desk_reads_code(coded)
+    assert coded.left and not coded.blocking and a._blocker() is None  # (its code read from the inbox: let go)
     monkeypatch.setattr(Applier, "mail_login", lambda self: None)
     a.dont_wait = False
     a._pause(coded, "email_code", "The site emailed you a code.", code="email_code")
+    assert coded.blocking  # (only they can read it, and the setting says to wait)
     a.set_dont_wait(True)  # (and it lets go)
     assert coded.left and not coded.blocking and a._blocker() is None
 
@@ -14640,14 +14584,15 @@ def test_mail_from_gmail_the_inbox_would_pass_over_is_never_used_and_the_request
 @pytest.mark.parametrize("at_once", [1, 2])
 def test_two_jobs_whose_codes_come_from_one_sender_each_get_their_own(srv, monkeypatch, at_once):
     """Two jobs whose sites email their codes from one address (two Oracle sites), filled one at a time or two at once:
-    each code from the inbox goes into its own job's form, never the other's. Filled at once, the second job's code
-    step waits until the first's code is in."""
+    each code from the inbox goes into its own job's form, never the other's: its mail's subject names its
+    employer, and a job that asked after another takes no other."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "MAIL_POLL_SECONDS", 0)
     monkeypatch.setattr(pipeline, "HANDS_ON_IDLE", 600)
     monkeypatch.setenv("JOB_APPLY_SECRET_EMAIL_PASSWORD", "an-app-password")
     monkeypatch.setattr(pipeline.mailbox, "imap_host", lambda address: "imap.example.com")
-    monkeypatch.setattr(pipeline, "_another_employers_mail", lambda *a, **k: None)
+    monkeypatch.setattr(pipeline, "_another_employers_mail",
+                        lambda company, own: lambda domain, subject: company not in subject)
     inbox: list = []
     sent: dict = {}
     real_pause = Applier._pause
@@ -14655,11 +14600,13 @@ def test_two_jobs_whose_codes_come_from_one_sender_each_get_their_own(srv, monke
     def pause(self, r, need, reason, questions=None, seen=None, *, code):
         if need == "email_code" and r.job_id not in sent:  # (the site emails its code as the step is pressed)
             sent[r.job_id] = time.time() - 1
-            inbox.append(pipeline.mailbox.Found("code", "123456", "oraclecloud.com", sent[r.job_id]))
+            inbox.append((pipeline.mailbox.Found("code", "123456", "oraclecloud.com", sent[r.job_id]),
+                          f"{r.company}: Confirm Your Identity"))
         return real_pause(self, r, need, reason, questions, seen, code=code)
 
     def search(address, password, since, senders, want, allowed_link, before=None, look_back=120, others=None, **more):
-        got = [m for m in inbox if m.received >= since - look_back and (before is None or m.received < before)]
+        got = [m for m, subject in inbox if m.received >= since - look_back and (before is None or m.received < before)
+               and not (others is not None and others(m.sender, subject))]
         return max(got, key=lambda m: m.received) if got else None
 
     took: dict = {}
@@ -14692,8 +14639,6 @@ def test_two_jobs_whose_codes_come_from_one_sender_each_get_their_own(srv, monke
     for r in runs:
         assert pipeline._MAIL_TAKEN.get(("oraclecloud.com", "123456", sent[r.job_id])) == r.job_id, \
             (pipeline._MAIL_TAKEN, sent)
-    first, second = sorted(runs, key=lambda r: sent[r.job_id])
-    assert sent[second.job_id] + 1 >= took[first.job_id], (sent, took)  # (its code step once the first's code was in)
 
 
 def test_a_job_that_never_paused_goes_on_only_at_its_own_addresses(srv):
@@ -19643,7 +19588,8 @@ def test_a_job_systems_tenant_and_an_employers_own_site_each_take_one_job_at_a_t
 
 def test_a_wait_on_an_emailed_code_holds_another_jobs_sign_in_until_its_code_is_in(srv, monkeypatch):
     """The inbox is one: a code meant for one job is never another's. While one job waits on its emailed code, a job
-    filled alongside it comes to its sign-in and waits there (nothing pressed, nothing emailed), and goes on once the
+    filled alongside it, whose mail comes from the same address, comes
+    to its sign-in and waits there (nothing pressed, nothing emailed), and goes on once the
     code from the inbox is in."""
     monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
     monkeypatch.setattr(pipeline, "MAIL_POLL_SECONDS", 0)
@@ -19656,6 +19602,7 @@ def test_a_wait_on_an_emailed_code_holds_another_jobs_sign_in_until_its_code_is_
         return pipeline.mailbox.Found("code", "123456", "careers.example.com", time.time()) if sent["yet"] else None
 
     monkeypatch.setattr(pipeline.mailbox, "search", inbox)
+    monkeypatch.setattr(Applier, "_mail_senders", lambda self, r: {"careers.example.com"})
     b_url = "https://careers.other-litho.example/apply/2"
     waiting = srv.add_job(url=fixture_url("site/verify-email.html") + "?code", title="FSE",
                           company="Example Fab")["job"]

@@ -284,6 +284,12 @@ a shorter line elsewhere, or not having been read.
     for a link or a password reset takes no turn. While a job waits, no other of its employer's takes a step that may
     send a code, until the mail's window ends, its tab is lost, or 30 minutes by the clock (longer only while the person
     is at work there);
+  - a code the desk reads itself never holds the other employers' jobs, whatever "Keep other jobs going while one waits
+    for me" says (a code sent by text is the person's, and goes by that setting). Two employers whose codes can come
+    from one sender (Oracle's own address): the later one's step that may send a code waits while the earlier one has
+    no code and isn't late (`CODE_LATE`); after that it goes, and a mail of that sender's is used for it only where
+    its subject names its own employer, so the earlier one's late code never goes into it. Two employers with no sender
+    in common never wait for each other;
   - a code is taken only from the job site's, its job system's and the employer's own domains. While a job waits for
     one, its card names them and says no other address is read; a mail from one of them that wasn't used is said in
     words, never with its code or subject. Only the person may add a domain, on that card ("It came from ..."), with

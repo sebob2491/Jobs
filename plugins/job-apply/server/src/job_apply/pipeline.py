@@ -2911,6 +2911,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # when each job began a step that may email the person (_take_inbox), oldest first: mail Claude hands back for a
         # job waiting on its own is read only from before another job on the same senders began one (_others_step_since)
         self._inbox_takes: deque[tuple[float, int]] = deque(maxlen=INBOX_TAKES_KEPT)
+        # the jobs whose emailed code the desk reads and may still be on its way, with when each paused (_named_only)
+        self._codes_owed: dict[int, tuple[Run, float]] = {}
         # where each skipped job was, for Undo: its run's status ("" with no run yet) and its place in the queue
         self._before_skip: dict[int, tuple[str, int | None]] = {}
 
@@ -3857,14 +3859,27 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         return answer.strip() if isinstance(answer, str) and answer.strip() else None
 
     def set_dont_wait(self, on: bool) -> None:
-        """Don't wait for me, turned on or off. On, a job holding the queue for the person now lets go of it (Later),
-        but one whose emailed code the desk is reading itself: that one once its code is in, or no longer looked for
-        (_tick)."""
+        """Don't wait for me, turned on or off. On, a job holding the queue for the person now lets go of it
+        (Later)."""
         self.dont_wait = on
         if on:
-            for run in [r for r in self.runs.values() if r.blocking and not self._desk_reads_code(r)]:
+            for run in [r for r in self.runs.values() if r.blocking]:
                 self.later(run.job_id)
         self._wake.set()
+
+    def _hold_for_them(self, run: Run) -> None:
+        """The queue held for this job's sign-in or code after all, its pause having let go."""
+        if run.status != "needs_you":
+            return
+        if self._person_at(run) is not None:
+            self._behind.add(run.job_id)
+        run.blocking, run.left = True, False
+        self._codes_owed.pop(run.job_id, None)
+
+    def _code_came(self, run: Run) -> None:
+        """This job's emailed code is in (the desk typed it, or the person got it past its step): nothing of it is
+        still on its way."""
+        self._codes_owed.pop(run.job_id, None)
 
     def _dont_wait(self, run: Run) -> bool:
         """Does this job's sign-in or code leave the queue going? With "Don't wait for me", and always for autopilot's:
@@ -4590,8 +4605,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     stop = (run.reason.replace(str(watch.get("said") or ""), "", 1), run.code)
                     run.watch_for = None
                     self._log(run, "you did that in the desk's browser window, so the desk carried on by itself")
-                self._draft_off(run)
-                run.in_their_hands = True
+                # (the desk typed the code and nobody touched the tab: nothing there is the person's)
+                desks = (run.need == "email_code" and run.mail_done
+                         and max(run.active_at, run.tab_changed) <= run.paused_at)
+                if run.need == "email_code":
+                    self._code_came(run)
+                if not desks:
+                    self._draft_off(run)
+                    run.in_their_hands = True
                 if run.need != "email_code" or max(run.active_at, run.tab_changed) > run.paused_at:
                     run.tab_touched = True
                     run.idle_since = 0.0  # (their own act there: its days start again, let_go_one)
@@ -5333,6 +5354,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     # skipped (or resumed) while its tab was being looked at: a tab closed by
                     # Skip reads as moved on, and the job would start again by itself
                     return
+                if blocker.need == "email_code":
+                    self._code_came(blocker)
                 if blocker.need != "email_code" or max(blocker.active_at, blocker.tab_changed) > blocker.paused_at:
                     blocker.tab_touched = True
                     blocker.idle_since = 0.0  # (as in _pick_up_left)
@@ -5345,8 +5368,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     pass
             elif over := self._code_wait_over(blocker):
                 self._go_on_without(blocker, over)
-            elif self._dont_wait(blocker) and not self._desk_reads_code(blocker):
-                # (Don't wait for me: held only while the desk read its code itself; in now, or no longer looked for)
+            elif blocker.need == "email_code" and not blocker.mail_texted and self._reads_mail(blocker):
+                # (the desk reads its code since it paused: Claude began watching, a password was saved)
+                self._codes_owed[blocker.job_id] = (blocker, blocker.paused_at)
+                self._go_on_without(blocker, "the desk reads its emailed code itself, so the other jobs went ahead")
+            elif self._dont_wait(blocker):
                 self._go_on_without(blocker, "Keep other jobs going is on, so the other jobs went ahead"
                                     if self.dont_wait else
                                     "autopilot's jobs never hold the others, so the other jobs went ahead")
@@ -5766,6 +5792,22 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         return next((r for r in self.runs.values() if r is not run and self._holds_for_code(r)
                      and self._same_employer(r, run)), None)
 
+    def _sender_mate(self, run: Run) -> Run | None:
+        """Another EMPLOYER's job whose code may come from the same sender as this one's (Oracle's own address), with no
+        code yet and not late (CODE_LATE): this one's code-sending step waits for it, so the two are never on the way
+        together. Once it's late, this one goes, and takes only mail that names its employer (_named_only)."""
+        late = time.time() - CODE_LATE - MAIL_POLL_SECONDS
+        senders: set[str] | None = None
+        for r in self.runs.values():
+            if (r is run or self._same_employer(r, run) or not self._holds_for_code(r) or r.mail_done or r.mail_texted
+                    or _mail_from(r) <= late or not self._wants_code(r) or self._turned_down_code(r)
+                    or not self._reads_mail(r)):
+                continue
+            senders = self._mail_senders(run) if senders is None else senders
+            if mailbox.senders_meet(self._mail_senders(r), senders):
+                return r
+        return None
+
     def _mail_mates(self, run: Run) -> list[Run]:
         """The other jobs of this one's employer whose code the desk may still read, each with its claim on what comes:
         given up once its window is over, its tab closed or its wait over. Earliest first."""
@@ -5975,12 +6017,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         try:
             while run.status not in ("skipped", "submitted"):
                 other = self._inbox_holder(run) or self._hands_on(run)
-                mate = self._code_holder(run) if mates and other is None else None
+                mate = self._code_holder(run) or self._sender_mate(run) if mates and other is None else None
                 if other is None and mate is None:
                     break
                 why = f"{(other or run).company or 'another job'} is signing in or waiting on an email"
                 if mate is not None:
-                    why = f"{mate.company}'s emailed code for another of your applications comes first"
+                    why = (f"{mate.company}'s emailed code for another of your applications comes first"
+                           if self._same_employer(mate, run) else
+                           f"{mate.company}'s emailed code comes from the same address, so it comes first")
                     run.inbox = False
                     if run.job_id not in self._off:
                         self._off.add(run.job_id)
@@ -6853,10 +6897,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.account_answers = {}  # (answers from an account form's card go into that form alone, on the way back)
         # (paused for their hands while they're at another job's tab, filled at once with it: its turn comes next, its
         # tab brought up then; one brought up as it paused, before this, isn't behind)
-        # ("Don't wait for me": its card waits, the queue goes on; but not past an emailed code the desk reads itself,
-        # which holds it while it's looked for, a minute as a rule: the inbox is one, and a later job's code step could
-        # take this one's code, come late from the same sender, as its own: the review of 0.3.240)
-        lets_go = need in HANDS_ON and self._dont_wait(run) and not (need == "email_code" and self._reads_mail(run))
+        # ("Don't wait for me": its card waits, the queue goes on. An emailed code the desk reads itself never holds
+        # other employers' jobs, whatever that setting says: a later job that could take its late code waits for it at
+        # its own code step, or takes only mail naming its employer: _sender_mate, _named_only)
+        reads = need == "email_code" and self._reads_mail(run)
+        lets_go = need in HANDS_ON and (reads or self._dont_wait(run))
+        if need == "email_code":
+            if reads:
+                self._codes_owed[run.job_id] = (run, time.time())
         held = need in HANDS_ON and not lets_go
         if held and self._person_at(run) is not None:
             self._behind.add(run.job_id)
@@ -7610,6 +7658,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 return _Then.AGAIN
         elif lap.kind == "form":
             run.desk_code = 0  # (its code's step is over)
+            self._code_came(run)
             run.inbox, run.inbox_since = False, 0.0  # into its application: another job's sign-in may go ahead
         if lap.view in ("consent", "email", "options"):
             # the desk's to take on only where it began making the account (settings.manage_accounts);
@@ -7951,6 +8000,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                             "The desk carries on by itself after that." + watching,
                             seen=lap.data, code="email_code")
                 run.mail_texted = _texted(lap.data)
+                if run.mail_texted and not self._dont_wait(run):
+                    self._hold_for_them(run)  # (no inbox has it: theirs, as the setting says)
                 return _Then.STOP
             # The link opens in the person's own browser, which leaves this tab where it is
             self._pause(run, "email_code", "Open the link the site just emailed you, then reload this job's tab in the "
@@ -14323,6 +14374,12 @@ def _employer_mail_domains(company: str, hosts: set[str], own: str = "") -> set[
     return {d for d in out if "." in d and not any(d == p or d.endswith("." + p) for p in never)}
 
 
+def _employer_names(name: str) -> set[str]:
+    """An employer's name as a mail's subject may say it. "Tokyo Electron (TEL)": the name, and the one in brackets."""
+    return {n for n in (norm(x) for x in (re.sub(r"\(.*?\)", " ", name), *re.findall(r"\((.*?)\)", name)))
+            if len(n) >= 3}
+
+
 def _another_employers_mail(company: str, own: frozenset[str]) -> Callable[[str, str], bool] | None:
     """Whether a code's mail is another job's by its subject: mail from a job system's shared address (not the
     employer's own domains, `own`) whose subject names another employer on the person's lists and not this one.
@@ -14330,13 +14387,9 @@ def _another_employers_mail(company: str, own: frozenset[str]) -> Callable[[str,
     after onsemi's wait ended, and American Express, waiting a minute later, put it in). None when there's nothing
     to tell by. Employers whose names begin with the same two words (Grand Canyon Education and Grand Canyon
     University) aren't told apart this way."""
-    def names(name: str) -> set[str]:  # "Tokyo Electron (TEL)": the name, and the one in brackets
-        return {n for n in (norm(x) for x in (re.sub(r"\(.*?\)", " ", name), *re.findall(r"\((.*?)\)", name)))
-                if len(n) >= 3}
-
     try:
-        mine = names(company)
-        theirs = {n for c in every_employer() for n in names(str(c.get("name") or ""))} - mine
+        mine = _employer_names(company)
+        theirs = {n for c in every_employer() for n in _employer_names(str(c.get("name") or ""))} - mine
     except Exception:  # (an entry of the person's written oddly: told by sender alone, as before)
         return None
     # (not told apart where their names begin with the same two words, or one is the other's first word: Grand

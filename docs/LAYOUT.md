@@ -95,7 +95,11 @@ Moved here from CLAUDE.md word for word. Read the lines of the files you are abo
     with the messages Claude reads in Gmail for the desk's mail requests: `pipeline_mail.MailAsk`, `mail_requests`,
     `give_mail`, and `mailwatch.py`, the `job-apply-wait-mail` watch Claude runs in the background). Where one
     employer's jobs wait on codes together they take turns (`Applier._mail_first`, `_mail_mates`), and which mail each
-    may claim is `pipeline_mail._look_in_mail`'s (docs/RULES.md, Passwords); a link's or a reset's wait takes no turn;
+    may claim is `pipeline_mail._look_in_mail`'s (docs/RULES.md, Passwords); a link's or a reset's wait takes no turn. A code the
+    desk reads never holds other employers' jobs; where two employers' codes can come from one sender, `_sender_mate`
+    holds the later one's sending step until the earlier code is late and `_named_only` keeps the later one to mail that
+    names it. `mail_from.json` keeps the sender domains the person named for an employer (`name_mail_domain`, kept to
+    that employer);
   - `tracker.py`: the SQLite tracker;
   - `never_reached.py`: applications recorded as sent that may never have reached the employer (a press versions before
     0.4.81 made on a posting's own page: Home's notice, "Apply again" and "It went in");

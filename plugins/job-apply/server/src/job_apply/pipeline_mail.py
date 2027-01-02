@@ -169,6 +169,8 @@ class MailMixin:
         updating: bool
         _wake: asyncio.Event
 
+        _codes_owed: dict[int, tuple[Run, float]]
+        def _code_came(self, run: Run) -> None: ...
         def _inbox_holder(self, run: Run) -> Run | None: ...
         def _mail_first(self, run: Run) -> Run | None: ...
         def _mail_mates(self, run: Run) -> list[Run]: ...
@@ -253,6 +255,34 @@ class MailMixin:
             run.employer_mail = frozenset(found)
         return {d for d in allowed | run.employer_mail if d}
 
+    def _named_only(self, run: Run, senders: set[str],
+                    others: Callable[[str, str], bool] | None) -> Callable[[str, str], bool] | None:
+        """`others` (is a mail another job's?), and with it, while another employer's job that asked before this one may
+        still have its code on the way from a shared sender: any mail of that sender's whose subject doesn't name this
+        job's employer. An earlier job's late code never goes into a later one."""
+        since = pipeline._mail_from(run)
+        theirs: set[str] = set()
+        for job_id, (r, at) in list(self._codes_owed.items()):
+            if time.time() - at > pipeline.CODE_HOLD_MOST:
+                del self._codes_owed[job_id]
+            elif (job_id != run.job_id and not self._same_employer(r, run) and pipeline._mail_from(r) < since
+                    and self._wants_code(r)):
+                their = self._mail_senders(r)
+                if mailbox.senders_meet(their, senders):
+                    theirs |= their
+        if not theirs:
+            return others
+        job = self.srv.tracker().get(run.job_id, with_description=False) or {}
+        company = str(run.company or job.get("company") or "")
+        mine = pipeline._employer_names(company) | pipeline._employer_names(pipeline._without_legal_ending(company))
+
+        def not_this_ones(domain: str, subject: str) -> bool:
+            if others is not None and others(domain, subject):
+                return True
+            said = f" {pipeline.norm(subject)} "
+            return _under(domain, theirs) and not any(f" {m} " in said for m in mine)
+        return not_this_ones
+
     def _own_mail(self, run: Run, senders: set[str]) -> frozenset[str]:
         """Which of a job's senders are the employer's own or one the person gave, not the job system's: the system's
         mail wins over theirs, and theirs about another kind of account isn't used (mailbox.search's `own`)."""
@@ -328,6 +358,7 @@ class MailMixin:
                 self._tell_spent(run, handed)
                 handed.said = handed.said or (False, run.mail_last)
             if run.mail_done:
+                self._code_came(run)
                 self.mail_asks.pop(run.job_id, None)
 
     async def _look_in_mail(self, run: Run, handed: MailAsk | None) -> None:
@@ -472,7 +503,7 @@ class MailMixin:
                                                                     if not _under(d, set().union(
                                                                         *mailbox.ATS_MAIL_DOMAINS.values()))))
             before = min(later) if later else None
-            others_mail = run.others_mail if want == "code" else None
+            others_mail = self._named_only(run, senders, run.others_mail or None) if want == "code" else None
             bound = None
             if login is None:
                 # Gmail's: only what came before another job on the same senders began a step that may email the
