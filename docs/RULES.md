@@ -149,10 +149,14 @@ a shorter line elsewhere, or not having been read.
   tab (fill it there, reload it), its stop's page is saved, nothing was done in it for 10 minutes, it is the job's only
   tab, every frame of it was listened to and heard nothing, and it is as the desk left it; never a page with a Submit, a
   review or a password, or one found hung; never a job that may have gone in, or whose email, account or password reset
-  may have, whose site said it had too many requests, or with terms ticked from memory; never one the person touched,
-  brought up or has in front (with their window elsewhere, the one last seen in front), with a question to be filled in
-  the tab, holding the queue, watched, queued or under way, or whose tab another job shares. Where unsure it is kept. The
-  card says so, and Carry on opens the job again.
+  may have, whose site said it had too many requests, or with terms ticked from memory; never one the person touched, one
+  in front of its window at that moment, one with a question to be filled in the tab, holding the queue, watched, queued
+  or under way, or whose tab another job shares. With a visible browser the window is asked which tab it shows only for
+  the tab about to be closed, just before, the page's own blur and focus handlers held meanwhile (one the page set to
+  hear them first, at the window, still does). What is kept is the tab in front then, not one looked at before: with the
+  person's window elsewhere no tab says it is in front. Where the browser's tabs stand in more than one window, or that
+  can't be read, none is closed. What the tab heard is asked again at the very end, so what they typed or pressed while
+  it was read keeps it. Where unsure it is kept. The card says so, and Carry on opens the job again.
 - **Looking on Indeed:** with `settings.indeed_search` (on unless the person turns it off; the page's "Also look on
   Indeed"), when Find jobs runs the desk keeps a request (`indeed.py`: `indeed_requests`, answered with `give_indeed`) of
   the person's job titles (at most 8, none holding an "@", a run of 4 digits or more, or over 60 characters) and their

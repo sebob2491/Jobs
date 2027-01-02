@@ -181,6 +181,19 @@ def _by_ja_id(element_id: str) -> str:
     return f'[data-ja-id="{element_id}"]'
 
 
+# The page's own blur and focus handlers hear nothing while in_front asks (it takes the keyboard away and gives it
+# back): held at the window, first in line, until the function this returns is called; by itself after 10 seconds, for
+# a page that answered too late for anyone to call it
+HOLD_FOCUS_JS = """() => {
+  const names = ['blur', 'focus', 'focusin', 'focusout'];
+  const hold = (e) => e.stopImmediatePropagation();
+  for (const n of names) window.addEventListener(n, hold, true);
+  const off = () => { for (const n of names) window.removeEventListener(n, hold, true); };
+  setTimeout(off, 10000);
+  return off;
+}"""
+
+
 class _Hung(Exception):
     """A page's script answered no read within READ_TIMEOUT (it hangs): what it holds is read as nothing."""
 
@@ -1959,6 +1972,9 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     "expression": ACTED_JS, "contextId": worlds[fid], "returnByValue": True}), TOUCH_WAIT)
                 if got.get("exceptionDetails") or (got.get("result") or {}).get("value") is not False:
                     return False
+        except _Hung:
+            _HUNG_TABS.add(tab)  # (noted, so the next look doesn't wait on it again)
+            return False
         except Exception:
             return False
         return True
@@ -1967,21 +1983,52 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
         """Did the tab's own page answer nothing the last time it was read for a whole READ_TIMEOUT (_bounded)?"""
         return tab in _HUNG_TABS
 
+    async def one_window(self, tab: Page) -> bool:
+        """Surely every tab of the browser stands in this tab's window (in_front knows only the window with the
+        keyboard: another window shows a tab of its own). False where any window can't be read."""
+        try:
+            windows = set()
+            for page in [tab, *(t for t in tab.context.pages if t is not tab and not t.is_closed())]:
+                session = await _bounded(self._devtools(page), TOUCH_WAIT)
+                try:
+                    got = await _bounded(session.send("Browser.getWindowForTarget"), TOUCH_WAIT)
+                    windows.add(got["windowId"])
+                finally:
+                    await _bounded(session.detach(), TOUCH_WAIT)
+                if len(windows) > 1:
+                    return False
+        except Exception:
+            return False
+        return True
+
     async def in_front(self, tab: Page) -> bool | None:
         """Is this the tab in front of the window the person is in? Playwright tells every tab it has the keyboard; with
         that off for the read, only that one has. A window the person isn't in says no for every tab of it, which of
-        them is in front not known so. None where it can't be asked. Its DevTools session is kept until the tab closes:
-        letting it go would leave the tab without the keyboard the desk's own typing counts on."""
+        them is in front not known so. Turning it off and on blurs and focuses the page: those events are held
+        (HOLD_FOCUS_JS) in every frame meanwhile. None where it can't be asked, and a tab that hangs is noted
+        (found_hung). Its DevTools session is kept until the tab closes: letting it go would leave the tab without the
+        keyboard the desk's own typing counts on."""
+        held: list[Any] = []
         try:
             session = self._focus_sessions.get(tab)
             if session is None:
                 session = self._focus_sessions[tab] = await _bounded(self._devtools(tab), TOUCH_WAIT)
                 tab.once("close", lambda _: self._focus_sessions.pop(tab, None))
             try:
-                await _bounded(session.send("Emulation.setFocusEmulationEnabled", {"enabled": False}), TOUCH_WAIT)
-                return await _bounded(tab.evaluate("document.hasFocus()"), TOUCH_WAIT) is not False
+                for frame in tab.frames:
+                    held.append(await _bounded(frame.evaluate_handle(HOLD_FOCUS_JS), TOUCH_WAIT))
+                try:
+                    await _bounded(session.send("Emulation.setFocusEmulationEnabled", {"enabled": False}), TOUCH_WAIT)
+                    return await _bounded(tab.evaluate("document.hasFocus()"), TOUCH_WAIT) is not False
+                finally:
+                    await _bounded(session.send("Emulation.setFocusEmulationEnabled", {"enabled": True}), TOUCH_WAIT)
             finally:
-                await _bounded(session.send("Emulation.setFocusEmulationEnabled", {"enabled": True}), TOUCH_WAIT)
+                for off in held:
+                    with contextlib.suppress(Exception):
+                        await _bounded(off.evaluate("(off) => off()"), TOUCH_WAIT)
+        except _Hung:
+            _HUNG_TABS.add(tab)
+            return None
         except Exception:
             return None
 

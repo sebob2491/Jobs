@@ -421,32 +421,6 @@ def test_a_tab_that_hangs_after_its_stop_stays_and_holds_nothing_up(srv, monkeyp
     assert kept and control and took < 10, took
 
 
-def test_a_tab_that_cant_be_asked_doesnt_take_the_place_of_the_one_last_in_front(srv, monkeypatch):
-    _soon(monkeypatch)
-    applier = Applier(srv)
-    real = config.Profile.settings.fget
-    monkeypatch.setattr(config.Profile, "settings", property(lambda p: dataclasses.replace(real(p), headless=False)))
-
-    async def go():
-        front, mute = await _stopped(srv, applier, 1), await _stopped(srv, applier, 2)
-
-        async def devtools(tab):
-            if tab is mute.page:
-                raise RuntimeError("no answer")
-            return await tab.context.new_cdp_session(tab)
-
-        async def asked(expression, *a, **k):
-            return False  # (the person is in another window: no tab says it has the keyboard)
-
-        monkeypatch.setattr(srv.browser, "_devtools", devtools)
-        front.page.evaluate = asked
-        applier._front_tabs = [front.page]
-        await applier._see_front([front, mute])
-        return applier._front_tabs == [front.page]
-
-    assert run(go())
-
-
 def test_skip_and_undo_on_a_put_away_job_open_it_again_with_no_hands(srv, monkeypatch):
     _soon(monkeypatch, kept=0)
     applier = Applier(srv)
@@ -483,3 +457,253 @@ def test_an_answer_half_typed_stays_as_the_card_is_drawn_again(srv):
             return await box.input_value()
 
     assert run(go()) == "Nights if needed"
+
+
+def _headed(monkeypatch, screen=True):
+    if screen and not os.environ.get("DISPLAY"):
+        pytest.skip("no screen: run under xvfb-run")
+    real = config.Profile.settings.fget
+    monkeypatch.setattr(config.Profile, "settings", property(lambda p: dataclasses.replace(real(p), headless=False)))
+
+
+def _after(monkeypatch, thing, name, then):
+    """thing.name answers, and `then` happens before its caller goes on."""
+    real = getattr(thing, name)
+
+    async def answered(*a, **k):
+        out = await real(*a, **k)
+        monkeypatch.setattr(thing, name, real)
+        await then()
+        return out
+
+    monkeypatch.setattr(thing, name, answered)
+
+
+@pytest.mark.parametrize("act", ["type", "click", "open"])
+@pytest.mark.parametrize("when", ["untouched_everywhere", "peek_held", "_drop_mark"])
+def test_what_the_person_does_as_the_tab_is_looked_at_keeps_it(srv, monkeypatch, act, when):
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+    done = []
+
+    async def go():
+        r = await _stopped(srv, applier, 1)
+        tab = r.page
+
+        async def person():
+            done.append(act)
+            if act == "type":
+                await tab.click("#shift")
+                await tab.keyboard.type("Nights")
+            elif act == "click":
+                await tab.click("button")
+            else:
+                async with tab.context.expect_page():
+                    await tab.evaluate("() => { window.open('about:blank'); }")
+
+        _after(monkeypatch, applier if when == "_drop_mark" else srv.browser, when, person)
+        await applier._put_away_tabs()
+        return tab.is_closed()
+
+    closed = run(go())
+    assert not (closed and done), "closed over what the person did"
+    assert done or when == "_drop_mark"  # (the mark is let go by the close: nothing comes between)
+
+
+def test_a_tab_turned_to_while_it_is_read_is_kept(srv, monkeypatch):
+    _soon(monkeypatch, kept=0)
+    _headed(monkeypatch)
+    applier = Applier(srv)
+
+    async def go():
+        runs = [await _stopped(srv, applier, n) for n in range(2)]
+        await runs[1].page.bring_to_front()
+        _after(monkeypatch, srv.browser, "peek_held", runs[0].page.bring_to_front)
+        await applier._put_away_tabs()
+        return runs[0].page is not None
+
+    assert run(go())
+
+
+@pytest.mark.parametrize("why", ["a second window", "a window that can't be read"])
+def test_with_a_second_window_no_tab_is_put_away(srv, monkeypatch, why):
+    """Only the window with the keyboard says which of its tabs it shows."""
+    _soon(monkeypatch, kept=0)
+    _headed(monkeypatch)
+    applier = Applier(srv)
+
+    async def go():
+        other = await srv.browser.new_tab()
+        context = other.context
+        if why == "a second window":
+            session = await context.new_cdp_session(other)
+            async with context.expect_page() as opened:
+                await session.send("Target.createTarget", {"url": "about:blank", "newWindow": True})
+            window = await opened.value
+        else:
+            real = srv.browser._devtools
+
+            async def devtools(tab):
+                if tab is other:
+                    raise RuntimeError("no answer")
+                return await real(tab)
+
+            monkeypatch.setattr(srv.browser, "_devtools", devtools)
+            await other.bring_to_front()
+        # (the stops come after: a tab new since a stop keeps it by itself)
+        runs = [await _stopped(srv, applier, n) for n in range(2)]
+        await (other if why != "a second window" else window).bring_to_front()
+        await applier._put_away_tabs()
+        return [r.page is None for r in runs]
+
+    assert run(go()) == [False, False]
+
+
+HEARD = """<input id=shift><iframe id=f srcdoc="<input id=inner>"></iframe>"""
+HEAR = """() => { window.heard = []; for (const n of ['blur', 'focus', 'focusin', 'focusout'])
+    for (const t of [document.querySelector('input'), document]) t.addEventListener(n, () => heard.push(n), true); }"""
+
+
+@pytest.mark.parametrize("where", ["#shift", "#inner"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_asking_which_tab_is_in_front_is_not_heard_by_the_page(srv, monkeypatch, where, fails):
+    _headed(monkeypatch)
+
+    async def go():
+        tab = await srv.browser.new_tab()
+        await tab.set_content(HEARD)
+        other = await srv.browser.new_tab()
+        await other.bring_to_front()
+        inside = where == "#inner"
+        box = tab.frame_locator("#f").locator(where) if inside else tab.locator(where)
+        await box.focus()
+        frame = tab.frames[1] if inside else tab.main_frame
+        await frame.evaluate(HEAR)
+        real = tab.evaluate
+        if fails:
+            async def refused(expression, *a, **k):
+                if "hasFocus" in expression:
+                    raise RuntimeError("no answer")
+                return await real(expression, *a, **k)
+
+            tab.evaluate = refused
+        said = await srv.browser.in_front(tab)
+        tab.evaluate = real
+        heard = await frame.evaluate("() => heard.slice()")
+        await box.blur()  # (and let go of afterwards: the page hears its own again)
+        return said, heard, await frame.evaluate("() => heard.length")
+
+    said, heard, later = run(go())
+    assert said is (None if fails else False)
+    assert heard == [] and later
+
+
+def test_only_the_tab_about_to_be_put_away_is_asked_whether_it_is_in_front(srv, monkeypatch):
+    _soon(monkeypatch, kept=1)
+    _headed(monkeypatch, screen=False)
+    applier = Applier(srv)
+    asked = []
+
+    async def in_front(tab):
+        asked.append(tab)
+        return True
+
+    async def one_window(tab):
+        return True  # (a browser with no screen can't say)
+
+    async def go():
+        monkeypatch.setattr(srv.browser, "in_front", in_front)
+        monkeypatch.setattr(srv.browser, "one_window", one_window, raising=False)
+        await _stopped(srv, applier, 1)
+        await _stopped(srv, applier, 2, need="login", code="sign_in")
+        await _stopped(srv, applier, 3, retry_at=time.time() + 600)
+        await _stopped(srv, applier, 4, need="captcha", code="captcha")
+        await _stopped(srv, applier, 5, need="ready", code="ready")
+        old = await _stopped(srv, applier, 6)
+        await applier._put_away_tabs()
+        return asked == [old.page]
+
+    assert run(go())
+
+
+def test_hung_tabs_are_noted_and_one_look_holds_nothing_up(srv, monkeypatch):
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+
+    async def go():
+        runs = [await _stopped(srv, applier, n) for n in range(8)]
+        control = await _stopped(srv, applier, 9)
+        tabs = [r.page for r in runs]
+        for tab in tabs:
+            await tab.evaluate("() => { setTimeout(() => { for (;;) {} }, 50); }")
+        await asyncio.sleep(0.5)
+        looks = []
+        for _ in range(4):
+            began = time.monotonic()
+            await applier._put_away_tabs()
+            looks.append(time.monotonic() - began)
+        noted = [srv.browser.found_hung(t) for t in tabs]
+        for tab in tabs:
+            await tab.close()
+        return looks, noted, control.page is None
+
+    looks, noted, control = run(go())
+    assert max(looks) < 5.5 and control and all(noted), (looks, noted, control)
+
+
+def test_a_tab_that_hangs_as_it_is_asked_whether_it_is_in_front_is_noted(srv, monkeypatch):
+    _headed(monkeypatch, screen=False)
+
+    async def go():
+        tab = await srv.browser.new_tab()
+        await tab.set_content(PAGE)
+        await tab.evaluate("() => { setTimeout(() => { for (;;) {} }, 50); }")
+        await asyncio.sleep(0.3)
+        said = await srv.browser.in_front(tab)
+        noted = srv.browser.found_hung(tab)
+        await tab.close()
+        return said, noted
+
+    assert run(go()) == (None, True)
+
+
+def test_no_further_tab_is_put_away_once_an_update_begins(srv, monkeypatch):
+    _soon(monkeypatch, kept=0)
+    applier = Applier(srv)
+
+    async def go():
+        runs = [await _stopped(srv, applier, n) for n in range(3)]
+        real = applier._put_away
+
+        async def put(r):
+            out = await real(r)
+            applier.updating = True
+            return out
+
+        monkeypatch.setattr(applier, "_put_away", put)
+        await applier._put_away_tabs()
+        return sum(r.page is None for r in runs)
+
+    assert run(go()) == 1
+
+
+def test_ticks_not_sent_yet_show_as_the_card_is_drawn_again(srv):
+    asked = [{"id": "1", "label": "Which shifts?", "kind": "select", "required": True, "multiple": True,
+              "options": ["Days", "Nights"]}]
+    desk, jobs = _stopped_desk(srv, {"Aa Fab": dict(status="needs_you", need="questions", questions=asked)})
+
+    async def go():
+        async with _desk_page(desk) as (page, _):
+            await page.wait_for_timeout(1000)
+            await page.evaluate("() => document.querySelectorAll('#needs [data-open][aria-expanded=false]')"
+                                ".forEach((b) => b.click())")
+            tick = page.locator("#needs [data-tick]").first
+            await tick.check(timeout=4000)
+            r = desk.applier.runs[jobs["Aa Fab"]]
+            r.put_away = True
+            r.reason += pipeline.PUT_AWAY_SAYS
+            said = page.locator("#needs").get_by_text("put away to save memory").first
+            await said.wait_for(state="attached", timeout=10000)
+            return await tick.is_checked(), await page.locator("#needs [data-several]").first.input_value()
+
+    assert run(go()) == (True, '["Days"]')

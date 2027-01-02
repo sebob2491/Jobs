@@ -320,6 +320,7 @@ DONE_TABS_KEPT = 3
 STOPPED_TABS_KEPT = 8
 PUT_AWAY_IDLE = 10 * 60
 PUT_AWAY_EVERY = 30  # seconds between looks for tabs to put away
+PUT_AWAY_LOOK = 3.0  # seconds one look starts on further tabs (a hung one takes a second); the rest wait for the next
 # The only stops whose tab may go: questions its card answers, where the card says nothing to do in the tab (_TAB_SAID).
 # Never a sign-in, an emailed code, a verification, a bot check, an account form, an assessment, a page that never came,
 # hung or had too many requests, or anything at or past the review page and its send
@@ -3148,7 +3149,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         self._behind: set[int] = set()
         self._shown: set[int] = set()  # jobs whose tab the person brought up themselves (focus)
         self._put_away_at = 0.0  # when stopped jobs' tabs were last looked over (_put_away_tabs; time.monotonic())
-        self._front_tabs: list[Any] = []  # the stopped jobs' tabs last seen in front, or brought up: kept (_see_front)
+        self._looked: dict[int, float] = {}  # when each job's tab was last looked at for that (those longest ago first)
         # the jobs under way waiting between their steps (_hold_for_site, _take_inbox)
         self._waiting: set[int] = set()
         # those of them waiting for an emailed code of their employer's (_take_inbox): none of the jobs at once (_full)
@@ -6772,26 +6773,17 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return
         stopped = sorted((r for r in waiting if not self.srv.browser.lost(r.page)), key=lambda r: r.paused_at,
                          reverse=True)
-        await self._see_front(stopped)
-        closed = False
-        for run in stopped[STOPPED_TABS_KEPT:]:
+        closed, began = False, time.monotonic()
+        for run in sorted(stopped[STOPPED_TABS_KEPT:], key=lambda r: self._looked.get(r.job_id, 0.0)):
+            if self.updating or time.monotonic() - began >= PUT_AWAY_LOOK:
+                break
+            self._looked[run.job_id] = time.monotonic()
             try:
                 closed = await self._put_away(run) or closed
             except Exception:  # (its tab stays)
                 logging.getLogger(__name__).warning("couldn't put job %s's tab away", run.job_id, exc_info=True)
         if closed:
             self._save_queue()
-
-    async def _see_front(self, stopped: list[Run]) -> None:
-        """Remember which stopped job's tab is in front of the window (Browser.in_front). Once the person is in another
-        window no tab says it is, and the one last seen so is still theirs to come back to."""
-        if config.Profile.load().settings.headless:
-            self._front_tabs = []
-            return
-        front = [r.page for r in stopped if r.page is not None and r.job_id not in self._slots
-                 and r.job_id not in self._driving and not self.srv.browser.found_hung(r.page)
-                 and await self.srv.browser.in_front(r.page) is True]
-        self._front_tabs = front or self._front_tabs
 
     async def _put_away(self, run: Run) -> bool:
         if not self._may_put_away(run):
@@ -6803,12 +6795,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
         async with browser._lock:  # (a press holds it: never closed in the middle of one)
             # (read under the lock, so nothing comes between what is read and the close)
-            if not still() or not await self._surely_untouched(run, page):
+            if not still() or not await self._surely_untouched(run, page) or not still():
                 return False
-            await self._drop_mark(run)
-            if not still():
-                return False
-            run.page, run.put_away, run.stop_boxes, run.left_page = None, True, None, None
+            # (the close lets the mark go, and nothing was done at its job cards: nothing is read between what was just
+            # asked and the close)
+            run.page, run.put_away, run.stop_boxes, run.left_page, run.cards_open = None, True, None, None, False
             run.reason += PUT_AWAY_SAYS
             with contextlib.suppress(Exception):
                 await page.close()
@@ -6820,16 +6811,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         pressed or typed in any frame of it, as the desk left it, and no page with a Submit, a review or a password.
         Whatever can't be told says no."""
         browser = self.srv.browser
-        others = [t for r in self.runs.values() if r is not run for t in [r.page, *r.opened_tabs] if t is not None]
-        # (one tab only: the person may have typed in its other one)
-        if browser.job_tabs(run.job_id, page, others) != [page] or any(
-                t is not page and not t.is_closed() for t in run.opened_tabs):
-            return False
-        if page in self._front_tabs:
-            return False
-        if not config.Profile.load().settings.headless and await browser.in_front(page) is not False:
-            return False
-        if not await browser.untouched_everywhere(page):
+
+        def only() -> bool:  # (one tab only: the person may have typed in its other one)
+            others = [t for r in self.runs.values() if r is not run for t in [r.page, *r.opened_tabs] if t is not None]
+            return browser.job_tabs(run.job_id, page, others) == [page] and not any(
+                t is not page and not t.is_closed() for t in run.opened_tabs)
+
+        # (asked first too: a page that hangs isn't read, for up to 20 seconds under the lock)
+        if not only() or not await browser.untouched_everywhere(page):
             return False
         data, text = await browser.peek_held(page, LEFT_CHARS)
         if any(isinstance(f, dict) and f.get("kind") == "password" for f in data.get("fields") or []):
@@ -6837,7 +6826,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if any(a.get("is_submit") and not a.get("cookie") for a in data.get("actions") or []) or any(
                 _REVIEWS.search(str(said)) for said in [data.get("title"), *(data.get("headings") or []), text]):
             return False
-        return not await self._touched_since_stop(run, run.left_mark, run.left_tabs, read=(data, text))
+        if await self._touched_since_stop(run, run.left_mark, run.left_tabs, read=(data, text)):
+            return False
+        # at the very end, as the person may have come to it while it was read
+        if not config.Profile.load().settings.headless and (
+                not await browser.one_window(page) or await browser.in_front(page) is not False):
+            return False
+        return await browser.untouched_everywhere(page) and only()
 
     def _may_put_away(self, run: Run) -> bool:
         """What the desk knows of a stopped job that lets its tab go (the tab itself is looked at too: _put_away)."""
@@ -11895,7 +11890,6 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if run.page is not None and not run.page.is_closed():
             try:
                 await run.page.bring_to_front()
-                self._front_tabs = [run.page]
             except Exception:
                 pass
 

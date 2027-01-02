@@ -2331,6 +2331,7 @@ function typedBack(el, typed) {
     if (!box) continue;
     if (box.type === "checkbox") box.checked = was.checked;
     else if (!box.value) box.value = was.value;
+    if (box.dataset.several !== undefined) for (const t of tickBoxes(box)) t.checked = answerOf(box).includes(t.value);
     if (was.touched) box.dataset.touched = was.touched;
   }
 }
