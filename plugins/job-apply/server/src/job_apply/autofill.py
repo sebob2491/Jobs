@@ -8673,15 +8673,40 @@ _IF_NO_ENTER = re.compile(
     r"\s+[\"'\u201c\u2018]?\s*(?:n\s*/\s*a\b|not applicable\b)", re.I)
 
 
+# What a sentence of a bare follow-up begins with, and all that its sentence for a No may say
+_IF_SENTENCE = re.compile(r"if (?:yes|so|no|not|the answer is (?:yes|no)|you answered (?:yes|no))\b", re.I)
+_NA_ALONE = re.compile(_IF_NO_ENTER.pattern + r"[\s\"'\u201d\u2019)]*(?:(?:here|in (?:this|the) (?:box|field|space))\s*)?",
+                       re.I)
+# What no "N/A" of the desk's is typed under: words that sign, waive or agree
+_NEVER_NA = re.compile(r"\bsign(?:s|ed|ing|ature)?\b|\binitials?\b|waiv|arbitrat|\bagree|consent|acknowledg|"
+                       r"\bcertif|\battest", re.I)
+
+
+def _asks_nothing_of_its_own(f: dict) -> bool:
+    """Is this box a bare follow-up: every sentence of its words one of "If yes, ..." or "If no, ..." (the No's saying
+    only what to enter), none a question or instruction of its own, and none that signs, waives, agrees or asks an ID
+    number?"""
+    words = " ".join(clean_label(str(f.get(k) or "")) for k in ("label", "sublabel")).strip()
+    if (_NEVER_NA.search(words) or _ID_NUMBER.search(words) or _asks_an_id(words) or _never_for_them(words)):
+        return False
+    said = [s for part in re.split(r"[.?!;]+", words) if (s := part.strip(" *\"'\u201c\u201d\u2018\u2019()"))]
+    return bool(said) and all(_IF_SENTENCE.match(s) and (not re.match(r"if (?:no|not|the answer is no|you answered no)\b",
+                                                                      s, re.I) or _NA_ALONE.fullmatch(s))
+                              for s in said)
+
+
 def _na_after_a_no(fields: list[dict], to_fill: list[dict], needs_input: list[dict], prof: Profile,
                    job: dict | None, file_inputs: int) -> None:
-    """A box that says itself what to enter for No ("If no, please enter N/A"), directly under a question answered No
-    from the profile or the person: "N/A". Never where the No is the desk's own (a sign-up's)."""
+    """A bare follow-up that says itself what to enter for No ("If yes, ... If no, please enter N/A"), with no answer
+    of its own planned, directly under a question answered No from the profile or the person, in its section: "N/A"
+    (_asks_nothing_of_its_own). Never where the No is the desk's own (a sign-up's)."""
     filled = {x["id"]: x for x in to_fill}
     for above, f in zip(fields, fields[1:]):
         if f.get("kind") not in ("text", "textarea") or f.get("disabled") or f.get("readonly") or f.get("signs") \
                 or not is_empty_value(f.get("value")) \
-                or not _IF_NO_ENTER.search(f"{f.get('label') or ''} {f.get('sublabel') or ''}"):
+                or f["id"] in filled or above.get("section") != f.get("section") \
+                or not _IF_NO_ENTER.search(f"{f.get('label') or ''} {f.get('sublabel') or ''}") \
+                or not _asks_nothing_of_its_own(f):
             continue
         if (put := filled.get(above["id"])) is not None:
             if put.get("rule") == SIGN_UP_DECLINED or polarity(put.get("value")) is not False:
@@ -8691,7 +8716,6 @@ def _na_after_a_no(fields: list[dict], to_fill: list[dict], needs_input: list[di
             if polarity(above.get("value")) is not False or ans is None or polarity(ans.value) is not False:
                 continue
         needs_input[:] = [x for x in needs_input if x.get("id") != f["id"]]
-        to_fill[:] = [x for x in to_fill if x["id"] != f["id"]]
         to_fill.append({"id": f["id"], "label": f.get("label", ""), "value": "N/A", "rule": "not_applicable"})
 
 

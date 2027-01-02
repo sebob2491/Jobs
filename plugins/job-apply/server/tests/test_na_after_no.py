@@ -14,9 +14,9 @@ def box(label=ASKS, **more):
     return {"id": "2", "kind": "text", "label": label, "value": "", "required": True, **more}
 
 
-def above(value="", label="Do you have a relative who works here?"):
+def above(value="", label="Do you have a relative who works here?", **more):
     return {"id": "1", "kind": "radio_group", "label": label, "options": ["Yes", "No"], "value": value,
-            "required": True}
+            "required": True, **more}
 
 
 def put(fields, prof=PROF):
@@ -36,3 +36,32 @@ def test_the_box_says_what_to_enter_for_the_no_above(shown):
 ])
 def test_nowhere_else(fields):
     assert put(fields) != "N/A"
+
+
+SPONSORED = "Will you now or in the future require sponsorship?"
+
+
+@pytest.mark.parametrize("fields", [
+    [above("No", SPONSORED), box('Do you have any relatives employed by us? If yes, list their names. If no, please '
+                                 'enter "N/A".')],
+    [above("No", SPONSORED), box('Have you ever been convicted of a felony? If yes, explain. If no, enter N/A')],
+    [above("No", SPONSORED), box('Are you bound by a non-compete agreement? If so, describe it. If no, enter N/A.',
+                                 kind="textarea")],
+    [above("No", SPONSORED), box('List any relatives employed by us. If no, enter N/A.')],
+    [above("No", SPONSORED, section="Work authorization"), box('If yes, list names. If no, enter N/A',
+                                                               section="Relatives")],
+    [above("No", SPONSORED), box('If yes, sign. If no, enter N/A to waive your right to arbitration')],
+    [above("No", SPONSORED), box('Social Security Number. If no, enter N/A')],
+    [above("No", SPONSORED), box('Signature: if no, enter N/A')],
+    [above(), box('If yes, initials. If no, enter N/A')],
+    [above(), box('If yes, enter your SSN. If no, enter N/A')],
+])
+def test_never_under_a_no_that_is_not_its_question(fields):
+    assert put(fields, Profile({"answers": [{"match": "sponsorship", "answer": "No"},
+                                            {"match": "relative who works here", "answer": "No"}]})) != "N/A"
+
+
+def test_never_over_the_profiles_own_answer():
+    prof = Profile({"answers": [{"match": "relative who works here", "answer": "No"},
+                                {"match": "name of the relative", "answer": "Jane Doe"}]})
+    assert put([above(), box('If yes, give the name of the relative. If no, enter N/A')], prof) != "N/A"
