@@ -7919,11 +7919,15 @@ def _with_context(fields: list[dict]) -> list[dict]:
 def unset_choice(f: dict) -> bool:
     """A list still on its own first choice, where that says nothing is chosen: Taleo's "Not Specified" (Kforce's
     Closest Metropolitan City: Country, State/Province and Region, live run 10, Oct 2026), read as answered. A
-    "Not Specified" picked further down a list (a self-identification's decline) is an answer."""
+    "Not Specified" picked further down a list (a self-identification's decline) is an answer. And a required list of
+    any kind that shows it and that the page still marks wrong: the page says nothing is chosen there."""
     options = f.get("options") or []
     value = norm(f.get("value"))
-    return f.get("kind") == "select" and bool(options) and value in ("not specified", "unspecified") \
-        and norm(options[0]) == value
+    if value not in ("not specified", "unspecified"):
+        return False
+    if f.get("invalid") and f.get("required") and f.get("kind") in ("select", "listbox", "combobox"):
+        return True
+    return f.get("kind") == "select" and bool(options) and norm(options[0]) == value
 
 
 def site_default(f: dict) -> bool:
@@ -8704,7 +8708,9 @@ def _plan_field(f: dict, fields: list[dict], prof: Profile, job: dict | None, ov
     # one read with a placeholder alone, "No Selection", hasn't shown its entries yet (SuccessFactors fetches
     # them on the first open: Edwards Vacuum's veteran list, run 107), so the answer goes to the fill, which
     # waits for them: never "not one of its choices" of a list that has shown none)
-    options = (f.get("options") or [])[1:] if unset else (f.get("options") or [])
+    options = f.get("options") or []
+    if unset and options and norm(options[0]) == norm(f.get("value")):
+        options = options[1:]
     if options and all(is_empty_value(o) for o in options):
         options = []
     ans = resolve_field({**f, "options": options}, prof, job, file_inputs, unmatched=missed)

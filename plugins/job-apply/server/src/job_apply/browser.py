@@ -38,7 +38,7 @@ from playwright.async_api import (
 
 from . import config, desk_link, tally
 from .ats import detect_ats
-from .autofill import (_NOT_THEIR_SITE, _SITE_WORDS, _own_website, asks_citizenship_status, choose_option,
+from .autofill import (_NOT_THEIR_SITE, _SITE_WORDS, _own_website, asks_citizenship_status, choose_option, unset_choice,
                        choose_place, date_form, is_empty_value, is_own_site, names_a_status, norm, parse_date,
                        picked_before, polarity, row_says, still_says)
 from .browser_blocks import BlocksMixin
@@ -1482,7 +1482,7 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     # (nor a date picker's: its calendar has days, not choices, and on Eightfold it opens as a
                     # dialog that holds the focus, issue #112, note 41)
                     if (f["kind"] in ("listbox", "combobox") and not f.get("options") and not f.get("disabled")
-                            and not f.get("date") and is_empty_value(f.get("value"))):
+                            and not f.get("date") and (is_empty_value(f.get("value")) or unset_choice(f))):
                         f["options"] = await self._read_listbox_options(page, f)
                         self._fields[f["id"]] = f
             return {"url": page.url, "title": await _page_title(page), **data}

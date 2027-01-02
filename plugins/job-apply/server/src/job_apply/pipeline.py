@@ -2837,6 +2837,20 @@ def _phone_retries(data: dict[str, Any], prof: config.Profile, theirs: Collectio
     return out
 
 
+def _wrong_filled(data: dict[str, Any], asked: Collection[str]) -> list[dict[str, Any]]:
+    """The application's boxes that show an answer the page marks wrong, as a card's questions (beside `asked`, the ids
+    it asks already): never a file, a lone tick box, a password, an ID number or a secret."""
+    out = []
+    for f in _application_boxes(data):
+        label = clean_label(f.get("label") or "")
+        if (not f.get("invalid") or str(f.get("id")) in asked or is_empty_value(f.get("value")) or not label
+                or f.get("kind") in ("file", "password", "checkbox") or f.get("aside") or f.get("disabled")
+                or f.get("readonly") or f.get("secret") or _ID_NUMBER.search(label) or _KEPT_OUT.search(norm(label))):
+            continue
+        out.append({**asked_with(f, _QUESTION_KEYS), "required": True, "error": "the page doesn't take what's in it"})
+    return out
+
+
 def _marked_wrong_said(data: dict[str, Any], asked: Collection[str]) -> str:
     """What else the page marks wrong beside the boxes a card asks (`asked`, their ids): each by its label, with the
     page's own short message where one names it, and no box's value in it."""
@@ -6577,6 +6591,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                       **({"error": "the page didn't keep what was filled in"} if f in lost
                          else {"error": "the page doesn't take what's in it"} if f in refused else {})}
                      for f in boxes]
+        questions += _wrong_filled(data, {str(f.get("id")) for f in left})
         questions = self._boxes_asked(run, data, questions)
         them = "it" if len(boxes) == 1 else "them"
         more = _more_boxes_said(questions)
@@ -6593,7 +6608,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                               for f in files if f.get("refused"))
                     + (f" Attach the file {_left_said(files)} wants there too, then press Carry on."
                        if files and boxes else "")
-                    + _marked_wrong_said(data, {str(f.get("id")) for f in left}),
+                    + _marked_wrong_said(data, {str(f.get("id")) for f in [*left, *questions]}),
                     questions,
                     code="box_not_filled" if lost or files and not boxes else "box_refused_answer" if refused
                     else "questions")
@@ -8732,6 +8747,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         short = self._short_entries(run) if on_experience else {}
         if short:  # (first on the card: the rest of what it needs comes after)
             gaps = f"{_short_said(_site(run, lap.data), short)} {gaps}".strip()
+        if pending:  # (a card is to be made: what the page marks wrong beside them is asked on it too)
+            pending += _wrong_filled(lap.data, {str(q.get("id")) for q in pending})
         pending = self._boxes_asked(run, lap.data, await self._said_above(pending))
         # (as it's left, gone on from or stopped on, where the person may take it on themselves: what on it isn't the
         # profile's or theirs, but the boxes they're asked about now)
@@ -11536,12 +11553,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                  *([moved] if moved else []), *([f"the page shows errors: {said}"] if said else [])]
         before = ("Submit was pressed for this job before and no confirmation showed, so it may have gone through: "
                   "check your email or the site first. " if run.pressed_before else "")
+        asks = [{**asked_with(f, _QUESTION_KEYS), "required": True} for f in left if f.get("kind") != "file"]
+        asks += _wrong_filled(data, {str(f.get("id")) for f in left})
         self._pause(run, "stuck",
                     before + "Not ready to submit: " + "; ".join(parts)
                     + ". Fix it in the desk's browser window, then press Carry on: the desk checks the page again.",
-                    self._boxes_asked(run, data, [{**asked_with(f, _QUESTION_KEYS), "required": True}
-                                                  for f in left if f.get("kind") != "file"]),
-                    code="review_errors")
+                    self._boxes_asked(run, data, asks), code="review_errors")
         return True
 
     async def _last_looked_over(self, run: Run, press: OwnPress) -> bool:
