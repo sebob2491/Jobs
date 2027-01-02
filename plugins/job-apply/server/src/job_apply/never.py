@@ -315,7 +315,7 @@ _PLAIN_WORDS = frozenset("""
     acknowledgment act advance agree agreed agreeing agreement agreements all also alter altered am an and any
     applicable applicant applicants application applied apply applying are arrangement as associate associates
     assurance at at-will authority authorized aware bank bargaining basis be been being below between both but by
-    can cannot cause ceo certify changed check checking chief clicking collective company conditions considered
+    can cannot cause ceo certify changed check checking chief clicking collective company conditions consents considered
     constitute constitutes construed continuance continue continued contract contracts contractual contrary
     corporation correct could create created creates definite designee director discretion dismiss dismissal
     dismissed district do document does duly duration during each either employ employed employee employees employer
@@ -368,6 +368,45 @@ _PIECE = re.compile(r"((?<=[.!?;])\s+|\n+)")
 _TERMINATED_TOO = re.compile(r"\band (?:my |your )?compensation(?= (?:can|may) be (?:terminated|ended)\b)", re.I)
 
 
+# A claim about the person beside it ("that I am legally authorized", "I have not been employed here"), but that they
+# have read or received it, or what holds once they're hired
+_NOT_A_CLAIM = re.compile(
+    r"\b(?:if|when|once|should|unless) I (?:am|have been) (?:\w+ )?(?:employed|hired|offered|selected)\b|"
+    r"\bI (?:have |had |'ve )(?:carefully )?(?:read|received)\b", re.I)
+_OWN_CLAIM = re.compile(
+    r"\bI(?:, the (?:undersigned|applicant),)?(?: (?:\w+ly|also|hereby|do|did))?(?: (?:not|never))?"
+    r"(?: (?:am|was|have|had)|'m|'ve)\b|"
+    r"\b(?:and|or|but|nor),? (?:\w+ly )?(?:am|was|have(?! (?:read|received)))\b", re.I)
+# and what is agreed to beside it: to stay on, a contract, the employer's own way of settling things
+_STAYS_ON = re.compile(r"\b(?:shall|will|must|agree to)(?: \w+ly)?(?: not)? (?:remain|continue)\b"
+                       r"(?! (?:to be )?(?:an? )?at[-\s\u2010-\u2015]will\b)", re.I)
+_A_BINDING = re.compile(r"\b(?:is|are|be|constitutes?|creates?|forms?) (?:a |an )(?:\w+ )?contract\b", re.I)
+_NEGATED = re.compile(r"\b(?:no|not|nor|neither|nothing)\b", re.I)
+_SUBMITS_TO = re.compile(r"\bsubmit(?:s|ted|ting)? to\b|\b(?:legal|dispute|grievance) (?:procedure|process)", re.I)
+# A name may stand in a plain statement only as the employer's: "with X", "by X", "X is an at-will employer", and never
+# as what is agreed to or a thing's name ("the Employee Solutions Program", "a Credit Check")
+_NAMED_AS = re.compile(r"\b(?:with|by|at)\s+(?:the\s+)?$", re.I)
+_TAKEN_ON = re.compile(r"\b(?:bound|abide|comply|compliance|accordance|agree\w*|accept\w*)\s+(?:with|by|at)\s+"
+                       r"(?:the\s+)?$", re.I)
+_A_THING = re.compile(r"(?:program|plan|agreement|procedure|process|polic(?:y|ie)|check|screen|test|rule|handbook|"
+                      r"arrangement|term)s?", re.I)
+_IS_THE_EMPLOYER = re.compile(r"\s+is an at[-\s\u2010-\u2015]will employer\b", re.I)
+
+
+# (the site's own documents, no one's name)
+_SITE_DOCUMENT = re.compile(r"\bTerms of (?:Use|Service)\b")
+
+
+def _the_employers_name(said: str, start: int, end: int) -> bool:
+    """Do the words said[start:end], none of them a plain statement's, stand as the employer's name and no more?"""
+    following = re.match(r"(?:'s)?\W*([^\W\d_]*)", said[end:])
+    if any(_A_THING.fullmatch(w) for w in [*re.findall(r"[^\W\d_]+", said[start:end]),
+                                            following.group(1) if following else ""]):
+        return False
+    before = said[:start]
+    return bool(_IS_THE_EMPLOYER.match(said, end) or _NAMED_AS.search(before) and not _TAKEN_ON.search(before))
+
+
 def _plain_at_will(said: str) -> bool:
     """Is this one sentence a statement that employment is at will, and nothing else: every word of it one of such a
     statement's (_PLAIN_WORDS) or a name's, no terms of the job beside it, and no employment contract but one it says
@@ -378,9 +417,25 @@ def _plain_at_will(said: str) -> bool:
             or _ITS_TERMS.search(_NO_CONTRACT.sub(" ", said)) \
             or _never_for_them(said, but={"at-will", BOX_WORDS}):  # (a right given up by a name: "Arbitration")
         return False
-    words = re.findall(r"[^\W_]+(?:['-][^\W_]+)*", _TERMINATED_TOO.sub(" ", said))
-    others = [w for w in words
-              if not {re.sub(r"'s?$", "", part) for part in re.split(r"(?<!\bat)-", w.lower())} <= _PLAIN_WORDS]
+    if _OWN_CLAIM.search(_NOT_A_CLAIM.sub(" ", said)) or _STAYS_ON.search(said) or _SUBMITS_TO.search(said) \
+            or any(not _NEGATED.search(said, 0, m.start()) for m in _A_BINDING.finditer(said)):
+        return False
+    said = _SITE_DOCUMENT.sub("terms", _TERMINATED_TOO.sub(" ", said))
+    found = list(re.finditer(r"[^\W_]+(?:['-][^\W_]+)*", said))
+    words = [m.group() for m in found]
+    unknown = [m for m in found
+               if not {re.sub(r"'s?$", "", p) for p in re.split(r"(?<!\bat)-", m.group().lower())} <= _PLAIN_WORDS]
+    others = [m.group() for m in unknown]
+    names: list[list[int]] = []  # (each run of them: "Example Fab", "Acme Foods, LLC")
+    for m in unknown:
+        between = said[names[-1][1]:m.start()] if names else None
+        if between is not None and (re.fullmatch(r"(?:'s)?(?: ?& ?| )", between)
+                                    or between == ", " and m.group() in ("LLC", "Inc", "Ltd", "LP", "Corp", "Co")):
+            names[-1][1] = m.end()
+        else:
+            names.append([m.start(), m.end()])
+    if not all(_the_employers_name(said, start, end) for start, end in names):
+        return False
     # (a name has a capital where the words around it have none: in a line all in capitals it can't be told)
     return not others or len(others) <= 6 and all(w[0].isupper() for w in others) \
         and sum(w[0].islower() for w in words) > 2 * len(others)
