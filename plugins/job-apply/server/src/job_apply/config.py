@@ -1929,7 +1929,8 @@ def kind_titles(prof: Profile) -> list[str]:
 
 # A bank entry's keys that say when it is asked and what else answers it (question_bank.yaml's head notes): the desk's,
 # never the page's
-BANK_RULES = ("no_from", "yes_from", "all_of", "minors_only", "hourly_only", "job_held_only", "numeric", "from_profile")
+BANK_RULES = ("no_from", "yes_from", "all_of", "minors_only", "hourly_only", "job_held_only", "numeric", "from_profile",
+              "no_only")
 
 
 def _bank_entries() -> list[dict[str, Any]]:
@@ -1962,7 +1963,7 @@ def question_bank() -> list[dict[str, Any]]:
     with the person's answer from answers.yaml where they gave one ("answer"), and how many of the nightly's
     applications asked it ("seen": the desk's card shows the most asked first)."""
     given = {a.get("bank"): a.get("answer") for a in saved_answers() if a.get("bank")}
-    keys = ("id", "ask", "kind", "choices", "match", "example", "seen", "plain", *BANK_RULES)
+    keys = ("id", "ask", "kind", "choices", "match", "example", "seen", "plain", "card_only", *BANK_RULES)
     return [{k: e[k] for k in keys if k in e} | {"answer": given.get(e["id"])} for e in _bank_entries()]
 
 
@@ -2033,6 +2034,20 @@ def save_bank_answer(bank_id: str, answer: Any) -> None:
         if answer not in (None, ""):
             entries.insert(0, {"match": entry["match"], "answer": answer, "bank": bank_id})
         _write_answers(data, entries)
+
+
+def forget_records() -> None:
+    """Take out every kept answer to a question whose Yes is asked each time (question_bank.yaml's no_only: a felony),
+    from the common questions and from cards: the person has just said Yes to one."""
+    from .autofill import is_a_record  # (autofill reads this module)
+
+    with ANSWERS_LOCK:
+        data = _answers_file()
+        old = data.get("answers")
+        listed = old if isinstance(old, list) else []
+        kept = [a for a in listed if not (isinstance(a, dict) and is_a_record(a))]
+        if len(kept) != len(listed):
+            _write_answers(data, kept)
 
 
 # The first-run setup's screen of quick questions: entries of the question bank, each answered and kept as the Common

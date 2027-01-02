@@ -174,6 +174,7 @@ NEVER = [
     ("What is your gender?", "text", "Woman"),
     ("What is your desired salary?", "text", "90000"),
     ("Have you ever been convicted of a felony?", "text", "No"),
+    ("Have you ever been convicted of a felony?", "select", "No"),
     ("Citizenship Status", "text", "Citizen"),
     ("Security question: your first pet's name", "text", "Rex"),
     ("Referred by", "text", "Example Fab recruiter"),

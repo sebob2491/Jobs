@@ -861,7 +861,7 @@ _NOT_THEM = re.compile(r"\b(?:not|n[\u2019']t|excluding|exclud\w*|except|other\s
 # ...as it names them, once "U.S." has lost its dots: "..., national, lawful permanent resident, refugee or asylee",
 # "...or green card holder (as defined by 8 U.S.C. 1324b(a)(3))"; and "Are you a U.S. person", with the same said of it
 _PERSON_NAMED = (r"(?:an?\s+)?(?:other\s+)?(?:us\s+|usa\s+|united\s+states\s+)?(?:citizen|national|(?:lawful\s+|"
-                 r"legal\s+)?permanent\s+residen(?:t|ce)(?:\s+alien)?|green\s+card(?:\s+holder)?|refugee|asylee|"
+                 r"legal\s+)?permanent\s+residen(?:t|ce)(?:\s+alien)?|green\s+card(?:\s+holder)?|refugee|(?:political\s+)?asylee|"
                  r"(?:person\s+)?granted\s+asylum|protected\s+individual|person)s?"
                  r"(?:\s+of\s+the\s+(?:us|usa|united\s+states(?:\s+of\s+america)?))?")
 _CITE = (r"(?:8\s+usc\s*(?:\u00a7\s*)?1324b(?:\s*\(\w+\))*|22\s+cfr\s*(?:\u00a7\s*)?120(?:\.\d+)*|"
@@ -871,14 +871,22 @@ _RULES_NAMED = (r"(?:(?:the\s+)?(?:itar|ear)(?:\s*/\s*(?:itar|ear))?|(?:the\s+)?
                 rf"regulations?)(?:\s*\((?:ear|itar)\))?|{_CITE})")
 _DEFINITION = (rf"(?:as\s+(?:that\s+term\s+is\s+)?defined\s+(?:by|in|under)|under)\s+{_RULES_NAMED}(?:\s*(?:and|or|"
                rf"/)\s*{_RULES_NAMED})?(?:\s*\(\s*{_CITE}\s*\))?")
-# ("green card" holder), in brackets of its own right after a person's name, its quotes or none
-_GREEN_CARD = r"(?:\s*\(\s*[\"'\u201c\u201d]?green\s+card[\"'\u201c\u201d]?\s+holder\s*\))?"
+# ("green card" holder), in brackets of its own right after a person's name, its quotes (around either, or both words)
+# or none, and "i.e." before it
+_GREEN_CARD = (r"(?:\s*\(\s*(?:ie,?\s+)?[\"'\u2018\u201c\u201d]?green\s+card[\"'\u2019\u201c\u201d]?\s+"
+               r"holder[\"'\u2019\u201c\u201d]?\s*\))?")
 _PERSON_ITEM = rf"{_PERSON_NAMED}{_GREEN_CARD}(?:\s*,?\s*{_DEFINITION})?"
 _JOINED = r"(?:\s*,\s*(?:or\s+|and/or\s+)?|\s*/\s*|\s+(?:or|and/or)\s+)"
-# (its definition may open "A U.S. person is ...")
-_PERSONS_IN_BRACKETS = (rf"\s*\(\s*(?:(?:an?\s+)?us\s+person\s+(?:is|means)\s+)?"
-                        rf"(?:{_PERSON_ITEM}(?:{_JOINED}{_PERSON_ITEM})*|{_DEFINITION})\s*\.?\s*\)")
-_PERSONS_AFTER = re.compile(rf"(?:{_JOINED}{_PERSON_ITEM}(?:{_PERSONS_IN_BRACKETS})?)+(?:\s*,?\s*{_DEFINITION})?", re.I)
+# (its definition may open "A U.S. person is ...", or, where it names them all, "which is defined as ...": Arizona
+# Public Service's)
+_PERSONS_IN_BRACKETS = (rf"\s*\(\s*(?:(?:an?\s+)?us\s+person\s+(?:is|means)\s+|(?:which\s+is\s+)?defined\s+as\s+"
+                        rf"(?=.*\bcitizen)(?=.*\bpermanent\s+residen)(?=.*\basylee)(?=.*\brefugee))?"
+                        rf"(?:{_PERSON_ITEM}(?!{_JOINED})|(?=[^)]*\bcitizen){_PERSON_ITEM}(?:{_JOINED}{_PERSON_ITEM})+|"
+                        rf"{_DEFINITION})\s*\.?\s*\)")
+# (after "U.S. citizen or", the citizens are named already: a bracket of the others alone is right)
+_PERSONS_LISTED = rf"\s*\(\s*{_PERSON_ITEM}(?:{_JOINED}{_PERSON_ITEM})+\s*\.?\s*\)"
+_PERSONS_AFTER = re.compile(rf"(?:{_JOINED}{_PERSON_ITEM}(?:{_PERSONS_IN_BRACKETS}|{_PERSONS_LISTED})?)+"
+                            rf"(?:\s*,?\s*{_DEFINITION})?", re.I)
 _PERSON_DEFINED = re.compile(rf"(?:{_PERSONS_IN_BRACKETS}|\s*,?\s*{_DEFINITION}){{0,2}}", re.I)
 _QUOTED = "[\"'\u201c\u201d\u2018\u2019]?"
 _US_PERSON_ASKED = re.compile(rf"{_ARE_YOU}{_QUOTED}{_US_WRITTEN}[\s-]*person\b{_QUOTED}(?P<rest>.*)$", re.I | re.S)
@@ -1420,7 +1428,14 @@ def _previously_employed(prof: Profile, job: dict, label: str = "") -> str | Non
         # "worked with KLA metrology systems": the employer's products, not working for it; "worked at TEL customer
         # sites": its customers'
         return None
+    former = re.fullmatch(r"are you an? former (.+) (?:employee|team member)", asked)
+    if former and former[1] not in _this_employers_names(job) - ({_lead_name(company)} - {company}):
+        # (only its own whole or short name, never its first word alone: "a former Carvana Detailing employee", or "a
+        # former Texas employee" at Texas Roadhouse, may be another's)
+        return None
     said = _worked_here(prof, job, asked)
+    if former and said == "Yes, currently":
+        return None  # (someone there now, asked whether they are a former employee: theirs to say)
     if said is not None and said != "No":
         # a Yes for a time ("...within the past 12 months?", "...since 2020?"): only where the profile's dates there
         # say so (a job there from 2010 to 2015 is no Yes to "in the last 2 years", and no No either)
@@ -3218,6 +3233,13 @@ _START_DAY = re.compile(
 # date you could interview?", "Anticipated start date of degree": the review's)
 _OTHER_DAY = re.compile(r"\b(interview\w*|meet\w*|call|calls|assessment\w*|test\w*|orientation|degree\w*|graduat\w*|"
                         r"program\w*|course\w*|class\w*|shift\w*)\b")
+# ... and the parts of a form whose bare "Date available" is such a day's, or a place's to live
+_OTHER_DAYS_PART = re.compile(
+    r"\binterview\w*|\b(?:phone|video|drug|medical|health|background) screen\w*|"
+    r"\b(?:on ?site|site|office|campus) visits?\b|"
+    r"\b(?:physical|medical) exam\w*|^(?:\w+ )?(?:housing|apartments?)$")
+_BARE_START = re.compile(r"(?:earliest )?available start date|start date available|date available"
+                         r"(?: for (?:work|employment))?")
 # A wait that runs from something besides an offer ("2 weeks after graduation"): no day the profile says
 _OTHER_START = re.compile(r"\b(graduat\w*|semester|term|school|class(es)?|course\w*|program|internship|contract|lease|"
                           r"move|moving|relocat\w*|visa|permit|clearance|background|screening|drug|summer|fall|spring|"
@@ -3253,16 +3275,27 @@ def _start_on(value: Any) -> date | None:
     return date.today() + timedelta(days=days) if days is not None else None
 
 
+def _gone_by(value: Any) -> bool:
+    """Is it a date before today (an earliest start the profile has kept since)?"""
+    text = re.sub(r"\s+", " ", str(value or "")).strip().rstrip(".")
+    for form in _DATE_FORMS:
+        with contextlib.suppress(ValueError):
+            return datetime.strptime(text, form).date() < date.today()
+    return False
+
+
 def _dated(field: dict, ans: Answer | None) -> Answer | None:
     """An answer for a box that takes a date: to when the person can start, the day it makes (Eightfold's "Preferred
     Start Date" picker took none of "2 weeks after offer", and was skipped: issue #112, note 41), or none where it
-    makes none; and no answer of the start rule's for another date's box. Any other answer as it is."""
+    makes none; and no answer of the start rule's, nor the common question's words about a start, for another date's box
+    (or one whose words don't say which). Any other answer as it is."""
     if ans is None or ans.value == SKIP or not _takes_date(field):
         return ans
     label = norm(clean_label(_without_notes(field.get("label") or field.get("name") or "")))
     start = bool(_START_DAY.search(label)) and not _OTHER_DAY.search(label) \
         and not _PAST_BLOCK.search(norm(field.get("section")))
-    if ans.rule != "start_date" and not start:
+    kept = next((e["match"] for e in config._bank_entries() if e["id"] == "start_date"), None)
+    if ans.rule not in ("start_date", f"answers[{kept}]") and not start:
         return ans
     day = _start_on(ans.value) if start else None
     return Answer(_date_for(field, day), ans.rule) if day else None
@@ -3743,6 +3776,21 @@ _HOURLY = r"(?:hourly|per hour|an hour|per hr|an hr)"
 # The slash of a "Salary/Hourly expectations", read as the "or" it stands for before norm() drops it
 _EITHER_UNIT = re.compile(r"(?<=\bsalary)\s*/\s*(?=hourly\b)", re.I)
 _PAY = r"(?:pay rate|rate of pay|pay|wage|rate)"
+# The plain question about the hourly pay wanted, from its first word to its last (hourly_pay, _takes_kept_pay)
+_HOURLY_ASKED = (rf"^(?:(?:what is |what s |whats )?(?:your )?(?:desired|expected) "
+                 rf"(?:hourly {_PAY}|{_PAY} {_HOURLY})"
+                 rf"|what (?:hourly (?:wage|rate|pay)|(?:wage|rate|pay)(?= .* {_HOURLY}$)) are you "
+                 rf"(?:looking for|seeking|expecting)(?: {_HOURLY})?"
+                 r"|hourly (?:pay rate|rate|wage|pay) (?:desired|expected))$")
+# The plain question that takes either unit, whole too: "What is your desired salary/hourly rate?" (TJX), "...desired
+# base salary or hourly pay rate?" (Five Below), and a question about expectations that then asks for one of the two
+# (Marketech). Never the least or the most, one kind of work's, another unit's, or a past job's
+_YEARLY_OR_HOURLY = (rf"(?:(?:base |annual )?salary or (?:desired |expected )?hourly {_PAY}"
+                     rf"|hourly {_PAY} or (?:desired |expected )?(?:base |annual )?salary)")
+_EITHER_ASKED = re.compile(
+    rf"(?:(?:what is |what s |whats )?(?:your )?(?:desired|expected) {_YEARLY_OR_HOURLY}"
+    r"|what are your (?:salary|compensation|pay) expectations(?: for this (?:position|role|job))? (?:please )?"
+    rf"(?:provide|enter|include|state|list) your (?:desired|expected) {_YEARLY_OR_HOURLY})(?: range)?")
 # A named day or shift asked on its own (availability): the whole plain question, from its first word to its last, with
 # one day, one time of day or one day's time, never two ("Saturdays and Sundays"), a clock time, a night or day shift,
 # a weekend, "every", "any" or "if needed"; and always of work ("Are you available on Monday?" may be an interview's
@@ -4121,14 +4169,8 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
     # its first word to its last ("Desired hourly rate", "What is your expected pay rate per hour?", "What hourly wage
     # are you looking for?", "Hourly rate desired"); never worked out from the yearly desired_salary. Anything more or
     # less ("Maximum desired hourly rate", "...for night shift", a past job's, the least they'd take) is hourly_other's:
-    # the person's. No common question's answer either (_LEAVE_IT: a yearly "desired pay" never goes in it)
-    ("hourly_pay",
-     rf"^(?:(?:what is |what s |whats )?(?:your )?(?:desired|expected) "
-     rf"(?:hourly {_PAY}|{_PAY} {_HOURLY})"
-     rf"|what (?:hourly (?:wage|rate|pay)|(?:wage|rate|pay)(?= .* {_HOURLY}$)) are you "
-     rf"(?:looking for|seeking|expecting)(?: {_HOURLY})?"
-     r"|hourly (?:pay rate|rate|wage|pay) (?:desired|expected))$",
-     _p("preferences.desired_hourly"), 100, {"text", "number"}),
+    # the person's. The common question's pay only after it, and only one that is itself by the hour (_takes_kept_pay)
+    ("hourly_pay", _HOURLY_ASKED, _p("preferences.desired_hourly"), 100, {"text", "number"}),
     # Any other question about an hourly figure ("Maximum desired hourly rate", "Desired hourly rate for night shift"):
     # the person's. Never the yearly desired_salary, nor a common question's pay (_LEAVE_IT); it answers nothing
     # (not a figure said beside a question of another kind, "Pay rate is $16 an hour. Are you willing to relocate?":
@@ -4225,7 +4267,9 @@ RULES: list[tuple[str, str, Getter, int | None, set[str] | None]] = [
      160, {"text"}),
     ("contracted_here", r"\bhave you ever been a contractor (?:of|for) ", _contracted_here, None, _YES_NO_KINDS),
     ("previous_employee", r"(previously|ever|formerly) (been )?(employed|worked)|former employee|"
-     r"have you (ever )?worked (for|at)|worked .{0,40} before|have you (ever )?been hired\b",
+     r"have you (ever )?worked (for|at)|worked .{0,40} before|have you (ever )?been hired\b|"
+     # ("Are you a former Carvana employee?", whole: the employer's name between the two, never two of them)
+     r"^are you an? former (?!.*\b(or|and|not|current)\b)(\w+ ){1,6}(employee|team member)$",
      _previously_employed, None, None),  # (only about this employer: see _previously_employed)
     # working for this employer now, asked of the person ("Are you currently employed by...?", "Are you a current
     # employee of...?", "Current <employer> team member?"): never "now or before" (taken above) or "in the last year",
@@ -4502,6 +4546,27 @@ def kept_for_one_application(label: Any, kind: Any = "text", box: dict | None = 
     return ""
 
 
+def no_only_entry(label: Any) -> dict | None:
+    """The common question of these words whose Yes is never given from memory (question_bank.yaml's no_only: a felony),
+    or None."""
+    # (with its "(Required)", "(Yes/No)", star or number before it, it's the same question)
+    words = [str(label or ""), re.sub(r"^\s*\(?\d{1,2}[.):]\s*", "", clean_label(str(label or "")))]
+    return next((e for e in config.question_bank()
+                 if e.get("no_only") and any(re.search(str(e["match"]), w, re.I) for w in words)), None)
+
+
+def is_a_record(item: dict) -> bool:
+    """Is a kept answer one to such a question: from the common questions, or remembered from a card?"""
+    return any(e.get("no_only") and e["id"] == item.get("bank") for e in config.question_bank()) \
+        or bool(item.get("question")) and no_only_entry(item["question"]) is not None
+
+
+def _every_record_says_no(prof: Profile) -> bool:
+    """Does every answer kept to one say No? One Yes anywhere, and the question is asked."""
+    return all(polarity(str(a.get("answer"))) is False for a in _listed(prof.get("answers"))
+               if isinstance(a, dict) and a.get("answer") not in (None, "") and is_a_record(a))
+
+
 def typed_id(field: dict) -> bool:
     """Is this box one an identity number or an ID is typed into (_ID_NUMBER, _asks_an_id; never a list's choice)? The
     person's answer for this application goes in as a secret (Browser.fill's `secret`, as a security answer does): read
@@ -4749,6 +4814,8 @@ def _answer_bank(prof: Profile, label: str, job: dict | None = None, common: boo
         if not contact:
             contact.append(_profile_answers_contact(prof, label, field, job))
         return contact[0]
+    if no_only_entry(label) and not _every_record_says_no(prof):
+        return None  # (a question whose Yes is asked each time: a No goes in only while nothing kept says otherwise)
     for item in _listed(prof.get("answers")):
         if not isinstance(item, dict) or not item.get("match") or item.get("answer") in (None, ""):
             continue
@@ -5741,17 +5808,19 @@ def resolve_field(field: dict, prof: Profile, job: dict | None = None, file_inpu
     # question a rule leaves to the person on purpose: a past job's pay, a move under way: the review of 0.3.187)
     if ans is None and kind not in ("checkbox", "file", "password") \
             and not _PAST_BLOCK.search(norm(field.get("section"))) and not anothers_section(field.get("section")) \
-            and not (kind in ("text", "textarea") and _EXPLAIN.search(norm(label))) and not _left_on_purpose(label) \
+            and not (kind in ("text", "textarea") and _EXPLAIN.search(norm(label))) \
+            and ((pay := _takes_kept_pay(field, label)) or not _left_on_purpose(label)) \
             and not _not_theirs_to_say("", re.sub(r"\bthat you .*", " ", norm(label))):
         # (nor under another person's section: a reference's "Best time to call" isn't the person's own, the review of
         # 0.4.55; nor a question about someone else, or turned round)
         # (a star before and a colon after, SCREEN's "* Are you able to lift up to 35 pounds?:", are marks, not words)
         common = re.sub(r"^\s*\*\s+|\s*:\s*\*?\s*$", "", _without_notes(label))
-        ans = _dated(field, _own_line(prof, common) or _answer_bank(prof, common, job, common=True, field=field)
-                     or _implied_answer(prof, common, re.sub(r"^\s*\*\s+|\s*:\s*\*?\s*$", "", label)))
+        ans = _kept_pay(prof, field, pay) if pay else _dated(
+            field, _own_line(prof, common) or _answer_bank(prof, common, job, common=True, field=field)
+            or _implied_answer(prof, common, re.sub(r"^\s*\*\s+|\s*:\s*\*?\s*$", "", label)))
         if ans is not None:
             ans = _by_its_entry(prof, field, label, ans)
-        if ans is not None and _left_on_purpose(label, _HOURLY_ONLY):
+        if ans is not None and not pay and _left_on_purpose(label, _HOURLY_ONLY):
             ans = _by_the_hour(ans, field)
         if ans is not None and _plain_entry(ans.rule):
             # (a `plain` common question's: never where a note was read out of the label, and in a list only the
@@ -5794,7 +5863,8 @@ def _renamed_ticks(field: dict, prof: Profile, job: dict | None, unmatched: list
 _LEAVE_IT = {"other_salary", "relocation_help", "relocating_now", "shift_before", "hourly_pay", "hourly_other"}
 # ... but one, which takes a common answer that says it is by the hour, and no other
 _HOURLY_ONLY = frozenset({"hourly_salary"})
-_OTHER_UNIT = re.compile(r"\b(?:year\w*|annual\w*|annum|yr|months?|monthly|weeks?|weekly|bi ?weekly|days?|daily|"
+_OTHER_UNIT = re.compile(r"\b(?:year\w*|annual\w*|annum|yr|months?|monthly|weeks?|weekly|bi ?weekly|wk|mo|days?|"
+                         r"daily|shifts?|pay ?periods?|diem|fortnight\w*|pay ?checks?|"
                          r"salar\w*)\b|\d ?k\b|\d,\d{3}", re.I)
 
 
@@ -5809,6 +5879,44 @@ def _by_the_hour(ans: Answer, field: dict) -> Answer | None:
         figure = _one_number(said, "hourly_pay")
         return Answer(figure, ans.rule) if figure else None
     return ans
+
+
+# A kept pay that says it is by the hour or by the year, and one that says another unit
+_UNIT_SAID = re.compile(r"(?:/|\b(?:per|an|a))\s*(?:hr|hour|yr|year|annum)\b|\b(?:hourly|yearly|annual(?:ly)?)\b", re.I)
+_NEITHER_UNIT = re.compile(r"\b(?:months?|monthly|weeks?|weekly|bi ?weekly|wk|mo|days?|daily|shifts?|pay ?periods?|"
+                           r"diem|fortnight\w*|pay ?checks?)\b", re.I)
+# A note beside a pay question that makes it another one
+_OTHER_PAY_NOTED = re.compile(r"\b(?:current\w*|present\w*|past|previous\w*|last|prior|former|recent|minimum|lowest|"
+                              r"maximum|highest|overtime)\b", re.I)
+
+
+def _takes_kept_pay(field: dict, label: str) -> str:
+    """Which unit a box takes of the pay the person gave the common question: "hour" for the plain question about the
+    hourly pay (hourly_pay's own, in its own kinds of box), "either" for the one that takes a yearly or an hourly figure
+    in a box for words, where the kept words say which ("$25 per hour"); never a number box, which can't say it. ""
+    for any other question about an hourly figure: the person's."""
+    if _OTHER_PAY_NOTED.search(label):
+        return ""
+    kind, said = field.get("kind", "text"), norm(clean_label(_EITHER_UNIT.sub(" or ", _without_notes(label))))
+    number = kind == "number" or bool(field.get("numeric")) or field.get("input_type") == "number"
+    if kind in ("text", "number") and re.search(_HOURLY_ASKED, said):
+        return "hour"
+    return "either" if kind in ("text", "textarea") and not number and _EITHER_ASKED.fullmatch(said) else ""
+
+
+def _kept_pay(prof: Profile, field: dict, takes: str) -> Answer | None:
+    """The common question's pay for a box that takes it (_takes_kept_pay), whatever its wording; None where the kept
+    one doesn't say, in words, a unit the box takes."""
+    entry = next((e for e in config._bank_entries() if e["id"] == "desired_pay"), None)
+    said = _bank_said(prof, "desired_pay")
+    if entry is None or said is None:
+        return None
+    ans = Answer(said, f"answers[{entry['match']}]")
+    if takes == "hour":
+        return _by_the_hour(ans, field)
+    if prof.get("preferences.desired_hourly") not in (None, ""):
+        return None  # (the profile's own by the hour, which the hourly box takes: never two figures on one form)
+    return ans if re.search(r"\d", said) and _UNIT_SAID.search(said) and not _NEITHER_UNIT.search(said) else None
 
 
 def _bank_said(prof: Profile, bank_id: str) -> str | None:
@@ -5892,12 +6000,23 @@ def _kind_of_work(words: Any) -> str:
 
 def _by_its_entry(prof: Profile, field: dict, label: str, ans: Answer) -> Answer | None:
     """A common question's answer as its entry says it goes (question_bank.yaml): none for a job_held_only one once no
-    job is held; a numeric one as the number in a box to type in, or the one range of a list that holds it, and only
-    where no note was read out of the label."""
+    job is held, nor a no_only one's Yes; a numeric one as the number in a box to type in, or the one range of a list
+    that holds it, and only where no note was read out of the label."""
     entry = next((e for e in config.question_bank() if ans.rule == f"answers[{e['match']}]"), {})
     if entry.get("job_held_only") and (not _holds_a_job(prof)
                                         or field.get("numeric") or field.get("input_type") == "number"):
         return None  # (nor a length of notice in words into a number box, whose unit isn't known)
+    if entry.get("no_only") and polarity(str(ans.value)) is not False:
+        return None  # (a Yes to having a record: asked each time, never given by itself)
+    if entry.get("id") == "start_date":
+        section = norm(field.get("section"))
+        bare = norm(clean_label(label))
+        if bare == "date available" and _OTHER_DAY.search(section) \
+                or _BARE_START.fullmatch(bare) and _OTHER_DAYS_PART.search(section):
+            return None  # (a bare "Date available" under "Interview": that day, not the day to start work)
+        own = prof.get("preferences.earliest_start")
+        if own not in (None, "") and not _gone_by(own):
+            return _dated(field, Answer(own, ans.rule))  # (the profile's own first, as for every other wording of it)
     if entry.get("id") == "schedule_type" and field.get("kind", "text") in _CHOICE_KINDS:
         # only the choice that is the answer itself: never one that says more ("Full Time Temporary", "Full or Part
         # Time"), which a looser match would pick
@@ -7490,17 +7609,29 @@ def _asked_order(q: dict[str, Any], hourly: bool) -> tuple[int, int]:
 
 # What an application hardly ever asks (the government's, a board's, Medicare's): last on the card
 _RARELY = ("government_employee", "board_of_directors", "prominent_government_position", "medicare_exclusion")
+# A question about a record, of those only the card asks (for_the_card)
+_A_RECORD = ("felony",)
 
 
 def for_the_card(questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The common questions (common_questions, in their order) as the Your answers card and Apply's window ask them: the
-    ones no application of the nightly's asked (`seen` 0) after the others, but for what hourly forms ask first, and
-    the rare ones last of all."""
-    hourly = config.desk_setup()["path"] == "hourly"
+    ones no application of the nightly's asked (`seen` 0) after the others, but for what hourly forms ask first, then
+    the rare ones, and last of all the card's own (`card_only`), those about the work itself first for a technician and
+    the one about a record first for the rest, whose forms ask it more."""
+    path = config.desk_setup()["path"]
 
-    def place(q: dict[str, Any]) -> int:
-        return 2 if q["id"] in _RARELY else int(not q.get("seen") and not (hourly and q["id"] in _HOURLY_FIRST))
+    def place(q: dict[str, Any]) -> tuple[int, int]:
+        if q.get("card_only"):
+            return 3, int((q["id"] in _A_RECORD) == (path == "technician"))
+        return (2 if q["id"] in _RARELY
+                else int(not q.get("seen") and not (path == "hourly" and q["id"] in _HOURLY_FIRST))), 0
     return sorted(questions, key=place)
+
+
+def not_the_cards_own(questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The common questions asked anywhere but on the card (setup, before Apply): none the card alone asks
+    (`card_only`), but one of those the person has answered, which is theirs to see."""
+    return [q for q in questions if not q.get("card_only") or q.get("answer") not in (None, "")]
 
 
 def _oldest_first(questions: list[dict[str, Any]]) -> list[dict[str, Any]]:
