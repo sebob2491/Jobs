@@ -6608,7 +6608,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                               for f in files if f.get("refused"))
                     + (f" Attach the file {_left_said(files)} wants there too, then press Carry on."
                        if files and boxes else "")
-                    + _marked_wrong_said(data, {str(f.get("id")) for f in [*left, *questions]}),
+                    + _marked_wrong_said(data, {str(f.get("id")) for f in left}),
                     questions,
                     code="box_not_filled" if lost or files and not boxes else "box_refused_answer" if refused
                     else "questions")
@@ -8747,13 +8747,15 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         short = self._short_entries(run) if on_experience else {}
         if short:  # (first on the card: the rest of what it needs comes after)
             gaps = f"{_short_said(_site(run, lap.data), short)} {gaps}".strip()
-        if pending:  # (a card is to be made: what the page marks wrong beside them is asked on it too)
-            pending += _wrong_filled(lap.data, {str(q.get("id")) for q in pending})
+        marked = _wrong_filled(lap.data, {str(q.get("id")) for q in pending}) if pending else []
+        pending += marked  # (a card is to be made: what the page marks wrong beside its questions is asked on it too)
         pending = self._boxes_asked(run, lap.data, await self._said_above(pending))
         # (as it's left, gone on from or stopped on, where the person may take it on themselves: what on it isn't the
         # profile's or theirs, but the boxes they're asked about now)
         await self._look_over(run, lap.data, asked={str(q.get("id")) for q in pending})
-        also_wrong = _marked_wrong_said(lap.data, {str(q.get("id")) for q in pending})
+        # (said as marked wrong even where it's asked: its box shows an answer, which the card's question alone
+        # wouldn't tell)
+        also_wrong = _marked_wrong_said(lap.data, {str(q.get("id")) for q in pending} - {str(q["id"]) for q in marked})
         if self._stop_for_what_is_left(run, gaps, pending, missing_files, gap_code, also_wrong):
             run.entries_told = short
             for wrong in run.left_wrong.values():
