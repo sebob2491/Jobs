@@ -36,6 +36,9 @@
     box.parentElement.append(list);
     box.setAttribute('aria-expanded', 'true');
   };
+  // ?set=Alaska: the box is given a value while the desk waits for the list (by the person, or the site's script)
+  const set = new URLSearchParams(location.search).get('set');
+  if (set) setTimeout(() => { box.value = set; box.dispatchEvent(new Event('change', { bubbles: true })); }, 5500);
   box.addEventListener('click', open);
   box.addEventListener('blur', close);
   box.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });

@@ -153,3 +153,16 @@ def test_a_phone_the_page_refused_without_naming_its_box_is_typed_once_more(srv,
     r = _stopped(srv, monkeypatch, job_apply_home, fixture_url("site/oracle-phone-refused.html") + query)
     assert sum("typed your phone number again" in line for line in r.log) == 1, r.log
     assert (r.code == "step_not_saved") is bool(query), (r.code, r.reason, r.log)  # (refused again: theirs)
+
+
+def _late_list(monkeypatch):
+    for name, wait in (("COMBO_OPEN_WAIT", 900), ("PICK_OPEN_WAIT", 2500), ("PICK_LIST_WAIT", 10000),
+                       ("LIST_FILTER_WAIT", 2500), ("LIST_SEARCH_WAIT", 3000)):
+        monkeypatch.setattr(browser, name, wait)  # (production's: the list comes late)
+
+
+def test_a_value_put_in_the_box_while_its_list_loads_is_left(srv, monkeypatch, job_apply_home):
+    _late_list(monkeypatch)
+    r, value = _filled(srv, monkeypatch, job_apply_home, "site/sf-cascading-state.html?set=Alaska",
+                       "() => document.getElementById('state').value")
+    assert value == "Alaska", (value, r.status, r.reason, r.questions, r.log)
