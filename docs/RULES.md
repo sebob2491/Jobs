@@ -296,18 +296,26 @@ a shorter line elsewhere, or not having been read.
     for a link or a password reset takes no turn. While a job waits, no other of its employer's takes a step that may
     send a code, until the mail's window ends, its tab is lost, or 30 minutes by the clock (longer only while the person
     is at work there);
-  - a code the desk reads itself never holds the other employers' jobs, whatever "Keep other jobs going while one waits
-    for me" says (a code sent by text is the person's, and goes by that setting). Two employers whose codes can come
-    from one sender (Oracle's own address): the later one's step that may send a code waits while the earlier one has
-    no code and isn't late (`CODE_LATE`); after that it goes, and a mail of that sender's is used for it only where
-    its subject names its own employer, so the earlier one's late code never goes into it. Two employers with no sender
-    in common never wait for each other;
+  - a job waiting for a code or link the desk reads itself lets the queue go on, whatever "Keep other jobs going
+    while one waits for me" says, but only with jobs whose mail can't be taken for its own (a code sent by text is the
+    person's, and goes by that setting). Where two employers' mail can come from one sender (Oracle's own address), or
+    it isn't known who would send it, the other job isn't started while that one waits: it opens no tab and its card
+    says why. One already under way when the wait began takes no step that may email until it ends. The person's own
+    press goes past this, and then each mail goes by when it came: none from after a later job's step that wasn't typed
+    goes into an earlier one; and where another employer's code from that sender was asked for first, may still be
+    coming (within `MAIL_WINDOW`, that job gone on, skipped, or the desk restarted) and a mail doesn't name this job's
+    employer, nothing is typed and the card says so. A mail whose subject names the employer of another job waiting or
+    lately asking for a code (the longest name wins) is never used. Jobs with no sender in common never wait for each
+    other;
+  - the waiting jobs' mail is looked for while other jobs fill. A code isn't taken as not found, nor its window as
+    over, before the inbox has been looked at once after the window ended;
   - once an employer's code isn't found (none in its mail's window, or turned down), no other job of that employer's
     begins or takes a step that may send one by itself (queue, autopilot, a restart) until the person settles that one:
-    its code goes in, they skip it or mark it applied, or they press Carry on for a job there. Naming the sender frees
-    the rest only once a code is then found. After a site says too many attempts, none of that employer's jobs is tried
-    by itself for 4 hours. Both are kept over a restart (`code_holds.json`), each waiting job says why, the person's own
-    press always goes, and other employers' jobs go on;
+    its code goes in, they skip it or mark it applied, autopilot lets it go, or they press Carry on for a job there.
+    Naming the sender frees the rest only once a code is then found. After a site says too many attempts, none of that
+    employer's jobs is tried by itself for 4 hours. Both are kept over a restart (`code_holds.json`), each waiting job
+    says why with its own Carry on, an unnamed employer ("Confidential") holds nobody, and other employers' jobs go on.
+    A press passes a hold only where it held that job at the press;
   - a code is taken only from the job site's, its job system's and the employer's own domains. While a job waits for
     one, its card names them and says no other address is read; a mail from one of them that wasn't used is said in
     words, never with its code or subject. Only the person may add a domain, on that card ("It came from ..."), with
