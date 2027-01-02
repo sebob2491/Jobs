@@ -2342,7 +2342,8 @@ def test_a_required_mark_is_read_and_its_star_is_no_answer(srv, tmp_path, shape)
     assert (county["required"], county["value"]) == (True, ""), county
 
 
-@pytest.mark.parametrize("mark", ['<p><span>*</span> Required fields</p>', '<span class="requiredNote">Optional</span>'])
+@pytest.mark.parametrize("mark", ['<p><span>*</span> Required fields</p>',
+                                  '<span class="requiredNote">Optional</span>'])
 def test_a_star_that_explains_stars_marks_no_box(srv, tmp_path, mark):
     (county,) = _fields_of(srv, tmp_path, '<div>' + mark + '<label>County</label>' + _COUNTY + '</div>')
     assert not county["required"], county
