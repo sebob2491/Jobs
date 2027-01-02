@@ -2327,8 +2327,6 @@ class Run:
                                 # (the person's answers for this application alone, as typed on its card: never sent
                                 # to the page, which has no use for them, on every poll of the state)
                                 "once", "once_page", "once_boxes", "once_held", "remembered", "ids_typed")},
-                "questions": [{**q, "error": plain_error(str(q["error"]), bool(q.get("options")))} if q.get("error")
-                              else q for q in self.questions],
                 # (its try by itself after the site's error, on its card alone: Try now; and a try called off where its
                 # tab said it went in: I submitted it myself first)
                 "retry_at": self.retry_at if self.status == "needs_you" else 0.0,
@@ -15629,7 +15627,6 @@ _QUESTION_KEYS = ("id", "kind", "label", "section", "sublabel", "options", "mult
 
 # An error as the browser raises it for a choice it couldn't find, and any error's own type before its words
 _NO_SUCH_CHOICE = re.compile(r"^(?:\w+: )?(.+?) doesn't match any (?:option|suggestion)(?:: (\[.*\]|None))?$", re.S)
-_ERROR_TYPE = re.compile(r"^(?:[A-Z]\w*)?(?:Error|Exception|Timeout): ")
 
 
 def _in_plain_words(q: dict[str, Any]) -> dict[str, Any]:
@@ -15640,7 +15637,7 @@ def _in_plain_words(q: dict[str, Any]) -> dict[str, Any]:
         return q
     m = _NO_SUCH_CHOICE.match(error)
     if m is None:
-        return {**q, "error": _ERROR_TYPE.sub("", error)}
+        return {**q, "error": plain_error(error, bool(q.get("options")))}
     given, choices = m[1], []
     with contextlib.suppress(ValueError, SyntaxError):
         value = ast.literal_eval(given)
