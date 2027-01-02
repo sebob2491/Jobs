@@ -9371,6 +9371,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             return _Then.STOP
         sent, said = isinstance(learned, str), learned if isinstance(learned, str) else ""
         pressed = (run.learned_press or {}).get("button", "")
+        if not sent and _applies_by_chat(data, run.went_in.over):
+            self._pause(run, "stuck", _CHAT_SAYS, self._boxes_asked(run, data, _open_questions(data)), code="not_ready")
+            return _Then.STOP
         self._pause(run, "check_submit" if sent else "stuck",
                     f"I pressed \u201c{pressed}\u201d, as you did here before, and "
                     + (f"the page now says \u201c{said}\u201d" if said else "the page after it shows no further step "
@@ -10721,15 +10724,28 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             lacking.append(codes["entries_left_out"].why.split(", or send ")[0])
         if more := await self._more_to_come(data):
             lacking.append(f"{more}, and the desk found no way on that it may press")
-        if not lacking:
+        chat = _applies_by_chat(data, over)
+        # (no name of theirs on any page, and a button the site doesn't say sends or goes on: a chatbot's questions, or
+        # any other part of an application, was called ready with a Submit)
+        unsure = "no_name" in codes and "may_send" in codes
+        if not lacking and not chat and not unsure:
             return False
         what = "Add what's missing there, or go on to the next step," if more else "Add what's missing there"
         before = ("Submit was pressed for this job before and no confirmation showed, so it may have gone through: "
                   "check your email or the site first. " if run.pressed_before else "")
+        if unsure and not chat:
+            if not lacking:
+                what = "Look at it"
+            button = " ".join(str((its_submit(data) or {}).get("text") or "").split())
+            lacking.append("the desk isn't sure this is the whole application: your name isn't on any page of it the "
+                           f"desk saw, and \u201c{_short(button)}\u201d may send it")
         await self._bring_forward(run)
-        self._pause(run, "stuck", f"{before}Not ready yet: {'; '.join(lacking)}. {what.rstrip(',')} in the desk's "
-                    "browser window, then press Carry on. Or finish it and press Submit in that window yourself.",
-                    code="not_ready")
+        said = (_CHAT_SAYS if chat else
+                f"Not ready yet: {'; '.join(lacking)}. {what.rstrip(',')} in the desk's browser window, then press "
+                "Carry on. Or finish it and press Submit in that window yourself.")
+        # (on a page like these, a question the desk can't answer is the person's to be asked, never left as optional)
+        questions = self._boxes_asked(run, data, _open_questions(data)) if chat or unsure else None
+        self._pause(run, "stuck", before + said, questions, code="not_ready")
         return True
 
     async def _more_to_come(self, data: dict[str, Any]) -> str:
@@ -12609,6 +12625,27 @@ def _secret(name: str) -> str | None:
 def _empty_required(data: dict[str, Any]) -> list[dict[str, Any]]:
     return [f for f in data.get("fields") or [] if f.get("required") and not f.get("disabled") and not f.get("aside")
             and f.get("kind") != "password" and is_empty_value(f.get("value"))]
+
+
+_CHAT_SAYS = ("Not ready yet: this employer applies by chat. Finish it in the desk's browser window, answering the "
+              "chat there yourself (the desk never types into it), then press Carry on.")
+
+
+def _applies_by_chat(data: dict[str, Any], over: Any) -> bool:
+    """Is a chat the way to apply on this page: its own input box (formjs: `chat`), no name of the person's on any
+    page, and no box beside it that an application's own form has (anything typed, or a file)? A chat helper in a corner
+    of an ordinary application is not this."""
+    fields = [f for f in data.get("fields") or [] if isinstance(f, dict)]
+    return not over.named and any(f.get("chat") for f in fields) and not any(
+        f.get("kind") not in _CHOICE_KINDS for f in fields if not f.get("aside"))
+
+
+def _open_questions(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """The questions a page still shows with no answer, required or not, as a card asks them."""
+    return [{**asked_with(f, _QUESTION_KEYS), "required": True} for f in _application_boxes(data)
+            if not (f.get("aside") or f.get("disabled") or f.get("readonly") or _page_chrome(f))
+            and f.get("kind") not in ("file", "password", "checkbox") and clean_label(f.get("label") or "")
+            and (is_empty_value(f.get("value")) or unset_choice(f))]
 
 
 def _left_empty(data: dict[str, Any]) -> list[dict[str, Any]]:

@@ -2192,6 +2192,12 @@ EXTRACT_JS = r"""
     }
     if (form ? formAside.get(form) : sideBox(el)) f.aside = true;
   }
+  // A chat's own input box (a hiring chatbot's, or a helper's in a corner): the desk never types into it, and it is
+  // none of the application's boxes. Never a question about chats: its whole label is the box's name
+  const CHAT_BOX = /^\W*(?:chat ?bot\b.{0,30}\b(?:input|message)\b.*|chat (?:user )?(?:input|message)(?: (?:box|field|area))?(?: with send button)?\W*)$/i;
+  for (const f of fields) {
+    if ((f.kind === 'text' || f.kind === 'textarea') && CHAT_BOX.test(f.label || '')) f.aside = f.chat = true;
+  }
   // Which <form> each box and button is in: its index among this document's forms, left out for one in none. What
   // ties an email box to its own form's button, never to another form's beside it in the same frame (a job alerts
   // sign-up above a password reset)
