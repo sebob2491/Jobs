@@ -9,8 +9,6 @@
   <label for="em">Email Address*</label><input id="em" type="email" required>
   <label for="pw">Password*</label><input id="pw" type="password" required>
   <label for="pw2">Verify New Password*</label><input id="pw2" type="password" required>
-  <details id="hiring" hidden><summary>Our hiring statement</summary>
-    <p>A drug test is required. I consent to drug and alcohol testing as a condition of employment.</p></details>
   <details id="cookies" hidden><summary>Cookie settings</summary>
     <p>We use cookies to remember your language. Parking is behind the building.</p></details>
   <p id="done">Your account has now been created when you finish this page.</p>
@@ -29,7 +27,8 @@
   }
   // ?hiring: another employer's, a bare "I consent" under a folded hiring statement
   if (new URLSearchParams(location.search).has('hiring')) {
-    document.getElementById('hiring').hidden = false;
+    document.getElementById('cookies').insertAdjacentHTML('beforebegin', '<details><summary>Our hiring statement</summary>'
+      + '<p>A drug test is required. I consent to drug and alcohol testing as a condition of employment.</p></details>');
     document.getElementById('words').textContent = 'I consent';
   }
   // ?label=bare|home: another wording; ?also=...: something more than the account on the page

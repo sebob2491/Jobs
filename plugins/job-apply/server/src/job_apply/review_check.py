@@ -1798,30 +1798,47 @@ _STEP_NAMES = r"(?:create account/sign in|my information|my experience|applicati
 _ACCOUNT_PAGE = re.compile(rf"\W*(?:(?:(?:current |completed )?step \d+ of \d+\s*)?{_STEP_NAMES}|"
                            r"(?:current |completed )?step \d+ of \d+|back to job posting|skip to main content|english|"
                            r"search for jobs|application progress)\W*", re.I)
-# Words of agreeing, sharing or being reached: a header, foot or cookie line with any of them is read like the rest
+# Words of agreeing, sharing or being reached: a header's or foot's line with any of them is read like the rest
 _AGREES_OR_SHARES = re.compile(
     r"\b(?:agree\w*|consent\w*|accept\w*|acknowledg\w*|certif\w*|authori[sz]\w*|shar(?:e[sd]?|ing)|sell\w*|"
     r"disclos\w*|provid\w*|partners?|affiliat\w*|third.part\w*|text(?:s|ed|ing)?|sms|calls?|receiv\w*|send\w*|"
     r"market\w*|test\w*|screen\w*|check(?:ed|s)?|arbitrat\w*|waiv\w*|terms|conditions|"
     r"by (?:creating|ticking|checking|clicking|signing|registering|submitting|selecting|continuing|pressing|using))\b",
     re.I)
+# The robots' box's two sentences, and a foot's copyright line: short, and said to nobody
+_FOR_ROBOTS = re.compile(r"(?:enter website\.|this input is for robots only, do not enter if you're human\.|\s)+", re.I)
+_COPYRIGHT = re.compile(r"(?=.{1,100}$)(?!.*\byou)(?:.*\u00a9.*|.*\ball rights reserved\b.*)", re.I)
 
 
-def says_nothing_agreed(part: str) -> bool:
-    """May a page's header or footer be left out of only_the_account's lines: English letters only, and no word of
-    agreeing or sharing?"""
-    return not _AGREES_OR_SHARES.search(part) and all(c.isascii() for c in part if c.isalpha())
+def says_nothing_agreed(words: str) -> bool:
+    """English letters only, and no word of agreeing or sharing?"""
+    return not _AGREES_OR_SHARES.search(words) and all(c.isascii() for c in words if c.isalpha())
+
+
+def without_chrome(words: str, parts: Collection[str], title: Collection[str], links: Collection[str]) -> str:
+    """A page's words less the only lines of it that may be left out of only_the_account: of a header or foot (`parts`),
+    a line that is a link's or button's whole words (`links`), "Follow Us" or a copyright line; of the job's `title`
+    heading, each line; and the robots' box's sentences. None of them with a word of agreeing or sharing."""
+    whole = {link.strip() for link in links}
+
+    def passed(line: str, heading: bool) -> bool:
+        return says_nothing_agreed(line.replace("\u00a9", "")) and bool(
+            heading or line in whole or line.lower() == "follow us" or _COPYRIGHT.fullmatch(line))
+
+    for part in sorted({*parts, *title}, key=len, reverse=True):
+        if words.count(part) == 1:
+            kept = [line for line in part.splitlines() if line.strip() and not passed(line.strip(), part in title)]
+            words = words.replace(part, "\n" + "\n".join(kept) + "\n")
+    return "\n".join(line for line in words.splitlines() if not _FOR_ROBOTS.fullmatch(line.strip()))
 
 
 def only_the_account(lines: Collection[str]) -> bool:
-    """Is every line of a page about making the account, and one of them says "account"? A cookie line with no word of
-    agreeing or sharing is passed (the banner keeps its own rule)."""
+    """Is every line of a page about making the account, and one of them says "account"?"""
     found = False
     for s in _sentences("\n".join(lines)):
         mine = set(re.findall(r"[^\W\d_]+", s.lower()))
         found = found or "account" in mine
-        if not (mine <= _ACCOUNT_WORDS or _ACCOUNT_PAGE.fullmatch(s)
-                or re.search(r"\bcookies?\b", s, re.I) and not _AGREES_OR_SHARES.search(s)):
+        if not (mine <= _ACCOUNT_WORDS or _ACCOUNT_PAGE.fullmatch(s)):
             return False
     return found
 

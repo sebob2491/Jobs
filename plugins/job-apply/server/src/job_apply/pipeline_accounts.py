@@ -128,7 +128,7 @@ class AccountsMixin:
 
         async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False) -> list[dict[str, Any]]: ...
 
-        async def _still_only_account(self, boxes: list[dict[str, Any]]) -> bool: ...
+        async def _still_only_account(self, boxes: list[dict[str, Any]]) -> str: ...
 
         async def _box_page(self) -> tuple[str, dict[str, dict[str, Any]], Collection[str]]: ...
 
@@ -200,7 +200,8 @@ class AccountsMixin:
         if boxes and not (await srv.fill_form([{"id": f["id"], "value": pipeline._tick(f)} for f in boxes])).get("ok"):
             return False
         await self._account_left(run, [str(f["id"]) for f in boxes])
-        if not await self._still_only_account(terms):
+        if unticked := await self._still_only_account(terms):
+            form["unticked"] = unticked  # (said on the card: _drive)
             return False
         run.did("pressed", button)
         try:
@@ -371,8 +372,8 @@ class AccountsMixin:
                            "it asks security questions too, whose answers are yours to choose")
             if pressable is not None:
                 await self._account_left(run, [str(f["id"]) for f in boxes])
-                if not await self._still_only_account(terms):
-                    pressable, why = None, "its page says more beside the box than when I read it"
+                if unticked := await self._still_only_account(terms):
+                    pressable, why = None, f"its page says more beside the box than when I read it, and {unticked}"
             if pressable is not None:
                 run.did("pressed", pressable)
                 try:
@@ -545,7 +546,6 @@ class AccountsMixin:
                                             "account, and its box didn't take my tick", code="account_step_failed")
             for f in ticked:
                 self._log(run, f"ticked “{pipeline._short(f.get('label') or '')}” to make your account on {site}")
-            self._keep_ticked(run, ticked, button["text"].strip())
             if not await self._give_other_positions(run, data, pipeline._other_positions_boxes(data)):
                 return await self._account_theirs(run, data, f"{pipeline._cap(site)} asks you to agree to be "
                     f"considered for other "
@@ -562,10 +562,11 @@ class AccountsMixin:
                 run.did("typed", box)
                 await srv.fill_form([{"id": box["id"], "value": address}])
         await self._account_left(run, [str(f["id"]) for f in (*ticked, *pipeline._other_positions_boxes(data))])
-        if not await self._still_only_account(ticked):
+        if unticked := await self._still_only_account(ticked):
             return await self._account_theirs(run, data, f"{pipeline._cap(site)} says more beside its box than when I "
-                                              "read it, so I unticked it: it's yours to agree to or not",
-                                              code="account_theirs")
+                                              f"read it, and {unticked}", code="account_theirs")
+        if view == "consent":
+            self._keep_ticked(run, ticked, button["text"].strip())
         run.did("pressed", button)
         try:
             # (its agreement's "Submit" sends that agreement only: the application isn't on the page yet)

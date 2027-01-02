@@ -1432,19 +1432,20 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                     words = words.replace(part, " ")
         return words
 
-    async def account_page(self, element_id: str, max_chars: int) -> tuple[str, list[str], list[str]] | None:
-        """For a consent to making the account: every word of the page (all_words), the parts of it that may be its
-        header or foot (SITE_WORDS_JS, WORKDAY_PARTS_JS), and what's said beside the words near the box (NEAR_BOX_JS).
-        None where a link or a closed fold there leaves the box to the person."""
+    async def account_page(self, element_id: str, max_chars: int) -> dict[str, Any] | None:
+        """For a consent to making the account: every word of the page (`words`, all_words), the parts of it that may
+        be its header or foot (`parts`: SITE_WORDS_JS, WORKDAY_PARTS_JS, with its `title` and `links`), and what's said
+        beside the words near the box (`said`) and undrawn in its form (`unseen`: NEAR_BOX_JS). None where a link or a
+        closed fold there leaves the box to the person."""
         async with self._lock:
             page = await self.page()
             words = await self._every_word(page, max_chars)
-            said = await _bounded(self._locator(page, element_id).evaluate(NEAR_BOX_JS))
-            if said is None:
+            near = await _bounded(self._locator(page, element_id).evaluate(NEAR_BOX_JS))
+            if near is None:
                 return None
-            parts = [*await _bounded(page.main_frame.evaluate(SITE_WORDS_JS)),
-                     *await _bounded(page.main_frame.evaluate(WORKDAY_PARTS_JS))]
-            return words, parts, said
+            own = await _bounded(page.main_frame.evaluate(WORKDAY_PARTS_JS))
+            own["parts"] += await _bounded(page.main_frame.evaluate(SITE_WORDS_JS))
+            return {"words": words, **own, **near}
 
     async def _every_word(self, page: Page, max_chars: int) -> str:
         parts = []

@@ -2621,16 +2621,19 @@ VISIBLE_TEXT_JS = r"""
 
 # Every word the page shows, for a look that mustn't miss any (Browser.all_words): the drawn words, those of open shadow
 # roots (innerText leaves them out), and what a box that can't be typed in says (a site's terms in a read-only box)
-# A Workday page's own marked parts that aren't the form's: its header, the job's title, the robots' box, its foot
+# What of a page's header or foot may be left out of a consent's reading: Workday's marked header and foot (`parts`; the
+# others are SITE_WORDS_JS's), the job's title heading, and the words of each link and button, whole
 WORKDAY_PARTS_JS = r"""
-() => [...document.querySelectorAll('[data-automation-id=header], [data-automation-id=jobTitleHeading], ' +
-    '[data-automation-id=beecatcher], [data-automation-id=footerContainer]')]
-  .map((el) => el.matches('input') && el.parentElement.querySelectorAll('input').length === 1 ? el.parentElement : el)
-  .map((el) => (el.innerText || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()).filter(Boolean)
+() => {
+  const said = (sel) => [...document.querySelectorAll(sel)]
+    .map((el) => (el.innerText || '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()).filter(Boolean);
+  return { parts: said('[data-automation-id=header], [data-automation-id=footerContainer]'),
+    title: said('[data-automation-id=jobTitleHeading]'), links: said('a, button, [role=link], [role=button]') };
+}
 """
 # What a box's form, and the page near the box, hold beside their words: null where the box's label holds a link, or
 # there's a link or a closed fold but the page's known ones; else what's said in names, tooltips, pictures' words and
-# read-only boxes
+# read-only boxes, and what isn't drawn in the form (a hover tip's words)
 NEAR_BOX_JS = r"""
 (box) => {
   const drawn = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
@@ -2658,7 +2661,13 @@ NEAR_BOX_JS = r"""
     }
     said.push(...names.filter((s) => s && s.trim()));
   }
-  return said;
+  const unseen = [];
+  const texts = document.createTreeWalker(form || near, NodeFilter.SHOW_TEXT);
+  while (texts.nextNode()) {
+    const el = texts.currentNode.parentElement;
+    if (el && !el.closest('script, style, noscript, template') && !drawn(el)) unseen.push(texts.currentNode.data);
+  }
+  return { said, unseen: unseen.join(' ').replace(/\s+/g, ' ').trim() };
 }
 """
 ALL_WORDS_JS = r"""

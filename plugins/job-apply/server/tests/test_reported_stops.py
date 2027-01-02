@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 from conftest import browser_available, fixture_url, run
-from test_pipeline import manage_accounts, saved_password, state, until
+from test_pipeline import inbox_with_code, manage_accounts, saved_password, state, until
 
 from job_apply import browser, pipeline
 from job_apply.autofill import resolve_field
@@ -103,11 +103,20 @@ MORE = {
     "footer": "<footer><p>By creating an account you agree that we share your details.</p></footer>",
     "nav": '<div role="navigation"><p>By creating an account you agree to share your details.</p></div>',
     "workday_header": '<div data-automation-id="header">By ticking the box you agree to text messages.</div>',
+    "foot_passed": "<footer><p>Your details are passed on to staffing agencies when you have an account.</p></footer>",
+    "foot_contact": "<footer><p>We will contact you about future jobs when you create an account.</p></footer>",
+    "foot_german": "<footer><p>Mit einem Konto geben wir Ihre Daten an Personalvermittler weiter.</p></footer>",
+    "foot_spanish": "<footer><p>Con una cuenta le escribiremos sobre otros puestos.</p></footer>",
+    "cookie_passes_on": "<p>We use cookies and pass your details on to staffing agencies.</p>",
+    "cookie_line": "<p>We use cookies to remember your language.</p>",
+    # (undrawn, inside the form: a hover "?" tip)
+    "hover_tip": f'<span tabindex="0">?</span><span style="display:none">{HIDDEN}</span>',
+    "unseen_tip": '<span style="visibility:hidden">Your details are shared with our partners.</span>',
 }
 
 
 def _page(tmp_path, label, below):
-    foot = below if below.startswith("<footer>C") else ""  # (a site's foot, after its form)
+    foot = below if below.startswith("<footer>") else ""  # (a site's foot, after its form)
     page = tmp_path / "account.html"
     page.write_text(
         '<!doctype html><meta charset="utf-8"><h2>Create Account</h2><form><label for="e">Email Address</label><br>'
@@ -129,22 +138,27 @@ def test_any_line_but_the_accounts_and_any_other_link_or_fold_leaves_it(srv, job
 
 @pytest.mark.parametrize("below", [
     "", '<p>Already have an account? <a href="in.html">Sign In</a></p><a href="f.html">Forgot your password?</a>',
-    "<footer>Careers. All rights reserved.</footer>", "<p>We use cookies to remember your language.</p>"])
+    "<footer>Careers. All rights reserved.</footer>",
+    '<footer>Careers. All rights reserved.<br><a href="p.html">Privacy Notice</a>'
+    '<br>Follow Us<br>\u00a9 2026 Example</footer>',
+    '<script>var t = "you agree to share";</script><span style="display:none">Loading</span>'])
 @pytest.mark.parametrize("label", [OWN, "I consent"])
-def test_the_known_links_a_plain_foot_and_a_cookie_line_are_passed(srv, job_apply_home, tmp_path, label, below):
+def test_the_known_links_and_a_plain_foot_are_passed(srv, job_apply_home, tmp_path, label, below):
     manage_accounts(job_apply_home)
     assert len(_ticks(srv, _page(tmp_path, label, below))) == 1
 
 
 @pytest.mark.parametrize("label", [OWN, "I consent"])
-def test_a_captured_workday_create_account_is_ticked(srv, job_apply_home, tmp_path, label):
+def test_a_captured_workday_create_account_is_left_for_its_header_words(srv, job_apply_home, tmp_path, label):
     manage_accounts(job_apply_home)
     captured = (Path(__file__).parent / "fixtures/live/live-intel.html").read_text(encoding="utf-8")
     at = re.search(r'<[^>]*data-automation-id="click_filter"', captured).start()
     page = tmp_path / "intel.html"
     page.write_text(f'{captured[:at]}<input type="checkbox" id="zzb"><label for="zzb">{label}</label>{captured[at:]}',
                     encoding="utf-8")
-    assert len(_ticks(srv, page.as_uri())) == 1
+    # ("Intel Careers", a heading, and "Life at IntelSearch for JobsJoin Our Talent Community", links run together:
+    # neither is among the lines that may be left out)
+    assert _ticks(srv, page.as_uri()) == []
 
 
 @pytest.mark.parametrize("label", ["", "bare"])
@@ -153,6 +167,57 @@ def test_words_added_before_the_press_leave_the_box_unticked(srv, monkeypatch, j
                         "() => document.getElementById('input-7').checked")
     assert not ticked and r.need == "sign_in", (r.reason, r.log)
     assert not any(line.startswith("created your account") for line in r.log), r.log
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_the_card_says_the_box_was_unticked_only_where_it_was(srv, monkeypatch, job_apply_home, stuck):
+    fill = srv.fill_form
+
+    async def refused(fields):
+        if stuck and any(f["value"] is False for f in fields):
+            return {"ok": False}
+        return await fill(fields)
+
+    monkeypatch.setattr(srv, "fill_form", refused)
+    r, ticked = _filled(srv, monkeypatch, job_apply_home, f"{CONSENT}?label=bare&also=late",
+                        "() => document.getElementById('input-7').checked")
+    assert ticked is stuck and r.need == "sign_in", (r.reason, r.log)
+    assert ("I unticked it" in r.reason) is not stuck, r.reason
+    assert ("untick it yourself" in r.reason) is stuck, r.reason
+    assert not any(a["what"] == "account box" for a in r.agreed), r.agreed
+
+
+def test_a_consent_step_that_says_more_after_the_tick_is_unticked_and_not_kept(
+        srv, monkeypatch, job_apply_home, tmp_path):
+    manage_accounts(job_apply_home)
+    inbox_with_code(monkeypatch)
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0.3)
+    html = (Path(__file__).parent / "fixtures/site/eightfold-create-account.html").read_text(encoding="utf-8")
+    html = re.sub(r'<a href="privacy.html"[^>]*>(.*?)</a>', r"\1", html)
+    html = re.sub(r"I have read and agree to the (<a[^>]*>)?Privacy Policy(</a>)?", "I consent", html)
+    html = html.replace("<span>(Opens in new window)</span>", "").replace(">Submit<", ">Create Account<")
+    html = html.replace('aria-label="Close candidate authentication modal"', "").replace(' title="Authentication"', "")
+    html = html.replace("Please review before continuing", "Create Account").replace("</body>", (
+        '<script>document.addEventListener("change", (e) => { if (e.target.type !== "checkbox" || window.zz) return;'
+        'window.zz = 1; const p = document.createElement("p"); p.textContent = "By ticking this box you agree to '
+        'share your details."; e.target.parentElement.after(p); });</script></body>'))
+    page = tmp_path / "eightfold.html"
+    page.write_text(html, encoding="utf-8")
+    job = srv.add_job(url=page.as_uri(), title="FSE", company="Example Corp")["job"]
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            r = applier.enqueue(job["id"])
+            await until(lambda: r.status not in ("queued", "running"), about=state(r))
+            return r, await r.page.evaluate("() => document.getElementById('consent-checkbox').checked")
+        finally:
+            await applier.stop()
+
+    r, ticked = run(go())
+    assert ticked is False and "I unticked it" in r.reason, (ticked, r.reason, r.log)
+    assert not r.agreed, r.agreed
 
 
 def test_the_card_says_only_what_is_near_a_bare_consent_and_not_unrelated_folded_parts(

@@ -72,6 +72,7 @@ from .pipeline_sending import (ANSWER_WAIT, HANDS_SAY, HANDS_STILL, HANDS_WAIT, 
                                SendingMixin, _asks, _asks_the_same, begun_before, boxes_as_shown, its_submit,
                                lines_said, looks_said, step_numbers, own_press, things_said)
 from .review_check import (
+    _AGREES_OR_SHARES,
     ABOUT_WHOLE,
     ACCOUNT_ITSELF,
     A_CLAUSE,
@@ -89,10 +90,10 @@ from .review_check import (
     names_agreement,
     only_at_will_above,
     only_the_account,
-    says_nothing_agreed,
     signatures_in,
     takes_it_for_them,
     waiver_above,
+    without_chrome,
     window_agrees,
     words_above,
     yes_agrees,
@@ -7877,6 +7878,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             fields = lap.data.get("fields") or []
             user = (" (your email as its user name: sign in there with it)" if any(
                 _user_name_box(f) for f in fields if f.get("kind") in ("text", "email")) else "")
+            if lap.data.get("unticked"):
+                first = f" Its page said more beside the box than when I read it, and {lap.data['unticked']}." + first
             there = "On the Create Account form in the desk's browser window, "
             asks = (there + "fill in anything it still asks for (a picture code, say), tick its terms box if there "
                     "is one and create the account (then verify your email if they ask)")
@@ -10079,25 +10082,21 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
 
     async def _account_lines(self, box_id: str, window: str | None, apart: Collection[str]) -> list[str] | None:
         """The lines a consent to making the account is judged by (only_the_account): every word of the page (or the
-        box's `window`'s), less a header or foot that says nothing agreed to, and what's `apart` and beside the words.
-        None where they can't be read, or a link or a closed fold leaves the box to the person."""
+        box's `window`'s), less what a header or foot may leave out (without_chrome), and what's `apart` and beside the
+        words. None where they can't be read, or a link, a closed fold or undrawn words leave the box to the person."""
         try:
             read = await self.srv.browser.account_page(box_id, PAGE_WORDS)
         except Exception:
             return None
-        if read is None or len(read[0]) >= PAGE_WORDS:
+        if read is None or len(read["words"]) >= PAGE_WORDS or _AGREES_OR_SHARES.search(read["unseen"]):
             return None
-        words, parts, said = read
-        if window is not None:
-            words = window
-        for part in sorted(set(parts), key=len, reverse=True):
-            if words.count(part) == 1 and says_nothing_agreed(part):
-                words = words.replace(part, "\n")
-        return [line.strip() for part in (words, *apart, *said) for line in part.splitlines() if line.strip()]
+        words = without_chrome(read["words"] if window is None else window, read["parts"], read["title"], read["links"])
+        return [line.strip() for part in (words, *apart, *read["said"]) for line in part.splitlines() if line.strip()]
 
-    async def _still_only_account(self, boxes: list[dict[str, Any]]) -> bool:
+    async def _still_only_account(self, boxes: list[dict[str, Any]]) -> str:
         """Just before the press that makes the account: does the page still say no more beside a consent to it than
-        when it was ticked? Where it says more, or can't be read, the box is unticked, for the person."""
+        when it was ticked? "" where it does. Else the box is unticked, for the person, and what's returned says
+        whether that worked."""
         for box in boxes:
             if "account_lines" not in box:
                 continue
@@ -10108,9 +10107,13 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     lines = await self._account_lines(box["id"], window, apart)
                     if lines is not None and set(lines) <= set(box["account_lines"]) and only_the_account(lines):
                         continue
-            await self.srv.fill_form([{"id": box["id"], "value": False}])
-            return False
-        return True
+            with contextlib.suppress(Exception):
+                if (await self.srv.fill_form([{"id": box["id"], "value": False}])).get("ok"):
+                    data = await self.srv.inspect_form(include_dropdown_options=False)
+                    if any(str(f.get("id")) == str(box["id"]) and not f.get("value") for f in data.get("fields") or []):
+                        return "I unticked it: it's yours to agree to or not"
+            return "it wouldn't untick: please untick it yourself unless you agree to that"
+        return ""
 
     async def _said_terms(self, boxes: list[dict[str, Any]], in_window: bool = False) -> list[dict[str, Any]]:
         """A Create Account form's terms boxes, less a bare one ("I agree", "I consent") or one agreeing to "the
