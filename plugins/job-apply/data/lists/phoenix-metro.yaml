@@ -132,7 +132,7 @@ companies:
     az_sites: Tempe, Phoenix, Glendale, Chandler
     confidence: high          # live check, Oct 2026: Tempe and Phoenix openings come back from the Oracle search
     search: {oracle: {host: jpmc.fa.oraclecloud.com, site: CX_1001}}
-    mail_domains: [jpmorganchase.com, jpmchase.com, jpmorgan.com]  # its own site's: Oracle often mails its code from the employer's own domain
+    mail_domains: [jpmorganchase.com]  # its own site's; a code's mail from it not seen yet
   - name: Capital One
     careers_url: https://www.capitalonecareers.com/discover
     ats: workday              # Discover is part of Capital One: its careers page says all Discover roles (Phoenix
@@ -335,7 +335,7 @@ companies:
     az_sites: Phoenix, Tucson
     confidence: high          # live check, Oct 2026: the search answers; its 6 openings were all in Las Vegas, NV
     search: {oracle: {host: ebtw.fa.us2.oraclecloud.com, site: CX_1}}
-    mail_domains: [swgas.com]  # its own site's: Oracle often mails its code from the employer's own domain
+    mail_domains: [swgas.com]  # its own site's; a code's mail from it not seen yet
   - name: Honeywell Aerospace
     careers_url: https://icfcjb.fa.ocs.oraclecloud.com/hcmUI/CandidateExperience/en/sites/Aerospace
     ats: oracle_hcm           # its own Oracle Recruiting site since it left Honeywell (2026)
@@ -480,4 +480,4 @@ companies:
     az_sites: Phoenix area
     confidence: medium        # counted on its site, Dec 23 (one request): 15 openings near Phoenix; no form filled
     search: {oracle: {host: emcm.fa.us2.oraclecloud.com, site: WMCareers}}
-    mail_domains: [wm.com]  # its own site's: Oracle often mails its code from the employer's own domain
+    mail_domains: [wm.com]  # its own site's; a code's mail from it not seen yet

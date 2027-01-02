@@ -1779,6 +1779,19 @@ def search_profile_text(places: list[str] | None = None, titles: list[str] | Non
 REPLACE_TRIES = 5
 
 
+def replace_file(tmp: str, target: Path) -> None:
+    """os.replace, tried again for half a second: Windows refuses to replace a file another program has open just then
+    (another session's desk reading it on its poll), and a moment later it's free (the review of 0.3.210)."""
+    for attempt in range(REPLACE_TRIES):
+        try:
+            os.replace(tmp, target)
+            return
+        except PermissionError:
+            if attempt == REPLACE_TRIES - 1:
+                raise
+            time.sleep(0.1)
+
+
 def write_text_atomic(path: Path, text: str) -> None:
     """All or nothing (a crash mid-write can't leave half a file), into the file a link points at, through a
     temporary file of its own (two writers never share one)."""
@@ -1789,16 +1802,7 @@ def write_text_atomic(path: Path, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:  # (on Windows its lines end as Windows writes them)
             f.write(text)
-        for attempt in range(REPLACE_TRIES):
-            try:
-                os.replace(tmp, target)
-                break
-            except PermissionError:
-                # Windows refuses to replace a file another program has open at that moment (another session's
-                # desk reading it on its poll): a moment later it's free (the review of 0.3.210)
-                if attempt == REPLACE_TRIES - 1:
-                    raise
-                time.sleep(0.1)
+        replace_file(tmp, target)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
