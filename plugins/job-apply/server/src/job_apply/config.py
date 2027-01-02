@@ -866,8 +866,8 @@ FACT_NOTES: dict[str, str] = {
                   "details.",
     "service": "Your answer is given as it is.",
     "employers": 'Yes lets the desk answer "No" when an employer isn\'t on your list. No leaves each one to you.',
-    "agency": 'No lets the desk answer "No" to contract, agency, temp and intern wordings too. Yes asks where that work '
-              "was: with that list whole, the desk answers from it.",
+    "agency": 'No lets the desk answer "No" to contract, agency, temp and intern wordings too. Yes asks where that '
+              "work was: with that list whole, the desk answers from it.",
 }
 # The employer-list fact's row while the profile names no employer: nothing to say Yes or No to yet
 NO_EMPLOYERS_YET = "Add your jobs to your profile first, then answer this."
@@ -907,8 +907,8 @@ def _placement_facts(prof: Profile) -> list[dict[str, Any]]:
     listed = {"key": PLACEMENTS, "ask": PLACEMENTS_ASK, "kind": "list",
               "answer": None if names is None else "\n".join(names), "group": "agency", "note": FACT_NOTES["agency"]}
     said = _fact(prof, PLACEMENTS_WHOLE)
-    whole = {"key": PLACEMENTS_WHOLE, "answer": "Yes" if said is True else "No" if said is False else None,
-             "group": "agency", "note": FACT_NOTES["agency"]}
+    whole: dict[str, Any] = {"key": PLACEMENTS_WHOLE, "group": "agency", "note": FACT_NOTES["agency"],
+                             "answer": "Yes" if said is True else "No" if said is False else None}
     if names is None:
         whole.update(ask=NO_PLACEMENTS_YET, blocked=True)
     elif names:

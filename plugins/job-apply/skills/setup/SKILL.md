@@ -249,6 +249,13 @@ The page's setup does not ask for site passwords: with **Make my accounts** on, 
      temp or an intern (`history.agency_or_contract_work`: `true` if any was, `false` if none). Write
      `true` or `false`. They let the desk answer "No" to "Have you worked for us before?"; without them
      it asks.
+   - Only where that is `true` (`setup_status`'s `history:` then lists `agency_placements` and
+     `all_agency_placements_listed`): ask the person for every company they worked at through a staffing agency,
+     as a contractor or a temp, or as an intern (where they were placed, not the agency), and write the names in
+     `history.agency_placements` (`[]` only when they say there are none beyond their employers). Then ask, as its
+     own question, whether that list is whole (`history.all_agency_placements_listed`: `true` or `false`). Both
+     come from the person alone: never fill or guess either from the resume. Without both, the desk asks
+     "Have you worked here before?" each time.
    - The desk's own page asks all of these on its Common questions card (under "About your
      background"), so the person may answer there instead; each answer is written to the same
      lines of the profile.

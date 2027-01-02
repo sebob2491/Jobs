@@ -448,8 +448,8 @@ def test_each_group_of_facts_has_its_own_line_and_the_employer_list_waits_for_jo
     assert seen["notes"] == [
         ["background", LINE], ["service", "Your answer is given as it is."],
         ["employers", 'Yes lets the desk answer "No" when an employer isn\'t on your list. No leaves each one to you.'],
-        ["agency", 'No lets the desk answer "No" to contract, agency, temp and intern wordings too. Yes asks where that '
-                   "work was: with that list whole, the desk answers from it."]], seen
+        ["agency", 'No lets the desk answer "No" to contract, agency, temp and intern wordings too. Yes asks where '
+                   "that work was: with that list whole, the desk answers from it."]], seen
     background = [f["key"] for f in listed if f["group"] == "background"]
     assert seen["order"] == ["background", *background, "service", "history.us_military",
                              "history.us_government_employee", "employers", "history.all_employers_listed",

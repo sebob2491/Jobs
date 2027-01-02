@@ -1535,11 +1535,11 @@ def _no_is_unsaid(prof: Profile, job: dict, label: str, asked: str) -> bool:
     temp or an agency's placement, an internship), or, where one was, the profile lists every company a placement was
     at (history.agency_placements, whole by history.all_agency_placements_listed; else a placement is listed under the
     agency, so the employer it placed them at can't be known) and the question asks of no other kind of work
-    (_PLACEMENT_WORDS); a company on that list never comes here (_worked_here); and the question reaches no wider than this one
-    employer: no parent, predecessor, sister company or "including ..." (_WIDER), no other organization named
-    beside it (_names_others), none of the person's own employers named in it, this employer named nowhere else in
-    the profile (a job's description, a school's internship), no employer of theirs its entry says it is related to,
-    and no military or government employer the profile doesn't rule out. When in doubt, the question is asked."""
+    (_PLACEMENT_WORDS); a company on that list never comes here (_worked_here); and the question reaches no wider than
+    this one employer: no parent, predecessor, sister company or "including ..." (_WIDER), no other organization named
+    beside it (_names_others), none of the person's own employers named in it, this employer named nowhere else in the
+    profile (a job's description, a school's internship), no employer of theirs its entry says it is related to, and no
+    military or government employer the profile doesn't rule out. When in doubt, the question is asked."""
     if _fact(prof, "history.all_employers_listed") is not True:
         return True  # (a work history needn't name every employer: "No" only where the profile says it does)
     past = _profile_employers(prof)
