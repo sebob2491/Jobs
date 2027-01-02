@@ -1,10 +1,13 @@
+# ruff: noqa: F811  (the `desk` fixture, imported)
 """A job waiting for an emailed code holds only what it must: never another employer's jobs (the owner's first
 priority: 51 waited behind one), but where their codes come from one address."""
 from __future__ import annotations
 
+import asyncio
 import time
 
 import pytest
+from conftest import open_desk, person_browser
 from test_inbox_turn import ORACLE, _message, desk  # noqa: F401
 from test_pipeline import _SIGN_IN, _serve_slowly, fixture_url, run, until
 
@@ -355,3 +358,32 @@ def test_a_site_that_says_too_many_attempts_is_left_alone_for_four_hours_but_for
     now = time.time()
     monkeypatch.setattr(pipeline.time, "time", lambda: now + pipeline.LIMITED_HOLD)
     assert a._site_free(two.job_id)
+
+
+def test_a_held_job_in_the_queue_says_why_on_the_page_and_carry_on_frees_it(srv, job_apply_home):
+    job = srv.add_job(url="https://careers.fab.example/jobs/1", title="Technician", company="Example Fab")["job"]["id"]
+    desk = Desk(srv)
+    desk.applier._code_holds()["limited"]["example fab"] = time.time() + 600  # (a hold that stands)
+    why = desk.applier._code_hold(Run(job, "Technician", "Example Fab"))
+    desk.applier.runs[job] = Run(job, "Technician", "Example Fab", reason=why)
+    pressed = []
+    desk.applier.resume = lambda job_id: pressed.append(job_id) or desk.applier.runs[job_id]
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await open_desk(page, desk, "home")
+                await page.click("#queue-list summary")
+                assert why in await page.locator("#queue-list li").inner_text()
+                await page.click("#queue-list li button:text('Carry on')")
+                for _ in range(50):
+                    if pressed:
+                        break
+                    await asyncio.sleep(0.1)
+        finally:
+            await desk.stop()
+
+    run(go())
+    assert pressed == [job]
