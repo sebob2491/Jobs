@@ -24,7 +24,7 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup, Comment
 
-from .config import Profile
+from .config import Profile, whole_address
 
 DEFAULT_DIR = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "live"
 REDACTED = "REDACTED"
@@ -53,7 +53,10 @@ def personal_strings(prof: Profile) -> list[str]:
     keys = [*NAME_KEYS, "personal.email", "personal.phone", "personal.address.line1", "personal.address.line2",
             "personal.address.postal_code", "personal.linkedin_url", "personal.github_url", "personal.website"]
     values = [str(prof.get(k)) for k in keys if prof.get(k)]
-    values += [x for x in prof.home_address if x]  # (as a form shows them: the street apart from its apartment)
+    street, unit = prof.home_address
+    values += [x for x in (street, unit) if x]  # (as a form shows them: the street apart from its apartment)
+    if street and unit:  # (and in one box)
+        values += [whole_address(street, unit), f"{street} {unit}"]
     if prof.full_name:
         values.append(prof.full_name)
     email = str(prof.get("personal.email") or "")
@@ -93,7 +96,9 @@ def personal_strings(prof: Profile) -> list[str]:
     names = {str(prof.get(k)) for k in NAME_KEYS if prof.get(k)}
     kept: set[str] = {v for v in spelled if len(v) >= 3 or v in names and len(v) >= 2}
     # longest first so "Sam Rivera" is replaced before "Sam"
-    return sorted(kept | set(reference_strings(prof)), key=len, reverse=True)
+    # a unit too short to be taken out wherever it's written ("12", "#4"): where it's a box's whole value
+    short = {WholeValue(u) for u in (unit, str(prof.get("personal.address.line2") or "").strip()) if 0 < len(u) < 3}
+    return sorted(kept | set(reference_strings(prof)) | short, key=len, reverse=True)
 
 
 class _Narrow(str):

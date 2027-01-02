@@ -1604,6 +1604,17 @@ async def autofill(job_id: int | None = None, overwrite: bool = False, redo: lis
         results = [retried.get(r["id"], r) for r in results]
         by_id.update({fid: {**by_id[fid], "value": v} for fid, v in regrouped.items()
                       if retried.get(fid, {}).get("ok")})
+    # a street box with its own list and no box for the unit: a list that knows the street alone gets that (the look
+    # before a send still finds the unit left out)
+    street = prof.home_address[0]
+    for i, r in enumerate(results):
+        src = by_id.get(r["id"], {})
+        if (not r["ok"] and src.get("rule") == "address1" and src.get("value") != street
+                and not fields.get(r["id"], {}).get("unit_box") and _NOT_IN_LIST.search(str(r.get("error") or ""))):
+            tried = (await browser.fill([{"id": r["id"], "value": street, "near": place_words("address1", prof)}]))[0]
+            if tried.get("ok"):
+                results[i] = tried
+                by_id[r["id"]] = {**src, "value": street}
     # a school a site's list doesn't have (a small community college): its "Other" entry, the
     # true answer there (a box for the school's name, where one then shows, is filled after)
     for i, r in enumerate(results):

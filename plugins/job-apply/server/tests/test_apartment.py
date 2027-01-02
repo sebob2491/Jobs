@@ -113,7 +113,7 @@ def test_a_street_without_its_unit_is_still_the_persons_to_look_at(job_apply_hom
         assert _looks(both, prof) == _looks(both, prof, put) == {"a": "other_answer"}
         assert _looks(both, prof, put, theirs=("b",)) == {}  # (emptied by their own hand)
         wrong = [alone[0], _box("b", "Address Line 2", "Apt 99")]
-        assert _looks(wrong, prof) == {"b": "other_answer"}
+        assert _looks(wrong, prof) == {"a": "other_answer", "b": "other_answer"}
 
 
 def _address():
@@ -201,3 +201,127 @@ def test_the_street_alone_is_scrubbed_and_copied_apart(job_apply_home):
     rows = handoff_details(_profile(), SimpleNamespace(went_in=went_in))["groups"][0]["rows"]
     assert {"label": "Street address", "value": STREET} in rows
     assert {"label": "Apartment or unit", "value": UNIT} in rows
+
+
+# What a review found
+
+def _paired(prof, *fields, **more):
+    return _filled(list(fields), prof, **more)
+
+
+@pytest.mark.parametrize("remembered", ["N/A", "Apt 99"])
+def test_a_remembered_second_line_that_is_not_the_unit_leaves_it_on_the_street(job_apply_home, remembered):
+    prof = _profile()
+    prof.data["answers"] = [{"match": "address line 2", "answer": remembered}]
+    fields = [_box("a", "Address Line 1", required=True), _box("b", "Address Line 2")]
+    assert _filled(fields, prof) == {"a": WHOLE, "b": remembered}
+    shown = [_box("a", "Address Line 1", STREET, required=True), _box("b", "Address Line 2", remembered)]
+    assert _looks(shown, prof).get("a") == "other_answer"
+
+
+@pytest.mark.parametrize("first, second", [
+    (_box("x", "Employer Address"), _box("y", "Suite")),
+    (_box("x", "School Address"), _box("y", "Address Line 2")),
+    (_box("x", "Previous Street Address"), _box("y", "Address Line 2")),
+    (_box("x", "Landlord Address"), _box("y", "Unit Number")),
+    (_box("x", "Emergency Contact Address"), _box("y", "Apt")),
+    (_box("x", "Address Line 1", section="Previous Address"), _box("y", "Address Line 2", section="Previous Address")),
+    (_box("x", "Branch", section="Military Service"), _box("y", "Unit", section="Military Service")),
+    (_box("x", "Name", section="Landlord"), _box("y", "Apt", section="Landlord")),
+    (_box("x", "Address Line 1", section="Landlord"), _box("y", "Apt", section="Landlord")),
+])
+@pytest.mark.parametrize("lines", [(WHOLE, None), (STREET, UNIT)])
+def test_the_unit_never_goes_into_another_address(job_apply_home, lines, first, second):
+    prof = _profile(*lines)
+    got = _paired(prof, _box("a", "Street Address"), first, second)
+    assert "y" not in got and "12" not in str(got.get("x", "")), got
+    assert got["a"] == WHOLE
+
+
+def test_a_previous_street_shown_without_the_unit_is_not_flagged_for_it(job_apply_home):
+    old = _box("x", "Previous Street Address", STREET)
+    assert "x" not in _looks([old], _profile())
+
+
+@pytest.mark.parametrize("between", [
+    _box("r", "Is this your mailing address?", kind="radio_group", options=["Yes", "No"]),
+    _box("r", "Address Type", kind="select", options=["Home", "Other"]),
+    _box("r", "Address Type", kind="combobox", options=["Home", "Other"]),
+    _box("r", "Address Type", kind="combobox"),
+    _box("r", "My address is outside the United States", kind="checkbox"),
+])
+def test_a_list_or_a_tick_between_the_lines_does_not_part_them(job_apply_home, between):
+    got = _paired(_profile(), _box("a", "Address Line 1"), between, _box("b", "Address Line 2"))
+    assert (got["a"], got["b"]) == (STREET, UNIT)
+
+
+def test_a_unit_box_just_before_the_street(job_apply_home):
+    got = _paired(_profile(), _box("b", "Apt/Unit #"), _box("a", "Street Address"))
+    assert got == {"a": STREET, "b": UNIT}
+
+
+@pytest.mark.parametrize("line, unit, apart", [
+    ("100 Example Blvd Apt 4", "4", "Apt 4"), ("100 Example Blvd Apt 4", "#4", "Apt 4"),
+    ("100 Example Blvd #4", "Apt 4", "Apt 4"), ("100 Example Blvd #4", "4", "#4"),
+])
+def test_one_unit_written_two_ways_is_not_doubled(line, unit, apart):
+    assert config.split_address(line, unit) == ("100 Example Blvd", apart)
+
+
+@pytest.mark.parametrize("unit, whole", [("12", "100 Example Blvd. #12"), ("4B", "100 Example Blvd. #4B"),
+                                         ("#4", "100 Example Blvd. #4")])
+def test_a_short_unit_is_scrubbed_where_it_is_the_whole_value(job_apply_home, unit, whole):
+    from job_apply.fixtures import personal_strings, redact
+
+    secrets = personal_strings(_profile(STREET, unit))
+    assert whole in secrets and f"{STREET} {unit}" in secrets
+    assert redact(unit, secrets) == "REDACTED"
+    other = f"Shift {unit} starts"
+    assert redact(other, secrets) == other
+
+
+def test_a_street_showing_the_unit_beside_another_one_is_looked_at(job_apply_home):
+    shown = [_box("a", "Address Line 1", "100 Example Blvd Apt 12", required=True),
+             _box("b", "Address Line 2", "Apt 4")]
+    assert _looks(shown, _profile()).get("b") == "other_answer"
+
+
+def test_a_box_that_says_to_leave_the_unit_out_is_not_flagged(job_apply_home):
+    label = "Street Address (do not include apt)"
+    assert _filled([_box("a", label)], _profile()) == {"a": STREET}
+    assert _looks([_box("a", label, STREET, required=True)], _profile()) == {}
+
+
+@pytest.mark.parametrize("one, two", [("Street 1", "Street 2"), ("Street Line 1", "Street Line 2"),
+                                      ("Street Address 1", "Street Address 2")])
+def test_a_second_street_line_is_the_units(job_apply_home, one, two):
+    assert _paired(_profile(), _box("a", one), _box("b", two)) == {"a": STREET, "b": UNIT}
+
+
+# A street box whose list knows the street alone
+STREETS = """<form><label for=s>Street Address</label>
+<input id=s role=combobox aria-autocomplete=list aria-controls=l aria-expanded=false autocomplete=off>
+<ul id=l role=listbox hidden></ul></form>
+<script>
+const s = document.getElementById("s"), l = document.getElementById("l");
+s.addEventListener("input", () => {
+  const known = "100 Example Blvd., Chandler, AZ";
+  l.innerHTML = known.toLowerCase().startsWith(s.value.toLowerCase()) ? `<li role=option>${known}</li>` : "";
+  l.hidden = !l.innerHTML; s.setAttribute("aria-expanded", String(!l.hidden));
+  if (l.firstChild) { l.firstChild.addEventListener("mousedown", (e) => e.preventDefault());
+    l.firstChild.addEventListener("click", () => { s.value = "100 Example Blvd."; l.hidden = true;
+      s.setAttribute("aria-expanded", "false"); }); }
+  else { l.innerHTML = "<li role=option>200 Other Rd, Mesa, AZ</li>"; l.hidden = false;
+    s.setAttribute("aria-expanded", "true"); }
+});
+</script>"""
+
+
+@needs_browser
+def test_a_list_that_knows_the_street_alone_gets_it(job_apply_home, srv, tmp_path):
+    _save_address(WHOLE)
+    page = tmp_path / "streets.html"
+    page.write_text(STREETS, encoding="utf-8")
+    run(srv.browser.goto(page.as_uri()))
+    run(srv.autofill())
+    assert run(srv.browser.inspect())["fields"][0]["value"] == STREET

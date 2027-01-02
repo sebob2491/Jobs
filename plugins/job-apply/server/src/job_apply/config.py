@@ -662,6 +662,13 @@ _NUMBERS_ANOTHER = re.compile(
 _PO_BOX = re.compile(r"\bp\.?\s*o\.?\s*box\b|\bpost office box\b", re.I)
 
 
+def _unit_parts(said: str) -> tuple[str, str]:
+    """A unit's word ("apt" for "Apartment", "" for "#4" or "4") and its number or letter."""
+    m = re.fullmatch(r"(apartment|apt|unit|suite|ste)?(?:no|number)?(.*)", re.sub(r"[^a-z0-9]", "", said.lower()))
+    assert m is not None
+    return {"apartment": "apt", "suite": "ste"}.get(m[1] or "", m[1] or ""), m[2]
+
+
 def split_address(line1: Any, line2: Any = None) -> tuple[str, str]:
     """A street and its apartment or unit, apart: a unit typed at the end of the street line is taken off it where it
     is surely one, and where the second line doesn't say another; any other line is left whole."""
@@ -672,8 +679,13 @@ def split_address(line1: Any, line2: Any = None) -> tuple[str, str]:
     at_end = street[m.end("street"):].strip(" ,")
     if not m["word"] and _NUMBERS_ANOTHER.search(m["street"]):
         return street, unit
-    if unit and re.sub(r"[^a-z0-9]", "", unit.lower()) != re.sub(r"[^a-z0-9]", "", at_end.lower()):
-        return street, unit
+    if unit:
+        (word, number), (said, also) = _unit_parts(at_end), _unit_parts(unit)
+        if number != also or word and said and word != said:
+            return street, unit
+        # (one unit written two ways: the fuller of the two is kept, "Apt 4" over "#4" over "4")
+        if (bool(word), "#" in at_end) > (bool(said), "#" in unit):
+            unit = at_end
     return m["street"].rstrip(" ,"), unit or at_end
 
 
