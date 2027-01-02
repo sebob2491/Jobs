@@ -521,6 +521,8 @@ def _slots_said(files: list[dict[str, Any]], last: bool, folder: Path | None = N
     gone_said = (f" (the {'file' if len(gone) == 1 else 'files'} your profile names for "
                  + " and ".join(f"your {config.EXTRA_DOCUMENTS[s]}" for s in gone)
                  + f" {'is' if len(gone) == 1 else 'are'}n't there)" if gone else "")
+    if any(config.anothers_file(p) for s in gone for p in prof.document_paths(s)):
+        gone_said = f" ({config.ANOTHERS})"
     them = "it" if len(files) == 1 else "them"
     add = (f"{them} in Settings, under Resume and documents, or attach {them} in the desk's browser window")
     return (f"{wanted}{gone_said}{why}. Add {add}, then press Carry on." if last
@@ -1377,8 +1379,10 @@ class WentIn:
             return None
         return {"answers": [{k: v for k, v in e.items() if k != "kind"} for e in self.answers.values()
                             if e.get("kind") != "file"],
-                "files": [{"label": e["label"], "name": e["value"]} for e in self.answers.values()
-                          if e.get("kind") == "file"],
+                "files": [{"label": e["label"], "name": e["value"],
+                           # (the resume's name as the person picked it, and the day: profile_setup.file_said)
+                           **({"picked": e["picked"], "day": e["day"]} if "day" in e else {})}
+                          for e in self.answers.values() if e.get("kind") == "file"],
                 "agreed": list(self.agreed), "accounts": list(self.accounts),
                 **({"changed": list(self.changed)} if self.changed else {}),  # (a saved draft's only)
                 "left": [dict(e) for e in self.left.values()], "full": self.full}
@@ -14533,6 +14537,15 @@ def _document_said(rule: str) -> str:
     return " and ".join(config.EXTRA_DOCUMENTS[s] for s in slots)
 
 
+def _picked(path: str) -> dict[str, str]:
+    """What the desk's copy of the resume was called where the person picked it, and the day, for the panel alone
+    (never a log, a note or a report); {} for any other file, one written for the job among them."""
+    from . import profile_setup  # (it reads the letters' module, which reads this one's parts)
+
+    said = profile_setup.file_said(config.expand(path))
+    return {"picked": said["name"], "day": said["day"]} if said and said["how"] == "added" else {}
+
+
 def _read_back(box: dict[str, Any] | None, secrets: set[str]) -> Any:
     """What a box shows once filled, where that says more than what was sent (the choice a list made of the profile's
     words, a phone as the site writes it): None for nothing there, a site's placeholder, a secret's "(set)", a file
@@ -14593,6 +14606,8 @@ def _went_in(run: Run, filled: list[dict[str, Any]], *pages: dict[str, Any],
         named = _box_said(box)
         if kind == "file":  # (said as the document it is: an upload's own words can be "Accepted file format: .pdf")
             named["label"] = _DOCUMENTS.get(rule) or _document_said(rule).capitalize() or named["label"]
+            if rule == "documents.resume" and isinstance(value, str):
+                named |= _picked(value)
         run.went_in.put(key, {"page": page, **named, "value": said, "kind": kind})
 
 

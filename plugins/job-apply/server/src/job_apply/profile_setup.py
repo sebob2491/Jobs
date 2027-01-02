@@ -22,6 +22,7 @@ import json
 import os
 import re
 import tempfile
+import unicodedata
 import zipfile
 from collections.abc import Callable
 from datetime import date
@@ -337,7 +338,8 @@ def form_of(prof: config.Profile) -> dict[str, Any]:
     return {"personal": personal, "work_authorization": authorization, "eeo": eeo, "more": more,
             "jobs": jobs, "schools": schools,
             "settings": {k: bool(getattr(settings, k)) for k in CONSENTS},
-            "resume": {"path": str(resume) if resume else "", "found": bool(resume and resume.is_file())},
+            "resume": {"path": str(resume) if resume else "", "found": bool(resume and resume.is_file()),
+                       "file": file_said(resume)},
             "version": profile_version()}
 
 
@@ -774,6 +776,50 @@ def save_resume(name: Any, data: Any) -> Path:
     return _save_document("resume", "resume", name, data)
 
 
+# What the resume picked on the page was called, and the day, kept beside the copy (which is always resume.pdf or .docx)
+# with the copy's own hash: a file put there since by another way isn't said to be the one picked
+PICKED_NOTE = "resume.picked.json"
+PICKED_NAME_MOST = 120
+
+
+def _shown_name(name: Any) -> str:
+    """A picked file's own name to show: its last part alone, with nothing that isn't seen (a control character, a mark
+    that turns the writing round), cut in the middle where it's long, its type kept."""
+    last = re.split(r"[\\/]", str(name or ""))[-1]
+    last = " ".join("".join(" " if c.isspace() else c for c in last
+                            if c.isspace() or unicodedata.category(c)[0] != "C").split())
+    return last if len(last) <= PICKED_NAME_MOST else last[:PICKED_NAME_MOST - 11] + "\u2026" + last[-10:]
+
+
+def _note_picked(target: Path, name: Any, raw: bytes) -> None:
+    """Keeps what the resume just saved at `target` was called. Not kept, it's said by its day alone."""
+    note = {"name": _shown_name(name), "day": date.today().isoformat(), "sha256": hashlib.sha256(raw).hexdigest()}
+    with contextlib.suppress(OSError):
+        config.write_text_atomic(target.with_name(PICKED_NOTE), json.dumps(note, ensure_ascii=False))
+
+
+def file_said(path: Path | None) -> dict[str, str] | None:
+    """The resume at `path` as the page names it, or None for no file there: {"name", "day", "how"}, the day as
+    2027-01-01. The desk's own copy has the name of the file the person picked and the day ("added"), and no name where
+    that isn't known (a copy from before it was kept, or a file put there since): its day then says which. Any other
+    file has its own name and the day it was last changed."""
+    try:
+        if path is None or not path.is_file():
+            return None
+        day = date.fromtimestamp(path.stat().st_mtime).isoformat()
+        if path.parent.resolve() != config.home().resolve() or path.name not in [f"resume{k}" for k in RESUME_KINDS]:
+            return {"name": path.name, "day": day, "how": "changed"}
+        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):  # (a damaged note: its day says which)
+            note = json.loads(path.with_name(PICKED_NOTE).read_text(encoding="utf-8"))
+            if isinstance(note, dict) and isinstance(note.get("name"), str) and note["name"] \
+                    and note.get("sha256") == config.file_sha256(path):
+                return {"name": _shown_name(note["name"]), "day": date.fromisoformat(note["day"]).isoformat(),
+                        "how": "added"}
+        return {"name": "", "day": day, "how": "added"}
+    except (OSError, OverflowError):
+        return None
+
+
 def save_resume_for(form: Any, name: Any, data: Any) -> tuple[Path, str]:
     """save_resume, for the window whose form (as the page has it) goes on after it: where the file is, and the version
     the form goes on from. The profile's new one; but where the profile was changed since the form was made (by hand,
@@ -997,6 +1043,8 @@ def _save_document(slot: str, what: str, name: Any, data: Any) -> Path:
         except ValueError as e:  # (worked out before anything is written)
             raise ValueError(f"Your profile couldn't be changed here ({e}). Change it in {path} by hand.") from None
         _write_bytes_atomic(target, raw)
+        if slot == "resume":
+            _note_picked(target, name, raw)
         config.write_text_atomic(path, text)
     return target
 
