@@ -429,6 +429,26 @@ class MenusMixin:
                 listed = await self._field_options(page, field["id"], loc, 0)
             return listed
 
+        cascading = await loc.evaluate("el => !!el.closest('.sfCascadingPicklist')")
+        held = await loc.input_value() if cascading else ""
+
+        async def leave_set() -> None:
+            # (a value put in the box while its list was waited for, by the person or the site: never written over)
+            if cascading and (now := await loc.input_value()) != held and not is_empty_value(now):
+                raise ValueError(f"its box was set to {now[:80]!r} while its list was loading, so it's left as it is")
+
+        if cascading and no_choice(options):
+            # SuccessFactors' cascading pick lists (State under Country): the entries come from the server after the
+            # parent's pick, and till they do the list isn't in the page. Closed and opened again until they're there
+            waited = 0
+            while no_choice(options) and waited < browser.PICK_LIST_WAIT:
+                await leave_set()
+                await self._close_menus(page)
+                await page.wait_for_timeout(1000)
+                await self._open(page, field["id"], loc)
+                options = await self._field_options(page, field["id"], loc, browser.COMBO_OPEN_WAIT)
+                waited += 1000 + browser.COMBO_OPEN_WAIT
+            await leave_set()
         if pick_only and no_choice(options):
             if not await self._list_open(loc) and await self._reopen(page, field["id"], loc):
                 # It opened and closed again by itself before its choices were read (Edwards Vacuum's Protected
@@ -496,8 +516,10 @@ class MenusMixin:
                              else "its list showed no choices")
         if choice is None:
             opened = options
+            await leave_set()
             await loc.fill("")
             await loc.press_sequentially(query, delay=30)
+            held = await loc.input_value() if cascading else ""  # (the desk's own search words, not the person's)
             options = await self._field_options(page, field["id"], loc, browser.LIST_FILTER_WAIT)
             if options and options == opened and not await loc.evaluate(browser.WORKDAY_PROMPT_JS):
                 # still the list from before the search (Oracle's ZIP lists "00000, …" on opening):
@@ -543,6 +565,7 @@ class MenusMixin:
             return "typed (no suggestions appeared)"
         with contextlib.suppress(PlaywrightError):  # (what its list says after this pick, alone: an empty group)
             await loc.evaluate("el => el.removeAttribute('data-ja-empty')")
+        await leave_set()
         await self._click_option(page, field["id"], choice)
         try:
             await self._confirm_choice(page, loc, choice)

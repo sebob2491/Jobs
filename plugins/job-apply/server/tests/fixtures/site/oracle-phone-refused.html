@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Apply</title></head>
+<body>
+<h1>Contact Information</h1>
+<form id="f" novalidate>
+  <div class="input-row"><label for="fn">First Name *</label><input id="fn" required></div>
+  <div class="input-row"><label for="cc">Country Code *</label><input id="cc" value="+1" required></div>
+  <div class="input-row phone-row">
+    <label for="phoneNumber-47">Phone Number *</label>
+    <input type="tel" id="phoneNumber-47" class="phone-row__input" autocomplete="tel-national" maxlength="30"
+           required>
+    <p class="input-row__validation" id="phoneNumber-47-error" role="alert"></p>
+  </div>
+  <button type="button" id="next">Next</button>
+</form>
+<script>
+  // The number is judged as it's typed, by the country code the page has settled on, which it does a while after it
+  // loads: one typed before that is refused, and stays so till it's typed again. ?never: refused however often
+  const never = new URLSearchParams(location.search).has('never');
+  let settled = false, good = false;
+  window.typed = 0;
+  setTimeout(() => { settled = true; }, 1500);
+  const phone = document.getElementById('phoneNumber-47');
+  phone.addEventListener('input', () => { good = settled && !never; });
+  phone.addEventListener('change', () => { window.typed += 1; });
+  document.getElementById('next').addEventListener('click', () => {
+    setTimeout(() => {
+      if (good) { location.href = 'step1.html'; return; }
+      phone.setAttribute('aria-invalid', 'true');
+      phone.setAttribute('aria-describedby', 'phoneNumber-47-error');
+      document.getElementById('phoneNumber-47-error').textContent = 'Enter a valid number.';
+    }, Math.max(0, 1600 - performance.now()));
+  });
+</script>
+</body>
+</html>

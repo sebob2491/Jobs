@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Application Questions</title></head>
+<body>
+<h1>Application Questions</h1>
+<form id="f">
+  <label for="name">Full Name</label><input id="name" type="text" required>
+  <div class="cx-select-container">
+    <label id="q-label" for="q">Will you now or in the future require sponsorship? By sponsorship we mean an employer
+      filing for an immigration or work visa on your behalf, such as H-1B, so that you are
+      authorized to work in the United States.</label>
+    <input id="q" type="text" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false"
+           aria-controls="list" aria-required="true" autocomplete="off">
+    <ul id="list" role="listbox" hidden><li role="option" id="y">Yes</li><li role="option" id="n">No</li></ul>
+  </div>
+  <button type="submit">Submit</button>
+</form>
+<script>
+  const q = document.getElementById('q'), list = document.getElementById('list');
+  const show = (open) => { list.hidden = !open; q.setAttribute('aria-expanded', open); };
+  q.addEventListener('click', () => show(true));
+  q.addEventListener('input', () => show(true));
+  list.addEventListener('mousedown', (e) => { e.preventDefault(); q.value = e.target.textContent; show(false); });
+  q.addEventListener('blur', () => show(false));
+  document.getElementById('f').addEventListener('submit', (e) => e.preventDefault());
+</script>
+</body>
+</html>

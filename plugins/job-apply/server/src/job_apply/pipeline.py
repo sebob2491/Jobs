@@ -1080,6 +1080,16 @@ def _action_in(action: dict[str, Any]) -> bool:
     """A way into the application by its words (_way_in), or a link the form reader marks as one that goes on to the
     rest of it ("Fill Out Application": Five Guys' Phenom, the live check of Dec 23)."""
     return bool(action.get("way_link")) or _way_in(final_text(action.get("text") or ""))
+
+
+def _way_on(data: dict[str, Any]) -> bool:
+    """A button or link on the page that goes on: a way into the application, a "Sign in with ..." or a step's button.
+    A header's bare "Sign In" is none."""
+    return any(not a.get("disabled") and (_action_in(a) or _STEP.match(text := final_text(a.get("text") or ""))
+                                          or re.match(r"^sign in with ", text, re.I))
+               for a in data.get("actions") or [])
+
+
 # The words of a button that sends an application once it's filled in: on a form, never the way in
 _APPLY_SENDS = re.compile(r"^(apply|apply now|apply online|easy apply|quick apply|apply for (?:this|the) (?:job|"
                           r"position|role)(?: online)?|apply to (?:this )?job)$", re.I)
@@ -1856,6 +1866,7 @@ class Run:
     invalid_redone: bool = False  # the review page's invalid lists answered again from the profile (once a job)
     # steps the page emptied again after each fill, said on a card: gone on with after it, that's the person's word
     emptied_told: set[tuple[Any, ...]] = field(default_factory=set)
+    met_check: bool = False  # it has waited on a bot check (the site's error after one: _site_lap)
     checks_met: int = 0  # presses in a row not made for a CAPTCHA drawn just before them (Applier._check_met)
     review_retyped: set[str] = field(default_factory=set)  # boxes the review typed again (_shown_but_lost: once a box)
     # the step a fill last went over, and the boxes its plan left empty on purpose (a current job's end date):
@@ -2231,7 +2242,7 @@ class Run:
                                 "sending", "cut_short", "started", "pass_steps", "rounds", "resumes", "marked",
                                 "maybe_shown", "kept_replaced", "once_left", "opened_tabs", "letter_tried",
                                 "letter_text", "letter_wait", "asked_once", "skipped_on", "site_retries",
-                                "emptied_told", "checks_met", "sign_told", "sign_empty", "sends_refused",
+                                "emptied_told", "checks_met", "met_check", "sign_told", "sign_empty", "sends_refused",
                                 "refused_told",
                                 "fresh_retry", "retry_stop", "retry_mark", "no_retry", "retry_tabs", "email_step",
                                 "seen_sent", "refused_at", "restart_retry", "retry_on_start", "site_gave_up",
@@ -2678,6 +2689,15 @@ _ERRORISH = re.compile(r"error|required|invalid|please|must|enter |select |missi
 # your application. Please verify that all of your information is correct."
 _ADVISORY = re.compile(r"has been used to (?:pre-?fill|populate)|^\W*please (?:verify|review|check|confirm) (?:that )?"
                        r"(?:all (?:of )?)?your (?:information|details) (?:is|are) (?:correct|accurate)\W*$", re.I)
+
+
+def _phone_refused(f: dict[str, Any], prof: config.Profile) -> bool:
+    """A phone box the page marks invalid that holds the profile's number (with or without its country code)."""
+    if not (f.get("invalid") and f.get("kind") == "text" and not f.get("disabled")
+            and str(f.get("autocomplete") or "").startswith("tel")):
+        return False
+    shown, own = (re.sub(r"\D", "", str(x or "")) for x in (f.get("value"), prof.get("personal.phone")))
+    return len(shown) >= 10 and bool(own) and (own.endswith(shown) or shown.endswith(own))
 
 
 def _errorish(said: str) -> bool:
@@ -6782,6 +6802,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.pause_sig = _page_sig(seen) if seen else None
         run.entries_told = {}  # (the card that says a section is short sets it again, after this)
         run.status, run.need, run.reason, run.code = "needs_you", need, reason, code
+        if need in CHECK_NEEDS and not run.met_check:  # (kept in the job's folder: a restart of the desk knows it)
+            _restore_asked_once(self.srv, run)
+            run.met_check = True
+            _keep_asked_once(self.srv, run)
         run.wants_resume = ""  # (a stop for a missing resume says so after this)
         run.watch_for, run.looks_sent = None, ""  # (a stop that is watched says so after this: Applier._watch)
         # (the pass a watch carried on by itself, stopped again by the same on the same page: said by _watch, which
@@ -7138,7 +7162,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if not run.went_in.over.steps:
             run.begun_before = run.begun_before or begun_before(srv, run)
         # (and the questions its cards asked that the person left empty: never asked again; and those remembered)
-        if not run.asked_once or not run.remembered:
+        # (and that it has met a check)
+        if not run.asked_once or not run.remembered or not run.met_check:
             _restore_asked_once(srv, run)
         # (carried on by itself after the person's act, B2: its tab looked at once more as the pass takes it)
         if not await self._carried_still(run):
@@ -7452,8 +7477,35 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         f"didn't load.{gone} Press Carry on to try again, or open the posting in your own browser "
                         "to apply there.", code="site_unreachable")
             return _Then.STOP
-        if (lap.kind == "page" and not lap.data.get("fields") and not run.refreshed and run.page is not None
-                and _REFRESH_ASKED.search(lap.text)):
+        # (its error page with no form and no way on, whatever its header holds: a "Sign In" there isn't a sign-in to
+        # hand over. Beside an Apply, a "Sign in with ..." or a step's button, the words are a side widget's)
+        broke = (lap.kind != "bot_check" and not _app_fields(lap.data) and not _way_on(lap.data)
+                 and _REFRESH_ASKED.search(lap.text))
+        if broke and run.met_check:
+            # after a check on this job it's the site's refusal: never loaded again by the desk, nor tried again
+            await self._bring_forward(run)
+            if run.may_resend:
+                self._said_maybe_sent(run)
+                return _Then.STOP
+            self._pause(run, "stuck", f"{_cap(_site(run, lap.data))} showed an error after its check that you're a "
+                        "person (\u201cSomething went wrong\u201d). I haven't loaded the page again, and "
+                        "Carry on doesn't. Try later: reload the page in the desk's browser window first, then press "
+                        "Carry on, or open the posting in your own browser to apply there.", code="site_blocks")
+            run.no_retry = True
+            return _Then.STOP
+        if broke and run.refreshed:
+            # asked to refresh again after the one reload a job (Circle K's Workday, run 63: its Take Assessment
+            # step, reached again, said the same): the site's own trouble, said for what it is
+            await self._bring_forward(run)
+            if run.may_resend:
+                self._said_maybe_sent(run)
+                return _Then.STOP
+            self._pause(run, "stuck", f"{_cap(_site(run, lap.data))} said \u201cSomething went wrong\u201d again and "
+                        "asked for the page to be refreshed, and I had reloaded once already for this application. "
+                        "That's the site's own trouble: reload the page in the desk's browser window (now, or later "
+                        "if it still says so), then press Carry on.", code="site_went_wrong")
+            return _Then.STOP
+        if broke and run.page is not None:
             if run.may_resend:  # (what a press that may have sent it led to: a reload may send it again)
                 await self._bring_forward(run)
                 self._said_maybe_sent(run)
@@ -7770,6 +7822,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.account_made = ""
             wants = _account_wants(shown, lap.data) or ("see the page in the desk's browser window (a picture "
                                                         "code, say, or a password it doesn't accept).")
+            wants += await self._boxes_cover(_account_view(lap.data))
             self._pause(run, "sign_in", f"I pressed {_whose(run, lap.data)} Create Account with your details "
                         f"and {_password_said(lap.data)}, and it wants something more: {wants} Finish it there; the "
                         "desk carries on after that.", seen=lap.data, code="account_form_more")
@@ -9147,16 +9200,6 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             run.reopened += 1
             await srv.open_application(job_id=run.job_id)
             return _Then.AGAIN
-        if run.refreshed and not data.get("fields") and _REFRESH_ASKED.search(text):
-            # asked to refresh again after the one reload a job (Circle K's Workday, run 63: its Take Assessment
-            # step, reached again, said the same), with no way on: the site's own trouble, said for what it is
-            await self._bring_forward(run)
-            self._pause(run, "stuck", f"{_cap(_site(run, data))} said \u201cSomething went wrong\u201d again and "
-                f"asked for "
-                        "the page to be refreshed, and I had reloaded once already for this application. That's the "
-                        "site's own trouble: reload the page in the desk's browser window (now, or later if it "
-                        "still says so), then press Carry on.", code="site_went_wrong")
-            return _Then.STOP
         if (run.opened_fresh and not ps.pressed and not ps.sign_ins and not ps.agreed and not ps.dismissed
                 and not run.seen_form and not run.start_reloaded and not run.hands_on and not run.pressed_before
                 and not run.refreshed and not run.load_reloaded and not run.accounts_tried
@@ -9544,6 +9587,12 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                     and not f.get("disabled") and not f.get("signs")
                     and not is_empty_value(f.get("value")) and len(norm(clean_label(f.get("label") or ""))) >= 3
                     and re.search(rf"\b{re.escape(norm(clean_label(f.get('label') or '')))}\b", said)]
+            # and the profile's own phone number in a box the page marks refused, though its message names no box
+            # (Oracle's "Enter a valid number."): it may have judged it before it had its country code, so it's
+            # typed again with the others, once a page
+            refused_phones = [f for f in seen_now.get("fields") or [] if f not in lost
+                              and _phone_refused(f, config.Profile.load())]
+            lost += refused_phones
             # a date's parts (Workday's Month / Day / Year) are answered again as a date is, in one run: typed
             # again one by one, each left before the next, they'd go into the wrong part
             # (only a date its label names alone: an "Error-From" on My Experience isn't about every job's From)
@@ -9626,7 +9675,9 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                 again = await srv.browser.retype([f["id"] for f in lost])
                 if again:
                     names = ", ".join(clean_label(f.get("label") or "") for f in lost if f["id"] in again)
-                    self._log(run, f"typed again what the page said was empty though it showed it: {names}")
+                    self._log(run, f"typed your phone number again, as the page refused it: {names}"
+                              if all(f in refused_phones for f in lost) else
+                              f"typed again what the page said was empty though it showed it: {names}")
                     ps.stalls, ps.fixed_at = 0, len(ps.pressed)
                     return _Then.AGAIN
             # boxes the errors name that the page has emptied since they were filled (Nikon's resume parse
@@ -14650,7 +14701,8 @@ def _forget_draft_changes(srv: Any, job_id: int) -> None:
 
 # The optional questions of the person's own a card put to them and they went on from, leaving them empty
 # (Run.asked_once), kept in the job's own folder so a restart of the desk doesn't ask them again, and those whose
-# answers were remembered from its cards (Run.remembered): their keys alone, never an answer
+# answers were remembered from its cards (Run.remembered): their keys alone, never an answer. And that the job has met
+# a check that you're a person (Run.met_check)
 ASKED_FILE = "asked-once.json"
 
 
@@ -14668,7 +14720,8 @@ def _keep_asked_once(srv: Any, run: Run) -> None:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
         config.write_text_atomic(path, json.dumps({
-            "left_empty": run.asked_once, **({"remembered": sorted(run.remembered)} if run.remembered else {})}))
+            "left_empty": run.asked_once, **({"remembered": sorted(run.remembered)} if run.remembered else {}),
+            **({"met_check": True} if run.met_check else {})}))
     except Exception:
         logging.getLogger(__name__).warning("couldn't keep job %s's questions left empty", run.job_id, exc_info=True)
 
@@ -14683,6 +14736,7 @@ def _restore_asked_once(srv: Any, run: Run) -> None:
         saved = json.loads(path.read_text(encoding="utf-8"))
         for key in saved.get("remembered") or []:
             run.remembered.setdefault(str(key), set())
+        run.met_check = run.met_check or saved.get("met_check") is True
         kept = saved.get("left_empty")
         if isinstance(kept, dict):
             run.asked_once.update({k: v for k, v in kept.items() if isinstance(k, str) and isinstance(v, str)})
