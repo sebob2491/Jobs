@@ -171,11 +171,14 @@ a shorter line elsewhere, or not having been read.
   job waits on a bot check, no other job of that employer starts (by the employer, never a job system's shared host;
   not for a filled form's CAPTCHA before Submit; its card says so; other employers go on; once that check is passed,
   or that job skipped or removed, the held ones may start; the person's own Carry on for a held one still goes). Where
-  a server answers "too many requests" (HTTP 429 or its words; Workday by its numbered server, any other system by
+  a server answers "too many requests" (HTTP 429 or its words, not an account's or a form's "too many attempts" or
+  "too many applications"; Workday by its numbered server, any other system by
   its exact host), no other queued job there starts for 30 minutes; then one goes in its turn, and meeting it again
-  makes that 2 hours, then 6 hours, then the rest wait for the person; a page that loads normally ends it; it is kept
-  over a restart, the person's own Apply, Carry on or Try now still goes at once, and the limited job itself is never
-  tried again by itself. The
+  makes that 2 hours, then 6 hours, then the rest wait for the person, each on a card with Carry on and Skip; a page
+  that loads normally ends it (only one that came during the pass: never what a tab already showed); it is kept over a
+  restart, and no job already begun is carried on by itself into it. The person's own Apply, Carry on or Try now still
+  goes at once, and the limited job itself is never tried again by itself; their Carry on for it opens its page afresh,
+  but never after a press that may have sent something (its application, or an email). The
   checks'
   desktop and phone notices are gathered into one ("N checks are waiting for you") once nothing else is being filled
   or can start, or 10 minutes after the first began waiting, and a check's card offers "Open the posting" in the

@@ -60,7 +60,7 @@ from .autofill import (_ID_NUMBER, _OTHER_DOCUMENT, SIGN_UP_DECLINED, anothers_s
                        works_there_now,
                        _employer_key as _without_legal_ending)
 from .browser_hands import Hands
-from .browser_tabs import doc_status, limited_at, sent_since
+from .browser_tabs import answered_at, doc_status, limited_at, loaded_since, sent_since, status_at
 from .limited import FILE as LIMITS_FILE, HOLDS, Limits, server_of
 from .browser import (_SENDS, _SENDS_TOO, CONFIRMATION_RE, FINALISH_RE, NAVIGATION_RE, SUBMIT_RE, ChallengeOver,
                       NoMatch, PickedAGroup, SubmitBlocked, TabClosed, _accepts_cookies, _bounded,
@@ -1468,6 +1468,8 @@ STOP_CODES = frozenset({
     "your_submit", "submit_not_allowed", "account_as_you_apply", "review_errors", "not_ready",
     "not_submitted", "submit_failed",
     "check_submit", "restarted",
+    # its server still answered "too many requests" after the last hold: the person's to try
+    "server_limit",
 })
 # The stops where a box may be fixed by hand, so the desk may offer to remember the fix (Applier.corrections). Never a
 # sign-in, account, security question, emailed code, bot check, CAPTCHA, notice, agreement, assessment or Submit stop
@@ -1647,6 +1649,9 @@ _LEAVE_IT = " Leave this job for a while, then press Carry on."
 # A site's words that it limits how often it's asked (a bare "429 Too Many Requests", Cloudflare's 1015 "You are being
 # rate limited", Oracle's "Too Many Attempts" after its sign-up emails): its defence, never tried again by itself
 _RATE_LIMITED = re.compile(r"\btoo many\b|\brate[- ]limit", re.I)
+# the words that hold a server's other jobs (Applier._note_limit): the server's own, never an account's or a form's "too
+# many attempts" or "too many applications"
+_SERVER_LIMITED = re.compile(r"\btoo many requests\b|\brate[- ]limit(?:ed\b|\b)", re.I)
 # What a page that didn't finish loading says the person does, and what a site-trouble card says in its place (or in
 # _LEAVE_IT's) where the site answered "too many requests" (HTTP 429) during the pass: a reload then gets the same
 # (Arizona State University's and Taylor Morrison's Workday, the live check of Dec 4)
@@ -2019,6 +2024,9 @@ class Run:
     turn_held: bool = False  # waiting for another job's try at its employer to go first: said once (_turn_says)
     pass_mono: float = 0.0  # when its pass began (time.monotonic()): a 429 from its site since is a limit
     pass_at: float = 0.0  # and by the clock, 0 before its page is opened (Applier._note_limit)
+    # it was itself answered "too many requests", and the person's Carry on since: its page is opened afresh (_open)
+    limited: bool = False
+    open_afresh: bool = False
     # since when (the desk's clock, Applier.clock) a job autopilot took has had no press of the person's on it while it
     # waited for them (0: not counted yet), the tab's last change already counted for it, and whether it was let go
     idle_since: float = 0.0
@@ -2321,7 +2329,8 @@ class Run:
                                 "fresh_retry", "retry_stop", "retry_mark", "no_retry", "retry_tabs", "email_step",
                                 "seen_sent", "refused_at", "restart_retry", "retry_on_start", "site_gave_up",
                                 "pass_presses", "refused_depth", "count_restarted", "auto_tries", "auto_trying",
-                                "turn_held", "pass_mono", "watch_for", "carried", "carried_from",
+                                "turn_held", "pass_mono", "pass_at", "limited",
+                                "open_afresh", "watch_for", "carried", "carried_from",
                                 "carried_stop", "carried_mark", "carried_prior",
                                 "review_retyped", "idle_since", "idle_seen", "left_mark", "left_tabs", "left_at",
                                 "maybe_sent", "maybe_from",
@@ -3115,6 +3124,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._queue_restored = True
             if self._lock_refused:
                 self.before_takeover()
+            self.limits.reread()  # (as the desk that kept the queue before left it)
             self._restore_queue(takeover=self._lock_refused)
         self._save_queue()  # (as it is now: anything queued before it was back is kept from here on)
 
@@ -3326,6 +3336,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             # their tab, never opened afresh over it; not counted, as it never opened)
             run.fresh_retry = ""
             run.carried_from = ""  # (their own press: no carry on by itself to look again at, nor a stop it repeats)
+            run.open_afresh = run.limited  # (gone on with in its tab it would load nothing, and say the old answer)
         run = self.enqueue(job_id, submit=bool(run and run.submit), front=True)
         run.resumes += 1  # (for its lines in the desk's history)
         self.go_on_for(run)
@@ -4872,7 +4883,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             t[1] in self.pressed or getattr(self.runs.get(t[1]), "carried_mark", None) is not None)}
         if len(self._slots) + len(first) >= self.at_once():
             return False
-        if self._left_on_site(run) is not None or self._code_hold(run):
+        if self._left_on_site(run) is not None or self._code_hold(run) or self.server_wait(run):
             return False
         mine = self._sites(run)
         return not any(mine & self._sites(other) for other in self._under_way() if other is not run)
@@ -5683,7 +5694,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if run is None or self.paused and task[1] not in self.pressed:
                 continue
             if task[0] == "submit" or not (self._held_back(task) or self._resting(run)
-                                           or self._left_on_site(run) is not None or self._code_hold(run)):
+                                           or self._left_on_site(run) is not None or self._code_hold(run)
+                                           or self._limit_wait(run)):
                 return True
         return False
 
@@ -6223,59 +6235,94 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         """Is this opening's server left alone just now (autopilot takes none there)?"""
         return self.limits.active(server_of(url))
 
-    def _held_limited(self, run: Run) -> bool:
-        """Is this queued job held because its server answered "too many requests" (limited.Limits): until the hold
-        ends, then while one job there tries it, and after the last hold until the person presses. Never one they
-        pressed for. Said on its card while it is, and no more once it isn't."""
-        pressed = run.job_id in self.pressed or run.job_id in self._first or run.job_id in self._past_limit
-        said = ""
+    def server_wait(self, run: Run) -> str:
+        """Why a job waits because its server answered "too many requests" (limited.Limits): until the hold ends, then
+        while one job there tries it, and after the last hold until the person presses. "" when it needn't. Read
+        only."""
         if self.limits.none():
-            pass
-        elif not pressed or run.fresh_retry == "desk":  # (the desk's own try is no press)
-            under_way = [self._servers(o) for o in self._under_way() if o is not run]
-            for server in self._servers(run):
-                entry = self.limits.get(server)
-                if entry is None:
-                    continue
-                if entry["step"] >= len(HOLDS):
-                    said = ("keeps answering that it has had too many requests, so the desk has stopped trying it by "
-                            "itself. This one waits for you: press Apply or Carry on to try it.")
-                elif self.limits.active(server):
-                    said = ("answered that it has had too many requests. The desk tries it again "
-                            f"{_when(entry['until'])}.")
-                elif any(server in other for other in under_way):
-                    said = ("answered that it has had too many requests. Another job is trying it now: this one goes "
-                            "once that page loads.")
+            return ""
+        said = ""
+        under_way = [self._servers(o) for o in self._under_way() if o is not run]
+        for server in self._servers(run):
+            entry = self.limits.get(server)
+            if entry is None:
+                continue
+            if entry["step"] >= len(HOLDS):
+                return ("keeps answering that it has had too many requests, so the desk has stopped trying it by "
+                        "itself. This one waits for you.")
+            if self.limits.active(server):
+                said = f"answered that it has had too many requests. The desk tries it again {_when(entry['until'])}."
+            elif any(server in other for other in under_way):
+                said = ("answered that it has had too many requests. Another job is trying it now: this one goes once "
+                        "that page loads.")
+        return said
+
+    def _limit_wait(self, run: Run) -> str:
+        """server_wait, never for one the person pressed for (the desk's own try is no press)."""
+        pressed = run.job_id in self.pressed or run.job_id in self._first or run.job_id in self._past_limit
+        return "" if pressed and run.fresh_retry != "desk" else self.server_wait(run)
+
+    def _held_limited(self, run: Run) -> bool:
+        """_limit_wait, said on the queued job's row while it holds, and no more once it doesn't."""
+        said = self._limit_wait(run)
         if said:
             run.reason = _HELD_SERVER + said
         elif run.reason.startswith(_HELD_SERVER):
             run.reason = ""
         return bool(said)
 
+    def _left_to_the_person(self, run: Run) -> bool:
+        """After the last hold nothing there goes by itself: a queued job gets a card, with Carry on and Skip."""
+        if not self._limit_wait(run) or not any(
+                (entry := self.limits.get(s)) is not None and entry["step"] >= len(HOLDS) for s in self._servers(run)):
+            return False
+        self.tasks = type(self.tasks)(t for t in self.tasks if t[1] != run.job_id)
+        run.fresh_retry, run.blocking, run.left = "", False, False
+        self._pause(run, "server_limit", "This server keeps answering that it has had too many requests, so the desk "
+                    "has stopped trying it by itself. This job waits for you: leave it a day, then press Carry on, or "
+                    "Skip.", code="server_limit")
+        self._save_queue()
+        return True
+
     def _note_limit(self, run: Run, kind: str) -> None:
         """As a pass ends: one answered "too many requests" holds its server's other queued jobs (its own card says
-        until when; it is never tried again by itself: _retry_later); one that got a normal page ends that hold."""
+        until when; it is never tried again by itself: _retry_later); one that got a normal page ends that hold. Only
+        a document, or an answer of its own site's, that came during this pass says either."""
         if kind == "submit" or not run.pass_at or run.status not in ("needs_you", "ready", "submitted", "failed"):
             return
         trouble = run.status == "failed" or run.status == "needs_you" and run.code in SITE_ERRORS
-        page = run.page
+        page, since = run.page, run.pass_mono
         status = doc_status(page)
-        called = bool(run.pass_mono) and limited_at(page) >= run.pass_mono
-        met = (run.status in ("needs_you", "failed") and (status == 429 or called and trouble
-               or run.status == "needs_you" and run.code in SITE_ERRORS and bool(_RATE_LIMITED.search(run.reason))))
+        fresh = bool(since) and status_at(page) >= since
+        called = bool(since) and limited_at(page) >= since
+        answered = bool(since) and answered_at(page) >= since
+        met = run.status in ("needs_you", "failed") and (
+            fresh and status == 429 or called and trouble
+            or (fresh or answered or called) and run.status == "needs_you" and run.code in SITE_ERRORS
+            and bool(_SERVER_LIMITED.search(run.reason)))
         url = page.url if page is not None and not page.is_closed() else ""
         if not url.startswith("http"):
             job = self.srv.tracker().get(run.job_id, with_description=False) or {}
             url = run.url or str(job.get("apply_url") or job.get("url") or "")
-        if not (server := server_of(url)):
-            return
+        server = server_of(url)
         if not met:
-            if (not trouble and not called and status not in REFUSED_STATUS and run.need != "bot_check"
-                    and self.limits.loaded(server, run.pass_at)):
+            if fresh or answered:
+                run.limited = False
+            if trouble or called or run.need == "bot_check":
+                return
+            tabs = [page, *(t for t in run.opened_tabs if t is not page)]
+            normal = [u for tab in tabs for u in loaded_since(tab, since)] if since else []
+            if answered or fresh and status < 400:
+                normal.append(url)
+            released = [s for s in {server_of(u) for u in normal} - {""} if self.limits.loaded(s, run.pass_at)]
+            if released:
                 self._log(run, "the page loaded, so the other jobs on its server go on")
                 self._site_holds_said()
                 self._wake.set()
             return
+        if not server:
+            return
+        run.limited = True
         self.limits.met(server, run.pass_at)
         # (an Apply pressed for several: the one that met it was enough)
         self._past_limit -= {r.job_id for r in self.runs.values() if r is not run and server in self._servers(r)}
@@ -6334,6 +6381,10 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         the job left on its site may be past its stop, skipped or marked applied since, while the jobs under way fill
         every slot (the review of 0.3.240)."""
         for run in [r for r in self.runs.values() if r.status == "queued"]:
+            if ("submit", run.job_id) in self.tasks or run.job_id in self._slots:
+                continue  # (the person's Submit, waiting its turn or going: its words are its own)
+            if self._left_to_the_person(run):
+                continue
             if run.reason.endswith(_HELD_ENDS):
                 if not self._held_at_site(run):
                     self._held_for_code(run)
@@ -7541,6 +7592,25 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         # (never opened afresh by itself once a step's press may have sent it: on the person's Carry on alone, and then
         # what may send it is theirs to press, as after a restart)
         stays = run.maybe_in and not run.maybe_theirs
+        if run.open_afresh:
+            run.open_afresh = False
+            if run.maybe_sent or run.may_have_sent or run.email_step or run.sending or run.submit_pressed:
+                # (a press that may have sent something: nothing is loaded; its tab is the person's as it is)
+                if run.page is not None and not srv.browser.lost(run.page) and srv.browser.use_tab(run.page):
+                    srv.browser.current_job_id = run.job_id
+                    await self._note_theirs(run)
+                    return True
+                if run.maybe_in:
+                    self._said_maybe_sent(run)
+                else:
+                    self._pause(run, "stuck", "Its site said it had too many requests after a step that may have sent "
+                                "you an email or your application, and its tab is gone. Check your email or the site; "
+                                "Skip it here if you go on there.", code="try_later")
+                return False
+            if run.page is not None and not srv.browser.lost(run.page) and srv.browser.use_tab(run.page):
+                srv.browser.current_job_id = run.job_id
+                self._from_its_start(run)
+                return await self._open_here(run)
         if fresh and run.page is not None and not srv.browser.lost(run.page) and srv.browser.use_tab(run.page):
             if stays:
                 self._said_maybe_sent(run)

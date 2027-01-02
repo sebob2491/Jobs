@@ -4,13 +4,15 @@ import functools
 import json
 import threading
 import time
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from conftest import browser_available, run
+from conftest import browser_available, open_desk, person_browser, run
 from job_apply import pipeline
+from job_apply.limited import server_of
 from job_apply.pipeline import Applier
+from test_desk import _stopped_desk
 from test_pipeline import until
 from test_site_refusing import _Refusing
 
@@ -22,7 +24,7 @@ PLAIN = "https://careers.example.com/job/4"
 
 class _Tab:
     def __init__(self, url, status):
-        self.url, self._ja_status = url, status
+        self.url, self._ja_status, self._ja_status_at = url, status, time.monotonic()
 
     def is_closed(self):
         return False
@@ -35,8 +37,8 @@ def _job(srv, url, company="Alpha Fab"):
 def _pass_ends(applier, job_id, url, status=200, began=None):
     """A pass of this job's that has just ended on a page that came with `status`."""
     r = applier.runs[job_id]
+    r.pass_mono, r.pass_at = time.monotonic(), time.time() if began is None else began
     r.page, r.url = _Tab(url, status), url
-    r.pass_at = time.time() if began is None else began
     if status == 429:
         r.status, r.need, r.code = "needs_you", "stuck", "try_later"
         r.reason = "The site says \u201cSomething went wrong.\u201d" + pipeline._LEAVE_IT
@@ -101,7 +103,7 @@ def test_one_tries_after_30_minutes_then_2_hours_6_hours_and_then_the_person(srv
         _pass_ends(applier, ids[i], url, 429)
         clock.at += 1
     clock.at += 30 * 3600
-    assert not applier._site_free(ids[4])
+    assert applier.runs[ids[4]].status == "needs_you"
     assert "waits for you" in applier.runs[ids[4]].reason, applier.runs[ids[4]].reason
     applier.resume(ids[4])  # (their own press goes at once)
     assert applier._site_free(ids[4])
@@ -178,3 +180,272 @@ def test_the_next_job_on_a_server_that_said_429_is_not_opened(srv, job_apply_hom
         site.shutdown()
         site.server_close()
     assert two.status == "queued" and two.reason.startswith("Waiting: this server "), (two.status, two.reason)
+
+
+def _stale(applier, job_id, url, status):
+    """A pass that went on in its tab as it was: the page's document came before the pass began."""
+    r = applier.runs[job_id]
+    tab = _Tab(url, status)
+    r.pass_mono, r.pass_at = time.monotonic() + 1, time.time()
+    r.page, r.url = tab, url
+    r.status, r.need, r.code = "needs_you", "stuck", "try_later"
+    r.reason = "The site says \u201cToo many requests.\u201d" + pipeline._LEAVE_IT
+    if status == 200:
+        r.status, r.need, r.code, r.reason = "ready", "", "", ""
+    applier.tasks = type(applier.tasks)(t for t in applier.tasks if t[1] != job_id)
+    applier._note_limit(r, "apply")
+
+
+@pytest.mark.parametrize("status", [429, 200])
+def test_a_page_that_came_before_the_pass_is_no_new_answer(srv, monkeypatch, status):
+    clock = _Clock(monkeypatch)
+    applier = Applier(srv)
+    first, held = _queued(srv, applier, FAB, MARKET)
+    _pass_ends(applier, first, FAB, 429)
+    clock.at += 31 * 60
+    _stale(applier, first, FAB, status)
+    entry = applier.limits.get(server_of(FAB))
+    assert entry is not None and entry["step"] == 0, entry
+
+
+@pytest.mark.parametrize("said", [
+    "Too many failed sign-in attempts. Try again later.", "Too Many Attempts. Try Again Later.",
+    "You have submitted too many applications. Please try again later."])
+def test_an_accounts_or_forms_too_many_holds_no_server(srv, said):
+    applier = Applier(srv)
+    first, second = _queued(srv, applier, FAB, MARKET)
+    r = applier.runs[first]
+    r.pass_mono, r.pass_at = time.monotonic(), time.time()
+    r.page, r.url = _Tab(FAB, 200), FAB
+    r.status, r.need, r.code = "needs_you", "stuck", "try_later"
+    r.reason = f"Alpha Fab's site says \u201c{said}\u201d" + pipeline._LEAVE_IT
+    applier._note_limit(r, "apply")
+    assert applier._site_free(second), applier.runs[second].reason
+
+
+@pytest.mark.parametrize("said", ["429 Too Many Requests", "You are being rate limited.", "Rate limit exceeded"])
+def test_the_servers_own_words_hold_it(srv, said):
+    applier = Applier(srv)
+    first, second = _queued(srv, applier, FAB, MARKET)
+    r = applier.runs[first]
+    r.pass_mono, r.pass_at = time.monotonic(), time.time()
+    r.page, r.url = _Tab(FAB, 200), FAB
+    r.status, r.need, r.code = "needs_you", "stuck", "try_later"
+    r.reason = f"The site says \u201c{said}\u201d" + pipeline._LEAVE_IT
+    applier._note_limit(r, "apply")
+    assert not applier._site_free(second)
+
+
+def _to_the_last_step(srv, applier, clock, count=6):
+    url = "https://alphafab.wd5.myworkdayjobs.com/x/job/"
+    ids = _queued(srv, applier, *[f"{url}{i}" for i in range(count)])
+    for i in range(4):
+        _pass_ends(applier, ids[i], url + "0", 429)
+        clock.at += 7 * 3600
+    return ids
+
+
+def test_after_the_last_hold_the_queued_jobs_get_a_card_each(srv, monkeypatch):
+    applier = Applier(srv)
+    ids = _to_the_last_step(srv, applier, _Clock(monkeypatch))
+    for i in ids[4:]:
+        r = applier.runs[i]
+        assert (r.status, r.need, r.code) == ("needs_you", "server_limit", "server_limit"), (r.status, r.reason)
+        assert "Carry on" in r.reason and "Skip" in r.reason
+        assert not any(t[1] == i for t in applier.tasks)
+    applier.resume(ids[4])
+    assert applier._site_free(ids[4])
+
+
+def test_a_watched_or_answered_job_isnt_sent_into_a_held_queue(srv, tmp_path):
+    from job_apply.desk import Desk
+    applier = Applier(srv)
+    first, second = _queued(srv, applier, FAB, MARKET)
+    applier.tasks.clear()
+    _pass_ends(applier, first, FAB, 429)
+    r = applier.runs[second]
+    r.status, r.need, r.code, r.left, r.started = "needs_you", "stuck", "cookie_banner", True, True
+    r.watch_for = {"code": "cookie_banner"}
+    assert not applier._may_carry_on_now(r)
+    r.need = r.code = "questions"
+    desk = Desk(srv)
+    desk.applier = applier
+    assert not desk._carry(r)
+    assert r.status == "needs_you" and not applier.tasks
+
+
+@pytest.mark.parametrize("damaged", [
+    '{"wd5 (Workday)":{"step":1,"at":Infinity,"until":Infinity}}',
+    '{"wd5 (Workday)":{"step":1,"at":NaN,"until":NaN}}', "[" * 60000])
+def test_a_damaged_file_never_stops_the_queue(srv, job_apply_home, damaged):
+    (job_apply_home / "limited-sites.json").write_text(damaged, encoding="utf-8")
+    applier = Applier(srv, keep_queue=True)
+    assert not applier.server_held(MARKET)
+
+
+def test_a_clock_set_back_holds_nothing_for_ever(srv, monkeypatch):
+    clock = _Clock(monkeypatch)
+    applier = Applier(srv)
+    first, held = _queued(srv, applier, FAB, MARKET)
+    clock.at += 30 * 86400
+    _pass_ends(applier, first, FAB, 429)
+    clock.at -= 30 * 86400
+    assert applier._site_free(held), applier.runs[held].reason
+
+
+def test_every_server_the_pass_loaded_from_is_released(srv):
+    applier = Applier(srv)
+    board = "https://job-boards.greenhouse.io/"
+    first, second, third = _queued(srv, applier, *[f"{board}co{i}/jobs/{i}" for i in range(3)])
+    _pass_ends(applier, first, board + "co0/jobs/0", 429)
+    applier.resume(second)
+    r = applier.runs[second]
+    r.pass_mono, r.pass_at = time.monotonic(), time.time()
+    tab = _Tab("https://careers.example.com/apply", 200)
+    tab._ja_docs = [(time.monotonic(), board + "co1/jobs/1", 302), (time.monotonic(), tab.url, 200)]
+    r.page, r.url = tab, tab.url
+    r.status, r.need, r.code, r.reason = "ready", "", "", ""
+    applier._note_limit(r, "apply")
+    assert applier._site_free(third), applier.runs[third].reason
+
+
+def test_a_held_job_is_no_work_going_and_a_queued_submit_keeps_its_words(srv):
+    applier = Applier(srv)
+    first, second, third = _queued(srv, applier, FAB, MARKET, MARKET + "9")
+    applier.tasks.clear()
+    applier.runs[third].status = "ready"
+    applier.submit_now(third)
+    said = applier.runs[third].reason
+    applier.tasks.appendleft(("apply", second))
+    _pass_ends(applier, first, FAB, 429)
+    assert applier.runs[third].reason == said
+    applier.tasks.remove(("submit", third))
+    assert not applier.work_going()
+    assert "pass_at" not in applier.runs[first].public()
+
+
+def test_two_desks_dont_write_over_each_others_holds(srv, job_apply_home):
+    one, two = Applier(srv, keep_queue=True), Applier(srv, keep_queue=True)
+    assert not two.server_held(PLAIN)  # (read before the other wrote)
+    first, plain = _queued(srv, one, FAB, PLAIN)
+    two.runs.update(one.runs)
+    _pass_ends(one, first, FAB, 429)
+    _pass_ends(two, plain, PLAIN, 429)
+    kept = json.loads((job_apply_home / "limited-sites.json").read_text(encoding="utf-8"))
+    assert set(kept) == {"wd5 (Workday)", "careers.example.com"}, kept
+
+
+class _Switched(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.server.hits.append(self.path)
+        body = (b"<html><body><h1>429 Too Many Requests</h1></body></html>" if self.server.status == 429 else
+                b"<html><body><h1>Technician</h1><form><label>Favourite colour <input required></label>"
+                b"<button type=submit>Submit application</button></form></body></html>")
+        self.send_response(self.server.status)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+@pytest.mark.parametrize("sent", [False, True])
+def test_carry_on_for_the_limited_job_opens_its_page_afresh_unless_something_may_have_gone(srv, monkeypatch, sent):
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    site = ThreadingHTTPServer(("127.0.0.1", 0), _Switched)
+    site.status, site.hits = 429, []
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    job = _job(srv, f"http://127.0.0.1:{site.server_address[1]}/job/1")
+    applier = Applier(srv)
+
+    async def go():
+        applier.start()
+        try:
+            one = applier.enqueue(job)
+            await until(lambda: one.status not in ("queued", "running"), about=lambda: (one.status, one.reason))
+            assert one.status == "needs_you", (one.status, one.reason)
+            if sent:
+                one.email_step = True
+            site.status, before, passes = 200, len(site.hits), applier._began
+            applier.resume(job)
+            await until(lambda: applier._began > passes and one.status not in ("queued", "running")
+                        and not applier._slots, about=lambda: (one.status, one.reason))
+            return site.hits[before:], one, applier.limits.get("127.0.0.1")
+        finally:
+            await applier.stop()
+
+    try:
+        hits, one, entry = run(go())
+    finally:
+        site.shutdown()
+        site.server_close()
+    if sent:
+        assert "/job/1" not in hits and entry is not None and entry["step"] == 0, (hits, entry)
+    else:
+        assert "/job/1" in hits and entry is None, (hits, entry, one.reason)
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_jobs_held_for_too_many_requests_arent_said_as_being_filled(srv, job_apply_home):
+    desk, jobs = _stopped_desk(srv, {"Example A": dict(status="queued")})
+    desk.applier.runs[jobs["Example A"]].reason = (
+        "Waiting: this server answered that it has had too many requests. The desk tries it again at 3:40 PM.")
+
+    async def go():
+        await desk.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as browser:
+                page = await browser.new_page()
+                await open_desk(page, desk, "home")
+                await page.wait_for_selector("#queue-list")
+                return await page.inner_text("#next"), await page.inner_text("#queue-card"), await page.inner_text(
+                    "#work")
+        finally:
+            await desk.stop()
+
+    ahead, card, work = run(go())
+    assert "filling" not in ahead and "too many requests" in ahead, ahead
+    assert "Starting soon" not in card, card
+    assert "1 held" in work, work
+
+
+class _Moved(_Switched):
+    def do_GET(self):
+        if self.path == "/old":
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{self.server.server_address[1]}/new")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        else:
+            super().do_GET()
+
+
+@pytest.mark.skipif(not browser_available(), reason="no Playwright Chromium installed")
+def test_a_server_that_redirects_elsewhere_is_released_in_a_real_browser(srv, monkeypatch):
+    monkeypatch.setattr(pipeline, "LATE_BUTTONS_WAIT", 1)
+    site = ThreadingHTTPServer(("127.0.0.1", 0), _Moved)
+    site.status, site.hits = 200, []
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    job = _job(srv, f"http://127.0.0.1:{site.server_address[1]}/old")
+    applier = Applier(srv)
+    applier.limits.met("127.0.0.1", time.time() - 10)
+
+    async def go():
+        applier.start()
+        try:
+            one = applier.enqueue(job, by="person")
+            await until(lambda: one.status not in ("queued", "running") and not applier._slots,
+                        about=lambda: (one.status, one.reason))
+            return one, applier.limits.get("127.0.0.1")
+        finally:
+            await applier.stop()
+
+    try:
+        one, entry = run(go())
+    finally:
+        site.shutdown()
+        site.server_close()
+    assert entry is None, (entry, one.status, one.reason)

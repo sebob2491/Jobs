@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import time
 from collections.abc import Callable
@@ -40,6 +41,7 @@ class Limits:
     def __init__(self, path: Callable[[], Path | None]):
         self._path = path
         self._kept: dict[str, dict[str, float]] | None = None
+        self._unsaved = False  # (the last write failed: what's held here is all there is)
 
     def _all(self) -> dict[str, dict[str, float]]:
         if self._kept is None:
@@ -49,11 +51,21 @@ class Limits:
             self._kept = _read(path)
         return self._kept
 
+    def reread(self) -> None:
+        """Read the file again at the next look: another desk may have written it."""
+        if self._path() is not None and not self._unsaved:
+            self._kept = None
+
     def none(self) -> bool:
         return not self._all()
 
     def get(self, server: str) -> dict[str, float] | None:
         entry = self._all().get(server)
+        if entry:
+            if not _sound(entry):  # (the clock was set back since: it would hold for as long as that)
+                del self._all()[server]
+                return None
+            entry["until"] = min(entry["until"], time.time() + HOLDS[-1])
         if entry and entry["step"] < len(HOLDS) and time.time() - entry["until"] > FORGOTTEN:
             return None
         return entry
@@ -65,6 +77,7 @@ class Limits:
 
     def met(self, server: str, began: float) -> None:
         """A pass that began at `began` was answered "too many requests"."""
+        self.reread()
         entry, now = self.get(server), time.time()
         if entry and began < entry["at"]:
             return  # (under way as it was first said: the same answer, not another try)
@@ -76,7 +89,8 @@ class Limits:
 
     def loaded(self, server: str, began: float) -> bool:
         """A pass that began at `began` got a normal page there: held no longer (True when it was)."""
-        entry = self._all().get(server)
+        self.reread()
+        entry = self.get(server)
         if not entry or began < entry["at"]:
             return False
         self._keep(server, None)
@@ -95,8 +109,15 @@ class Limits:
             return
         try:
             config.write_text_atomic(path, json.dumps(kept))
+            self._unsaved = False
         except OSError:
+            self._unsaved = True
             logging.getLogger(__name__).warning("couldn't keep which servers are left alone", exc_info=True)
+
+
+def _sound(entry: dict[str, float]) -> bool:
+    """Numbers, and said no later than now (a minute's drift aside)."""
+    return (math.isfinite(entry["at"]) and math.isfinite(entry["until"]) and entry["at"] <= time.time() + 60)
 
 
 def _read(path: Path) -> dict[str, dict[str, float]]:
@@ -109,6 +130,7 @@ def _read(path: Path) -> dict[str, dict[str, float]]:
         kept = json.loads(text)
         most = time.time() + HOLDS[-1]
         return {str(k): {"step": min(max(int(v["step"]), 0), len(HOLDS)), "at": float(v["at"]),
-                         "until": min(float(v["until"]), most)} for k, v in list(kept.items())[:KEPT_MOST]}
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+                         "until": min(float(v["until"]), most)} for k, v in list(kept.items())[:KEPT_MOST]
+                if _sound({"at": float(v["at"]), "until": float(v["until"])})}
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RecursionError):
         return {}
