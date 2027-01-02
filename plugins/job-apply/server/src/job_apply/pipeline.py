@@ -234,6 +234,19 @@ READING_SAYS = {"code": "Reading the emailed code from your inbox",
                 "reset": "Reading the password reset email from your inbox"}
 
 
+def _looks_says(run: Run) -> str:
+    """How often and when the inbox was read for an email that hasn't come: counts and times alone, never a subject, an
+    address or a mail's words. That nothing was found is said only where no mail of the site's senders was passed over
+    nor doubted."""
+    if not run.mail_looks or not run.mail_read_at:
+        return ""
+    times = "once" if run.mail_looks == 1 else f"{run.mail_looks} times"
+    none = "" if run.mail_passed or run.mail_doubt or run.code_refused_at else \
+        ", and found no mail from this site's known senders"
+    return (f" The desk looked in your inbox {times}, last at "
+            f"{time.strftime('%H:%M', time.localtime(run.mail_read_at))}{none}.")
+
+
 def _late_says(want: str, still: bool) -> str:
     """What a card says once the desk has read the inbox for MAIL_READ_QUIET without the email coming in."""
     minutes = MAIL_READ_QUIET // 60
@@ -2146,6 +2159,8 @@ class Run:
     # what the desk's looks in the inbox came to, for the live check's LIVE_INBOX line (not the person's)
     mail_looks: int = 0
     mail_last: str = ""
+    # when the last of those looks that read the inbox was, for the card of an email that didn't come
+    mail_read_at: float = 0.0
     # when its mail was last looked for (found or not); and how long its looks were held off meanwhile (another job
     # under way in a step that may email), and since when they are now: its waits don't run on while they are
     mail_looked: float = 0.0
@@ -2367,7 +2382,7 @@ class Run:
                                 "said_in", "listed", "first_step", "led_off",
                                 "hand_stop", "hand_press", "hand_heard", "hand_listening",
                                 "hand_bound", "learned_tried", "similar", "stop_boxes", "page_view",
-                                "offer_n", "mail_told", "mail_theirs",
+                                "offer_n", "mail_told", "mail_theirs", "mail_read_at",
                                 "mail_texted", "mail_doubt", "code_lost", "form_shapes", "rechecked", "before_apply",
                                 "filled_with", "mail_seen", "wont_take", "wants_resume", "carried_for",
                                 # (the person's answers for this application alone, as typed on its card: never sent
@@ -6630,7 +6645,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             if run.mail_done:
                 return "late", (f"The desk entered the emailed code, but {_site(run, {'url': run.url})} hasn't moved "
                                 "on. Check it in the desk's browser window, then press Carry on.")
-            return "late", _late_says(want, still=reads)
+            return "late", _late_says(want, still=reads) + _looks_says(run)
         finally:
             self.mail_problem = problem
 
@@ -7646,6 +7661,7 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
             self._code_holds()["limited"][key] = time.time() + LIMITED_HOLD
             self._keep_code_holds()
         run.mail_told, run.mail_theirs, run.mail_texted, run.mail_looks = False, False, False, 0
+        run.mail_read_at = 0.0
         run.mail_passed = set()
         run.mail_looked, run.mail_held, run.mail_held_at = 0.0, 0.0, 0.0
         run.mail_mate, run.mail_turn_at, run.mail_wants, run.tab_url = False, 0.0, "", ""

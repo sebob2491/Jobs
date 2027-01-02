@@ -643,7 +643,7 @@ class MailMixin:
             run.mail_held_at = run.mail_held_at or time.time()
             return
         run.mail_looks += 1
-        run.mail_looked = time.time()
+        run.mail_looked = run.mail_read_at = time.time()
         run.mail_last = (f"looked for a {want}" + (" in your Gmail, through Claude" if handed is not None else "")
                          + ": " + ("none" if found is None else f"found one from {found.sender}")
                          + f" ({len(boxes)} code box(es) on the page)")

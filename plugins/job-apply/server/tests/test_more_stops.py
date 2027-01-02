@@ -2,13 +2,18 @@
 "worked here or a subsidiary?" question, an emailed code not found, and the count on a skills card."""
 from __future__ import annotations
 
+import time
+from types import SimpleNamespace
+
 import pytest
 from conftest import browser_available, run
 from test_desk_similar_page import LABEL, _card, _stops_state
+from test_mail_wait import _waiting
 
-from job_apply import autofill, config
+from job_apply import autofill, config, mailbox
 from job_apply.config import Profile
 from job_apply.desk import Desk
+from job_apply.pipeline import MAIL_READ_QUIET
 
 _SCHOOLS = [{"school": "Example State University", "degree": "Bachelor of Science", "major": "Business"},
             {"school": "Example High School", "degree": "High School Diploma"}]
@@ -137,3 +142,26 @@ def test_the_suggested_no_is_chosen_only_on_the_persons_press(srv, job_apply_hom
             return before, await box.input_value(), calls["answered"]
 
     assert run(go()) == ("", "No", [])
+
+
+def test_a_code_not_found_says_how_often_the_inbox_was_looked_in(srv, job_apply_home, monkeypatch):
+    a, r = _waiting(srv, monkeypatch)
+    monkeypatch.setattr(mailbox, "search", lambda *args, **kwargs: None)
+
+    async def peek(page):
+        return {"fields": [], "actions": []}, "Enter the code"
+
+    monkeypatch.setattr(a.srv.browser, "peek", peek)
+    r.page = SimpleNamespace(is_closed=lambda: False, url="https://example.com/code")
+    for _ in range(3):
+        r.mail_checked = 0.0
+        run(a._look_in_mail(r, None))
+    assert r.mail_looks == 3, r.mail_last
+    r.paused_at -= MAIL_READ_QUIET + 1
+    how, said = a.mail_wait(r)
+    at = time.strftime("%H:%M", time.localtime(r.mail_looked))
+    assert how == "late"
+    assert said.endswith(f" The desk looked in your inbox 3 times, last at {at}, and found no mail from this site's "
+                         "known senders."), said
+    r.mail_passed.add("unread")  # (a mail of theirs did come: only the looks are said)
+    assert a.mail_wait(r)[1].endswith(f" The desk looked in your inbox 3 times, last at {at}.")
