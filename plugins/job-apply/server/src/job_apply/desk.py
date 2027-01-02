@@ -2493,7 +2493,7 @@ class Desk:
         run = self.applier.runs.get(job_id)
         shown = [] if run is None or run.status != "needs_you" else [
             {"id": str(q.get("id")), "label": t["label"], "text": t["text"], "sha": t["sha"]} for q in run.questions
-            if (t := run.terms.get(str(q.get("id")))) and (q.get("next_time") or q.get("held_line"))]
+            if (t := run.terms.get(str(q.get("id")))) and q.get("next_time")]
         return JSONResponse({"terms": shown}, headers={"Cache-Control": "no-store"})
 
     async def agreements_view(self, request: Request) -> Response:
@@ -3542,6 +3542,7 @@ class Desk:
         problem = self._take_answers(run, answers)
         self._changed_here(run, answers, before)
         problem = self._agree_next_time(run, answers, self.agreed_terms) or problem
+        self._note_unread_terms(run, answers)
         self._go_on(run, {question_key(str(a.get("label") or "")) for a in answers
                           if a.get("value") not in (None, "")}, pressed=True)
         self.last_carried = self.carry_on_answered(but=job_id)  # (for answer_view's "carried")
@@ -3554,6 +3555,14 @@ class Desk:
                 if other != job_id and run.status == "needs_you"
                 and any(q.get("next_time") and (t := run.terms.get(str(q.get("id"))))
                         and (t["place"], t["sha"]) == agreed for q in run.questions)]
+
+    def _note_unread_terms(self, run: Any, answers: list[dict[str, Any]]) -> None:
+        """The person agreed to terms that aren't on the read list (agreements.known): one line in the job's log."""
+        yes = {question_key(str(a.get("label") or "")) for a in answers if str(a.get("value")) == "Yes"}
+        for q in run.questions:
+            t = run.terms.get(str(q.get("id")))
+            if t and t.get("unread") and question_key(q.get("label") or "") in yes:
+                self.applier._log(run, f"terms not on the read list: {t.pop('unread')}")
 
     @staticmethod
     def _agree_next_time(run: Any, answers: list[dict[str, Any]],

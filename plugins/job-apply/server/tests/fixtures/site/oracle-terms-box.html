@@ -9,8 +9,7 @@
 </style></head>
 <body>
 <!-- an Oracle site's first step with a required terms box whose label's link opens a window that already stands in the
-     page, hidden, after the box (a grocer's, made up; its words are the fixture's own). ?extra= adds a line to them; ?framed=1 and ?second=1 make them
-     unreadable -->
+     page, hidden, after the box (a grocer's, made up; its words are the fixture's own). ?extra= adds a line to them; ?framed=1 makes them unreadable -->
 <h1>Job application form</h1>
 <div id="step">
 <form id="f" onsubmit="return false">
@@ -130,13 +129,34 @@ const dialog = document.querySelector('.oj-dialog');
 document.getElementById('legal-disclaimer-link').addEventListener('click', (e) => { e.preventDefault(); dialog.style.display = ''; });
 dialog.querySelector('button').addEventListener('click', () => { dialog.style.display = 'none'; });
 const asked = new URLSearchParams(location.search);
-// (?framed=1: a window that holds a frame; ?second=1: a second document, linked to another page)
+// (?html= adds markup to the terms; ?long=1 makes them 14,000 characters with a fifth web link; ?busy=1 puts on the
+// page, outside the window, a cookie banner, a network's button in a frame, a logo without words for it and a link)
+const more = document.getElementById('more');
+if (asked.get('html')) more.insertAdjacentHTML('beforeend', asked.get('html'));
+if (asked.get('long')) more.insertAdjacentHTML('beforeend', '<p><a href="https://example.net/notice">notice</a></p>'
+  + '<p>We keep what you tell us about a job only as long as the law asks us to.</p>'.repeat(120));
+if (asked.get('busy')) {
+  document.body.insertAdjacentHTML('afterbegin', '<img src="logo.png" width="120" height="60">'
+    + '<div role="region" aria-label="Cookie consent">We use cookies. <button type="button">Decline</button> '
+    + '<a href="https://example.com/cookie-policy">Cookie Policy</a></div>');
+  document.getElementById('f').insertAdjacentHTML('beforeend',
+    '<iframe src="about:blank" title="Apply with LinkedIn" width="200" height="40"></iframe>'
+    + ' <a href="documents.html">Supporting Documents</a>');
+}
+// (?framed=1: a window that holds a frame)
 if (asked.get('framed')) dialog.appendChild(document.createElement('iframe'));
-if (asked.get('second')) document.getElementById('legalDisclaimerErrorMessage')
-  .insertAdjacentHTML('beforebegin', '<p><a href="rules.html">Hiring Policy</a></p>');
 const extra = asked.get('extra');
 if (extra) { const p = document.createElement('p'); p.textContent = extra; document.getElementById('more').append(p); }
-document.getElementById('next').addEventListener('click', () => {
+// (?one=1: a one-page form, whose button is its Submit)
+const next = document.getElementById('next');
+if (asked.get('one')) {
+  next.textContent = 'Submit';
+  next.addEventListener('click', () => {
+    if (!model.accepted) return;
+    localStorage.setItem('sent', JSON.stringify({agreed: model.accepted, email: document.getElementById('em').value}));
+    document.getElementById('step').innerHTML = '<h2>Thank you for applying</h2><p>Your application has been submitted.</p>';
+  });
+} else next.addEventListener('click', () => {
   if (!model.accepted) { document.getElementById('legalDisclaimerErrorMessage').textContent = 'Agree to go on.'; return; }
   const email = document.getElementById('em').value;
   document.getElementById('step').innerHTML = '<h2>About you</h2><form onsubmit="return false">'

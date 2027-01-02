@@ -3455,9 +3455,10 @@ function question(jobId, q, i, repeated = false, company = "") {
   // (a terms box left to them: its terms in full, filled by termsSync, and for those the desk may agree to again, that
   // choice: its own tick, off until the person ticks it, never Remember's)
   const terms = (q.changed ? `<p class="small">These terms changed since you agreed to them on ${esc(q.changed)}.</p>` : "")
-    + (q.held_line ? `<p class="small">Yours to agree to every time, with no “agree next time”, for this line: “${esc(q.held_line)}”</p>` : "")
-    + (q.next_time || q.held_line ? `<div class="terms" data-terms-for="${esc(q.id)}" hidden><div class="termstext" role="region" tabindex="0" aria-label="The terms"></div>${
-      q.next_time ? `${q.covers ? `<p class="small">${esc(q.covers)}</p>` : ""}<label class="nexttime"><input type="checkbox" data-agree-next="${esc(q.label)}"> Agree to these same terms next time at ${esc(q.next_time)}</label>` : ""}</div>` : "");
+    + (q.next_time ? `<div class="terms" data-terms-for="${esc(q.id)}" hidden><div class="termstext" role="region" tabindex="0" aria-label="The terms"></div>`
+      + `${q.covers?.length ? `<p class="small">These terms also say:</p><ul class="small">${q.covers.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}`
+      + `${q.linked ? `<p class="small">The desk didn't read the pages these terms link to, and they can change.</p>` : ""}`
+      + `<label class="nexttime"><input type="checkbox" data-agree-next="${esc(q.label)}"> Agree to these same terms next time at ${esc(q.next_time)}</label></div>` : "");
   return `${slot}${terms}<label class="q"${q.employer_id ? ` data-optional-id="1"` : ""}><span>${where}${q.error ? ` <span class="small">(${esc(q.error)})</span>` : ""}</span>${about}${input}
     ${repeated || q.id_unsure || q.unnamed ? "" : noKeep ? `<input type="checkbox" data-remember="${esc(q.label)}" hidden>` : `<span class="remember"${here ? ` title="${esc(here)}"` : ""}><input type="checkbox" data-remember="${esc(q.label)}" ${ticked ? "checked" : ""}${
       here ? ` aria-describedby="${said}"` : ""}> ${keep}</span>`}</label>${here && !repeated && !q.id_unsure ? `<span class="vh" id="${said}">${esc(here)}</span>` : ""}`;

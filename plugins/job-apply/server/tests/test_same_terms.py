@@ -7,9 +7,11 @@ import json
 import urllib.parse
 
 import pytest
+import yaml
 
 from job_apply import agreements, config
 from job_apply.desk import Desk
+from job_apply.formjs import BOX_TERMS_JS
 
 from conftest import fixture_url, person_browser, site_keeps
 from test_pages_looked_over import quick, state, stored, until  # noqa: F401 (quick: a fixture)
@@ -18,24 +20,45 @@ from test_pipeline import notice_settings, run as run_loop
 pytestmark = pytest.mark.usefixtures("quick")
 
 
-TERMS = "I agree with the Terms and Conditions and Applicant Privacy Notice"
-# A line the desk's own reading leaves to the person, and that is none of what the choice is never offered for
 LINE = "The Company may change its hiring practices and policies at any time, with or without notice."
-NEVER = {
-    "arbitration": "Any dispute is decided by binding arbitration.",
-    "jury": "I waive my right to a jury trial.",
-    "release": "I release the Company from all liability for giving this information.",
-    "non-compete": "I agree not to compete with the Company for one year after I leave.",
-    "typed name": "Type your full name below to sign.",
-    "pay cut": "The Company may reduce my wages at any time.",
-    "texts": "You agree to receive text messages from the Company.",
-    "marketing": "You agree to receive marketing from the Company.",
-}
+COVERS = ["past employers and references can give information about you",
+          "an offer depends on a drug screen and a background check"]
+FIXTURE = "site/oracle-terms-box.html"
 
 
-def drive(srv, company="Example Fab", page="site/oracle-terms-box.html", agree=False, **query):
+def address(page=FIXTURE, **query):
+    return fixture_url(page) + ("?" + urllib.parse.urlencode(query) if query else "")
+
+
+def read_box(srv, url, box="#legal-disclaimer-checkbox", html=None):
+    """The desk's own reading of a page's box (formjs.BOX_TERMS_JS)."""
+    async def go():
+        tab = await srv.browser.page()
+        await tab.goto(url)
+        if html is not None:
+            await tab.set_content(html)
+        return await tab.locator(box).evaluate(BOX_TERMS_JS)
+    return run_loop(go())
+
+
+@pytest.fixture
+def listed(srv, tmp_path, monkeypatch):
+    """Puts the terms of a page (its query as given) on a list of the test's own, as a person who read them would."""
+    path, entries = tmp_path / "known_terms.yaml", []
+    monkeypatch.setattr(agreements, "KNOWN", path)
+
+    def add(**query):
+        got = read_box(srv, address(**query))
+        assert not got["missing"], got
+        entries.append({**agreements.digests(got["label"], got["html"], got["links"]), "covers": COVERS,
+                        "read": "2027-01-02"})
+        path.write_text(yaml.safe_dump(entries), encoding="utf-8")
+    return add
+
+
+def drive(srv, company="Example Market", page=FIXTURE, agree=False, submit=True, **query):
     """A job driven to its stop; with `agree`, then the person's Yes on its card with the choice ticked, and on."""
-    url = fixture_url(page) + ("?" + urllib.parse.urlencode(query) if query else "")
+    url = address(page, **query)
     job = srv.add_job(url=url, title="Technician", company=company)["job"]
     desk = Desk(srv)
     applier = desk.applier
@@ -47,7 +70,7 @@ def drive(srv, company="Example Fab", page="site/oracle-terms-box.html", agree=F
         await site_keeps(srv, {"sent": "null"})
         applier.start()
         try:
-            r = applier.enqueue(job["id"], submit=True)
+            r = applier.enqueue(job["id"], submit=submit)
             done = lambda: r.status not in ("queued", "running") and r.job_id not in applier._slots  # noqa: E731
             await until(done, about=state(r))
             asked = [dict(q) for q in r.questions]
@@ -69,50 +92,121 @@ def kept():
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
 
 
-def test_terms_agreed_to_once_are_ticked_again(srv):
-    r, sent, asked, read = drive(srv, agree=True, extra=LINE)
+BIG = {"busy": "1", "long": "1", "extra": LINE}
+
+
+def test_listed_terms_agreed_to_once_are_ticked_again(srv, listed):
+    listed(**BIG)
+    r, sent, asked, read = drive(srv, agree=True, **BIG)
     (q,), (terms,) = asked, read.values()
-    # (the card says in one line what else the words hold)
-    assert q["covers"] == ("These terms also cover a drug screen, a background check, a medical exam, proof of "
-                           "identity, references, and an electronic signature."), q["covers"]
-    assert q["next_time"] == "Example Fab" and "hiring practices" in terms["text"] and "changed" not in q, q
+    assert q["covers"] == COVERS and q["linked"] and q["next_time"] == "Example Market" and "changed" not in q, q
+    assert len(terms["text"]) > 14000 and "hiring practices" in terms["text"], len(terms["text"])
+    assert "pages the desk didn't read: https://example.com/; " in terms["text"], terms["text"][-400:]
     (entry,) = kept()
-    assert entry["employer"] == "Example Fab" and set(entry) == {"place", "sha", "employer", "on", "about"}, entry
+    assert entry["employer"] == "Example Market" and set(entry) == {"place", "sha", "employer", "on", "about"}, entry
     assert "application lapses" not in json.dumps(entry)  # (never the window's words)
     # (a new desk, as after a restart, and another job at the same employer)
-    r, sent, asked, _ = drive(srv, extra=LINE, n="2")
+    r, sent, asked, _ = drive(srv, n="2", **BIG)
     assert r.status == "submitted" and sent["agreed"] is True and not r.look_at, (r.status, r.reason, r.look_at, r.log)
     (line,) = r.public()["went_in"]["agreed"]
     assert "you agreed to these same terms on" in line and not asked, line
-    assert not any("application lapses" in x for x in r.log), r.log
+    assert not any("not on the read list" in x for x in r.log), r.log
 
 
-def test_one_word_changed_is_the_persons_again(srv):
+CHANGED = {
+    "one word": {"extra": LINE.replace("practices", "procedures")},
+    "one link": {"extra": LINE, "html": "<a href='https://example.com/v2'></a>"},
+    "a hidden character": {"extra": LINE.replace("practices", "prac\u200btices")},
+    "a byte order mark": {"extra": LINE.replace("practices", "prac\ufefftices")},
+    "words css hides": {"extra": LINE, "html": "<p style='display:none'>Any dispute goes to arbitration.</p>"},
+}
+
+
+@pytest.mark.parametrize("what", sorted(CHANGED))
+def test_any_difference_is_the_persons_again(srv, listed, what):
+    listed(extra=LINE)
     drive(srv, agree=True, extra=LINE)
-    r, sent, asked, _ = drive(srv, extra=LINE.replace("practices", "procedures"), n="2")
+    r, sent, asked, _ = drive(srv, n="2", **CHANGED[what])
     (q,) = asked
     assert sent is None and r.status == "needs_you" and q["changed"] == kept()[0]["on"], (r.status, q)
+    assert "next_time" not in q, q
 
 
-def test_the_same_words_at_another_employer_are_the_persons(srv):
-    drive(srv, agree=True, extra=LINE)
-    r, sent, asked, _ = drive(srv, company="Other Fab", extra=LINE, n="2")
+# The reviewer's texts: none is on a list, whatever words they use (br, a hidden hyphen, a document by another name)
+BAD = {
+    "a waiver over two lines": "<div>For any claim I waive any<br>jury<br>trial.</div>",
+    "a soft hyphen": "<p>Disputes go to binding arbi\u00adtration.</p>",
+    "a linked program": "<p>I agree to be bound by the <a href='https://x.example/d/123.pdf'>Solutions Program</a>.</p>",
+    "a picture": "<img src='t.png' alt='Page 2' width=700 height=900>",
+    "a group lawsuit": "<p>Any dispute is settled by an umpire, and I will not bring a group lawsuit.</p>",
+    "a time limit": "<p>I agree to shorten the time limit for filing a lawsuit to six months.</p>",
+    "a non-compete": "<p>I will not work for another grocery store for one year after leaving.</p>",
+    "inventions": "<p>Anything I create while employed belongs to the Company.</p>",
+}
+
+
+@pytest.mark.parametrize("what", sorted(BAD))
+def test_terms_not_on_the_list_are_never_offered_or_ticked(srv, listed, what):
+    listed(extra=LINE)
+    bad = {"extra": LINE, "html": BAD[what]}
+    r, sent, asked, read = drive(srv, **bad)
     (q,) = asked
-    assert sent is None and q["next_time"] == "Other Fab" and "changed" not in q, (r.status, q)
+    assert sent is None and "next_time" not in q, q
+    for terms in read.values():  # (as if one had been kept)
+        agreements.add(terms["place"], "Example Market", terms["label"], terms["sha"])
+    r, sent, asked, _ = drive(srv, n="2", **bad)
+    assert sent is None and r.status == "needs_you" and "next_time" not in asked[0], (r.status, r.log)
 
 
-@pytest.mark.parametrize("kind", sorted(NEVER))
-def test_what_is_never_agreed_ahead_is_neither_offered_nor_taken_from_what_was_kept(srv, kind):
-    extra = f"{LINE} {NEVER[kind]}"
-    r, sent, asked, read = drive(srv, extra=extra)
-    (q,), (terms,) = asked, read.values()
-    assert sent is None and "next_time" not in q and NEVER[kind].rstrip(".") in q["held_line"], q
-    agreements.add(terms["place"], "Example Fab", terms["label"], terms["sha"])  # (as if one had been kept)
-    r, sent, asked, _ = drive(srv, extra=extra, n="2")
-    assert sent is None and r.status == "needs_you" and "held_line" in asked[0], (r.status, r.log)
+def test_agreeing_to_terms_not_listed_keeps_nothing_and_says_so_in_the_log(srv, listed):
+    r, sent, asked, read = drive(srv, agree=True, extra=LINE)
+    assert "next_time" not in asked[0] and r.status == "submitted" and not kept(), (r.status, asked)
+    (line,) = [x for x in r.log if "not on the read list" in x]
+    got = read_box(srv, address(extra=LINE))
+    sha = agreements.digests(got["label"], got["html"], got["links"])["text"]
+    assert line.startswith(f"terms not on the read list: {sha[:12]}, ") and line.endswith(" characters"), line
 
 
-def test_with_the_setting_off_nothing_kept_is_ticked(srv, job_apply_home):
+def test_the_same_words_at_another_employer_are_the_persons(srv, listed):
+    listed(extra=LINE)
+    drive(srv, agree=True, extra=LINE)
+    r, sent, asked, _ = drive(srv, company="Other Market", extra=LINE, n="2")
+    (q,) = asked
+    assert sent is None and q["next_time"] == "Other Market" and "changed" not in q, (r.status, q)
+
+
+@pytest.mark.parametrize("pages", [1, 2])
+def test_forgotten_before_the_send_stops_it(srv, listed, pages):
+    listed(extra=LINE)
+    drive(srv, agree=True, extra=LINE)
+    url = address(extra=LINE, n="2", **({"one": "1"} if pages == 1 else {}))
+    job = srv.add_job(url=url, title="Technician", company="Example Market")["job"]
+    desk = Desk(srv)
+
+    async def go():
+        await srv.browser.page()
+        await site_keeps(srv, {"sent": "null"})
+        desk.applier.start()
+        try:
+            r = desk.applier.enqueue(job["id"], submit=False)
+            done = lambda: r.status not in ("queued", "running") and r.job_id not in desk.applier._slots  # noqa: E731
+            await until(done, about=state(r))
+            assert r.status == "ready" and any("same terms" in x for x in r.log), (r.status, r.log)
+            assert agreements.forget(agreements.listed()[0]["id"])
+            desk.applier.submit_now(job["id"])
+            await until(lambda: any("forget" in x for x in r.log) and done(), about=state(r))
+            assert json.loads((await stored(r)).get("sent") or "null") is None, r.log
+            if pages == 1:  # (the box still there: unticked, and asked about again)
+                desk.applier.resume(job["id"])
+                await until(lambda: r.questions and done(), about=state(r))
+                assert r.questions[0]["next_time"] == "Example Market", r.questions
+        finally:
+            await desk.applier.stop()
+    run_loop(go())
+
+
+def test_with_the_setting_off_nothing_kept_is_ticked(srv, job_apply_home, listed):
+    listed(extra=LINE)
     drive(srv, agree=True, extra=LINE)
     assert len(kept()) == 1
     notice_settings(job_apply_home, accept_notices=False)
@@ -120,26 +214,29 @@ def test_with_the_setting_off_nothing_kept_is_ticked(srv, job_apply_home):
     assert sent is None and r.status == "needs_you" and not read and "next_time" not in asked[0], (r.status, asked)
 
 
-@pytest.mark.parametrize("how", ["framed", "second"])
-def test_terms_that_cannot_be_read_whole_are_the_persons(srv, how):
+@pytest.mark.parametrize("how", ["framed"])
+def test_terms_that_cannot_be_read_whole_are_the_persons(srv, listed, how):
+    listed(extra=LINE)
     drive(srv, agree=True, extra=LINE)
     r, sent, asked, read = drive(srv, extra=LINE, **{how: "1"})
     (q,) = asked
     assert sent is None and not read and "next_time" not in q and q["changed"], (r.status, q)
 
 
-def test_forgotten_is_the_persons_again(srv):
+def test_forgotten_is_the_persons_again(srv, listed):
+    listed(extra=LINE)
     drive(srv, agree=True, extra=LINE)
     assert agreements.forget(agreements.listed()[0]["id"]) and not kept()
     r, sent, asked, _ = drive(srv, extra=LINE, n="2")
-    assert sent is None and asked[0]["next_time"] == "Example Fab", (r.status, asked)
+    assert sent is None and asked[0]["next_time"] == "Example Market", (r.status, asked)
 
 
-def test_the_card_shows_the_terms_and_your_answers_forgets_them(srv, job_apply_home):
+def test_the_card_shows_the_terms_and_your_answers_forgets_them(srv, job_apply_home, listed):
+    listed(extra=LINE)
     desk = Desk(srv)
     desk.search.update(status="done", at=10**10)
     job = srv.add_job(url=fixture_url("site/oracle-terms-box.html") + "?" + urllib.parse.urlencode({"extra": LINE}),
-                      title="Technician", company="Example Fab")["job"]
+                      title="Technician", company="Example Market")["job"]
 
     async def go():
         await desk.start(port=0, open_browser=False)
@@ -155,8 +252,9 @@ def test_the_card_shows_the_terms_and_your_answers_forgets_them(srv, job_apply_h
                 await choice.wait_for(state="visible")
                 text = await page.inner_text(".termstext")
                 assert "hiring practices" in text and "Contact" in text and not await choice.is_checked()
-                assert "These terms also cover a drug screen" in await page.inner_text("form[data-answer]")
-                assert "It links to pages the desk didn't read: Example Fab (https://example.com/)" in text, text
+                card = await page.inner_text("form[data-answer]")
+                assert COVERS[1] in card and "they can change" in card, card
+                assert "It links to pages the desk didn't read: https://example.com/; " in text, text
                 sent = await page.evaluate("async () => (await (await fetch('/api/state', {headers: "
                                            "{'X-Desk-Token': token}})).text())") if await page.evaluate(
                     "typeof token !== 'undefined'") else json.dumps([x.public() for x in desk.applier.runs.values()])
@@ -168,7 +266,7 @@ def test_the_card_shows_the_terms_and_your_answers_forgets_them(srv, job_apply_h
                 await page.goto(desk.url + "#answers")
                 await page.wait_for_selector("[data-agreement-forget]")
                 words = await page.inner_text("#agreements-card")
-                assert "Example Fab" in words and kept()[0]["on"] in words, words
+                assert "Example Market" in words and kept()[0]["on"] in words, words
                 await page.click("[data-agreement-forget]")
                 await page.wait_for_selector("#agreements-card", state="hidden")
                 assert kept() == []
@@ -179,9 +277,10 @@ def test_the_card_shows_the_terms_and_your_answers_forgets_them(srv, job_apply_h
     run_loop(go())
 
 
-def test_carry_on_those_too_resumes_the_others_stopped_on_the_same_box(srv, job_apply_home):
+def test_carry_on_those_too_resumes_the_others_stopped_on_the_same_box(srv, job_apply_home, listed):
+    listed(extra=LINE)
     url = fixture_url("site/oracle-terms-box.html") + "?" + urllib.parse.urlencode({"extra": LINE})
-    ids = [srv.add_job(url=f"{url}&n={n}", title=f"Technician {n}", company="Example Fab")["job"]["id"]
+    ids = [srv.add_job(url=f"{url}&n={n}", title=f"Technician {n}", company="Example Market")["job"]["id"]
            for n in (1, 2, 3)]
     desk = Desk(srv)
     desk.search.update(status="done", at=10**10)

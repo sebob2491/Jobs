@@ -2762,38 +2762,45 @@ UNOPENED_TERMS_JS = r"""
   return {opened: parts.map(tidy), folded: folded.map(tidy)};
 }
 """
-# For "agree to these same terms next time" (agreements.py), offered in two shapes only and failing closed: the box's
-# label (or the one link or button in it or right beside it) opens one window or fold on this page, read whole; or the
-# label is the whole agreement and names no document or place. `windows`, that window's words; `links`, each link to
-# a web page in it, its words and address; `rest`, every other word of the page, drawn or not (other ticks' own labels
-# and an ordinary footer aside); `missing`, true where it is neither shape or something can't be read
+# For "agree to these same terms next time" (agreements.py): what a box's agreement is, and whether it can all be read.
+# Offered in two shapes only: the box's label (or the one link or button in it or right beside it) opens one window or
+# fold on this page; or the label is the whole agreement and names no document or place. `label`, the label's words
+# (alt text among them, no character taken out); `windows`, the words of that window's terms as the card shows them;
+# `html`, the element that holds those terms, whole; `links`, every a[href] in it as the browser gives it; `missing`,
+# true where it is neither shape or a part of it can't be read
 BOX_TERMS_JS = r"""
 (el) => {
   const windows = 'dialog, [role=dialog], [role=alertdialog], .modal, [aria-modal=true]';
   const plain = (s) => String(s || '').toLowerCase().replace(/&/g, ' and ').replace(/[^a-z0-9]+/g, ' ').trim();
   const DOC = /terms|condition|polic|notice|agreement|arbitrat|release|waiver|consent|privacy|disclosure|statement|handbook|\brules\b|code of/ig;
   const PLACE = /\b(above|below|foregoing|preceding|following|attached|enclosed|herein|hereunder|this (page|site|website))\b/i;
-  // (a linked page a person would be agreeing to; a privacy page is none)
-  const AGREED_TO = /agree|arbitrat|dispute|waiv|releas|terms|conditions|\brules\b|handbook|code.?of|consent|disclaimer|authori[sz]|compete|covenant|contract/i;
+  const CLOSE = /^\s*(close|cancel|agree|i agree|accept|i accept|ok|okay|done|got it|\u00d7|\u2715|x)?\s*$/i;
+  const BLOCK = 'address, article, aside, blockquote, button, caption, dd, details, dialog, div, dl, dt, fieldset, '
+    + 'figure, footer, h1, h2, h3, h4, h5, h6, header, label, legend, li, main, nav, ol, p, pre, section, summary, '
+    + 'table, tbody, td, tfoot, th, thead, tr, ul';
   const LINKS = 'a, area, [role=link]';
   const CLICKS = LINKS + ', button:not([type=submit]), [role=button]';
   const href = (a) => a.getAttribute('href') ?? a.getAttribute('xlink:href') ?? '';
   const away = (a) => !/^\s*($|#|mailto:|tel:|javascript:\s*(void\s*(\(\s*0\s*\)|0))?\s*;?\s*$)/i.test(href(a));
   const opensByScript = (a) => /open\s*\(|location|fetch|innerHTML|\.src\b/.test(a.getAttribute('onclick') || '');
-  const words = (x, skip) => {
-    const walk = document.createTreeWalker(x, NodeFilter.SHOW_TEXT);
+  // (an element's words, a line to each block and <br>; nothing collapsed: agreements.py does that)
+  const words = (x) => {
+    const walk = document.createTreeWalker(x, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     let said = '', was = null;
     while (walk.nextNode()) {
-      const at = walk.currentNode.parentElement;
-      if (at.closest('script, style, template, noscript, option') || skip && skip(at)) continue;
-      const block = at.closest('p, li, div, h1, h2, h3, h4, h5, h6, td, section, details, label, legend, button');
-      said += (block === was ? '' : '\n') + walk.currentNode.data.replace(/\s+/g, ' ');
+      const node = walk.currentNode;
+      if (node.nodeType === 1) {
+        if (node.localName === 'br') said += '\n';
+        else if (node.localName === 'img' && node.getAttribute('alt')) said += ' ' + node.getAttribute('alt') + ' ';
+        continue;
+      }
+      const at = node.parentElement;
+      if (at.closest('script, style, template, noscript')) continue;
+      const block = at.closest(BLOCK);
+      said += (block === was ? '' : '\n') + node.data;
       was = block;
     }
-    // (what a read-only box holds)
-    for (const f of x.querySelectorAll('textarea, input[readonly], input[disabled]'))
-      if (!(skip && skip(f)) && !/^(checkbox|radio|hidden)$/.test(f.type)) said += '\n' + f.value;
-    return said.replace(/[ \t]+/g, ' ').replace(/\n\s*\n/g, '\n').trim();
+    return said;
   };
   // (a window the box stands in is the page it's on, not one of its documents)
   const shut = [...document.querySelectorAll(windows)].filter((d) => !d.contains(el));
@@ -2817,17 +2824,19 @@ BOX_TERMS_JS = r"""
     .some((x) => (x.getAttribute('title') || '').trim().split(/\s+/).length > 3 && !x.matches(LINKS)))) missing = true;
   for (const a of links) {
     if (away(a) || opensByScript(a)) missing = true;
+    let its = false;
     for (const at of [href(a), a.getAttribute('aria-controls'), a.dataset.target, a.dataset.bsTarget]) {
       const id = /^#/.test(at || '') || at === a.getAttribute('aria-controls') ? String(at || '').replace(/^#/, '') : '';
       const x = id && document.getElementById(id);
       if (!x || x.contains(el)) continue;
       if (!x.textContent.trim()) missing = true;  // (filled only once opened)
       found.add(shut.find((d) => d.contains(x)) || x);
+      its = true;
     }
+    // (a link that names no window: the one whose title is its very words)
     const said = plain(a.textContent);
-    if (said.length > 4) for (const d of shut) if ([d.getAttribute('aria-label'),
-      d.querySelector('h1, h2, h3, h4, .modal-title')?.textContent].map(plain)
-      .some((n) => n.length > 4 && (n.includes(said) || said.includes(n)))) found.add(d);
+    if (!its && said.length > 4) for (const d of shut) if ([d.getAttribute('aria-label'),
+      d.querySelector('h1, h2, h3, h4, .modal-title')?.textContent].map(plain).includes(said)) found.add(d);
     names += ' ' + said;
     if (inMine(a)) unlinked = unlinked.replace(a.textContent, ' ');
   }
@@ -2836,62 +2845,60 @@ BOX_TERMS_JS = r"""
     + plain(d.querySelector('h1, h2, h3, h4, .modal-title')?.textContent);
   if ((unlinked.match(DOC) || []).some((w) => !links.length || !names.includes(plain(w)))) missing = true;
 
-  const form = el.closest('form') || el.closest(windows) || document.body;
-  const footers = [...document.querySelectorAll('footer, [role=contentinfo]')].filter((f) => !f.contains(el)
-    && !f.closest('form')
-    && !/\b(agree|accept|consent|waiv|certif|acknowledg|by (clicking|applying|submitting))/i.test(
-      words(f, (at) => !!at.closest(LINKS + ', button'))));
-  const inFooter = (x) => footers.some((f) => f.contains(x));
-  const big = (x, least) => {
+  // (a logo's size at most: as drawn, as the page sizes it, or its own)
+  const over = (x, unknown) => {
     const r = x.getBoundingClientRect();
-    const w = r.width || x.naturalWidth || Number(x.getAttribute('width')) || 0;
-    const h = r.height || x.naturalHeight || Number(x.getAttribute('height')) || 0;
-    return w > least && h > least || !w && !h;
+    const w = r.width || parseFloat(x.getAttribute('width')) || x.naturalWidth || 0;
+    const h = r.height || parseFloat(x.getAttribute('height')) || x.naturalHeight || 0;
+    return w && h ? w > 200 || h > 80 : unknown;
   };
-  const picture = (x, inWindow) => x.getAttribute('alt')?.trim() ? false
-    : x.matches('img, canvas, video, picture > source') ? inWindow || big(x, 48)
-    : x.localName === 'svg' ? !!x.querySelector('text, image, foreignObject') || big(x, 100) && x.getClientRects().length > 0
-    : getComputedStyle(x).backgroundImage.includes('url(') && !x.textContent.trim() && x.getClientRects().length > 0
-      && big(x, 60);
-  const drawsWords = (x) => ['::before', '::after'].some((p) =>
-    /attr\(|["'][^"']*[a-z]{2,}\s+[a-z]{2,}\s+[a-z]{2,}[^"']*["']/i.test(getComputedStyle(x, p).content));
-  const pages = [];
-  for (const top of [document.body, ...found]) {
-    const inWindow = top !== document.body;
-    for (const x of [top, ...top.querySelectorAll('*')]) {
-      if (!inWindow && (inFooter(x) || [...found].some((d) => d.contains(x)))) continue;
-      if (x.matches('iframe, frame, object, embed') || picture(x, inWindow) || drawsWords(x)) missing = true;
-      const inside = x.shadowRoot;
-      if (inside && (inside.textContent.trim() || inside.querySelector('a, iframe, img, object, embed, canvas, slot')))
-        missing = true;
-      // (a box to type or pick in, in the window: a name or a date that signs it)
-      if (inWindow && x.matches('input:not([type=hidden], [type=button], [type=submit], [type=reset]), select, '
-          + 'textarea:not([readonly])')) missing = true;
-      if (!x.matches(LINKS)) continue;
-      if (inWindow) {
-        if (opensByScript(x)) missing = true;
-        if (!away(x)) continue;
-        const said = x.textContent.replace(/\s+/g, ' ').trim(), to = href(x).trim();
-        if (AGREED_TO.test(said + ' ' + to) || /polic/i.test(said + ' ' + to) && !/privacy/i.test(said + ' ' + to))
-          missing = true;
-        pages.push(said ? said + ' (' + to + ')' : to);
-      } else if (away(x) && form.contains(x) && !inFooter(x)) missing = true;
-    }
-  }
+  const drawn = (x) => ['::before', '::after'].some((p) => {
+    const s = getComputedStyle(x, p);
+    return /url\(|attr\(|["'][^"']*[a-z]{2,}\s+[a-z]{2,}\s+[a-z]{2,}[^"']*["']/i.test(s.content)
+      || s.content !== 'none' && s.content !== 'normal' && s.backgroundImage.includes('url(');
+  });
+  // (what in a window, or the label, isn't among its words)
+  const unread = (x, inWindow) => x !== el && (x.matches('iframe, frame, object, embed, canvas, video') || drawn(x)
+    || x.matches('img') && over(x, true)
+    || x.localName === 'svg' && (!!x.querySelector('text, image, foreignObject') || over(x, false))
+    || getComputedStyle(x).backgroundImage.includes('url(') && (inWindow || over(x, false))
+    // (a shadow root; a closed one shows only as an element of the page's own with nothing in it)
+    || !!x.shadowRoot || x.localName.includes('-') && !!customElements.get(x.localName) && !x.textContent.trim());
+  if (mine.some((l) => [l, ...l.querySelectorAll('*')].some((x) => unread(x, false)))) missing = true;
 
-  const parts = [];
+  const parts = [], markup = [], to = [];
   for (const d of found) {
-    const said = words(d);
-    if (said.split(/\s+/).length < 30) missing = true;
-    parts.push(said);
+    // (Oracle's window: its terms are this element, under a title and beside its buttons)
+    const inner = d.querySelectorAll('div.app-dialog__content.basic-formatter');
+    const body = inner.length === 1 ? inner[0] : d;
+    for (const x of [d, ...d.querySelectorAll('*')]) {
+      const within = body.contains(x);
+      if (unread(x, true)) missing = true;
+      if (x.matches('input:not([type=hidden]), select, textarea') && (within
+        || !(x.matches('[type=button], [type=submit], [type=reset]') && CLOSE.test(x.value)))) missing = true;
+      if (within && x.matches('script, style')) missing = true;
+      if (x.matches(LINKS) && (opensByScript(x) || /^\s*javascript:/i.test(href(x)) && away(x) || !within)) missing = true;
+      if (within && x.matches('a[href]'))
+        to.push(typeof x.href === 'string' ? x.href : new URL(href(x), document.baseURI).href);
+    }
+    if (document.createTreeWalker(body, NodeFilter.SHOW_COMMENT).nextNode()) missing = true;
+    // (outside the terms' element: its title, which is words of the link's, and buttons that close it or agree)
+    const walk = document.createTreeWalker(d, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) {
+      const at = walk.currentNode.parentElement;
+      if (body.contains(at) || !walk.currentNode.data.trim() || at.closest('script, style, template')) continue;
+      const button = at.closest('button, [role=button]');
+      const title = at.closest('h1, h2, h3, h4, h5, h6, [role=heading], .modal-title');
+      if (button ? !CLOSE.test(button.textContent)
+        : !(title && links.some((a) => (' ' + plain(a.textContent) + ' ').includes(' ' + plain(title.textContent) + ' '))))
+        missing = true;
+    }
+    const said = words(body);
+    if (said.split(/\s+/).filter(Boolean).length < 30) missing = true;
+    parts.push(said.replace(/[ \t]+/g, ' ').replace(/\n[ \n]*/g, '\n').replace(/^[ \n]+|[ \n]+$/g, ''));
+    markup.push(body.outerHTML);
   }
-  const others = (at) => {
-    const l = at.closest('label');
-    return !!l && !!l.control && l.control !== el && /^(checkbox|radio)$/.test(l.control.type);
-  };
-  const rest = words(document.body, (at) => inMine(at) || others(at) || inFooter(at)
-    || [...found].some((d) => d.contains(at)));
-  return {windows: parts, links: pages, rest, missing};
+  return {label: mine.length ? mine.map(words).join(' ') : label, windows: parts, html: markup.join(''), links: to, missing};
 }
 """
 
