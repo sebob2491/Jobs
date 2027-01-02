@@ -258,6 +258,28 @@ def test_an_employer_named_like_an_account_still_gets_its_code_in(desk, job_appl
     assert desk.used == [("Example Bank", "771204")]
 
 
+@pytest.mark.parametrize("sender, other", [("no-reply@careers.examplefab.com", False), ("jobs.examplefab.com", False),
+                                           ("no-reply@examplefab.com", True), ("no-reply@myjobshop.com", True)])
+def test_an_employers_careers_address_sends_a_jobs_code(sender, other):
+    words = "Use the passcode below to sign in to your account.\n\n771204"
+    assert mailbox.other_account("Your code", [words], "771204", "Example Fab", sender) is other
+
+
+def test_a_code_found_as_its_sender_was_removed_isnt_typed(desk, job_apply_home, monkeypatch):
+    a, r = desk.applier, _job(desk, job_apply_home)
+    a.name_mail_domain(r.job_id, "examplefab.com")
+    desk.mail.append(_message("examplefab.com", "Your verification code is 771204 for your application."))
+    search = mailbox.search
+
+    def removed_meanwhile(*args, **kwargs):
+        found = search(*args, **kwargs)
+        a.forget_mail_domain(r.job_id, "examplefab.com")
+        return found
+    monkeypatch.setattr(mailbox, "search", removed_meanwhile)
+    run(a._check_mail(r))
+    assert desk.used == [] and "removed" in r.mail_last, (desk.used, r.mail_last)
+
+
 @pytest.mark.parametrize("said", [
     "yahoo.co.uk", "hotmail.co.uk", "live.co.uk", "outlook.fr", "gmx.de", "ymail.com", "comcast.net", "att.net",
     "cox.net", "verizon.net", "web.de", "mail.ru", "qq.com", "hey.com", "duck.com", "tutanota.com", "or.jp", "ne.jp",

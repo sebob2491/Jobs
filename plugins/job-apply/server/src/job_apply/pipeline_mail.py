@@ -336,7 +336,7 @@ class MailMixin:
         for r in self.runs.values():
             if r is run or self._same_employer(r, run):
                 r.employer_mail, r.others_mail, r.mail_checked, r.mail_passed = None, False, 0.0, set()
-        self._drop_ask(run.job_id, "the senders changed")
+                self._drop_ask(r.job_id, "the senders changed")
 
     def mail_named_shown(self, run: Run) -> list[str]:
         """The domains the person named for a job's employer, for its card to offer removing."""
@@ -589,6 +589,9 @@ class MailMixin:
                          + ": " + ("none" if found is None else f"found one from {found.sender}")
                          + f" ({len(boxes)} code box(es) on the page)")
         if found is None or run.status != "needs_you" or run.need != "email_code":
+            return
+        if not mailbox.sender_allowed(found.sender, self._mail_senders(run)):  # (Remove, pressed during the look)
+            run.mail_last = "not used: its sender was removed while the email was read"
             return
         if found.kind == "code":
             run.code_said = frozenset(pipeline._sentences(text))

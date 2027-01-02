@@ -510,7 +510,7 @@ def _scan(box: imaplib.IMAP4, folder: str, since: float, allowed: set[str], want
             value = found_in(want, str(msg.get("Subject") or ""), texts, links, allowed_link)
             subject = str(msg.get("Subject") or "")
             another = (want == "code" and bool(value) and _theirs(sender, own, system)
-                       and other_account(subject, texts, value or "", employer))
+                       and other_account(subject, texts, value or "", employer, sender))
         except Exception:  # a malformed message: the next one
             continue
         if value and another:
@@ -581,9 +581,15 @@ _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n\s*\n|[|\u2022]")
 _LEGAL_ENDING = re.compile(r"[,\s]+(?:incorporated|inc|llc|ltd|corporation|corp|company|co|plc|n\.?a)\.?$", re.I)
 
 
-def other_account(subject: str, texts: list[str], code: str, employer: str = "") -> bool:
+# An employer's own address for its jobs' mail (careers.acme.com): what it sends is a job's
+_JOBS_SENDER = re.compile(r"(?:^|\.)(?:careers?|jobs?|recruit\w*|talent|hiring)\.")
+
+
+def other_account(subject: str, texts: list[str], code: str, employer: str = "", sender: str = "") -> bool:
     """Is a mail's `code` for another kind of account than a job application's? The employer's own name is no such
-    word (an employer may be "Example Bank")."""
+    word (an employer may be "Example Bank"), and its careers subdomain sends no other's."""
+    if _JOBS_SENDER.search(_domain(sender)):
+        return False
     name = _LEGAL_ENDING.sub("", employer.strip()).split()
     named = re.compile(r"(?<!\w)" + r"\s+".join(map(re.escape, name)) + r"(?!\w)", re.I) if name else None
 
@@ -658,7 +664,7 @@ def pick(mails: list[Mail], since: float, allowed: set[str], want: str,
         except Exception:  # an odd message: the next one
             continue
         if (value and want == "code" and _theirs(m.sender, own, system)
-                and other_account(m.subject, m.texts, value, employer)):
+                and other_account(m.subject, m.texts, value, employer, m.sender)):
             if passed is not None:
                 passed.add("account")
             continue
