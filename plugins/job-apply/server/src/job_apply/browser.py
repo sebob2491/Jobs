@@ -2510,6 +2510,8 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
                 # (only once it's sent: a dialog's Upload that didn't go is pressed again on the next fill)
                 await loc.evaluate("(el, k) => { el.__jaUploaded = k; }", path.name, timeout=1500)
             return said
+        if isinstance(value, list) and kind not in ("select", "listbox", "combobox", "radio_group", "checkbox_group"):
+            value = ", ".join(str(each) for each in value)  # (several ticks' answer in a box to type in: its words)
         if isinstance(value, list) and kind == "select":  # (a list that takes several: all of them picked at once)
             options = field.get("options") or []
             chosen = [choose_option(each, options) for each in value]
@@ -2525,14 +2527,20 @@ class BrowserSession(TabsMixin, MenusMixin, DatesMixin, UploadsMixin, BlocksMixi
             return "checked" if want else "unchecked"
         if kind in ("radio_group", "checkbox_group"):
             wanted = value if isinstance(value, list) else [value]
+            options = field.get("options") or []
             picked = []
-            for w in wanted:
-                choice = choose_option(w, field.get("options") or [], major=str(field.get("major") or ""))
+            for w in wanted:  # (every one matched before any is ticked: never half an answer in)
+                choice = choose_option(w, options, major=str(field.get("major") or ""))
                 if choice is None:
                     raise ValueError(f"{w!r} doesn't match any option: {field.get('options')}")
-                idx = field["options"].index(choice)
-                await self._set_checked(self._locator(page, f"{field['id']}.{idx}"), True)
                 picked.append(choice)
+            if kind == "checkbox_group" and isinstance(value, list):  # (a tick that isn't in the answer comes off)
+                for idx, option in enumerate(options):
+                    box = self._locator(page, f"{field['id']}.{idx}")
+                    if option not in picked and await box.is_enabled() and await box.evaluate(CHOICE_ON_JS):
+                        await self._set_checked(box, False)
+            for choice in picked:
+                await self._set_checked(self._locator(page, f"{field['id']}.{options.index(choice)}"), True)
             return "selected " + ", ".join(picked)
         if kind == "select":
             try:  # as the page has them now: a State list fills in once a Country is picked

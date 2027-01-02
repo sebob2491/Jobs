@@ -73,3 +73,36 @@ def test_the_card_takes_several_ticks_and_sends_them_as_a_list(srv, job_apply_ho
     sent = run(go())
     mine = [a for a in sent[0]["answers"] if a["label"].startswith("Which shifts")]
     assert [(a["value"], a["remember"]) for a in mine] == [(["Days", "Nights"], False)], json.dumps(sent)
+
+
+def filled(srv, page_name, answers):
+    """Each of the page's boxes, in order, filled with its answer (an error's words for one refused)."""
+    async def go():
+        page = await srv.browser.page()
+        await page.goto(fixture_url(page_name))
+        said = []
+        found_all = sorted((await srv.inspect_form())["fields"], key=lambda f: f["kind"] != "checkbox_group")
+        for found, value in zip(found_all, answers, strict=False):  # (the group first, then the box to type in)
+            try:
+                said.append(await srv.browser._fill_one(page, found, value, None))
+            except ValueError as e:
+                said.append(str(e))
+        return await page.evaluate("[[...document.querySelectorAll('[name=shift]:checked')].map(b => b.value), "
+                                   "(document.getElementById('also') || {}).value]"), said
+
+    return run(go())
+
+
+def test_a_tick_not_in_the_answer_comes_off(srv):
+    (shifts, _), said = filled(srv, "site/several-ticks-ticked.html", [["Nights", "Swings"], ["Days", "Nights"]])
+    assert shifts == ["Swings", "Nights"], said
+
+
+def test_one_choice_the_group_lacks_ticks_nothing(srv):
+    (shifts, _), said = filled(srv, "site/several-ticks-ticked.html", [["Nights", "Graveyard"], "x"])
+    assert shifts == ["Days"], said
+
+
+def test_several_answers_in_a_box_to_type_in_are_words(srv):
+    (_, typed), said = filled(srv, "site/several-ticks-ticked.html", [["Days"], ["Days", "Nights"]])
+    assert typed == "Days, Nights", said
