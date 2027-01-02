@@ -3,8 +3,9 @@
 Windows only, and only the installed copy (JobDeskSetup.exe's): a value named "Job Desk" in the person's own Run key,
 holding the shortcut's command with --no-browser. Windows lists it under Startup apps, where the person can turn it off
 too; the uninstaller takes it away. Only the person's switch on the desk adds it; an update that changes the command has
-the desk's next start put it right (mend). A second person's folder (JOB_APPLY_HOME, which a Run value can't set) has
-a value of its own, whose command names the folder (--folder): each switch starts and removes its own desk alone."""
+the desk's next start put it right (mend). A second person's folder (a JOB_APPLY_HOME that isn't set for their whole
+account, which a Run value can't set) has a value of its own, whose
+command names the folder (--folder): each switch starts and removes its own desk alone."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ NAME = "Job Desk"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 # where Windows notes that the person turned a Run value off under Startup apps (an odd first byte: off)
 APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+ENVIRONMENT_KEY = "Environment"  # (the person's own environment variables)
 PYTHON = "3.13"  # the Python the installer's shortcut names (setup/windows/JobDeskSetup.iss)
 
 
@@ -40,14 +42,25 @@ def can() -> bool:
     return _windows() and updates.installed_copy()
 
 
+def _signed_in_folder() -> str:
+    """The folder a desk started at sign-in uses when its command names none: the person's own JOB_APPLY_HOME (their
+    account's environment, HKCU\\Environment) where they set one, else the usual folder."""
+    if _windows():
+        reg = _winreg()
+        with contextlib.suppress(OSError), reg.OpenKey(reg.HKEY_CURRENT_USER, ENVIRONMENT_KEY) as key:
+            if said := reg.QueryValueEx(key, "JOB_APPLY_HOME")[0]:
+                return os.path.expandvars(str(said))
+    return config.USUAL_HOME
+
+
 def _another_folder() -> str | None:
-    """This desk's folder, where it isn't the usual one."""
-    here, usual = (os.path.normcase(Path(p).expanduser().resolve()) for p in (config.home(), config.USUAL_HOME))
-    return None if here == usual else str(Path(os.path.abspath(config.home())))
+    """This desk's folder, where a command naming none wouldn't start it."""
+    here, plain = (os.path.normcase(Path(p).expanduser().resolve()) for p in (config.home(), _signed_in_folder()))
+    return None if here == plain else str(Path(os.path.abspath(config.home())))
 
 
 def name() -> str:
-    """This folder's value in the Run key: NAME for the usual folder, another's named for its folder."""
+    """This folder's value in the Run key: NAME for the folder a plain command starts, another's named for it."""
     folder = _another_folder()
     if folder is None:
         return NAME

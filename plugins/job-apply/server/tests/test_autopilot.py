@@ -1712,6 +1712,24 @@ def test_each_desk_folder_has_a_start_of_its_own(windows, monkeypatch, tmp_path)
     assert windows.keys[startup.RUN_KEY] == {"Job Desk": first}
 
 
+def test_a_folder_moved_for_the_whole_account_keeps_its_one_start(windows, monkeypatch, tmp_path):
+    """JOB_APPLY_HOME set in the person's own environment (HKCU\\Environment): sign-in starts that folder's desk with
+    no --folder, so the value from before stays the one the switch shows and removes."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.setattr(config, "USUAL_HOME", "~/.job-apply")
+    moved = tmp_path / "JobDesk"
+    monkeypatch.setenv("JOB_APPLY_HOME", str(moved))
+    windows.keys["Environment"] = {"JOB_APPLY_HOME": str(moved)}
+    windows.keys[startup.RUN_KEY]["Job Desk"] = startup.command()  # (written before each folder had its own)
+    assert startup.name() == "Job Desk" and "--folder" not in startup.command() and startup.is_on()
+    monkeypatch.setenv("JOB_APPLY_HOME", "~/.job-apply")  # (sign-in wouldn't start this one without naming it)
+    assert startup.name() != "Job Desk" and "--folder" in startup.command() and not startup.is_on()
+    monkeypatch.setenv("JOB_APPLY_HOME", str(moved))
+    startup.set_on(False)
+    assert windows.keys[startup.RUN_KEY] == {}
+
+
 def test_the_desk_started_for_a_folder_uses_that_folder(monkeypatch, tmp_path):
     seen = []
     monkeypatch.setattr(desk_open, "running_desk", lambda port: seen.append(str(config.home())))
