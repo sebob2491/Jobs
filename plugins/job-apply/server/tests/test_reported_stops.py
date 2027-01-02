@@ -149,16 +149,27 @@ def test_the_known_links_and_a_plain_foot_are_passed(srv, job_apply_home, tmp_pa
 
 
 @pytest.mark.parametrize("label", [OWN, "I consent"])
-def test_a_captured_workday_create_account_is_left_for_its_header_words(srv, job_apply_home, tmp_path, label):
+def test_a_captured_workday_create_account_is_ticked_past_its_header(srv, job_apply_home, tmp_path, label):
     manage_accounts(job_apply_home)
     captured = (Path(__file__).parent / "fixtures/live/live-intel.html").read_text(encoding="utf-8")
     at = re.search(r'<[^>]*data-automation-id="click_filter"', captured).start()
     page = tmp_path / "intel.html"
     page.write_text(f'{captured[:at]}<input type="checkbox" id="zzb"><label for="zzb">{label}</label>{captured[at:]}',
                     encoding="utf-8")
-    # ("Intel Careers", a heading, and "Life at IntelSearch for JobsJoin Our Talent Community", links run together:
-    # neither is among the lines that may be left out)
-    assert _ticks(srv, page.as_uri()) == []
+    # (its header: the site's name, and a menu's links run together on one line)
+    assert len(_ticks(srv, page.as_uri())) == 1
+
+
+def test_only_whole_links_and_a_sites_name_are_left_out_of_a_header():
+    from job_apply.review_check import without_chrome
+
+    links = ["Life at Example", "Search for Jobs"]
+    for line, left in (("Life at ExampleSearch for Jobs", ""), ("Example Fab Careers", ""),
+                       ("Life at Example and your details go to agencies", None),
+                       ("We keep you posted on new Jobs", None),
+                       ("Life at ExampleSearch", None)):
+        said = without_chrome(f"{line}\nCreate Account", [line], [], links).split("\n")
+        assert (line in said) is (left is None), (line, said)
 
 
 @pytest.mark.parametrize("label", ["", "bare"])

@@ -1809,6 +1809,18 @@ _AGREES_OR_SHARES = re.compile(
 _FOR_ROBOTS = re.compile(r"(?:enter website\.|this input is for robots only, do not enter if you're human\.|\s)+", re.I)
 _COPYRIGHT = re.compile(r"(?=.{1,100}$)(?!.*\byou)(?:.*\u00a9.*|.*\ball rights reserved\b.*)", re.I)
 
+# A careers site's own name, as its header says it ("Example Fab Careers")
+_SITE_NAME = re.compile(r"(?:[A-Z0-9][\w&.'-]*\s+){1,4}(?:Careers?|Jobs)")
+
+
+def _only_links(line: str, links: Collection[str]) -> bool:
+    """Is a line nothing but whole links' or buttons' words, one after another (a menu drawn on one line)?"""
+    ends = {0}
+    for at in range(len(line)):
+        if at in ends:
+            ends |= {at + 1} if line[at].isspace() else {at + len(w) for w in links if w and line.startswith(w, at)}
+    return len(line) in ends
+
 
 def says_nothing_agreed(words: str) -> bool:
     """English letters only, and no word of agreeing or sharing?"""
@@ -1817,13 +1829,14 @@ def says_nothing_agreed(words: str) -> bool:
 
 def without_chrome(words: str, parts: Collection[str], title: Collection[str], links: Collection[str]) -> str:
     """A page's words less the only lines of it that may be left out of only_the_account: of a header or foot (`parts`),
-    a line that is a link's or button's whole words (`links`), "Follow Us" or a copyright line; of the job's `title`
-    heading, each line; and the robots' box's sentences. None of them with a word of agreeing or sharing."""
+    a line of links' or buttons' whole words (`links`), the site's name, "Follow Us" or a copyright line; of the
+    job's `title` heading, each line; and the robots' box's sentences. None with a word of agreeing or sharing."""
     whole = {link.strip() for link in links}
 
     def passed(line: str, heading: bool) -> bool:
         return says_nothing_agreed(line.replace("\u00a9", "")) and bool(
-            heading or line in whole or line.lower() == "follow us" or _COPYRIGHT.fullmatch(line))
+            heading or _only_links(line, whole) or line.lower() == "follow us" or _COPYRIGHT.fullmatch(line)
+            or _SITE_NAME.fullmatch(line))
 
     for part in sorted({*parts, *title}, key=len, reverse=True):
         if words.count(part) == 1:
