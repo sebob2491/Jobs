@@ -8727,6 +8727,13 @@ def _na_after_a_no(fields: list[dict], to_fill: list[dict], needs_input: list[di
     of its own planned, directly under a question answered No from the profile or the person, in its section: "N/A"
     (_asks_nothing_of_its_own). Never where the No is the desk's own (a sign-up's)."""
     filled = {x["id"]: x for x in to_fill}
+    # (a signature box that also says what to enter for a No is the person's: neither their name nor "N/A")
+    for f in fields:
+        if (put := filled.get(f["id"])) is not None and put.get("rule") == "signature" \
+                and _IF_NO_ENTER.search(f"{f.get('label') or ''} {f.get('sublabel') or ''}"):
+            to_fill.remove(put)
+            needs_input.append(_asked(f))
+    filled = {x["id"]: x for x in to_fill}
     for above, f in zip(fields, fields[1:]):
         if f.get("kind") not in ("text", "textarea") or f.get("disabled") or f.get("readonly") or f.get("signs") \
                 or not is_empty_value(f.get("value")) \

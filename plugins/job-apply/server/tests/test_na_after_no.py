@@ -65,3 +65,10 @@ def test_never_over_the_profiles_own_answer():
     prof = Profile({"answers": [{"match": "relative who works here", "answer": "No"},
                                 {"match": "name of the relative", "answer": "Jane Doe"}]})
     assert put([above(), box('If yes, give the name of the relative. If no, enter N/A')], prof) != "N/A"
+
+
+def test_a_signature_box_that_says_na_for_a_no_is_asked():
+    prof = Profile({"personal": {"first_name": "Sam", "last_name": "Rivera"},
+                    "answers": [{"match": "sponsorship", "answer": "No"}]})
+    plan = plan_autofill([above("", SPONSORED), box("Signature: if no, enter N/A")], prof)
+    assert "2" not in [x["id"] for x in plan["to_fill"]] and "2" in [x["id"] for x in plan["needs_input"]], plan
