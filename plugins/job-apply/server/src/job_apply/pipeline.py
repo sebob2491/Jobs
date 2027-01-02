@@ -4356,6 +4356,8 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         run.left_mark, run.left_tabs, run.left_at = (), [], time.monotonic()
         if run.status not in ("needs_you", "ready") or run.page is None:
             return
+        if run.by != "autopilot" and run.code not in PUT_AWAY_CODES:
+            return  # (the person's own job, at a stop whose tab is never put away: nothing reads the mark)
         with contextlib.suppress(Exception):  # (one that can't be read is never let go)
             run.left_mark = _stop_mark(*await self.srv.browser.peek(run.page, LEFT_CHARS))
             run.left_tabs = [t for t in run.page.context.pages if not t.is_closed()]
@@ -5877,9 +5879,14 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                             # this job's from its start until then (the review of jobs at once)
                             await self._take_inbox(run, step=False)
                     await self._strict(self._submit(run) if kind == "submit" else self._drive_again_if_redrawn(run))
-                    await self._mark_as_left(run)
+                    if run.by == "autopilot":
+                        await self._mark_as_left(run)
                     self._retry_later(run, kind)  # (the site's passing error: tried again later)
                     self._note_limit(run, kind)  # ("too many requests": its server's other jobs wait)
+                    if run.by != "autopilot":
+                        # (never read before the two above: meanwhile the card would call the desk's own wait the
+                        # person's stop)
+                        await self._mark_as_left(run)
                     if run.limit_mark is None:
                         await self._mark_limit(run)
                     if run.retry_at or run.retry_on_start or run.site_gave_up:
