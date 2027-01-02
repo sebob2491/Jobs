@@ -10,7 +10,7 @@ import pytest
 
 from conftest import browser_available, run
 from job_apply import pipeline
-from job_apply.pipeline import Applier, Run
+from job_apply.pipeline import Applier
 from test_pipeline import until
 from test_site_refusing import _Refusing
 

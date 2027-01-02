@@ -61,7 +61,7 @@ class Limits:
     def active(self, server: str) -> bool:
         """Is no job to try it by itself just now?"""
         entry = self.get(server)
-        return bool(entry) and (entry["step"] >= len(HOLDS) or time.time() < entry["until"])
+        return entry is not None and (entry["step"] >= len(HOLDS) or time.time() < entry["until"])
 
     def met(self, server: str, began: float) -> None:
         """A pass that began at `began` was answered "too many requests"."""
