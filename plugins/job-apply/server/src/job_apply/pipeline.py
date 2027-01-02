@@ -9327,6 +9327,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         code="no_step_button")
             self._watch(run, data)
             return _Then.STOP
+        if form := _screening_button(data):
+            # (Oracle's one-page application with no Submit until the assessment is taken: no Next to press)
+            also = "; ".join(e for e in data.get("errors") or [] if _errorish(e))[:240]
+            await self._screening_pause(run, data, form, also)
+            return _Then.STOP
         # (a learned press, only where learning is on: _press_learned. AGAIN where it took the page on to a step this
         # pass hadn't been on; a text (a confirmation's words, or "" where the page after it shows no further step of
         # this application) where it may have sent it, which stops for the person to check, as after a Submit with no
