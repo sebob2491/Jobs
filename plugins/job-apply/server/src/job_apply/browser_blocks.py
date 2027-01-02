@@ -13,7 +13,7 @@ from playwright.async_api import Error as PlaywrightError, Frame, Locator, Page,
 
 from . import tally
 from .formjs import (ADDED_BLOCKS_JS, ADDED_ROW_JS, ADD_UNWATCH_JS, ADD_WATCH_JS, ENTRIES_JS, ENTRY_SECTIONS_JS,
-                     ROWDEL_JS)
+                     ORACLE_ENTRIES_JS, ROWDEL_JS)
 
 
 _JOB_CARDS = 'li[data-automation="panel-list-item"]:has([data-automation="work-experience-item"])'
@@ -262,6 +262,16 @@ class BlocksMixin:
                 with contextlib.suppress(PlaywrightError, browser._Hung):
                     found += await browser._bounded(frame.evaluate(ENTRY_SECTIONS_JS), 5)
             return found
+
+    async def oracle_sections(self) -> list[dict[str, Any]]:
+        """The work and education sections of Oracle's profile step (ORACLE_ENTRIES_JS); [] on any other page."""
+        async with self._lock:
+            return await (await self.page()).evaluate(ORACLE_ENTRIES_JS, None)
+
+    async def oracle_entry_form(self, kind: str) -> dict[str, Any] | None:
+        """The form an Add of this kind ("work", "education") opened there, as it stands; None where there is none."""
+        async with self._lock:
+            return await (await self.page()).evaluate(ORACLE_ENTRIES_JS, kind)
 
     def _pressable(self, state: dict[str, Any]) -> dict[str, Any]:
         """A section's state without the Add buttons this application leaves alone (adds_to_leave: by where each

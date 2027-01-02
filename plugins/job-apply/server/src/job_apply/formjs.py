@@ -3078,6 +3078,59 @@ ENTRY_SECTIONS_JS = r"""
 }
 """
 
+# Oracle's profile step, in the shape its candidate pages draw it (onsemi's and Station Casinos', live): each block holds
+# a .profile-item-container, whose Add button is its "new tile". Given null: its work and education sections, each with its
+# Add's id, the words it shows but the Add's, its boxes' ids, and how much is drawn outside it that a press may have opened.
+# Given a kind: the form an Add of it opened, in the section itself or in the one dialog on show, or null (Oracle's form
+# hasn't been seen: its boxes and buttons are read for what they are; pipeline_entries.py)
+ORACLE_ENTRIES_JS = r"""
+(want) => {
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+  const said = (el) => clean(el.innerText || el.textContent);
+  const TILE = 'apply-flow-profile-item-tile__new-tile';
+  const KINDS = { education: /^education$/i, work: /^(?:work |professional |employment )?experience$|^(?:work|employment) history$/i };
+  const ids = (els) => els.map((b) => b.getAttribute('data-ja-id') || '').filter(Boolean);
+  const drawn = (root) => [...root.querySelectorAll('input, select, textarea, [role="combobox"]')]
+    .filter((b) => shown(b) && !/^(?:hidden|file|button|submit)$/.test(b.type || ''));
+  // (a tick drawn over its own hidden input counts by the reader's id, on either)
+  const boxes = (root) => ids([...root.querySelectorAll('[data-ja-id]')].filter((b) => !b.matches('button, a, [role="button"]')
+    || b.matches('[aria-haspopup="listbox"], [role="combobox"]')));
+  const sections = [];
+  for (const box of document.querySelectorAll('.profile-item-container')) {
+    const block = box.closest('.apply-flow-block');
+    const title = block && block.querySelector('.apply-flow-block__title');
+    const kind = title && Object.keys(KINDS).find((k) => KINDS[k].test(said(title).replace(/[\s*]+$/, '')));
+    if (kind && shown(block)) sections.push({ kind, box });
+  }
+  const dialogs = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"], dialog')]
+    .filter((d) => shown(d) && !d.querySelector('.profile-item-container'));
+  if (!want) {
+    return sections.map(({ kind, box }) => {
+      const add = [...box.querySelectorAll('button.' + TILE)].filter((b) => shown(b) && !b.disabled && /^\W*add\b/i.test(said(b)));
+      const words = [];
+      const walker = document.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        const at = n.parentElement;
+        if (clean(n.textContent) && !at.closest('script, style, template, option, .' + TILE) && shown(at)) words.push(clean(n.textContent));
+      }
+      return { kind, add: add.length === 1 ? add[0].getAttribute('data-ja-id') || '' : '', words: words.join('\n'),
+               boxes: drawn(box).length, elsewhere: [dialogs.length, drawn(document).length - drawn(box).length,
+                                                     location.href].join(' ') };
+    });
+  }
+  const mine = sections.filter((s) => s.kind === want);
+  if (mine.length !== 1) return null;
+  const root = drawn(mine[0].box).length ? mine[0].box : dialogs.length === 1 && drawn(dialogs[0]).length ? dialogs[0] : null;
+  if (!root) return null;
+  const errors = [...root.querySelectorAll('[role="alert"], [class*="error"]')].filter(shown).map(said).filter(Boolean);
+  return { boxes: boxes(root), errors: errors[0] || '',
+           buttons: [...root.querySelectorAll('button, [role="button"]')].filter((b) => shown(b) && !b.disabled
+             && !b.classList.contains(TILE) && b.getAttribute('data-ja-id'))
+             .map((b) => ({ id: b.getAttribute('data-ja-id'), text: said(b) || clean(b.getAttribute('aria-label')) })) };
+}
+"""
+
 # The boxes of the page on show and its Delete or Remove buttons, counted before an Add is pressed and after
 ROW_COUNT_JS = r"""
   const rowShown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
