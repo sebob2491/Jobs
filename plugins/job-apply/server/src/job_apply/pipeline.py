@@ -8437,6 +8437,9 @@ class Applier(MailMixin, EntriesMixin, FillingMixin, AccountsMixin, LettersMixin
         steps = (lap.kind == "form" or run.seen_form) and not account and not (
             not run.maybe_from and _may_email(run, lap.data, lap.kind, lap.view, lap.finish))
         follows = steps and await self._says_more(lap.data, lap.action)
+        # (before the last checks: nothing is waited on between those and the press)
+        if not account and _forward(lap.action) and (run.seen_form or _apply_step(lap.data)):
+            await self._entries_left(run)
         if run.seen_form and (then := await self._theirs_first(run, lap.data, lap.action)) is not _Then.ON:
             return then
         if steps and await self._waits_first(run, lap.data, lap.action, follows):
@@ -8477,8 +8480,6 @@ class Applier(MailMixin, EntriesMixin, FillingMixin, AccountsMixin, LettersMixin
                 ps.pressed_on.pop()
                 run.pass_presses = len(ps.pressed)
                 return then
-        if not account and _forward(lap.action) and (run.seen_form or _apply_step(lap.data)):
-            await self._entries_left(run)
         run.did("pressed", lap.action)
         run.went_in.over.going_on(lap.data)
         before = run.maybe
@@ -9089,6 +9090,7 @@ class Applier(MailMixin, EntriesMixin, FillingMixin, AccountsMixin, LettersMixin
             return None
         if await self._going_on_agrees(run, data, "", button):  # (what it agrees to is theirs, whoever pressed it once)
             return _Then.STOP
+        await self._entries_left(run)
         if (then := await self._theirs_first(run, data, button)) is not _Then.ON:
             run.learned_tried.discard(key)  # (not tried yet: the page is looked at again first)
             return then
@@ -9101,7 +9103,6 @@ class Applier(MailMixin, EntriesMixin, FillingMixin, AccountsMixin, LettersMixin
         if (then := await self._at_the_press(run, data, follows)) is not _Then.ON:
             return then if then is _Then.STOP else None  # (theirs to press by now, as above)
         run.went_in.over.keep_asked(data)
-        await self._entries_left(run)
         before, been = _step_place(data), {(k[0], k[1], k[4]) for k in ps.pressed if len(k) > 4}
         run.did("pressed", button)
         was = run.maybe
