@@ -1100,6 +1100,22 @@ def test_the_desk_page_says_account_handling_is_on_until_the_profile_says(srv, j
     assert "To keep doing these yourself, turn off Make my accounts in Settings, under Applying." in page
 
 
+@pytest.mark.parametrize("said, remember", [
+    ({"label": "Have you ever been convicted of a felony?"}, False),
+    ({"label": "Background | Have you ever been convicted of a felony? | "}, True),
+    ({"label": "Background | Have you ever been convicted of a felony?"}, False)])
+def test_a_records_yes_takes_an_old_no_away_whatever_remember_says(srv, job_apply_home, said, remember):
+    from job_apply.pipeline import Run
+
+    config.save_bank_answer("felony", "No")
+    config.save_answer("Have you ever been convicted of a felony?", "No")
+    job = srv.add_job(url="https://example.com/a", title="FSE", company="Example Fab")["job"]
+    desk = Desk(srv)
+    desk.applier.runs[job["id"]] = Run(job["id"], "FSE", "Example Fab", status="needs_you", need="questions")
+    desk.answer(job["id"], [{**said, "value": "Yes", "remember": remember}])
+    assert config.saved_answers() == []
+
+
 @pytest.mark.parametrize("said, kept", [("Yes", False), ("No", True)])
 def test_a_records_yes_on_a_card_is_for_that_application_alone(srv, job_apply_home, said, kept):
     """The common question promises that a felony's Yes is asked each time: a card's Remember kept it all the same."""

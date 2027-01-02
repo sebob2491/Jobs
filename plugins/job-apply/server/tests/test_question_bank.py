@@ -2015,3 +2015,11 @@ def test_a_us_person_defined_without_citizens_is_asked(job_apply_home):
                  "Are you a U.S. person? (A U.S. person is a lawful permanent resident, refugee or asylee)"):
         assert _resolve(bare, prof, options=["Yes", "No"]) is None, bare
     assert _resolve(label.format("U.S. citizen, "), prof, options=["Yes", "No"]).value == "Yes"
+
+
+@pytest.mark.parametrize("label", [
+    "Are you a U.S. citizen or U.S. person (permanent resident, refugee or asylee)?",
+    "Are you a U.S. citizen, or a lawful permanent resident (refugee or asylee)?"])
+def test_a_bracket_after_the_citizens_need_not_name_them_again(job_apply_home, label):
+    prof = config.Profile({"work_authorization": {"us_citizen": True, "authorized_us": True}})
+    assert _resolve(label, prof, options=["Yes", "No"]).value == "Yes"

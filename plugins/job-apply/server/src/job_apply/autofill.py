@@ -883,7 +883,10 @@ _PERSONS_IN_BRACKETS = (rf"\s*\(\s*(?:(?:an?\s+)?us\s+person\s+(?:is|means)\s+|(
                         rf"(?=.*\bcitizen)(?=.*\bpermanent\s+residen)(?=.*\basylee)(?=.*\brefugee))?"
                         rf"(?:{_PERSON_ITEM}(?!{_JOINED})|(?=[^)]*\bcitizen){_PERSON_ITEM}(?:{_JOINED}{_PERSON_ITEM})+|"
                         rf"{_DEFINITION})\s*\.?\s*\)")
-_PERSONS_AFTER = re.compile(rf"(?:{_JOINED}{_PERSON_ITEM}(?:{_PERSONS_IN_BRACKETS})?)+(?:\s*,?\s*{_DEFINITION})?", re.I)
+# (after "U.S. citizen or", the citizens are named already: a bracket of the others alone is right)
+_PERSONS_LISTED = rf"\s*\(\s*{_PERSON_ITEM}(?:{_JOINED}{_PERSON_ITEM})+\s*\.?\s*\)"
+_PERSONS_AFTER = re.compile(rf"(?:{_JOINED}{_PERSON_ITEM}(?:{_PERSONS_IN_BRACKETS}|{_PERSONS_LISTED})?)+"
+                            rf"(?:\s*,?\s*{_DEFINITION})?", re.I)
 _PERSON_DEFINED = re.compile(rf"(?:{_PERSONS_IN_BRACKETS}|\s*,?\s*{_DEFINITION}){{0,2}}", re.I)
 _QUOTED = "[\"'\u201c\u201d\u2018\u2019]?"
 _US_PERSON_ASKED = re.compile(rf"{_ARE_YOU}{_QUOTED}{_US_WRITTEN}[\s-]*person\b{_QUOTED}(?P<rest>.*)$", re.I | re.S)
