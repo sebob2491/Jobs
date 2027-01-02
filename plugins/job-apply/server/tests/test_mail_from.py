@@ -301,3 +301,27 @@ def test_nothing_is_kept_under_a_placeholder_employer_name(desk, job_apply_home,
     a.name_mail_domain(r.job_id, "examplefab.com")
     assert "examplefab.com" in a._mail_senders(r) and not (job_apply_home / "mail_from.json").exists()
     assert "examplefab.com" not in a._mail_senders(desk.job(ORACLE, name))
+
+
+@pytest.mark.skipif(not browser_available(), reason="no browser")
+def test_the_cards_remove_button_takes_a_named_domain_away(desk, job_apply_home):
+    _own_senders(job_apply_home)
+    a, r = desk.applier, desk.job(ORACLE, EMPLOYER)
+    _waits(a, r)
+    a.name_mail_domain(r.job_id, "examplefab.com")
+    d = Desk(desk.srv)
+    d.applier = a
+
+    async def go():
+        await d.start(port=0, open_browser=False)
+        try:
+            async with person_browser() as b:
+                p = await b.new_page()
+                await open_desk(p, d)
+                await p.click("[data-mail-forget]")
+                await p.wait_for_selector("[data-mail-forget]", state="detached")
+        finally:
+            await d.stop()
+
+    run(go())
+    assert pipeline_mail.given_domains() == {}
