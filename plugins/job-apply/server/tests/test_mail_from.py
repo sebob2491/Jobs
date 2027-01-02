@@ -8,7 +8,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from test_inbox_turn import ORACLE, _message, _own_senders, _waits, desk  # noqa: F401 (desk: a fixture)
+from test_inbox_turn import ORACLE, WORKDAY, _message, _own_senders, _waits, desk  # noqa: F401 (desk: a fixture)
 from conftest import browser_available, open_desk, person_browser
 from test_pipeline import run
 
@@ -198,3 +198,32 @@ def test_the_inbox_looks_in_spam_for_the_systems_before_taking_the_employers(mon
     got = mailbox.search("someone@example.com", "pw", 0, {"oracle.com", "examplefab.com"}, "code",
                          own={"examplefab.com"})
     assert got.value == ("482913" if found_in_spam else "771204")
+
+
+def test_after_a_domain_is_named_another_employers_code_is_still_passed_over(desk, job_apply_home):
+    _own_senders(job_apply_home, onsemi="onsemi.com")
+    a, r = desk.applier, desk.job(ORACLE, EMPLOYER)
+    _waits(a, r)
+    a.name_mail_domain(r.job_id, "examplefab.com")
+    desk.mail.append(_message("oracle.com", "Your code is 482913", subject="onsemi Confirm Your Identity"))
+    run(a._check_mail(r))
+    assert desk.used == []
+
+
+@pytest.mark.parametrize("theirs", [False, True])
+def test_a_system_code_already_put_in_gives_way_to_the_jobs_own(desk, job_apply_home, monkeypatch, theirs):
+    a, r = desk.applier, _two(desk, job_apply_home, "Your verification code for your application is 771204")
+    old = next(m for m in desk.mail if "482913" in m.texts[0])
+    monkeypatch.setattr(pipeline, "_MAIL_TAKEN", {("oracle.com", "482913", old.received): 999 if theirs else r.job_id})
+    run(a._check_mail(r))
+    assert desk.used == [(EMPLOYER, "771204")]
+
+
+def test_a_workday_tenants_own_mail_domain_is_the_job_systems_not_the_employers(desk, job_apply_home):
+    _own_senders(job_apply_home, Example_Fab="examplefab.com")
+    a, r = desk.applier, desk.job(WORKDAY.format("examplefab"), EMPLOYER)
+    _waits(a, r)
+    desk.mail.append(_message("workday.examplefab.com", "Your verification code is 482913. Use it to sign in to your "
+                              "Example Fab account.", subject="Verify your account"))
+    run(a._check_mail(r))
+    assert desk.used == [(EMPLOYER, "482913")]

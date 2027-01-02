@@ -292,7 +292,8 @@ a shorter line elsewhere, or not having been read.
     reads no more of the inbox to find it out. A job system's shared domain named this way still goes by the subject
     (another employer's named there is passed over);
   - the employer's own domain may mail its customers their sign-in codes too, so its mail (and one the person
-    named) comes after the job system's: the system's own wins, even when older, unless the site turned its code down
+    named) comes after the job system's (a sender under one of the system's domains is the system's): the system's
+    own wins, even when older, unless the site turned its code down
     or it was used. A code from such a domain is passed over, and the card says so, where its words are about another
     kind of account (a customer's, bank, guest, rewards or billing one, or "sign in to your ... account") with nothing
     of a job, application, candidate, career or "confirm your identity";

@@ -14629,9 +14629,7 @@ def test_mail_from_gmail_the_inbox_would_pass_over_is_never_used_and_the_request
     r, want, used, said, due_at_once, due_later, page = run(go())
     assert want == ("link" if given == "a link elsewhere" else "code")
     assert not used and not r.mail_done and "482913" not in said and "482913" not in page, said
-    if given == "taken":
-        assert "another job's" in said, said
-    elif given != "nothing":
+    if given != "nothing":
         assert ": none" in said, said
     assert (due_at_once, due_later) == (0, 1)
     assert "evil.example.net" not in r.page.url

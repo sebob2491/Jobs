@@ -253,9 +253,8 @@ class MailMixin:
             run.employer_mail = frozenset(found)
         return {d for d in allowed | run.employer_mail if d}
 
-    def _own_mail(self, run: Run, senders: set[str]) -> frozenset[str]:
-        """Which of a job's senders are the employer's own or one the person gave, not the job system's: the system's
-        mail wins over theirs, and theirs about another kind of account isn't used (mailbox.search's `own`)."""
+    def _system_mail(self, run: Run) -> frozenset[str]:
+        """The domains a job's job system mails from, and its own site's where that is on the system's shared domain."""
         job = self.srv.tracker().get(run.job_id, with_description=False) or {}
         system: set[str] = set()
         for u in (run.url, job.get("url"), job.get("apply_url")):
@@ -266,7 +265,7 @@ class MailMixin:
                 system.add(f"workday.{tenant.group(1)}.com")
             if shared_system(u) is not None:
                 system.add(mailbox.site_domain(urlparse(u).hostname or ""))
-        return frozenset(d for d in senders if not _under(d, system))
+        return frozenset(system)
 
     def mail_from_shown(self, run: Run) -> tuple[list[str], str]:
         """For the card of a job waiting for an emailed code the desk looks for: the domains it looks for mail from, and
@@ -293,7 +292,7 @@ class MailMixin:
             (config.home() / "mail_from.json").write_text(json.dumps(kept, indent=1), encoding="utf-8")
         for r in self.runs.values():
             if r is run or self._same_employer(r, run):
-                r.employer_mail, r.others_mail, r.mail_checked, r.mail_passed = None, None, 0.0, set()
+                r.employer_mail, r.others_mail, r.mail_checked, r.mail_passed = None, False, 0.0, set()
         if pipeline._mail_waited(run) > pipeline.MAIL_WINDOW:  # (its looks had ended: they go on from now)
             run.mail_held, run.mail_held_at = time.time() - run.paused_at, 0.0
         self._drop_ask(job_id, "the senders changed")
@@ -453,14 +452,16 @@ class MailMixin:
         asked = run.reset_at if want == "reset" and run.reset_at else run.paused_at
         more: dict[str, Any] = {"passed": run.mail_passed}
         if want == "code":
-            if own_mail := self._own_mail(run, senders):
-                more["own"] = own_mail
+            # (the employer's own domains and ones the person gave: the job system's mail wins over theirs, and theirs
+            # about another kind of account isn't used)
+            system = self._system_mail(run)
+            if own_mail := frozenset(d for d in senders if not _under(d, set(system))):
+                more["own"], more["system"] = own_mail, system
             if floor > asked - look_back:
                 asked, look_back = floor, 0
             if following:
                 more["split"] = min(following)
-            if mates or pipeline._CODES_REFUSED:
-                more["spent"] = functools.partial(pipeline._code_spent, run.job_id)
+            more["spent"] = functools.partial(pipeline._code_spent, run.job_id)
         try:
             if run.others_mail is False:  # (the lists read once a job, off the event loop)
                 job = self.srv.tracker().get(run.job_id, with_description=False) or {}

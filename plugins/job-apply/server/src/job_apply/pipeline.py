@@ -335,8 +335,9 @@ def _session_ends(data: dict[str, Any], text: str) -> bool:
 
 
 def _code_spent(job_id: int, sender: str, code: str, received: float) -> bool:
-    """Is a code found in the mail one not to be used for this job: put in for another, or turned down by the site?"""
-    return _code_mark(code) in _CODES_REFUSED or _MAIL_TAKEN.get((sender, code, received), job_id) != job_id
+    """Is a code found in the mail one not to be used for this job: put in already (for another job, or for this one:
+    the next in the mail is looked at), or turned down by the site?"""
+    return _code_mark(code) in _CODES_REFUSED or (sender, code, received) in _MAIL_TAKEN
 
 
 def _link_opened(link: str) -> bool:
@@ -9327,11 +9328,6 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
                         code="no_step_button")
             self._watch(run, data)
             return _Then.STOP
-        if form := _screening_button(data):
-            # (Oracle's one-page application with no Submit until the assessment is taken: no Next to press)
-            also = "; ".join(e for e in data.get("errors") or [] if _errorish(e))[:240]
-            await self._screening_pause(run, data, form, also)
-            return _Then.STOP
         # (a learned press, only where learning is on: _press_learned. AGAIN where it took the page on to a step this
         # pass hadn't been on; a text (a confirmation's words, or "" where the page after it shows no further step of
         # this application) where it may have sent it, which stops for the person to check, as after a Submit with no
@@ -9342,6 +9338,11 @@ class Applier(MailMixin, FillingMixin, AccountsMixin, LettersMixin, SendingMixin
         if learned is _Then.STOP:  # (a press that agrees to what is theirs, said already)
             return _Then.STOP
         sent, said = isinstance(learned, str), learned if isinstance(learned, str) else ""
+        if not sent and (form := _screening_button(data)):
+            # (Oracle's one-page application with no Submit until the assessment is taken: no Next to press)
+            also = "; ".join(e for e in data.get("errors") or [] if _errorish(e))[:240]
+            await self._screening_pause(run, data, form, also)
+            return _Then.STOP
         pressed = (run.learned_press or {}).get("button", "")
         self._pause(run, "check_submit" if sent else "stuck",
                     f"I pressed \u201c{pressed}\u201d, as you did here before, and "
